@@ -284,7 +284,6 @@ pub enum SessionAct {
     UndoMove,
     Dismiss,
     UndoIdentity,
-    PlayThisOne,
     Open(Option<Uuid>),
     OpenSettings,
     UndoCarry(Uuid),
@@ -669,9 +668,25 @@ struct Alert {
     session: Uuid,
     /// The recording stopped, so one press can start it again.
     can_record: bool,
-    retry: Option<PathBuf>,
+    retry: Option<Retry>,
     /// The recorder's own words, for hover, when `words` puts them plainly.
     said: Option<String>,
+}
+
+/// The banner may be on another page. Read its transcript on the disk check,
+/// never on each frame, and recheck the disclosure when the DM presses Continue.
+struct Retry {
+    path: PathBuf,
+    progress: Option<(u64, u64)>,
+}
+
+impl Retry {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            progress: processing::transcript_progress(&path),
+            path,
+        }
+    }
 }
 
 impl Alert {
@@ -1311,35 +1326,24 @@ fn processing_llm(settings: &ProcessingSettings) -> String {
     }
 }
 
-fn processing_destination(settings: &ProcessingSettings) -> String {
-    let config = settings.in_use();
+fn recording_destination(settings: &ProcessingSettings, progress: Option<(u64, u64)>) -> String {
     let llm = processing_llm(settings);
-    format!(
-        "Process sends the audio and the session and campaign names to {} for a transcript. Then the transcript, this session’s name, notes and events go to {llm} twice: once to clean them, and once to check that work against the raw words.",
-        processing::host(&config.speech_url)
-    )
-}
-
-fn recording_destination(settings: &ProcessingSettings, recording: &Recording) -> String {
-    if recording.transcript && processing::transcript_short_of(&recording.path).is_none() {
-        format!(
-            "Continue processing sends the raw transcript, this session’s name, notes and events to {}. The audio is not sent again.",
-            processing_llm(settings)
-        )
-    } else {
-        let destination = processing_destination(settings);
-        if let Some((done, total)) = processing::transcript_short_of(&recording.path) {
-            destination.replacen(
-                "Process sends the audio",
-                &format!(
-                    "Continue processing sends the rest of the audio (parts {done} to {total})"
-                ),
-                1,
-            )
-        } else {
-            destination
+    let audio = match progress {
+        Some((done, total)) if done >= total => {
+            return format!(
+                "Continue processing sends the raw transcript, this session’s name, notes and events to {llm}. The audio is not sent again."
+            );
         }
-    }
+        Some((done, total)) => format!(
+            "Continue processing sends the rest of the audio (parts {} to {total})",
+            done + 1
+        ),
+        None => "Process sends the audio".to_owned(),
+    };
+    format!(
+        "{audio} and the session and campaign names to {} for a transcript. Then the transcript, this session’s name, notes and events go to {llm} twice: once to clean them, and once to check that work against the raw words.",
+        processing::host(&settings.in_use().speech_url)
+    )
 }
 
 /// A clean result: the same status in the session list as on the recording's own row.
@@ -1730,17 +1734,6 @@ impl NotTonight {
     }
 }
 
-/// The words for a note that looks like last week's. A forgotten `New session` puts
-/// tonight's notes and audio there, and neither has a way to move afterward.
-fn dated_before_today(note: &Note, today: &str) -> Option<String> {
-    (note.date.as_str() < today).then(|| {
-        format!(
-            "This session is dated {}. Play it tonight, or start a new one.",
-            note.date
-        )
-    })
-}
-
 /// Session numbers can repeat after a missing note is saved as a new file.
 fn session_warning_names(open: &Note, destination: &Note) -> (String, String) {
     let name = |note: &Note| {
@@ -2069,6 +2062,13 @@ impl Sessions {
             // A saved recording's result ends with its file, also while nothing records: one
             // look at each kept path at this bounded interval, never on every frame.
             self.saved.disk_changed(|saved| saved.path.exists());
+            for retry in self
+                .alerts
+                .iter_mut()
+                .filter_map(|alert| alert.retry.as_mut())
+            {
+                retry.progress = processing::transcript_progress(&retry.path);
+            }
             // The live file's length and size change, and it can appear after the first look.
             if self.live.as_ref().map(|live| live.session) == self.selected
                 && self.selected.is_some()
@@ -2124,9 +2124,11 @@ impl Sessions {
             && self.selected == Some(session)
             && self.tab == Tab::Recordings
             && self.view == View::Notes
-            && self.form.is_none()
+            && !self.gv_form_open()
             && (self.list_beside || !self.list_only)
             && self.reading.is_none()
+            && !self.gv_conflict()
+            && !self.recordings.is_empty()
     }
 
     fn stalled_elsewhere(&self) -> Option<&Live> {
@@ -2209,10 +2211,9 @@ impl Sessions {
                 }
                 self.alerts.iter().enumerate().find(|(_, alert)| {
                     visible(alert)
-                        && alert.retry.as_ref().is_some_and(|path| path.exists())
-                        && self.live.is_none()
-                        && self.job.is_none()
-                        && settings.problem().is_none()
+                        && alert.retry.as_ref().is_some_and(|retry| {
+                            self.retry_blocked(&retry.path, settings).is_none()
+                        })
                 })
             })
             .map(|(index, _)| index)
@@ -2226,12 +2227,10 @@ impl Sessions {
     /// Round 26 FM7: the session's own Recordings tab shows the processed row, so the DM has
     /// read the `is processed` notice there. Its banner does not show, and the view ends it.
     fn processed_notice_read_here(&self) -> bool {
-        self.on_page
-            && self.view == View::Notes
-            && self.form.is_none()
-            && self.tab == Tab::Recordings
-            && self.notice_arrived()
-            && self.notice_session() == self.selected
+        self.notice_arrived()
+            && self
+                .notice_session()
+                .is_some_and(|session| self.recording_row_here(session))
     }
 
     fn has_banner_notices(&self) -> bool {
@@ -2387,7 +2386,7 @@ impl Sessions {
                 self.raise(Alert {
                     session,
                     can_record: false,
-                    retry: failed_recording,
+                    retry: failed_recording.map(Retry::new),
                     said: None,
                     word: PROCESSING_CANCELLED,
                     words: format!("Processing cancelled. {}", processing::CONTINUE_ADVICE),
@@ -2398,7 +2397,7 @@ impl Sessions {
                 self.raise(Alert {
                     session,
                     can_record: false,
-                    retry: failed_recording,
+                    retry: failed_recording.map(Retry::new),
                     said: None,
                     word: "Processing failed",
                     words: format!("Processing “{label}” failed. What is done is kept. {error}"),
@@ -2839,7 +2838,9 @@ impl Sessions {
         let current = self.current();
         let note = current.and_then(|current| self.notes.iter().find(|note| note.id == current));
         let tonight = note.is_some_and(|note| note.date.as_str() >= today.as_str());
-        let dated = note.and_then(|note| dated_before_today(note, &today));
+        let dated = note
+            .and_then(|note| self.dated_before_today(note, &today))
+            .map(|words| words.as_str().to_owned());
         let explicit = current.is_some() && self.explicit_play == current;
         let played = if !(self.run_open || self.live.is_some() || tonight || explicit) {
             Played::No
@@ -2897,6 +2898,16 @@ impl Sessions {
         self.list_hidden = !self.list_hidden;
     }
 
+    /// Explicit play confirms the destination without changing the saved date.
+    fn dated_before_today(&self, note: &Note, today: &str) -> Option<Sentence> {
+        (self.explicit_play != Some(note.id) && note.date.as_str() < today).then(|| {
+            crate::sentence!(
+                "This session is dated {}. Play it tonight, or start a new one.",
+                note.date
+            )
+        })
+    }
+
     /// The words if new events go to a session that looks like an old one.
     pub fn current_dated(&mut self) -> Option<String> {
         self.played_now().1
@@ -2919,34 +2930,12 @@ impl Sessions {
         self.wants_sessions_page = true;
     }
 
-    /// The DM prepared this session earlier, and is playing it now.
+    /// Play in place. Keep the draft, date, and any open recording consent step.
     pub fn gv_play_this_one(&mut self) {
-        let today = self.today();
-        let confirming = self.confirm_record;
-        let Some(note) = self
-            .selected
-            .and_then(|id| self.notes.iter().find(|note| note.id == id))
-            .cloned()
-        else {
-            return;
-        };
-        self.flush();
-        if self.draft.as_ref().is_some_and(Draft::needs_attention) {
-            return;
-        }
-        match update_details(&note, &note.title, &today, note.number) {
-            Ok(_) => {
-                self.draft = None;
-                self.refresh();
-                let selected = self.selected;
-                self.select(selected);
-                // Pressed in the step before recording, that step is still what comes next.
-                self.confirm_record = confirming;
-                self.focus_notes = self.notes_open;
-            }
-            Err(error) => {
-                self.say(Tone::Error, error, None);
-            }
+        if let Some(id) = self.selected
+            && self.gv_list_playing() == Some(id)
+        {
+            self.gv_start_play(id);
         }
     }
 
@@ -2954,44 +2943,43 @@ impl Sessions {
     /// `session-not-played-repeat` (FF9, FN15, SF4, AF6): each fact once, the destination first.
     /// The file that takes what the DM writes is named once, at the start; the session being
     /// played follows, by its file name only when the two share a number.
-    fn not_being_played(&self) -> Option<Sentence> {
-        if self.selected.is_none() || self.selected == self.current() {
+    fn not_being_played(&mut self) -> Option<Sentence> {
+        let selected = self.selected?;
+        let current = self.gv_list_playing();
+        if current == Some(selected) {
             return None;
         }
-        let note = self
-            .notes
-            .iter()
-            .find(|note| Some(note.id) == self.selected)?;
-        let played = self
-            .notes
-            .iter()
-            .find(|note| Some(note.id) == self.current());
+        let active = self.gv_played().is_some();
+        let note = self.gv_note_of(selected)?.clone();
+        let played = current.and_then(|id| self.gv_note_of(id));
         let destination = note.path.file_name().unwrap_or_default().to_string_lossy();
         Some(match played {
+            Some(current) if !active => crate::sentence!(
+                "What you write and add on this page goes into {}. New events go to {}.",
+                destination,
+                session_warning_names(&note, current).1
+            ),
             Some(played) => crate::sentence!(
                 "What you write and add on this page goes into {}. The session being played is {}.",
                 destination,
-                session_warning_names(note, played).1
+                session_warning_names(&note, played).1
             ),
             None => crate::sentence!(
-                "What you write and add on this page goes into {}. It is not the session being played.",
+                "What you write and add on this page goes into {}. New events have no session.",
                 destination
             ),
         })
     }
 
     /// `not_being_played`, or, while a group is being assembled in another session, where.
-    fn not_being_played_words(&self, note: &Note, plan: &Plan<'_>) -> Option<Sentence> {
+    fn not_being_played_words(&mut self, note: &Note, plan: &Plan<'_>) -> Option<Sentence> {
         let words = self.not_being_played()?;
         if plan.group_open
-            && let Some(group) = self
-                .notes
-                .iter()
-                .find(|note| Some(note.id) == self.group_session)
+            && let Some(group) = self.group_session.and_then(|id| self.gv_note_of(id))
         {
             let (open, group) = session_warning_names(note, group);
             return Some(crate::sentence!(
-                "{} is not the session being played. A group is being assembled in {}.",
+                "You are preparing {}. A group is being assembled in {}.",
                 open,
                 group
             ));
@@ -2999,8 +2987,22 @@ impl Sessions {
         Some(words)
     }
 
-    /// The DM chose where new events and runs go.
-    pub fn set_current(&mut self, session: Option<Uuid>) {
+    /// A fight can be open even when its event has no session.
+    pub fn play_lock(&self) -> Option<&'static str> {
+        match (self.run_open, self.recording()) {
+            (false, false) => None,
+            (true, false) => Some("Pause or close the fight first."),
+            (false, true) => Some("Stop recording first."),
+            (true, true) => Some("Pause or close the fight and stop recording first."),
+        }
+    }
+
+    /// Recheck when applying a choice from Timeline or Play. A fight or recording
+    /// may have started since the picker opened. Playing the same session is safe.
+    pub fn set_current(&mut self, session: Option<Uuid>) -> bool {
+        if self.play_lock().is_some() && session != self.gv_list_playing() {
+            return false;
+        }
         if self.explicit_play != session {
             self.explicit_play = None;
         }
@@ -3008,6 +3010,7 @@ impl Sessions {
         if self.notes_open && session != self.selected {
             self.notes_open = false;
         }
+        true
     }
 
     /// Each listed note's id, file (from the session folder, so two notes of one name in two
@@ -3994,11 +3997,21 @@ impl Sessions {
         }
     }
 
-    fn has_unsent_forms(&self) -> bool {
+    /// Forms that need a decision before switching campaigns. A parked scene
+    /// stays local to its session until the file returns.
+    pub fn campaign_forms(&self) -> impl Iterator<Item = CloseWork> {
         let forms = self.unsent_forms();
-        // A scene parked for a session that left the folder cannot block
-        // a switch. It is local to that session until the file returns.
-        forms.session.is_some() || forms.template.is_some() || self.scene_line().is_some()
+        [
+            forms.session.map(|_| CloseWork::Form),
+            forms.template.map(|_| CloseWork::NewTemplate),
+            self.scene_line().map(|_| CloseWork::Scene),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    fn has_unsent_forms(&self) -> bool {
+        self.campaign_forms().next().is_some()
     }
 
     /// A switch releases both drafts. Wait for even the first autosave, since a
@@ -4296,6 +4309,34 @@ impl Sessions {
         Ok(())
     }
 
+    fn processing_blocked(
+        &self,
+        recording: &Path,
+        settings: &ProcessingSettings,
+    ) -> Option<String> {
+        if !recording.exists() {
+            Some("Audio removed. Restore the WAV file to process it.".to_owned())
+        } else if self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.recorder.path() == recording)
+        {
+            Some("Stop recording first.".to_owned())
+        } else if self.job.is_some() {
+            Some("One recording is processed at a time.".to_owned())
+        } else {
+            settings.problem()
+        }
+    }
+
+    fn retry_blocked(&self, path: &Path, settings: &ProcessingSettings) -> Option<String> {
+        self.processing_blocked(path, settings).or_else(|| {
+            self.live
+                .as_ref()
+                .map(|_| "Stop recording first.".to_owned())
+        })
+    }
+
     fn start_processing(
         &mut self,
         ctx: &StateContext,
@@ -4320,12 +4361,8 @@ impl Sessions {
         session: Uuid,
         replace: Option<processing::Replace>,
     ) {
-        if !recording.exists() {
-            self.say(
-                Tone::Warning,
-                "Audio removed. Restore the WAV file to process it.".into(),
-                None,
-            );
+        if let Some(reason) = self.processing_blocked(recording, settings) {
+            self.say(Tone::Warning, reason, None);
             return;
         }
         let note = self
@@ -4940,27 +4977,23 @@ impl Sessions {
         let dated = self
             .selected
             .and_then(|id| self.notes.iter().find(|note| note.id == id))
-            .filter(|note| note.date.as_str() < today.as_str())
-            .map(|note| note.date.clone());
+            .and_then(|note| self.dated_before_today(note, &today));
         let mut messages = Messages::new();
         if let Some(draft) = &self.draft {
             let name = self.note_name().unwrap_or_default();
             add_dropped(frame, &mut messages, draft, &name, &self.dropped);
         }
-        if let Some(date) = dated {
+        if let Some(words) = dated {
             messages.outcome(
-                NotTonight::notice(crate::sentence!(
-                    "This session is dated {}. Play it tonight, or start a new one.",
-                    date
-                ))
-                .choice(Choice::new(
-                    MessageChoice::Choice("Play it tonight"),
-                    SessionAct::PlayTonight,
-                ))
-                .choice(Choice::new(
-                    MessageChoice::Choice("New session"),
-                    SessionAct::NewSession,
-                )),
+                NotTonight::notice(words)
+                    .choice(Choice::new(
+                        MessageChoice::Choice("Play it tonight"),
+                        SessionAct::PlayTonight,
+                    ))
+                    .choice(Choice::new(
+                        MessageChoice::Choice("New session"),
+                        SessionAct::NewSession,
+                    )),
             );
         }
         messages
@@ -5369,31 +5402,28 @@ impl Sessions {
         self.kept_lines(frame, book, &mut messages);
         let today = self.today();
         let writing = self.tab != Tab::Recordings && !self.reading_note;
-        if writing && self.selected == self.current() && note.date.as_str() < today.as_str() {
-            messages.outcome(
-                NotTonight::notice(crate::sentence!(
-                    "This session is dated {}. Play it tonight, or start a new one.",
-                    note.date
-                ))
-                .choice(Choice::new(
-                    MessageChoice::Choice("Play this one"),
-                    SessionAct::PlayThisOne,
-                )),
-            );
+        if writing
+            && !self.confirm_record
+            && self.gv_list_playing() == self.selected
+            && let Some(words) = self.dated_before_today(note, &today)
+        {
+            messages.outcome(NotTonight::notice(words).choice(Choice::new(
+                MessageChoice::Choice("Play this one"),
+                SessionAct::PlayTonight,
+            )));
         }
         if let Some(words) = self.not_being_played_words(note, plan) {
+            let destination = self.gv_list_playing();
             let current = if plan.group_open {
                 self.group_session
             } else {
-                self.current()
+                destination
             };
-            let next = self
-                .notes
-                .iter()
-                .any(|note| Some(note.id) == current)
-                .then(|| {
-                    if current == self.current() {
-                        "Return to the session being played"
+            let next = current
+                .filter(|&id| self.gv_note_of(id).is_some())
+                .map(|_| {
+                    if current == destination {
+                        "Open in prep"
                     } else {
                         "Go to it"
                     }
@@ -5580,7 +5610,6 @@ impl Sessions {
                 }
                 None => self.end_notice(),
             },
-            SessionAct::PlayThisOne => self.gv_play_this_one(),
             SessionAct::Open(session) => self.select(session),
             SessionAct::OpenSettings => self.wants_processing_settings = true,
             SessionAct::UndoCarry(session) => self.undo_carry(session, press.ticket),

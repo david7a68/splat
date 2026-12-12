@@ -559,6 +559,7 @@ const DESTINATION_WIDTH: Pixels = px(crate::design::tokens::READER_MEASURE / 4.0
 /// Where new events and runs go. This belongs to Add even when the detail replaces the list.
 fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let current = root.app.sessions.gv_list_playing();
+    let lock = root.app.sessions.play_lock();
     let mut new_events = kit::Picker::new(
         "timeline-new-events-session",
         "New events and runs",
@@ -567,7 +568,8 @@ fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoEl
     )
     .search_name("Find a session")
     .clear("No session")
-    .width(DESTINATION_WIDTH);
+    .width(DESTINATION_WIDTH)
+    .blocked(lock);
     new_events = match current.and_then(|id| Some((id, pickers::session_words(root, id)?))) {
         Some((id, words)) => {
             new_events.chosen(timeline::page::short_session(&words).to_owned(), Some(id))
@@ -577,7 +579,9 @@ fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoEl
     kit::h_flex()
         .id("timeline-destination")
         .flex_none()
-        .with_tooltip("New events and runs go to this session. Changing it closes Notes for a different session.")
+        .with_tooltip(lock.unwrap_or(
+            "New events and runs go to this session. Changing it closes Notes for a different session.",
+        ))
         .gap(S)
         .child(kit::secondary_text(ADD_TO))
         .child(new_events.on_pick(|root, pick, _, cx| {

@@ -11162,6 +11162,25 @@ fn spelling_in_drawn_words_and_source() {
         shell.press("shift-f10");
         shell.expect_bounds("Add to campaign words", "wrapped word at the caret");
         shell.press("escape");
+        // A rename in the same folder changes the accepted words without a dictionary edit.
+        let rename = |shell: &mut Shell, name: &str| {
+            let campaign = shell.campaign();
+            shell.update_and_notify(|root| {
+                let campaigns = &mut root.app.campaigns;
+                campaigns.start_edit(&campaign, false);
+                campaigns.set_form_name(name);
+                campaigns.commit_form();
+            });
+            assert_eq!(shell.campaign().name, name);
+        };
+        rename(&mut shell, "The Kyrvax Marches");
+        pair.reset_note_at(&mut shell, "Kyrvax Zyrrith", 0);
+        assert_eq!(marks(&mut shell), 1);
+        hit(&mut shell, "Zyrrith");
+        rename(&mut shell, "The Zyrrith Marches");
+        assert_eq!(marks(&mut shell), 1);
+        hit(&mut shell, "Kyrvax");
+        assert!(!path.exists());
         let long = format!("brdge\n\n{}Distantzz", "Quiet water.\n\n".repeat(1000));
         // Start at the top. Replacing an open draft can show its end for a frame
         // before the test moves the caret, which legitimately checks the last word.

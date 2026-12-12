@@ -73,6 +73,7 @@ impl Asker {
 struct Asking {
     asked: Asked,
     typed: String,
+    invalid: bool,
     asker: Asker,
 }
 
@@ -104,9 +105,12 @@ pub struct TrackerLine {
 }
 
 /// The number field as its own view draws it (`Trackers::asking`).
+#[derive(Clone, Copy)]
 pub struct AskingView<'a> {
     pub asked: &'a Asked,
     pub typed: &'a str,
+    /// Enter could not read these words. The next edit clears the hint.
+    pub invalid: bool,
 }
 
 impl ViewState {
@@ -128,9 +132,14 @@ impl ViewState {
     /// The amount field again for `asker`, with the number typed for an act that recorded
     /// nothing.
     pub(super) fn ask_again(&mut self, asked: Asked, amount: i64, asker: Asker) {
+        self.start_asking(asked, amount.to_string(), asker);
+    }
+
+    fn start_asking(&mut self, asked: Asked, typed: String, asker: Asker) {
         self.asking = Some(Asking {
             asked,
-            typed: amount.to_string(),
+            typed,
+            invalid: false,
             asker,
         });
         self.focus_asking = true;
@@ -282,36 +291,30 @@ impl Trackers {
             .map(|asking| AskingView {
                 asked: &asking.asked,
                 typed: &asking.typed,
+                invalid: asking.invalid,
             })
     }
 
     /// An action that asks for an amount was pressed by `asker`: its field opens in its place in
     /// that view, with focus, and keeps the owner it opened for ([`Asker`]).
     fn ask(&mut self, action: super::ActionRef, asker: Asker) {
-        self.view.asking = Some(Asking {
-            asked: Asked::Amount(action),
-            typed: String::new(),
-            asker,
-        });
-        self.view.focus_asking = true;
+        self.view
+            .start_asking(Asked::Amount(action), String::new(), asker);
     }
 
     /// The DM pressed a line's value in view `asker`: its field opens there with the value
     /// shown now, selected for typing, and with focus. Enter sets the number typed
     /// (`end_asking`); Escape and focus elsewhere set nothing.
     pub fn ask_value(&mut self, line: TrackerLine, shown: i64, asker: Asker) {
-        self.view.asking = Some(Asking {
-            asked: Asked::Value(line),
-            typed: shown.to_string(),
-            asker,
-        });
-        self.view.focus_asking = true;
+        self.view
+            .start_asking(Asked::Value(line), shown.to_string(), asker);
     }
 
     /// The words typed in the amount field of view `from`.
     pub fn set_typed(&mut self, from: &AskedIn, words: &str) {
         if let Some(asking) = self.view.asking.as_mut().filter(|a| a.asker.from == *from) {
             words.clone_into(&mut asking.typed);
+            asking.invalid = false;
         }
     }
 
@@ -320,20 +323,21 @@ impl Trackers {
         self.takes_escape(from) && std::mem::take(&mut self.view.focus_asking)
     }
 
-    /// View `from`'s amount field closes: Enter presses its action with the typed number (a
-    /// number that does not read presses nothing), Escape and focus elsewhere press nothing. A
-    /// field of another view stays open.
+    /// Enter applies a whole number or keeps the field open for correction.
+    /// Escape and blur cancel only the field in this view.
     pub fn end_asking(&mut self, from: &AskedIn, enter: bool) {
         if !self.takes_escape(from) {
             return;
         }
-        let Some(asking) = self.view.asking.take() else {
+        let Some(mut asking) = self.view.asking.take() else {
             return;
         };
         if !enter {
             return;
         }
         let Some(amount) = crate::design::parse_signed(&asking.typed) else {
+            asking.invalid = true;
+            self.view.asking = Some(asking);
             return;
         };
         let act = match asking.asked {
@@ -565,6 +569,10 @@ const EACH_ROLLED: &str = "Each name has its roll.";
 
 pub fn due_parts(rules: &Rules, notice: &super::Notice, mark: Says<'_>) -> DueParts {
     let mut by_table = std::collections::HashMap::new();
+    let mut headings = std::collections::HashMap::new();
+    for table in mark.tables {
+        *headings.entry(rules.table_name(table.key())).or_insert(0) += 1;
+    }
     let mut rolls: Vec<_> = mark
         .tables
         .iter()
@@ -572,9 +580,14 @@ pub fn due_parts(rules: &Rules, notice: &super::Notice, mark: Says<'_>) -> DuePa
         .map(|(at, table)| {
             let key = table.key();
             by_table.entry(key).or_insert(at);
+            let name = rules.table_name(key);
             DueRoll {
                 table: key.to_owned(),
-                label: format!("Roll {}", rules.table_name(key)),
+                label: if headings[name] > 1 {
+                    format!("Roll {name} · {key}")
+                } else {
+                    format!("Roll {name}")
+                },
                 blocked: None,
                 results: Vec::new(),
             }
@@ -993,9 +1006,7 @@ fn with_notice(
 /// `Trackers.md` cannot be read.
 pub fn messages<'f>(frame: &'f PaneFrame, trackers: &Trackers) -> Messages<'f, TrackerPress> {
     let mut messages = Messages::new();
-    if let Some(fault) = reason(trackers, &AskedIn::Trackers) {
-        messages.outcome(FaultMessage::new(&fault));
-    }
+    answer(&mut messages, trackers, &AskedIn::Trackers);
     if let Some(line) = kept(frame, trackers, Room::Whole) {
         messages.kept(line);
     }
@@ -1062,6 +1073,18 @@ pub fn reason(trackers: &Trackers, view: &AskedIn) -> Option<TrackerFault> {
     }
 }
 
+/// The most recent failed press precedes the last saved act in both hosts.
+/// Only one view can own it. The next act or a ledger reload ends it.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the answer to the last tracker press leads its footer (ruling Q-x)"
+)]
+pub fn answer<A: 'static>(messages: &mut Messages<'_, A>, trackers: &Trackers, view: &AskedIn) {
+    if let Some(fault) = reason(trackers, view) {
+        messages.answer(FaultMessage::new(&fault));
+    }
+}
+
 /// The newest act of the session being played as the trackers' kept result: its words with
 /// `Undo: <label>` and `Add to Timeline`, or, after `Add to Timeline`, `Added to the Timeline.`
 /// with `Undo add`. Its ticket is the trackers' store's, so every view that shows it shows one
@@ -1104,7 +1127,14 @@ pub fn kept<'f>(
                 .into(),
         },
         None => {
-            let said = Said::new(words.clone())
+            let words = if trackers.reason.is_some()
+                || trackers.view.asking.as_ref().is_some_and(|ask| ask.invalid)
+            {
+                crate::sentence!("Last saved change was “{}”.", label).then(words.clone())
+            } else {
+                words.clone()
+            };
+            let said = Said::new(words)
                 .undo(UndoStep::act(label.as_str()).pressed_as(TrackerPress::UndoAct));
             let said = with_notice(said, trackers, entries);
             match room {

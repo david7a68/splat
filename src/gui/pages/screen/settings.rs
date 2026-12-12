@@ -87,9 +87,8 @@ impl SectionDraft {
     fn save(
         &mut self,
         screen: &mut crate::screen::DmScreen,
-        heading: Option<&str>,
+        section: Section,
     ) -> Option<Result<crate::screen::Committed, Reason>> {
-        let section = self.settings().for_heading(heading).ok()?;
         Some(match self {
             Self::NewTile { pending, id } => {
                 let kind = Kind::Section(section);
@@ -115,31 +114,12 @@ pub(super) enum DraftMut<'a> {
     QuickActions(&'a mut tiles::quick::Draft),
 }
 
-impl Draft {
-    fn waits(&self) -> Option<&'static str> {
-        match self {
-            Self::Section(draft, _) => draft.settings().for_heading(None).err(),
-            Self::QuickActions(_) => None,
-        }
-    }
-
-    fn save(
-        &mut self,
-        screen: &mut crate::screen::DmScreen,
-        heading: Option<&str>,
-    ) -> Option<Result<crate::screen::Committed, Reason>> {
-        match (self, heading) {
-            (Self::Section(draft, SectionForm::Headings(_)), Some(heading)) => {
-                draft.save(screen, Some(heading))
-            }
-            (Self::Section(draft, SectionForm::Settings), None) => draft.save(screen, None),
-            (Self::QuickActions(draft), None) => {
-                let settings = draft.draft().settings();
-                Some(screen.commit_pending(draft, settings))
-            }
-            _ => None,
-        }
-    }
+/// Check against the note as it is now, both when drawing Save and on each press.
+fn section(root: &mut SplatRoot, picked: Option<&str>) -> Option<Result<Section, &'static str>> {
+    let DraftRef::Section(settings) = draft(root)? else {
+        return None;
+    };
+    Some(settings.clone().for_heading(root, picked))
 }
 
 pub(super) fn draft(root: &SplatRoot) -> Option<DraftRef<'_>> {
@@ -457,6 +437,7 @@ pub(super) fn dialog(
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let open = shown(root)?;
+    let title = format!("{} settings", open.title);
     let refused = open.refused.clone();
     let thing = match open.draft {
         Draft::Section(SectionDraft::NewTile { .. }, _) => "grid",
@@ -474,7 +455,11 @@ pub(super) fn dialog(
         None
     };
     let picking = picker.is_some();
-    let waits = (!picking).then(|| open.draft.waits()).flatten();
+    let waits = if picking {
+        None
+    } else {
+        section(root, None).and_then(Result::err)
+    };
     let mut dialog = if let Some((title, settings)) = picker {
         let mut dialog = kit::Dialog::new("screen-section-picker", title);
         if !matches!(refused, Some(Reason::Changed | Reason::Gone)) {
@@ -486,7 +471,6 @@ pub(super) fn dialog(
         }
         dialog
     } else {
-        let title = format!("{} settings", open.title);
         kit::Dialog::new("screen-settings", title).child(tiles::settings_form(root, window, cx)?)
     };
     if let Some(reason) = waits {
@@ -583,7 +567,7 @@ fn section_choices(
     let Some(headings) = note.headings else {
         return (caption.into_any_element(), None);
     };
-    if headings.is_empty() {
+    if headings.names.is_empty() {
         let words = kit::body_text("The note has no headings yet.");
         return (div().child(caption).child(words).into_any_element(), None);
     }
@@ -593,17 +577,15 @@ fn section_choices(
     let Draft::Section(_, SectionForm::Headings(picker)) = &mut open.draft else {
         return (caption.into_any_element(), None);
     };
-    let selected = headings
-        .iter()
-        .position(|name| settings.selected_heading(name));
-    let count = headings.len();
+    let selected = settings.selected_heading(&headings);
+    let count = headings.names.len();
     let active = picker.active(count).unwrap_or_else(|| {
         let at = selected.unwrap_or(0);
         picker.select(at);
         at
     });
+    let reason = headings.blocked(&headings.names[active]);
     let focus = picker.focus_handle(cx, true);
-    let headings: std::rc::Rc<[String]> = headings.into();
     let keys = headings.clone();
     let entity = cx.entity().downgrade();
     let key = cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
@@ -616,7 +598,7 @@ fn section_choices(
         match list.key(&event.keystroke, count, 10, false) {
             None => return,
             Some(kit::ListEffect::Select(_)) => {}
-            Some(kit::ListEffect::Open(at)) => save(root, owner, Some(&keys[at]), window, cx),
+            Some(kit::ListEffect::Open(at)) => save(root, owner, Some(&keys.names[at]), window, cx),
         }
         cx.stop_propagation();
         cx.notify();
@@ -636,7 +618,8 @@ fn section_choices(
             range
                 .map(|at| {
                     use kit::WithTooltip as _;
-                    let heading = headings[at].clone();
+                    let heading = headings.names[at].clone();
+                    let blocked = headings.blocked(&heading);
                     let mark = div().w(crate::gui::theme::L).flex_none().when(
                         Some(at) == selected,
                         |mark| {
@@ -647,21 +630,30 @@ fn section_choices(
                             ))
                         },
                     );
+                    let (label, color, hint) = match blocked {
+                        Some(reason) => (
+                            format!("{heading} · Repeated"),
+                            colors().muted,
+                            reason.to_owned(),
+                        ),
+                        None => (heading.clone(), colors().text, heading.clone()),
+                    };
+                    let row =
+                        kit::Row::new(format!("screen-section-heading-choice-{at}"), label.clone())
+                            .height(Density::Read.control())
+                            .listed(kit::Listed::by_hand())
+                            .selected(at == active)
+                            .child(mark)
+                            .child(
+                                kit::text::one_line(Type::Body, color, label)
+                                    .id("heading-words")
+                                    .with_tooltip(hint),
+                            );
+                    if blocked.is_some() {
+                        return row;
+                    }
                     let entity = entity.clone();
-                    kit::Row::new(
-                        format!("screen-section-heading-choice-{at}"),
-                        heading.clone(),
-                    )
-                    .height(Density::Read.control())
-                    .listed(kit::Listed::by_hand())
-                    .selected(at == active)
-                    .child(mark)
-                    .child(
-                        kit::text::one_line(Type::Body, colors().text, heading.clone())
-                            .id("heading-words")
-                            .with_tooltip(heading.clone()),
-                    )
-                    .on_click(move |_, window, cx| {
+                    row.on_click(move |_, window, cx| {
                         let _ = entity
                             .update(cx, |root, cx| save(root, owner, Some(&heading), window, cx));
                     })
@@ -671,7 +663,11 @@ fn section_choices(
         key,
     );
     (
-        div().child(caption).child(choices).into_any_element(),
+        div()
+            .child(caption)
+            .child(choices)
+            .children(reason.map(kit::secondary_text))
+            .into_any_element(),
         Some(focus),
     )
 }
@@ -693,6 +689,7 @@ fn save(
     if root.app.page != crate::Page::Screen {
         return;
     }
+    let checked = section(root, heading);
     let ground = super::ground(root, window, cx);
     let mode = root.pages.screen.mode.at(&ground, &root.app.screen);
     let Some(Form::Settings(open)) = mode.form_mut() else {
@@ -702,17 +699,32 @@ fn save(
         return;
     }
     let added = match &open.draft {
-        Draft::Section(SectionDraft::NewTile { id, .. }, _) => Some(id.clone()),
+        Draft::Section(SectionDraft::NewTile { id, .. }, _) => {
+            Some((open.grid().clone(), id.clone()))
+        }
         _ => None,
     };
-    let Some(result) = open.draft.save(&mut root.app.screen, heading) else {
-        return;
+    let result = match (&mut open.draft, heading, checked) {
+        (Draft::Section(draft, SectionForm::Headings(_)), Some(_), Some(Ok(section)))
+        | (Draft::Section(draft, SectionForm::Settings), None, Some(Ok(section))) => {
+            let Some(result) = draft.save(&mut root.app.screen, section) else {
+                return;
+            };
+            result
+        }
+        (Draft::QuickActions(draft), None, _) => {
+            let settings = draft.draft().settings();
+            root.app.screen.commit_pending(draft, settings)
+        }
+        _ => return,
     };
     match result {
         Ok(result) => {
             root.pages.screen.finish_edit(&ground, &root.app.screen);
-            if matches!(result, crate::screen::Committed::Written) {
-                root.pages.screen.arrange.reveal = added;
+            if matches!(result, crate::screen::Committed::Written)
+                && let Some((grid, id)) = added
+            {
+                root.pages.screen.grid(&grid).reveal = Some(id);
             }
             super::tab_changed(root, Ok::<_, Reason>(result), window, cx);
         }

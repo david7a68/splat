@@ -36,6 +36,11 @@ pub struct State {
     pub(super) sections: kit::KeyList,
     /// The reader's scroll, which a typed jump to a heading moves.
     reader_scroll: gpui::ScrollHandle,
+    reader_places: Vec<(
+        Option<uuid::Uuid>,
+        crate::library::FileId,
+        gpui::ScrollHandle,
+    )>,
     /// The reader's typed jump to a heading, for the file it shows (two files can claim one id):
     /// it ends as `kit::markdown::jump` says, or when the reader no longer shows that file
     /// (`pages::end_heading_asks`).
@@ -54,6 +59,28 @@ pub struct State {
     pub(super) folders: Option<(&'static str, std::path::PathBuf, String, Arc<Vec<String>>)>,
     /// The Markdown editor's state, by the file it edits, so the page can place its caret.
     pub(super) editor: Option<(String, kit::EditorHandle)>,
+}
+
+impl State {
+    /// Keep the last 32 files, as in Lookup. One package can serve several campaigns.
+    fn show_file(&mut self, campaign: Option<uuid::Uuid>, file: &crate::library::FileId) {
+        let places = &mut self.reader_places;
+        let place = match places
+            .iter()
+            .rposition(|(id, key, _)| *id == campaign && key == file)
+        {
+            Some(at) if at + 1 == places.len() => return,
+            Some(at) => places.remove(at),
+            None => {
+                if places.len() == 32 {
+                    places.remove(0);
+                }
+                (campaign, file.clone(), gpui::ScrollHandle::new())
+            }
+        };
+        self.reader_scroll = place.2.clone();
+        places.push(place);
+    }
 }
 
 /// GPUI's bindings of the list's keys (`gui::keys::bind`).
@@ -227,7 +254,7 @@ fn dismiss(
     if package_form {
         library.close_package_form();
     } else {
-        library.close_new_entry();
+        library.hide_new_entry();
     }
     cx.notify();
 }

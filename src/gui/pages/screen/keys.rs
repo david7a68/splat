@@ -204,7 +204,12 @@ fn focus_tile(
 ) -> bool {
     if let Some((key, _)) = tiles.get(at) {
         let focus = root.pages.screen.tile(key, cx).focus.clone();
-        window.focus(&focus, cx);
+        if focus.is_focused(window) {
+            // Alt+number can bring the same tile back after a manual scroll.
+            root.pages.screen.grid(key.grid()).reveal = Some(key.tile().clone());
+        } else {
+            window.focus(&focus, cx);
+        }
     }
     true
 }

@@ -39,6 +39,8 @@ pub struct Line {
     /// question as read, that line and its continuation lines joined by `\n`, so a tick finds
     /// exactly this question.
     pub open_box: Option<(usize, String)>,
+    /// Original bullet under Reminders, to omit the same prompt from Connections.
+    pub(super) reminder: Option<Box<str>>,
     /// Under the Log heading, or under a heading inside the Log.
     log: bool,
 }
@@ -340,6 +342,7 @@ fn line(
         targets,
         task,
         open_box: None,
+        reminder: None,
         log,
     })
 }
@@ -384,6 +387,8 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
                 line(kind, heading, log.is_some(), &raw, names).map(|mut line| {
                     if line.task == Some(false) {
                         line.open_box = first;
+                    } else {
+                        line.reminder = first.map(|(_, raw)| raw.into_boxed_str());
                     }
                     line
                 }),
@@ -466,9 +471,14 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
         if let Some(rest) = list_marker(text) {
             close(&mut found, &mut open, &heading, names);
             // Never change a bracket hidden before the visible box.
-            let first = (rest.trim_start().starts_with("[ ] ")
-                && source.find('[') == shown.find('['))
-            .then(|| (number, source.to_owned()));
+            let question =
+                rest.trim_start().starts_with("[ ] ") && source.find('[') == shown.find('[');
+            let reminder = source.starts_with("- [[")
+                && heading
+                    .0
+                    .as_deref()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("Reminders"));
+            let first = (question || reminder).then(|| (number, source.to_owned()));
             open = Some((Kind::Item, rest.to_owned(), first));
             continue;
         }

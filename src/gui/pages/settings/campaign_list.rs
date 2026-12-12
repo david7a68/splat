@@ -354,6 +354,9 @@ pub(crate) fn add_form(
             .pb(XS),
         )
         .child(kit::help(crate::campaigns::FOLDER_HELP))
+        .child(kit::help(
+            "An existing Campaign.md sets the name. Rename it later with Edit details.",
+        ))
         .child(kit::gap(XS))
         .child(kept)
         .into_any_element()

@@ -86,6 +86,14 @@ fn message(at: usize, message: BannerMessage, cx: &mut Context<SplatRoot>) -> An
             blocked,
             act,
         } = choice;
+        if let BannerAct::AlertRetry { destination, .. } = &act {
+            if !destination.is_empty() {
+                shown = shown.detail(kit::help(destination.clone()));
+            }
+            if let Some(why) = &blocked {
+                shown = shown.after(kit::help(why.clone()));
+            }
+        }
         let id = ElementId::Name(SharedString::from(format!("banner-{at}-{label}")));
         let click = cx.listener(move |root, _, _, cx| {
             press(root, act.clone());

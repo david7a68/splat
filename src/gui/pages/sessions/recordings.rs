@@ -11,7 +11,9 @@ use gpui::{
     prelude::*,
 };
 use std::path::PathBuf;
-use theme::{Density, L, LIST_MEASURE, READER_MEASURE, S, Type, XS, colors};
+use theme::{Density, L, LIST_MEASURE, READER_MEASURE, S, Type, TypeFace, XS, colors};
+
+const ON_TIMELINE: &str = "On the timeline";
 
 fn id(words: impl std::fmt::Display) -> ElementId {
     ElementId::Name(SharedString::from(words.to_string()))
@@ -33,7 +35,7 @@ fn on(
 
 pub(super) fn render(
     root: &mut SplatRoot,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     if root.app.sessions.gv_reading() {
@@ -62,7 +64,14 @@ pub(super) fn render(
     let rows = app
         .sessions
         .gv_recording_rows(&app.processing, &app.timeline);
-    let rows: Vec<AnyElement> = rows.into_iter().map(|row| self::row(row, cx)).collect();
+    // Keep Add at the start of the wider slot for On the timeline.
+    let action_width = kit::measure::width(window, Type::Small, ON_TIMELINE)
+        + kit::measure::icon_width(window, Type::Small, icons::OK)
+        + XS * 3.0;
+    let rows: Vec<AnyElement> = rows
+        .into_iter()
+        .map(|row| self::row(row, action_width, cx))
+        .collect();
     kit::scroll_column(
         "session-recordings",
         kit::v_flex()
@@ -73,7 +82,7 @@ pub(super) fn render(
     .into_any_element()
 }
 
-fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn row(row: RecordingRow, action_width: gpui::Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     let RecordingRow {
         path,
@@ -262,7 +271,7 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
             let action = match &marker.added {
                 Some(event) => kit::status_link(
                     id(format!("marker-on-timeline-{key}-{index}")),
-                    kit::Status::new(icons::OK, "On the timeline", c.result.success),
+                    kit::Status::new(icons::OK, ON_TIMELINE, c.result.success),
                 )
                 .on_click(on(cx, path.clone(), RecordingAct::OpenEvent(event.clone())))
                 .into_any_element(),
@@ -280,7 +289,7 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
                 kit::flex_row()
                     .items_start()
                     .gap(L)
-                    .max_w(READER_MEASURE + L * 6.0)
+                    .max_w(READER_MEASURE + L + action_width)
                     .py(S)
                     .border_b(theme::HAIRLINE_WIDTH)
                     .border_color(c.hairline)
@@ -296,12 +305,13 @@ fn row(row: RecordingRow, cx: &mut Context<SplatRoot>) -> AnyElement {
                                     .min_w_0()
                                     .child(kit::body_text(marker.title.clone()))
                                     .child(facts)
-                                    .when(!marker.placement.is_empty(), |column| {
-                                        column.child(kit::secondary_text(marker.placement.clone()))
-                                    }),
+                                    .child(
+                                        kit::secondary_text(marker.placement)
+                                            .min_h(Type::Small.line_px()),
+                                    ),
                             ),
                     )
-                    .child(action),
+                    .child(kit::flex_row().w(action_width).flex_none().child(action)),
             );
         }
     }
@@ -484,7 +494,7 @@ fn reading_text(
         }
         MarkerAction::Added(event) => kit::status_link(
             "reading-marker-on-timeline",
-            kit::Status::new(icons::OK, "On the timeline", c.result.success),
+            kit::Status::new(icons::OK, ON_TIMELINE, c.result.success),
         )
         .on_click(on(cx, path, RecordingAct::OpenEvent(event)))
         .into_any_element(),

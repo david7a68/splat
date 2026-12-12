@@ -24,19 +24,29 @@ pub(super) fn render(
     let settings = &root.app.settings;
     let account = settings.account_now();
     let open = root.pages.settings.account_open;
-    let idle = account == Account::NotConnected
-        && !open
+    let optional = account == Account::NotConnected
         && !settings.signing_in_again()
         && settings.cookie().is_empty()
         && !settings.can_forget();
     let status = kit::h_flex()
         .gap(S)
         .child(kit::status(&kit::Status::of(&settings.connection_status())))
-        .when(idle, |line| {
+        .when(optional, |line| {
+            // One button keeps the keyboard when Cancel closes the empty form.
             line.child(
-                Button::quiet("account-connect-open", "Connect…")
-                    .density(Density::Read)
-                    .on_click(kit::clicked(cx, super::open_connect)),
+                Button::quiet(
+                    "account-connect-open",
+                    if open { "Cancel" } else { "Connect…" },
+                )
+                .density(Density::Read)
+                .on_click(kit::clicked(cx, move |root| {
+                    if open {
+                        root.pages.settings.account_open = false;
+                        root.pages.settings.cookie_help_open = false;
+                    } else {
+                        super::open_connect(root);
+                    }
+                })),
             )
         });
     let mut column = kit::v_flex()
@@ -62,7 +72,7 @@ pub(super) fn render(
             section = section.child(body(root, window, cx));
         }
         column = column.child(section);
-    } else if !idle {
+    } else if !optional || open {
         column = column.child(body(root, window, cx));
     }
     super::revealed(root, super::Reveal::Connect, column.into_any_element())

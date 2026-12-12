@@ -59,6 +59,19 @@ struct Held {
     sources: Vec<String>,
 }
 
+impl Held {
+    fn path(&self, index: &ContentIndex) -> String {
+        crate::world::new_entry_path(Some(index), &self.npc.name, &crate::world::WorldType::NPC)
+    }
+}
+
+/// The indexed path can change when a name or the campaign's folders change.
+struct CardError {
+    name: String,
+    path: String,
+    words: String,
+}
+
 /// The page's generated NPC. One value, so a held NPC and a discarded one are never both there,
 /// and its card and its row never both show. Only [`HeldNpc::step`] moves it.
 #[derive(Clone, Debug, Default)]
@@ -229,6 +242,7 @@ pub enum View {
     #[default]
     Reader,
     Questions,
+    Answer,
     Problems,
 }
 
@@ -266,6 +280,8 @@ pub struct WorldPage {
     campaign: Option<Uuid>,
     /// The generated NPC: held on its card or in its row, or discarded with an Undo.
     held: HeldNpc,
+    /// A refused Save belongs to this card and its proposed file, not its rolled traits.
+    card_error: Option<CardError>,
     /// The card's `Undo reroll all`: the NPC before the last `Reroll all`.
     rerolled: crate::npc_generator::RerollUndo,
     /// The page's result (`Note repaired.` or the NPC's discard), with its order.
@@ -303,12 +319,15 @@ pub struct WorldPage {
     /// A note opened by any way into the list (a press, Open in World, New, a link, Back): the
     /// list shows its row at its next draw (`take_reveal`).
     reveal: Option<Uuid>,
+    /// Show in list is a visit, even though the same note stays open.
+    list_visit: u64,
 }
 
 /// One visit in the window's history. Changing the filter updates this visit in place.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
     pub note: Option<Uuid>,
+    list_visit: u64,
     view: View,
     layout: Layout,
     search: String,
@@ -319,7 +338,7 @@ pub struct Place {
 
 impl Place {
     pub fn is(&self, other: &Self) -> bool {
-        self.note == other.note && self.view == other.view
+        self.note == other.note && self.view == other.view && self.list_visit == other.list_visit
     }
 }
 
@@ -340,7 +359,7 @@ pub struct Scope {
 }
 
 fn places_key() -> (u8, String) {
-    (1, "Locations".into())
+    (1, "By place".into())
 }
 
 fn directory_key() -> (u8, String) {
@@ -681,6 +700,7 @@ impl WorldPage {
             self.kept_forms.clear();
             self.error = None;
             self.answer = None;
+            self.view = View::Reader;
             self.show_resolved = false;
             self.question_page = 0;
             self.search.clear();
@@ -700,9 +720,6 @@ impl WorldPage {
 
     pub fn reveal(&mut self, campaign: Uuid, id: Uuid) {
         self.set_campaign(campaign);
-        self.view = View::Reader;
-        self.hide_new();
-        self.error = None;
         self.open_note(id);
     }
 
@@ -712,11 +729,9 @@ impl WorldPage {
         self.reveal = Some(id);
         self.view = View::Reader;
         self.keep_repair();
+        self.hide_new();
         self.leave_card();
-        // The note takes the pane, as it does from an open repair.
-        if matches!(self.error, Some(PageError::Unread(_))) {
-            self.error = None;
-        }
+        self.error = None;
     }
 
     /// Another view takes the pane (`HeldMove::Leave`).
@@ -727,6 +742,9 @@ impl WorldPage {
 
     fn move_held(&mut self, act: HeldMove) {
         self.held = std::mem::take(&mut self.held).step(act);
+        if !self.has_generated() {
+            self.card_error = None;
+        }
     }
 
     /// An unsaved generated NPC, which Lookup's link must not replace.
@@ -920,6 +938,12 @@ impl WorldPage {
         let (at, line) = found.open_box.clone()?;
         let item = &index.items[found.page];
         let campaign = self.campaign?;
+        // This box already has an unfinished decision. Only Save answer may tick it.
+        if self.answer.as_ref().is_some_and(|draft| {
+            draft.note == item.entry.id && draft.at == at && draft.line == line
+        }) {
+            return None;
+        }
         (item.is_world_note() || crate::world::edit::editable(item, index)).then(|| Tick {
             campaign,
             note: item.entry.id,
@@ -932,11 +956,15 @@ impl WorldPage {
     }
 
     pub fn start_answer(&mut self, tick: Tick) {
-        if self.view != View::Questions {
-            self.press_check_row(View::Questions);
-            self.show_resolved = false;
+        self.show_resolved = false;
+        self.answer.get_or_insert(tick);
+        self.resume_answer();
+    }
+
+    pub fn resume_answer(&mut self) {
+        if self.answer.is_some() {
+            self.press_check_row(View::Answer);
         }
-        self.answer = Some(tick);
     }
 
     pub fn answer(&self) -> Option<(&str, &str, &str)> {
@@ -957,13 +985,16 @@ impl WorldPage {
 
     pub fn cancel_answer(&mut self) {
         self.answer = None;
+        if self.view == View::Answer {
+            self.view = View::Questions;
+        }
     }
 
     pub fn save_answer(&mut self, index: &ContentIndex, campaign: &Campaign) {
         if let Some(mut tick) = self.answer.clone() {
             tick.answer = tick.answer.trim().to_owned();
             if !tick.answer.is_empty() && self.decide(index, campaign, tick) {
-                self.answer = None;
+                self.cancel_answer();
             }
         }
     }
@@ -1133,7 +1164,7 @@ pub struct CardView {
     pub npc: crate::npc_generator::Generated,
     pub problems: Vec<crate::npc_generator::TableProblem>,
     pub sources: Vec<String>,
-    pub save_path: String,
+    pub save_path: Option<String>,
     /// `<name> is not saved. It is in Lookup. …`, while Lookup keeps its own NPC.
     pub kept_in_lookup: Option<String>,
     /// `Copy the marker`'s result shows.
@@ -1176,6 +1207,20 @@ impl WorldPage {
     /// The checks of the notes, read once per load of the index; `campaign` is the folder the
     /// repairs read from.
     pub fn refresh(&mut self, index: &ContentIndex, campaign: &Campaign) {
+        if let Some(error) = &mut self.card_error
+            && let Some(held) = self.held.held()
+            && (held.npc.name != error.name
+                || self
+                    .checks
+                    .as_ref()
+                    .is_none_or(|(seen, _)| *seen != index.generation()))
+        {
+            if held.path(index) == error.path {
+                error.name.clone_from(&held.npc.name);
+            } else {
+                self.card_error = None;
+            }
+        }
         self.refresh_checks(index, |path| {
             crate::library::note_path(&campaign.path, path)
                 .ok()
@@ -1288,7 +1333,8 @@ impl WorldPage {
     pub fn place(&self) -> Option<Place> {
         (self.selected.is_some() || self.view != View::Reader).then(|| Place {
             note: self.selected,
-            view: self.view,
+            list_visit: self.list_visit,
+            view: self.view(),
             layout: self.layout(),
             search: self.search.clone(),
             filter: self.filter(),
@@ -1299,7 +1345,8 @@ impl WorldPage {
 
     pub fn shows(&self, place: &Place) -> bool {
         self.selected == place.note
-            && self.view == place.view
+            && self.list_visit == place.list_visit
+            && self.view() == place.view
             && self.layout() == place.layout
             && self.search == place.search
             && self.show_resolved == place.resolved
@@ -1312,6 +1359,7 @@ impl WorldPage {
 
     pub fn open_place(&mut self, campaign: Uuid, place: &Place) {
         self.set_campaign(campaign);
+        self.list_visit = place.list_visit;
         self.show_list(place.layout);
         self.set_filter(place.filter.clone());
         self.search.clone_from(&place.search);
@@ -1354,6 +1402,16 @@ impl WorldPage {
     /// The note the filter last let in to show it, for a word under the bar.
     pub fn widened(&self) -> Option<&str> {
         self.list_view()?.widened.as_deref()
+    }
+
+    /// Clear the search and location scope only on request. Back restores both.
+    pub fn show_in_list(&mut self) {
+        self.list_visit += 1;
+        self.search.clear();
+        if matches!(self.layout(), Layout::Directory(Some(_))) {
+            self.show_list(Layout::Directory(None));
+        }
+        self.reveal = self.selected;
     }
 
     /// The one way a note's row comes into the list after any way in opened it: when the filter
@@ -1507,6 +1565,7 @@ impl WorldPage {
             && self.filter().is_empty()
             && self.new_kind.is_none()
             && self.held.held().is_none()
+            && self.answer.is_none()
             && self.error.is_none()
     }
 
@@ -1568,7 +1627,7 @@ impl WorldPage {
         ];
         let mut shown = Vec::new();
         for (view, title, detail, count) in rows {
-            let open = self.view == view;
+            let open = self.view() == view;
             if count == 0 && open && !self.kept_empty.contains(&view) {
                 self.kept_empty.push(view);
             }
@@ -1724,6 +1783,9 @@ impl WorldPage {
 
     /// The form's Cancel, or Escape in one of its fields.
     pub fn cancel_new(&mut self) {
+        if self.new_kind.is_some() {
+            self.error = None;
+        }
         self.new_kind = None;
         self.new_form = NewForm::default();
         self.focus_new_name = false;
@@ -1748,56 +1810,36 @@ impl WorldPage {
             "location" => crate::world::WorldType::LOCATION,
             other => crate::world::WorldType::from_words(other),
         };
-        let made = crate::world::create_placed(
+        match crate::world::create_placed(
             campaign,
             self.new_form.place.as_ref(),
             &self.new_form.name,
             &kind,
             "",
-        )
-        .map(|made| made.id);
-        self.made(made);
-    }
-
-    /// A new note was made, or not: the made note opens, or the error shows.
-    fn made(&mut self, made: Result<Uuid, String>) {
-        match made {
-            Ok(id) => {
-                self.selected = Some(id);
-                self.reveal = Some(id);
-                self.view = View::Reader;
-                // End only the draft that created this note.
-                if self.held.card().is_some() {
-                    self.marker_copied.owner_changed(&MarkerSlot);
-                    self.move_held(HeldMove::Saved);
-                } else {
-                    self.cancel_new();
-                }
-                self.error = None;
-                // A new note: its file is new to the index.
-                self.reload.add(crate::lookup::Changed::Everything);
+        ) {
+            Ok(made) => {
+                self.cancel_new();
+                self.made(made.id);
             }
             Err(error) => self.error = Some(error.into()),
         }
     }
 
+    /// Open the new note after its own form or card has ended.
+    fn made(&mut self, id: Uuid) {
+        self.open_note(id);
+        self.reload.add(crate::lookup::Changed::Everything);
+    }
+
     /// The held NPC's card, while it is the view.
     pub fn card(&self, index: &ContentIndex) -> Option<CardView> {
-        let Held {
-            npc,
-            problems,
-            sources,
-            ..
-        } = self.held.card()?;
+        let held = self.held.card()?;
+        let npc = &held.npc;
         Some(CardView {
             npc: npc.clone(),
-            problems: problems.clone(),
-            sources: sources.clone(),
-            save_path: crate::world::new_entry_path(
-                Some(index),
-                &npc.name,
-                &crate::world::WorldType::NPC,
-            ),
+            problems: held.problems.clone(),
+            sources: held.sources.clone(),
+            save_path: self.card_error.is_none().then(|| held.path(index)),
             kept_in_lookup: self
                 .lookup_npc
                 .as_ref()
@@ -1841,9 +1883,10 @@ impl WorldPage {
 
     /// A press in the held NPC's card.
     pub fn card_act(&mut self, act: CardAct, campaign: &Campaign, index: &ContentIndex) {
-        let Some(Held { npc, .. }) = self.held.card() else {
+        let Some(held) = self.held.card() else {
             return;
         };
+        let npc = &held.npc;
         // `Undo reroll all` is the card's until its next change.
         if !matches!(act, CardAct::CopiedMarker | CardAct::UndoReroll) {
             self.rerolled.end();
@@ -1851,17 +1894,27 @@ impl WorldPage {
         match act {
             // Each press is a new result, ahead of the older one it replaces.
             CardAct::CopiedMarker => self.marker_copied.record(MarkerCopied(npc.name.clone())),
-            CardAct::Save => {
-                let made = crate::world::create_placed(
-                    campaign,
-                    self.held.card().and_then(|held| held.place.as_deref()),
-                    &npc.name,
-                    &crate::world::WorldType::NPC,
-                    &npc.details(),
-                )
-                .map(|made| made.id);
-                self.made(made);
-            }
+            CardAct::Save => match crate::world::create_placed(
+                campaign,
+                held.place.as_deref(),
+                &npc.name,
+                &crate::world::WorldType::NPC,
+                &npc.details(),
+            ) {
+                Ok(made) => {
+                    self.marker_copied.owner_changed(&MarkerSlot);
+                    self.move_held(HeldMove::Saved);
+                    self.made(made.id);
+                }
+                Err(words) => {
+                    self.error = None;
+                    self.card_error = Some(CardError {
+                        name: npc.name.clone(),
+                        path: held.path(index),
+                        words,
+                    });
+                }
+            },
             CardAct::Again => {
                 if let Some(before) = self.roll(index) {
                     self.rerolled.rerolled(before);
@@ -1898,6 +1951,10 @@ impl WorldPage {
             Some(PageError::Words(words)) => {
                 Some((words, self.new_kind.is_some() || self.card_shown()))
             }
+            None if self.card_shown() => self
+                .card_error
+                .as_ref()
+                .map(|error| (error.words.as_str(), true)),
             _ => None,
         }
     }
@@ -2019,7 +2076,7 @@ impl WorldPage {
     ) -> Vec<design::outcome::plain::PlainLine<crate::world::FooterAct>> {
         let frame = design::outcome::PaneFrame::new();
         let mut messages = Messages::new();
-        match (item, self.view) {
+        match (item, self.view()) {
             (_, View::Questions) => self.questions_messages(&frame, &mut messages, campaign),
             (Some(item), _) => {
                 self.reader
@@ -2043,7 +2100,6 @@ impl WorldPage {
     ) -> Vec<design::outcome::plain::PlainLine<crate::world::FooterAct>> {
         let frame = design::outcome::PaneFrame::new();
         let mut messages: Messages<'_, crate::world::FooterAct> = Messages::new();
-        let form = self.new_kind.is_some() || self.card_shown();
         if let Some(Held { npc, .. }) = self.held.card() {
             if let Some(name) = self.lookup_npc.as_ref().filter(|_| self.lookup_kept) {
                 messages.outcome(Notice::new(crate::world::said(&kept_in_lookup(
@@ -2063,11 +2119,9 @@ impl WorldPage {
                 }));
             }
         }
-        if let Some(PageError::Words(error)) = &self.error
-            && form
-        {
+        if let Some((error, true)) = self.error_words() {
             messages.outcome(FaultMessage::new(&crate::world::ReaderFault::Action(
-                error.clone(),
+                error.to_owned(),
             )));
         }
         messages.into_plain()
@@ -2122,11 +2176,7 @@ impl WorldPage {
     /// new load of the notes.
     pub fn take_nav(&mut self, nav: Nav, index: &ContentIndex) {
         match nav {
-            Nav::Item(position) => {
-                self.selected = Some(index.items[position].entry.id);
-                self.reveal = self.selected;
-                self.view = View::Reader;
-            }
+            Nav::Item(position) => self.open_note(index.items[position].entry.id),
             Nav::Missing(words) => self.ask_lookup = Some(words),
             Nav::Reload(id) => {
                 self.reload.add(index.changed_note(id));
@@ -2141,9 +2191,12 @@ impl WorldPage {
         self.selected
     }
 
-    /// The view, for a check.
+    /// Answer shares its tab and history entry with Open questions.
     pub fn view(&self) -> View {
-        self.view
+        match self.view {
+            View::Answer => View::Questions,
+            view => view,
+        }
     }
 }
 

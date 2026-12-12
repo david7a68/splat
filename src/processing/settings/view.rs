@@ -169,7 +169,7 @@ impl ProcessingSettings {
                 inputs,
             }) => Recorder::Found {
                 help: format!(
-                    "Records with {}, as 16 kHz mono WAV in the campaign folder.",
+                    "Records with {} as 16 kHz mono WAV. Audio goes to Recordings in the session folder.",
                     tool.name()
                 ),
                 inputs: tool.can_choose_input().then(|| {

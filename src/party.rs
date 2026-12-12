@@ -48,12 +48,11 @@ pub struct PartyHeader {
 }
 
 impl PartyHeader {
-    pub fn of(party: &PartyState, connected: bool, linked: bool) -> Self {
+    pub fn of(party: &PartyState, connected: bool, linked: bool, showing_sheet: bool) -> Self {
         let reader = &party.reader;
-        let ready = party.combat.ready();
-        let fetched = reader
-            .selected
-            .as_ref()
+        let selected = party.selected_sheet().filter(|_| showing_sheet);
+        let ready = selected.is_some() && party.combat.ready();
+        let fetched = selected
             .and_then(|id| reader.sheet(id))
             .filter(|_| !ready)
             .map(|record| format!(" · Fetched {}", record_age(record)))
@@ -67,10 +66,9 @@ impl PartyHeader {
         } else {
             None
         };
-        let checked =
-            reader.selected.as_ref().is_some_and(|id| {
-                reader.online_ids.contains(id) && !reader.errors.contains_key(id)
-            }) && reader.error.is_none();
+        let checked = selected
+            .is_some_and(|id| reader.online_ids.contains(id) && !reader.errors.contains_key(id))
+            && reader.error.is_none();
         let (icon, word) = if !connected {
             (icons::OFFLINE, "Not connected")
         } else if ready {

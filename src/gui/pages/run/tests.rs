@@ -1637,9 +1637,16 @@ fn run_correct_sync_editor() {
         line.contains("Iselle Marrowind") && line.contains("Dexterity"),
         "Space rolls Dexterity for Iselle: {line}"
     );
+    shell.update_app(|app| {
+        let sheet = app.encounters.run_mut().unwrap().sheet.as_mut().unwrap();
+        crate::gui::pages::party::tests::add_cantrip(std::sync::Arc::make_mut(sheet));
+    });
+    shell.click("id:run-sheet-pages-Spells");
+    crate::gui::pages::party::tests::read_cantrip(&mut shell);
+    shell.capture("party-from-run__04-cantrip__1200x1600");
     shell.click("id:run-sheet-pages-Actions");
     let attack = shell.read_run(|run| run.chips(run.panel_row())[0].clone());
-    crate::gui::pages::party::tests::tab_to_attack(&mut shell, &attack.label);
+    crate::gui::pages::party::tests::tab_to_entry(&mut shell, &attack.label);
     shell.press("space");
     assert!(shell.read_run(|run| {
         run.armed_view()

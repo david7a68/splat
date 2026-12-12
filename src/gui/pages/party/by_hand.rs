@@ -11,7 +11,7 @@ use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, div,
     prelude::FluentBuilder, px,
 };
-use splat_party::members::{Draft, Field};
+use splat_party::members::{Draft, Field, Prompt, SAVE_OR_DISCARD};
 
 /// The pane, or `None` while no form is open.
 pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
@@ -152,6 +152,34 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
     if let Some(error) = &draft.error {
         column = column.child(kit::Message::new(kit::Tone::Error, error.clone()));
     }
+    column = match &draft.prompt {
+        Prompt::None => column,
+        Prompt::Stay => column.child(kit::Message::new(kit::Tone::Info, SAVE_OR_DISCARD)),
+        Prompt::Changed(words) => {
+            column.child(kit::Message::new(kit::Tone::Warning, words.clone()))
+        }
+        Prompt::ConfirmDiscard(words) => {
+            let owner = draft.of();
+            column.child(
+                kit::Message::new(kit::Tone::Warning, words.clone())
+                    .actions_under()
+                    .action(
+                        kit::Button::secondary("party-hand-keep", "Keep editing").on_click(
+                            kit::clicked(cx, move |root| {
+                                root.app.party.by_hand.answer_discard(owner, false);
+                            }),
+                        ),
+                    )
+                    .destructive(
+                        kit::Button::destructive("party-hand-confirm", "Discard anyway").on_click(
+                            kit::clicked(cx, move |root| {
+                                root.app.party.by_hand.answer_discard(owner, true);
+                            }),
+                        ),
+                    ),
+            )
+        }
+    };
     Some(
         column
             .child(div().flex_1().min_h_0().child(kit::scroll_column(

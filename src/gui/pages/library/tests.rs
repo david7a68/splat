@@ -68,6 +68,16 @@ fn open_name(shell: &mut Shell) -> Option<String> {
     shell.read_app(|app| app.library.open_name().map(str::to_owned))
 }
 
+fn fireball_matches(shell: &mut Shell) {
+    shell.expect_bounds("Fireball · Spell · Level 3", "a name hit keeps its facts");
+    assert!(
+        names_starting("Damage against Multiple Targets · ")
+            .iter()
+            .any(|row| row.contains("casts Fireball")),
+        "a prose hit shows the passage that matched"
+    );
+}
+
 #[test]
 fn library_browse() {
     let mut shell = Shell::new("library-browse", Seed::Empty);
@@ -88,6 +98,7 @@ fn library_browse() {
     search(&mut shell, "fireball");
     open_row(&mut shell, "Fireball · ");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
+    fireball_matches(&mut shell);
     shell.capture("library-browse__04-spell__1200x800");
     search(&mut shell, "wizard");
     open_row(&mut shell, "Wizard · Class");
@@ -366,6 +377,13 @@ fn library_author() {
     shell.capture("library-author__10b-folder-suggestions__1200x800");
     shell.click("Beasts/Ash");
     assert_eq!(form(&mut shell).1, "Beasts/Ash");
+    shell.press("escape");
+    assert!(!shell.read_app(|app| app.library.forms().1));
+    shell.click("id:library-new");
+    assert_eq!(
+        form(&mut shell),
+        ("Cinder Hound".into(), "Beasts/Ash".into())
+    );
     shell.click_through(&["Suggestions for Folder", "Main folder"]);
     assert_eq!(form(&mut shell).1, "");
     shell.click_through(&["Suggestions for Folder", "Creatures"]);
@@ -399,6 +417,7 @@ fn library_author() {
         Some("Cinder Hound".to_owned())
     );
     assert!(shell.library_source_open());
+    assert!(!shell.read_app(|app| app.library.campaign_draft()));
     shell.capture("library-author__11-new-entry-created__1200x800");
     // A package creature offers Make NPC note, waiting with the step that makes it possible.
     show_action(&mut shell, "Make NPC note");
@@ -484,6 +503,16 @@ fn library_author_small() {
     shell.capture("library-author__01-local-package__960x640");
     shell.click("Edit Markdown");
     shell.capture("library-author__02-edit-markdown__960x640");
+    shell.type_in("id:library-new", "Ember cat");
+    shell.press("escape");
+    let mut shell = shell.reopen("library-author");
+    library(&mut shell);
+    shell.click("id:library-new");
+    shell.update(|root, _, _| {
+        let app = &mut root.app;
+        let draft = app.library.new_entry_view(&app.campaigns).unwrap();
+        assert_eq!(draft.name, "Ember cat");
+    });
 }
 
 /// The fixture package's folder.
@@ -781,6 +810,66 @@ fn library_scope() {
         "the two creatures read side by side"
     );
     shell.capture("library-scope__05-compare-in-lookup__1200x800");
+
+    // A first visit through Lookup must not require an earlier visit through the rail.
+    let mut cold = Shell::new("library-first-visit", Seed::Campaign);
+    assert!(!cold.read_app(|app| app.library.loaded()));
+    cold.press("ctrl-k");
+    cold.expect_index();
+    cold.type_text("Cinder Wolf");
+    assert_eq!(cold.lookup_entry_name().as_deref(), Some("Cinder Wolf"));
+    cold.click("Open in Library");
+    assert_eq!(cold.page(), Page::Library);
+    loaded(&mut cold);
+    assert_eq!(
+        cold.read_app(|app| app.library.open_file()),
+        Some(package_folder(&mut cold).join("Creatures/Cinder Wolf.md")),
+        "the first press opens the requested package file"
+    );
+    assert!(!cold.library_source_open());
+    cold.capture("library-scope__06-first-visit-from-lookup__1200x800");
+
+    // Opening an entry reveals its reader over either form. Neither form loses its words.
+    cold.click("id:nav-lookup");
+    scope(&mut cold, "Ashen Marches");
+    let open_from_form = |shell: &mut Shell, name: &str| {
+        shell.press("ctrl-k ctrl-a");
+        shell.type_text(name);
+        assert_eq!(shell.lookup_entry_name().as_deref(), Some(name));
+        shell.click_through(&["Open in Library", "id:nav-lookup"]);
+        assert_eq!(open_name(shell).as_deref(), Some(name));
+        assert!(reader_shows(shell, name));
+    };
+    cold.type_in("id:library-new", "Smoke Drake");
+    open_from_form(&mut cold, "Ember Cultist");
+    cold.click_through(&["Packages", "Manage packages…"]);
+    cold.type_text("Smoke Coast");
+    open_from_form(&mut cold, "Cinder Wolf");
+    cold.click("id:library-new");
+    cold.update(|root, _, _| {
+        let app = &mut root.app;
+        let entry = app.library.new_entry_view(&app.campaigns).unwrap();
+        assert_eq!(entry.name, "Smoke Drake");
+    });
+    cold.press("alt-left");
+    assert!(reader_shows(&mut cold, "Ember Cultist"));
+    cold.click_through(&["Packages", "Manage packages…"]);
+    cold.update(|root, _, _| {
+        let app = &mut root.app;
+        let package = app.library.package_form_view(&app.campaigns);
+        assert_eq!(package.name, "Smoke Coast");
+    });
+    cold.press("alt-right");
+    assert!(reader_shows(&mut cold, "Cinder Wolf"));
+
+    // An automatic search selection leaves the form alone until the DM opens a row.
+    cold.click("id:library-new");
+    search(&mut cold, "Ember Cultist");
+    assert!(cold.has_target("Create entry"));
+    open_row(&mut cold, "Ember Cultist · ");
+    assert!(reader_shows(&mut cold, "Ember Cultist"));
+    cold.click_through(&["Packages", "Manage packages…", "About Ashen Marches"]);
+    assert!(reader_shows(&mut cold, "Ashen Marches"));
 }
 
 #[test]
@@ -807,6 +896,24 @@ fn library_file_fault() {
         "a file that cannot be read has no Markdown to edit"
     );
     shell.capture("library-file-fault__01-package-file-not-text__1200x800");
+    let other = shell.campaign().path.join("Creatures/Cinder Wolf.md");
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::write(
+        &other,
+        crate::library::note_text("Camp watch", "rule", None),
+    )
+    .unwrap();
+    reload(&mut shell);
+    search(&mut shell, "Ash Exposure");
+    open_row(&mut shell, "Ash Exposure · ");
+    shell.click("1 file needs fixing");
+    assert!(!names_starting("Ashen Marches · Creatures/Cinder Wolf.md: ").is_empty());
+    shell.press("enter");
+    assert_eq!(
+        shell.read_app(|app| app.library.open_file()),
+        Some(path.clone())
+    );
+    shell.expect_bounds("Try again", "the menu opens the unreadable file");
     // The file reads again outside Splat; Try again reads it.
     std::fs::write(&path, &text).unwrap();
     shell.click("Try again");
@@ -845,6 +952,18 @@ fn package_manifest_broken() {
     assert!(drawn() > before, "the open menu makes its rows");
     shell.capture("package-manifest-broken__01b-issues-menu__1200x800");
     shell.press("escape");
+    scope(&mut shell, "Everything");
+    shell.click("1 file needs fixing");
+    let issue = crate::gui::kit::probe::first_name(|name| {
+        name.contains("Module.md: Line ") && name.contains("opens a list")
+    })
+    .expect("the menu names the file and the correction");
+    shell.click(&issue);
+    assert_eq!(
+        shell.read_app(|app| app.library.open_file()),
+        Some(manifest.clone())
+    );
+    assert!(shell.library_search().is_empty());
     // Fixed outside Splat: Reload from disk reads it, and the count goes.
     std::fs::write(&manifest, text).unwrap();
     reload(&mut shell);
@@ -1264,6 +1383,7 @@ fn library_find() {
     let mut shell = Shell::sized("library-find", Seed::Empty, 960.0, 1080.0);
     library(&mut shell);
     search(&mut shell, "fireball");
+    fireball_matches(&mut shell);
     shell.click("Filter entries");
     shell.capture("library-find__00-filter__960x1080");
     shell.press("escape");
@@ -1458,6 +1578,36 @@ fn creature_filter() {
     assert_eq!(list_heading(&mut shell), (Some("Matches"), 9));
     assert!(shell.has_target("Aboleth · Creature · CR 10"));
     shell.capture("creature-filter__01-underdark-aberrations__1200x800");
+
+    // An explicit destination takes precedence over the current filters. Each
+    // history step keeps the entry with the facts that exposed it.
+    shell.click("Aboleth · Creature · CR 10");
+    let before = shell.read_app(|app| app.library.filter());
+    shell.press("ctrl-k");
+    shell.expect_index();
+    shell.type_text("Wolf");
+    assert_eq!(shell.lookup_entry_name().as_deref(), Some("Wolf"));
+    shell.click("Open in Library");
+    shell.click("id:nav-lookup");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Wolf"));
+    let wolf = shell.read_app(|app| app.library.selected().unwrap());
+    let wider = shell.read_app(|app| app.library.filter());
+    assert_ne!(wider, before);
+    assert!(shell.has_target("Remove filter Type: Aberration"));
+    assert!(shell.has_target("Remove filter Type: Beast"));
+    shell.capture("creature-filter__01b-open-wolf__1200x800");
+    shell.press("alt-left");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Aboleth"));
+    assert_eq!(shell.read_app(|app| app.library.filter()), before);
+    shell.press("alt-right");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Wolf"));
+    assert_eq!(shell.read_app(|app| app.library.filter()), wider);
+    shell.press("alt-left");
+    shell.update_app(move |app| assert!(app.library.open_link(wolf)));
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Wolf"));
+    assert_eq!(shell.read_app(|app| app.library.filter()), wider);
+    shell.press("alt-left");
+    assert_eq!(list_heading(&mut shell), (Some("Matches"), 9));
 
     // Removing the Type chip keeps the habitat; Clear filters goes away with one value left.
     shell.click("Remove filter Type: Aberration");
@@ -3023,6 +3173,11 @@ fn package_file_changed() {
     assert!(names_starting("Undo discard").is_empty());
     let fault = broken.find("splat_kind: [").unwrap();
     let editor = shell.expect_bounds("Markdown editor", "the editor");
+    let save = shell.expect_bounds("id:library-save", "the Save button");
+    let problem = shell
+        .text_bounds(|line| line.contains("Line 4 opens a list"))
+        .expect("the YAML correction");
+    assert!(save.bottom() <= problem.top() && problem.bottom() <= editor.top());
     let place = shell.update(move |root, _, cx| {
         let (_, handle) = root.pages.library.editor.as_ref().expect("the editor");
         handle.bounds_at(fault, cx)
@@ -3313,6 +3468,22 @@ fn library_navigation() {
         "a link to its own heading jumps in a file whose id and path a copy has: {down:?}"
     );
     open_row(&mut shell, "Ash Exposure · ");
+    let position =
+        |shell: &mut Shell| shell.read(|root| root.pages.library.reader_scroll.offset().y);
+    assert_eq!(position(&mut shell), offset, "the rule keeps its own place");
+    shell.press("alt-left");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
+    assert_eq!(position(&mut shell), down);
+    shell.press("alt-right");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ash Exposure"));
+    assert_eq!(position(&mut shell), offset);
+    shell.press("alt-left");
+    open_row(&mut shell, "Cinder Wolf · ");
+    assert_eq!(position(&mut shell), px(0.0));
+    shell.press("alt-left");
+    assert_eq!(open_name(&mut shell).as_deref(), Some("Ashfall"));
+    assert_eq!(position(&mut shell), down);
+    open_row(&mut shell, "Ash Exposure · ");
     shell.update(|root, _, _| {
         root.pages
             .library
@@ -3350,6 +3521,7 @@ fn library_navigation() {
             "a link that opens its entry jumps to the heading {heading}"
         );
         shell.press("alt-left");
+        assert_eq!(position(&mut shell), gpui::px(0.), "Back restores the rule");
         shell.update(|root, _, _| {
             root.pages
                 .library

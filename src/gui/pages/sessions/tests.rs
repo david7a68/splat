@@ -1016,6 +1016,21 @@ fn session_recording_states() {
         !shell.read_app(|app| app.sessions.recording_saved_shown()),
         "the stop's result ended when the DM left the tab"
     );
+    let wolves = "Add to timeline: Wolves at the bridge (0)";
+    let marker_positions = |shell: &mut Shell, action: &str| {
+        let first = shell.expect_bounds(action, "the first marker’s action");
+        let next =
+            shell.expect_bounds("Add to timeline: Rest at the mill (1)", "the second marker");
+        (first.left(), next.top() - first.top())
+    };
+    let before = marker_positions(&mut shell, wolves);
+    shell.click(wolves);
+    let after = marker_positions(&mut shell, "On the timeline");
+    // The probe measures inside the button’s border. The status link has none.
+    let edge = crate::gui::theme::HAIRLINE_WIDTH;
+    assert!((after.0 - before.0).abs() <= edge && (after.1 - before.1).abs() <= edge);
+    shell.click("Undo add Wolves at the bridge");
+    assert_eq!(marker_positions(&mut shell, wolves), before);
     shell.click("Add to timeline: Rest at the mill (1)");
     assert!(shell.has_target("Undo add Rest at the mill"));
     // Step 24: the marker's rest is on the Timeline, after the fight played in this session.
@@ -1238,6 +1253,23 @@ fn session_recording_states() {
         Some("The synced summary."),
         "a sync while the Process again dialog is open stays"
     );
+    let failed = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            app.sessions
+                .alert_words()
+                .any(|word| word == "Processing failed")
+        })
+    };
+    assert!(failed(&mut shell), "the failed replacement raised an alert");
+    let other = recording.with_file_name("Morning.wav");
+    std::fs::copy(&recording, &other).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.simulate_recordings_read());
+    let other_menu = format!("id:recording-menu-button-{}", other.display());
+    shell.click_through(&[&other_menu, "Delete…", "Delete recording"]);
+    assert!(
+        !other.exists() && failed(&mut shell),
+        "a different deletion keeps the failure"
+    );
     // Delete removes the files as the dialog saw them: a summary that a sync changes after the
     // DM chose Delete stays, and the result names it.
     shell.click(&menu);
@@ -1272,7 +1304,48 @@ fn session_recording_states() {
         data.join("Trash/files").join(&*audio).exists(),
         "the audio is in the Trash"
     );
+    assert!(!failed(&mut shell), "deleting the audio retired its alert");
     shell.capture("session-recording__36-recording-delete-kept__1200x800");
+
+    // A note comparison can replace the entire Recordings tab during a live recording.
+    let mut shell = Shell::new("session-recording-conflict", Seed::Campaign);
+    let outside = external_sessions(&mut shell);
+    new_session_on_page(&mut shell, "Night watch");
+    shell.update_app(|app| app.processing.simulate_input("table.mic"));
+    shell.click("Record");
+    let storage = outside.path().join(crate::sessions::RECORDINGS);
+    assert!(shell.has_text(|text| text.contains(&*storage.to_string_lossy())));
+    shell.click("Start recording");
+    set_note(&mut shell, "Keep this draft.");
+    shell.click("id:session-tabs-Recordings 1");
+    shell.update_and_notify(|root| {
+        root.app.sessions.simulate_disk_change();
+        root.app.sessions.flush();
+    });
+    assert!(shell.read_app(|app| app.sessions.gv_conflict()));
+    shell.expect_unclipped("Stop recording");
+    assert!(shell.shows_text("Waiting for sound"));
+    shell.capture("session-recording__37-conflict-live__1200x800");
+    shell.update_and_notify(|root| root.app.sessions.simulate_recorder_health(Health::Stalled));
+    assert!(shell.has_text(|words| words.contains("stopped saving audio")));
+    shell.capture("session-recording__38-conflict-stalled__1200x800");
+    let stop = shell.expect_unclipped("Stop recording");
+    assert!(
+        (0..80).any(|_| {
+            shell.press("tab");
+            crate::gui::kit::probe::focused()
+                .is_some_and(|(focus, _)| focus.contains(&stop.center()))
+        }),
+        "Tab reaches Stop without choosing either note"
+    );
+    shell.press("enter");
+    assert!(shell.read_app(|app| !app.sessions.recording() && app.sessions.gv_conflict()));
+    let session = shell.selected_session().unwrap();
+    let recordings = crate::sessions::list_recordings(outside.path(), session);
+    assert_eq!(recordings.len(), 1);
+    assert!(recordings[0].path.starts_with(storage));
+    shell.click_through(&["Settings", "Recording and processing"]);
+    assert!(shell.has_text(|words| words.contains("Recordings in the session folder")));
 }
 
 #[test]
@@ -1415,6 +1488,30 @@ fn session_carry_over_offered() {
             .is_some()),
         "the refused Forward kept The Crossing ahead"
     );
+
+    let mut narrow = Shell::sized("session-long-link", Seed::Campaign, 960., 1080.);
+    let title = "The Road to the Burning Shrine beyond the Grey Marches and the Salt Sea";
+    new_session_on_page(&mut narrow, title);
+    let from = narrow.selected_session();
+    set_note(
+        &mut narrow,
+        "## What happened\n\nA bell rang.\n\n## Open threads\n\n- [ ] Find the bell.\n",
+    );
+    new_session(&mut narrow, "The crossing");
+    narrow.press("ctrl-k");
+    narrow.capture("session-carry-over__02-long-link__960x1080");
+    let link = narrow.expect_unclipped(&format!("Session 1: {title}"));
+    let carry = narrow.expect_unclipped("Carry over");
+    assert!(
+        link.right() < carry.left(),
+        "a long title leaves Carry over in view"
+    );
+    narrow.click("id:last-time-link");
+    assert_eq!(
+        narrow.selected_session(),
+        from,
+        "the shortened link opens the full note"
+    );
 }
 
 #[test]
@@ -1473,12 +1570,47 @@ fn recording_banner_priority() {
         "the open session has its unprocessed recording"
     );
     shell.capture("recording-banner-priority__01-failed-elsewhere-with-unprocessed-row__1200x800");
+    // The banner owns the earlier recording's complete transcript. The row below
+    // it has fresh audio. Changing the saved service must update both disclosures.
+    shell.update_and_notify(|root| {
+        let settings = &mut root.app.processing;
+        settings.choose_service(crate::credentials::KeySlot::Llm, "Anthropic");
+        settings.save_settings();
+    });
+    let disclosure = |text: &str| {
+        text.contains("api.anthropic.com") && text.contains("The audio is not sent again.")
+    };
+    assert!(
+        shell.has_text(disclosure),
+        "the retry names the new service and excludes audio"
+    );
+    assert!(
+        shell.has_text(
+            |text| text.contains("Save an API key for the transcript and summary service")
+        )
+    );
+    let transcript = crate::processing::transcript_path(&failed);
+    let before = std::fs::read(&transcript).unwrap();
+    shell.click("Continue processing");
+    assert_eq!(std::fs::read(&transcript).unwrap(), before);
+    assert!(
+        shell.has_target("Continue processing"),
+        "the blocked retry did not start"
+    );
+    shell.capture("recording-banner-priority__02-settings-blocked__1200x800");
+    shell.update_and_notify(|root| root.app.processing.simulate_keys());
+    assert!(shell.has_text(disclosure));
     // Continue processing makes only the results that are not there: a summary the DM wrote
     // while the banner waited stays byte for byte.
     let summary = failed.with_extension("summary.md");
     let own = "---\nsummary_model: \"test\"\n---\n\nThe DM’s own recap.\r\n";
     std::fs::write(&summary, own).expect("the DM’s summary");
     shell.click("Continue processing");
+    assert_ne!(
+        std::fs::read(&transcript).unwrap(),
+        before,
+        "the enabled retry ran"
+    );
     assert_eq!(
         std::fs::read_to_string(&summary).ok().as_deref(),
         Some(own),
@@ -7525,7 +7657,7 @@ fn find_in_the_note() {
         0,
         "a closed menu makes no items"
     );
-    shell.click("Outline");
+    shell.click("Headings");
     assert!(
         crate::gui::kit::menu::ITEMS_MADE.get() > 0,
         "the open menu makes its items"
@@ -8121,6 +8253,10 @@ fn planner_and_play_keep_different_places() {
             "outline move is a text step"
         );
         shell.click("Crossing");
+        shell.expect_bounds(
+            "Heading",
+            "adding a heading differs from adding a plan scene",
+        );
         shell.click("id:outline-add");
         assert!(
             note_words(&mut shell).contains("Slow.\n\n## New scene\n\n## Tower"),
@@ -8131,6 +8267,15 @@ fn planner_and_play_keep_different_places() {
         shell.click("Play session");
         assert_eq!(shell.page(), Page::Screen);
         shell.capture(&format!("planner__02-play__{dims}"));
+        shell.click("Expand section");
+        shell.expect_bounds(
+            "Shrink section",
+            "the expanded section can return to its normal height",
+        );
+        shell.capture(&format!("planner__05-expanded__{dims}"));
+        shell.click_through(&["Shrink section", "Hide section"]);
+        shell.expect_no_target("Expand section", "the hidden section has no size controls");
+        shell.click("Show section");
         shell.click("Prep");
         shell.click("Tower");
         shell.click("Return to play");
@@ -8175,6 +8320,30 @@ fn planner_and_play_keep_different_places() {
                 .any(|(text, _)| text.contains("Watch the hill")),
             "moving a scene past another of the same name keeps the live scene"
         );
+        shell.expect_bounds(
+            "Tower · 2 of 2",
+            "the live button distinguishes both headings",
+        );
+        shell.click("id:play-current");
+        shell.expect_bounds("Tower · 2 of 2 (checked)", "the current section is marked");
+        shell.capture(&format!("planner__06-headings__{dims}"));
+        shell.press("up enter");
+        shell.settle();
+        assert!(
+            shell.has_target("Tower · 1 of 2")
+                && shell.has_text(|line| line.contains("The other hill."))
+        );
+        shell.click("id:play-current");
+        shell.expect_bounds(
+            "Tower · 1 of 2 (checked)",
+            "the menu follows the keyboard choice",
+        );
+        shell.press("down enter");
+        shell.settle();
+        assert!(
+            shell.has_target("Tower · 2 of 2")
+                && shell.has_text(|line| line.contains("Watch the hill."))
+        );
         shell.click("Prep");
         set_note(&mut shell, initial);
         shell.settle();
@@ -8198,6 +8367,20 @@ fn planner_and_play_keep_different_places() {
         );
         shell.click("Read last time beside this note");
         shell.capture(&format!("planner__03-previous__{dims}"));
+        shell.expect_bounds(
+            "Notes and last time",
+            "the tab identifies both visible panes",
+        );
+        assert!(
+            shell.shows_text("Read only"),
+            "the previous note cannot be edited"
+        );
+        let words = note_words(&mut shell);
+        shell.click("Close previous session");
+        shell.expect_no_target("Close previous session", "the previous reader closed");
+        assert_eq!(shell.selected_session(), next);
+        assert_eq!(note_words(&mut shell), words);
+        shell.click("Read last time beside this note");
         assert!(
             shell
                 .texts()
@@ -8213,6 +8396,13 @@ fn planner_and_play_keep_different_places() {
             shell.read_app(|app| app.sessions.gv_selected()),
             next,
             "prep remembers the other draft"
+        );
+        shell.click("Open in prep");
+        assert_eq!(shell.page(), Page::Sessions);
+        assert_eq!(
+            shell.selected_session(),
+            live,
+            "the lower action opens the live note in prep"
         );
     }
 }
@@ -8276,7 +8466,7 @@ fn storylines_from_a_session_task_and_at_the_table() {
         shell.click("Play session");
         shell.settle();
         shell.expect_bounds(
-            "Record outcome for The seal",
+            "Log outcome for The seal · Court · A clerk might warn the judge.",
             "a resolved story can still prompt the DM",
         );
         shell.capture(&format!("story-prep__02-live__{width}x{height}"));
@@ -8287,7 +8477,21 @@ fn storylines_from_a_session_task_and_at_the_table() {
             next.origin,
             "the next reminder stays under the pointer"
         );
-        shell.click("Record outcome for The seal");
+        let second = "Log outcome for The seal · Court · Check the wax.";
+        shell.expect_bounds(second, "the name identifies the second prompt at Court");
+        if width == 960 {
+            use crate::gui::kit::probe;
+            assert!(
+                (0..32).any(|_| {
+                    shell.press("tab");
+                    probe::focused().is_some_and(|(focus, _)| Some(focus) == probe::find(second))
+                }),
+                "Tab reaches the second prompt"
+            );
+            shell.press("enter");
+        } else {
+            shell.click(second);
+        }
         shell.expect_bounds("Log and clear", "the live prompt opens the Log in Lookup");
         shell.insert_text("The seal is intact.");
         shell.capture(&format!("story-prep__03-lookup__{width}x{height}"));

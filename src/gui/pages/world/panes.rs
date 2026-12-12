@@ -33,24 +33,27 @@ pub(super) fn render(
     };
     kit::v_flex()
         .size_full()
-        .when_some(held, |column, name| column.child(held_row(&name, cx)))
+        .when_some(held, |column, name| {
+            column
+                .child(held_row(&name, cx))
+                .child(kit::rule().mb(theme::S))
+        })
         .child(div().flex_1().min_h_0().child(pane))
         .into_any_element()
 }
 
-/// The one row above another view while an unsaved generated NPC is held: `<name>`, the draft
-/// status `Unsaved NPC`, then `Show`.
+/// A separate draft above the reader. Its status comes before the NPC's name.
 fn held_row(name: &str, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = theme::colors();
     let row = kit::wrapping_row()
         .gap(theme::S)
         .pb(theme::S)
-        .child(kit::body_text(name.to_owned()))
         .child(kit::status(&kit::Status::new(
             icons::DRAFT,
             crate::world::UNSAVED_NPC,
             c.document.unsaved,
         )))
+        .child(kit::body_text(name.to_owned()))
         .child(kit::text(theme::Type::Body, c.muted, "·"))
         .child(
             kit::Link::new("world-held-show", "Show").on_click(kit::clicked(cx, |root| {
@@ -219,7 +222,7 @@ fn new_form(
             .on_escape(escape(cx));
         form = form.child(field_line(
             "Type (optional)",
-            Some("Leave empty for a plain note. For example: faction or quest.".into()),
+            Some("Leave empty for a plain note, or enter a type such as faction. For a quest, choose New, then Storyline.".into()),
             type_field,
             Some(create),
         ));
@@ -338,7 +341,9 @@ fn card_view(
         kit::Button::primary("world-card-save", "Save NPC")
     };
     column
-        .child(kit::secondary_text(format!("Will save {}", card.save_path)))
+        .when_some(card.save_path, |column, path| {
+            column.child(kit::secondary_text(format!("Will save {path}")))
+        })
         // One line that wraps: `Discard` on a line of its own keeps its words at the text edge
         // (`kit::button::line`).
         .child(kit::button::line(
@@ -455,9 +460,10 @@ fn checks(
                             },
                         ))
                         .child(div().flex_1().min_w_0().child(link))
-                        .when_some(tick, |row, tick| {
-                            row.child(answer_button(tick, at, &line.words, cx))
-                        })
+                        .when_some(
+                            tick.filter(|_| root.app.world_page.answer().is_none()),
+                            |row, tick| row.child(answer_button(tick, at, &line.words, cx)),
+                        )
                         .into_any_element()
                 } else {
                     link.into_any_element()
@@ -491,7 +497,7 @@ fn checks(
         }
         column
     };
-    if view == View::Questions {
+    if matches!(view, View::Questions | View::Answer) {
         let page = &root.app.world_page;
         let resolved = page.show_resolved;
         let found = if resolved {
@@ -499,7 +505,9 @@ fn checks(
         } else {
             &checks.questions
         };
-        if let Some((owner, question, words)) = page.answer() {
+        if view == View::Answer
+            && let Some((owner, question, words)) = page.answer()
+        {
             column = column
                 .child(kit::text(theme::Type::Display, c.text, "Answer"))
                 .child(kit::secondary_text(owner.to_owned()))
@@ -520,14 +528,19 @@ fn checks(
                         })),
                 )
                 .child(
-                    kit::h_flex()
+                    kit::wrapping_row()
                         .gap(theme::S)
                         .child(
-                            kit::Button::quiet("world-answer-cancel", "Cancel")
+                            kit::Button::quiet("world-answer-list", "All questions")
                                 .line_start()
                                 .on_click(kit::clicked(cx, |root| {
-                                    root.app.world_page.cancel_answer()
+                                    root.app.world_page.press_check_row(View::Questions)
                                 })),
+                        )
+                        .child(
+                            kit::Button::quiet("world-answer-cancel", "Cancel").on_click(
+                                kit::clicked(cx, |root| root.app.world_page.cancel_answer()),
+                            ),
                         )
                         .child(
                             kit::Button::secondary("world-answer-save", "Save answer")
@@ -556,6 +569,20 @@ fn checks(
                 })),
             )
             .child(kit::gap(theme::S));
+        if let Some((owner, question, _)) = page.answer() {
+            column = column
+                .child(kit::secondary_text(format!("Unfinished answer · {owner}")))
+                .child(kit::body_text(question.to_owned()))
+                .child(
+                    kit::Button::quiet("world-answer-resume", "Resume answer")
+                        .line_start()
+                        .on_click(kit::clicked(cx, |root| {
+                            root.pages.world.focus_answer = true;
+                            root.app.world_page.resume_answer();
+                        })),
+                )
+                .child(kit::rule().mb(theme::S));
+        }
         if found.is_empty() {
             column = column.child(note(
                 if resolved {

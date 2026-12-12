@@ -2343,6 +2343,8 @@ pub(crate) enum ChangeKind {
     Edit,
     /// One line that `Add to Log` added, in the DM's words.
     Log,
+    /// Log an outcome and remove the reminder in the same write.
+    LogAndClear,
     /// The marker `Add to roll tables` wrote above a table.
     RollTable,
 }
@@ -2375,6 +2377,10 @@ impl ChangeKind {
             Self::Identity(_) => UndoStep::of(Verb::Separate, file),
             Self::Edit => UndoStep::of(Verb::Change, note),
             Self::Log => UndoStep::of(Verb::Add, "Log line"),
+            Self::LogAndClear => {
+                const STEP: UndoStep = UndoStep::words("Undo log and clear");
+                STEP
+            }
             Self::RollTable => UndoStep::of(Verb::Add, "roll table"),
         }
     }
@@ -4372,32 +4378,38 @@ impl Reader {
     /// and writes only when the file still holds what it read. A failed write keeps the field
     /// and its words, and names the file.
     fn add_log_line(&mut self, campaign: &Campaign, item: &Item, words: &str) -> Option<Go> {
-        let line = self.stamped_line((campaign.id, item.entry.id), words);
+        let key = (campaign.id, item.entry.id);
+        let line = self.stamped_line(key, words);
+        let reminder = match self.held.log_fields.get(&key).map(|field| &field.source) {
+            Some(LogSource::Reminder(reminder)) => Some(reminder),
+            _ => None,
+        };
         let result = (|| {
             let written = self.held.texts.write(
                 campaign,
                 &item.entry.path,
                 Some(item.entry.id),
-                |before| match self
-                    .held
-                    .log_fields
-                    .get(&(campaign.id, item.entry.id))
-                    .map(|field| &field.source)
-                {
-                    Some(LogSource::Reminder(reminder)) => reminder.record(before, &line),
-                    _ => lines::add_log(before, &line),
+                |before| match reminder {
+                    Some(reminder) => reminder.record(before, &line),
+                    None => lines::add_log(before, &line),
                 },
             )?;
-            written.change(
-                campaign.id,
-                &item.entry.path,
-                format!("Added to {}’s Log.", item.entry.name),
-                ChangeKind::Log,
-            )
+            let (message, kind) = if reminder.is_some() {
+                (
+                    "Logged the outcome and cleared the reminder.".into(),
+                    ChangeKind::LogAndClear,
+                )
+            } else {
+                (
+                    format!("Added to {}’s Log.", item.entry.name),
+                    ChangeKind::Log,
+                )
+            };
+            written.change(campaign.id, &item.entry.path, message, kind)
         })();
         let go = self.written(result, (item, campaign));
         if go.is_some() {
-            self.held.log_fields.remove(&(campaign.id, item.entry.id));
+            self.held.log_fields.remove(&key);
         }
         go
     }

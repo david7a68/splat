@@ -394,6 +394,10 @@ impl Reading {
     pub fn id(&self) -> Uuid {
         self.id
     }
+
+    pub fn file(&self) -> &FileId {
+        &self.file
+    }
 }
 
 /// The reader pane this frame.
@@ -407,6 +411,7 @@ pub struct ReaderView {
     pub save_row: Option<SaveRowView>,
     pub editable: bool,
     pub notices: Vec<BodyNotice>,
+    pub repair_near_save: bool,
     pub disk: Option<DiskView>,
     /// The draft's words, shared: made once for each revision of the draft, so a frame that
     /// draws them copies none (`TextDraft::shared`).
@@ -533,6 +538,7 @@ impl Library {
 
     /// Note `at` of the notes as they are now is the open note (None: no note is open).
     pub(crate) fn set_open(&mut self, at: Option<usize>) {
+        self.cancel_restore();
         self.open_note = at
             .zip(self.loaded.as_ref())
             .map(|(at, l)| OpenNote::new(l.note_at(at)));
@@ -653,8 +659,10 @@ impl Library {
         let locked = self.page_locked();
         let no_place = Places::of(campaigns).create();
         let stopped_reading = self.stopped_reading();
-        let open_lock = match self.draft_reason() {
-            Some(_) if self.disk_change.is_none() => Some("Save or discard this entry first."),
+        let open_lock = match locked {
+            Some(_) if self.dirty() && self.disk_change.is_none() => {
+                Some("Save or discard this entry first.")
+            }
             reason => reason,
         };
         // The rows are kept with the link index's generation: a quiet frame makes none.
@@ -679,10 +687,7 @@ impl Library {
                 lines: Arc::clone(&rows.lines),
                 stopped: stopped_reading.as_ref().map(|(_, text)| text.clone()),
                 links: Arc::clone(&rows.links),
-                open_lock: (!rows.links.is_empty())
-                    .then_some(open_lock)
-                    .flatten()
-                    .map(str::to_owned),
+                open_lock: open_lock.map(str::to_owned),
             });
         let no_campaign = campaigns.active_campaign().is_none().then(|| {
             if campaigns.all().is_empty() {
@@ -750,17 +755,22 @@ impl Library {
         link: IssueLink,
         index: Option<&Arc<crate::lookup::ContentIndex>>,
     ) {
-        // A row drawn before a change of the rows (a load, a Remove, a fix) names no note now:
-        // the press does nothing.
-        let Some(at) = self
-            .loaded
-            .as_ref()
-            .and_then(|loaded| loaded.issue_note(link, index))
-        else {
+        // A draft or a load may have started since the menu opened.
+        if self.page_locked().is_some() {
+            return;
+        }
+        let Some(loaded) = &self.loaded else { return };
+        let Some(at) = loaded.issue_note(link, index) else {
             return;
         };
+        let note = &loaded.notes[at];
+        if note.is_manifest()
+            && let Owner::Package(module) = &note.owner
+        {
+            self.scope = Scope::Package(module.id);
+        }
+        self.form = Form::Closed;
         self.open_entry(at);
-        self.list_move = Some(ListMove::Reveal);
     }
 
     /// `Add campaign` or `Choose a campaign` under the header.
@@ -822,6 +832,16 @@ impl Library {
                 && kept.words == query
                 && kept.filter == filter
         };
+        if self.list_move == Some(ListMove::Restore)
+            && self
+                .matches
+                .as_ref()
+                .is_some_and(|(kept, _)| !found_for(kept))
+        {
+            // A new query supersedes Back's request for the previous one.
+            self.list_move = None;
+            self.restore_list = None;
+        }
         let keep = self.matches_scope == Some(scope)
             && self
                 .matches
@@ -984,10 +1004,14 @@ impl Library {
             self.selected_row = row;
             row
         });
-        let list_move = self.list_move.take().filter(|step| match step {
-            ListMove::Reveal => selected_row.is_some(),
-            ListMove::Restore => true,
-        });
+        // A saved top row can be a text match that the early list lacks.
+        let list_move = match self.list_move {
+            Some(ListMove::Restore) if pending => None,
+            _ => self
+                .list_move
+                .take()
+                .filter(|step| *step == ListMove::Restore || selected_row.is_some()),
+        };
         self.list_hidden = list_hidden;
         let _ = index;
         Some(ListView {
@@ -1031,14 +1055,32 @@ impl Library {
         index: Option<&crate::lookup::ContentIndex>,
     ) -> Option<EntryRow> {
         let loaded = self.loaded.as_ref()?;
-        let i = self.matches.as_ref()?.1.note(row)?;
+        let found = &self.matches.as_ref()?.1;
+        let i = found.note(row)?;
         let note = &loaded.notes[i];
-        let subtitle = row_subtitle(loaded, note, &loaded.subtitles()[i], self.scope, index);
+        let mut subtitle = row_subtitle(loaded, note, &loaded.subtitles()[i], self.scope, index);
+        let mut hover = format!("{}\n{}\n{}", note.name(), subtitle, note.path);
+        if let Some(words) = found.excerpt(i, note) {
+            hover.push('\n');
+            hover.push_str(words);
+            // A warning or a folder that distinguishes two owners keeps its place.
+            if !subtitle.contains(icons::WARN) && !subtitle.ends_with('/') {
+                let owner = match &note.owner {
+                    Owner::Builtin => BUILTIN_SHORT,
+                    owner => owner.source(),
+                };
+                subtitle = if subtitle.contains(&format!(" · {owner}")) {
+                    format!("{owner} · {words}")
+                } else {
+                    words.to_owned()
+                };
+            }
+        }
         Some(EntryRow {
             note: loaded.note_at(i),
             id: i,
             name: note.name().to_owned(),
-            hover: format!("{}\n{}\n{}", note.name(), subtitle, note.path),
+            hover,
             subtitle,
             selected: self.selected() == Some(i),
             entry: entry_file(note),
@@ -2279,6 +2321,13 @@ impl Library {
             }
         }
         self.page_messages(&frame, &mut messages, &results, campaigns);
+        // During a repair, the current line belongs with Save and the editor's caret.
+        // A manifest's recovery choices stay together with their message in the footer.
+        let repair_near_save = edit
+            && self.source
+            && note.error.is_some()
+            && repair_line.is_some()
+            && recovery.is_none();
         if edit {
             let repair = recovery.as_ref().filter(|_| note.error.is_some());
             let reason_tone = recovery
@@ -2290,7 +2339,7 @@ impl Library {
             let problem = repair_problem
                 .as_deref()
                 .or(repair.and(note.error.as_deref()));
-            if let Some(problem) = problem {
+            if let Some(problem) = problem.filter(|_| !repair_near_save) {
                 let fault = FaultMessage::new(&LibraryFault::Repair(problem, reason_tone));
                 messages.outcome(match repair {
                     Some((_, path, exists)) => {
@@ -2377,6 +2426,7 @@ impl Library {
                 save_row,
                 editable,
                 notices,
+                repair_near_save,
                 disk,
                 draft: draft_words,
                 link_choices,
@@ -2737,8 +2787,6 @@ impl Library {
             self.peek.is_some()
         } else {
             self.open_entry(index);
-            // Followed from the text, so the list may not show it yet.
-            self.list_move = Some(ListMove::Reveal);
             true
         }
     }
@@ -2938,11 +2986,16 @@ impl Library {
         self.new_entry.not_used = !self.new_entry.not_used;
     }
 
-    /// Cancel, or Escape: the New entry form closes.
-    pub fn close_new_entry(&mut self) {
-        self.new_entry = NewEntry::default();
+    /// Escape hides the form. Its fields still belong to this campaign's draft.
+    pub fn hide_new_entry(&mut self) {
         self.form = Form::Closed;
         self.new_error = None;
+    }
+
+    /// Cancel and successful creation finish this draft.
+    pub fn close_new_entry(&mut self) {
+        self.new_entry = NewEntry::default();
+        self.hide_new_entry();
     }
 
     /// Create entry (`new_entry`'s create).

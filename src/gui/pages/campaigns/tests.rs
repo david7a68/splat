@@ -16,6 +16,20 @@ fn campaign(name: &str) -> Shell {
     shell
 }
 
+fn save_label(shell: &mut Shell, button: &str) {
+    let bounds = shell.expect_bounds(button, "the Save button that owns Ctrl+S");
+    let keys: Vec<_> = shell
+        .texts()
+        .into_iter()
+        .filter(|(text, _)| text == "Ctrl+S")
+        .collect();
+    assert_eq!(keys.len(), 1, "one Save button owns the key: {keys:?}");
+    assert!(
+        bounds.contains(&keys[0].1.center()),
+        "{button} shows the key"
+    );
+}
+
 /// Link and folder: its blocks; Edit details opens the details form with the campaign's words;
 /// an edit of the session folder makes a draft that Discard ends.
 #[test]
@@ -138,6 +152,8 @@ fn link_and_folder() {
     shell.click("Packages");
     shell.expect_campaign_content();
     assert!(shell.shows_text("The campaign folder is missing."));
+    assert!(shell.shows_text(&active.path.display().to_string()));
+    assert!(!shell.has_text(|text| text.contains("moved or deleted outside Splat")));
     let choose = shell.expect_bounds("Choose its new folder…", "the first choice");
     let create = shell.expect_bounds("Create campaign folder", "the second");
     assert!(choose.left() < create.left(), "{choose:?} {create:?}");
@@ -372,6 +388,7 @@ fn packages_choose_and_discard() {
     // Ctrl+S saves the changed choices (issue #513).
     shell.click(&format!("id:content-use-{id}"));
     assert!(shell.read_app(|app| app.campaign_content.selections_changed()));
+    save_label(&mut shell, "Save selections");
     shell.press("ctrl-s");
     assert!(!shell.read_app(|app| app.campaign_content.selections_changed()));
     let saved = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns));
@@ -968,6 +985,7 @@ fn packages_repair_an_invalid_note() {
     shell.expect_bounds("Save repaired note", "Repair opens the editor");
     assert!(shell.has_target("Close repair"));
     shell.capture("campaign-content__12-repair-open__1200x800");
+    assert!(!shell.shows_text("Ctrl+S"), "neither Save can write yet");
     // A draft Save accepts: Unsaved, Save is the primary.
     let valid = crate::library::note_text("Broken", "rule", None);
     let edit = |shell: &mut Shell, words: String| {
@@ -978,6 +996,7 @@ fn packages_repair_an_invalid_note() {
     };
     edit(&mut shell, valid.clone());
     assert_eq!(open(&mut shell)[0].draft, valid);
+    save_label(&mut shell, "Save repaired note");
     shell.capture("campaign-content__13-repair-dirty__1200x800");
     // Discard: the file's text comes back, with its Undo in the footer.
     shell.click("Discard");

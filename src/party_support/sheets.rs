@@ -456,6 +456,15 @@ impl Party {
         }
     }
 
+    /// The linked selection on the Party page. A manual form hides the linked sheet
+    /// without changing the member whose sync may still have work to finish.
+    pub fn selected_sheet(&self) -> Option<&str> {
+        self.reader
+            .selected
+            .as_deref()
+            .filter(|_| self.by_hand.form.is_none() && !self.reader.members.is_empty())
+    }
+
     /// Open this member the next time the page shows: a member made by hand by its id, a
     /// linked member's sheet by its D&D Beyond id.
     pub fn choose(&mut self, id: String) {
@@ -813,18 +822,18 @@ pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
                     ""
                 }
             ),
-            2 => {
-                let mut words = Vec::new();
-                if def["level"].as_u64().is_some_and(|level| level > 0)
-                    && (v["prepared"] == true || v["alwaysPrepared"] == true)
-                {
-                    words.push("Prepared");
-                }
-                words.join(" · ")
+            2 if def["level"].as_u64().is_some_and(|level| level > 0)
+                && (v["prepared"] == true || v["alwaysPrepared"] == true) =>
+            {
+                "Prepared".into()
             }
+            2 => String::new(),
             _ => source.into(),
         };
         let mut extra = Vec::new();
+        if !meta.is_empty() {
+            extra.push(meta);
+        }
         if let Some(dice) = def["damage"]["diceString"].as_str() {
             extra.push(format!("Printed damage: {dice}"));
         }
@@ -860,26 +869,15 @@ pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
                 extra.push(format!("Casting time: {time} {unit}"));
             }
         }
-        let meta = if page == 2 && def["level"].as_u64() == Some(0) {
-            String::new()
-        } else if extra.is_empty() {
-            meta
-        } else {
-            [meta, extra.join(" · ")]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ")
-        };
         entries.push((
             name.into(),
-            meta,
+            extra.join(" · "),
             splat::character::description_text(desc),
             def["level"].as_u64(),
         ));
     };
     match page {
-        BACKGROUND_PAGE => {}
+        0 | BACKGROUND_PAGE => {}
         1 => {
             for (source, values) in d["actions"].as_object().into_iter().flat_map(|o| o.iter()) {
                 for v in array(values) {

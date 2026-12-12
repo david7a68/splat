@@ -10,7 +10,8 @@ use splat_content::recovery::Drafts;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-type Key = (Uuid, Uuid, Uuid);
+/// Keep a note's drafts together for the reader, including those from earlier sessions.
+type Key = (Uuid, Uuid, Uuid); // campaign, entry, session
 #[derive(Default)]
 pub(super) struct Fields {
     drafts: BTreeMap<Key, String>,
@@ -23,12 +24,12 @@ impl super::State {
         let fields = &mut self.threads.drafts;
         if let Some(saved) = drafts.restore::<Vec<(Uuid, Uuid, String)>>(KEY) {
             for (session, entry, words) in saved {
-                fields.entry((campaign, session, entry)).or_insert(words);
+                fields.entry((campaign, entry, session)).or_insert(words);
             }
         }
         let active: Vec<_> = fields
             .iter()
-            .filter_map(|(&(owner, session, entry), words)| {
+            .filter_map(|(&(owner, entry, session), words)| {
                 (owner == campaign).then_some((session, entry, words))
             })
             .collect();
@@ -37,7 +38,7 @@ impl super::State {
 }
 
 fn change(root: &mut SplatRoot, index: &ContentIndex, key: Key, edit: Edit) -> bool {
-    let (campaign, session, entry) = key;
+    let (campaign, entry, session) = key;
     let changed = root.app.campaigns.active_id() == Some(campaign)
         && root.app.sessions.change_thread(index, session, entry, edit);
     if changed {
@@ -60,12 +61,51 @@ pub(super) fn render(
     index: &ContentIndex,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let threads = root.app.sessions.open_threads(index)?;
+    let campaign = root.app.campaigns.active_id()?;
+    let threads = root.app.sessions.open_threads(index);
     let id = item.entry.id;
     let at = index.position(id)?;
-    let key = (root.app.campaigns.active_id()?, threads.session, id);
+    let current = threads.as_ref().map(|threads| threads.session);
+    let mut pending = root
+        .pages
+        .world
+        .threads
+        .drafts
+        .range((campaign, id, Uuid::nil())..=(campaign, id, Uuid::max()))
+        .filter(|(key, _)| Some(key.2) != current)
+        .peekable();
+    let has_pending = pending.peek().is_some();
+    if threads.is_none() && !has_pending {
+        return None;
+    }
     let mut column =
         kit::v_flex().child(kit::heading(kit::Heading::Section("Open threads"), false));
+    for (n, (&(_, _, session), words)) in pending.enumerate() {
+        let label = root
+            .app
+            .sessions
+            .gv_note_of(session)
+            .map_or_else(|| "Unavailable session".to_owned(), |note| note.label());
+        let copy = words.clone();
+        column = column
+            .child(kit::secondary_text(format!("Draft · {label}")))
+            .child(kit::body_text(words.clone()))
+            .child(
+                kit::Button::quiet(("world-thread-copy", n), "Copy thread")
+                    .name(format!("Copy thread from {label}"))
+                    .line_start()
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
+                    })),
+            );
+    }
+    let Some(threads) = threads else {
+        return Some(column.into_any_element());
+    };
+    if has_pending {
+        column = column.child(kit::rule().my(theme::S));
+    }
+    let key = (campaign, id, threads.session);
     let source = format!("{} · {}", threads.label, threads.heading);
     let source_id = threads.source;
     let heading = threads.heading;
@@ -100,9 +140,10 @@ pub(super) fn render(
         );
     }
     if let Some(words) = root.pages.world.threads.drafts.get(&key) {
+        let editor = format!("world-thread-{campaign}-{id}-{}", threads.session);
         column = column
             .child(
-                kit::TextField::new(("world-thread-text", at), words.clone())
+                kit::TextField::new(gpui::ElementId::Name(editor.into()), words.clone())
                     .name("Thread")
                     .placeholder("Link the people involved")
                     .focus(root.pages.world.threads.focus.take() == Some(key))

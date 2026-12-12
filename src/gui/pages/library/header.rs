@@ -70,7 +70,6 @@ pub(super) fn render(
         };
         // The menu's rows are made only in a frame where it is open.
         let entity = cx.entity();
-        let index = index.clone();
         let menu = move |window: &mut gpui::Window, _: &mut gpui::App| {
             let mut content = div()
                 .id("library-issues-list")
@@ -82,37 +81,42 @@ pub(super) fn render(
                 .overflow_y_scroll();
             // The rows this render makes, for the count test.
             let mut drawn = 0;
-            for line in issues.lines.iter().chain(&issues.stopped) {
-                content = content.child(kit::secondary_text(line.clone()));
-                drawn += 1;
-            }
-            if !issues.links.is_empty()
-                && let Some(lock) = &issues.open_lock
-            {
+            if let Some(lock) = &issues.open_lock {
                 content = content.child(kit::secondary_text(lock.clone()));
             }
-            for (row, (link, words)) in issues.links.iter().enumerate() {
-                let index = index.clone();
+            let faults = issues.links.diagnostics(&issues.lines).map(|(link, line)| {
+                let words = line.correction.as_ref().unwrap_or(&line.text);
+                (link, words, &line.text)
+            });
+            let stopped = issues.stopped.iter().map(|text| (None, text, text));
+            let links = issues
+                .links
+                .iter()
+                .map(|(link, text)| (Some(link), text, text));
+            for (row, (link, words, detail)) in faults.chain(stopped).chain(links).enumerate() {
                 drawn += 1;
-                content = if issues.open_lock.is_some() {
-                    content.child(kit::secondary_text(words.clone()))
-                } else {
-                    content.child(
-                        kit::link(
-                            ElementId::Name(format!("library-issue-{row}").into()),
-                            words.clone(),
-                        )
-                        .small()
-                        .on_click(window.listener_for(
-                            &entity,
-                            move |root: &mut SplatRoot, _, window, cx| {
-                                root.app.library.open_broken(link, index.as_ref());
-                                kit::menu::close_open_popup(window, cx);
-                                cx.notify();
-                            },
-                        )),
-                    )
+                let Some(link) = link.filter(|_| issues.open_lock.is_none()) else {
+                    content = content.child(kit::secondary_text(words.clone()));
+                    continue;
                 };
+                let mut action = kit::link(
+                    ElementId::Name(format!("library-issue-{row}").into()),
+                    words.clone(),
+                )
+                .small()
+                .wrap();
+                if detail != words {
+                    action = action.hint(detail.clone());
+                }
+                content = content.child(action.on_click(window.listener_for(
+                    &entity,
+                    move |root: &mut SplatRoot, _, window, cx| {
+                        let index = super::link_index(root);
+                        root.app.library.open_broken(link, index.as_ref());
+                        kit::menu::close_open_popup(window, cx);
+                        cx.notify();
+                    },
+                )));
             }
             #[cfg(test)]
             ISSUE_ROWS_DRAWN.with(|made| made.set(made.get() + drawn));

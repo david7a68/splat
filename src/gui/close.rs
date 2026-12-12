@@ -114,6 +114,16 @@ pub fn prompt(
             dialog = dialog.child(kit::body_text(item.clone()));
         }
     }
+    // A named editor can already own the only unsaved work. Keep its Save
+    // action and still explain why the local copy failed.
+    if !items
+        .iter()
+        .any(|(_, work)| matches!(work, CloseWork::Recovery))
+    {
+        for error in app.recovery.errors() {
+            dialog = dialog.child(kit::secondary_text(error.to_owned()));
+        }
+    }
     if !advice.is_empty() {
         dialog = dialog.child(kit::secondary_text(advice));
     }
@@ -220,45 +230,61 @@ fn keep_editing(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     let app = &mut root.app;
     app.confirm_close = false;
     if let Some((_, work)) = app.unsaved_items().first() {
-        match *work {
-            CloseWork::Library => {
-                app.page = Page::Library;
-                app.library.refocus_draft();
-            }
-            CloseWork::Settings(form) => {
-                let (page, tab) = form.place();
-                app.go_to(page, Some(tab));
-            }
-            CloseWork::Session(item) => {
-                app.page = Page::Sessions;
-                app.sessions.keep_editing(item);
-                root.pages.sessions.focus_template = app.sessions.gv_templates_shown();
-            }
-            CloseWork::WorldNpc => {
-                app.page = Page::World;
-                app.world_page.open_held();
-            }
-            CloseWork::World(id) => {
-                app.page = Page::World;
-                app.world_page.press_note(id);
-            }
-            CloseWork::LookupNpc => {
-                app.notes_give_way();
-                app.lookup.show_generated();
-            }
-            CloseWork::Lookup(id) => app.open_in_lookup(id),
-            CloseWork::Page(page) => {
-                app.page = page;
-                if page == Page::Encounters {
-                    app.encounters.refocus_draft();
-                }
-            }
-            CloseWork::Run | CloseWork::Sync => app.page = Page::Run,
-            CloseWork::PartySync => app.page = Page::Party,
-            CloseWork::Background | CloseWork::Recovery => {}
-        }
+        resume(root, *work);
     }
     cx.notify();
+}
+
+/// The rail and Keep editing lead to the same reader, note or form.
+pub(super) fn resume(root: &mut SplatRoot, work: CloseWork) {
+    let app = &mut root.app;
+    match work {
+        CloseWork::Entry => {
+            app.page = Page::Library;
+            app.library.open_new_entry();
+        }
+        CloseWork::Packages => {
+            app.page = Page::Library;
+            if !app.library.forms().0 {
+                app.library.toggle_package_form();
+            }
+        }
+        CloseWork::Library => {
+            app.page = Page::Library;
+            app.library.refocus_draft();
+        }
+        CloseWork::Settings(form) => {
+            let (page, tab) = form.place();
+            app.go_to(page, Some(tab));
+        }
+        CloseWork::Session(item) => {
+            app.page = Page::Sessions;
+            app.sessions.keep_editing(item);
+            root.pages.sessions.focus_template = app.sessions.gv_templates_shown();
+        }
+        CloseWork::WorldNpc => {
+            app.page = Page::World;
+            app.world_page.open_held();
+        }
+        CloseWork::World(id) => {
+            app.page = Page::World;
+            app.world_page.press_note(id);
+        }
+        CloseWork::LookupNpc => {
+            app.notes_give_way();
+            app.lookup.show_generated();
+        }
+        CloseWork::Lookup(id) => app.open_in_lookup(id),
+        CloseWork::Page(page) => {
+            app.page = page;
+            if page == Page::Encounters {
+                app.encounters.refocus_draft();
+            }
+        }
+        CloseWork::Run | CloseWork::Sync => app.page = Page::Run,
+        CloseWork::PartySync => app.page = Page::Party,
+        CloseWork::Background | CloseWork::Recovery => {}
+    }
 }
 
 /// Close and lose what is unsaved.

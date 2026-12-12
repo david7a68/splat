@@ -5,7 +5,7 @@
 //!
 //! - **One more view of the note's one draft.** The body is the note editor (`kit::NoteEditor`)
 //!   as a window on the whole note with a start and an end (`NoteModel::window`): the words
-//!   under the heading, read again from the words at each change (`sessions::section`). The
+//!   under the heading, read again from the words at each change (`unique_section`). The
 //!   tile reads and writes the words only through the note's one draft ([`NoteDraft`]): the
 //!   Sessions draft for this session's note, World's draft (`world::texts`) for a note of the
 //!   campaign. The draft owns the words, their autosave and their one typing history.
@@ -34,9 +34,11 @@ use crate::gui::pages::sessions::NoteView;
 use crate::gui::theme::Type;
 use crate::gui::{SplatRoot, kit, theme};
 use crate::screen::{Section, TabKey, Target, Tile, TileKey};
-use crate::sessions::Headings;
+use crate::sessions::{HeadingKey, Headings};
 use gpui::{Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div};
 use splat_content_ui::note_editor::history::{BodyRevision, Edit, Snapshot};
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -360,19 +362,15 @@ impl Source {
         }
     }
 
-    /// The note's headings' words as the Reader shows them (`Heading::words`), in order.
-    fn headings(&self) -> Vec<String> {
-        match self {
-            Self::Draft { headings, .. } => headings
-                .iter()
-                .map(|heading| heading.words.clone())
-                .collect(),
-            Self::Read { index, at, .. } => crate::sessions::headings(&index.items[*at].entry.body)
-                .iter()
-                .map(|heading| heading.words.clone())
-                .collect(),
-            Self::Stop(_) => Vec::new(),
-        }
+    fn choices(&self) -> Option<Rc<Choices>> {
+        let choices = match self {
+            Self::Draft { headings, .. } => Choices::of(headings),
+            Self::Read { index, at, .. } => {
+                Choices::of(&crate::sessions::headings(&index.items[*at].entry.body))
+            }
+            Self::Stop(_) => return None,
+        };
+        Some(Rc::new(choices))
     }
 }
 
@@ -385,7 +383,10 @@ enum Stop {
     /// The session's note is the one Sessions opens, and its file could not be opened there (its
     /// properties cannot be read, it holds another session): Sessions owns the file, so no
     /// other draft of it is made, and the tile names it.
-    NotOpened(String),
+    NotOpened {
+        label: String,
+        path: std::path::PathBuf,
+    },
     /// The note's file changed on disk under unsaved words: the choice is where the draft's
     /// comparison is.
     Conflict { name: String, choice: Choice },
@@ -491,15 +492,15 @@ fn source(root: &mut SplatRoot, target: &Target) -> Source {
     }
 }
 
-/// The stop of a tile whose note is `session`'s, which Sessions could not open: the note by its
-/// one label, whichever way the tile names it.
+/// Use the same label and file for the played note and any tile that names it by path.
 fn not_opened(root: &mut SplatRoot, session: Uuid) -> Stop {
-    Stop::NotOpened(
-        root.app
-            .sessions
-            .gv_note_of(session)
-            .map_or_else(String::new, crate::sessions::Note::label),
-    )
+    let Some(note) = root.app.sessions.gv_note_of(session) else {
+        return Stop::NoNote;
+    };
+    Stop::NotOpened {
+        label: note.label(),
+        path: note.path.clone(),
+    }
 }
 
 /// The Sessions draft of `session`'s note, open now.
@@ -532,6 +533,8 @@ fn session_source(root: &mut SplatRoot, session: Uuid, name: Option<String>) -> 
 /// (`Kept::resolved`).
 #[derive(Clone, Debug, PartialEq)]
 enum Resolved {
+    /// The tile stores a name, so no one of several matching sections is safe to edit.
+    Repeated,
     /// The note has no such heading. `add`: Splat can add it at the note's end, as the note's
     /// own reading then finds it ([`with_heading`]).
     Missing { add: bool },
@@ -542,12 +545,31 @@ enum Resolved {
     Words(std::ops::Range<usize>),
 }
 
-/// What `heading` finds in `words`, by `found`: the note's own section under it.
-fn resolve(words: &str, found: Option<crate::sessions::Section>, heading: &str) -> Resolved {
-    let Some(found) = found else {
-        return Resolved::Missing {
-            add: with_heading(words, heading).is_some(),
-        };
+const REPEATED: &str = "This heading occurs more than once. Rename it or choose another.";
+
+/// Recheck the same name even for tiles that were saved before the note changed.
+fn unique_section(
+    words: &str,
+    headings: &Headings,
+    heading: &str,
+) -> Result<Option<crate::sessions::Section>, &'static str> {
+    let mut matches = headings.sections(words, heading);
+    let first = matches.next();
+    if matches.next().is_some() {
+        return Err(REPEATED);
+    }
+    Ok(first)
+}
+
+fn resolve(words: &str, headings: &Headings, heading: &str) -> Resolved {
+    let found = match unique_section(words, headings, heading) {
+        Err(_) => return Resolved::Repeated,
+        Ok(None) => {
+            return Resolved::Missing {
+                add: with_heading(words, heading).is_some(),
+            };
+        }
+        Ok(Some(found)) => found,
     };
     if words[found.words.clone()].trim().is_empty() {
         // A blank line under the heading, or the empty last line of a note that ends with its
@@ -563,7 +585,7 @@ fn resolve(words: &str, found: Option<crate::sessions::Section>, heading: &str) 
 }
 
 /// `words` with `heading` added at their end, and the caret on the line under it: only when the
-/// note's own reading (`sessions::section`) then finds that heading there. A heading in an open
+/// note's own reading (`unique_section`) then finds that heading there. A heading in an open
 /// code block, or words a heading line cannot hold, find nothing: the note stays as it is.
 fn with_heading(words: &str, heading: &str) -> Option<(String, usize)> {
     let before = if words.is_empty() || words.ends_with("\n\n") {
@@ -575,7 +597,8 @@ fn with_heading(words: &str, heading: &str) -> Option<(String, usize)> {
     };
     let added = format!("{words}{before}## {}\n", heading.trim());
     let caret = added.len();
-    crate::sessions::section(&added, heading)
+    unique_section(&added, &crate::sessions::headings(&added), heading)
+        .ok()?
         .filter(|found| found.words.start == caret)
         .map(|_| (added, caret))
 }
@@ -583,10 +606,13 @@ fn with_heading(words: &str, heading: &str) -> Option<(String, usize)> {
 /// The bytes a section tile's window shows of `words`: the words under `heading`, or none when
 /// it has no such heading. The editor reads it again at each change of the words.
 fn window_of(heading: String) -> splat_content_ui::note_editor::PartRule {
-    splat_content_ui::note_editor::PartRule::Bounded(std::rc::Rc::new(move |words: &str| {
-        crate::sessions::section(words, &heading).map_or(words.len()..words.len(), |section| {
-            shown(words, section.words)
-        })
+    splat_content_ui::note_editor::PartRule::Bounded(Rc::new(move |words: &str| {
+        unique_section(words, &crate::sessions::headings(words), &heading)
+            .ok()
+            .flatten()
+            .map_or(words.len()..words.len(), |section| {
+                shown(words, section.words)
+            })
     }))
 }
 
@@ -666,13 +692,7 @@ fn draft_found(
         root,
         key,
         of,
-        || {
-            resolve(
-                &snapshot.words,
-                headings.section(&snapshot.words, heading),
-                heading,
-            )
-        },
+        || resolve(&snapshot.words, headings, heading),
         cx,
     )
 }
@@ -699,6 +719,8 @@ fn read_text(
 
 /// What the tile's body shows now: one state, moved only by [`body_state`].
 enum BodyState {
+    /// Two sections have the same name. Keep the file name beside the title.
+    Repeated { name: Option<String> },
     /// No note to show.
     Stop(Stop),
     /// The note has no such heading: `Add the heading` on a draft, when Splat can add it.
@@ -731,8 +753,8 @@ enum BodyState {
 
 /// The tile's body state now: the one move of [`BodyState`]. The source and what the heading
 /// finds in it decide it, except while the DM writes in the tile on that draft: then it stays
-/// `Editing` until the keyboard leaves the tile, or the heading is gone and the editor holds no
-/// composition.
+/// `Editing` until the keyboard leaves the tile or the heading is gone or repeated. An active
+/// composition stays until it ends.
 fn body_state(
     root: &mut SplatRoot,
     key: &TabKey,
@@ -817,32 +839,20 @@ fn body_state(
         && editor
             .as_ref()
             .is_some_and(|handle| handle.composing(window, cx));
-    let heading = section.heading.clone();
     match found {
-        Resolved::Words(_) | Resolved::Empty { .. } if writing => BodyState::Editing {
-            draft,
-            snapshot,
-            name,
-            heading,
-        },
-        Resolved::Missing { .. } if composing => BodyState::Editing {
-            draft,
-            snapshot,
-            name,
-            heading,
-        },
-        Resolved::Words(_) => BodyState::Editing {
-            draft,
-            snapshot,
-            name,
-            heading,
-        },
-        Resolved::Missing { add } => BodyState::Missing {
+        Resolved::Repeated if !composing => BodyState::Repeated { name },
+        Resolved::Missing { add } if !composing => BodyState::Missing {
             draft: true,
             add,
             name,
         },
-        Resolved::Empty { .. } => BodyState::Empty { draft: true, name },
+        Resolved::Empty { .. } if !writing => BodyState::Empty { draft: true, name },
+        _ => BodyState::Editing {
+            draft,
+            snapshot,
+            name,
+            heading: section.heading.clone(),
+        },
     }
 }
 
@@ -864,16 +874,11 @@ fn read_state(
         root,
         key,
         of,
-        || {
-            resolve(
-                body,
-                crate::sessions::section(body, &section.heading),
-                &section.heading,
-            )
-        },
+        || resolve(body, &crate::sessions::headings(body), &section.heading),
         cx,
     );
     match found {
+        Resolved::Repeated => BodyState::Repeated { name: Some(name) },
         Resolved::Words(range) => BodyState::Read {
             text: read_text(root, key, id, index, at, cx),
             file: crate::lookup::NoteFile::of(&index.items[at].entry),
@@ -935,7 +940,15 @@ pub(super) fn view(
     let named = |name: Option<String>, window: &mut Window| named(name, room, window);
     let at = |what: &str| element(&room.key, what);
     match state {
-        BodyState::Stop(stop) => View::body(stopped(root, &room.key, stop, cx)),
+        BodyState::Stop(stop) => stopped(root, &room.key, stop, cx),
+        BodyState::Repeated { name } => View {
+            actions: named(name, window),
+            warning: None,
+            body: Body::Missing {
+                words: REPEATED.into(),
+                next: None,
+            },
+        },
         BodyState::Missing { draft, add, name } => {
             let place = match &name {
                 Some(name) => format!("“{name}”"),
@@ -1230,23 +1243,33 @@ fn notes_panel_shown(root: &SplatRoot) -> bool {
     root.app.sessions.notes_open && root.app.page != crate::Page::Sessions && !root.app.lookup.open
 }
 
+pub(super) const NO_NOTE: &str = "No session note is being played.";
+const UNSAVED_NOTE: &str = "The note open in Session has unsaved changes.";
+
+/// Return to the Session page without replacing the note open there.
+pub(super) fn open_session(
+    root: &SplatRoot,
+    id: &TabKey,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::AnyElement {
+    kit::Link::new(element(id, "open-sessions"), "Open Session")
+        .on_click(super::super::tile::on(root, id, cx, |root, _, _, cx| {
+            root.show_page(crate::Page::Sessions, cx);
+        }))
+        .into_any_element()
+}
+
 /// The body of a tile that shows no note.
-fn stopped(root: &SplatRoot, id: &TabKey, stop: Stop, cx: &mut Context<SplatRoot>) -> Body {
+fn stopped(root: &SplatRoot, id: &TabKey, stop: Stop, cx: &mut Context<SplatRoot>) -> View {
     let at = |what: &str| element(id, what);
-    match stop {
+    let body = match stop {
         Stop::NoNote => Body::Empty {
-            words: "No session note is being played.".into(),
+            words: NO_NOTE.into(),
             action: None,
         },
         Stop::Blocked => Body::Empty {
-            words: "The note open on Sessions has words that are not saved yet.".into(),
-            action: Some(
-                kit::Link::new(at("open-sessions"), "Open Sessions")
-                    .on_click(super::super::tile::on(root, id, cx, |root, _, _, cx| {
-                        root.show_page(crate::Page::Sessions, cx);
-                    }))
-                    .into_any_element(),
-            ),
+            words: UNSAVED_NOTE.into(),
+            action: Some(open_session(root, id, cx)),
         },
         Stop::Conflict { name, choice } => {
             // The link names where the comparison is: the Notes panel beside this page, else
@@ -1261,7 +1284,7 @@ fn stopped(root: &SplatRoot, id: &TabKey, stop: Stop, cx: &mut Context<SplatRoot
                         }))
                         .into_any_element()
                 }
-                Choice::Sessions => kit::Link::new(at("choose"), "Choose on Sessions")
+                Choice::Sessions => kit::Link::new(at("choose"), "Choose in Session")
                     .on_click(super::super::tile::on(root, id, cx, |root, _, _, cx| {
                         root.show_page(crate::Page::Sessions, cx);
                     }))
@@ -1290,15 +1313,29 @@ fn stopped(root: &SplatRoot, id: &TabKey, stop: Stop, cx: &mut Context<SplatRoot
             words: format!("No note at “{path}”.").into(),
             next: Some("Use Change section to choose another note.".into()),
         },
-        Stop::NotOpened(name) => Body::Missing {
-            words: format!("“{name}” could not be opened.").into(),
-            next: Some("Check its file, then open it on Sessions.".into()),
-        },
+        Stop::NotOpened { label, path } => {
+            let file = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let words: SharedString = format!("“{label}” could not be opened.").into();
+            let action = kit::v_flex()
+                .items_start()
+                .child(kit::secondary_text(file.clone()))
+                .child(kit::OpenFile::Show(path).footer_link(at("show-file"), &file));
+            return View::body(Body::Empty {
+                words: words.clone(),
+                action: Some(action.into_any_element()),
+            })
+            .warning(words);
+        }
         Stop::Unreadable(error) => Body::Missing {
             words: error.into(),
             next: None,
         },
-    }
+    };
+    View::body(body)
 }
 
 /// The tile's way into its words: `Add the heading` when the note has none (appended as a text
@@ -1317,6 +1354,7 @@ fn open(
     };
     let words = &snapshot.words;
     let caret = match found {
+        Resolved::Repeated => return,
         Resolved::Missing { .. } => {
             let Some((added, caret)) = with_heading(words, &section.heading) else {
                 return;
@@ -1355,7 +1393,9 @@ fn take_editor_keyboard(
     let first = match found {
         Resolved::Words(_) => snapshot.words.len(),
         Resolved::Empty { at, line: true } => at,
-        Resolved::Empty { line: false, .. } | Resolved::Missing { .. } => return false,
+        Resolved::Repeated | Resolved::Empty { line: false, .. } | Resolved::Missing { .. } => {
+            return false;
+        }
     };
     let handle = editor(root, id, draft, &section.heading, window, cx);
     handle.follow(&snapshot, window, cx);
@@ -1461,7 +1501,38 @@ struct OfTarget {
 pub(in crate::gui::pages::screen) struct NoteHeadings {
     /// The note found (`Finds “Gate Mechanics”.`), or why none is.
     pub(in crate::gui::pages::screen) found: SharedString,
-    pub(in crate::gui::pages::screen) headings: Option<Vec<String>>,
+    pub(in crate::gui::pages::screen) headings: Option<Rc<Choices>>,
+}
+
+/// One row per heading name, in document order. Keep the repeated names for typed choices too.
+#[derive(Default)]
+pub(in crate::gui::pages::screen) struct Choices {
+    pub(in crate::gui::pages::screen) names: Vec<String>,
+    /// The row and whether more than one heading has its name.
+    rows: HashMap<HeadingKey, (usize, bool)>,
+}
+
+impl Choices {
+    fn of(headings: &Headings) -> Self {
+        let mut choices = Self::default();
+        for heading in headings.iter() {
+            choices
+                .rows
+                .entry(heading.key.clone())
+                .and_modify(|(_, repeated)| *repeated = true)
+                .or_insert_with(|| {
+                    choices.names.push(heading.words.clone());
+                    (choices.names.len() - 1, false)
+                });
+        }
+        choices
+    }
+
+    pub(in crate::gui::pages::screen) fn blocked(&self, name: &str) -> Option<&'static str> {
+        self.rows
+            .get(&HeadingKey::of(name))
+            .and_then(|(_, repeated)| repeated.then_some(REPEATED))
+    }
 }
 
 impl Settings {
@@ -1500,13 +1571,20 @@ impl Settings {
         self.target().map(|target| offered(root, target))
     }
 
-    pub(in crate::gui::pages::screen) fn selected_heading(&self, name: &str) -> bool {
-        crate::sessions::HeadingKey::of(name) == crate::sessions::HeadingKey::of(&self.heading)
+    pub(in crate::gui::pages::screen) fn selected_heading(
+        &self,
+        choices: &Choices,
+    ) -> Option<usize> {
+        choices
+            .rows
+            .get(&HeadingKey::of(&self.heading))
+            .map(|&(row, _)| row)
     }
 
     /// The settings to write using the picked heading or the form's words.
     pub(in crate::gui::pages::screen) fn for_heading(
         &self,
+        root: &mut SplatRoot,
         picked: Option<&str>,
     ) -> Result<Section, &'static str> {
         let heading = picked.unwrap_or(&self.heading).trim();
@@ -1514,6 +1592,11 @@ impl Settings {
             return Err("Choose or type a heading.");
         }
         let target = self.target().ok_or("Type the note’s path.")?;
+        if let Some(choices) = offered(root, target.clone()).headings
+            && let Some(reason) = choices.blocked(heading)
+        {
+            return Err(reason);
+        }
         Ok(Section {
             target,
             heading: heading.to_owned(),
@@ -1549,15 +1632,15 @@ fn offered(root: &mut SplatRoot, target: Target) -> NoteHeadings {
         Source::Stop(Stop::Conflict { name, .. }) => format!("Finds “{name}”.").into(),
         Source::Stop(Stop::NoFile(_)) => "No note at this path.".into(),
         Source::Stop(Stop::Unreadable(error)) => error.clone().into(),
-        Source::Stop(Stop::NoNote) => "No session note is being played.".into(),
-        Source::Stop(Stop::Blocked) => {
-            "The note open on Sessions has words that are not saved yet.".into()
+        Source::Stop(Stop::NoNote) => NO_NOTE.into(),
+        Source::Stop(Stop::Blocked) => UNSAVED_NOTE.into(),
+        Source::Stop(Stop::NotOpened { label, .. }) => {
+            format!("“{label}” could not be opened.").into()
         }
-        Source::Stop(Stop::NotOpened(name)) => format!("“{name}” could not be opened.").into(),
     };
     let found = NoteHeadings {
         found,
-        headings: (!matches!(source, Source::Stop(_))).then(|| source.headings()),
+        headings: source.choices(),
     };
     root.pages.screen.offered = Offered(Some(Stamped::new(of, found.clone())));
     found
@@ -1619,31 +1702,42 @@ pub(super) fn settings_form(
     // One field for the heading: typed, or chosen from the note's headings in its menu, which
     // opens over the form (the buttons under it stay where they are).
     let offered = found.and_then(|found| found.headings).unwrap_or_default();
-    let mut choices = kit::MenuButton::new(
+    let choices = kit::MenuButton::new(
         "screen-section-headings-menu",
         kit::Button::quiet("screen-section-headings", "")
             .icon(crate::gui::icons::DOWN)
             .density(theme::Density::Read)
             .name("Headings of the note"),
     );
-    if offered.is_empty() {
-        choices = choices.item(
-            kit::MenuItem::new("The note has no headings yet.")
-                .blocked(Some("The note has no headings yet.")),
-        );
-    }
-    for name in offered {
-        // The key the note's reading finds the section by (`HeadingKey`): the shown words chosen
-        // here are the words saved, and they find this heading and no other.
-        let checked = settings.selected_heading(&name);
-        choices = choices.item(kit::MenuItem::new(name.clone()).checked(checked).on_click(
-            super::super::settings::on_draft(root, cx, move |draft, _| {
-                if let super::super::settings::DraftMut::Section(settings) = draft {
-                    settings.heading.clone_from(&name);
-                }
-            }),
-        ));
-    }
+    let selected = settings.selected_heading(&offered);
+    let choose = Rc::new(super::super::settings::on_draft(
+        root,
+        cx,
+        |draft, name: &str| {
+            if let super::super::settings::DraftMut::Section(settings) = draft {
+                name.clone_into(&mut settings.heading);
+            }
+        },
+    ));
+    let choices = choices.items_when_open(move || {
+        if offered.names.is_empty() {
+            let empty = "The note has no headings yet.";
+            return vec![kit::MenuItem::new(empty).blocked(Some(empty))];
+        }
+        offered
+            .names
+            .iter()
+            .enumerate()
+            .map(|(at, name)| {
+                let choose = choose.clone();
+                let words = name.clone();
+                kit::MenuItem::new(name.clone())
+                    .checked(selected == Some(at))
+                    .blocked(offered.blocked(name))
+                    .on_click(move |_, window, cx| choose(&words, window, cx))
+            })
+            .collect()
+    });
     form = form.child(kit::field(
         "Heading",
         Some("Choose one, or type a heading the note does not have yet.".into()),

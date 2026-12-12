@@ -721,6 +721,13 @@ impl Transcript {
     }
 }
 
+/// The completed parts and total for the recording disclosure. Missing or unreadable
+/// progress means that processing will need the audio.
+pub(crate) fn transcript_progress(recording: &Path) -> Option<(u64, u64)> {
+    let transcript = Transcript::read(&transcript_path(recording))?;
+    (transcript.parts > 0).then_some((transcript.parts_done, transcript.parts))
+}
+
 /// How far a transcript got when it is not finished: parts done, and parts in all.
 pub fn transcript_short_of(recording: &Path) -> Option<(u64, u64)> {
     Transcript::read(&transcript_path(recording))

@@ -206,6 +206,14 @@ fn run_rolls() {
     shell.click(ATTACKER);
     shell.click(TARGET);
     assert_eq!(shell.read_run(|run| run.save_targets().len()), 2);
+    let wolf = shell.expect_unclipped("Selected: Cinder Wolf 1");
+    let caster = shell
+        .text_bounds(|words| words == "Action by Ember Cultist")
+        .expect("the caster heads its own stat block");
+    let ac = shell
+        .text_bounds(|words| words == "AC 12")
+        .expect("the caster’s AC");
+    assert!(wolf.bottom() <= caster.top() && caster.bottom() <= ac.top());
     shell.capture("run-rolls__07-save-targets__1200x800");
     let before = shell.read_run(|run| {
         (
@@ -222,6 +230,7 @@ fn run_rolls() {
         )
     });
     assert_ne!(before, after, "the save’s damage is applied");
+    assert!(!shell.shows_text("Action by Ember Cultist"));
     shell.capture("run-rolls__08-save-applied__1200x800");
     on_run(&mut shell, Run::disarm);
 
@@ -236,6 +245,7 @@ fn run_rolls() {
     );
     shell.click(ATTACKER);
     assert!(shell.read_run(|run| run.armed.is_some()));
+    assert!(shell.shows_text("Action by Iselle Marrowind"));
     shell.capture("run-rolls__09-player-attack__1200x800");
     shell.press("enter escape");
 

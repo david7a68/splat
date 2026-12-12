@@ -48,15 +48,10 @@ pub struct State {
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
     root.app.party_page.run_open = root.app.run_fact.is_some();
     // Follow the actual selection. A refresh can also replace the selected character.
-    let party = &root.app.party;
-    let selected = party
-        .reader
-        .selected
-        .as_ref()
-        .filter(|_| party.by_hand.form.is_none());
+    let selected = root.app.party.selected_sheet();
     let state = &mut root.pages.party;
-    if state.reading.as_ref() != selected {
-        state.reading = selected.cloned();
+    if state.reading.as_deref() != selected {
+        state.reading = selected.map(str::to_owned);
         state.search.clear();
         state.sync_open = false;
     }
@@ -88,7 +83,13 @@ pub(crate) fn render(
     let linked = campaign
         .as_ref()
         .is_some_and(|campaign| campaign.dndbeyond_campaign_id.is_some());
-    let header = PartyHeader::of(&root.app.party, connected, linked);
+    let widths = Widths::new(root.page_width(window, cx), cx);
+    let header = PartyHeader::of(
+        &root.app.party,
+        connected,
+        linked,
+        !widths.narrow() || root.pages.party.sheet_open,
+    );
     let words = header
         .context
         .split_once(' ')
@@ -161,7 +162,7 @@ pub(crate) fn render(
             cx.notify();
         }),
     );
-    let body = body(root, session.is_some(), linked, window, cx);
+    let body = body(root, connected, linked, widths, window, cx);
     // A note in the by-hand folder that Splat cannot read stops only itself: it is named here.
     let faults = root.app.party.by_hand.faults().iter().map(|fault| {
         let mut message = kit::Message::new(
@@ -187,11 +188,41 @@ pub(crate) fn render(
     .into_any_element()
 }
 
+const ROSTER: std::ops::Range<gpui::Pixels> = px(384.0)..px(694.0);
+
+struct Widths {
+    room: gpui::Pixels,
+    list_width: gpui::Pixels,
+    drawn: gpui::Pixels,
+    sheet_room: gpui::Pixels,
+}
+
+impl Widths {
+    fn new(room: gpui::Pixels, cx: &gpui::App) -> Self {
+        // The roster takes about half the page unless the DM has dragged its edge.
+        let list_width = (room * 0.4 + px(96.0)).clamp(ROSTER.start, ROSTER.end);
+        let drawn = kit::edge::column_width("party_members", cx)
+            .map_or(list_width, px)
+            .clamp(ROSTER.start, ROSTER.end);
+        Self {
+            room,
+            list_width,
+            drawn,
+            sheet_room: room - drawn - crate::gui::theme::M,
+        }
+    }
+
+    fn narrow(&self) -> bool {
+        self.sheet_room < FORM_LEAST
+    }
+}
+
 /// The empty states, or the list and the sheet.
 fn body(
     root: &mut SplatRoot,
     connected: bool,
     linked: bool,
+    widths: Widths,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -203,20 +234,7 @@ fn body(
             Button::primary(id, words)
         }
     };
-    // The list takes about half the page beside its portraits: the page's own width, which
-    // the side panel and the rail's drag change.
-    let room = root.page_width(window, cx);
-    let range = px(384.0)..px(694.0);
-    let list_width = (room * 0.4 + px(96.0)).clamp(range.start, range.end);
-    // The sheet's room: the page less the list at its drawn width (the DM's, when dragged)
-    // and the sheet's left gap.
-    let drawn = kit::edge::column_width("party_members", cx)
-        .map_or(list_width, px)
-        .clamp(range.start, range.end);
-    let sheet_room = room - drawn - crate::gui::theme::M;
-    // Too narrow for a pane beside the list (Lookup open in a small window): the open form or
-    // the chosen sheet takes the list's place, and `Back to the party` gives the list back.
-    let narrow = sheet_room < FORM_LEAST;
+    let narrow = widths.narrow();
     let by_hand = &mut root.app.party.by_hand;
     let hand_members = !by_hand.members().is_empty();
     let hand_open = by_hand.form.is_some();
@@ -318,8 +336,8 @@ fn body(
     // the list's place.
     let alone = if narrow {
         by_hand::pane(root, cx).or_else(|| {
-            (root.pages.party.sheet_open && root.app.party.reader.selected.is_some())
-                .then(|| sheet::view(root, connected, room, window, cx))
+            (root.pages.party.sheet_open && root.app.party.selected_sheet().is_some())
+                .then(|| sheet::view(root, connected, widths.room, window, cx))
         })
     } else {
         None
@@ -343,24 +361,24 @@ fn body(
     if narrow {
         // No room for a pane beside the list: the list alone, and a row opens its form or its
         // sheet in the list's place.
-        let list = list::list(root, room, window, cx);
+        let list = list::list(root, widths.room, window, cx);
         return kit::v_flex()
             .size_full()
             .children(tonight)
             .child(div().flex_1().min_h_0().child(list))
             .into_any_element();
     }
-    let list = list::list(root, drawn, window, cx);
+    let list = list::list(root, widths.drawn, window, cx);
     let sheet = match by_hand::pane(root, cx) {
         Some(pane) => pane,
-        None => sheet::view(root, connected, sheet_room, window, cx),
+        None => sheet::view(root, connected, widths.sheet_room, window, cx),
     };
     kit::v_flex()
         .size_full()
         .children(tonight)
         .child(
             kit::Columns::new("party-columns")
-                .column(list_width, range, list)
+                .column(widths.list_width, ROSTER, list)
                 .saved("party_members")
                 .rest(div().size_full().pl(crate::gui::theme::M).child(sheet)),
         )

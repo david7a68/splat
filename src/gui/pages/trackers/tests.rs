@@ -140,6 +140,21 @@ fn value(shell: &mut Shell, key: &str, instance: Option<&str>) -> i64 {
     shell.read_app(|app| app.trackers.state.value(&app.trackers.rules, key, instance))
 }
 
+/// A typo keeps the field and its keyboard. The caller types the correction directly.
+pub(crate) fn mistype_number(shell: &mut Shell) {
+    let ledger = shell.read_app(|app| app.trackers.ledger_path().unwrap());
+    let before = fs::read(&ledger).unwrap();
+    shell.type_text("1O");
+    shell.press("enter");
+    assert_eq!(fs::read(&ledger).unwrap(), before);
+    assert_eq!(
+        shell.read_app(|app| app.trackers.test_typed().map(str::to_owned)),
+        Some("1O".to_owned())
+    );
+    assert!(shell.has_text(|s| s.contains("whole number") && s.contains("Escape")));
+    shell.press("ctrl-a");
+}
+
 /// T19.1: with no house rule note in play, Ctrl+T shows the empty state, whose route shows
 /// Campaign → Rules and runs.
 #[test]
@@ -149,6 +164,14 @@ fn no_note_in_play_routes_to_the_rules() {
     // The rail's Trackers shows it, and hides it again, as Ctrl+T does.
     shell.click("id:nav-trackers");
     assert!(shell.trackers_open(), "the rail shows Trackers");
+    shell.expect_bounds("Trackers (open)", "the rail identifies this view");
+    shell.expect_no_target("Lookup (open)", "one view at a time");
+    shell.click("id:nav-lookup");
+    assert!(shell.lookup_open() && !shell.trackers_open());
+    shell.expect_bounds("Lookup (open)", "the rail switched to Lookup");
+    shell.click("id:nav-lookup");
+    assert!(!shell.lookup_open());
+    shell.click("id:nav-trackers");
     shell.click("id:nav-trackers");
     assert!(!shell.trackers_open());
     // With Trackers in the panel and the keyboard outside it, Ctrl+K moves the keyboard into
@@ -337,7 +360,10 @@ fn quick_actions_notices_and_amounts() {
             .takes_escape(&crate::trackers::view::AskedIn::Trackers)),
         "the field asks"
     );
+    mistype_number(&mut shell);
+    shell.capture("trackers__03b-check-amount__1200x800");
     shell.type_text("40");
+    assert!(!shell.has_text(|s| s.contains("whole number")));
     shell.press("enter");
     assert_eq!(value(&mut shell, "race_clock", None), race + 40);
     assert!(shell.due_count() > 0, "the amount raised a Due row");
@@ -371,6 +397,7 @@ fn quick_actions_notices_and_amounts() {
     let favor = value(&mut shell, "favor", None);
     let souls = value(&mut shell, "souls", None);
     press_in_view(&mut shell, "Set value: Crowd Favor");
+    mistype_number(&mut shell);
     shell.type_text("7");
     shell.press("enter");
     assert_eq!(
@@ -550,6 +577,22 @@ fn quick_actions_notices_and_amounts() {
         );
     }
     shell.capture("trackers__07-tracker-history-in-the-reader__1200x800");
+    // Return to Trackers. The shortcut finds the rule by id, unfolds the chosen history
+    // and leaves the session in place. An older press can be corrected right here.
+    shell.click(&history);
+    shell.press("ctrl-t");
+    press_in_view(&mut shell, "History of Seals");
+    assert_eq!(shell.page(), crate::Page::Sessions);
+    expect_focus(&mut shell, "Seals history");
+    shell.click_through(&["id:tracker-history-c-01de5ea1-more", "Remove"]);
+    assert_eq!(value(&mut shell, "seals", Some("Keyring")), 0);
+    assert_eq!(value(&mut shell, "seals", Some("Old Guard")), 1);
+    shell.click("Undo remove Take seal: Keyring +1");
+    assert_eq!(value(&mut shell, "seals", Some("Keyring")), 1);
+    shell.click("id:lookup-back");
+    expect_focus(&mut shell, "History of Seals");
+    shell.press("enter");
+    expect_focus(&mut shell, "Seals history");
     // A long history builds only the rows in or near the reader's view: the work of a frame
     // does not grow with the history.
     let long: Vec<_> = (0..600)
@@ -728,6 +771,39 @@ fn trackers_at_the_smallest_window() {
     shell.press("enter");
     shell.expect_no_target("Show notice", "the typed value’s notice is done");
     assert_eq!(value(&mut shell, "favor", None), 1);
+
+    // Two notes can use the same heading. Each button names its table, and only
+    // the second roll goes away on Undo.
+    let root = shell.read_app(|app| app.campaigns.active_campaign().unwrap().path);
+    let tables = root.join("Undercroft Tables.md");
+    let text = fs::read_to_string(&tables).unwrap();
+    let (first, rest) = text.split_once("## Wandering, 0:00 to 0:39").unwrap();
+    fs::write(
+        root.join("East Tables.md"),
+        format!("# East Tables\n\n## Encounters{rest}"),
+    )
+    .unwrap();
+    shell.synced_change_of(
+        "Undercroft Tables.md",
+        first.replace("## Rival Track", "## Encounters").as_bytes(),
+        |root| {
+            let rules = &root.app.trackers.rules;
+            rules.table_name("rival_track") == "Encounters"
+                && rules.table_name("wander_early") == "Encounters"
+        },
+    );
+    shell.click("id:rail-trackers");
+    let rival = "Roll Encounters · rival_track";
+    let wander = "Roll Encounters · wander_early";
+    expect_focus(&mut shell, rival);
+    let rival_result = shell.text_bounds(|s| s.starts_with("Old Guard: ")).unwrap();
+    assert!(rival_result.bottom() <= shell.expect_bounds(wander, "other source").top());
+    press_in_view(&mut shell, wander);
+    assert!(shell.has_text(|s| s.starts_with("Encounters: ")));
+    shell.capture("trackers__04b-two-tables__960x640");
+    shell.click("Undo: Encounters roll");
+    assert!(!shell.has_text(|s| s.starts_with("Encounters: ")));
+    assert!(shell.has_text(|s| s.starts_with("Old Guard: ")));
 }
 
 /// At play sizes a value has the same edge with a goal, with no actions and on an indented
@@ -774,6 +850,13 @@ fn editable_values_and_repeated_presses() {
         }
         shell.click("Crowd loves it");
         shell.press("tab tab");
+        expect_focus(&mut shell, "History of Souls in the jar");
+        shell.press("enter");
+        expect_focus(&mut shell, "Souls in the jar history");
+        assert!(shell.shows_text("Start 0"));
+        shell.press("alt-left");
+        expect_focus(&mut shell, "History of Souls in the jar");
+        shell.press("tab");
         let souls = "Set value: Souls in the jar";
         expect_focus(&mut shell, souls);
         let shot = shell.capture(&format!("trackers__05-value-focus__{size}"));

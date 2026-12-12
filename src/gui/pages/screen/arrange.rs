@@ -27,6 +27,7 @@ use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement,
     Pixels, Point, SharedString, Styled, Window, canvas, div, px,
 };
+use kit::WithTooltip as _;
 use std::cell::Cell as Shared;
 use std::rc::Rc;
 
@@ -36,7 +37,11 @@ pub(super) fn stacked_reason(root: &SplatRoot, window: &Window, cx: &gpui::App) 
         super::room_width(root, window, cx) + root.side_width(window, cx).unwrap_or_default();
     if !super::stacked(page_without_panel) {
         if root.app.lookup.place() == crate::lookup::Place::Panel {
-            return "Close Lookup to arrange tiles.";
+            return if root.app.lookup.on_trackers() {
+                "Close Trackers to arrange tiles."
+            } else {
+                "Close Lookup to arrange tiles."
+            };
         }
         if root.app.sessions.notes_open {
             return "Close Notes to arrange tiles.";
@@ -106,7 +111,9 @@ impl Geometry {
 
     fn rect(&self, place: Place) -> Rect {
         let gauge = self.gauge;
-        screen::place_rect(place, gauge.column, gauge.row_height, gauge.gap)
+        let mut rect = screen::place_rect(place, gauge.column, gauge.row_height, gauge.gap);
+        rect.height = super::tile::height(rect.height, true);
+        rect
     }
 }
 
@@ -116,7 +123,7 @@ impl Geometry {
 /// measures from here, so a cell of an older layout never reaches the mode (`Move::Over`).
 fn geometry_at(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Geometry {
     let kept = root.pages.screen.arrange.geometry.get();
-    let scrolled = root.pages.screen.grid_scroll.offset() - kept.scroll;
+    let scrolled = root.pages.screen.arrange.scroll.offset() - kept.scroll;
     Geometry {
         origin: kept.origin + scrolled,
         scroll: kept.scroll + scrolled,
@@ -141,16 +148,15 @@ impl RenameOpen {
     }
 }
 
-/// The page's Arrange state that is GPUI's: the grid's geometry as last laid out, the cells its
-/// tiles take (made once for each read and grid), and a tile to bring into view. The rename
-/// dialog is the mode's (`super::Form`).
+/// The last grid measurement and the cells in use. The mode owns the rename dialog.
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) geometry: Rc<Shared<Geometry>>,
     occupied: Option<(Revision, GridId, Rc<Occupied>)>,
     /// The rename field takes the keyboard with its words selected, in the frame it opens.
     pub(crate) rename_focus: bool,
-    pub(crate) reveal: Option<TileId>,
+    /// Scroll of the last measured grid, for the pointer between frames.
+    scroll: gpui::ScrollHandle,
 }
 
 /// The cells the shown grid's tiles take: made again only when the file was read again or
@@ -197,8 +203,10 @@ fn on_tile(
 ) {
     if acts_on(root, window, cx, key.grid())
         && let Some(held) = root.app.screen.hold(key.clone())
+        && matches!(root.app.screen.commit(held, act), Ok(Committed::Written))
+        && root.app.screen.holds(key)
     {
-        let _ = root.app.screen.commit(held, act);
+        root.pages.screen.grid(key.grid()).reveal = Some(key.tile().clone());
     }
     cx.notify();
 }
@@ -255,6 +263,7 @@ pub(super) fn arrange_button(
 pub(super) fn band(
     root: &mut SplatRoot,
     shown: &ShownGrid,
+    grid_width: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, AnyElement) {
@@ -297,13 +306,13 @@ pub(super) fn band(
     let name = shown.grid.name.clone();
     let last = shown.grids.len() == 1;
     let rename_grid = grid.clone();
-    let more = kit::MenuButton::new(
+    let more = kit::MenuButton::icon(
         "screen-grid-more",
-        kit::Button::quiet("screen-grid-more-button", "")
-            .icon(icons::EXPAND)
-            .density(Density::Read)
-            .name(format!("More for grid “{name}”"))
-            .hint(format!("More for grid “{name}”")),
+        kit::IconButton::new(
+            "screen-grid-more-button",
+            icons::EXPAND,
+            format!("More for grid “{name}”"),
+        ),
     )
     .item(
         kit::MenuItem::new("Rename").on_click(cx.listener(move |root, _, window, cx| {
@@ -325,20 +334,11 @@ pub(super) fn band(
                 cx.notify();
             }))
     });
-    let left = kit::h_flex()
-        .gap(S)
-        .min_w_0()
-        .child(tabs)
-        .child(add_grid)
-        .child(more)
-        .into_any_element();
-    let mut add_tile = kit::MenuButton::new(
-        "screen-add-tile",
-        kit::Button::secondary("screen-add-tile-button", "Add tile")
-            .icon(icons::ADD)
-            .density(Density::Read),
-    )
-    .match_width();
+    let trigger = kit::Button::secondary("screen-add-tile-button", "Add tile")
+        .icon(icons::ADD)
+        .density(Density::Read);
+    let add_width = trigger.width(window);
+    let mut add_tile = kit::MenuButton::new("screen-add-tile", trigger).match_width();
     add_tile = super::tabs::catalog(
         add_tile,
         super::tabs::Destination::Arrange(grid.clone()),
@@ -355,13 +355,14 @@ pub(super) fn band(
             ),
     );
     let height = screen::settings(&root.app.screen_kept).row_height;
+    let well = kit::stepper::well_for(window, 3);
     let row_height = kit::Stepper::new(
         "screen-row-height",
         "Row height",
         i64::from(height.get()),
         i64::from(screen::RowHeight::LEAST)..=i64::from(screen::RowHeight::MOST),
     )
-    .well(kit::stepper::well_for(window, 3))
+    .well(well)
     // − and + move by the row height's step; a typed height is taken whole, fitted to the step.
     .step(i64::from(screen::RowHeight::STEP))
     .on_enter_or_leave()
@@ -374,6 +375,30 @@ pub(super) fn band(
         .key("Enter")
         .density(Density::Read)
         .on_click(cx.listener(|root, _, window, cx| go(root, Move::Done, window, cx)));
+    // Reserve the actions, More, the stepper with both labels and the gaps between them.
+    // Keep Ctrl+Tab in this scope even when the names move into the grid menu.
+    let fixed = add_grid.width(window)
+        + add_width
+        + done.width(window)
+        + Density::Read.control() * 3.0
+        + well
+        + kit::measure::width(window, Type::Small, "Row height")
+        + kit::measure::width(window, Type::Small, "px")
+        + S * 5.0
+        + XS * 3.0;
+    let names = if tabs.width(window) <= grid_width - fixed {
+        tabs.into_any_element()
+    } else {
+        tabs.in_menu(window, cx);
+        super::band::grid_name(shown, cx)
+    };
+    let left = kit::h_flex()
+        .gap(S)
+        .min_w_0()
+        .child(div().min_w_0().child(names))
+        .child(add_grid)
+        .child(more)
+        .into_any_element();
     let right = kit::h_flex()
         .gap(S)
         .flex_none()
@@ -423,7 +448,7 @@ pub(super) fn add(
     let title = tile.title().to_string();
     let written = root.app.screen.commit(held, OnGrid::AddTile(tile));
     if matches!(written, Ok(Committed::Written)) {
-        root.pages.screen.arrange.reveal = Some(id.clone());
+        root.pages.screen.grid(grid.grid()).reveal = Some(id.clone());
         if let Some(crate::screen::View::Grid(shown)) = super::view(root)
             && let Some(key) = shown.tile_key(&id)
             && let Some(tab) = super::current_tab(root, &key)
@@ -504,10 +529,11 @@ fn framed(rect: Rect) -> gpui::Div {
 /// plain warning-colour `Small` under the title (a move; a resize stops at a tile).
 pub(super) fn outline(
     root: &SplatRoot,
-    shown: &ShownGrid,
+    swaps: &super::Swaps,
     geometry: Geometry,
 ) -> Option<AnyElement> {
     let drag = root.pages.screen.mode.last().drag()?;
+    let shown = &swaps.shown;
     let c = colors();
     let to = drag.to();
     let in_the_way: Vec<&Tile> = shown
@@ -518,10 +544,10 @@ pub(super) fn outline(
         .collect();
     let free = in_the_way.is_empty();
     let color = if free { c.accent } else { c.result.warning };
-    let title = shown.grid.tile(drag.key().tile()).map(|tile| tile.title());
+    let title = swaps.titles.get(drag.key().tile());
     let taken = match in_the_way.as_slice() {
         [] => None,
-        [one] => Some(format!("Taken by “{}”", one.title())),
+        [one] => Some(format!("Taken by “{}”", swaps.titles[&one.id])),
         _ => Some("Taken".to_owned()),
     };
     // The frame's line lies in its `XS`; the words start at the cells' edge, the tile's text edge.
@@ -543,7 +569,7 @@ pub(super) fn outline(
                         .items_center()
                         .h(Density::Read.row())
                         .flex_none()
-                        .children(title.map(|title| super::tile::title_words(&title, c.text))),
+                        .children(title.map(|title| super::tile::title_words(title, c.text))),
                 )
                 .children(
                     taken.map(|words| kit::text::one_line(Type::Small, c.result.warning, words)),
@@ -603,9 +629,14 @@ pub(super) fn follow_drag(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Opti
 }
 
 /// A canvas that records where the grid lies, for the pointer's cells.
-pub(super) fn measure_grid(geometry: Geometry, root: &SplatRoot) -> AnyElement {
+pub(super) fn measure_grid(
+    geometry: Geometry,
+    root: &mut SplatRoot,
+    scroll: &gpui::ScrollHandle,
+) -> AnyElement {
     let kept = root.pages.screen.arrange.geometry.clone();
-    let scroll = root.pages.screen.grid_scroll.clone();
+    let scroll = scroll.clone();
+    root.pages.screen.arrange.scroll = scroll.clone();
     kit::on_prepaint(move |bounds, _, _| {
         kept.set(Geometry {
             origin: bounds.origin,
@@ -648,6 +679,7 @@ fn grab(
 pub(super) fn stand_in(
     key: &TileKey,
     tile: &Tile,
+    title: &screen::Title,
     active: Option<&Kind>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -665,23 +697,30 @@ pub(super) fn stand_in(
                         && tabs.iter().all(|tab| matches!(tab.kind(), Kind::Entry(_))))
                     .then(|| crate::design::count(tabs.len(), "entry", "entries"))
                 })
-                .map(kit::secondary_text),
+                .map(|words| {
+                    kit::text::one_line(Type::Small, colors().muted, words.clone())
+                        .id("summary")
+                        .with_tooltip(words)
+                }),
         )
         .on_mouse_down(MouseButton::Left, grab(key, false, cx));
-    kit::target(body, format!("move {}", tile.title())).into_any_element()
+    div()
+        .size_full()
+        .pr(theme::MIN_TARGET)
+        .child(kit::target(body, format!("move {title}")))
+        .into_any_element()
 }
 
 /// A tile's parts in Arrange, over its box: the frame and the corner handle that starts a new
 /// span.
 pub(super) fn tile_layer(
     key: &TileKey,
-    tile: &Tile,
+    title: &screen::Title,
     (width, height): (Pixels, Pixels),
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let c = colors();
     let name = format!("{}-{}", key.grid().0, key.tile().0);
-    let title = tile.title().to_string();
     let frame = framed(Rect {
         x: 0.0,
         y: 0.0,
@@ -717,16 +756,17 @@ pub(super) fn tile_layer(
 
 /// A tile's title line actions in Arrange: `Settings` when its kind has any, and `Remove`.
 pub(super) fn tile_actions(
-    swaps: Option<std::rc::Rc<screen::ShownGrid>>,
+    swaps: &Rc<super::Swaps>,
     revision: crate::design::memo::Revision,
     key: &TileKey,
-    title: &screen::Title,
     active: Option<&(screen::TabKey, &Kind)>,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     let name = format!("{}-{}", key.grid().0, key.tile().0);
     let mut actions = Vec::new();
-    if let Some(shown) = swaps.filter(|s| s.grid.tiles().len() > 1) {
+    let title = &swaps.titles[key.tile()];
+    if swaps.shown.grid.tiles().len() > 1 {
+        let swaps = swaps.clone();
         let source_id = key.tile().clone();
         let entity = cx.entity().downgrade();
         let swap = kit::MenuButton::icon(
@@ -738,6 +778,7 @@ pub(super) fn tile_actions(
             ),
         )
         .items_when_open(move || {
+            let shown = &swaps.shown;
             let Some(source) = shown.grid.tile(&source_id) else {
                 return Vec::new();
             };
@@ -750,22 +791,25 @@ pub(super) fn tile_actions(
                     let entity = entity.clone();
                     let (a, b, grid) = (source.id.clone(), other.id.clone(), shown.grid_key());
                     let fits = source.fits(other.place) && other.fits(source.place);
-                    kit::MenuItem::keyed(other.id.0.clone(), format!("Swap with {}", other.title()))
-                        .blocked((!fits).then_some("One of the tiles needs more room."))
-                        .on_click(move |_, window, cx| {
-                            let _ = entity.update(cx, |root, cx| {
-                                if acts_on(root, window, cx, grid.grid())
-                                    && root.app.screen.revision() == revision
-                                    && let Some(held) = root.app.screen.hold(grid.clone())
-                                {
-                                    let _ = root
-                                        .app
-                                        .screen
-                                        .commit(held, OnGrid::Swap(a.clone(), b.clone()));
-                                    cx.notify();
-                                }
-                            });
-                        })
+                    kit::MenuItem::keyed(
+                        other.id.0.clone(),
+                        format!("Swap with {}", swaps.titles[&other.id]),
+                    )
+                    .blocked((!fits).then_some("One of the tiles needs more room."))
+                    .on_click(move |_, window, cx| {
+                        let _ = entity.update(cx, |root, cx| {
+                            if acts_on(root, window, cx, grid.grid())
+                                && root.app.screen.revision() == revision
+                                && let Some(held) = root.app.screen.hold(grid.clone())
+                            {
+                                let _ = root
+                                    .app
+                                    .screen
+                                    .commit(held, OnGrid::Swap(a.clone(), b.clone()));
+                                cx.notify();
+                            }
+                        });
+                    })
                 })
                 .collect()
         });

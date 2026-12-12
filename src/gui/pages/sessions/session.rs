@@ -126,8 +126,19 @@ pub(super) fn render(
             .child(kit::secondary_text(reason))
     });
     let record_line = record_line(root, cx);
-    let last_time = last_time(root, cx);
+    let last_time = last_time(root, edge, window, cx);
 
+    let previous = match root.pages.sessions.planner.pane {
+        Pane::Previous(owner)
+            if owner == note.id
+                && shown != Shown::Recordings
+                && !conflict
+                && last_time.is_some() =>
+        {
+            root.app.sessions.gv_previous_body()
+        }
+        _ => None,
+    };
     // The tabs, the Read toggle and (narrow) Details.
     let count = root.app.sessions.gv_recording_count();
     let recordings = if count == 0 {
@@ -135,22 +146,23 @@ pub(super) fn render(
     } else {
         format!("Recordings {count}")
     };
-    let (options, chosen): (Vec<String>, usize) = if beside {
+    let notes_tab = if previous.is_some() {
+        "Notes and last time"
+    } else if !beside {
+        "Note"
+    } else if expanded {
+        "Outline and notes"
+    } else {
+        "Plan and notes"
+    };
+    let (options, chosen) = if beside {
         (
-            vec![
-                if expanded {
-                    "Outline and notes"
-                } else {
-                    "Plan and notes"
-                }
-                .to_owned(),
-                recordings,
-            ],
+            vec![notes_tab.to_owned(), recordings],
             usize::from(shown == Shown::Recordings),
         )
     } else {
         (
-            vec!["Plan".to_owned(), "Note".to_owned(), recordings],
+            vec!["Plan".to_owned(), notes_tab.to_owned(), recordings],
             match shown {
                 Shown::Plan => 0,
                 Shown::Note => 1,
@@ -172,17 +184,6 @@ pub(super) fn render(
             root.app.sessions.gv_set_tab(tab);
         },
     ));
-    let previous = match root.pages.sessions.planner.pane {
-        Pane::Previous(owner)
-            if owner == note.id
-                && shown != Shown::Recordings
-                && !conflict
-                && last_time.is_some() =>
-        {
-            root.app.sessions.gv_previous_body()
-        }
-        _ => None,
-    };
     let spare = width - edge - super::note::splitter_gutter() - L;
     let right_plan = expanded
         && spare
@@ -200,7 +201,7 @@ pub(super) fn render(
             sessions.gv_offers_read(plan, index.as_deref(), plan_visible)
         })
         .unwrap_or(false);
-    let read = offers_read.then(|| {
+    let mut read = offers_read.then(|| {
         let (word, icon) = if root.app.sessions.gv_reading_note() {
             ("Write", icons::EDIT)
         } else {
@@ -215,13 +216,18 @@ pub(super) fn render(
             }))
     });
     root.pages.sessions.note.read_toggle = offers_read.then_some(plan_visible);
+    let draft_read = if previous.is_some() {
+        read.take()
+    } else {
+        None
+    };
     let narrow_details = title_on_own_line.then(|| details(root, cx));
     let tab_row = (!conflict).then(|| {
         kit::wrapping_row()
             .gap(S)
             .child(div().flex_1().child(tabs))
             .child(
-                kit::IconButton::new("planner-toggle", icons::OUTLINE, "Scene outline")
+                kit::IconButton::new("planner-toggle", icons::SESSION_LIST, "Scene outline")
                     .toggled(expanded)
                     .on_click(kit::clicked(cx, move |root| {
                         root.pages.sessions.planner.pane =
@@ -237,7 +243,23 @@ pub(super) fn render(
     let plan_footer = shown == Shown::Plan && !beside && !conflict && previous.is_none();
     let body = if conflict {
         super::note::conflict(root, window, cx)
-    } else if let Some(text) = previous {
+    } else if let Some((title, text)) = previous {
+        let header = |label: String| {
+            kit::h_flex().gap(S).child(
+                kit::text::one_line(Type::Strong, c.text, label)
+                    .flex_1()
+                    .min_w_0(),
+            )
+        };
+        let previous_header = header(title)
+            .child(kit::secondary_text("Read only").flex_none())
+            .child(
+                kit::IconButton::new("last-close", icons::CLOSE, "Close previous session")
+                    .on_click(kit::clicked(cx, |root| {
+                        root.pages.sessions.planner.pane = Pane::Plan;
+                    })),
+            );
+        let draft_header = header(note.label()).children(draft_read);
         let previous = kit::scroll::scroll_column(
             "last-time-reader",
             kit::markdown::Markdown::new("last-time-text", text).on_note(kit::on_edit(
@@ -247,21 +269,26 @@ pub(super) fn render(
                 },
             )),
         );
-        let left = if width >= TWO_COLUMNS_FROM {
+        let pair = if width >= TWO_COLUMNS_FROM {
             kit::flex_row()
         } else {
             kit::v_flex()
         };
-        left.size_full()
+        let pane = |header, content: AnyElement| {
+            kit::v_flex()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(header)
+                .child(div().flex_1().min_h_0().child(content))
+        };
+        pair.size_full()
             .gap(L)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .child(super::note::render(root, plan_visible, window, cx)),
-            )
-            .child(div().flex_1().min_w_0().min_h_0().child(previous))
+            .child(pane(
+                draft_header,
+                super::note::render(root, plan_visible, window, cx),
+            ))
+            .child(pane(previous_header, previous.into_any_element()))
             .into_any_element()
     } else {
         match shown {
@@ -413,8 +440,8 @@ fn details(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                 let noun = if words == 1 { "word" } else { "words" };
                 let menu = kit::MenuButton::icon(
                     "session-outline",
-                    kit::IconButton::new("session-outline-button", icons::DOCUMENT, "Outline")
-                        .hint("Outline and word count"),
+                    kit::IconButton::new("session-outline-button", icons::OUTLINE, "Headings")
+                        .hint("Headings and word count"),
                 )
                 .heading(format!(
                     "{} {noun}",
@@ -560,17 +587,22 @@ pub(super) fn record_line(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> 
 }
 
 /// `Last time: <link> — <first line>`, and `Carry over` while this session is prepared.
-fn last_time(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+fn last_time(
+    root: &mut SplatRoot,
+    width: Pixels,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     let c = colors();
     let last = with_plan(root, |sessions, _, book, plan| {
         sessions.gv_last_time(book, plan)
     })??;
     let id = last.id;
     let owner = root.app.sessions.gv_selected()?;
-    let opened = matches!(&root.pages.sessions.planner.pane,Pane::Previous(id) if *id==owner);
+    let opened = matches!(root.pages.sessions.planner.pane, Pane::Previous(id) if id == owner);
     let beside = kit::IconButton::new(
         "last-beside",
-        icons::DOCUMENT,
+        icons::LIBRARY,
         "Read last time beside this note",
     )
     .toggled(opened)
@@ -585,8 +617,8 @@ fn last_time(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyEle
         }
     }));
     let link = kit::Link::new("last-time-link", last.label.clone())
-        .wrap()
-        .hint(last.full.clone())
+        .cut()
+        .hint(last.full)
         .on_click(kit::clicked(cx, move |root| {
             root.app.sessions.gv_open_session(id);
         }));
@@ -603,12 +635,17 @@ fn last_time(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyEle
             cx.notify();
         }))
     });
-    // The link keeps its words; the preview gives way, cut at the line's end. It is as wide as
-    // its words, so `Carry over` follows them, and shrinks only when the line is short. With
-    // nothing written last time there is no preview, so no dash: the link alone.
-    let preview = (!last.preview.is_empty()).then(|| {
+    // Reserve the actions first. Lose the preview before shortening the linked title.
+    let fixed = Density::Read.control()
+        + XS * 2.0
+        + kit::measure::width(window, Type::Small, "Last time:")
+        + carry
+            .as_ref()
+            .map_or(px(0.), |button| L + button.width(window));
+    let room = width - fixed - kit::measure::width(window, Type::Body, &last.label) - XS;
+    let preview = (!last.preview.is_empty() && room >= Density::Read.control()).then(|| {
         kit::text::one_line(Type::Small, c.muted, format!("— {}", last.preview))
-            .max_w(READER_MEASURE)
+            .max_w(READER_MEASURE.min(room))
             .flex_shrink_1()
             .min_w_0()
             .overflow_hidden()
@@ -619,9 +656,9 @@ fn last_time(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyEle
             .min_w_0()
             .child(beside)
             .child(kit::secondary_text("Last time:").flex_none())
-            .child(div().flex_none().child(link))
+            .child(link)
             .children(preview)
-            .children(carry.map(|carry| div().pl(L - XS).child(carry)))
+            .children(carry.map(|carry| div().flex_none().pl(L - XS).child(carry)))
             .into_any_element(),
     )
 }

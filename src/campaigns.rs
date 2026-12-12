@@ -46,7 +46,10 @@ enum FormKept {
         name: String,
         path: String,
     },
-    Added(String),
+    Added {
+        id: Uuid,
+        words: String,
+    },
     /// A copied campaign's registration, with what `Undo register campaign` takes back: the
     /// copy's own file changes, its campaign ID, and the active campaign before it. The Undo's
     /// data lives in its result, so it ends with it and never acts for another result.
@@ -80,7 +83,7 @@ impl crate::design::results::Kept for FormKept {
     fn owner(&self) -> FormResult {
         match self {
             Self::Discarded { campaign, .. } => FormResult::Discarded(*campaign),
-            Self::Added(_) | Self::CopyRegistered { .. } => FormResult::Added,
+            Self::Added { .. } | Self::CopyRegistered { .. } => FormResult::Added,
             Self::Removed(removal) => FormResult::Removed(removal.campaign.id),
         }
     }
@@ -145,6 +148,8 @@ pub struct Campaigns {
     /// Positions in registration order. A new catalogue gets a new revision, including on rename.
     module_positions: Revised<HashMap<Uuid, usize>>,
     error: Option<String>,
+    /// A failed switch belongs to the selector until settings are reloaded or saved.
+    switch_error: Option<String>,
     manifest_errors: std::collections::BTreeMap<Uuid, String>,
     held_manifests: std::cell::RefCell<std::collections::BTreeMap<Uuid, (String, String)>>,
     writable: bool,
@@ -201,6 +206,7 @@ impl Campaigns {
             module_positions: index_modules(&data.modules),
             data,
             error: None,
+            switch_error: None,
             manifest_errors: Default::default(),
             held_manifests: Default::default(),
             writable,
@@ -267,7 +273,7 @@ impl Campaigns {
         if self.editing.is_none()
             && self.remote.is_none()
             && !self.imports.is_empty()
-            && (!self.form_open || (self.name.is_empty() && self.path.is_empty()))
+            && !self.form_open
             && let Some(remote) = account
                 .remotes()
                 .find(|entry| self.imports.contains_key(entry.id))
@@ -444,8 +450,10 @@ impl Campaigns {
         self.clear_form();
         // A new result replaces the copy's registration result, and its Undo with it.
         if adding {
-            self.results
-                .record(FormKept::Added(format!("Added {}.", campaign.name)));
+            self.results.record(FormKept::Added {
+                id: campaign.id,
+                words: format!("Added {}.", campaign.name),
+            });
         } else {
             self.results.owner_changed(&FormResult::Added);
         }
@@ -515,6 +523,7 @@ impl Campaigns {
     }
 
     fn replace_data(&mut self, data: UserData) {
+        self.switch_error = None;
         // Remove and Undo register can take the form's owner out of the list.
         if let Some(id) = self.editing
             && !data.campaigns.iter().any(|c| c.id == id)
@@ -939,6 +948,10 @@ impl Campaigns {
         self.select(id);
     }
 
+    pub fn switch_error(&self) -> Option<&str> {
+        self.switch_error.as_deref()
+    }
+
     fn select(&mut self, id: Option<Uuid>) {
         // Another campaign: a discarded details draft was the other campaign's.
         if id != self.data.active_campaign_id {
@@ -947,7 +960,7 @@ impl Campaigns {
         let mut data = self.data.clone();
         data.active_campaign_id = id;
         if let Err(error) = self.persist(data) {
-            self.error = Some(error);
+            self.switch_error = Some(error);
         }
     }
 
@@ -962,8 +975,20 @@ impl Campaigns {
         })
     }
 
-    /// `Build an encounter` after a result: the result stays, with its Undo, for the DM's return.
+    /// The ledger opens the active campaign. Only its own result may send the DM there.
+    fn added_is_active(&self) -> bool {
+        self.results.get(&FormResult::Added).is_some_and(|result| {
+            matches!(result.value(),
+                FormKept::Added { id, .. } | FormKept::CopyRegistered { id, .. }
+                    if Some(*id) == self.active_id())
+        })
+    }
+
+    /// `Build an encounter` leaves a copy's result with its Undo for the DM's return.
     fn build_encounter(&mut self) {
+        if !self.added_is_active() {
+            return;
+        }
         self.wants_encounters = true;
         if !self.copy_registered() {
             self.results.owner_changed(&FormResult::Added);
@@ -973,7 +998,7 @@ impl Campaigns {
     /// The add's or the copy's result words, while the result stands.
     fn added(&self) -> Option<&str> {
         match self.results.get(&FormResult::Added)?.value() {
-            FormKept::Added(words) | FormKept::CopyRegistered { words, .. } => Some(words),
+            FormKept::Added { words, .. } | FormKept::CopyRegistered { words, .. } => Some(words),
             FormKept::Discarded { .. } | FormKept::Removed(_) => None,
         }
     }
@@ -994,7 +1019,7 @@ impl Campaigns {
             FormKept::CopyRegistered {
                 copy, id, before, ..
             } => self.undo_copy_files(copy, *id, *before),
-            FormKept::Added(_) | FormKept::Discarded { .. } | FormKept::Removed(_) => {
+            FormKept::Added { .. } | FormKept::Discarded { .. } | FormKept::Removed(_) => {
                 Err("Nothing to undo.".into())
             }
         });
@@ -1134,11 +1159,14 @@ impl Campaigns {
             .filter(|_| list && self.added().is_some());
         let copy = self.copy_registered();
         // Build an encounter is another choice after the result's words; only Undo is quiet.
-        let build = || {
-            Choice::new(
+        let build = |result: Said<A>| {
+            if !self.added_is_active() {
+                return result;
+            }
+            result.choice(Choice::new(
                 MessageChoice::Choice("Build an encounter"),
                 A::from(CampaignAct::BuildEncounter),
-            )
+            ))
         };
         if let Some(shown) = added.take_if(|_| copy) {
             // Review round 26: Undo changes the registration and can change the active campaign,
@@ -1155,9 +1183,7 @@ impl Campaigns {
                 .pressed_as(A::from(CampaignAct::UndoRegister))
                 .locked_when(locked.is_some(), reason);
             let words = footer_words(self.added().unwrap_or_default());
-            messages.kept(shown.outcome(frame, |_| {
-                Said::new(words).undo(undo).choice(build()).into()
-            }));
+            messages.kept(shown.outcome(frame, |_| build(Said::new(words).undo(undo)).into()));
         }
         if list {
             // Each removed campaign's own line. Its Undo can open the campaign again, so it
@@ -1186,6 +1212,9 @@ impl Campaigns {
                 }));
             }
         }
+        if let Some(error) = self.switch_error() {
+            messages.outcome(FaultMessage::new(&NotDone::words(error)));
+        }
         if let Some(error) = &self.error {
             let mut fault = FaultMessage::new(&NotDone::words(error));
             if form_shown && error.contains("registered at another folder") {
@@ -1205,7 +1234,7 @@ impl Campaigns {
         }
         if let Some(shown) = added {
             let words = footer_words(self.added().unwrap_or_default());
-            messages.kept(shown.outcome(frame, |_| Said::new(words).choice(build()).into()));
+            messages.kept(shown.outcome(frame, |_| build(Said::new(words)).into()));
         }
     }
 
@@ -1225,7 +1254,7 @@ impl Campaigns {
                         path,
                     } if Some(*campaign) == editing => Ok((name.clone(), path.clone())),
                     FormKept::Discarded { .. }
-                    | FormKept::Added(_)
+                    | FormKept::Added { .. }
                     | FormKept::CopyRegistered { .. }
                     | FormKept::Removed(_) => Err(()),
                 });
@@ -1244,7 +1273,7 @@ impl Campaigns {
                 let undone = results.undo_by(ticket, |kept| match kept {
                     FormKept::Removed(removal) => self.register_again(removal),
                     FormKept::Discarded { .. }
-                    | FormKept::Added(_)
+                    | FormKept::Added { .. }
                     | FormKept::CopyRegistered { .. } => Err("Nothing to undo.".into()),
                 });
                 self.results = results;
@@ -1272,6 +1301,12 @@ impl Campaigns {
     }
 
     pub fn focus_add(&mut self) {
+        if self.editing.is_some() || self.remote.is_some() {
+            self.hold_form();
+            self.clear_form();
+        }
+        // Recovery must not take the fields back before the DM starts typing.
+        self.form_open = true;
         self.focus_name = true;
     }
 

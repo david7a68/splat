@@ -54,14 +54,20 @@ pub(crate) struct TabState<Kind: ViewState = tiles::Kept> {
     pub(crate) kind: Kind,
 }
 
-/// The window's state of one campaign's DM screen as it was read: each tile's state, by its
-/// key. A campaign switch makes another (the old one is dropped with its tiles), and a new read
-/// retires the state of each tile it no longer holds.
+/// The grid owns both its reading position and any pending scroll to a tile.
+#[derive(Default)]
+struct GridState {
+    scroll: ScrollHandle,
+    reveal: Option<screen::TileId>,
+}
+
+/// A campaign switch starts fresh. A new read drops state for grids, tiles and tabs that left.
 pub(crate) struct Loaded {
     campaign: Option<uuid::Uuid>,
     file: screen::ScreenFile,
     /// The revision of the read it was matched to.
     seen: Option<crate::design::memo::Revision>,
+    grids: HashMap<screen::GridId, GridState>,
     tiles: HashMap<TileKey, TileState>,
     tabs: HashMap<TabKey, TabState>,
     edits: settings::Edits,
@@ -73,6 +79,7 @@ impl Loaded {
             file,
             campaign,
             seen: None,
+            grids: HashMap::new(),
             tiles: HashMap::new(),
             tabs: HashMap::new(),
             edits: Default::default(),
@@ -80,18 +87,20 @@ impl Loaded {
     }
 }
 
+type PinOrigin = (crate::Page, crate::design::memo::Revision);
+
 /// This area's GPUI-only state, kept in `root.pages.screen`. The page has no keyboard of its
 /// own: the root takes its keys wherever the keyboard is (`keys::key_down`).
 #[derive(Default)]
 pub struct State {
     placement: Option<placement::Picker>,
-    pin_origin: Option<(crate::Page, crate::design::memo::Revision)>,
+    pin_origin: Option<PinOrigin>,
+    // Selecting a tab answers on the source page without replacing a layout write's Undo.
+    pin_selection: Option<(PinOrigin, String)>,
     drag: Option<placement::Drag>,
     grid_search: Option<grid_search::GridSearch>,
     lookup_return: Option<(TabKey, Option<uuid::Uuid>)>,
     pub(crate) loaded: Option<Loaded>,
-    /// The grid's scroll.
-    pub(crate) grid_scroll: ScrollHandle,
     /// Each grid dot's keyboard focus, in the grids' order.
     pub(crate) dots: Vec<FocusHandle>,
     /// The dot under the pointer: its grid's preview shows.
@@ -169,6 +178,11 @@ impl State {
                     return None;
                 }
                 loaded.seen = Some(revision);
+                if let Ok(screen) = screen.screen() {
+                    let grids: std::collections::HashSet<_> =
+                        screen.grids().iter().map(|grid| &grid.id).collect();
+                    loaded.grids.retain(|grid, _| grids.contains(grid));
+                }
                 let gone: Vec<TileKey> = loaded
                     .tiles
                     .keys()
@@ -196,6 +210,15 @@ impl State {
                 }))
             }
         }
+    }
+
+    fn grid(&mut self, id: &screen::GridId) -> &mut GridState {
+        self.loaded
+            .as_mut()
+            .expect("the shown screen")
+            .grids
+            .entry(id.clone())
+            .or_default()
     }
 
     /// The state of the tile `key` names, made the first time it shows.
@@ -447,12 +470,61 @@ fn selected<'a>(
     key: &TileKey,
     tile: &'a Tile,
 ) -> Option<screen::SelectedTab<'a>> {
+    selected_on(root, key.grid(), tile)
+}
+
+fn selected_on<'a>(
+    root: &SplatRoot,
+    grid: &screen::GridId,
+    tile: &'a Tile,
+) -> Option<screen::SelectedTab<'a>> {
     let preferred = root
         .app
         .campaigns
         .active_id()
-        .and_then(|campaign| root.app.screen_kept.tab(campaign, key.grid(), key.tile()));
+        .and_then(|campaign| root.app.screen_kept.tab(campaign, grid, &tile.id));
     tile.tabs().selected(preferred)
+}
+
+type Titles = HashMap<screen::TileId, screen::Title>;
+
+/// A destination names the visible tab in this window. Number only repeated labels,
+/// using the same reading order as Alt+number. The saved tile has no selected tab.
+fn destinations(root: &SplatRoot, grid: &screen::Grid) -> Titles {
+    let mut counts = HashMap::new();
+    let mut titles = Vec::new();
+    for tile in grid.reading_order() {
+        let title = if tile.tabs().has_strip()
+            && let Some(active) = selected_on(root, &grid.id, tile)
+        {
+            screen::Title::Words(format!(
+                "{} +{}",
+                active.tab().kind().title(),
+                tile.tabs().as_slice().len() - 1
+            ))
+        } else {
+            tile.title()
+        };
+        *counts.entry(title.to_string()).or_insert(0) += 1;
+        titles.push((tile.id.clone(), title));
+    }
+    titles
+        .into_iter()
+        .enumerate()
+        .map(|(at, (id, title))| {
+            let title = if counts[title.words()] > 1 {
+                screen::Title::Words(format!("Tile {} · {title}", at + 1))
+            } else {
+                title
+            };
+            (id, title)
+        })
+        .collect()
+}
+
+struct Swaps {
+    shown: std::rc::Rc<ShownGrid>,
+    titles: Titles,
 }
 
 fn current_tab(root: &SplatRoot, key: &TileKey) -> Option<TabKey> {
@@ -735,13 +807,43 @@ pub(crate) fn render(
         .into_any_element()
 }
 
-/// No session is being played: the page's empty state. It says when a session is played (the
-/// rule of `Sessions::played_session`), then the next steps: `Resume fight` while one fight is
-/// paused, `New session` (on Sessions, as the Notes panel's), and `Arrange`, which needs no
-/// session (`Mode::holds_grid`). `Arrange` waits, and says why under the steps, while the
-/// room is stacked (`arrange::stacked_reason`) or `DM screen.json` cannot be read; then the
-/// file's fault follows, as the page's fault view says it ([`fault_message`]).
-fn not_played(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// A single paused fight can open directly. A choice or a refusal belongs in Encounters.
+pub(super) fn resume_button(
+    root: &SplatRoot,
+    primary: bool,
+    cx: &mut Context<SplatRoot>,
+) -> Option<kit::Button> {
+    let run = root.app.encounters.paused_run()?;
+    let count = root.app.encounters.paused_run_count();
+    let id = if primary {
+        "screen-resume"
+    } else {
+        "play-resume"
+    };
+    if count > 1 {
+        return Some(
+            kit::Button::primary_when(primary, id, format!("Paused fights ({count})"))
+                .icon(icons::RUN)
+                .hint("Choose a fight in Encounters")
+                .on_click(
+                    cx.listener(|root, _, _, cx| root.show_page(crate::Page::Encounters, cx)),
+                ),
+        );
+    }
+    let path = run.path.clone();
+    Some(
+        kit::Button::primary_when(primary, id, "Resume fight")
+            .icon(icons::RUN)
+            .hint(format!("Resume “{}”", run.encounter))
+            .on_click(kit::clicked(cx, move |root| {
+                root.app.sessions.wants_saved_run = Some(path.clone());
+            })),
+    )
+}
+
+/// Without an active session, offer the current note before creating another one.
+/// The first available action takes priority: resume, play, create.
+fn not_played(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let fault = root.app.screen.screen().err().cloned();
     let waits = if fault.is_some() {
         Some(ARRANGE_WAITS_FOR_FILE)
@@ -750,39 +852,37 @@ fn not_played(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) ->
     } else {
         None
     };
-    let paused = root.app.encounters.paused_run().map(|run| {
-        (
-            run.path.clone(),
-            run.encounter.clone(),
-            root.app.encounters.paused_run_count(),
-        )
+    let resume = resume_button(root, true, cx);
+    let resumes = resume.is_some();
+    let mut steps = kit::wrapping_row().gap(S).children(resume);
+    let prepared = root.app.sessions.gv_list_playing().and_then(|id| {
+        let note = root.app.sessions.gv_note_of(id)?;
+        Some((id, note.label(), note.date.clone()))
     });
-    let resumes = paused.is_some();
-    let mut steps = kit::wrapping_row().gap(S);
-    if let Some((path, name, fights)) = paused {
-        let words = if fights == 1 {
-            format!("Resume “{name}”")
-        } else {
-            crate::design::count(fights, "paused fight", "paused fights")
-        };
+    let new = kit::Button::primary_when(
+        !resumes && prepared.is_none(),
+        "screen-new-session",
+        "New session",
+    );
+    let rule = if let Some((id, name, date)) = prepared {
         steps = steps.child(
-            kit::Button::primary("screen-resume", "Resume fight")
+            kit::Button::primary_when(!resumes, "screen-play", "Play session")
                 .icon(icons::RUN)
-                .hint(words)
+                .name(format!("Play {name}"))
+                .hint("Play without changing the session date")
+                .blocked(
+                    root.app
+                        .sessions
+                        .gv_locked()
+                        .then_some("Choose what to keep on the Session page first."),
+                )
                 .on_click(cx.listener(move |root, _, _, cx| {
-                    if fights > 1 {
-                        root.show_page(crate::Page::Encounters, cx);
-                    } else if let Some(active) = root.app.campaigns.active_campaign() {
-                        root.app.encounters.open_saved_run(&path, &active);
-                        cx.notify();
-                    }
+                    super::sessions::planner::play_prepared(root, id, cx);
                 })),
         );
-    }
-    let new = if resumes {
-        kit::Button::secondary("screen-new-session", "New session")
+        format!("“{name}” is dated {date}. Play it now or start a new session.")
     } else {
-        kit::Button::primary("screen-new-session", "New session")
+        NOT_PLAYED_RULE.to_owned()
     };
     steps = steps
         .child(
@@ -817,7 +917,7 @@ fn not_played(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) ->
             crate::Page::Screen,
             icons::SCREEN,
             "No session is being played",
-            Some(NOT_PLAYED_RULE),
+            Some(&rule),
             Some(
                 kit::v_flex()
                     .gap(S)
@@ -1047,12 +1147,33 @@ pub(crate) fn pin_footer(
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let (page, revision) = root.pages.screen.pin_origin?;
-    if root.app.page != page || revision != root.app.screen.revision() {
-        root.pages.screen.pin_origin = None;
-        return None;
+    let origin = (root.app.page, root.app.screen.revision());
+    let state = &mut root.pages.screen;
+    if state
+        .pin_selection
+        .as_ref()
+        .is_some_and(|(from, _)| *from != origin)
+    {
+        state.pin_selection = None;
     }
-    footer(root, Vec::new(), window, cx).map(|lines| div().px(L).child(lines).into_any_element())
+    let selected = state
+        .pin_selection
+        .as_ref()
+        .map(|(_, text)| kit::secondary_text(text.clone()));
+    let layout = if state.pin_origin == Some(origin) {
+        footer(root, Vec::new(), window, cx)
+    } else {
+        state.pin_origin = None;
+        None
+    };
+    (selected.is_some() || layout.is_some()).then(|| {
+        kit::v_flex()
+            .flex_none()
+            .px(L)
+            .children(selected)
+            .children(layout)
+            .into_any_element()
+    })
 }
 
 /// The shared result area under the grid, with each data owner's own Undo.
@@ -1140,7 +1261,7 @@ fn grid(
     let gap = f32::from(L);
     let shown = std::rc::Rc::new(shown);
     let order = shown.tiles();
-    let (laid, height) = screen::lay(
+    let (laid, mut height) = screen::lay(
         order
             .iter()
             .map(|(key, tile)| ((key, *tile), tile.place))
@@ -1151,28 +1272,27 @@ fn grid(
         stacked,
     );
     let geometry = arrange::Geometry::new(gauge_of(width, row_height));
-    // A tile just added comes whole into view.
-    if let Some(added) = root.pages.screen.arrange.reveal.take()
-        && let Some((_, rect)) = laid.iter().find(|((_, tile), _)| tile.id == added)
-    {
-        let handle = &root.pages.screen.grid_scroll;
-        let view = f32::from(handle.bounds().size.height);
-        let top = -f32::from(handle.offset().y);
-        if rect.y < top || rect.y + rect.height > top + view {
-            handle.set_offset(gpui::point(px(0.0), px(-rect.y)));
-        }
-    }
+    let grid = root.pages.screen.grid(&shown.grid.id);
+    let handle = grid.scroll.clone();
+    let reveal = grid.reveal.take();
     let mut tiles = Vec::with_capacity(laid.len());
     let mut tab_results = Vec::new();
     let has_lookup = shown.grid.has_lookup();
-    let swaps = arranging.then(|| shown.clone());
-    for (number, ((key, tile), rect)) in laid.into_iter().enumerate() {
+    let swaps = arranging.then(|| {
+        std::rc::Rc::new(Swaps {
+            titles: destinations(root, &shown.grid),
+            shown: shown.clone(),
+        })
+    });
+    for (number, ((key, tile), mut rect)) in laid.into_iter().enumerate() {
+        rect.height = tile::height(rect.height, arranging);
+        height = height.max(rect.y + rect.height);
         let drawn = tile::render(
             root,
             key,
             tile,
             rect,
-            (number + 1, has_lookup, swaps.clone()),
+            (number + 1, has_lookup, swaps.as_ref()),
             window,
             cx,
         );
@@ -1194,26 +1314,30 @@ fn grid(
                 .w(px(rect.width))
                 .h(px(rect.height))
                 .child(drawn)
+                .children(
+                    (reveal.as_ref() == Some(&tile.id))
+                        .then(|| kit::reveal::reveal(kit::reveal::Align::Least)),
+                )
                 .into_any_element(),
         );
     }
-    let content: AnyElement = if arranging {
+    let content: AnyElement = if let Some(swaps) = swaps {
         // The rows shown: those in use and two more, or those that fill the room (as the last
         // frame measured it), whichever is more.
         let occupied = arrange::occupied(root, &shown);
-        let room = f32::from(root.pages.screen.grid_scroll.bounds().size.height);
+        let room = f32::from(handle.bounds().size.height);
         let fill = ((room + gap) / (row_height + gap)).floor().max(0.0) as u32;
         let rows = (occupied.end() + 2).max(fill);
         // At least the room's height (less the `XS` the scroll reaches above the grid), so the
         // dots of the last row that fills it are drawn.
         let height = (rows as f32 * (row_height + gap) - gap).max(room - f32::from(XS));
-        let outline = arrange::outline(root, &shown, geometry);
+        let outline = arrange::outline(root, &swaps, geometry);
         let follow = arrange::follow_drag(root, cx);
         div()
             .relative()
             .w_full()
             .h(px(height.max(row_height)))
-            .child(arrange::measure_grid(geometry, root))
+            .child(arrange::measure_grid(geometry, root, &handle))
             .child(arrange::free_cells(geometry, occupied))
             .children(tiles)
             .children(outline)
@@ -1255,7 +1379,6 @@ fn grid(
     } else {
         content
     };
-    let handle = root.pages.screen.grid_scroll.clone();
     // The scroll reaches `XS` past the grid's left and top edges, and the grid keeps its place:
     // Arrange's frames, drawn `XS` outside each tile, are not cut there.
     let area = kit::target(

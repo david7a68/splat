@@ -183,11 +183,15 @@ pub(super) fn render(
                     ),
             );
         } else if index != run.selected {
-            top = top.child(kit::text(
-                Type::Strong,
-                c.accent,
-                format!("Rolling for {title}"),
-            ));
+            let actor = format!("Action by {title}");
+            let shown = super::measure::fit_name(window, Type::Title, &actor, inner);
+            top = top
+                .child(
+                    kit::text::one_line(Type::Title, c.accent, shown)
+                        .id("run-actor-title")
+                        .with_tooltip(actor),
+                )
+                .child(kit::rule());
         }
         top
     } else {
@@ -779,6 +783,7 @@ fn sheet(
         .child(kit::rule());
     let reader = Reader {
         key: "run",
+        entries: crate::party::sheet_entries(record, page),
         search: String::new(),
         roller: Some(index),
         actions: (page == 1).then(|| tile_list(run, index, cx)),
@@ -792,11 +797,12 @@ fn sheet(
 /// attack, a save or damage, or rolls a check at once; Ctrl+1 to 9 arm them too. Under the armed
 /// tile: what to do next and its actions (`rolls::tiles`, `armed_view`). A stat block's tiles are
 /// the entry view's (`stat_block`).
-fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> (usize, AnyElement) {
     let c = colors();
     let chips = run.chips(index);
+    let count = chips.len();
     if chips.is_empty() {
-        return div().into_any_element();
+        return (0, div().into_any_element());
     }
     let armed = run.armed_view().filter(|_| run.panel_row() == index);
     let name = run.state.participants[index].name.clone();
@@ -845,7 +851,7 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
             column = column.child(armed_line(view, cx));
         }
     }
-    column.into_any_element()
+    (count, column.into_any_element())
 }
 
 /// A reload can move shortcuts. Keyboard focus must never follow a slot to another spell.

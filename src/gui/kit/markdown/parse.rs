@@ -1961,6 +1961,15 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             }
             Event::Start(Tag::Table(ref alignments)) => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
+                // A folded comment can cover the entire table except its final newline.
+                // Write keeps the source lines through `fill_source_lines`.
+                if !comments.is_empty()
+                    && outside(range.clone(), &comments).all(|part| parsed[part].trim().is_empty())
+                {
+                    skip_to = range.end;
+                    rolls = None;
+                    continue;
+                }
                 table = Some(Vec::new());
                 head = alignments.len();
             }
@@ -3427,6 +3436,28 @@ mod tests {
             crate::world::Go::Item(..)
         ));
         let indexed = |source: &str| read_in(source, Mode::Reader, Some(&index), &|_| None);
+        // Encounter and group notes can store a creature by ID alone. All readers use
+        // this parse, including the Lookup and reference tiles.
+        let crate::world::Go::Item(at, _) = index.resolve_link("Aboleth", None) else {
+            panic!("the built-in creature resolves");
+        };
+        let id = index.items[at].entry.id;
+        let missing = uuid::Uuid::nil().to_string();
+        for heading in ["Roster", "Members"] {
+            let source = format!(
+                "## {heading}\n\n| Creature | Count |\n| --- | --- |\n\
+                 | [[{id}]] | 1 |\n| [[{id}\\|The Keeper]] | 2 |\n| [[{missing}]] | 1 |"
+            );
+            let blocks = indexed(&source);
+            let Some(Block::Table(table)) = blocks.last() else {
+                panic!("the {heading} table");
+            };
+            assert_eq!(
+                [table.cell(1, 0), table.cell(2, 0), table.cell(3, 0)],
+                ["Aboleth", "The Keeper", missing.as_str()],
+                "{heading}"
+            );
+        }
         // Without an index, as a reader before its index loads: no bold word resolves.
         let plain = |source: &str| read(source, Mode::Reader);
         let c = colors();
@@ -3568,6 +3599,20 @@ mod tests {
             assert_eq!(rows[1], ["8", "9", ""], "{how}");
             assert_eq!(rows[2][0], "a", "{how}: {rows:?}");
             assert!(!rows[2].concat().contains('b'), "{how}: {rows:?}");
+        }
+        // A folded table leaves its comment mark in Write, without empty cell rules.
+        let folded = "%%\n| A | B |\n|---|---|\n| 1 | 2 |\n%%\n\n| X | Y |\n|---|---|\n| 3 | 4 |\n";
+        for (blocks, how) in [
+            (indexed(folded), "read"),
+            (tracked(folded, false).blocks, "tracked"),
+            (tracked(folded, true).blocks, "written"),
+        ] {
+            let tables = cells(&blocks);
+            assert_eq!(tables.len(), 1, "{how}: {tables:?}");
+            assert_eq!(tables[0][1], ["3", "4"], "{how}");
+            if how == "written" {
+                assert!(kinds(&blocks).join("").contains(COMMENT_MARK));
+            }
         }
         // A header cell that is only a comment still counts: the row's cells are its own.
         let head_commented = "| A |%%B%%|\n|---|---|\n| 1 | 2 |\n";

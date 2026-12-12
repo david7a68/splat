@@ -495,6 +495,9 @@ fn entry(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    root.pages
+        .library
+        .show_file(root.app.campaigns.active_id(), &view.key);
     let mut head = kit::v_flex()
         .w_full()
         .flex_none()
@@ -502,6 +505,15 @@ fn entry(
         .child(file_line(&view));
     if let Some(row) = save_row(&view, width, window, cx) {
         head = head.child(row);
+        if view.repair_near_save
+            && let Some(reason) = view.notices.first()
+        {
+            head = head.child(
+                div()
+                    .pb(S)
+                    .child(kit::Message::new(reason.tone, reason.words.clone())),
+            );
+        }
     }
     let body: AnyElement = if let Some(disk) = &view.disk {
         disk_body(&view, disk, cx)
@@ -788,7 +800,10 @@ fn follow_note(
             } else if let Some(reading) = root.app.library.reading()
                 && reading.id() == id
             {
-                // The file the link opened, by its owner and path.
+                // A heading belongs to the destination's column, even before its first frame.
+                root.pages
+                    .library
+                    .show_file(root.app.campaigns.active_id(), reading.file());
                 let column = root.pages.library.reader_scroll.clone();
                 root.pages.library.asked.ask(reading, id, heading, &column);
             }

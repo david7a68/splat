@@ -252,11 +252,8 @@ pub(super) fn view(
     // The digits press while the tile holds the keyboard: then each button shows its own.
     let digits = tile_focus.contains_focused(window, cx);
     let name = room.key.element_name();
-    let asking = root
-        .app
-        .trackers
-        .asking(&from)
-        .and_then(|asking| Some((asking.asked.amount()?.clone(), asking.typed.to_owned())));
+    let focus = root.app.trackers.take_focus_asking(&from);
+    let asking = root.app.trackers.asking(&from);
     let mut buttons: Vec<AnyElement> = Vec::with_capacity(chosen.slots.len());
     // The chosen actions that name no one action: wrong references, under the title line's
     // warning mark (`View::warning`) and in their place, unpressable.
@@ -267,14 +264,11 @@ pub(super) fn view(
         // The amount field of this slot's reference stays in its place, also when the
         // reference named no action at its Enter: its number stays in view with the reason in
         // the footer.
-        if let Some((_, typed)) = asking
-            .as_ref()
-            .filter(|(asked, _)| *asked == slot.reference)
-        {
-            let focus = root.app.trackers.take_focus_asking(&from);
+        if let Some(field) = asking.filter(|ask| ask.asked.amount() == Some(&slot.reference)) {
+            let (typed, invalid) = (field.typed.to_owned(), field.invalid);
             let (typed_in, entered, escaped, blurred) =
                 (from.clone(), from.clone(), from.clone(), from.clone());
-            let field = kit::TextField::new(id, typed.clone())
+            let field = kit::TextField::new(id, typed)
                 .focus(focus)
                 .on_change(super::super::tile::on(
                     root,
@@ -313,7 +307,9 @@ pub(super) fn view(
                     },
                 ));
             let width = measure::amount_slot(window, &words);
-            buttons.push(trackers::amount_in_place(window, &words, field, width));
+            buttons.push(trackers::amount_in_place(
+                window, &words, field, width, invalid,
+            ));
             continue;
         }
         let reserved = match &slot.resolved {

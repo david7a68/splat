@@ -5,7 +5,7 @@ use crate::{
     lookup::ContentIndex,
     world::{
         Go,
-        stories::{Cue, Reminder, is_story},
+        stories::{Cue, INLINE, Reminder, cues, is_story},
     },
 };
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled};
@@ -75,15 +75,8 @@ impl Scene {
     }
 }
 
-fn cues(index: &ContentIndex, at: usize) -> impl Iterator<Item = Cue> + '_ {
-    (0..index.items[at].reminders.len())
-        .map(move |i| (at, i))
-        .chain(
-            index
-                .stories
-                .at(at)
-                .filter(move |&(source, _)| source != at),
-        )
+fn action(story: &str, prompt: &str) -> String {
+    format!("Log outcome for {story} · {prompt}")
 }
 
 fn open(root: &mut SplatRoot, host: Host, index: &ContentIndex, at: usize) {
@@ -137,12 +130,18 @@ fn reminder(
                 })),
         );
     }
-    line.child(kit::body_text(cue.describe())).child(
-        kit::Button::quiet(key("story-record"), "Record…")
-            .name(format!("Record outcome for {name}"))
+    let prompt = cue.describe();
+    let label = action(&name, &prompt);
+    line = line.child(kit::body_text(prompt)).child(
+        kit::Button::quiet(key("story-record"), "Log outcome…")
+            .name(label)
             .density(theme::Density::Read)
             .on_click(kit::clicked(cx, move |root| record(root, host, id, &cue))),
-    )
+    );
+    if let Some(warning) = index.stories.warning((at, i)) {
+        line = line.child(kit::secondary_text(warning.to_owned()).w_full());
+    }
+    line
 }
 
 /// The same cue may be reached from its target or from its source storyline.
@@ -163,7 +162,7 @@ pub(super) fn for_note(
         });
     }
     let mut column = kit::v_flex().pt(theme::S);
-    for (row, cue) in shown.by_ref().take(3).enumerate() {
+    for (row, cue) in shown.by_ref().take(INLINE).enumerate() {
         column = column.child(reminder(index, cue, Some((host, at)), row, cx));
     }
     if shown.peek().is_some() {
@@ -177,18 +176,20 @@ pub(super) fn for_note(
                 let entity = cx.weak_entity();
                 move || {
                     cues(&index, at)
-                        .skip(3)
+                        .skip(INLINE)
                         .map(|(j, n)| {
                             let entity = entity.clone();
                             let item = &index.items[j];
                             let id = item.entry.id;
                             let reminder = item.reminders[n].clone();
-                            kit::MenuItem::keyed(
+                            let mut choice = kit::MenuItem::keyed(
                                 format!("story-{j}-{n}"),
-                                format!("Record · {}", item.entry.name),
-                            )
-                            .detail(reminder.describe())
-                            .on_click(move |_, _, cx| {
+                                action(&item.entry.name, &reminder.describe()),
+                            );
+                            if let Some(warning) = index.stories.warning((j, n)) {
+                                choice = choice.detail(warning.to_owned());
+                            }
+                            choice.on_click(move |_, _, cx| {
                                 let _ = entity.update(cx, |root, cx| {
                                     record(root, host, id, &reminder);
                                     cx.notify();

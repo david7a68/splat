@@ -97,6 +97,14 @@ impl<'f> TileMessages<'f> {
         self.messages.kept(line);
     }
 
+    pub fn tracker_answer(
+        &mut self,
+        trackers: &crate::trackers::Trackers,
+        view: &crate::trackers::view::AskedIn,
+    ) {
+        crate::trackers::view::answer(&mut self.messages, trackers, view);
+    }
+
     /// A typed answer of its owner (a fault the owner keeps).
     pub fn answer(&mut self, answer: crate::design::outcome::FaultMessage<TileAct>) {
         self.messages.outcome(answer);
@@ -697,20 +705,35 @@ impl RowFocus {
     }
 }
 
+/// Keep one whole control under the title. Only the shortest rows need part of the
+/// gap below them. Their neighbours stay put, including the next row's frame in Arrange.
+fn body_min(arranging: bool) -> Pixels {
+    if arranging {
+        theme::MIN_TARGET
+    } else {
+        Density::Read.control() + theme::HAIRLINE_WIDTH
+    }
+}
+
+pub(super) fn height(saved: f32, arranging: bool) -> f32 {
+    let minimum = Density::Read.row() + theme::UNDERLINE_WIDTH + body_min(arranging);
+    saved.max(f32::from(minimum))
+}
+
 /// Draw `tile` in its box `rect`; it is tile `number` in reading order (Alt+number).
 pub(super) fn render(
     root: &mut SplatRoot,
     key: &TileKey,
     tile: &Tile,
     rect: Rect,
-    (number, has_lookup, swaps): (usize, bool, Option<std::rc::Rc<crate::screen::ShownGrid>>),
+    (number, has_lookup, swaps): (usize, bool, Option<&std::rc::Rc<super::Swaps>>),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
     let selected = super::selected(root, key, tile).map(|selected| selected.tab());
     let active = selected.map(|tab| (key.tab_key(tab), tab.kind()));
-    let arranging = root.pages.screen.mode.last().arranging();
+    let arranging = swaps.is_some();
     let revision = root.app.screen.revision();
     let state = root.pages.screen.tile(key, cx);
     let focus = state.focus.clone();
@@ -792,20 +815,14 @@ pub(super) fn render(
     let height = px(rect.height);
     let mut title_controls = Vec::new();
     let mut controls = Vec::new();
-    let view = if arranging {
+    let view = if let Some(swaps) = swaps {
         View {
-            actions: super::arrange::tile_actions(
-                swaps,
-                revision,
-                key,
-                &title,
-                active.as_ref(),
-                cx,
-            ),
+            actions: super::arrange::tile_actions(swaps, revision, key, active.as_ref(), cx),
             warning: None,
             body: Body::Content(super::arrange::stand_in(
                 key,
                 tile,
+                &swaps.titles[&tile.id],
                 active.as_ref().map(|(_, kind)| *kind),
                 cx,
             )),
@@ -937,8 +954,13 @@ pub(super) fn render(
     } else {
         (controls, actions, None)
     };
+    let title_gap = if title_room < title_width + (Density::Read.control() + S) * 3.0 {
+        px(0.0)
+    } else {
+        S
+    };
     let title_line = kit::h_flex()
-        .gap(S)
+        .gap(title_gap)
         .h(Density::Read.row())
         .flex_none()
         .pr(theme::SCROLL_BAR_WIDTH)
@@ -964,11 +986,13 @@ pub(super) fn render(
                 })
                 .bg(if focused { c.accent } else { c.hairline }),
         );
+    let body_room = height - Density::Read.row() - action_room - theme::UNDERLINE_WIDTH;
+    let gap = (body_room - body_min(arranging)).clamp(px(0.0), S);
     let header = kit::v_flex()
         .child(title_line)
         .children(below)
         .child(rule)
-        .child(kit::gap(S));
+        .child(kit::gap(gap));
     let mut pane = kit::Pane::new(pane_id(&key.grid().0, &key.tile().0))
         .flush()
         .header(header);
@@ -1056,8 +1080,8 @@ pub(super) fn render(
             .child(div().relative().size_full().child(content).child(overlay)),
         (None, None) => pane.fixed().child(content),
     };
-    let layer = if arranging {
-        super::arrange::tile_layer(key, tile, (width, height), cx)
+    let layer = if let Some(swaps) = swaps {
+        super::arrange::tile_layer(key, &swaps.titles[&tile.id], (width, height), cx)
     } else {
         Vec::new()
     };
@@ -1080,9 +1104,8 @@ pub(super) fn render(
     } else {
         tile_scope.surface(tile_box)
     };
-    let tile_box = tile_box
+    let tile_box = kit::focus::tab_stop(tile_box, &focus, kit::focus::Ring::None, window, cx)
         .size_full()
-        .track_focus(&focus)
         .child(kit::pane_step::takes_keyboard(tile_scope.name(), &focus))
         .aria_label(format!("{title}, tile {number}"))
         .role(gpui::Role::Group)

@@ -32,7 +32,7 @@ pub(super) fn render(
         .border_t(theme::HAIRLINE_WIDTH)
         .border_color(c.hairline);
     if root.pages.screen.mode.last().arranging() {
-        let (left, right) = super::arrange::band(root, shown, window, cx);
+        let (left, right) = super::arrange::band(root, shown, grid_width, window, cx);
         // The grid tabs' scope is the band only: a tile's own tabs keep Ctrl+Tab.
         return kit::tabs::scope(band, "screen-grid-tabs")
             .child(div().flex_1().min_w_0().child(left))
@@ -52,7 +52,39 @@ pub(super) fn render(
             dots = dots.child(dot(root, shown, at, grid_width, row_height, window, cx));
         }
     }
-    let name = if shown.grids.len() > 1 {
+    let name = grid_name(shown, cx);
+    let empty = shown.grid.tiles().is_empty();
+    band.child(div().flex_1().min_w_0().child(name))
+        .child(dots)
+        .child(
+            kit::h_flex()
+                .flex_1()
+                .min_w_0()
+                .justify_end()
+                .gap(S)
+                // A blocked `Arrange` says why without a hover, whole: the end takes its width, and
+                // the dots give up the centre.
+                .when(stacked && !empty, |end| {
+                    end.flex_none()
+                        .child(div().min_w_0().child(kit::text::one_line(
+                            Type::Small,
+                            c.muted,
+                            super::arrange::stacked_reason(root, window, cx),
+                        )))
+                })
+                .when(!empty, |end| {
+                    end.child(div().flex_none().child(super::arrange::arrange_button(
+                        stacked.then(|| super::arrange::stacked_reason(root, window, cx)),
+                        cx,
+                    )))
+                }),
+        )
+        .into_any_element()
+}
+
+/// In Play, and when the grid tabs would wrap in Arrange.
+pub(super) fn grid_name(shown: &ShownGrid, cx: &mut Context<SplatRoot>) -> AnyElement {
+    if shown.grids.len() > 1 {
         let trigger = kit::Button::quiet("screen-grid-picker-button", shown.grid.name.clone())
             .line_start()
             .fit()
@@ -72,32 +104,8 @@ pub(super) fn render(
         }
         menu.into_any_element()
     } else {
-        kit::text::one_line(Type::Small, c.muted, shown.grid.name.clone()).into_any_element()
-    };
-    band.child(div().flex_1().min_w_0().child(name))
-        .child(dots)
-        .child(
-            kit::h_flex()
-                .flex_1()
-                .min_w_0()
-                .justify_end()
-                .gap(S)
-                // A blocked `Arrange` says why without a hover, whole: the end takes its width, and
-                // the dots give up the centre.
-                .when(stacked, |end| {
-                    end.flex_none()
-                        .child(div().min_w_0().child(kit::text::one_line(
-                            Type::Small,
-                            c.muted,
-                            super::arrange::stacked_reason(root, window, cx),
-                        )))
-                })
-                .child(div().flex_none().child(super::arrange::arrange_button(
-                    stacked.then(|| super::arrange::stacked_reason(root, window, cx)),
-                    cx,
-                ))),
-        )
-        .into_any_element()
+        kit::text::one_line(Type::Small, colors().muted, shown.grid.name.clone()).into_any_element()
+    }
 }
 
 /// Grid `at`'s dot: a 24 px target that shows the grid, with its preview on hover and focus.
@@ -169,7 +177,7 @@ fn dot(
     else {
         return button.into_any_element();
     };
-    let preview = preview(grid, grid_width, row_height);
+    let preview = preview(root, grid, grid_width, row_height);
     kit::layer::attach(
         div().child(button),
         &ElementId::Name(format!("screen-preview-{at}").into()),
@@ -182,7 +190,8 @@ fn dot(
 /// A grid's preview: its name in `Strong` and its outline, one hairline box for each tile at its
 /// place, `PREVIEW_WIDTH` wide. A row is at least one `Small` line and its padding high, so every
 /// box holds its tile's title in `Small` (cut with `…` in a narrow box). It draws no tile content.
-fn preview(grid: &Grid, grid_width: Pixels, row_height: f32) -> AnyElement {
+fn preview(root: &SplatRoot, grid: &Grid, grid_width: Pixels, row_height: f32) -> AnyElement {
+    let titles = super::destinations(root, grid);
     let c = colors();
     let scale = PREVIEW_WIDTH / f32::from(grid_width).max(PREVIEW_WIDTH);
     let line = f32::from(Type::Small.line_px());
@@ -201,7 +210,7 @@ fn preview(grid: &Grid, grid_width: Pixels, row_height: f32) -> AnyElement {
         .w(px(PREVIEW_WIDTH))
         .h(px(height.max(line)));
     for (tile, rect) in &laid {
-        let title = tile.title().to_string();
+        let title = titles[&tile.id].to_string();
         outline = outline.child(
             div()
                 .absolute()

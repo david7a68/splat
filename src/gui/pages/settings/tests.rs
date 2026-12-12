@@ -19,6 +19,17 @@ fn settings(name: &str, seed: Seed) -> Shell {
     shell
 }
 
+fn add_from_switcher(shell: &mut Shell) {
+    let switcher = crate::gui::kit::probe::first_name(|name| name.starts_with("Active campaign: "))
+        .expect("the switcher");
+    shell.click_through(&[&switcher, "Add campaign"]);
+    assert_eq!(shell.page(), Page::Settings);
+    assert!(shell.read(|root| root.pages.settings.add_open));
+    assert!(
+        shell.read_app(|app| app.campaigns.editing().is_none() && !app.campaigns.import_open())
+    );
+}
+
 /// The state the `settings` scenario's campaign steps start from (after the account steps): the
 /// paused run read, the cookie typed, and the account connected and then lost, so the party's sync
 /// stopped and the rail says so.
@@ -53,6 +64,24 @@ fn stack_account(shell: &mut Shell, campaign_field: &str, stacked: bool) {
     );
 }
 
+/// Tab back from the empty cookie field and use the same key to close and reopen the form.
+fn reopen_sign_in(shell: &mut Shell) {
+    for _ in 0..6 {
+        shell.press("shift-tab");
+        let cancel = shell.expect_bounds("Cancel", "the empty sign-in form can close");
+        if crate::gui::kit::probe::focused()
+            .is_some_and(|(focus, _)| cancel.contains(&focus.center()))
+        {
+            shell.press("enter");
+            shell.expect_no_target("Paste sign-in cookie", "Cancel closed the empty form");
+            shell.press("enter");
+            shell.expect_bounds("Paste sign-in cookie", "Connect kept the keyboard");
+            return;
+        }
+    }
+    panic!("Shift+Tab did not reach Cancel");
+}
+
 /// The connect form: Connect waits for a cookie and says why; a typed cookie makes it the
 /// primary action; each account state has its words.
 #[test]
@@ -63,7 +92,9 @@ fn account_states() {
     shell.capture("settings__00-account-idle__1200x800");
     shell.click("Connect…");
     shell.capture("settings__01-connect-form__1200x800");
+    reopen_sign_in(&mut shell);
     shell.type_text("synthetic-not-a-real-cookie");
+    shell.expect_no_target("Cancel", "a typed cookie cannot be hidden by Cancel");
     assert_eq!(
         shell.read_app(|app| app.settings.cookie().to_owned()),
         "synthetic-not-a-real-cookie"
@@ -125,6 +156,7 @@ fn account_states() {
     shell.click("Connect…");
     assert!(shell.has_target("Paste sign-in cookie"));
     shell.capture("settings__01-connect-form__960x640");
+    reopen_sign_in(&mut shell);
     // Connected, the narrow account opens its sign-in and Disconnect as a caret section.
     shell.update(|root, _, _| {
         root.pages.settings.account_open = false;
@@ -171,6 +203,12 @@ fn edit_details_discard_and_undo() {
     );
     assert!(shell.read_app(|app| app.campaigns.form_unchanged()));
     shell.capture("settings__09-edit-campaign__1200x800");
+    add_from_switcher(&mut shell);
+    shell.type_text("Local draft");
+    assert!(shell.read_app(|app| app.campaigns.form_words() == ("Local draft", "")));
+    shell.press("ctrl-a backspace");
+    shell.click(&format!("id:campaign-edit-{}", first.id));
+    assert!(shell.read_app(|app| app.campaigns.form_unchanged()));
     shell.click(&format!("id:campaign_name-{}", first.id));
     // A resize keeps the caret in the campaign field. Undo crosses the return trip.
     shell.press("home");
@@ -279,15 +317,7 @@ fn remove_asks_first() {
     assert!(shell.texts().iter().any(|(text, _)| *text == version));
     // The switcher's last item opens the add form, also while there are campaigns.
     shell.click("Library");
-    let switcher = crate::gui::kit::probe::first_name(|name| name.starts_with("Active campaign: "))
-        .expect("the switcher");
-    shell.click(&switcher);
-    shell.click("Add campaign");
-    assert_eq!(shell.page(), Page::Settings);
-    assert!(
-        shell.read(|root| root.pages.settings.add_open),
-        "the add form opens"
-    );
+    add_from_switcher(&mut shell);
     let second = shell.read_app(|app| app.campaigns.all()[1].clone());
     let count = shell.read_app(|app| app.campaigns.all().len());
     shell.click(&format!("id:campaign-more-{}", second.id));
@@ -477,6 +507,25 @@ fn add_the_first_campaign() {
     );
     assert!(shell.has_target("Build an encounter"));
     shell.capture("empty__07-campaign-added__1200x800");
+
+    let added = shell.campaign();
+    // Register the same folder again. The name on disk wins and the DM can edit it afterward.
+    let manifest = added.path.join("Campaign.md");
+    let before = std::fs::read(&manifest).unwrap();
+    shell.click(&format!("id:campaign-more-{}", added.id));
+    shell.click_through(&["Remove…", "Remove from Splat"]);
+    shell.type_in("Campaign name", "Another name");
+    shell.update_app(|app| app.campaigns.set_form_path(&path));
+    assert!(shell.has_text(|text| text.contains("Campaign.md") && text.contains("Edit details")));
+    shell.click("id:campaign-add");
+    assert_eq!(shell.campaign(), added);
+    assert_eq!(std::fs::read(manifest).unwrap(), before);
+    shell.update_and_notify(|root| root.app.campaigns.choose(None));
+    shell.expect_no_target("Build an encounter", "the added campaign is not active");
+    shell.update_and_notify(|root| root.app.campaigns.choose(Some(added.id)));
+    assert!(shell.has_target("Build an encounter"));
+    shell.click(&format!("id:campaign-edit-{}", added.id));
+    assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Salt Road"));
 }
 
 /// Settings → Recording and processing draws its groups.
@@ -773,6 +822,15 @@ fn signed_in_remote_list_and_link() {
         "Add… opens the import form of that campaign"
     );
     shell.capture("signed-in__03-import-remote-campaign__1200x800");
+    shell.replace_in("Campaign name", "Partial import");
+    add_from_switcher(&mut shell);
+    assert!(shell.read_app(|app| app.campaigns.form_words() == ("", "")));
+    shell.type_text("Local draft");
+    shell.click("Add Salt Road from D&D Beyond");
+    assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Partial import"));
+    add_from_switcher(&mut shell);
+    assert!(shell.read_app(|app| app.campaigns.form_words() == ("Local draft", "")));
+    shell.click("Add Salt Road from D&D Beyond");
     // The link picker: a campaign another local campaign links is blocked, with its reason.
     shell.click_through(&["Campaign", "Link and folder"]);
     let (choices, current) = shell.read_app(|app| {
@@ -953,6 +1011,7 @@ fn campaign_copy_registered() {
     let copy = active.path.with_file_name("emberfall-copy");
     std::fs::create_dir_all(&copy).unwrap();
     std::fs::copy(active.path.join("Campaign.md"), copy.join("Campaign.md")).unwrap();
+    let original_manifest = std::fs::read(copy.join("Campaign.md")).unwrap();
     if !shell.has_target("Campaign name") {
         shell.click("Add campaign");
     }
@@ -982,6 +1041,50 @@ fn campaign_copy_registered() {
         "the status's word wraps onto a second line: {status:?}"
     );
     shell.capture("campaign-copy-registered__01-copy-registered__1200x800");
+    let registered = shell.campaign();
+    // Editing one campaign and removing another leave the copy's own Undo intact.
+    let edit = format!("id:campaign-edit-{}", active.id);
+    shell.click(&edit);
+    shell.replace_in("Campaign name", "Emberfall revised");
+    shell.click("Save details");
+    assert!(shell.has_target("Undo register campaign"));
+    let other = shell.read_app(|app| {
+        app.campaigns
+            .all()
+            .iter()
+            .find(|campaign| campaign.id != active.id && campaign.id != registered.id)
+            .unwrap()
+            .clone()
+    });
+    shell.click(&format!("id:campaign-more-{}", other.id));
+    shell.click_through(&["Remove…", "Remove from Splat"]);
+    assert!(shell.has_target("Undo register campaign"));
+    for current in [Some(active.id), None, Some(registered.id)] {
+        shell.update_and_notify(|root| root.app.campaigns.choose(current));
+        assert_eq!(
+            shell.has_target("Build an encounter"),
+            current == Some(registered.id)
+        );
+        assert!(shell.has_target("Undo register campaign"));
+    }
+    shell.click("Build an encounter");
+    assert_eq!(shell.page(), Page::Encounters);
+    assert_eq!(shell.campaign().id, registered.id);
+    // Undo register returns to the previous campaign, so the details Undo ends here too.
+    shell.click_through(&["Settings", &edit]);
+    shell.replace_in("Campaign name", "Discarded name");
+    shell.click("Discard");
+    assert!(shell.has_target("Undo discard of Campaign details"));
+    shell.click("Undo register campaign");
+    assert_eq!(shell.campaign().id, active.id);
+    assert_eq!(shell.campaign().name, "Emberfall revised");
+    assert_eq!(
+        std::fs::read(copy.join("Campaign.md")).unwrap(),
+        original_manifest
+    );
+    assert!(shell.read_app(|app| app.campaigns.all().iter().all(|c| c.id != other.id)));
+    assert!(shell.has_target(&format!("Undo remove {}", other.name)));
+    shell.expect_no_target("Undo discard of Campaign details", "Undo changed campaigns");
 }
 
 /// The menu belongs to the chosen row. Preview is a question, with Cancel on Enter.

@@ -56,6 +56,25 @@ fn the_shell_at_its_sizes() {
     assert_eq!(shell.size(), size(px(960.0), px(640.0)));
     super::pages::encounters::tests::ready(&mut shell);
     shell.capture("gpui-shell__01-encounters__960x640");
+    shell.screen_reader();
+    let account = shell.accessible("Label", "D&D Beyond off");
+    assert!(
+        account["description"]
+            .as_str()
+            .unwrap()
+            .contains("Splat works without it")
+    );
+
+    // A file the app could not read needs a different remedy from an unsaved edit.
+    let path = shell.read_app(|app| app.ui_store.draft_path(None).unwrap());
+    std::fs::write(&path, "incomplete draft").unwrap();
+    let mut shell = shell.restart("gpui-shell", super::harness::Exit::Crash);
+    shell.click("Draft not read");
+    assert!(shell.has_text(|s| s.contains("drafts.json") && s.contains("read")));
+    assert!(shell.has_text(|s| s.contains("reopen Splat")));
+    shell.capture("gpui-shell__02-draft-not-read__960x640");
+    shell.press("escape");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "incomplete draft");
 }
 
 /// A first launch (no campaign, no page kept) opens on the no-campaign state: the page's purpose
@@ -409,6 +428,9 @@ fn the_keys_panel_scrolls_by_key() {
     for (w, h) in [(1200.0, 800.0), (960.0, 1080.0)] {
         let mut shell = Shell::sized("gpui-keys-scroll", Seed::Campaign, w, h);
         shell.click("Library");
+        shell.update(|_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("Copied notes".into()));
+        });
         shell.press("f1");
         let scroll = shell
             .update(|_, window, cx| super::kit::menu::layer_scroll(window, cx))
@@ -426,6 +448,8 @@ fn the_keys_panel_scrolls_by_key() {
             !end_shown(&mut shell),
             "{w}x{h}: the last row starts out of view"
         );
+        shell.press("space enter");
+        assert_eq!(shell.clipboard_text().as_deref(), Some("Copied notes"));
         shell.press("down");
         let line = at();
         assert!(line > px(0.0), "{w}x{h}: Down scrolls the list");
@@ -443,9 +467,10 @@ fn the_keys_panel_scrolls_by_key() {
         assert_eq!(at(), most, "{w}x{h}: End goes to the end");
         assert!(end_shown(&mut shell), "{w}x{h}: End shows the last row");
         shell.capture(&format!("gpui-keys__01-panel-end__{w}x{h}"));
-        // `Report a problem` kept the keyboard out of view: Tab and Shift+Tab bring it back.
+        // Reading the list must not press Report, even after Tab once gave it the keyboard.
         for tab in ["tab", "shift-tab"] {
-            shell.press("end");
+            shell.press("end space enter");
+            assert_eq!(shell.clipboard_text().as_deref(), Some("Copied notes"));
             shell.press(tab);
             let button = shell.bounds("Report a problem").expect("the button");
             assert!(
@@ -468,6 +493,10 @@ fn the_keys_panel_scrolls_by_key() {
             shell.update(|_, window, cx| super::kit::menu::keyboard_inside(window, cx)),
             "{w}x{h}: the keyboard stays in the panel"
         );
+        shell.press("tab enter");
+        assert_eq!(shell.clipboard_text(), Some(super::keys::system_words()));
+        shell.press("escape");
+        assert!(!shell.update(|_, window, cx| super::keys::open(window, cx)));
     }
 }
 
@@ -499,6 +528,9 @@ fn escape_takes_the_menu_and_lookup_before_the_page() {
     // Ctrl+Q from the title field. Escape (Keep editing) keeps it.
     let close = |shell: &mut Shell| shell.close_window();
     assert!(!close(&mut shell), "the typed title keeps the window open");
+    let file = format!("drafts-{}.json", shell.campaign().id);
+    let cause = shell.read_app(|app| app.recovery.error().unwrap().to_owned());
+    assert!(cause.contains(&file) && shell.shows_text(&cause));
     shell.press("escape");
     assert!(form_open(&mut shell), "Keep editing keeps the form");
     shell.click("Session title");
@@ -515,6 +547,23 @@ fn escape_takes_the_menu_and_lookup_before_the_page() {
             .read(|root| root.app.sessions.form_not_saved())
             .is_some_and(|item| item.contains("Bridge night")),
         "and its title"
+    );
+    shell.click_through(&["Library", "Draft not saved"]);
+    assert!(shell.shows_text(&cause));
+    shell.capture("gpui-escape__01-local-write-error__1200x800");
+    shell.press("escape");
+    shell.press("enter");
+    assert!(menu_open(&mut shell), "Enter opens the recovery advice");
+    shell.press("escape");
+    shell.click("Session draft");
+    let path = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()).unwrap());
+    std::fs::remove_dir(&path).unwrap();
+    shell.update_and_notify(|root| root.checkpoint());
+    assert!(!shell.has_target("Draft not saved"));
+    assert!(
+        std::fs::read_to_string(path)
+            .unwrap()
+            .contains("Bridge night")
     );
     // Nothing of the root's is open: the form's own Escape cancels it.
     shell.click("Session title");
@@ -607,27 +656,123 @@ fn the_switcher_changes_the_campaign() {
             "{name} stays inside the rail's room {splitter:?} and the window: {bounds:?}"
         );
     }
+    shell.click(LONG);
+    shell.capture("gpui-switcher__01c-long-name__960x1080");
+    let selected = shell.expect_unclipped(&format!("Active campaign: {LONG} value"));
+    assert!(selected.size.height <= super::theme::Type::Small.line_px() * 2.0);
+    assert!(selected.bottom() <= shell.expect_unclipped("id:nav-screen").top());
+    shell.click("id:active-campaign");
+    shell.press("home");
+    for _ in 0..all.iter().position(|name| name == LONG).unwrap() {
+        shell.press("down");
+    }
+    assert!(
+        shell.expect_unclipped(LONG).size.height > one_line,
+        "the keyboard reveals the full campaign name"
+    );
+    shell.capture("gpui-switcher__01d-by-key__960x1080");
+    shell.press("escape");
+    shell.update_and_notify(|root| {
+        let parent = root.app.campaigns.active_campaign().unwrap().path;
+        let copy = crate::persistence::Campaign::local(
+            uuid::Uuid::new_v4(),
+            "Campaign 08",
+            parent.with_file_name("spare"),
+        );
+        std::fs::create_dir_all(&copy.path).unwrap();
+        crate::content_workspace::CampaignDocument::new(&copy)
+            .unwrap()
+            .save()
+            .unwrap();
+        root.app.campaigns.open_for_test(&copy);
+    });
+    shell.click("id:active-campaign");
+    shell.expect_unclipped("spare · Campaign 08");
+    shell.click("more-8 · Campaign 08");
+    assert!(shell.read_app(|app| {
+        app.campaigns
+            .active_campaign()
+            .unwrap()
+            .path
+            .ends_with("more-8")
+    }));
+    shell.click("id:active-campaign");
     shell.click("Quiet Harbor");
     let after = shell.read_app(|app| app.campaigns.active_campaign().map(|c| c.name));
     assert_eq!(after.as_deref(), Some("Quiet Harbor"));
     // The campaign owns these fields until the DM submits or cancels them.
     let locked = |shell: &mut Shell| shell.read(|root| root.app.blocked_switch().is_some());
+    // The switcher's save failed. Keep the old campaign, then reload and retry.
+    let original = shell.campaign().id;
+    let undo = "Undo discard of Campaign details";
+    shell.click_through(&["Settings", &format!("id:campaign-edit-{original}")]);
+    shell.replace_in("Campaign name", "Harbor draft");
+    shell.click("Discard");
+    assert!(shell.has_target(undo));
+    shell.click("id:nav-screen");
+    let settings = shell.home().join("gpui-switcher/settings/settings.json");
+    let mut data: crate::persistence::UserData =
+        serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    let destination = data
+        .campaigns
+        .iter()
+        .find(|c| c.name == "The Emberfall Marches")
+        .unwrap()
+        .id;
+    data.campaigns.reverse();
+    let outside = serde_json::to_vec(&data).unwrap();
+    std::fs::write(&settings, &outside).unwrap();
+    shell.click_through(&["id:active-campaign", "The Emberfall Marches"]);
+    assert_eq!(shell.campaign().id, original);
+    assert_eq!(std::fs::read(&settings).unwrap(), outside);
+    shell.expect_unclipped("Switch failed");
+    shell.capture("gpui-switcher__02-switch-failed__960x1080");
+    shell.click("Switch failed");
+    assert_eq!(shell.page(), Page::Settings);
+    assert!(shell.has_text(|s| s.contains("Settings changed outside this window")));
+    shell.click(undo);
+    assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Harbor draft"));
+    shell.click("Discard");
+    shell.click("id:campaigns-reload");
+    assert!(!shell.has_target("Switch failed"));
+    shell.replace_in("Campaign name", "Second draft");
+    shell.click("Discard");
+    assert!(shell.has_target(undo));
+    shell.click_through(&["id:active-campaign", "The Emberfall Marches"]);
+    assert_eq!(shell.campaign().id, destination);
+    shell.expect_no_target(undo, "changing campaigns ends the details Undo");
+    data.active_campaign_id = Some(destination);
+    assert_eq!(
+        serde_json::from_slice::<crate::persistence::UserData>(&std::fs::read(&settings).unwrap())
+            .unwrap(),
+        data
+    );
+    shell.click_through(&["id:active-campaign", "Quiet Harbor"]);
     shell.click("Session");
     shell.click("New session");
     let empty = locked(&mut shell);
     shell.type_text("The winter court");
     let session = locked(&mut shell);
+    shell.click_through(&["Library", "Session draft"]);
+    assert_eq!(
+        shell.update_app(|app| app.sessions.gv_form().unwrap().title),
+        "The winter court"
+    );
     shell.click("Create session");
     let created = locked(&mut shell);
     shell.click("Add a scene");
     shell.type_text("A warning");
     let scene = locked(&mut shell);
+    shell.click_through(&["Library", "Scene draft"]);
+    shell.expect_unclipped("id:plan-scene-field");
+    assert!(shell.read_app(|app| app.sessions.holds_campaign()));
     shell.click("id:plan-scene-cancel");
     let cancelled = locked(&mut shell);
     shell.click("Templates");
     shell.click("New template");
     shell.type_text("Winter");
     let template = locked(&mut shell);
+    shell.click_through(&["Library", "Template draft"]);
     assert_eq!(
         [empty, session, created, scene, cancelled, template],
         [false, true, false, true, false, true],
@@ -647,6 +792,33 @@ fn the_switcher_changes_the_campaign() {
     shell.click("Template name");
     shell.press("ctrl-a backspace");
     assert!(!locked(&mut shell));
+    shell.click_through(&["Party", "id:party-add"]);
+    shell.type_in("Name", "Taryn");
+    shell.click("Library");
+    super::pages::library::tests::loaded(&mut shell);
+    shell.click_through(&["Packages", "Manage packages…"]);
+    shell.type_in("Package folder", "Sources/Weather");
+    shell.press("escape");
+    assert!(!shell.read_app(|app| app.library.forms().0));
+    shell.capture("gpui-switcher__03-two-drafts__960x1080");
+    shell.click("Character draft");
+    assert_eq!(shell.page(), Page::Party);
+    assert_eq!(
+        shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.name.clone()),
+        "Taryn"
+    );
+    shell.click("id:party-hand-discard");
+    assert!(shell.read_app(|app| app.blocked_switch().unwrap().contains("package")));
+    shell.click("Package draft");
+    assert_eq!(shell.page(), Page::Library);
+    assert_eq!(
+        shell.update_app(|app| app.library.package_form_view(&app.campaigns).path),
+        "Sources/Weather"
+    );
+    shell.click("Package folder");
+    shell.press("ctrl-a backspace escape");
+    assert!(!locked(&mut shell));
+    shell.click("Session");
     shell.click("id:active-campaign");
     shell.click("The Emberfall Marches");
     assert_eq!(

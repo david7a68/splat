@@ -1,7 +1,7 @@
 //! Campaign → Packages: the
 //! save row of the package choices, the issues, then the package list beside the chosen
 //! package's entries (or `Needed by your entries`), and the page's footer.
-use crate::campaign_content::view::{APPLY_HINT, Ready, Review, SaveBar};
+use crate::campaign_content::view::{APPLY_HINT, Ready, RepairRow, Review, SaveBar};
 use crate::gui::kit::{
     self, Button, Checkbox, Message, Pane, Row, Section, TextField, Tone, WithTooltip as _,
 };
@@ -77,14 +77,16 @@ pub(super) fn render(
     let room = super::content_width(root.page_width(window, cx));
     let width = modules_column().width(room, cx) + M + LIST_MEASURE;
     let mut column = kit::v_flex().w(room.min(width)).pb(L);
-    if let Some(bar) = root.app.campaign_content.save_bar() {
-        column = column.child(save_bar(bar, &active, cx));
+    let (bar, rows, target) = saves(root);
+    if let Some(bar) = &bar {
+        column = column.child(save_bar(bar, target == SaveTarget::Selections, &active, cx));
     }
+    let missing_folder = matches!(active.path.try_exists(), Ok(false));
     if root.app.campaign_content.errors_are_content() {
-        let (error, reconcile) = root
-            .app
-            .campaign_content
-            .content_errors(&root.app.campaigns, &active);
+        let (error, reconcile) =
+            root.app
+                .campaign_content
+                .content_errors(&root.app.campaigns, &active, missing_folder);
         if let Some((words, action)) = error {
             let mut message = Message::new(Tone::Error, words);
             if let Some(action) = action {
@@ -106,13 +108,14 @@ pub(super) fn render(
             column = column.child(Message::new(Tone::Error, words));
         }
     }
-    column = column.children(repairs(root, &active, window, cx));
-    if !active.path.exists() {
+    column = column.children(repairs(rows, target, &active, window, cx));
+    if missing_folder {
         // A moved folder is the usual cause: choosing where it is now comes first. The choice
         // opens the details form on Link and folder with that folder, for Save details.
         let (moved, folder) = (active.clone(), active.clone());
         column = column.child(
             Message::new(Tone::Error, "The campaign folder is missing.")
+                .detail(kit::secondary_text(active.path.display().to_string()))
                 .action(
                     Button::secondary("content-choose-folder", "Choose its new folder…").on_click(
                         kit::clicked(cx, move |root| {
@@ -145,7 +148,7 @@ pub(super) fn render(
     } else {
         column = column.children(review(root, &active, cx));
         column = column.children(issues(root, &active, cx));
-        if root.app.campaign_content.save_bar().is_some() {
+        if bar.is_some() {
             column = column
                 .child(kit::rule())
                 .child(lists(root, &active, room, window, cx));
@@ -186,56 +189,61 @@ fn sources(cx: &mut Context<SplatRoot>) -> gpui::Div {
         )
 }
 
-/// Ctrl+S on Packages: the first open repair whose Save can write, else `Save selections`
-/// while no repair stands (`save_shortcut`, `save_key`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SaveTarget {
+    Repair(usize),
+    Selections,
+    Nothing,
+}
+
+/// The key and its label belong to the first writable open repair, else the writable choices.
+fn saves(root: &mut SplatRoot) -> (Option<SaveBar>, Vec<RepairRow>, SaveTarget) {
+    let open = &root.pages.campaigns.repairs_open;
+    let content = &mut root.app.campaign_content;
+    let bar = content.save_bar();
+    let rows = content.repair_rows(&|path| open.contains(path));
+    let target = if let Some(at) = rows
+        .iter()
+        .position(|row| row.state.as_ref().is_some_and(|state| state.can_save()))
+    {
+        SaveTarget::Repair(at)
+    } else if bar
+        .as_ref()
+        .is_some_and(|bar| !bar.reload_blocked && bar.state().can_save())
+    {
+        SaveTarget::Selections
+    } else {
+        SaveTarget::Nothing
+    };
+    (bar, rows, target)
+}
+
 pub(super) fn save_key(root: &mut SplatRoot, active: &crate::persistence::Campaign) {
-    let open = root.pages.campaigns.repairs_open.clone();
-    let open_of = |path: &str| open.contains(path);
-    let content = &root.app.campaign_content;
-    let owner = content.repair_owner(&open_of);
-    let repair = content
-        .repair_rows(&open_of)
-        .into_iter()
-        .filter(|row| row.open)
-        .map(|row| row.path)
-        .find(|path| {
-            content
-                .repair_state(path, owner.as_deref())
-                .is_some_and(|state| state.can_save())
-        });
+    let (_, rows, target) = saves(root);
     let crate::gui::SplatRoot { app, ctx, .. } = root;
-    match repair {
-        Some(path) => app
-            .campaign_content
-            .save_repair(ctx, &app.campaigns, active, &path),
-        // Ctrl+S saves the choices when Save selections would: not while a repair draft is
-        // changed (the key is its), and not while a note of unknown content blocks Save.
-        None if app
-            .campaign_content
-            .save_bar()
-            .is_some_and(|bar| bar.state().can_save() && !bar.reload_blocked) =>
-        {
-            app.campaign_content.save_now()
+    match target {
+        SaveTarget::Repair(at) => {
+            app.campaign_content
+                .save_repair(ctx, &app.campaigns, active, &rows[at].path)
         }
-        None => {}
+        SaveTarget::Selections => app.campaign_content.save_now(),
+        SaveTarget::Nothing => {}
     }
 }
 
 /// The invalid notes in repair (`repair_section`): each one's message with `Repair` (or
 /// `Close repair`), and under an open one its editor and save row.
 fn repairs(
-    root: &mut SplatRoot,
+    rows: Vec<RepairRow>,
+    target: SaveTarget,
     active: &crate::persistence::Campaign,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let open = root.pages.campaigns.repairs_open.clone();
-    let open_of = |path: &str| open.contains(path);
-    let rows = root.app.campaign_content.repair_rows(&open_of);
     if rows.is_empty() {
         return None;
     }
-    let owner = root.app.campaign_content.repair_owner(&open_of);
+    let mut any_open = false;
     // In short windows keep the repair actions and the first entries in view together.
     let height = (window.viewport_size().height / 3.0).min(px(320.0));
     let mut column = kit::v_flex().w_full();
@@ -243,10 +251,14 @@ fn repairs(
         let toggle_path = row.path.clone();
         column = column.child(
             div().pb(S).child(
-                Message::new(Tone::Error, row.words.clone()).action(
+                Message::new(Tone::Error, row.words).action(
                     Button::secondary(
                         ("content-repair-toggle", at),
-                        if row.open { "Close repair" } else { "Repair" },
+                        if row.state.is_some() {
+                            "Close repair"
+                        } else {
+                            "Repair"
+                        },
                     )
                     .density(Density::Read)
                     .on_click(kit::clicked(cx, move |root| {
@@ -258,22 +270,23 @@ fn repairs(
                 ),
             ),
         );
-        if !row.open {
-            continue;
-        }
-        let Some(state) = root
-            .app
-            .campaign_content
-            .repair_state(&row.path, owner.as_deref())
-        else {
+        let Some(state) = row.state else {
             continue;
         };
+        any_open = true;
         let word = crate::gui::kit::Status::of(&state.status());
         let discard = state.discard_shown();
         let lock = state.lock_reason();
         let blocked = state.save_blocked().map(str::to_owned);
         let primary = state.save_weight() == crate::design::save_row::SaveWeight::Primary;
-        drop(state);
+        let save = Button::primary_when(primary, ("content-repair-save", at), "Save repaired note")
+            .density(Density::Read)
+            .blocked(blocked);
+        let save = if target == SaveTarget::Repair(at) {
+            save.key("Ctrl+S")
+        } else {
+            save
+        };
         let (edit_path, save_path, discard_path) =
             (row.path.clone(), row.path.clone(), row.path.clone());
         let (edit_active, save_active, discard_active) =
@@ -288,7 +301,7 @@ fn repairs(
                                 "content-repair-editor-{}",
                                 row.path
                             ))),
-                            row.draft.clone(),
+                            row.draft,
                         )
                         .name(crate::world::repair::editor_name(&row.path))
                         .mono()
@@ -318,28 +331,18 @@ fn repairs(
                         })
                         .children(lock.map(kit::secondary_text))
                         .child(div().flex_1())
-                        .child(
-                            Button::primary_when(
-                                primary,
-                                ("content-repair-save", at),
-                                "Save repaired note",
-                            )
-                            .density(Density::Read)
-                            .key("Ctrl+S")
-                            .blocked(blocked)
-                            .on_click(kit::clicked(cx, move |root| {
-                                let crate::gui::SplatRoot { app, ctx, .. } = root;
-                                app.campaign_content.save_repair(
-                                    ctx,
-                                    &app.campaigns,
-                                    &save_active,
-                                    &save_path,
-                                );
-                            })),
-                        ),
+                        .child(save.on_click(kit::clicked(cx, move |root| {
+                            let crate::gui::SplatRoot { app, ctx, .. } = root;
+                            app.campaign_content.save_repair(
+                                ctx,
+                                &app.campaigns,
+                                &save_active,
+                                &save_path,
+                            );
+                        }))),
                 );
     }
-    if !open.is_empty() {
+    if any_open {
         column = column.child(kit::gap(L));
     }
     Some(column.into_any_element())
@@ -348,13 +351,14 @@ fn repairs(
 /// The save row: the choices' state and Discard, Reload from disk, why Save waits, and
 /// `Save selections`.
 fn save_bar(
-    bar: SaveBar,
+    bar: &SaveBar,
+    owns_key: bool,
     active: &crate::persistence::Campaign,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let state = bar.state();
     let mut row = kit::SaveRow::new(crate::SettingsForm::Packages, "Save selections", &state)
-        .key(!bar.reload_blocked)
+        .key(owns_key)
         .on_save(kit::clicked(cx, |root| {
             root.app.campaign_content.save_now();
         }))

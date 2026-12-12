@@ -319,6 +319,12 @@ pub(super) fn render(
         .selected()
         .filter(|&id| page.row_selected(id))
         .map(|id| id.to_string());
+    let scoped =
+        matches!(layout, Layout::Directory(Some(scope)) if Some(scope.place) != page.selected());
+    let outside = (!search.trim().is_empty() || scoped)
+        && open
+            .as_ref()
+            .is_some_and(|id| root.pages.world.list.index.row_of(id).is_none());
     let keys = keys(rows.len()).start_at(open);
     let tools = match layout {
         Layout::Storylines | Layout::Reminders => kit::Segmented::new(
@@ -455,6 +461,18 @@ pub(super) fn render(
                 )
             },
         )
+        .when(outside, |column| {
+            column.child(
+                kit::wrapping_row()
+                    .gap(theme::XS)
+                    .pb(theme::XS)
+                    .child(kit::secondary_text("Outside these results"))
+                    .child(
+                        kit::Link::new("world-show-in-list", "Show in list")
+                            .on_click(kit::clicked(cx, |root| root.app.world_page.show_in_list())),
+                    ),
+            )
+        })
         .child(div().flex_1().min_h_0().child({
             let row_keys = keys.clone();
             keys.measured(

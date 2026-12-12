@@ -212,6 +212,10 @@ fn world_list_and_new_npc() {
         "Watchkeeper"
     );
     shell.capture("world__03-world-new-npc-form__1200x800");
+    shell.click_starting("Setting · ");
+    shell.expect_bounds("Edit in Obsidian", "a note opens over an unfinished form");
+    shell.click_through(&["New ▾", "NPC…"]);
+    assert!(shell.read_app(|app| app.world_page.new_fields().0 == "Watchkeeper"));
     // A field and the button beside it are one control high: one top, one bottom. The field's
     // target is inside its hairline edge; a primary button has no edge.
     let name = shell
@@ -281,6 +285,55 @@ fn world_list_and_new_npc() {
         (size(px(1920.0), px(1080.0)), "1920x1080"),
     ] {
         list_tools(world("world-list", window), label);
+        let mut shell = world_over("world-first", Seed::Campaign, window);
+        shell.expect_bounds(
+            "id:world-empty-new-0",
+            "the first action is beside the help",
+        );
+        shell.expect_no_target("id:world-new-0", "the header has no duplicate New menu");
+        shell.click("New ▾");
+        for choice in ["Note…", "NPC…", "Location…", "Storyline…", "Generate NPC"] {
+            shell.expect_bounds(choice, "the empty menu offers all five choices");
+        }
+        shell.click("Note…");
+        assert!(shell.has_text(|words| words.contains("New") && words.contains("Storyline")));
+        shell.capture(&format!("world-first__01-note-type__{label}"));
+        shell.type_text("The guild");
+        shell.type_in("Type (optional)", "quest");
+        shell.click("Create note");
+        shell.reload_index(None);
+        let custom = note_id(&mut shell, "The guild");
+        shell.expect_bounds(
+            "id:world-new-0",
+            "the header takes over after the first save",
+        );
+        shell.type_in("Search the world", "guild");
+        shell.click_through(&["New ▾", "Storyline…"]);
+        shell.type_text("The crossing");
+        shell.click("Create storyline");
+        shell.reload_index(None);
+        let story = note_id(&mut shell, "The crossing");
+        assert_eq!(shell.selected_world_note(), Some(story));
+        shell.expect_bounds("Show in list", "the new story is outside the search");
+        shell.capture(&format!("world-first__02-outside-search__{label}"));
+        shell.click("Show in list");
+        assert!(row_shown(&mut shell, "The crossing"));
+        shell.press("alt-left");
+        shell.settle();
+        assert_eq!(shell.selected_world_note(), Some(story));
+        assert!(shell.read_app(|app| app.world_page.search() == "guild"));
+        shell.click("Storylines");
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            assert!(!crate::world::stories::is_story(
+                &index.items[index.position(custom).unwrap()]
+            ));
+            assert!(crate::world::stories::is_story(
+                &index.items[index.position(story).unwrap()]
+            ));
+        });
+        assert!(!row_shown(&mut shell, "The guild"));
+        assert!(row_shown(&mut shell, "The crossing"));
     }
 }
 
@@ -812,7 +865,20 @@ fn world_held_npc_row_discard_and_undo() {
     shell.expect_bounds(&row, "the held NPC keeps its row");
     shell.capture("world-held-npc__02-held-npc-row-over-problems__1200x800");
     shell.click_starting("Wren · ");
-    shell.expect_bounds(&row, "the held NPC keeps its row");
+    let bounds = shell.expect_bounds(&row, "the held NPC keeps its row");
+    let mut start = |words: &str| {
+        shell
+            .texts()
+            .into_iter()
+            .find(|(text, area)| text == words && bounds.contains(&area.center()))
+            .unwrap()
+            .1
+            .left()
+    };
+    assert!(
+        start(crate::world::UNSAVED_NPC) < start(&name),
+        "the status introduces the draft"
+    );
     shell.expect_no_target("Save NPC", "the note took the pane");
     shell.capture("world-held-npc__03-held-npc-row-over-note__1200x800");
     shell.click_through(&["Show", "Discard"]);
@@ -879,7 +945,28 @@ fn world_held_npc_row_discard_and_undo() {
         (&before.name, &before.attributes[0], &before.attributes[2]),
         "the name and the other parts stay"
     );
+    assert!(
+        shell.read_app(|app| app
+            .world_page
+            .error_words()
+            .is_some_and(|(words, _)| words.contains("Wren.md already exists"))),
+        "a change of manner does not free the file"
+    );
+    assert!(!shell.has_text(|words| words.starts_with("Will save ")));
     shell.capture("world-held-npc__06-part-rerolled__1200x800");
+    shell.click("NPC name");
+    shell.press("end");
+    shell.insert_text("?");
+    assert!(
+        shell.read_app(|app| app.world_page.error_words().is_some()),
+        "same file name"
+    );
+    shell.replace_in("NPC name", "Wren Hall");
+    assert!(
+        shell.read_app(|app| app.world_page.error_words().is_none()),
+        "a new file name"
+    );
+    shell.replace_in("NPC name", "Wren");
     shell.click("NPC name");
     for _ in 0..4 {
         shell.press("tab");
@@ -2542,6 +2629,7 @@ fn plain_note_folds_and_embeds() {
         }
         for (words, why) in [
             ("The gatehouse is shut.", "words above the heading"),
+            ("in Write.", "a control this reader does not have"),
             ("The answer is fog.", "a comment's words"),
         ] {
             assert!(!drawn(shell, words), "{host}: an embed leaves out {why}");
@@ -3270,6 +3358,55 @@ fn world_table_rolls_with_no_marker() {
         guild_marked,
         "the other note keeps its marker"
     );
+}
+
+/// World and Lookup own separate edits, even while both readers are hidden.
+#[test]
+fn the_world_draft_link_opens_its_reader() {
+    for (width, height) in [(960, 1080), (1920, 1080)] {
+        let mut shell = world("world-rail", size(px(width as f32), px(height as f32)));
+        let watch = entry(
+            &mut shell,
+            "Factions/Garrow Watch.md",
+            "Garrow Watch",
+            "faction",
+            "",
+        );
+        let ferry = entry(
+            &mut shell,
+            "Factions/Reed Ferry.md",
+            "Reed Ferry",
+            "faction",
+            "",
+        );
+        shell.reload_index(Some(watch));
+        let campaign = shell.campaign();
+        shell.update_app(|app| app.world_page.press_note(ferry));
+        look_up(&mut shell, "Garrow Watch");
+        shell.click("Edit Garrow Watch");
+        shell.type_in("Status", "Waiting");
+        shell.click_through(&["Close Lookup", "World draft"]);
+        assert_eq!(shell.selected_world_note(), Some(ferry));
+        assert_eq!(shell.lookup_entry_name().as_deref(), Some("Garrow Watch"));
+        assert!(shell.lookup_open() && shell.has_target("Status"));
+        assert!(shell.read_app(|app| app.lookup.reader.editing(watch, &campaign)));
+        shell.click("Close Lookup");
+        shell.type_in("Change Status", "Docked");
+        shell.click_through(&["Library", "World draft"]);
+        shell.expect_unclipped("Reed Ferry · World");
+        shell.expect_unclipped("Garrow Watch · Lookup");
+        shell.capture(&format!("world-rail__01-choose__{width}x{height}"));
+        shell.click("Garrow Watch · Lookup");
+        assert_eq!(shell.page(), Page::Library);
+        assert_eq!(shell.lookup_entry_name().as_deref(), Some("Garrow Watch"));
+        shell.expect_unclipped("Status");
+        shell.click_through(&["Close Lookup", "World draft", "Reed Ferry · World"]);
+        assert_eq!(shell.page(), Page::World);
+        assert_eq!(shell.selected_world_note(), Some(ferry));
+        assert!(shell.read_app(
+            |app| app.lookup.reader.unsaved(watch) && app.world_page.reader.unsaved(ferry)
+        ));
+    }
 }
 
 /// In Lookup, an open Log line keeps Escape while it has the keyboard; with the note's edit form
@@ -4858,6 +4995,102 @@ fn a_section_mark_and_a_reader_heading_of_one_name() {
     );
 }
 
+/// Leaving the table must not bind a thread or a decision to the next session or note.
+#[test]
+fn world_unfinished_answers_and_threads_after_play() {
+    use crate::gui::pages::sessions::tests::{new_session_on_page, session_file};
+    const NAME: &str = "world-after-play";
+    for (width, height) in [(960, 1080), (1200, 800), (1920, 1080)] {
+        let mut shell = Shell::sized(NAME, Seed::Campaign, width as f32, height as f32);
+        let ira = flat_entry(
+            &mut shell,
+            "Ira.md",
+            "Ira",
+            "splat_type: npc",
+            "- [ ] Who sent Ira?\n",
+        );
+        let esen = flat_entry(
+            &mut shell,
+            "Esen.md",
+            "Esen",
+            "splat_type: npc",
+            "- [ ] Has Esen arrived?\n",
+        );
+        shell.click_through(&["Session", "New session"]);
+        shell.type_text("Fog");
+        shell.replace_in("Date", "2001-01-01");
+        shell.click("Create session");
+        let first = session_file(&mut shell);
+        let first_words = std::fs::read(&first).unwrap();
+        let session = shell.selected_session().unwrap();
+        assert!(shell.update_app(|app| app.sessions.gv_start_play(session)));
+        let show = |shell: &mut Shell, id| {
+            shell.show_page(Page::World);
+            shell.reload_index(Some(id));
+            shell.update_and_notify(|root| root.app.world_page.press_note(id));
+        };
+        show(&mut shell, ira);
+        shell.click("Add thread…");
+        let thread = "[[Ira]] owes a chart.";
+        shell.replace_in("Thread", thread);
+        shell.click("Open questions");
+        shell.click("Answer Who sent Ira?");
+        shell.insert_text("  The ferryman");
+        shell.click("All questions");
+        shell.expect_no_target("Open: Who sent Ira?", "an unfinished answer owns its tick");
+        shell.click("Open: Has Esen arrived?");
+        shell.reload_index(None);
+        let esen_file = shell.campaign().path.join("Esen.md");
+        assert!(
+            std::fs::read_to_string(&esen_file)
+                .unwrap()
+                .contains("- [x] Has Esen arrived?")
+        );
+        shell.click_starting("Resolved ");
+        assert!(shell.has_target("Has Esen arrived?"));
+        shell.capture(&format!("{NAME}__01-resume__{width}x{height}"));
+        show(&mut shell, esen);
+        shell.expect_no_target("Thread", "Ira's thread is private to Ira");
+        let mut shell = shell.reopen(NAME);
+        show(&mut shell, ira);
+        assert!(shell.update_app(|app| app.sessions.gv_played().is_none()));
+        shell.expect_no_target("Save thread", "the old session is no longer in play");
+        shell.click_starting("Copy thread from Session 1");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(thread));
+        shell.capture(&format!("{NAME}__02-no-play__{width}x{height}"));
+        shell.click("Open questions");
+        shell.click("Resume answer");
+        assert!(shell.read_app(
+            |app| app.world_page.answer() == Some(("Ira", "Who sent Ira?", "  The ferryman"))
+        ));
+        shell.click("Save answer");
+        shell.reload_index(None);
+        assert!(
+            std::fs::read_to_string(shell.campaign().path.join("Ira.md"))
+                .unwrap()
+                .contains("- [x] Who sent Ira? The ferryman")
+        );
+        assert!(
+            std::fs::read_to_string(esen_file)
+                .unwrap()
+                .contains("- [x] Has Esen arrived?")
+        );
+        new_session_on_page(&mut shell, "Daybreak");
+        let second = session_file(&mut shell);
+        let second_words = std::fs::read(&second).unwrap();
+        show(&mut shell, ira);
+        shell.expect_bounds("Add thread…", "the current session can accept its own task");
+        shell.update(|_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()))
+        });
+        shell.click_starting("Copy thread from Session 1");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(thread));
+        assert_eq!(std::fs::read(&second).unwrap(), second_words);
+        assert_eq!(std::fs::read(&first).unwrap(), first_words);
+        shell.capture(&format!("{NAME}__03-new-play__{width}x{height}"));
+    }
+}
+
 /// World reads the played session's tasks even while that note holds unsaved words.
 /// The source of a carry stays history when the carried copy is completed.
 #[test]
@@ -4956,8 +5189,10 @@ fn world_continuity() {
             );
         });
         capture(&mut shell, "01-outline");
+        shell.expect_bounds("By place 4", "the branch counts people and places");
         shell.click("Collapse Bellhaven");
         assert!(!row_shown(&mut shell, "Esen"), "the branch folds");
+        shell.expect_bounds("By place 4", "the fold keeps the count");
         shell.click("Expand Bellhaven");
         assert!(row_shown(&mut shell, "Esen"), "the branch opens again");
         shell.click("Types");
@@ -4967,6 +5202,14 @@ fn world_continuity() {
         shell.click("Directory");
         shell.click("Only here");
         assert!(row_shown(&mut shell, "Ira") && !row_shown(&mut shell, "Esen"));
+        show(&mut shell, pilot);
+        shell.expect_bounds("Show in list", "the apprentice is in a nested place");
+        capture(&mut shell, "06-outside-place");
+        shell.click("Show in list");
+        assert!(row_shown(&mut shell, "Esen"));
+        shell.click("Back");
+        assert_eq!(shell.selected_world_note(), Some(pilot));
+        assert!(!row_shown(&mut shell, "Esen"), "Back restores Only here");
         shell.click("Include nested locations");
         assert!(row_shown(&mut shell, "Esen"));
         capture(&mut shell, "02-directory");
@@ -4990,6 +5233,20 @@ fn world_continuity() {
         );
         shell.click("Clear");
         shell.click("Outline");
+        shell.click_through(&["New ▾", "NPC…"]);
+        shell.type_text("Esen");
+        shell.click("Create NPC");
+        assert!(shell.read_app(|app| app.world_page.error_words().is_some()));
+        shell.click_starting("Ira · ");
+        assert!(shell.read_app(|app| app.world_page.row_selected(keeper)));
+        shell.click_through(&["New ▾", "NPC…"]);
+        shell.read_app(|app| {
+            assert_eq!(app.world_page.new_fields(), ("Esen", ""));
+            assert_eq!(app.world_page.proposed_place(), Some("Beacon Hall"));
+            assert!(app.world_page.error_words().is_none());
+        });
+        shell.click("Cancel");
+        show(&mut shell, hall);
         shell.click_through(&["New ▾", "Generate NPC"]);
         assert_eq!(
             shell
@@ -5169,13 +5426,16 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
             "splat_type: location",
             "A busy court.\n",
         );
+        for path in ["East/Twin.md", "West/Twin.md"] {
+            flat_entry(&mut shell, path, "Twin", "splat_type: location", "");
+        }
         let file = "Storylines/The seal.md";
         let story = flat_entry(
             &mut shell,
             file,
             "The seal",
             "splat_type: storyline\nsplat_status: pursuing",
-            "The party has a writ.\n\n## Party plan\n\nFind the clerk.\n\n## Reminders\n\n- [[Court]]: A clerk might warn the judge.\n\n## Log\n",
+            "The party has a writ.\n\n## Party plan\n\nFind the clerk at [[Court]].\n\n## Reminders\n\n- [[Court]]: A clerk might warn the judge.\n- [[North Gate]]: Wait here.\n- [[Twin]]: Send a letter.\n\n## Log\n",
         );
         let path = shell.campaign().path.join(file);
         shell.show_page(Page::World);
@@ -5187,6 +5447,16 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
             Some(story),
             "the journal opens its first story"
         );
+        for (cue, warning) in [
+            ("North Gate · Wait here.", "No note matches [[North Gate]]"),
+            ("Twin · Send a letter.", "Several notes match [[Twin]]"),
+        ] {
+            shell.expect_bounds(
+                &format!("Log outcome for The seal · {cue}"),
+                "an unresolved reminder can still be logged",
+            );
+            assert!(shell.has_text(|text| text.contains(warning)), "{warning}");
+        }
         shell.capture(&format!("storylines__01-journal__{width}x{height}"));
         shell.click("Change status");
         shell.capture(&format!("storylines__02-status__{width}x{height}"));
@@ -5224,8 +5494,31 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
             Some(place),
             "setting aside does not suppress the cue"
         );
+        let check_connections = |shell: &mut Shell| {
+            shell.read_app(|app| {
+                let index = app.lookup.index().unwrap();
+                let facts = crate::world::related::related_facts(
+                    &index.items[index.position(place).unwrap()],
+                    &index,
+                );
+                let lines: Vec<_> = facts
+                    .from
+                    .iter()
+                    .flat_map(|group| &group.pages)
+                    .filter(|page| page.0 == index.position(story).unwrap())
+                    .flat_map(|page| page.2.iter().map(|line| line.text.as_str()))
+                    .collect();
+                assert_eq!(
+                    lines,
+                    ["Find the clerk at Court."],
+                    "only the prompt is omitted"
+                );
+            });
+        };
+        check_connections(&mut shell);
         shell.capture(&format!("storylines__03-place__{width}x{height}"));
-        shell.click("Record outcome for The seal");
+        let outcome = "Log outcome for The seal · Court · A clerk might warn the judge.";
+        shell.click(outcome);
         shell.insert_text("The judge left.");
         shell.capture(&format!("storylines__04-record__{width}x{height}"));
         shell.press("enter");
@@ -5241,7 +5534,8 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
                 .index()
                 .is_some_and(|i| i.stories.at(i.position(place).unwrap()).next().is_none())
         });
-        shell.click("Undo add Log line");
+        assert!(shell.has_text(|text| text.contains("cleared the reminder")));
+        shell.click("Undo log and clear");
         shell.settle();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
         shell.wait_until("Undo restored the cue", |root| {
@@ -5250,15 +5544,16 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
                 .index()
                 .is_some_and(|i| i.stories.at(i.position(place).unwrap()).next().is_some())
         });
-        shell.click("Record outcome for The seal");
+        check_connections(&mut shell);
+        shell.click(outcome);
         shell.insert_text("An old answer.");
         shell.update_and_notify(|root| root.app.world_page.press_note(place));
         shell.settle();
-        shell.click("Record outcome for The seal");
+        shell.click(outcome);
         shell.settle();
         assert!(
             shell.has_text(|text| text.contains("Finish or cancel the open Log line")),
-            "a second Record explains why the original outcome is still open"
+            "a second attempt explains why the original outcome is still open"
         );
         shell.click("Log and clear");
         shell.settle();
@@ -5267,14 +5562,14 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
                 .unwrap()
                 .contains("An old answer.")
         );
-        shell.click("Undo add Log line");
+        shell.click("Undo log and clear");
         shell.wait_until("the cue returns after Undo", |root| {
             root.app
                 .lookup
                 .index()
                 .is_some_and(|i| i.stories.at(i.position(place).unwrap()).next().is_some())
         });
-        shell.click("Record outcome for The seal");
+        shell.click(outcome);
         shell.insert_text("A stale answer.");
         let outside = before.replace("might warn", "did warn");
         std::fs::write(&path, &outside).unwrap();

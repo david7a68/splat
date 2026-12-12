@@ -124,10 +124,13 @@ fn trackers_footer<'f>(
 ) {
     use crate::trackers::view;
     let trackers = &root.app.trackers;
-    if let Some(fault) = view::reason(trackers, &asked_in(key)) {
-        lines.answer(crate::design::outcome::FaultMessage::new(&fault));
-    }
-    if owns && let Some(line) = view::kept(frame, trackers, view::Room::Short) {
+    lines.tracker_answer(trackers, &asked_in(key));
+    // The screen already places a tile's own result after the tile answers.
+    // A second tile offering that action must not move it above a refusal.
+    if owns
+        && !matches!(trackers.result_origin(), Some(view::AskedIn::Tile { .. }))
+        && let Some(line) = view::kept(frame, trackers, view::Room::Short)
+    {
         lines.kept(line.map(super::tile::TileAct::Tracker));
     }
 }

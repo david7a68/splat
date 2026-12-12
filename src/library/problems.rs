@@ -29,6 +29,7 @@ pub(super) struct BrokenLinks {
 
 pub struct IssueLinks {
     pub(super) made: design::memo::Revision,
+    layout: Layout,
     rows: imbl::OrdMap<usize, (NoteAt, usize, String)>,
 }
 
@@ -41,6 +42,24 @@ impl IssueLinks {
             .iter()
             .map(|(&at, (_, count, _))| (at, *count))
             .collect()
+    }
+
+    /// Slot zero holds faults outside the notes. Other slots identify the exact file,
+    /// even if two packages have identical paths or ids.
+    pub fn diagnostics<'a>(
+        &'a self,
+        lines: &'a IssueLines,
+    ) -> impl Iterator<Item = (Option<IssueLink>, &'a Diagnostic)> {
+        lines.0.iter().flat_map(move |(&slot, lines)| {
+            let link = slot.checked_sub(1).map(|at| IssueLink {
+                rows: self.made,
+                note: NoteAt {
+                    at,
+                    layout: self.layout,
+                },
+            });
+            lines.iter().map(move |line| (link, line))
+        })
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (IssueLink, &String)> {
@@ -157,7 +176,11 @@ impl Loaded {
         let rows = Arc::new(IssueRows {
             generation,
             lines: Arc::new(self.diagnostics.clone()),
-            links: Arc::new(IssueLinks { made, rows }),
+            links: Arc::new(IssueLinks {
+                made,
+                layout: self.layout,
+                rows,
+            }),
             files,
         });
         cache.rows = Some(Arc::clone(&rows));
@@ -205,6 +228,7 @@ impl Loaded {
             .map(|(file, text)| Diagnostic {
                 file: file.clone(),
                 text: text.clone(),
+                correction: None,
             })
             .collect();
         let mut problems = std::collections::HashMap::<usize, Vec<Diagnostic>>::new();
@@ -227,6 +251,7 @@ impl Loaded {
                 outside.push(Diagnostic {
                     file: (OwnerKey::Builtin, check.path.clone()),
                     text: format!("{}: {}", check.path, check.message),
+                    correction: None,
                 });
             }
         }
@@ -346,7 +371,15 @@ impl Loaded {
     fn set_problems(&mut self, at: usize, mut diagnostics: Vec<Diagnostic>) {
         let note = &self.notes[at];
         if let Some(error) = &note.error {
-            diagnostics.push(self.note_problem(note, error));
+            let mut diagnostic = self.note_problem(note, error);
+            if note.fault.is_none()
+                && !note.manifest_gone
+                && let (Some(words), Some(_)) =
+                    crate::content_workspace::repair_problem(&note.path, &note.text)
+            {
+                diagnostic.correction = Some(format!("{}: {words}", self.file_label(note)));
+            }
+            diagnostics.push(diagnostic);
         }
         if note.owner.editable() {
             if let Some(entry) = &note.entry {

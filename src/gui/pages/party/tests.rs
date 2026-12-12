@@ -6,16 +6,16 @@ use crate::gui::harness::Shell;
 use crate::gui::harness::pointer;
 use gpui::{IntoElement, Styled, px};
 
-pub(crate) fn tab_to_attack(shell: &mut Shell, name: &str) {
+pub(crate) fn tab_to_entry(shell: &mut Shell, name: &str) {
     use crate::gui::kit::probe;
-    shell.expect_bounds(name, "the sheet has an attack");
+    shell.expect_bounds(name, "the sheet has this entry");
     let (bounds, view) = (0..24)
         .find_map(|_| {
             shell.press("tab");
             probe::focused().filter(|(focus, _)| Some(*focus) == probe::find(name))
         })
         .unwrap_or_else(|| panic!("Tab must reach {name}"));
-    assert_eq!(bounds.intersect(&view), bounds, "the attack is visible");
+    assert_eq!(bounds.intersect(&view), bounds, "the entry is visible");
 }
 
 fn party(name: &str) -> Shell {
@@ -157,7 +157,7 @@ fn list_and_sheet() {
                 .link
                 .clone()
             });
-            tab_to_attack(&mut shell, "Dagger");
+            tab_to_entry(&mut shell, "Dagger");
             shell.press("enter");
             assert!(shell.read(|root| {
                 crate::rolls::plain::preview_words(&root.ctx, "Iselle Marrowind", &[&link])
@@ -168,6 +168,59 @@ fn list_and_sheet() {
     }
     shell.click("Overview");
     assert_eq!(shell.read(|root| root.pages.party.page), 0);
+    // Two descriptions, nine usable attacks and an imported attack with no roll.
+    shell.update_app(|app| {
+        let id = app.party.reader.selected.clone().unwrap();
+        let mut sheet = app.party.sheet(&id).unwrap().clone();
+        sheet.source.raw["customActions"] = serde_json::json!([{"name": "Disengage"}]);
+        for n in 1..=7 {
+            sheet.character.attacks.push(serde_json::json!({
+                "name": format!("Spark {n}"), "toHit": 4,
+                "damage": {"value": {"diceString": "1d6"}, "type": "Fire"}
+            }));
+        }
+        sheet
+            .character
+            .attacks
+            .push(serde_json::json!({"name": "No roll"}));
+        app.party.take_read(id, sheet);
+    });
+    shell.click("Actions");
+    shell.expect_bounds("Attacks 9", "only rollable tiles count");
+    shell.expect_bounds("Action descriptions 2", "descriptions count separately");
+    shell.type_in("Filter this page", "fire bolt");
+    shell.expect_bounds("Attacks 1", "the count follows the visible tile");
+    shell.expect_no_target("Dagger", "the filter hides the first tile");
+    assert!(shell.shows_text("No action descriptions match this filter."));
+    shell.capture("party__04c-filtered-attack__1200x800");
+    shell.click("Fire Bolt");
+    assert!(
+        shell.read(|root| {
+            let reader = &root.app.party.reader;
+            let sheet = reader.sheet(reader.selected.as_ref().unwrap()).unwrap();
+            let attacks = splat_party::party::sheet_chips(sheet);
+            crate::rolls::plain::preview_words(&root.ctx, "Iselle Marrowind", &[&attacks[1].link])
+                .is_some()
+        }),
+        "the second tile keeps its roll"
+    );
+    shell.click("Filter this page");
+    shell.press("ctrl-a backspace");
+    shell.expect_bounds("Attacks 9", "clearing restores the available tiles");
+    shell.expect_bounds("Dagger", "the first attack returns");
+    shell.expect_bounds("Fire Bolt", "the second attack returns");
+    shell.click("Overview");
+    // Offline, Refresh explains the age of the visible linked sheet only.
+    assert_eq!(
+        shell.accessible("Button", "Refresh party")["description"],
+        "Not connected · Fetched 3 h ago · Connect to refresh"
+    );
+    shell.click("Add a character");
+    assert_eq!(
+        shell.accessible("Button", "Refresh party")["description"],
+        "Not connected · Connect to refresh"
+    );
+    shell.click("Cancel");
     // Review finding 8: a value that wraps in the first column pushes its whole line down, so the
     // next pair stays level.
     let preview: crate::gui::pages::reader::Preview = std::rc::Rc::new(|_, _, _| {
@@ -213,6 +266,33 @@ fn the_roster_follows_its_splitter() {
     }
 }
 
+pub(crate) fn add_cantrip(sheet: &mut splat_character::character::EntitySnapshot) {
+    sheet.source.raw["spells"]["class"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "prepared": true,
+            "definition": {
+                "name": "Ash Veil", "level": 0, "description": "A cloud of ash rises.",
+                "range": {"rangeValue": 30}, "concentration": true,
+                "activation": {"activationTime": 1, "activationType": 1},
+                "damage": {"diceString": "1d4"}
+            }
+        }));
+}
+
+pub(crate) fn read_cantrip(shell: &mut Shell) {
+    tab_to_entry(shell, "Ash Veil");
+    let facts = "Printed damage: 1d4 · Range: 30 ft · Concentration · Casting time: 1 action";
+    assert!(!shell.shows_text(facts));
+    shell.press("enter");
+    assert!(
+        shell.shows_text(facts),
+        "all cantrip facts, without Prepared"
+    );
+    assert!(shell.shows_text("A cloud of ash rises."));
+}
+
 #[test]
 fn sheet_entries_keep_their_owner_and_keyboard() {
     let mut shell = party("party-disclosures");
@@ -236,6 +316,16 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
     );
     shell.press("tab tab space");
     assert_eq!(shell.accessible("Button", "Light")["expanded"], false);
+    shell.update_app(|app| {
+        let id = app.party.reader.selected.clone().unwrap();
+        let mut sheet = app.party.sheet(&id).unwrap().clone();
+        add_cantrip(&mut sheet);
+        app.party.take_read(id, sheet);
+    });
+    shell.type_in("Filter this page", "concentration");
+    shell.expect_bounds("Cantrips 1", "the hidden details are searchable");
+    read_cantrip(&mut shell);
+    shell.capture("party-disclosures__02-cantrip__1200x800");
     shell.click_through(&["Features", "Old Contacts · Background"]);
     let words = "Someone in most towns remembers you and will share news.";
     assert!(shell.shows_text(words));
@@ -363,8 +453,54 @@ fn a_party_made_by_hand() {
         }
         shell.capture(&format!("party__14-character-saved__{w}x{h}"));
 
+        // Refocusing refreshes a clean form along with its row. A dirty form
+        // keeps its words and warns before an irreversible discard.
+        let original = std::fs::read_to_string(&file).unwrap();
+        let changed = original.replace("level: 3", "level: 2");
+        let path = "Characters/Ana Brightwater.md";
+        shell.outside_change_of(path, changed.as_bytes(), |root| {
+            root.app.party.by_hand.members()[0].facts.level == Some(2)
+        });
+        let level = |shell: &mut Shell| {
+            shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.level.clone())
+        };
+        assert_eq!(level(&mut shell), "2", "the clean form follows the note");
+        type_in(&mut shell, "Level", "8");
+        shell.outside_change_of(path, original.as_bytes(), |root| {
+            root.app.party.by_hand.members()[0].facts.level == Some(3)
+        });
+        assert_eq!(level(&mut shell), "8", "the typed level stays");
+        assert!(shell.has_text(|words| words.contains("Ana Brightwater.md changed")));
+        let copy = "Characters/Ana (copy).md";
+        shell.synced_change_of(copy, original.as_bytes(), |root| {
+            root.app.party.by_hand.faults().len() == 2
+        });
+        shell.click("Discard");
+        assert_eq!(level(&mut shell), "8");
+        assert!(shell.has_text(|words| words.contains("You cannot undo this.")));
+        shell.capture(&format!("party__duplicate-discard__{w}x{h}"));
+        shell.click("Keep editing");
+        assert_eq!(level(&mut shell), "8");
+        shell.expect_no_target("Discard anyway", "Keep editing ends the question");
+        shell.click_through(&["Discard", "Discard anyway"]);
+        assert!(shell.read_app(|app| app.party.by_hand.form.is_none()));
+        for note in [path, copy] {
+            assert_eq!(std::fs::read_to_string(root.join(note)).unwrap(), original);
+        }
+        assert!(matches!(
+            splat_campaign::file_batch::remove_read(&root.join(copy), original.as_bytes()),
+            splat_campaign::file_batch::Written::Done(_)
+        ));
+        shell.synced_change_of(path, original.as_bytes(), |root| {
+            root.app.party.by_hand.members().len() == 1
+        });
+
         // An edit, then an outside change of the file: Save keeps the outside words.
         type_in(&mut shell, "Level", "4");
+        shell.click("Add a character");
+        shell.expect_bounds("Save row: Unsaved", "a blocked switch is not a failed save");
+        assert!(shell.shows_text(splat_party::members::SAVE_OR_DISCARD));
+        assert_eq!(level(&mut shell), "4");
         let outside = format!(
             "{}\nWords from another program.\n",
             std::fs::read_to_string(&file).unwrap()
@@ -381,7 +517,7 @@ fn a_party_made_by_hand() {
             let draft = app.party.by_hand.form.as_ref().unwrap();
             (draft.error.clone(), draft.form.level.clone())
         });
-        assert!(error.is_some(), "Save says why");
+        let save_error = error.expect("Save says why");
         assert_eq!(level, "4", "the DM's value stays");
         // A new form waits for the unsaved one: the values stay, and the form says why.
         shell.click("Add a character");
@@ -391,8 +527,13 @@ fn a_party_made_by_hand() {
         });
         assert_eq!(
             (error.as_deref(), level.as_str()),
-            (Some(splat_party::members::SAVE_OR_DISCARD), "4"),
+            (Some(save_error.as_str()), "4"),
             "an unsaved form stays open"
+        );
+        assert!(shell.shows_text(splat_party::members::SAVE_OR_DISCARD));
+        assert!(
+            shell.shows_text(&save_error),
+            "the failed save still says why"
         );
         // Ana's row and the form's title line have the unsaved mark: one answer for both.
         let row = shell
@@ -496,14 +637,9 @@ fn a_party_made_by_hand() {
             );
             shell.capture(&format!("party__17-lookup-open__{w}x{h}"));
             shell.click("Back to the party");
-            assert_eq!(
-                shell.read_app(|app| app
-                    .party
-                    .by_hand
-                    .form
-                    .as_ref()
-                    .and_then(|d| d.error.clone())),
-                Some(splat_party::members::SAVE_OR_DISCARD.to_owned()),
+            assert!(shell.shows_text(splat_party::members::SAVE_OR_DISCARD));
+            assert!(
+                shell.read_app(|app| app.party.by_hand.dirty()),
                 "Back waits for the unsaved level"
             );
             shell.click_through(&["Discard", "Back to the party"]);
@@ -880,7 +1016,10 @@ fn party_sync_editor() {
         );
         shell.capture(&format!("party__23-linked__{size}"));
         assert!(shell.shows_text("Survival"), "all skills fit at {size}");
+        assert!(shell.has_text(|s| s.contains("Fetched 3 h ago")));
         shell.click("Add a character");
+        assert!(!shell.has_text(|s| s.contains("Fetched")));
+        shell.expect_bounds("Refresh party", "the party can still refresh");
         for (field, words) in [
             ("Name", "Bex Hand"),
             ("Armor class", "15"),
@@ -897,6 +1036,26 @@ fn party_sync_editor() {
             "the member made by hand is saved"
         );
         shell.capture(&format!("signed-in__09-hand-beside-linked__{size}"));
+        let linked = shell.read_app(|app| app.party.reader.members[0].id.clone());
+        let first = format!("id:party-member-{linked}");
+        shell.click(&first);
+        read_sheet(&mut shell);
+        assert!(shell.shows_text("Connected · Sync reads this sheet"));
+        let check_manual = |shell: &mut Shell, member: &str| {
+            assert!(shell.shows_text(member));
+            assert!(shell.shows_text("Connected"));
+            assert!(!shell.has_text(|s| s.contains("Sync reads") || s.contains("Fetched")));
+            shell.expect_bounds("Refresh party", "refresh stays on the manual form");
+            assert!(shell.read_app(|app| app.party.combat.ready()
+                && app.party.reader.selected.as_ref() == Some(&linked)));
+        };
+        shell.click_starting("Bex Hand · ");
+        check_manual(&mut shell, "Bex Hand");
+        shell.click("Add a character");
+        check_manual(&mut shell, "New character");
+        shell.click(&first);
+        assert!(shell.shows_text("Connected · Sync reads this sheet"));
+        shell.click_starting("Bex Hand · ");
         assert!(
             crate::gui::kit::probe::names()
                 .iter()
@@ -928,8 +1087,8 @@ fn party_sync_editor() {
         if w < 1000.0 {
             shell.press("ctrl-k");
             shell.click("Back to the party");
-            let linked = shell.read_app(|app| app.party.reader.members[0].id.clone());
-            shell.click(&format!("id:party-member-{linked}"));
+            assert!(!shell.has_text(|s| s.contains("Sync reads") || s.contains("Fetched")));
+            shell.click(&first);
             let overview = shell.bounds("Overview");
             assert!(
                 shell.has_target("Back to the party")

@@ -4,7 +4,7 @@
 //! in the ledger's order (a tracker's says its start value first); a row with another session's
 //! stamp has `Remove` in its menu, whose result and one Undo stand in the footer.
 #![allow(dead_code, reason = "World’s reader of a house rule note calls these")]
-use super::{TrackerFault, fault_message, measure, section_heading};
+use super::{TrackerFault, fault_message, focused_heading, measure};
 use crate::design::outcome::{Messages, PaneFrame};
 use crate::gui::pages::world::reader::Host;
 use crate::gui::theme::{Density, S, Type, TypeExt, XS, colors};
@@ -66,6 +66,11 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
+    let jump = if host == Host::Lookup {
+        root.app.lookup.take_tracker_focus()
+    } else {
+        None
+    };
     let trackers = &root.app.trackers;
     if !crate::trackers::is_house_rule_note(note) || !trackers.in_play() {
         return None;
@@ -128,17 +133,24 @@ pub(crate) fn render(
     let played = trackers.played;
     for (key, name, start) in sections {
         let rows = trackers.history_rows(&key);
-        let open = root
-            .pages
-            .trackers
-            .history_open
-            .contains(&(id, key.clone()));
         let toggle = (id, key.clone());
-        column = column.child(section_heading(
-            ElementId::Name(format!("tracker-history-{id}-{key}").into()),
-            &format!("{name} history"),
+        let heading = host.id(ElementId::Name(
+            format!("tracker-history-{id}-{key}").into(),
+        ));
+        let focus = kit::focus::own_handle(&heading, window, cx).tab_stop(true);
+        let reveal = (jump.as_ref() == Some(&toggle)).then(|| {
+            root.pages.trackers.history_open.insert(toggle.clone());
+            window.focus(&focus, cx);
+            kit::reveal::Align::Top
+        });
+        let open = root.pages.trackers.history_open.contains(&toggle);
+        let title = format!("{name} history");
+        let header = focused_heading(
+            heading,
+            &title,
             rows.len(),
             open,
+            Some(focus),
             cx.listener(move |root, _, _, cx| {
                 let open = &mut root.pages.trackers.history_open;
                 if open.remove(&toggle) {
@@ -155,7 +167,8 @@ pub(crate) fn render(
                 }
                 cx.notify();
             }),
-        ));
+        );
+        column = column.child(kit::reveal::revealed(header, reveal));
         if !open {
             continue;
         }
