@@ -6629,16 +6629,20 @@ mod tests {
         };
         let costs = |crates: usize| {
             let (dir, campaign, index) = made(crates);
+            // The app builds the rename index on load. Measure the same path here.
+            assert_eq!(index.linking_candidates("broken").len(), 3 + crates / 10);
             // An outside edit after the load, before the press, adds a link.
             append(&dir.path().join("Crate 0.md"), "Kept at [[Broken]].\n");
             // The plan, here: only the notes that name the file are looked at.
             let before = LINKING_READ.with(Cell::get);
-            FileRename::plan(
-                &campaign,
-                ("Broken.md", "Rook.md"),
-                &index.checked().unwrap(),
-            )
-            .unwrap();
+            let checked = index.checked().unwrap();
+            let tokenised = crate::matching::DOCUMENTS_TOKENISED.get();
+            FileRename::plan(&campaign, ("Broken.md", "Rook.md"), &checked).unwrap();
+            assert_eq!(
+                crate::matching::DOCUMENTS_TOKENISED.get(),
+                tokenised,
+                "the plan reuses the updated rename index"
+            );
             let looked = LINKING_READ.with(Cell::get) - before;
             // The press and the frame that writes.
             let mut reader = Reader::default();

@@ -1798,50 +1798,61 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
             });
         }
         let name = relative(&path);
-        // A problem names this file, and a repair needs its text.
-        let (kept, plain) = if fields == Ok(false) {
-            (Text::digest(&text), Some(text))
+        // A repair needs a faulty file's full text too. An unchanged
+        // entry's body can still borrow the previous bytes. Keep one copy.
+        let old = previous
+            .as_ref()
+            .and_then(|p| p.by_path.get(&name).map(|&at| &p.texts[at].1));
+        let (kept, same) = if fields == Ok(false) {
+            let digest = Text::digest(&text);
+            let same = Some(&digest) == old;
+            (digest, same)
+        } else if let Some(Text::Kept(source)) = old
+            && source.as_ref() == text
+        {
+            (Text::Kept(Arc::clone(source)), true)
         } else {
-            (Text::Kept(text.into()), None)
+            (Text::Kept(Arc::from(text.as_str())), false)
         };
-        let text = plain.as_deref().or(kept.as_str()).unwrap_or_default();
-        let same = previous.as_ref().is_some_and(|previous| {
-            previous
-                .by_path
-                .get(&name)
-                .is_some_and(|&at| previous.texts[at].1 == kept)
-        });
         let folder = name.rsplit_once('/').map_or("", |(folder, _)| folder);
-        links.push((!same).then(|| uses::of_file(text, folder, None)));
+        links.push((!same).then(|| uses::of_file(&text, folder, None)));
         texts.push((name, kept, fields == Ok(true)));
     })
     .map_err(crate::file_fault::on_read(root))?;
     if let Some(found) = read_cache::find(&key, &texts, &walked) {
         return Ok(found);
     }
+    // The walk compared the full text. Reuse only valid notes whose
+    // fields cannot change with their neighbours. A broken note needs
+    // its diagnostic again, even when we know some of its fields.
+    let reusable = |path: &str| {
+        let folder = previous.as_ref()?;
+        let entry = &folder.entries[*folder.entry_at.get(path)?];
+        (!list_formats::resolves_fields(entry)).then_some(entry)
+    };
     let files: Vec<_> = texts
         .iter()
         .zip(&links)
         .filter_map(|((path, text, note), links)| match (text, note) {
-            (Text::Kept(text), true) => Some((path, text, links.is_none())),
+            (Text::Kept(text), true) => {
+                let kept = if links.is_none() {
+                    reusable(path)
+                } else {
+                    None
+                };
+                Some((path, text, kept))
+            }
             _ => None,
         })
         .collect();
     let fields = fields::FieldPool::default();
     // Small folders are often already being read on a worker. Avoid a round
     // trip through the shared pool for a handful of notes. Keep traversal order.
-    let parse = |(path, text, unchanged): &(&String, &Arc<str>, bool)| {
+    let parse = |(path, text, kept): &(&String, &Arc<str>, Option<&Entry>)| {
         #[cfg(feature = "test-support")]
         work::entry_work(work::EntryWork::Compare);
-        // The walk compared the full text. Reuse only valid notes whose
-        // fields cannot change with their neighbours. A broken note needs
-        // its diagnostic again, even when we know some of its fields.
-        if *unchanged
-            && let Some(folder) = &previous
-            && let Some(&at) = folder.entry_at.get(*path)
-            && !list_formats::resolves_fields(&folder.entries[at])
-        {
-            return Ok(folder.entries[at].clone());
+        if let Some(entry) = *kept {
+            return Ok(entry.clone());
         }
         let read = || {
             let source = SharedText::from(Arc::clone(text));
@@ -1865,7 +1876,7 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
             })
         }
     };
-    let parsed: Vec<_> = if files.iter().filter(|(_, _, same)| !same).nth(31).is_none() {
+    let parsed: Vec<_> = if files.iter().filter(|f| f.2.is_none()).nth(31).is_none() {
         files.iter().map(parse).collect()
     } else {
         files.par_iter().map(parse).collect()
