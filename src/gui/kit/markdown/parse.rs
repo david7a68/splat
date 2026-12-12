@@ -1598,9 +1598,10 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let mut rolls = None;
     let mut in_link = false;
     let mut code = false;
-    let mut strong = 0_usize;
-    let mut italic = false;
-    let mut struck = false;
+    // Each style can nest inside itself. Only its outermost end clears it.
+    let mut strong_depth = 0_usize;
+    let mut emphasis_depth = 0_usize;
+    let mut strike_depth = 0_usize;
     let mut lists: Vec<Option<u64>> = Vec::new();
     // The Reader sets an item in by its level, its mark in its own column. A plan row's words
     // are one line of its row: a mark stays in that line, after two spaces for each level.
@@ -1797,6 +1798,8 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         {
             span.end = span.end.max(range.end);
         }
+        let strong = strong_depth > 0;
+        let emphasis = emphasis_depth > 0;
         match event {
             // Every block keeps its parsed bytes, for its row; only a tracked one maps them to
             // its source.
@@ -1881,8 +1884,8 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     // The warning is in the link's marks, as its words are: a key's style
                     // around the link holds it too.
                     let marked = Look {
-                        strong: strong > 0,
-                        emphasis: italic,
+                        strong,
+                        emphasis,
                         ..Look::plain(prose, c.result.warning)
                     };
                     let icon = Look {
@@ -2197,15 +2200,15 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 code = false;
             }
             Event::Start(Tag::Strong) => {
-                strong += 1;
-                if strong == 1 {
+                strong_depth += 1;
+                if strong_depth == 1 {
                     strong_link = (!in_link && heading.is_none() && table.is_none())
                         .then_some((words.text.len(), range.start));
                 }
             }
             Event::End(TagEnd::Strong) => {
-                strong = strong.saturating_sub(1);
-                if strong == 0
+                strong_depth = strong_depth.saturating_sub(1);
+                if strong_depth == 0
                     && let Some((start, from)) = strong_link.take()
                 {
                     let named = words.text[start..].trim();
@@ -2235,10 +2238,10 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     }
                 }
             }
-            Event::Start(Tag::Emphasis) => italic = true,
-            Event::End(TagEnd::Emphasis) => italic = false,
-            Event::Start(Tag::Strikethrough) => struck = true,
-            Event::End(TagEnd::Strikethrough) => struck = false,
+            Event::Start(Tag::Emphasis) => emphasis_depth += 1,
+            Event::End(TagEnd::Emphasis) => emphasis_depth = emphasis_depth.saturating_sub(1),
+            Event::Start(Tag::Strikethrough) => strike_depth += 1,
+            Event::End(TagEnd::Strikethrough) => strike_depth = strike_depth.saturating_sub(1),
             Event::Start(Tag::BlockQuote(_)) => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
                 let found = callout::callout(&parsed[range.clone()]);
@@ -2414,8 +2417,8 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 &text,
                 Look {
                     fill: Some(c.hover),
-                    strong: strong > 0,
-                    emphasis: italic,
+                    strong,
+                    emphasis,
                     ..Look::plain(Type::Mono, text_color)
                 },
                 // Mono's own line puts code on the baseline of the serif beside it.
@@ -2429,7 +2432,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     Type::Mono
                 } else if let Some(level) = heading {
                     heading_type(level, dense)
-                } else if strong > 0 {
+                } else if strong {
                     if dense {
                         Type::StatLabel
                     } else if row.is_some() {
@@ -2437,7 +2440,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     } else {
                         Type::ProseStrong
                     }
-                } else if (italic || quote_depth > 0) && !dense && row.is_none() {
+                } else if (emphasis || quote_depth > 0) && !dense && row.is_none() {
                     Type::ProseItalic
                 } else {
                     prose
@@ -2452,11 +2455,11 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 };
                 let look = Look {
                     underline: link.is_some() && !missing,
-                    struck,
+                    struck: strike_depth > 0,
                     // The UI face has no italic of its own: a row's emphasis slants.
-                    slant: row.is_some() && italic,
-                    strong: strong > 0,
-                    emphasis: italic,
+                    slant: row.is_some() && emphasis,
+                    strong,
+                    emphasis,
                     ..Look::plain(role, color)
                 };
                 let line = if heading.is_some() || code {
@@ -3677,6 +3680,10 @@ mod tests {
         assert_eq!((code.role, code.fill.is_some()), (Type::Mono, true));
         assert!(look_of(&blocks, "old").struck);
         assert!(!look_of(&blocks, " now").struck);
+        // Closing an inner span keeps the outer style until its own closing mark.
+        let nested = plain("*One _two_ three* and ~~old ~~plan~~ gone~~.");
+        assert_eq!(look_of(&nested, " three").role, Type::ProseItalic);
+        assert!(look_of(&nested, " gone").struck);
     }
 
     /// A note's `*caption* ([image](url))` shows the image in place, captioned, when the link
