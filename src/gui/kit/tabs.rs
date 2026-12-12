@@ -303,7 +303,7 @@ impl RenderOnce for Segmented {
                     .clone()
             })
             .collect();
-        self.register(focus, window, cx);
+        self.register(focus.clone(), window, cx);
         let keys = {
             let (focus, on_select, chosen) = (focus.clone(), self.on_select.clone(), self.chosen);
             move |event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App| {
