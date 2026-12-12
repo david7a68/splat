@@ -490,6 +490,12 @@ fn new_id() -> String {
     format!("t-{}", &id[id.len() - 10..])
 }
 
+/// A standalone event for tests that build a whole timeline before laying it out.
+#[cfg(any(test, feature = "test-support"))]
+pub fn fixture_event() -> Event {
+    Event::new(new_id(), Kind::Event, None)
+}
+
 /// A campaign's events, kept in step with its file. Edits save shortly after they stop.
 ///
 /// What the last read found of the file is one private state (`unreadable`, `gone`): a file

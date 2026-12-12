@@ -136,7 +136,7 @@ src/gui/pages/world/reader.rs page-focus 3
 # A system error turned straight into words (`raw-io-error`): the GUI tests' fixtures stop a
 # test with the system's words, and `splat check` prints to the terminal. Neither reaches the DM.
 src/commands.rs raw-io-error 1
-src/fixtures.rs raw-io-error 16
+src/fixtures.rs raw-io-error 11
 # Underlined words that are no link (`hand-link`): a run row's act (HP, a condition) acts in
 # place; a status word's underline marks its hover words.
 src/gui/kit/status.rs hand-link 1

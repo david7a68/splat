@@ -1515,9 +1515,16 @@ impl Catalogue {
             BTreeMap<String, String>,
             Folders,
         );
-        /// Two: pages ask with the active campaign, and imports ask with none.
-        static BUILT: Mutex<Vec<(Key, Arc<Catalogue>)>> = Mutex::new(Vec::new());
-        static BUILDING: Mutex<()> = Mutex::new(());
+        // The app keeps two catalogues, one with the campaign and one without.
+        // Parallel tests run many apps. Spread their folders over a bounded set of
+        // locks so unrelated campaigns can load together and reuse their own work.
+        const LANES: usize = if cfg!(any(test, feature = "test-support")) {
+            16
+        } else {
+            1
+        };
+        type Recent = Vec<(Key, Arc<Catalogue>)>;
+        static BUILT: [Mutex<Recent>; LANES] = [const { Mutex::new(Vec::new()) }; LANES];
         fn same(a: &Folders, b: &Folders) -> bool {
             a.len() == b.len()
                 && a.iter().zip(b).all(|(a, b)| match (a, b) {
@@ -1526,15 +1533,25 @@ impl Catalogue {
                     _ => false,
                 })
         }
-        // A later caller waits, then finds what the first one built.
-        let _building = BUILDING.lock().unwrap_or_else(PoisonError::into_inner);
+        // Hash only to choose a lock. Every hit still checks all the inputs below.
+        let lane = if LANES == 1 {
+            0
+        } else {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let folder = campaign
+                .map(|c| &c.path)
+                .or_else(|| modules.first().map(|m| &m.path));
+            let mut hash = DefaultHasher::new();
+            folder.hash(&mut hash);
+            hash.finish() as usize % BUILT.len()
+        };
+        let mut built = BUILT[lane].lock().unwrap_or_else(PoisonError::into_inner);
         let neighbours = neighbouring_packages(modules);
         let folders: Folders = modules
             .iter()
             .map(|module| content::read_folder(&module.path))
             .chain(campaign.map(|campaign| read_campaign_folder(&campaign.path)))
             .collect();
-        let built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, catalogue)) = built.iter().find(|((m, c, n, f), _)| {
             m.as_slice() == modules
                 && c.as_ref() == campaign
@@ -1543,7 +1560,6 @@ impl Catalogue {
         }) {
             return Ok(Arc::clone(catalogue));
         }
-        drop(built);
         let catalogue = Arc::new(Self::build(
             modules,
             campaign,
@@ -1554,7 +1570,6 @@ impl Catalogue {
         if !catalogue.duplicate_ids.is_empty() {
             return Ok(catalogue);
         }
-        let mut built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
         built.retain(|((m, c, _, _), _)| !(m.as_slice() == modules && c.as_ref() == campaign));
         if built.len() >= 2 {
             built.remove(0);
