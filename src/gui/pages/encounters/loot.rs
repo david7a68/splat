@@ -9,21 +9,12 @@ use crate::gui::{SplatRoot, icons, kit};
 use gpui::{Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Styled, div};
 use splat_content::content::creature_filter::{Facet, Filter};
 use splat_content::content::loot::{Loot, MAX_ROLLS, SEPARATOR, parts};
-use splat_encounters_ui::encounters::model::{ChangeEdit, ChangesOf};
-use splat_encounters_ui::loot_editor::{self, Catalogue};
+use splat_encounters_ui::encounters::model::{ChangeEdit, ChangesOf, KeyWatch};
+use splat_encounters_ui::loot_editor::{self, Catalogue, Mode, Search};
 use std::sync::Arc;
 
 const PAGE: usize = 6;
 
-#[derive(Clone, Copy, Default, PartialEq)]
-enum Mode {
-    #[default]
-    Quick,
-    Tables,
-    Items,
-}
-
-#[derive(Clone)]
 struct Undo {
     before: Vec<String>,
     after: Vec<String>,
@@ -31,8 +22,10 @@ struct Undo {
     action: &'static str,
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct LootState {
+    pub(super) draft: KeyWatch,
+    search: Search,
     mode: Mode,
     tables: tables::Tables,
     add: String,
@@ -40,8 +33,9 @@ pub struct LootState {
     item_page: usize,
     quantity: Option<u32>,
     highlight: Option<String>,
-    editing: Option<usize>,
-    focus_edit: std::rc::Rc<std::cell::Cell<bool>>,
+    /// Keep the separate quantity while the description is temporarily empty.
+    editing: Option<(usize, u32)>,
+    focus_edit: std::cell::Cell<bool>,
     count: Option<(usize, String)>,
     undo: Option<Undo>,
     reason: Option<String>,
@@ -78,34 +72,16 @@ impl LootOwner {
 }
 
 /// The list's lines now: the encounter's, or a creature's cell as the DM typed it.
-fn shown_lines(state: Option<&LootState>, owner: &LootOwner, stored: &[String]) -> Vec<String> {
+fn shown_lines(state: &LootState, owner: &LootOwner, stored: Vec<String>) -> Vec<String> {
     match owner {
-        LootOwner::Encounter => stored.to_vec(),
+        LootOwner::Encounter => stored,
         LootOwner::Changes(_) => {
             let now = parts(&stored.join(";"));
             state
-                .and_then(|state| state.cell.clone())
+                .cell
+                .clone()
                 .filter(|kept| parts(&kept.join(";")) == now)
                 .unwrap_or(now)
-        }
-    }
-}
-
-/// Write the lines to their owner.
-fn write(root: &mut SplatRoot, key: &str, owner: &LootOwner, lines: Vec<String>) {
-    match owner {
-        LootOwner::Encounter => root.app.encounters.edit_draft(|draft| draft.loot(lines)),
-        LootOwner::Changes(of) => {
-            let joined = parts(&lines.join(";")).join("; ");
-            root.pages
-                .encounters
-                .loot
-                .entry(key.to_owned())
-                .or_default()
-                .cell = Some(lines);
-            root.app
-                .encounters
-                .edit_changes(of, ChangeEdit::Loot((!joined.is_empty()).then_some(joined)));
         }
     }
 }
@@ -115,7 +91,7 @@ fn write(root: &mut SplatRoot, key: &str, owner: &LootOwner, lines: Vec<String>)
 struct List {
     key: String,
     owner: LootOwner,
-    stored: Arc<Vec<String>>,
+    lines: Arc<Vec<String>>,
 }
 
 impl List {
@@ -128,7 +104,13 @@ impl List {
             .encounters
             .loot
             .entry(self.key.clone())
-            .or_default()
+            .or_insert_with(|| LootState {
+                draft: root.app.encounters.loot_watch(match &self.owner {
+                    LootOwner::Encounter => None,
+                    LootOwner::Changes(of) => Some(of),
+                }),
+                ..Default::default()
+            })
     }
 
     fn update(&self, act: impl Fn(&mut LootState) + 'static) -> impl Fn(&mut SplatRoot) + 'static {
@@ -138,10 +120,9 @@ impl List {
 
     fn change(&self, root: &mut SplatRoot, act: impl FnOnce(&mut Vec<String>, &mut LootState)) {
         let state = self.state(root);
-        let mut lines = shown_lines(Some(state), &self.owner, &self.stored);
-        let before = lines.clone();
+        let mut lines = (*self.lines).clone();
         act(&mut lines, state);
-        if lines != before {
+        if lines != *self.lines {
             if state.undo.as_ref().is_some_and(|undo| undo.after != lines) {
                 state.undo = None;
             }
@@ -149,7 +130,16 @@ impl List {
                 state.tables = tables::Tables::default();
                 state.mode = Mode::Quick;
             }
-            write(root, &self.key, &self.owner, lines);
+            match &self.owner {
+                LootOwner::Encounter => root.app.encounters.edit_draft(|draft| draft.loot(lines)),
+                LootOwner::Changes(of) => {
+                    let joined = parts(&lines.join(";")).join("; ");
+                    state.cell = Some(lines);
+                    root.app
+                        .encounters
+                        .edit_changes(of, ChangeEdit::Loot((!joined.is_empty()).then_some(joined)));
+                }
+            }
         }
     }
 
@@ -259,19 +249,14 @@ pub(super) fn list(
     beside: bool,
     cx: &mut Context<SplatRoot>,
 ) -> (Div, Option<kit::Pane>) {
-    let state = root
-        .pages
-        .encounters
-        .loot
-        .get(&key)
-        .cloned()
-        .unwrap_or_default();
+    let empty = LootState::default();
+    let state = root.pages.encounters.loot.get(&key).unwrap_or(&empty);
     let catalog = loot_editor::catalogue(&root.ctx);
-    let lines = shown_lines(Some(&state), &owner, &stored);
+    let lines = Arc::new(shown_lines(state, &owner, stored));
     let list = List {
         key,
         owner,
-        stored: Arc::new(stored),
+        lines: lines.clone(),
     };
     let scope = kit::UndoScope::new(list.id("list"));
     let mut actions = kit::wrapping_row().gap(XS);
@@ -308,9 +293,9 @@ pub(super) fn list(
         ));
     }
     for (at, line) in lines.iter().enumerate() {
-        body = body.child(list.row(&name, at, line, &state, catalog.as_deref(), cx));
+        body = body.child(list.row(&name, at, line, state, catalog.as_deref(), cx));
     }
-    if let Some(undo) = state.undo.as_ref().filter(|undo| undo.after == lines) {
+    if let Some(undo) = state.undo.as_ref().filter(|undo| undo.after == *lines) {
         let target = list.clone();
         let press = cx.listener(move |root: &mut SplatRoot, _: &(), _, cx| {
             target.change(root, |lines, state| {
@@ -339,13 +324,13 @@ pub(super) fn list(
     }
     let mut picker = match state.mode {
         Mode::Tables => match &catalog {
-            Some(catalog) => list.tables(&state, catalog, root, cx),
+            Some(catalog) => list.tables(state, catalog, cx),
             None => div().child(kit::help("Reading roll tables…")),
         },
-        Mode::Quick | Mode::Items => list.items(&name, &state, catalog.as_deref(), root, cx),
+        Mode::Quick | Mode::Items => list.items(&name, state, catalog.as_deref(), cx),
     };
-    if let Some(words) = state.reason {
-        picker = picker.child(reason(words));
+    if let Some(words) = &state.reason {
+        picker = picker.child(reason(words.clone()));
     }
     if !beside || state.mode == Mode::Quick {
         return (body.child(picker), None);
@@ -392,8 +377,12 @@ impl List {
         let mut row = kit::h_flex().gap(S).min_h(Density::Read.control());
         let mut below = None;
         let parsed = Loot::parse(line);
-        let editing = state.editing == Some(at);
-        let (qty, reward) = loot_editor::quantity(line);
+        let edit = state.editing.filter(|(row, _)| *row == at);
+        let editing = edit.is_some();
+        let (qty, reward) = match edit {
+            Some((_, n)) if n == 1 || line.trim().is_empty() => (n, line.to_owned()),
+            _ => loot_editor::quantity(line),
+        };
         let (count, max, label) = match &parsed {
             Loot::Roll { times, key } => (*times, MAX_ROLLS, format!("Rolls on {key}, {row_name}")),
             Loot::Text(_) => (
@@ -484,7 +473,7 @@ impl List {
                 menu.push(kit::MenuItem::new("Edit").on_click(kit::clicked(
                     cx,
                     self.update(move |state| {
-                        state.editing = Some(at);
+                        state.editing = Some((at, qty));
                         state.focus_edit.set(true);
                     }),
                 )));
@@ -500,7 +489,7 @@ impl List {
                             .focus_selected(editing && state.focus_edit.take())
                             .on_change(kit::on_edit(cx, move |root, words: &str| {
                                 target.change(root, |lines, s| {
-                                    s.editing = Some(at);
+                                    s.editing = Some((at, qty));
                                     s.focus_edit.set(false);
                                     if target.owner.one_cell() && words.contains(SEPARATOR) {
                                         s.reason = Some(loot_editor::NO_SEPARATOR.into());
@@ -512,7 +501,7 @@ impl List {
                             }))
                             .on_blur(super::editor::on_key(cx, move |root| {
                                 blur.change(root, |lines, s| {
-                                    if s.editing == Some(at) {
+                                    if s.editing.is_some_and(|(row, _)| row == at) {
                                         s.editing = None;
                                         s.focus_edit.set(false);
                                         if lines.get(at).is_some_and(|l| l.trim().is_empty()) {

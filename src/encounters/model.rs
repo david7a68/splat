@@ -20,6 +20,7 @@ pub use super::groups::view::{
     SideView,
 };
 pub use super::groups::{ANY_ENCOUNTER, GroupEdit, GroupView, MemberAct, MemberRow};
+pub use super::results_key::{KeyWatch, dead_keys};
 
 /// What the page shows now (`Encounters::show_page`).
 pub enum PageShown {

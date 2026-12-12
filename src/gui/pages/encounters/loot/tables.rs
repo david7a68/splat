@@ -2,15 +2,14 @@
 use super::*;
 use splat_campaign::roll_table::Table;
 
-#[derive(Clone)]
 struct Selection {
-    table: Arc<Table>,
+    table: Table,
     count: u32,
     results: Vec<(i64, String)>,
     page: usize,
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(super) struct Tables {
     word: String,
     page: usize,
@@ -26,7 +25,7 @@ impl Selection {
         if loot_editor::catalogue(ctx)
             .as_ref()
             .and_then(|c| c.table(&self.table.key))
-            == Some(&*self.table)
+            == Some(&self.table)
         {
             Ok(())
         } else {
@@ -38,7 +37,7 @@ impl Selection {
 impl Tables {
     fn select(&mut self, table: &Table, count: u32) {
         self.selected = Some(Selection {
-            table: Arc::new(table.clone()),
+            table: table.clone(),
             count,
             results: Vec::new(),
             page: 0,
@@ -91,10 +90,11 @@ impl List {
     }
 
     fn draw(&self, at: Option<usize>) -> impl Fn(&mut SplatRoot) + 'static {
-        let key = self.key.clone();
+        let list = self.clone();
         move |root| {
-            let state = root.pages.encounters.loot.entry(key.clone()).or_default();
-            state.reason = state.tables.roll(&root.ctx, at).err();
+            let ctx = root.ctx.clone();
+            let state = list.state(root);
+            state.reason = state.tables.roll(&ctx, at).err();
         }
     }
 
@@ -143,39 +143,33 @@ impl List {
         }
     }
 
-    fn pick(
-        &self,
-        tables: &Tables,
-        catalog: &Catalogue,
-        root: &SplatRoot,
-        cx: &mut Context<SplatRoot>,
-    ) -> Div {
+    fn pick(&self, state: &LootState, catalog: &Catalogue, cx: &mut Context<SplatRoot>) -> Div {
         let mut panel = kit::v_flex().gap(XS);
-        let found = catalog.search(
-            &root.ctx,
-            &format!("tables:{}", self.key),
-            &tables.word,
-            &Filter::default(),
-        );
-        let key = self.key.clone();
+        let tables = &state.tables;
+        let found = state
+            .search
+            .find(catalog, Mode::Tables, &tables.word, &state.filter)
+            .tables
+            .expect("table search");
+        let list = self.clone();
         panel = panel.child(
             kit::TextField::new(self.id("find-table"), tables.word.clone())
                 .name("Find a roll table")
                 .placeholder("Find a roll table")
                 .on_change(kit::on_edit(cx, move |root: &mut SplatRoot, word: &str| {
-                    let state = root.pages.encounters.loot.entry(key.clone()).or_default();
+                    let state = list.state(root);
                     state.tables.word = word.to_owned();
                     state.tables.page = 0;
                     state.tables.selected = None;
                     state.reason = None;
                 })),
         );
-        if found.tables.is_empty() {
+        if found.is_empty() {
             return panel.child(kit::help("No tables match."));
         }
-        let start = page_start(tables.page, found.tables.len());
-        for row in start..(start + PAGE).min(found.tables.len()) {
-            let table = &catalog.sources.tables[found.tables.at(row).unwrap()];
+        let start = page_start(tables.page, found.len());
+        for row in start..(start + PAGE).min(found.len()) {
+            let table = &catalog.sources.tables[found.at(row).unwrap()];
             let key = table.key.clone();
             let list = self.clone();
             panel = panel.child(
@@ -192,30 +186,24 @@ impl List {
                         && let Some(table) = index.table(&key)
                     {
                         let state = list.state(root);
-                        let times = state.tables.replace.as_ref().map_or_else(
-                            || loot_editor::typed_times(&state.tables.word),
-                            |(_, line)| loot_editor::typed_times(line),
-                        );
+                        let times = state
+                            .tables
+                            .replace
+                            .as_ref()
+                            .map_or(1, |(_, line)| loot_editor::typed_times(line));
                         state.tables.select(table, times);
                         state.reason = None;
                     }
                 })),
             );
         }
-        panel.child(self.pages(
-            "tables",
-            start,
-            found.tables.len(),
-            |s, p| s.tables.page = p,
-            cx,
-        ))
+        panel.child(self.pages("tables", start, found.len(), |s, p| s.tables.page = p, cx))
     }
 
     pub(super) fn tables(
         &self,
         state: &LootState,
         catalog: &Catalogue,
-        root: &SplatRoot,
         cx: &mut Context<SplatRoot>,
     ) -> Div {
         let tables = &state.tables;
@@ -224,7 +212,7 @@ impl List {
             return panel.child(kit::help(loot_editor::NO_TABLES));
         }
         let Some(sel) = &tables.selected else {
-            return self.pick(tables, catalog, root, cx);
+            return self.pick(state, catalog, cx);
         };
         let table = &sel.table;
         panel = panel

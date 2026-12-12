@@ -69,28 +69,18 @@ impl List {
         linked_reward(self.id(id), line, Some(catalog), cx)
     }
 
-    fn suggestions(
-        &self,
-        state: &LootState,
-        catalog: &Catalogue,
-        root: &SplatRoot,
-    ) -> (Vec<Suggestion>, usize) {
+    fn suggestions(&self, state: &LootState, catalog: &Catalogue) -> (Vec<Suggestion>, usize) {
         let typed = state.add.trim();
         let browse = state.mode == Mode::Items;
         if !browse && typed.is_empty() {
             return (vec![], 0);
         }
-        let filter = if browse {
-            state.filter.clone()
-        } else {
-            Filter::default()
-        };
-        let found = catalog.search(&root.ctx, &self.key, typed, &filter);
+        let found = state.search.find(catalog, state.mode, typed, &state.filter);
         let mut rows = Vec::new();
-        if !browse {
+        if let Some(tables) = found.tables {
             let times = loot_editor::typed_times(typed);
-            for i in 0..found.tables.len().min(loot_editor::MOST_TABLES) {
-                let table = &catalog.sources.tables[found.tables.at(i).unwrap()];
+            for i in 0..tables.len().min(loot_editor::MOST_TABLES) {
+                let table = &catalog.sources.tables[tables.at(i).unwrap()];
                 rows.push(Suggestion {
                     id: table.key.clone(),
                     table: true,
@@ -138,24 +128,25 @@ impl List {
     fn submit(&self, picked: Option<String>, enter: bool) -> impl Fn(&mut SplatRoot) + 'static {
         let list = self.clone();
         move |root| {
-            let state = list.state(root).clone();
+            let catalog = loot_editor::catalogue(&root.ctx);
+            let state = list.state(root);
             let choice = picked
                 .clone()
                 .or_else(|| enter.then(|| state.highlight.clone()).flatten());
             if let Some(line) = &choice
-                && !loot_editor::catalogue(&root.ctx).is_some_and(|index| {
-                    list.suggestions(&state, &index, root)
+                && !catalog.is_some_and(|index| {
+                    list.suggestions(state, &index)
                         .0
                         .iter()
                         .any(|row| &row.line == line)
                 })
             {
-                list.state(root).highlight = None;
+                state.highlight = None;
                 return;
             }
             list.change(root, |lines, state| {
                 let typed = state.add.trim();
-                if choice.is_none() && loot_editor::too_many(typed) {
+                if state.mode == Mode::Quick && choice.is_none() && loot_editor::too_many(typed) {
                     state.reason = Some(format!("One line rolls at most {MAX_ROLLS} times."));
                     return;
                 }
@@ -235,12 +226,10 @@ impl List {
         name: &str,
         state: &LootState,
         catalog: Option<&Catalogue>,
-        root: &SplatRoot,
         cx: &mut Context<SplatRoot>,
     ) -> Div {
         let browse = state.mode == Mode::Items;
-        let (rows, total) =
-            catalog.map_or_else(Default::default, |c| self.suggestions(state, c, root));
+        let (rows, total) = catalog.map_or_else(Default::default, |c| self.suggestions(state, c));
         let list = self.clone();
         let field = kit::TextField::new(self.id("add"), state.add.clone())
             .name(format!("Add loot to {name}"))

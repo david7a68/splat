@@ -2629,6 +2629,17 @@ fn the_encounters_loot_list() {
         !offered(&mut shell).is_empty(),
         "the words stay, with their other suggestions"
     );
+    shell.replace_in("Add loot to the encounter", "2× silk scarves");
+    shell.press("enter");
+    let at = loot(&mut shell).len();
+    shell.click(&format!("the encounter loot line {at}"));
+    shell.press("ctrl-a backspace");
+    shell.type_text("silver bells");
+    assert_eq!(
+        loot(&mut shell).last().unwrap(),
+        "2× silver bells",
+        "clearing a description to retype it keeps its quantity"
+    );
 }
 
 /// The item browser fits the narrow editor. Its link opens the same item
@@ -2686,6 +2697,13 @@ fn browse_loot_sources() {
             "the quantity is part of the saved link"
         );
         shell.click("Add item to the encounter");
+        shell.click("Discard");
+        shell.expect_no_target("Undo add loot", "the clean draft has no loot action");
+        shell.click_starting("Undo discard");
+        shell.expect_bounds(
+            "Undo add loot",
+            "Undo discard restores the draft’s loot action",
+        );
         shell.click("Save encounter");
         let note = shell
             .campaign()
@@ -2710,6 +2728,11 @@ fn browse_loot_sources() {
             "the open draft still owns its last addition",
         );
         shell.click("id:encounter-back");
+        shell.settle();
+        assert!(
+            shell.read(|root| root.pages.encounters.loot.is_empty()),
+            "closing the last draft releases its loot searches, previews and Undo"
+        );
         let text = std::fs::read_to_string(&note).unwrap();
         let edited = text.replace("## Loot", "A new clue.\n\n## Loot");
         assert_ne!(edited, text);

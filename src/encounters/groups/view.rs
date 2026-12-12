@@ -539,6 +539,16 @@ impl Encounters {
 }
 
 impl Encounters {
+    /// An encounter and its roster share a draft. A group member belongs to the
+    /// group's own draft, including while Undo holds a removed group.
+    pub fn loot_watch(&self, changes: Option<&ChangesOf>) -> super::super::results_key::KeyWatch {
+        match changes {
+            Some(ChangesOf::Member(at, _)) => self.group_at(*at).map(GroupDraft::results_watch),
+            Some(ChangesOf::Row(_)) | None => self.draft.as_ref().map(|d| d.results_key.watch()),
+        }
+        .unwrap_or_default()
+    }
+
     fn group_at(&self, at: GroupAt) -> Option<&GroupDraft> {
         match at {
             GroupAt::Open => self.group_draft.as_ref(),

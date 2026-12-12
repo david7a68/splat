@@ -4,6 +4,7 @@
 //! table has shows on its row before play.
 use crate::roll_table::Table;
 use crate::state_context::{Slot, StateContext};
+use splat::content::links::Inside;
 use splat::content::loot::{Loot, MAX_ROLLS};
 use std::sync::Arc;
 
@@ -177,41 +178,60 @@ impl Catalogue {
         });
         Arc::new(matches)
     }
-
-    pub fn search(&self, ctx: &StateContext, key: &str, typed: &str, filter: &Filter) -> Matches {
-        const LAST: Slot<Matches> = Slot::new("loot_matches");
-        let slot = LAST.with(key);
-        if let Some(last) = ctx.get(slot)
-            && last.generation == self.generation
-            && last.typed == typed
-            && &last.filter == filter
-        {
-            return last;
-        }
-        let (tables_only, query) = table_query(typed);
-        let found = Matches {
-            typed: typed.to_owned(),
-            filter: filter.clone(),
-            generation: self.generation,
-            tables: Arc::new(self.tables.holding(&query)),
-            items: if tables_only {
-                Arc::default()
-            } else {
-                self.find_items(typed, filter)
-            },
-        };
-        ctx.set(slot, found.clone());
-        found
-    }
 }
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Mode {
+    #[default]
+    Quick,
+    Tables,
+    Items,
+}
+
+/// Only the last search for this list. Dropping the list releases all its hits.
+#[derive(Default)]
+pub struct Search(std::cell::RefCell<Option<Matches>>);
 
 #[derive(Clone)]
 pub struct Matches {
     generation: u64,
+    mode: Mode,
     typed: String,
     filter: Filter,
-    pub tables: Arc<Shown>,
+    pub tables: Option<Shown>,
     pub items: Arc<Vec<usize>>,
+}
+
+impl Search {
+    pub fn find(&self, catalog: &Catalogue, mode: Mode, typed: &str, filter: &Filter) -> Matches {
+        let mut last = self.0.borrow_mut();
+        if let Some(found) = &*last
+            && found.generation == catalog.generation
+            && found.mode == mode
+            && found.typed == typed
+            && &found.filter == filter
+        {
+            return found.clone();
+        }
+        let roll = (mode == Mode::Quick).then(|| roll_input(typed)).flatten();
+        let found = Matches {
+            generation: catalog.generation,
+            mode,
+            typed: typed.to_owned(),
+            filter: filter.clone(),
+            tables: (mode != Mode::Items).then(|| {
+                let key = roll.map_or(typed, |(_, key)| key);
+                catalog.tables.holding(&key.trim().to_lowercase())
+            }),
+            items: match mode {
+                Mode::Items => catalog.find_items(typed, filter),
+                Mode::Quick if roll.is_none() => catalog.find_items(typed, &Filter::default()),
+                _ => Arc::default(),
+            },
+        };
+        *last = Some(found.clone());
+        found
+    }
 }
 
 /// Preview dice belong to this window and have no connection to a running fight.
@@ -237,40 +257,19 @@ pub fn draw(ctx: &StateContext, table: &Table, count: u32) -> Result<Vec<(i64, S
     results
 }
 
-fn table_query(typed: &str) -> (bool, String) {
-    let lower = typed.trim().to_lowercase();
-    match lower.strip_prefix("roll") {
-        Some(rest) if rest.is_empty() || rest.starts_with(' ') => {
-            let rest = rest.trim();
-            // `roll 2× gems` looks for `gems`.
-            let rest = rest
-                .split_once(' ')
-                .filter(|(count, _)| count.trim_end_matches(['×', 'x']).parse::<u32>().is_ok())
-                .map_or(rest, |(_, key)| key.trim_start_matches(['×', 'x', ' ']));
-            (true, rest.to_owned())
-        }
-        _ => (false, lower),
-    }
-}
-
 pub const MAX_QTY: u32 = 999_999;
 
 /// Several links on one line are a description. Giving the first the whole
 /// line as an alias would drop the words between it and the last.
 pub fn single_target(line: &str) -> Option<&str> {
-    let target = link_target(line)?;
-    (!line.trim().strip_suffix("]]")?.contains("]]")).then_some(target)
+    Some(wiki(line)?.target)
 }
 
 /// Keep counts in ordinary Markdown words, in the alias of an item link so the
 /// run and the session note still show the count and keep the exact target.
 pub fn quantity(line: &str) -> (u32, String) {
-    let target = single_target(line);
-    let text = if target.is_some() {
-        shown(line).unwrap_or(line)
-    } else {
-        line
-    };
+    let link = wiki(line);
+    let text = link.map_or(line, |link| link.label.unwrap_or(link.target));
     if let Some((digits, reward)) = text.split_once("× ")
         && let Ok(n) = digits.parse::<u32>()
         && (2..=MAX_QTY).contains(&n)
@@ -278,9 +277,9 @@ pub fn quantity(line: &str) -> (u32, String) {
     {
         return (
             n,
-            match target {
-                Some(key) if key == reward => format!("[[{key}]]"),
-                Some(key) => format!("[[{key}|{reward}]]"),
+            match link {
+                Some(link) if link.target == reward => format!("[[{reward}]]"),
+                Some(link) => format!("[[{}{}{reward}]]", link.target, link.bar()),
                 None => reward.to_owned(),
             },
         );
@@ -292,8 +291,9 @@ pub fn with_quantity(n: u32, line: &str) -> String {
     if n == 1 || line.trim().is_empty() {
         return line.to_owned();
     }
-    if let Some(key) = single_target(line) {
-        return format!("[[{key}|{n}× {}]]", shown(line).unwrap_or(key));
+    if let Some(link) = wiki(line) {
+        let label = link.label.unwrap_or(link.target);
+        return format!("[[{}{}{n}× {label}]]", link.target, link.bar());
     }
     format!("{n}× {line}")
 }
@@ -319,18 +319,17 @@ pub fn missing_in(ctx: &StateContext, loot: Option<&str>) -> Vec<String> {
 /// The words a link line shows: `[[Items/Potion|Potion of Healing]]` reads `Potion of Healing`.
 pub fn shown(line: &str) -> Option<&str> {
     let line = line.trim();
-    if let Some(inner) = line.strip_prefix("[[").and_then(|l| l.strip_suffix("]]")) {
-        return Some(inner.rsplit('|').next().unwrap_or(inner));
+    if let Some(link) = wiki(line) {
+        return Some(link.label.unwrap_or(link.target));
     }
     let inner = line.strip_prefix('[')?;
     let (name, rest) = inner.split_once("](")?;
     rest.ends_with(')').then_some(name)
 }
 
-/// Where a wiki link line goes: `[[Items/Potion|Potion of Healing]]` goes to `Items/Potion`.
-pub fn link_target(line: &str) -> Option<&str> {
+fn wiki(line: &str) -> Option<Inside<'_>> {
     let inner = line.trim().strip_prefix("[[")?.strip_suffix("]]")?;
-    Some(inner.split('|').next().unwrap_or(inner))
+    (!inner.contains("]]")).then(|| Inside::of(inner))
 }
 
 /// The line in plain words, for a summary.
@@ -345,26 +344,42 @@ pub fn plain(line: &str) -> String {
 pub const NO_TABLES: &str =
     "No roll tables yet. In a World note, select Add to roll tables under a table.";
 
-/// The count typed after `Roll`, such as 2 in `Roll 2× ge`.
-fn typed_count(typed: &str) -> Option<u32> {
-    let mut words = typed.split_whitespace();
-    let roll = words
-        .next()
-        .is_some_and(|word| word.eq_ignore_ascii_case("roll"));
-    words
-        .next()
-        .filter(|_| roll)
-        .and_then(|word| word.trim_end_matches(['×', 'x', 'X']).parse().ok())
+/// After Roll, a count may end in × or have a separate × before the key.
+/// Only a whole word is a separator. A key can start with x.
+fn roll_input(typed: &str) -> Option<(u32, &str)> {
+    fn split(s: &str) -> (&str, &str) {
+        s.split_once(char::is_whitespace)
+            .map_or((s, ""), |(word, rest)| (word, rest.trim_start()))
+    }
+
+    let (verb, rest) = split(typed.trim());
+    if !verb.eq_ignore_ascii_case("roll") {
+        return None;
+    }
+    let (word, key) = split(rest);
+    let digits = word.strip_suffix(['×', 'x', 'X']).unwrap_or(word);
+    let Ok(count) = digits.parse() else {
+        return Some((1, rest));
+    };
+    let (cross, after) = split(key);
+    Some((
+        count,
+        if digits == word && matches!(cross, "×" | "x" | "X") {
+            after
+        } else {
+            key
+        },
+    ))
 }
 
 /// The count to keep when the DM picks a table, at most `MAX_ROLLS`.
 pub fn typed_times(typed: &str) -> u32 {
-    typed_count(typed).map_or(1, |times| times.clamp(1, MAX_ROLLS))
+    roll_input(typed).map_or(1, |(times, _)| times.clamp(1, MAX_ROLLS))
 }
 
 /// A roll with a count above what one line can hold.
 pub fn too_many(typed: &str) -> bool {
-    typed_count(typed).is_some_and(|times| times > MAX_ROLLS)
+    roll_input(typed).is_some_and(|(times, _)| times > MAX_ROLLS)
 }
 
 #[cfg(test)]
@@ -412,7 +427,7 @@ mod tests {
     #[test]
     fn typed_words_find_tables_and_items_and_roll_finds_tables_only() {
         use splat_content::content::creature_filter::Facet;
-        let ctx = StateContext::new();
+        let search = Search::default();
         let mut source = sources();
         let mut other = source.items[0].clone();
         other.link = "[[elsewhere|Potion of Healing]]".into();
@@ -420,18 +435,18 @@ mod tests {
         source.items.push(other);
         let catalog = Catalogue::new(Arc::new(source), 1);
         let mut filter = Filter::default();
-        let hits = catalog.search(&ctx, "a", "po", &filter);
-        assert!(hits.tables.is_empty());
+        let hits = search.find(&catalog, Mode::Quick, "po", &filter);
+        assert!(hits.tables.unwrap().is_empty());
         assert_eq!(hits.items.len(), 2);
         assert!(
             catalog.item("Potion of Healing").is_none(),
             "duplicate names must stay plain"
         );
         filter.toggle(Facet::Rarity, "Common");
-        let filtered = catalog.search(&ctx, "a", "po", &filter);
+        let filtered = search.find(&catalog, Mode::Items, "po", &filter);
         assert_eq!(&*filtered.items, &[0], "only a matching rarity qualifies");
         crate::matching::POSTINGS_READ.set(0);
-        let again = catalog.search(&ctx, "a", "po", &filter);
+        let again = search.find(&catalog, Mode::Items, "po", &filter);
         assert_eq!(again.items, filtered.items);
         assert_eq!(crate::matching::POSTINGS_READ.get(), 0, "reuse the search");
         assert_eq!(
@@ -441,13 +456,44 @@ mod tests {
                 .source,
             "Book"
         );
-        let hits = catalog.search(&ctx, "a", "Roll 2× ge", &filter);
+        let hits = search.find(&catalog, Mode::Quick, "Roll 2× ge", &filter);
         assert_eq!(
-            catalog.sources.tables[hits.tables.at(0).unwrap()].key,
+            catalog.sources.tables[hits.tables.unwrap().at(0).unwrap()].key,
             "gems"
         );
         assert!(hits.items.is_empty());
-        assert_eq!(catalog.search(&ctx, "a", "roll", &filter).tables.len(), 2);
+        assert_eq!(
+            search
+                .find(&catalog, Mode::Quick, "roll", &filter)
+                .tables
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn each_picker_searches_only_its_own_sources() {
+        let search = Search::default();
+        let mut source = sources();
+        let silk = &mut source.items[0];
+        silk.name = "Roll of silk".into();
+        silk.lower = silk.name.to_lowercase();
+        silk.link = "[[Roll of silk]]".into();
+        let catalog = Catalogue::new(Arc::new(source), 1);
+        let filter = Filter::default();
+        let hits = search.find(&catalog, Mode::Quick, "Roll of silk", &filter);
+        assert!(
+            hits.items.is_empty(),
+            "Roll in the quick field asks for tables"
+        );
+        let items = search.find(&catalog, Mode::Items, "Roll of silk", &filter);
+        let tables = search.find(&catalog, Mode::Tables, "silk", &filter);
+        assert_eq!(
+            (items.items.as_slice(), tables.items.len()),
+            (&[0][..], 0),
+            "Add item finds Roll of silk and Generate skips items"
+        );
     }
 
     #[test]
@@ -491,7 +537,13 @@ mod tests {
             Some("Potion of Healing")
         );
         assert_eq!(shown("[[Potion]]"), Some("Potion"));
-        for words in ["[[potion|Potion of Healing]]", "[[Potion]]", "A pearl"] {
+        for words in [
+            "[[potion|Potion of Healing]]",
+            "[[Potion]]",
+            "A pearl",
+            "[[Gem|Ruby | 50 gp]]",
+            "[[Gem]] and [[Ring]]",
+        ] {
             assert_eq!(
                 quantity(&with_quantity(4, words)),
                 (4, words.to_owned()),
@@ -504,10 +556,10 @@ mod tests {
         );
         assert_eq!(shown("30 gp"), None);
         assert_eq!(
-            link_target("[[Items/Potion|Potion of Healing]]"),
+            single_target("[[Items/Potion|Potion of Healing]]"),
             Some("Items/Potion")
         );
-        assert_eq!(link_target("[Potion](splat:dnd2024:items/potion)"), None);
+        assert_eq!(single_target("[Potion](splat:dnd2024:items/potion)"), None);
         assert_eq!(plain("Roll 2× gems"), "2 rolls on gems");
         assert_eq!(plain("[[Potion]]"), "Potion");
         assert_eq!(typed_times("Roll 2× ge"), 2);
@@ -515,5 +567,10 @@ mod tests {
         assert_eq!(typed_times("gems"), 1);
         assert_eq!(typed_times("Roll 99 gems"), MAX_ROLLS);
         assert!(too_many("Roll 99 gems") && !too_many("Roll 2 gems") && !too_many("gems"));
+        assert_eq!(
+            roll_input("Roll 2× xorn").unwrap().1,
+            "xorn",
+            "a count keeps the whole key"
+        );
     }
 }
