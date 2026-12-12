@@ -13,7 +13,7 @@ use gpui::{
 use splat_encounters_ui::encounters::model::{
     Body, GroupRow, Ledger, LedgerFound, LedgerRow, PastRow, ReadRun, ReadyRow, RunRow,
 };
-use splat_encounters_ui::encounters::{Encounters, ListAction, Story};
+use splat_encounters_ui::encounters::{Encounters, ListAction, Story, content_issue_count};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -147,15 +147,9 @@ pub(super) fn render(
 /// `N content issues to repair`, closed until the DM opens it; each issue under it.
 fn issues_block(issues: &[String], open: bool, cx: &mut Context<SplatRoot>) -> Option<Div> {
     (!issues.is_empty()).then(|| {
-        let count = issues.len();
-        let title = if count == 1 {
-            "1 content issue to repair".to_owned()
-        } else {
-            format!("{count} content issues to repair")
-        };
         kit::v_flex()
             .child(
-                kit::Section::new("encounters-issues", title, open)
+                kit::Section::new("encounters-issues", content_issue_count(issues.len()), open)
                     .warning()
                     .on_toggle(kit::on_edit(cx, |root, open: &bool| {
                         root.pages.encounters.issues_open = *open;

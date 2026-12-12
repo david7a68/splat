@@ -561,11 +561,11 @@ fn issues(
     }
     let flagged = !issues.flags.is_empty();
     let open = root.pages.campaigns.issues_open[usize::from(flagged)].unwrap_or(flagged);
-    let mut section = Section::new("content-issues", issues.heading.clone(), open).on_toggle(
-        crate::gui::kit::on_edit(cx, move |root, open: &bool| {
+    let mut section = Section::new("content-issues", issues.heading, open)
+        .warning()
+        .on_toggle(kit::on_edit(cx, move |root, open: &bool| {
             root.pages.campaigns.issues_open[usize::from(flagged)] = Some(*open);
-        }),
-    );
+        }));
     if open {
         for (at, f) in issues.flags.into_iter().enumerate() {
             section = section.child(flag(f, at, cx));

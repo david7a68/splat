@@ -1947,6 +1947,29 @@ fn list_formats_campaign() {
         shell.expect_campaign_content();
         assert!(shell.has_target("Choose in Rules and runs"));
         list_capture(shell, size, "03-flagged-rule");
+        let heading = "2 content issues to repair";
+        shell.click(heading);
+        shell.expect_no_target("Choose in Rules and runs", "the repair list is closed");
+        shell.pointer_batch(vec![
+            crate::gui::harness::pointer::hover(Default::default()),
+        ]);
+        list_capture(shell, size, "03b-issues-closed");
+        let bounds = shell.expect_bounds(heading, "the count stays visible");
+        let picture = shell.screenshot();
+        let warning = gpui::Rgba::from(crate::gui::theme::colors().result.warning);
+        let rgb = [warning.r, warning.g, warning.b].map(|c| (c * 255.0).round() as u8);
+        let scale = picture.width() as f32 / f32::from(shell.size().width);
+        let pixel = |p| (f32::from(p) * scale) as u32;
+        assert!(
+            (pixel(bounds.top())..pixel(bounds.bottom())).any(|y| {
+                (pixel(bounds.left())..pixel(bounds.right())).any(|x| {
+                    let ink = picture.get_pixel(x, y);
+                    (0..3).all(|i| ink[i].abs_diff(rgb[i]) <= 8)
+                })
+            }),
+            "the closed issue count keeps its warning colour"
+        );
+        shell.click(heading);
         shell.focus_window_again();
         shell.expect_campaign_content();
         shell.click("Choose in Rules and runs");
