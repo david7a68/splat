@@ -11,6 +11,7 @@ mod list;
 pub(crate) mod note;
 mod panel;
 mod plan;
+pub(crate) mod planner;
 mod recordings;
 mod session;
 mod templates;
@@ -47,6 +48,7 @@ const PLAN_MAX_WIDTH: Pixels = px(480.0);
 /// This area's GPUI-only state, kept in `root.pages.sessions`.
 #[derive(Default)]
 pub struct State {
+    pub(crate) planner: planner::State,
     /// The note editor's last words as the editor sent them, by session, so a change the
     /// program made (a load, an act) replaces the editor's words and the DM's typing never does.
     pub(super) note: note::State,
@@ -388,6 +390,16 @@ fn header(
                 root.app.sessions.toggle_list();
             }))
         });
+    if !templates
+        && !in_form
+        && !folder_missing
+        && !empty
+        && (width >= TWO_COLUMNS_FROM || !sessions.gv_list_only())
+        && let Some(id) = sessions.gv_selected()
+        && sessions.gv_note_snapshot().is_some()
+    {
+        actions.insert(0, planner::play_button(root, id, cx).into_any_element());
+    }
     let mut heading = kit::flex_row()
         .items_baseline()
         .gap(S + theme::XS)

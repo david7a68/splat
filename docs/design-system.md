@@ -3562,6 +3562,33 @@ characters.
 
 ## Sessions and the timeline
 
+### Preparing a session
+
+The Session page keeps the plan and the note together. **Scene outline** gives the outline the
+plan's column, or a scroll above the note in a narrow pane. At full height the outline can also
+sit above the plan. When the expanded outline and note leave enough room, the plan sits on the
+right. Each heading comes from the draft's Markdown parse. Its linked notes sit
+under it. Selecting a heading brings that point into Read or Write. **Scene** inserts a sibling
+after the selected heading and its children. Without a selection it adds a heading at the end.
+The up and down buttons exchange whole sibling sections. Each change is one text step in the
+draft, with the same autosave and Undo as typing. The plan's task lines still work independently.
+
+In Write, **Link** opens the note editor’s picker at the caret or over the selected words.
+Escape leaves the draft unchanged. A link opens Lookup beside the draft. **Keep Lookup open**
+keeps the panel in place when the DM changes sections. Closing the panel releases the lock.
+**Pin** saves a reference on the DM screen. The heading must be unique in its note so the
+reference can find it again. The button beside Last time
+shows the previous note while the current draft stays open. The session link still opens that
+session and Carry over still acts on the current draft.
+
+**Play session** makes the open session current and opens the DM screen on the chosen heading.
+It leaves the date alone. **Prep** returns to drafting. Opening or creating a different draft
+during play leaves quick notes, runs and events with the session in play. **Return to play**
+keeps the live scene, grid, tabs and reading positions. **Show in play** changes the scene.
+The live heading menu changes it directly. **End play** releases that choice and returns to
+prep. The usual date, fight and recording rules still apply. A fight or recording in progress
+blocks a switch to another session.
+
 The Read/Write switch sits at the right end of the note frame’s top edge at every size.
 
 The DM can hide the session list to give the session its room. In a wide page with a session open, the page header
@@ -4652,8 +4679,8 @@ readable, and offer Add for transcript markers rather than placing them automati
 
 The DM screen is the page the DM keeps open at the table. It shows **tiles** on a **grid**, and each tile
 shows part of the session being played or of the campaign. Its tiles act only in play: with no session being
-played, the page is the empty state `No session is being played`. Its words say when a session plays (a fight
-is open, a recording is live, or its note is dated today or later), and its next steps follow as controls:
+played, the page is the empty state `No session is being played`. Its words say when a session plays (the DM
+chose Play session, a fight is open, a recording is live, or its note is dated today or later), and its next steps follow as controls:
 `Resume fight` (primary) while a fight is paused, `New session` (on Sessions, primary when no fight is
 paused), and `Arrange`. Arrange needs no session: it shows the grid with its tiles' stand-ins. `Arrange`
 waits, with its reason under the controls in muted `Small`, while the room is stacked (the band's words) or
@@ -4753,10 +4780,11 @@ a change it did not see.
   - **Keys.** With a tile focused, the arrows move it by one cell, Shift with an arrow changes its span, and
     Delete removes it. A move or a span that is not free does nothing.
   - **Add.** `Add tile` in the band is a menu of the tile kinds, at least as wide as its button. Each kind
-    has one muted line under its name that says what it shows, from the kind's own row (`Spec::about`), so
-    a kind cannot exist without it; `Add tab` shows the same lines. The new tile takes the first free place of
-    its default span in reading order and comes into view. For a Section tile the heading picker opens
-    first. Choosing a heading adds the tile. Cancel and Escape leave the grid as it was.
+    has one muted line under its name that says what it shows, from the kind's own row (`Spec::about`).
+    `Add tab` shows the same lines. For an Entry, choose a note or entry in the search and its
+    destination on the map. Other new tiles take the first free place of their default span in
+    reading order and come into view. For a Section tile the heading picker opens first.
+    Choosing a heading adds the tile. Cancel and Escape leave the grid as it was.
   - **Grids.** In Arrange mode the band shows the grids' names as tabs in place of the dots, then `Add grid`,
     and a `⋯` for the shown grid (a 24 px icon button named `More for grid “<name>”`) with `Rename` (a
     small dialog) and `Remove grid`. A new grid is named
@@ -5025,6 +5053,21 @@ Each kind has a least span, below which a resize stops, and a default span for a
 - A second Lookup tile that the file holds on one grid is kept whole and says in its place `This grid has
   another Lookup tile. A grid shows one.`; the first works.
 
+### Placing a reference
+
+Pin from Lookup, World, Library or the Session outline to choose a destination without leaving
+the page. The map starts on the current grid. Its menu previews any other grid without changing
+the one in play. The centre adds a tab. An available edge splits the tile. A free area adds a
+tile there, including below the last row. The map shows only splits that fit every tab on both
+sides. The arrow keys move by position. Enter or **Pin here** commits the choice. Escape
+returns to the source without a write. Dragging an entry over an unstacked grid shows the
+destination before release. A split and its reference share one checked write and Undo.
+
+The same entry in the same tile selects its existing tab. Another tile can have its own copy.
+Each reader keeps its own table rolls and scroll. A link that brings Lookup to the front in
+the same tile has Back to its source tab. Arrange also offers a swap between two boxes when
+each tile fits the other's space. The swap menu explains when a tile needs more room.
+
 ### Tile tabs
 
 - A tile keeps its position while the DM changes views. **Add tab** in the title line offers
@@ -5034,7 +5077,8 @@ Each kind has a least span, below which a resize stops, and a default span for a
 - A single tab supplies the tile title. With several tabs, their names fill the title line.
   The controls sit beside the names or move below them when space is tight. Names use `Small`
   and keep one line. The active tab has the accent underline.
-  Arrows scroll to the next whole tab. Selecting a tab brings it fully into view.
+  Arrows scroll to the next whole tab. Selecting a tab brings it fully into view. When tabs
+  are hidden, the active tab's menu shows their count and lists every tab.
 - Ctrl+Tab and Ctrl+Shift+Tab cycle while the tile holds the keyboard. The active tab's menu has
   `Move left`, `Move right` and `Remove tab`, each with Undo. A move keeps the selected tab and its ID.
   Removing a tab selects its neighbor. The last removal leaves an empty tile with `Add tab`. Undo

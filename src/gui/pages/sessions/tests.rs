@@ -7956,3 +7956,144 @@ fn find_in_the_note() {
         "another session's words stay as they are"
     );
 }
+
+#[test]
+fn planner_and_play_keep_different_places() {
+    for (width, height) in [(960., 1080.), (1200., 800.), (1920., 1080.), (1920., 2160.)] {
+        let dims = format!("{}x{}", width as u32, height as u32);
+        let mut shell = Shell::sized(&format!("planner-{dims}"), Seed::Campaign, width, height);
+        new_session_on_page(&mut shell, "The ferry");
+        let initial = "## Crossing\n\nMeet [[Rowan]] at the pier.\n\n### Current\n\nSlow.\n\n## Tower\n\nWatch the hill.\n\n## What happened\n\n";
+        set_note(&mut shell, initial);
+        shell.click("Scene outline");
+        shell.click("Crossing");
+        shell.capture(&format!("planner__01-outline__{dims}"));
+        shell.click("Note text");
+        shell.press("ctrl-end");
+        shell.click("Link a note at the caret");
+        shell.expect_bounds("Link picker", "the link is chosen in the note editor");
+        shell.type_text("Rowan");
+        shell.press("escape");
+        assert_eq!(
+            note_words(&mut shell),
+            initial,
+            "cancelling writes no link marks"
+        );
+        shell.click("id:outline-pin");
+        shell.press("enter");
+        assert_eq!(shell.page(), Page::Sessions);
+        shell.click("Undo add “Crossing”");
+        shell.expect_no_target(
+            "Undo add “Crossing”",
+            "Undo ran without leaving preparation",
+        );
+        shell.press("ctrl-k");
+        shell.click("Keep Lookup open");
+        shell.click("Tower");
+        assert!(
+            shell.lookup_open(),
+            "the lock holds Lookup through a scene change"
+        );
+        shell.capture(&format!("planner__04-lookup__{dims}"));
+        shell.click("Keep Lookup open");
+        shell.click("Crossing");
+        assert!(
+            !shell.lookup_open(),
+            "an unlocked Lookup gives the draft its room"
+        );
+        shell.click("Move section down");
+        assert!(
+            note_words(&mut shell).starts_with("## Tower\n\nWatch the hill.\n\n## Crossing"),
+            "the sibling moved"
+        );
+        assert!(
+            note_words(&mut shell).contains("### Current\n\nSlow.\n\n## What happened"),
+            "the child stayed with its parent"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(
+            note_words(&mut shell),
+            initial,
+            "outline move is a text step"
+        );
+        shell.click("Crossing");
+        shell.click("id:outline-add");
+        assert!(
+            note_words(&mut shell).contains("Slow.\n\n## New scene\n\n## Tower"),
+            "scene follows selected subtree"
+        );
+        shell.press("ctrl-z");
+        shell.click("Crossing");
+        shell.click("Play session");
+        assert_eq!(shell.page(), Page::Screen);
+        shell.capture(&format!("planner__02-play__{dims}"));
+        shell.click("Prep");
+        shell.click("Tower");
+        shell.click("Return to play");
+        assert!(
+            shell.has_target("Crossing"),
+            "consulting another section does not advance play"
+        );
+        shell.click("Prep");
+        shell.click("Show in play");
+        assert!(
+            shell.has_target("Tower"),
+            "explicit switch changes the live scene"
+        );
+        shell.click("Prep");
+        let repeated = initial.replace(
+            "## What happened",
+            "## Tower\n\nThe other hill.\n\n## What happened",
+        );
+        set_note(&mut shell, &repeated);
+        shell.settle();
+        shell.click("Move section down");
+        shell.click("Return to play");
+        assert!(
+            shell
+                .texts()
+                .iter()
+                .any(|(text, _)| text.contains("Watch the hill")),
+            "moving a scene past another of the same name keeps the live scene"
+        );
+        shell.click("Prep");
+        set_note(&mut shell, initial);
+        shell.settle();
+        shell.click("Return to play");
+        shell.press("ctrl-j");
+        shell.type_text("The ferry left.");
+        shell.press("escape");
+        assert!(
+            note_words(&mut shell).contains("The ferry left."),
+            "quick notes use the same draft"
+        );
+        let live = shell.read_app(|app| app.sessions.gv_selected());
+        shell.click("Prep");
+        new_session(&mut shell, "The landing");
+        let next = shell.read_app(|app| app.sessions.gv_selected());
+        assert_ne!(live, next);
+        assert_eq!(
+            shell.read_app(|app| app.sessions.current()),
+            live,
+            "a new draft does not become the live session"
+        );
+        shell.click("Read last time beside this note");
+        shell.capture(&format!("planner__03-previous__{dims}"));
+        assert!(
+            shell
+                .texts()
+                .iter()
+                .any(|(text, _)| text.contains("Watch the hill")),
+            "the full previous note is available while drafting"
+        );
+        shell.click("Return to play");
+        assert_eq!(shell.read_app(|app| app.sessions.gv_selected()), live);
+        assert!(shell.has_target("Tower"));
+        shell.click("Prep");
+        assert_eq!(
+            shell.read_app(|app| app.sessions.gv_selected()),
+            next,
+            "prep remembers the other draft"
+        );
+    }
+}

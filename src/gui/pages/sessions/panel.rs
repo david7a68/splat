@@ -35,8 +35,10 @@ pub(super) fn render(
         )
         .child(
             kit::IconButton::new("notes-panel-close", crate::gui::icons::CLOSE, "Close notes")
-                .on_click(kit::clicked(cx, |root| {
+                .on_click(cx.listener(|root, _, window, cx| {
                     root.app.sessions.notes_open = false;
+                    root.return_from_notes(window, cx);
+                    cx.notify();
                 })),
         );
     let body: AnyElement = match root.app.sessions.gv_panel() {

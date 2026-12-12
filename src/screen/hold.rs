@@ -81,6 +81,12 @@ pub enum OnTile {
     Remove,
     /// Add a view to the end of this tile's tabs.
     AddTab(AddTab),
+    /// Keep the original tile and its tabs on one side. Both changes are made on
+    /// the commit's private copy and share a single checked write and Undo.
+    Split {
+        keep: Place,
+        new: Tile,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -168,6 +174,7 @@ pub struct TabSelection {
 pub enum OnGrid {
     /// A new tile at its place.
     AddTile(Tile),
+    Swap(super::TileId, super::TileId),
     Rename(String),
     /// The last grid cannot be removed.
     Remove,
@@ -346,6 +353,16 @@ impl Target for TileKey {
             OnTile::Resize(span) => {
                 to_place(Place::new(place.col(), place.row(), span), Verb::Resize)
             }
+            OnTile::Split { keep, new } => {
+                let told = Told::of(Verb::Pin, new.title().words());
+                grid.apply(Change::Place {
+                    tile: self.tile().clone(),
+                    to: keep,
+                })
+                .map_err(Why::Grid)?;
+                grid.apply(Change::Add(new)).map_err(Why::Grid)?;
+                Ok(told)
+            }
             OnTile::Remove => {
                 grid.apply(Change::Remove(self.tile().clone()))
                     .map_err(Why::Grid)?;
@@ -447,6 +464,12 @@ impl Target for GridKey {
 
     fn apply(&self, screen: &mut Screen, act: OnGrid) -> Result<Told, Why> {
         match act {
+            OnGrid::Swap(a, b) => {
+                let grid = grid_mut(screen, self.grid())?;
+                let title = grid.tile(&a).ok_or(Why::NoChange)?.title();
+                grid.apply(Change::Swap(a, b)).map_err(Why::Grid)?;
+                Ok(Told::of(Verb::Move, title.words()))
+            }
             OnGrid::AddTile(tile) => {
                 let told = Told::of(Verb::Add, tile.title().words());
                 grid_mut(screen, self.grid())?

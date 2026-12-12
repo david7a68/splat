@@ -642,6 +642,12 @@ fn read_body(
             cx,
         ),
     );
+    if let Some(entry) = view.entry()
+        && let Some(pin) =
+            crate::gui::pages::screen::placement::pin_button(root, entry.id, "library-pin", cx)
+    {
+        head = head.child(pin);
+    }
     if !view.notices.is_empty() {
         head = head.child(kit::gap(L));
     }

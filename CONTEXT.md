@@ -298,7 +298,7 @@ The one count of standard hours, computed from the timeline, whatever world the 
 One meeting of the table, with its notes in a Markdown file in the campaign's folder.
 
 **Session being played**:
-The current session, while a fight is open, a recording is live, or its note is not dated before today. The party
+The current session while the DM has chosen Play session, a fight is open, a recording is live, or its note is dated today or later. The party
 bar and a World entry's Log line follow it.
 
 **DM screen**:

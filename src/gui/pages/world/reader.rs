@@ -803,6 +803,7 @@ fn title_line(
 ) -> AnyElement {
     let id = item.entry.id;
     let unsaved = root.app.world_note_unsaved(id);
+    let pin = crate::gui::pages::screen::placement::pin_button(root, id, host.id("world-pin"), cx);
     let reader = &host.reader(root);
     let facts = reader.title_facts(item, index, Some(campaign));
     let mut actions = Vec::new();
@@ -816,6 +817,9 @@ fn title_line(
             None
         })
     };
+    if let Some(pin) = pin {
+        actions.push(pin);
+    }
     if facts.edit {
         actions.push(
             kit::Button::quiet(host.id("world-edit"), "Edit")

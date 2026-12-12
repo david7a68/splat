@@ -710,6 +710,26 @@ pub(crate) fn toggle_reading(root: &mut SplatRoot, cx: &mut App) {
     }
 }
 
+pub(super) fn jump(root: &mut SplatRoot, byte: usize) {
+    if root.app.sessions.gv_reading_note() {
+        let index = root.app.lookup.index();
+        let beside = root.pages.sessions.note.read_toggle.unwrap_or(false);
+        let place = with_plan(root, |sessions, _, book, plan| {
+            sessions.gv_read(index.as_deref(), plan, beside, book)
+        })
+        .flatten()
+        .and_then(|view| view.read_place(byte));
+        if let (Some(ReadPlace { part, at }), Some(id)) = (place, root.app.sessions.gv_selected()) {
+            let state = &mut root.pages.sessions.note;
+            state.read_jump_part = part;
+            state.read_jump.ask_line(id, None, at, &state.read_scroll);
+            return;
+        }
+        root.app.sessions.gv_toggle_reading();
+    }
+    root.app.sessions.gv_show_in_write(byte);
+}
+
 /// Whether Read's column shows Read's line of the note's byte `at`, from its parts' last layout.
 fn read_shows(
     state: &State,

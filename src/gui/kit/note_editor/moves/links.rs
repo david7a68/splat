@@ -449,13 +449,24 @@ impl NoteState {
     /// Ctrl+K: with words selected on one line, the picker opens for them. False (Ctrl+K opens
     /// Lookup) with no selection, one over lines, words a link cannot show, or a place no link
     /// can go.
-    pub(super) fn links_selection(&mut self, cx: &mut Context<Self>) -> bool {
+    /// The explicit Link button also accepts a caret. Its field holds the query
+    /// until a choice, so cancelling leaves the draft and its history intact.
+    pub(super) fn links_selection(&mut self, at_caret: bool, cx: &mut Context<Self>) -> bool {
         let model = self.note.read();
         let Some(Chosen {
             range,
             shown,
             selected,
-        }) = chosen(model)
+        }) = chosen(model).or_else(|| {
+            let range = model.selection()?.range();
+            (at_caret && range.is_empty() && model.link_around(range.clone()).is_none()).then(
+                || Chosen {
+                    selected: range.clone(),
+                    range,
+                    shown: String::new(),
+                },
+            )
+        })
         else {
             return false;
         };
@@ -620,7 +631,7 @@ impl NoteState {
         };
         let context = open.context;
         let shown = match &open.stage {
-            Stage::Selection { shown, .. } => Some(shown.clone()),
+            Stage::Selection { shown, .. } if !shown.is_empty() => Some(shown.clone()),
             _ => None,
         };
         match pick {

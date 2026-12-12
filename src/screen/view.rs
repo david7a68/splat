@@ -186,7 +186,7 @@ impl DmScreen {
     /// (`Kept::shown`).
     pub fn view(&self, campaign: Option<Uuid>, grid: bool, kept: &Kept) -> Option<View> {
         let campaign = campaign?;
-        let file = self.file()?;
+        self.file()?;
         if !grid {
             return Some(View::NotPlayed);
         }
@@ -195,17 +195,23 @@ impl DmScreen {
             Err(unreadable) => return Some(View::Fault(unreadable.clone())),
         };
         let at = kept.shown(campaign, screen);
-        Some(View::Grid(ShownGrid {
+        self.preview(campaign, at).map(View::Grid)
+    }
+
+    /// Preview a destination without changing the window's current grid.
+    pub fn preview(&self, campaign: Uuid, at: usize) -> Option<ShownGrid> {
+        let screen = self.screen().ok()?;
+        Some(ShownGrid {
             campaign,
             at,
-            grid: screen.grids()[at].clone(),
+            file: self.file()?,
+            grid: screen.grids().get(at)?.clone(),
             grids: screen
                 .grids()
                 .iter()
-                .map(|grid| (grid.id.clone(), grid.name.clone()))
+                .map(|g| (g.id.clone(), g.name.clone()))
                 .collect(),
-            file,
-        }))
+        })
     }
 
     /// Whether `key` still names a tile of this DM screen.
