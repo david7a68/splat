@@ -291,3 +291,26 @@
 +version = "0.13.0+splat.1"
  publish = true
  edition.workspace = true
+--- a/crates/assets/build.rs
++++ b/crates/assets/build.rs
+@@ -13,5 +13,10 @@
+         "cargo:icons-dir={}",
+-        manifest_dir.join("assets/icons").display()
++        // A copied build must still find the icons after its seed directory is gone.
++        manifest_dir
++            .join("assets/icons")
++            .canonicalize()
++            .expect("bundled icons directory")
++            .display()
+     );
+     println!("cargo:rerun-if-changed=assets/icons");
+     println!("cargo:rerun-if-changed=build.rs");
+--- a/crates/assets/Cargo.toml
++++ b/crates/assets/Cargo.toml
+@@ -10,5 +10,5 @@
+ edition.workspace = true
+ publish = true
+-version = "0.13.0"
++version = "0.13.0+splat.1"
+
+ # Retain Cargo icon-directory metadata for existing build-script consumers.
