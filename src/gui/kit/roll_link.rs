@@ -10,13 +10,11 @@
 //! kit::RollNumber::new(("save", at), "+5", Type::Numeral, link).entry(&name)
 //! ```
 use super::markdown::Host;
-use super::{WithTooltip as _, target};
-use crate::gui::theme::{
-    FOCUS_WIDTH, HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, colors,
-};
+use super::{WithTooltip as _, focus, target};
+use crate::gui::theme::{HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, Type, TypeExt, colors};
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::*,
+    StatefulInteractiveElement, Styled, Window, div,
 };
 use splat::content::dice_text::RollLink;
 
@@ -61,8 +59,9 @@ impl RollNumber {
 }
 
 impl RenderOnce for RollNumber {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
+        let keyboard = focus::own_handle(&self.id, window, cx).tab_stop(true);
         let hint = crate::rolls::hint(&self.link);
         let name = format!("{} {}", crate::rolls::link_label(&self.link), self.words);
         let (link, entry, roller) = (self.link, self.entry, self.roller);
@@ -76,8 +75,7 @@ impl RenderOnce for RollNumber {
             .min_h(MIN_TARGET)
             .rounded(RADIUS_CONTROL)
             .cursor_pointer()
-            // Not a tab stop: a sheet has no reader column that could bring it into view on Tab
-            // (a focus the DM cannot see is worse than none).
+            .role(gpui::Role::Button)
             .ty(self.ty)
             .text_color(c.accent)
             .hover(move |s| s.text_color(c.focus))
@@ -110,6 +108,15 @@ impl RenderOnce for RollNumber {
                 // The next frame's logic routes the ask (`Splat::route_rolls`).
                 window.refresh();
             });
-        target(element, name)
+        // A child of the button measures only the inside of its border. Ask from the
+        // frame around it so the scroll also shows the ring at either edge of the pane.
+        let element = focus::tab_stop_due(element, &keyboard, focus::Ring::Border, false);
+        #[cfg(test)]
+        let element = element.children(keyboard.is_focused(window).then(focus::probe_focused));
+        div()
+            .flex()
+            .flex_none()
+            .child(target(element, name))
+            .children(focus::field_ask(&keyboard, window, cx))
     }
 }

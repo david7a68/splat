@@ -22,11 +22,6 @@ pub const READ_ALOUD: &str = "Read-aloud and notes";
 pub const FIGHT_AFTER: &str = "Fight after: ";
 /// Two lines of controls in a frame.
 pub const DOCK_HEIGHT: f32 = 36.0 + 4.0 + 28.0 + 8.0;
-/// The dock's width from which Damage has its key hint, and Temp HP and Roll their full forms.
-pub const DOCK_ALL_WORDS_FROM: f32 = design::turn_heading::ADD_WORDS_FROM;
-/// FK1 (iter-27-R): the dock's name slot, one width in every fight and for every row, so the
-/// controls after it keep one x. A name that `Heading` does not hold on one line wraps in it.
-pub const DOCK_NAME_WIDTH: f32 = 8.0 * design::L;
 /// Room for the note under a long roster, past the scroll area's clip margin.
 pub const OVERFLOW_LINE: f32 = 22.0;
 /// A name-only row when the list has no other way to fit. Still a 24 px target and more.
@@ -100,7 +95,7 @@ pub fn other_effects(
 }
 
 /// `Other effect…`'s words, added: an Exhaustion level sets the level of the one it has.
-pub fn other_effect_command(p: &Participant, index: usize, typed: String) -> Command {
+fn other_effect_command(p: &Participant, index: usize, typed: String) -> Command {
     let exhausted = p
         .conditions
         .iter()
@@ -1027,13 +1022,40 @@ impl Run {
         self.focus_conditions = true;
     }
 
-    /// `E`: the dock's effect field for the selected row; when `Effect` has no room there, or
-    /// several rows are selected, the Conditions tab with focus in its `Other effect…` field.
+    /// A refusal, a hit offer or a multi-target hint takes the second line.
+    pub fn inline_effect(&self) -> bool {
+        self.also.is_empty() && self.hit_offer().is_none() && self.amount_refusal().is_none()
+    }
+
+    /// Both effect fields edit the same participant's draft.
+    pub fn submit_effect(&mut self, key: &str) {
+        let Some(index) = self.state.participants.iter().position(|p| p.key == key) else {
+            return;
+        };
+        let Some(field) = self.effect_fields.get(key) else {
+            return;
+        };
+        let typed = field.words.trim().to_owned();
+        if !typed.is_empty() {
+            self.run_command(other_effect_command(
+                &self.state.participants[index],
+                index,
+                typed,
+            ));
+            if self.error.is_some() {
+                return;
+            }
+            self.focus_amount = self.state.phase == Phase::Running;
+        }
+        self.effect_fields.remove(key);
+    }
+
+    /// E focuses the visible effect field, opening Conditions when needed.
     pub fn open_effect_field(&mut self) {
         if self.state.phase != Phase::Running {
             return;
         }
-        if self.effect_in_dock && self.also.is_empty() {
+        if self.inline_effect() {
             let key = self.state.participants[self.selected].key.clone();
             self.effect_fields.entry(key.clone()).or_default().focus = true;
             self.effect_open = Some(key);
@@ -2330,7 +2352,7 @@ pub fn close_saved_words(sync: bool) -> String {
     if sync {
         "The run stays saved. Sync stops."
     } else {
-        "The run stays saved. Resume it from Paused run on the left, or from Encounters."
+        "The fight stays saved. Resume it from Encounters."
     }
     .to_owned()
 }
@@ -3418,7 +3440,7 @@ mod tests {
     fn close_names_only_the_live_losses() {
         assert_eq!(
             close_saved_words(false),
-            "The run stays saved. Resume it from Paused run on the left, or from Encounters."
+            "The fight stays saved. Resume it from Encounters."
         );
         assert_eq!(close_saved_words(true), "The run stays saved. Sync stops.");
         // AL1: a close keeps Undo, so no close words say that it ends.

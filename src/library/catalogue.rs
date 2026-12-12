@@ -1056,6 +1056,29 @@ enum UseTarget {
     Link(String),
 }
 
+/// The names that can make a rename ambiguous and the editable files
+/// that may need a rewrite. Keep both with the Library's reverse links.
+#[derive(Hash, Eq, PartialEq)]
+enum RenameKey {
+    Name(String),
+    Link(String),
+}
+
+fn rename_keys(note: &Note) -> impl Iterator<Item = RenameKey> + '_ {
+    let names = note
+        .entry
+        .iter()
+        .flat_map(|entry| rename_names(&entry.name, &note.path))
+        .map(|name| RenameKey::Name(name.to_ascii_lowercase()));
+    let links = note
+        .owner
+        .root()
+        .into_iter()
+        .flat_map(|_| crate::link_rename::targets(&note.text))
+        .map(RenameKey::Link);
+    names.chain(links)
+}
+
 /// What uses each entry, kept with the notes ([`Loaded::users`]): each note's uses (its
 /// reference fields, the links in its body and its `splat_origin`) by what they point at, and the
 /// notes that do not parse, which may use any entry. Made once at the load; [`Loaded::apply`]
@@ -1063,6 +1086,9 @@ enum UseTarget {
 #[derive(Default)]
 pub struct UsersIndex {
     body_links: std::collections::HashMap<String, std::collections::HashSet<usize>>,
+    rename: std::collections::HashMap<RenameKey, std::collections::BTreeSet<usize>>,
+    /// Only roots represented by loaded files take part in a rename.
+    roots: std::collections::BTreeMap<PathBuf, usize>,
     by: std::collections::HashMap<UseTarget, std::collections::HashSet<(usize, UseKind)>>,
     unread: std::collections::BTreeSet<usize>,
 }
@@ -1137,6 +1163,12 @@ impl UsersIndex {
 
     /// Note `note`, number `at`, joins the index.
     fn list(&mut self, note: &Note, at: usize) {
+        if let Some(root) = note.owner.root() {
+            *self.roots.entry(root.to_owned()).or_default() += 1;
+        }
+        for key in rename_keys(note) {
+            self.rename.entry(key).or_default().insert(at);
+        }
         // A note that does not parse, or whose requirements cannot be read, may use anything.
         if note.entry.as_ref().is_none_or(|entry| {
             matches!(
@@ -1156,6 +1188,22 @@ impl UsersIndex {
 
     /// Note `note`, number `at`, leaves the index.
     fn unlist(&mut self, note: &Note, at: usize) {
+        if let Some(root) = note.owner.root()
+            && let Some(count) = self.roots.get_mut(root)
+        {
+            *count -= 1;
+            if *count == 0 {
+                self.roots.remove(root);
+            }
+        }
+        for key in rename_keys(note) {
+            if let Some(notes) = self.rename.get_mut(&key) {
+                notes.remove(&at);
+                if notes.is_empty() {
+                    self.rename.remove(&key);
+                }
+            }
+        }
         self.unread.remove(&at);
         for target in body_targets(note) {
             if let Some(sources) = self.body_links.get_mut(&target) {
@@ -1462,63 +1510,63 @@ impl Loaded {
             .flatten()
     }
 
-    /// The offer checked against the disk just before its write: the entry's own file still
-    /// holds it with the new name (an outside rename since the last load ends the offer).
-    /// The linking files are checked as they are written: each must still hold what was read.
-    pub fn offer_holds_on_disk(&self, offer: &LinkOffer) -> bool {
-        let source = &offer.source;
-        let Ok(path) = note_path(&source.root, &source.path) else {
-            return false;
-        };
-        // The exact bytes the rename saved: an outside edit since then, even to the body, ends
-        // the offer.
-        fs::read_to_string(path).is_ok_and(|text| text == source.text)
-            && Entry::parse(&source.path, &source.text)
-                .is_ok_and(|entry| entry.id == offer.owner && entry.name == offer.new)
-            && !self.name_taken_on_disk(offer)
+    /// The count and the write use the same editable candidates, including a
+    /// link in front matter or in the readable text of a broken entry.
+    fn linking_notes(&self, old: &str) -> impl Iterator<Item = (&Path, &Note)> {
+        self.users()
+            .rename
+            .get(&RenameKey::Link(old.trim().to_lowercase()))
+            .into_iter()
+            .flatten()
+            .filter_map(|&at| {
+                let note = &self.notes[at];
+                Some((note.owner.root()?, note))
+            })
     }
 
-    /// Whether another file on disk, in any editable root of the notes, has the offer's identity,
-    /// or its old or new name or file stem. Only the offer's own source file (its root and path)
-    /// is left out: a new file with the same identity is a conflict too. The loaded notes may be
-    /// older than the disk, so the write reads the folders again. Built-in entries do not
-    /// change, so the loaded check covers them.
-    fn name_taken_on_disk(&self, offer: &LinkOffer) -> bool {
-        let mut roots: Vec<&Path> = self.notes.iter().filter_map(|n| n.owner.root()).collect();
-        roots.sort_unstable();
-        roots.dedup();
-        let taken = |name: &str| {
-            [offer.old.as_str(), offer.new.as_str()]
-                .iter()
-                .any(|wanted| name.eq_ignore_ascii_case(wanted))
-        };
-        roots.into_iter().any(|root| {
-            let Ok((entries, _)) = content::read_directory(root) else {
-                // A folder that cannot be read cannot be checked: the write waits.
-                return true;
-            };
-            let source = root == offer.source.root.as_path();
-            entries.iter().any(|entry| {
-                !(source && entry.path == offer.source.path)
-                    && (entry.id == offer.owner
-                        || taken(&entry.name)
-                        || Path::new(&entry.path)
-                            .file_stem()
-                            .and_then(|stem| stem.to_str())
-                            .is_some_and(taken))
+    /// Only the candidate files go to the worker. Folder checks and link
+    /// parsing run there. The caller alone can commit the answer.
+    pub fn check_links(
+        &self,
+        offer: LinkOffer,
+        ctx: &StateContext,
+    ) -> std::sync::mpsc::Receiver<Option<crate::link_rename::PlannedEdits>> {
+        let files = self
+            .linking_notes(&offer.old)
+            .map(|(root, note)| crate::link_rename::Linking {
+                root: root.to_path_buf(),
+                path: note.path.clone(),
+                text: note.text.to_string(),
             })
+            .collect();
+        let roots: Vec<_> = self.users().roots.keys().cloned().collect();
+        ctx.background(move || {
+            let rule = crate::link_rename::by_name(&offer.old, &offer.new);
+            let plan = crate::link_rename::LinkEdits::plan(
+                files,
+                Vec::new(),
+                crate::link_rename::Renames {
+                    link: &rule,
+                    markdown: None,
+                },
+            );
+            roots
+                .iter()
+                .all(|root| offer.unambiguous_in(root))
+                .then_some(plan)
         })
     }
 
     /// True while a rename's offer still holds: its entry still has the new name, and the old and
     /// new names name no other entry or file.
     pub fn offer_holds(&self, offer: &LinkOffer) -> bool {
-        self.notes
-            .iter()
-            .position(|note| {
-                note.entry.as_ref().is_some_and(|e| e.id == offer.owner)
-                    && note.owner.root() == Some(offer.source.root.as_path())
-            })
+        self.duplicate_index()
+            .ids
+            .get(&offer.owner)
+            .into_iter()
+            .flatten()
+            .copied()
+            .find(|&at| self.notes[at].owner.root() == Some(offer.source.root.as_path()))
             .is_some_and(|at| {
                 let note = &self.notes[at];
                 note.path == offer.source.path
@@ -1548,10 +1596,8 @@ impl Loaded {
         RENAME_LINK_SCANS.with(|scans| scans.set(scans.get() + 1));
         let rule = crate::link_rename::by_name(old, new);
         let count = crate::link_rename::LinkEdits::count(
-            self.notes
-                .iter()
-                .filter(|note| note.owner.root().is_some())
-                .map(|note| (note.path.as_str(), note.text.as_str())),
+            self.linking_notes(old)
+                .map(|(_, note)| (note.path.as_str(), note.text.as_str())),
             crate::link_rename::Renames {
                 link: &rule,
                 markdown: None,
@@ -1562,18 +1608,14 @@ impl Loaded {
     }
 
     pub fn can_rename_links(&self, selected: usize, old: &str, new: &str) -> bool {
-        !self.notes.iter().enumerate().any(|(at, note)| {
-            at != selected
-                && note.entry.is_some()
-                && [old, new].iter().any(|name| {
-                    note.name().eq_ignore_ascii_case(name)
-                        || Path::new(&note.path)
-                            .file_stem()
-                            .and_then(|stem| stem.to_str())
-                            .is_some_and(|stem| stem.eq_ignore_ascii_case(name))
-                })
+        ![old, new].iter().any(|name| {
+            self.users()
+                .rename
+                .get(&RenameKey::Name(name.to_ascii_lowercase()))
+                .is_some_and(|notes| notes.len() > 1 || !notes.contains(&selected))
         })
     }
+
     pub fn duplicate_folder_paths(&self, owner: &Owner) -> Option<Vec<String>> {
         let root = owner.root()?;
         let mut other_root = None;
@@ -2882,6 +2924,34 @@ pub struct LinkOffer {
     pub source: OfferSource,
     pub old: String,
     pub new: String,
+}
+
+/// A name and a file stem both resolve a link, in memory and on disk.
+fn rename_names<'a>(name: &'a str, path: &'a str) -> impl Iterator<Item = &'a str> {
+    std::iter::once(name).chain(Path::new(path).file_stem().and_then(|stem| stem.to_str()))
+}
+
+impl LinkOffer {
+    /// A file added by sync may claim either name or the source identity.
+    /// An unreadable folder cannot prove the names are still free.
+    fn unambiguous_in(&self, root: &Path) -> bool {
+        let Ok(folder) = content::read_folder(root) else {
+            return false;
+        };
+        folder.entries.iter().all(|entry| {
+            (root == self.source.root && entry.path == self.source.path)
+                || (entry.id != self.owner
+                    && !rename_names(&entry.name, &entry.path).any(|name| {
+                        name.eq_ignore_ascii_case(&self.old) || name.eq_ignore_ascii_case(&self.new)
+                    }))
+        })
+    }
+
+    /// Check the exact source again at the write, after the worker has answered.
+    pub fn source_unchanged(&self) -> bool {
+        note_path(&self.source.root, &self.source.path)
+            .is_ok_and(|path| fs::read_to_string(path).is_ok_and(|text| text == self.source.text))
+    }
 }
 
 /// The entry a link offer or a link result belongs to: its identity in its root. The root is

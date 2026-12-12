@@ -138,19 +138,29 @@ pub struct Renamed {
     pub properties_stay: bool,
 }
 
+/// Index the same two regions the writer parses. Code fences in one
+/// region cannot hide a link in the other.
+fn parts(text: &str) -> (usize, &str, &str) {
+    let words = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let (front, body) = crate::session_notes::split_note(words).unwrap_or(("", words));
+    (text.len() - words.len(), front, body)
+}
+
+pub(crate) fn targets(text: &str) -> impl Iterator<Item = String> {
+    let (_, front, body) = parts(text);
+    [front, body]
+        .into_iter()
+        .filter(|part| part.contains("[["))
+        .flat_map(crate::world::links_in)
+}
+
 /// `text` (the note at `path`) with each link that `renames` changes naming the moved note anew:
 /// in its words; in its properties, only when they still read after the change. A byte order
 /// mark and line ends stay as they are.
 pub fn renamed_in(text: &str, path: &str, renames: Renames<'_>) -> Renamed {
     #[cfg(any(test, feature = "test-support"))]
     PARSED.with(|count| count.set(count.get() + 1));
-    let bom = if text.starts_with('\u{feff}') {
-        '\u{feff}'.len_utf8()
-    } else {
-        0
-    };
-    let (front, body) =
-        crate::session_notes::split_note(&text[bom..]).unwrap_or(("", &text[bom..]));
+    let (bom, front, body) = parts(text);
     let (mut words, mut count) =
         crate::world::rename_links_with(body, |name| (renames.link)(path, name));
     if let Some((names_moved, new_stem)) = renames.markdown {

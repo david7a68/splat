@@ -10,7 +10,10 @@ This reference describes how Splat behaves across pages. The
   first: while a session is played it shows the party and the open fight as
   tiles on a grid. F6 and Shift+F6 move between its tiles (each tile is a pane), Alt+1 to Alt+9 go to
   a tile, and Ctrl+PageUp, Ctrl+PageDown and Ctrl+1 to Ctrl+9 change its grid; **Keys** (F1) lists them. With no session played it says when one plays and offers **Resume fight**, **New session** and **Arrange**.
-  The Run slot shows the open run or the unfinished runs. Each page keeps its state when you leave it.
+  **Encounters** includes the builder, initiative setup, live fight and results.
+  Use **Encounters** to leave a fight open. The strip at the top lets you return to it.
+  To put a fight aside, choose **Run options** then **Pause fight**. Resume it from
+  **In progress** in Encounters. Each page keeps its state when you leave it.
   Splat reopens on the last page or the open run, with the window at the size
   and place you left it (on a screen that is still there), and maximized or full
   screen if it was. The window's title
@@ -44,7 +47,7 @@ This reference describes how Splat behaves across pages. The
   forward through the pages and notes you visited in this window: a World
   note, a session, an encounter or a Library entry. Unsaved work stays.
 - While a fight is open, other pages show the turn, **Next turn**, **Undo**
-  and **Back to run**.
+  and **Back to fight**.
 - Ctrl+Z, with no text field in use, presses the newest **Undo …** of the
   pane, panel, tile or form you are working in, and that Undo shows
   **Ctrl+Z**. After a click on empty room, the place you clicked counts. It

@@ -305,6 +305,7 @@ pub struct Item {
     reading: std::sync::OnceLock<Option<splat::content::Reading>>,
     /// The first line a link's card shows (`card::first_line`), made on the first ask.
     first_line: std::sync::OnceLock<String>,
+    properties: Option<Arc<world::properties::Cached>>,
 }
 
 /// A line on one page that links to another page or names it. With no line, only the page
@@ -757,6 +758,13 @@ impl Item {
         self.revision
     }
 
+    /// Plain note properties for the reader, if there are any to show.
+    pub fn properties(&self) -> Option<&Arc<world::properties::Cached>> {
+        self.properties
+            .as_ref()
+            .filter(|cached| !cached.fields.is_empty())
+    }
+
     /// The entry's reading (its `splat_reading`, when it has a valid one), read once.
     pub fn reading(&self) -> Option<&splat::content::Reading> {
         self.reading
@@ -1002,6 +1010,14 @@ enum FollowStep {
     /// A change the tables cannot follow note by note, and why: the index is loaded again.
     /// The reason is read by the tests, which check each case goes the way it should.
     FullLoad(#[cfg_attr(not(test), allow(dead_code))] &'static str),
+    /// A note was already parsed before we found the need to reload (for
+    /// instance, its aliases changed). Carry its properties into the scan.
+    ReloadNote {
+        at: usize,
+        item: Box<Item>,
+        #[cfg_attr(not(test), allow(dead_code))]
+        why: &'static str,
+    },
 }
 
 /// Whether a value holds a mapping with a `link`: the load resolves such a link against every
@@ -1108,6 +1124,7 @@ fn entry_item(entry: Entry, from: ItemSource) -> Item {
         revision: design::memo::Revised::new(()).revision(),
         reading: std::sync::OnceLock::new(),
         first_line: std::sync::OnceLock::new(),
+        properties: None,
         duplicate_identity: from.duplicate_identity,
         lower: entry.name.to_lowercase(),
         subtitle: if from.duplicate_identity {
@@ -1192,6 +1209,7 @@ fn note_items(
         revision: design::memo::Revised::new(()).revision(),
         reading: std::sync::OnceLock::new(),
         first_line: std::sync::OnceLock::new(),
+        properties: None,
         entry,
     };
     // The reader already shows the name as the title.
@@ -1206,8 +1224,9 @@ fn note_items(
     // A plain note's properties: its aliases name it for links (`link_names`, `files`) as a
     // World entry's do, and its aliases and tags are words the search finds.
     let mut lower_body = String::new();
-    if let Some(fields) = note.properties.fields() {
-        entry.fields = fields.clone().into();
+    if let Some(properties) = &note.properties {
+        let fields = &properties.fields;
+        entry.fields = fields.clone();
         for word in world::aliases(&entry)
             .into_iter()
             .chain(world::properties::tags(fields))
@@ -1227,6 +1246,7 @@ fn note_items(
         Source::Note(note.role),
     );
     main.lines = lines;
+    main.properties = note.properties;
     let mut items = Vec::new();
     for heading in headings {
         // A note's own title is the note.
@@ -1297,9 +1317,9 @@ impl ContentIndex {
         match self.files_changed(&self.files_seen.changed(&now)) {
             Changed::Nothing => Ok(Arc::clone(self)),
             Changed::Notes(files) => self.follow_files(&files).map(Arc::new),
-            Changed::Everything => self
-                .reload(&self.modules, self.campaign.as_ref())
-                .map(Arc::new),
+            Changed::Everything => {
+                Self::load_after(&self.modules, self.campaign.as_ref(), Some(self)).map(Arc::new)
+            }
         }
     }
 
@@ -1387,10 +1407,10 @@ impl ContentIndex {
 
     /// `load`, after the index `before` was loaded: World's picker lists follow its lists, so
     /// only the rows whose words or file changed are indexed again (`WorldLists::follow`).
-    pub fn load_after(
+    fn load_after(
         modules: &[Module],
         campaign: Option<&Campaign>,
-        before: Option<Arc<WorldLists>>,
+        before: Option<&Self>,
     ) -> Result<Self, String> {
         // Each file's stamp before and after every read of this load: a file that moved
         // between them has no stamp, so the next files check follows it again (`FilesSeen`).
@@ -1430,7 +1450,7 @@ impl ContentIndex {
         });
         let scan = campaign
             .zip(sessions_folder.as_deref())
-            .map(|(campaign, sessions)| world::scan(&campaign.path, sessions));
+            .map(|(campaign, sessions)| world::scan_after(&campaign.path, sessions, before));
         let session_names = session_names(
             campaign,
             sessions_folder.as_deref(),
@@ -1515,7 +1535,7 @@ impl ContentIndex {
             }
             let owner = owner_name(campaign.id, true);
             for note in scan.notes {
-                if let Some(words) = note.properties.unread_words() {
+                if let Some(words) = note.properties.as_ref().and_then(|p| p.error.as_ref()) {
                     property_faults.push(format!("{}: {words}", note.path));
                 }
                 items.extend(note_items(note, &owner, &scan.images, &session_names));
@@ -1681,9 +1701,12 @@ impl ContentIndex {
             }
         }
         index.find_place_loops(&parents);
-        index.world_lists = Arc::new(WorldLists::follow(before.as_deref(), &index));
+        index.world_lists = Arc::new(WorldLists::follow(before.map(Self::world_lists), &index));
         index.world_checks = Arc::new(world::checks::run(&index));
         index.files_seen = FilesSeen::around(stamps_before, &walk_stamps(modules, campaign));
+        if let Some(previous) = before {
+            previous.compare_link_targets(&mut index);
+        }
         Ok(index)
     }
 
@@ -1835,8 +1858,15 @@ impl ContentIndex {
                     // keeps its old one, so the next files check still follows it.
                     next.files_seen.read(file, stamp);
                 }
-                FollowStep::FullLoad(_) => {
-                    return self.reload(&self.modules, self.campaign.as_ref());
+                reload => {
+                    if let FollowStep::ReloadNote { at, item, .. } = reload
+                        && item.properties.is_some()
+                    {
+                        // A plain note keeps its path and id. Carry its parsed properties
+                        // into the scan without changing which links the old index resolves.
+                        next.items[at] = Arc::from(item);
+                    }
+                    return Self::load_after(&self.modules, self.campaign.as_ref(), Some(&next));
                 }
             }
         }
@@ -2088,14 +2118,16 @@ impl ContentIndex {
                 (item, Vec::new())
             }
             Source::Note(Role::World) if !splat_note => {
-                let Some(note) = world::plain_note_with(root, &sessions, &file, || Some(text))
-                    .filter(|note| note.role == Role::World && note.path == path)
+                let Some(note) =
+                    world::plain_note(root, &sessions, &file, Some(self), || Some(text))
+                        .filter(|note| note.role == Role::World && note.path == path)
                 else {
                     return FullLoad("the file is no longer a plain World note");
                 };
                 let errors = note
                     .properties
-                    .unread_words()
+                    .as_ref()
+                    .and_then(|p| p.error.as_ref())
                     .map(|words| format!("{}: {words}", note.path))
                     .into_iter()
                     .collect::<Vec<_>>();
@@ -2116,18 +2148,34 @@ impl ContentIndex {
             splat::content::Requirements::Known(references) => Some(references),
             splat::content::Requirements::Unknown(_) => None,
         };
+        let reload = |item, why| FollowStep::ReloadNote {
+            at,
+            item: Box::new(item),
+            why,
+        };
         if old.entry.fields.contains_key("splat_requires")
             || item.entry.fields.contains_key("splat_requires")
         {
-            return FullLoad("the note has requirements, which the catalogue resolves");
+            return reload(
+                item,
+                "the note has requirements, which the catalogue resolves",
+            );
         }
         match (references(&old.entry), references(&item.entry)) {
             (Some(old), Some(new)) if old == new => {}
-            _ => return FullLoad("its references to other entries (a stat block) changed"),
+            _ => {
+                return reload(
+                    item,
+                    "its references to other entries (a stat block) changed",
+                );
+            }
         }
         // A date orders the rows of events: in a history, and in the menu of notes with faults.
         if world::when(&old.entry) != world::when(&item.entry) {
-            return FullLoad("the date of an event changed, which moves rows in date order");
+            return reload(
+                item,
+                "the date of an event changed, which moves rows in date order",
+            );
         }
         if identity(old) != identity(&item)
             || splat::content::links::names_of(&old.entry)
@@ -2135,7 +2183,10 @@ impl ContentIndex {
             || splat::content::links::copy_origin(&old.entry)
                 != splat::content::links::copy_origin(&item.entry)
         {
-            return FullLoad("its identity, names, place, groups, type or headings changed");
+            return reload(
+                item,
+                "its identity, names, place, groups, type or headings changed",
+            );
         }
         FollowStep::Patch {
             at,
@@ -2360,14 +2411,23 @@ impl ContentIndex {
                                     .as_ref()
                                     .is_none_or(|usable| usable.contains(&item.entry.id)))
                     })
-                    .map(|at| {
+                    .filter_map(|at| {
                         let item = &self.items[at];
-                        splat_campaign::loot::Item {
+                        let link = self.link_to(at);
+                        // A copy or a duplicate id can redirect a link. Only offer the row
+                        // when the saved link takes the DM back to this very entry.
+                        let target = link.strip_prefix("[[")?.strip_suffix("]]")?;
+                        if !matches!(self.resolve_link(target, None), Go::Item(found, _) if found == at) {
+                            return None;
+                        }
+                        Some(splat_campaign::loot::Item {
                             name: item.entry.name.clone(),
                             lower: item.lower.clone(),
-                            link: self.link_to(at),
+                            link,
                             detail: item.result_detail(),
-                        }
+                            source: if item.private { "Campaign".into() } else { item.owner.clone() },
+                            facts: creature_filter::Facets::of(&item.entry).unwrap_or_default(),
+                        })
                     })
                     .collect();
                 Arc::new(splat_campaign::loot::Sources {
@@ -2631,9 +2691,9 @@ impl ContentIndex {
         &self.world_lists
     }
 
-    /// The kept lists, for the next load to follow (`load_after`).
-    pub fn world_lists_kept(&self) -> Arc<WorldLists> {
-        Arc::clone(&self.world_lists)
+    pub(crate) fn plain_properties(&self, path: &str) -> Option<&Arc<world::properties::Cached>> {
+        let item = &self.items[self.position(world::note_id(path))?];
+        item.properties.as_ref()
     }
 
     pub(crate) fn shown_name(&self, at: usize) -> String {
@@ -2927,10 +2987,9 @@ impl ContentIndex {
 
     /// Compare the two link dictionaries on the loader thread. A link with several
     /// matches is not broken. Only presence matters to the Library header.
-    fn reload(&self, modules: &[Module], campaign: Option<&Campaign>) -> Result<Self, String> {
-        let mut next = Self::load_after(modules, campaign, Some(self.world_lists_kept()))?;
+    fn compare_link_targets(&self, next: &mut Self) {
         let mut changed = HashSet::new();
-        for (before, after) in [(self, &next), (&next, self)] {
+        for (before, after) in [(self, &*next), (&*next, self)] {
             for name in before.link_names.keys() {
                 if before.named(name).is_empty() != after.named(name).is_empty() {
                     changed.insert(name.clone());
@@ -2953,7 +3012,6 @@ impl ContentIndex {
         } else {
             next.changed_links = Some((self.link_generation, Arc::new(changed)));
         }
-        Ok(next)
     }
 
     pub(crate) fn changed_links(&self, since: u64) -> Option<&HashSet<String>> {
@@ -4122,9 +4180,8 @@ impl Lookup {
                 index.campaign.as_ref().map(|c| c.id) == campaign.as_ref().map(|c| c.id)
             })
             .cloned();
-        self.pending = Some(ctx.background(move || match before {
-            Some(index) => index.reload(&modules, campaign.as_ref()),
-            None => ContentIndex::load(&modules, campaign.as_ref()),
+        self.pending = Some(ctx.background(move || {
+            ContentIndex::load_after(&modules, campaign.as_ref(), before.as_deref())
         }));
     }
 
@@ -6008,7 +6065,7 @@ mod tests {
                 follows,
                 "{what}: {}",
                 match step {
-                    FollowStep::FullLoad(why) => why,
+                    FollowStep::FullLoad(why) | FollowStep::ReloadNote { why, .. } => why,
                     FollowStep::Patch { .. } => "followed",
                 }
             );
@@ -7298,6 +7355,7 @@ mod tests {
             revision: design::memo::Revised::new(()).revision(),
             reading: std::sync::OnceLock::new(),
             first_line: std::sync::OnceLock::new(),
+            properties: None,
         }
     }
 
@@ -7729,6 +7787,63 @@ mod tests {
         );
     }
 
+    #[test]
+    fn plain_properties_follow_the_front_matter() {
+        use world::properties::PARSED;
+        let path = "Pier.md";
+        let (_dir, campaign) = campaign_with(&[(path, "---\ntags: [old]\n---\nPort.\n")]);
+        let start = PARSED.get();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let read = |index: &ContentIndex| {
+            let item = &index.items[index.at_path(path).unwrap()];
+            item.properties()
+                .map(|properties| properties.rows().to_vec())
+                .unwrap_or_default()
+        };
+        let write = |tags: &str| {
+            std::fs::write(
+                campaign.path.join(path),
+                format!("---\ntags: {tags}\n---\nQuay.\n"),
+            )
+            .unwrap();
+        };
+        write("[old]");
+        let index = ContentIndex::load_after(&[], Some(&campaign), Some(&index)).unwrap();
+        assert_eq!(read(&index)[0].1, ["old"]);
+        assert_eq!(
+            PARSED.get() - start,
+            1,
+            "a body edit reuses the parsed properties"
+        );
+        let follow = |index: &ContentIndex| {
+            index
+                .followed(&[path.to_owned()].into_iter().collect())
+                .unwrap()
+        };
+        write("[new]");
+        let index = follow(&index);
+        assert_eq!(read(&index)[0].1, ["new"]);
+        let index = follow(&index);
+        assert_eq!(PARSED.get() - start, 2, "a repeated follow reads no YAML");
+        write("[bad");
+        let index = follow(&index);
+        assert!(read(&index).is_empty());
+        let index = ContentIndex::load_after(&[], Some(&campaign), Some(&index)).unwrap();
+        assert_eq!(PARSED.get() - start, 3, "the failed parse is kept too");
+        write("[new]");
+        let index = follow(&index);
+        assert_eq!(read(&index)[0].1, ["new"]);
+        assert_eq!(PARSED.get() - start, 4);
+        write("[new]\naliases: [Quay]");
+        let index = follow(&index);
+        assert_eq!(read(&index)[1].1, ["Quay"]);
+        assert_eq!(
+            PARSED.get() - start,
+            5,
+            "a changed alias reloads without a second parse"
+        );
+    }
+
     /// World's picker lists are made with the index, from the last load's: a body edit indexes
     /// no name of them, and a rename sets only its rows and is found by its
     /// new name, at two sizes.
@@ -7769,9 +7884,7 @@ mod tests {
             };
             write("Npc 3", "Keeps the gate now.");
             let at = indexed();
-            let second =
-                ContentIndex::load_after(&[], Some(&campaign), Some(first.world_lists_kept()))
-                    .unwrap();
+            let second = ContentIndex::load_after(&[], Some(&campaign), Some(&first)).unwrap();
             assert_eq!(
                 fresh - (indexed() - at),
                 lists(&second),
@@ -7781,9 +7894,7 @@ mod tests {
             // before `Npc 30`); one that moves it makes the list again, once, on this thread.
             write("Npc 3 Renamed", "Keeps the gate now.");
             let at = indexed();
-            let third =
-                ContentIndex::load_after(&[], Some(&campaign), Some(second.world_lists_kept()))
-                    .unwrap();
+            let third = ContentIndex::load_after(&[], Some(&campaign), Some(&second)).unwrap();
             assert_eq!(
                 fresh - (indexed() - at),
                 lists(&third),

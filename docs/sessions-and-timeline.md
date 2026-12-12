@@ -45,7 +45,8 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 - Select **Fight** to add or create an encounter. Splat adds a link such as
   `- [[Bridge Ambush]]` under `Plan for tonight` in the note.
 - Select **Start fight** to enter setup or **Resume** to open a paused fight.
-  **Close run** returns to the page where you opened it.
+  **Pause fight** in **Run options** returns to the page where you opened it.
+  In setup or after the fight ends, choose **Close run**.
 - Open a plan row to read the event's title, length, place and notes or the
   fight's final HP and log.
 - Use **Scene** in the Add strip's **More** menu to add a task line. Checking a
@@ -68,8 +69,9 @@ Splat names both files.
 ### Starting HP and rests
 
 A new fight starts each player at the HP from their last fight in this
-session. A fight resumed in a later session also counts there. Conditions
-stay with the fight. Select **Use the sheets' HP** to use sheet values instead.
+session. A fight counts in every session where you play it. Opening it to
+read it adds no session. Conditions stay with the fight. Select **Use the
+sheets' HP** to use sheet values instead.
 
 Adding **Long rest** sets the next fight to start at full HP. To keep the
 rest without that ruling, open it and choose **Mark not at full**. Starting

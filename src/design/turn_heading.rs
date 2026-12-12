@@ -33,8 +33,7 @@
 //! The type proves construction and paint ownership (rung 1). It does not prove that the
 //! glyphs are inside the room; the run's visual checks do (rung 4).
 
-/// From this width of a run's line, `Add` reads `Add to fight`; below it, `Add`. The dock
-/// below the roster uses the same width for its own words (`DOCK_ALL_WORDS_FROM`).
+/// From this width of a run's line, `Add` reads `Add to fight`; below it, `Add`.
 pub const ADD_WORDS_FROM: f32 = 500.0;
 
 /// A run's name in whole words that fit `width`, with any measure of a line's width (GPUI's text

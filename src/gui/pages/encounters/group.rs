@@ -1,5 +1,4 @@
-//! The group editor: the back
-//! line, the name with Save group, the save row, Default side, Belongs to, the members with their
+//! The group editor: the toolbar, title, save state, Default side, Belongs to, the members with their
 //! counts, Changes and replacements, the notes, Add creatures, and the footer. Below 760 px the
 //! members and Add creatures take turns under tabs. While its file changed on disk, the conflict
 //! takes the editor's place. An encounter's own groups draw their fields here too (`fields`).
@@ -167,15 +166,16 @@ fn head(view: &GroupView, column: gpui::Pixels, focus: bool, cx: &mut Context<Sp
         )
         .name("Group name")
         .placeholder("Group name")
-        .text_type(Type::Heading)
+        .text_type(Type::Title)
         .focus_selected(focus)
         .on_change(kit::on_edit(cx, |root, words: &str| {
             root.app.encounters.edit_group(|group| group.name(words));
         })),
     );
-    let name_row = super::editor::head_row(name, save);
+
     let (icon, word, color) = &view.state;
-    let mut row = kit::h_flex()
+    let mut row = kit::wrapping_row()
+        .items_center()
         .gap(S)
         .min_h(Density::Read.control())
         .child(kit::status(&kit::Status::new(
@@ -201,9 +201,8 @@ fn head(view: &GroupView, column: gpui::Pixels, focus: bool, cx: &mut Context<Sp
     kit::v_flex()
         .gap(XS)
         .pb(S)
-        .child(back)
-        .child(name_row)
-        .child(row)
+        .child(super::editor::toolbar(back, save))
+        .child(super::editor::head_row(name, row))
 }
 
 /// Default side, Belongs to, the members and the notes (`group_fields`), for the group editor
@@ -251,18 +250,15 @@ pub(super) fn fields(
                 }),
         ),
     );
-    let mut heading = kit::label("Members", view.count);
-    if !view.heading.is_empty() {
-        heading = heading.child(kit::secondary_text(format!("· {}", view.heading)));
-    }
+    let heading = super::common::composition_heading(
+        "Members",
+        view.count,
+        kit::text(Type::NumeralLarge, colors().text, view.heading.clone()),
+    );
     let mut column = kit::v_flex()
         .gap(XS)
         .w_full()
         .child(side)
-        .child(kit::help(
-            "Party, enemies, or any other name, such as rivals.",
-        ))
-        .child(kit::gap(S))
         .child(belongs)
         .children(view.belongs_help.map(kit::help))
         .children(
@@ -270,7 +266,8 @@ pub(super) fn fields(
                 .map(|words| kit::Message::new(kit::Tone::Warning, words).small()),
         )
         .child(kit::gap(S))
-        .child(heading);
+        .child(heading)
+        .child(kit::rule());
     if view.members.is_empty() && view.unread.is_empty() {
         column = column.child(reason("No members yet. Add creatures from the search."));
     }
@@ -380,13 +377,13 @@ fn member_row(
     at: GroupAt,
     member: &MemberRow,
     cx: &mut Context<SplatRoot>,
-) -> Div {
+) -> AnyElement {
     let c = colors();
     let index = member.index;
     let count = member.count;
-    let mut detail = kit::flex_row().flex_wrap().items_baseline().gap(XS);
+    let mut detail = kit::v_flex().min_w_0().w_full();
     if !member.detail.is_empty() {
-        detail = detail.child(kit::secondary_text(member.detail.clone()));
+        detail = detail.child(kit::secondary_text(member.detail.clone()).w_full());
     }
     if member.hp_missing && !member.detail.contains("HP not set") {
         detail = detail.child(kit::status(&kit::Status::new(
@@ -396,36 +393,30 @@ fn member_row(
         )));
     }
     if let Some(word) = &member.change_word {
-        if !member.detail.is_empty() {
-            detail = detail.child(kit::secondary_text("·"));
-        }
-        detail = detail
-            .child(kit::icon(icons::CHANGED, Type::Small, c.muted))
-            .child(
-                kit::Link::new(member_id(at, "member-change", index), word.clone())
-                    .small()
-                    .on_click(kit::clicked(cx, move |root| {
-                        super::common::toggle_member(root, at, index);
-                    })),
-            );
+        detail = detail.child(
+            kit::h_flex()
+                .min_w_0()
+                .gap(XS)
+                .child(kit::icon(icons::CHANGED, Type::Small, c.muted))
+                .child(
+                    kit::Link::new(member_id(at, "member-change", index), word.clone())
+                        .small()
+                        .on_click(kit::clicked(cx, move |root| {
+                            super::common::toggle_member(root, at, index);
+                        })),
+                ),
+        );
     }
-    let stepper = kit::h_flex().gap(XS).child(reason("Count")).child(
-        // The shared stepper for a count, with − and + and typing, up to `MAX_COUNT`
-        //.
-        kit::Stepper::new(
-            member_id(at, "member-count", index),
-            format!("How many of {}", member.name),
-            i64::try_from(count).unwrap_or(i64::MAX),
-            1..=i64::try_from(splat_content::content::encounter_group::MAX_COUNT)
-                .unwrap_or(i64::MAX),
-        )
-        .grouped()
-        .on_change(kit::on_edit(cx, move |root, number: &i64| {
-            let number = u64::try_from(*number).unwrap_or(1);
+    let stepper = super::common::count_stepper(
+        member_id(at, "member-count", index),
+        &member.name,
+        count,
+        cx,
+        move |root, number| {
             root.app
                 .encounters
-                .member_act_at(at, MemberAct::Count(index, number));
-        })),
+                .member_act_at(at, MemberAct::Count(index, number))
+        },
     );
     let items = vec![
         kit::MenuItem::new("Move up")
@@ -447,27 +438,27 @@ fn member_row(
         .on_click(kit::clicked(cx, move |root| {
             super::common::toggle_member(root, at, index);
         }));
-    let mut block = kit::v_flex()
-        .gap(XS)
-        .py(XS)
+    let facts = kit::v_flex()
+        .flex_1()
+        .min_w_0()
         .child(kit::text::one_line(
             Type::Strong,
             c.text,
             format!("{}. {}", member.number, member.name),
         ))
-        .child(detail)
-        .child(
-            kit::h_flex()
-                .gap(S)
-                .child(stepper)
-                .child(div().flex_1())
-                .child(edit)
-                .child(row_menu(
-                    member_id(at, "member-menu", index),
-                    &member.name,
-                    items,
-                )),
-        );
+        .child(detail);
+    let mut block = kit::v_flex().gap(XS).py(XS).child(
+        kit::h_flex()
+            .gap(S)
+            .child(stepper)
+            .child(facts)
+            .child(edit)
+            .child(row_menu(
+                member_id(at, "member-menu", index),
+                &member.name,
+                items,
+            )),
+    );
     if let Some((words, error)) = &member.fault {
         // The fault, its help under its words, then its repair at them.
         block = block.child(
@@ -527,11 +518,11 @@ fn member_row(
             .changes_form(&ChangesOf::Member(at, index))
     {
         let form = changes::form(root, ChangesOf::Member(at, index), form, cx);
-        block = block.child(super::common::revealed_form(
+        return super::common::revealed_form(
             root,
             &ChangesOf::Member(at, index),
-            form,
-        ));
+            block.child(form).child(kit::rule()),
+        );
     }
-    block.child(kit::rule())
+    block.child(kit::rule()).into_any_element()
 }

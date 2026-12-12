@@ -38,10 +38,9 @@ pub struct ContentChanges {
 
 impl ContentChanges {
     fn reload(&mut self, folder: Option<PathBuf>) {
-        if let Some(folder) = folder {
-            self.folders.insert(folder);
-            self.lookup = crate::lookup::Changed::Everything;
-        }
+        // Package links can change even when no campaign is open.
+        self.folders.extend(folder);
+        self.lookup = crate::lookup::Changed::Everything;
     }
 
     fn saved(&mut self, root: PathBuf, note: &Note) {
@@ -200,8 +199,17 @@ type BrokenLines = (
     Vec<Sentence>,
 );
 
+/// A worker can only propose edits. The next Library frame needs both the
+/// original offer ticket and the same catalogue revision to write them.
+struct LinkCheck {
+    ticket: Ticket,
+    revision: design::memo::Revision,
+    answer: mpsc::Receiver<Option<crate::link_rename::PlannedEdits>>,
+}
+
 #[derive(Default)]
 pub struct Library {
+    link_check: Option<LinkCheck>,
     /// The app's one store of world texts (`world::texts`), which the frame logic hands over:
     /// `Make NPC` writes its new note through it.
     pub world_texts: Option<crate::world::texts::Texts>,
@@ -649,12 +657,20 @@ impl Library {
                 // The offer names both names, so the DM can check the words before the write.
                 // A kept offer line: nothing was done yet, so the info tone, never a success.
                 messages.kept(shown.outcome(frame, |offer| {
+                    let mut update = Choice::named(
+                        crate::choice!("Update {}", design::count(count, "link", "links")),
+                        LibraryPress::UpdateLinks,
+                    );
+                    if self.link_check.is_some() {
+                        update = update.blocked(crate::sentence!(
+                            "Splat is checking the files before it updates links."
+                        ));
+                    } else if let Some(reason) = self.draft_lock() {
+                        update = update.blocked(reason);
+                    }
                     Offer::new(
                         crate::sentence!("Change links from “{}” to “{}”.", offer.old, offer.new),
-                        Choice::named(
-                            crate::choice!("Update {}", design::count(count, "link", "links")),
-                            LibraryPress::UpdateLinks,
-                        ),
+                        update,
                     )
                     .into()
                 }));
@@ -822,8 +838,11 @@ impl Library {
 
     /// The open entry as the owner of its link offer and link result.
     fn open_link_owner(&self) -> Option<LinkOwner> {
-        let (id, root) = self.open_entry_key()?;
-        Some(LinkOwner { id, root })
+        let note = self.loaded.as_ref()?.notes.get(self.selected()?)?;
+        Some(LinkOwner {
+            id: note.entry.as_ref()?.id,
+            root: note.owner.root()?.to_owned(),
+        })
     }
 
     pub fn refocus_draft(&mut self) {
@@ -1303,7 +1322,7 @@ impl Library {
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn busy(&self) -> bool {
-        self.pending.is_some()
+        self.pending.is_some() || self.link_check.is_some()
     }
 
     /// The DM chose the file over the draft. The draft stays one step of undo away.
@@ -1664,7 +1683,7 @@ impl Library {
     /// answers does not hang the suite.
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_load(&mut self) {
-        if let Some(rx) = self.pending.take() {
+        fn wait<T>(rx: &mut mpsc::Receiver<T>) {
             let (tx, ready) = mpsc::channel();
             match rx.recv_timeout(std::time::Duration::from_secs(60)) {
                 Ok(result) => {
@@ -1676,12 +1695,19 @@ impl Library {
                 // The worker ended with no answer: the next frame finds the channel closed.
                 Err(mpsc::RecvTimeoutError::Disconnected) => {}
             }
-            self.pending = Some(ready);
+            *rx = ready;
+        }
+        if let Some(check) = &mut self.link_check {
+            wait(&mut check.answer);
+        }
+        if let Some(load) = &mut self.pending {
+            wait(load);
         }
     }
 
     /// Read the Library again from disk.
     pub fn reload(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
+        self.cancel_link_check();
         self.reselect = self.open_after_load.take().or_else(|| self.open_file_id());
         self.load_key = Some(load_key(campaigns));
         let modules = campaigns.modules().to_vec();
@@ -1778,6 +1804,13 @@ impl Library {
             self.load_key = Some(key.clone());
         }
         let changed = self.load_key.as_ref().is_some_and(|known| *known != key);
+        if self.link_check.is_some() {
+            if changed || self.stale || self.draft_lock().is_some() {
+                self.cancel_link_check();
+            } else {
+                self.finish_link_check(ctx, campaigns);
+            }
+        }
         if self.loaded.is_none() && self.pending.is_none() && self.error.is_none() {
             self.reload(ctx, campaigns);
         } else if (changed || self.stale) && !self.dirty() && self.pending.is_none() {
@@ -1898,12 +1931,6 @@ impl Library {
         messages
     }
 
-    /// The open entry's identity and root: what owns a link offer and its result.
-    fn open_entry_key(&self) -> Option<(Uuid, PathBuf)> {
-        let note = self.loaded.as_ref()?.notes.get(self.selected()?)?;
-        Some((note.entry.as_ref()?.id, note.owner.root()?.to_path_buf()))
-    }
-
     /// How many links the offer after a rename would change. The loaded notes keep the count
     /// until they change, so an unchanged frame reads no note.
     fn link_rename_count(&self, old: &str, new: &str) -> usize {
@@ -1912,72 +1939,97 @@ impl Library {
             .map_or(0, |loaded| loaded.rename_link_count(old, new))
     }
 
-    /// The link offer's write, after its press used the offer up (by its ticket).
-    fn update_links(&mut self, offer: LinkOffer, campaigns: &Campaigns) {
-        if let Some(loaded) = &self.loaded {
-            // The offer is checked again before the write: its entry still has the new name, and
-            // neither name names another entry. A stale offer goes and writes nothing.
-            // The offer is checked against the loaded notes first, then, directly before the
-            // write (after the scan and after each linking file is checked against the disk),
-            // against the entry's own file on disk. A stale offer goes and writes nothing.
-            if !loaded.offer_holds(&offer) {
-                self.error = Some(PageError::Own(LINKS_NOT_CHANGED.clone()));
-            } else {
-                // The one rename of links (`link_rename`), as World's renames use it. A file
-                // that changed since the load keeps its words and is named in the result.
-                let files: Vec<_> = loaded
-                    .notes
-                    .iter()
-                    .filter_map(|note| {
-                        Some(crate::link_rename::Linking {
-                            root: note.owner.root()?.to_path_buf(),
-                            path: note.path.clone(),
-                            text: note.text.to_string(),
-                        })
-                    })
-                    .collect();
-                let (old_name, new_name) = (offer.old.clone(), offer.new.clone());
-                let rule = crate::link_rename::by_name(&old_name, &new_name);
-                let renames = crate::link_rename::Renames {
-                    link: &rule,
-                    markdown: None,
-                };
-                let written =
-                    crate::link_rename::LinkEdits::write(files, Vec::new(), renames, || {
-                        if loaded.offer_holds_on_disk(&offer) {
-                            Ok(())
-                        } else {
-                            Err(LINKS_NOT_CHANGED.as_str().into())
-                        }
-                    });
-                let LinkOffer {
-                    owner,
-                    source,
-                    old,
-                    new,
-                    ..
-                } = offer;
-                match written {
-                    Ok(edits) => {
-                        // A file that changed since the load keeps its words: the page names it.
-                        if !edits.kept().is_empty() {
-                            self.error = Some(crate::link_rename::kept_words(edits.kept()).into());
-                        }
-                        // The owner's new update ends its earlier result.
-                        self.link_edits.record(LinkResult {
-                            owner,
-                            source,
-                            edits,
-                            old,
-                            new,
-                        });
-                        self.stale = true;
-                        self.content_changed
-                            .reload(campaigns.active_campaign().map(|campaign| campaign.path));
-                    }
-                    Err(error) => self.error = Some(error.into()),
-                }
+    /// Leaving the Library or invalidating the catalogue drops the answer.
+    /// The offer stays with its owner until used or replaced.
+    pub fn cancel_link_check(&mut self) {
+        self.link_check = None;
+    }
+
+    /// A press and its answer both belong to the reader that made the offer.
+    fn open_offer(&self, ticket: &Ticket) -> Option<&LinkOffer> {
+        let offer = self.renamed_links.get_by(ticket)?.value();
+        (self.open_link_owner()? == design::results::Kept::owner(offer)).then_some(offer)
+    }
+
+    fn check_links(&mut self, ticket: Ticket, ctx: &StateContext) {
+        if self.link_check.is_some() || self.stale || self.draft_lock().is_some() {
+            return;
+        }
+        let (Some(loaded), Some(offer)) = (&self.loaded, self.open_offer(&ticket)) else {
+            return;
+        };
+        if !loaded.offer_holds(offer) {
+            self.renamed_links.use_press_by(ticket);
+            self.error = Some(PageError::Own(LINKS_NOT_CHANGED.clone()));
+            return;
+        }
+        self.link_check = Some(LinkCheck {
+            revision: loaded.index().revision(),
+            answer: loaded.check_links(offer.clone(), ctx),
+            ticket,
+        });
+    }
+
+    fn finish_link_check(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
+        let Some(check) = self.link_check.take() else {
+            return;
+        };
+        if self.open_offer(&check.ticket).is_none()
+            || self
+                .loaded
+                .as_ref()
+                .is_none_or(|l| l.index().revision() != check.revision)
+        {
+            return;
+        }
+        let plan = match check.answer.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => {
+                self.link_check = Some(check);
+                return;
             }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.error = Some(PageError::Own(LOADING_STOPPED.clone()));
+                return;
+            }
+            Ok(plan) => plan,
+        };
+        let Some(offer) = self.renamed_links.use_press_by(check.ticket) else {
+            return;
+        };
+        let Some(plan) = plan else {
+            self.error = Some(PageError::Own(LINKS_NOT_CHANGED.clone()));
+            return;
+        };
+        let written = plan.write(|| {
+            offer
+                .source_unchanged()
+                .then_some(())
+                .ok_or_else(|| LINKS_NOT_CHANGED.as_str().to_owned())
+        });
+        match written {
+            Ok(edits) => {
+                // Start the reload before reporting skipped files. A reload clears
+                // the previous error, and a skipped file must still be named.
+                if edits.files() > 0 {
+                    self.reload(ctx, campaigns);
+                }
+                if !edits.kept().is_empty() {
+                    self.error = Some(crate::link_rename::kept_words(edits.kept()).into());
+                }
+                if edits.files() == 0 {
+                    return;
+                }
+                self.link_edits.record(LinkResult {
+                    owner: offer.owner,
+                    source: offer.source,
+                    edits,
+                    old: offer.old,
+                    new: offer.new,
+                });
+                self.content_changed
+                    .reload(campaigns.active_campaign().map(|campaign| campaign.path));
+            }
+            Err(error) => self.error = Some(error.into()),
         }
     }
 
@@ -2060,13 +2112,6 @@ impl Library {
                 // footer shows yet.
                 _ => {}
             },
-            LibraryPress::UpdateLinks => {
-                if self.loaded.is_some()
-                    && let Some(offer) = self.renamed_links.use_press_by(ticket)
-                {
-                    self.update_links(offer, campaigns);
-                }
-            }
             LibraryPress::UndoLinks => {
                 match self
                     .link_edits
@@ -2106,7 +2151,8 @@ impl Library {
                 }
             }
             // The editor's own presses act in `editor_pane`.
-            LibraryPress::FixHeading
+            LibraryPress::UpdateLinks
+            | LibraryPress::FixHeading
             | LibraryPress::UseVital(..)
             | LibraryPress::Repair
             | LibraryPress::SeparateEntry(_)
@@ -3496,11 +3542,16 @@ mod tests {
         });
         assert!(!loaded.can_rename_links(0, "First", "New name"));
 
-        // Round 24 FC4: the offer's count reads the notes once; an unchanged frame reads none,
-        // and an edited note (`Loaded::apply`) is counted again.
+        // Neither prose beside a link nor a longer name is a rename candidate.
+        loaded.edit(1, |note| {
+            note.text = design::memo::Revised::new("Watch [[Other]] and [[Watchtower]]".into());
+        });
         let scans = || RENAME_LINK_SCANS.get();
         let start = scans();
+        let parsed = || crate::link_rename::PARSED.get();
+        let baseline = parsed();
         let before = loaded.rename_link_count("Watch", "Ward");
+        assert_eq!(parsed(), baseline, "no link means no rename parse");
         assert_eq!(scans(), start + 1);
         assert_eq!(loaded.rename_link_count("Watch", "Ward"), before);
         assert_eq!(scans(), start + 1, "an unchanged frame reads no note");
@@ -3517,6 +3568,193 @@ mod tests {
         });
         assert_eq!(loaded.rename_link_count("Watch", "Ward"), before + 1);
         assert_eq!(scans(), start + 2, "an edited note is counted again");
+        assert_eq!(parsed() - baseline, 1, "only the changed linker was parsed");
+        // A file with a bad entry still holds editable words. Its only link
+        // is in a property. Remove the first note so the last moves into its slot.
+        let last = loaded.notes.len() - 1;
+        loaded.edit(last, |note| {
+            note.entry = None;
+            note.text = design::memo::Revised::new("---\nref: '[[wATCH#Gate|Door]]'\n---\n".into());
+        });
+        assert_eq!(loaded.rename_link_count("Watch", "Ward"), 2);
+        loaded.apply(NoteChange::Remove(linker));
+        assert_eq!(loaded.rename_link_count("Watch", "Ward"), 1);
+        loaded.edit(linker, |note| note.owner = Owner::Builtin);
+        assert_eq!(loaded.rename_link_count("Watch", "Ward"), 0);
+    }
+
+    #[test]
+    fn link_check_keeps_changed_files_and_rejects_a_stale_offer() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        let module = Module {
+            id: Uuid::new_v4(),
+            name: "Book".into(),
+            path: root.clone(),
+        };
+        let note = |name: &str, body: &str| {
+            let path = format!("{name}.md");
+            let text = format!("{}\n{body}\n", note_text(name, "rule", None));
+            fs::write(root.join(&path), &text).unwrap();
+            Note::from_entry(
+                Entry::parse(&path, &text).unwrap(),
+                text,
+                Owner::Package(module.clone()),
+            )
+        };
+        let source = note("Ward", "");
+        let target = note("Pier", "[[Watch]]");
+        let other = note("Road", "[[Watch]]");
+        let offer = LinkOffer {
+            owner: source.entry.as_ref().unwrap().id,
+            old: "Watch".into(),
+            new: "Ward".into(),
+            source: OfferSource {
+                root: root.clone(),
+                path: source.path.clone(),
+                text: source.text.to_string(),
+            },
+        };
+        let owner = LinkOwner {
+            id: offer.owner,
+            root: root.clone(),
+        };
+        let mut loaded = Loaded::fixture(vec![source, target, other, note("Book", "No link.")]);
+        loaded.owners.push(Owner::Package(module.clone()));
+        loaded.owners.push(Owner::Package(Module {
+            id: Uuid::new_v4(),
+            name: "Missing".into(),
+            path: root.join("missing"),
+        }));
+        let mut library = Library {
+            loaded: Some(loaded),
+            ..Default::default()
+        };
+        let ctx = StateContext::new();
+        let mut campaigns = Campaigns::at(root.join("settings.json"));
+        campaigns.register_module(module.clone()).unwrap();
+        library.open_entry(0);
+        let press = |library: &mut Library, campaigns: &mut Campaigns| {
+            let ticket = library.renamed_links.record_ticketed(offer.clone());
+            let parsed = crate::link_rename::PARSED.get();
+            library.press_footer(
+                Press {
+                    id: LibraryPress::UpdateLinks,
+                    ticket: Some(ticket),
+                },
+                &ctx,
+                campaigns,
+            );
+            library.wait_for_load();
+            assert_eq!(
+                crate::link_rename::PARSED.get(),
+                parsed,
+                "the press parses no note"
+            );
+            assert!(
+                fs::read_to_string(root.join("Pier.md"))
+                    .unwrap()
+                    .contains("[[Watch]]"),
+                "the worker writes nothing"
+            );
+        };
+        // Leaving the page drops the answer without consuming the offer.
+        press(&mut library, &mut campaigns);
+        library.cancel_link_check();
+        library.begin(&ctx, &mut campaigns);
+        assert!(library.renamed_links.get(&owner).is_some());
+        assert!(library.link_edits.is_empty());
+
+        // A delayed check belongs to the reader that started it.
+        press(&mut library, &mut campaigns);
+        library.open_entry(1);
+        library.begin(&ctx, &mut campaigns);
+        assert!(library.error.is_none());
+        assert!(
+            library.renamed_links.get(&owner).is_some(),
+            "another reader cannot use the offer"
+        );
+        library.open_entry(0);
+
+        press(&mut library, &mut campaigns);
+        library
+            .loaded
+            .as_mut()
+            .unwrap()
+            .edit(3, |note| note.path = "Moved.md".into());
+        library.begin(&ctx, &mut campaigns);
+        assert!(
+            library.renamed_links.get(&owner).is_some(),
+            "a catalogue change cancels the check"
+        );
+
+        press(&mut library, &mut campaigns);
+        library.renamed_links.record(offer.clone());
+        library.begin(&ctx, &mut campaigns);
+        assert!(
+            library.link_edits.is_empty(),
+            "a replaced offer cannot write"
+        );
+
+        let duplicate = note("Watch", "");
+        press(&mut library, &mut campaigns);
+        library.begin(&ctx, &mut campaigns);
+        assert!(
+            library.error.take().is_some(),
+            "a new file took the old name"
+        );
+        fs::remove_file(root.join(duplicate.path)).unwrap();
+        press(&mut library, &mut campaigns);
+        fs::write(root.join("Ward.md"), "Outside change").unwrap();
+        library.begin(&ctx, &mut campaigns);
+        assert!(
+            library.error.take().is_some(),
+            "the source changed after the check"
+        );
+        fs::write(root.join("Ward.md"), &offer.source.text).unwrap();
+        press(&mut library, &mut campaigns);
+        fs::write(root.join("Road.md"), "Outside words").unwrap();
+        library.begin(&ctx, &mut campaigns);
+        library.wait_for_load();
+        library.begin(&ctx, &mut campaigns);
+        assert_eq!(library.open_link_owner().as_ref(), Some(&owner));
+        assert!(
+            fs::read_to_string(root.join("Pier.md"))
+                .unwrap()
+                .contains("[[Ward]]")
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("Road.md")).unwrap(),
+            "Outside words"
+        );
+        assert!(
+            library
+                .error
+                .as_ref()
+                .is_some_and(|e| e.words().contains("Road.md")),
+            "a skipped file stays named through the reload"
+        );
+        let result = library
+            .link_edits
+            .get(&owner)
+            .expect("the renamed entry owns the result");
+        assert_eq!(result.value().edits.files(), 1);
+        let ticket = result.ticket_for_caller_test();
+        let edited = std::mem::take(&mut library.content_changed).lookup;
+        library.press_footer(
+            Press {
+                id: LibraryPress::UndoLinks,
+                ticket: Some(ticket),
+            },
+            &ctx,
+            &mut campaigns,
+        );
+        use crate::lookup::Changed::Everything;
+        assert_eq!(
+            (edited, library.content_changed.lookup),
+            (Everything, Everything),
+            "a package link edit and its Undo refresh Lookup even without a campaign"
+        );
     }
 
     #[test]

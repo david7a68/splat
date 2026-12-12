@@ -1,5 +1,6 @@
-//! The run strip above every other page while a run is open: the round, whose turn it is and who is next; Undo, Next turn and Back to run;
+//! The run strip above every other page while a run is open: the round, whose turn it is and who is next; Undo, Next turn and Back to fight;
 //! and what needs the DM: Not saved, a stopped sync, a sync error or a conflict.
+use crate::encounter_run::Phase;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::{Page, party};
 use gpui::{
@@ -25,10 +26,10 @@ pub(crate) fn render_strip(
         return div().into_any_element();
     };
     let strip = run.strip();
-    let title = if strip.running {
-        format!("Round {}", strip.round)
-    } else {
-        format!("{} · {}", run.state_words(false), strip.name)
+    let back = match run.state.phase {
+        Phase::Setup => "Back to setup",
+        Phase::Running => "Back to fight",
+        Phase::Ended { .. } => "Back to results",
     };
     let mut line = strip_scope()
         .surface(div().id("run-strip"))
@@ -44,34 +45,43 @@ pub(crate) fn render_strip(
         .bg(c.current_row)
         .child(
             div()
-                .flex_none()
-                .ty(Type::Heading)
-                .text_color(c.text)
-                .child(title),
-        );
+                .id("run-strip-encounter")
+                .min_w_0()
+                .child(kit::text::one_line(
+                    Type::Heading,
+                    c.text,
+                    strip.name.clone(),
+                ))
+                .with_tooltip(strip.name.clone()),
+        )
+        .child(kit::text(Type::Strong, c.text, run.state_words(false)).flex_none());
     if strip.running {
         let turn = strip.current.clone().unwrap_or_else(|| "?".to_owned());
         line = line.child(
             div()
+                .id("run-strip-current")
                 .min_w_0()
                 .ty(Type::Name)
                 .text_color(c.turn.current)
                 .truncate()
-                .child(format!("{turn}\u{2019}s turn")),
+                .child(format!("{turn}\u{2019}s turn"))
+                .with_tooltip(turn),
         );
         if let Some(next) = &strip.next {
             line = line.child(
                 div()
+                    .id("run-strip-next")
                     .min_w_0()
                     .ty(Type::Small)
                     .text_color(c.turn.next)
                     .truncate()
-                    .child(format!("Next: {next}")),
+                    .child(format!("Next: {next}"))
+                    .with_tooltip(next.clone()),
             );
         }
     }
     line = line.child(div().flex_1());
-    // The strip reads from its right edge: Next turn, Back to run, Not saved, Sync stopped, a sync
+    // The strip reads from its right edge: Next turn, Back to fight, Not saved, Sync stopped, a sync
     // error, a conflict. Left to right that is the reverse.
     if let Some(name) = &strip.conflict {
         let full = format!("Sync conflict: {name}");
@@ -111,7 +121,7 @@ pub(crate) fn render_strip(
         )));
     }
     line = line.child(
-        kit::Button::secondary("run-strip-back", "Back to run")
+        kit::Button::secondary("run-strip-back", back)
             .density(Density::Read)
             .on_click(cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
                 root.show_page(Page::Run, cx);

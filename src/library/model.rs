@@ -1393,9 +1393,13 @@ impl Library {
                     self.error = Some(error.into());
                 }
             }
+            (LibraryPress::UpdateLinks, _) => {
+                if let Some(ticket) = press.ticket {
+                    self.check_links(ticket, ctx);
+                }
+            }
             _ => self.apply_footer_press(press, campaigns),
         }
-        let _ = ctx;
     }
 
     /// Undo remove: the entry comes back with its draft, as the empty reader's footer gives it.

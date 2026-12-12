@@ -438,6 +438,10 @@ impl LibraryIndex {
         self.refresh_places(loaded, also);
     }
 
+    pub fn revision(&self) -> crate::design::memo::Revision {
+        self.revision
+    }
+
     /// Apply the same document change to both search indexes.
     fn update_search(
         &mut self,
@@ -1595,6 +1599,24 @@ mod tests {
             );
             asked.push((work.0, work.1, found.len()));
             reads.push(asked);
+
+            // The first link count after a change parses just the linking note.
+            let _ = loaded.users();
+            let linker = loaded
+                .notes
+                .iter()
+                .position(|note| note.owner.root().is_some())
+                .unwrap();
+            loaded.edit(linker, |note| {
+                note.text = crate::design::memo::Revised::new("[[Zephyr Runner]]".into());
+            });
+            let parsed = crate::link_rename::PARSED.get();
+            assert_eq!(loaded.rename_link_count("Zephyr Runner", "Zephyr"), 1);
+            assert_eq!(
+                crate::link_rename::PARSED.get() - parsed,
+                1,
+                "only one linker at {count} notes"
+            );
         }
         assert_eq!(
             reads[0], reads[1],

@@ -6,7 +6,7 @@ mod list;
 pub(crate) mod sheet;
 pub(crate) mod sync_editor;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::gui::kit::{self, Button, Link};
 use crate::gui::theme::colors;

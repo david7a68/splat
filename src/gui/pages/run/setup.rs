@@ -1,8 +1,9 @@
 //! The Setup phase: the title, Roll NPCs
 //! and Begin combat with its reason, Add to fight and Undo; each participant's row with its
 //! initiative, Roll, tie moves, place, Absent and menu; the message footer; Close run.
-use super::{Side, on_command, on_run, panel, plain, run_title, save_status};
+use super::{Side, on_command, on_run, panel, plain, roster, save_status};
 use crate::encounter_run::{Command, Panel, Participant, Run, start, view};
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -56,7 +57,10 @@ pub(super) fn render(
                 .min_h_0()
                 .child(
                     panel::group_drop_zone(kit::v_flex().flex_1().min_h_0(), "run-setup-drop", cx)
-                        .child(kit::scroll_column("run-setup-rows", rows(run, cx))),
+                        .child(kit::scroll_column(
+                            "run-setup-rows",
+                            rows(run, width >= px(theme::RUN_LARGE.max_width), cx),
+                        )),
                 )
                 .children(message_footer(run, cx)),
         )
@@ -104,10 +108,11 @@ fn header(
     let blocked = run.setup_blocked();
     let default_roll = run.initiative.grouping;
     let tied = run.tied_count();
-    let mut title = kit::v_flex()
-        .flex_1()
-        .min_w_0()
-        .child(run_title(run, run.state_words(false)));
+    let mut title =
+        kit::v_flex()
+            .flex_1()
+            .min_w_0()
+            .child(kit::text::one_line(Type::Title, c.text, "Setup"));
     if tied > 0 {
         let words = crate::design::count(tied, "tied", "tied");
         title = title.child(kit::target(
@@ -231,6 +236,11 @@ fn header(
         .flex_none()
         .gap(theme::XS)
         .pb(theme::XS)
+        .child(
+            super::header::path(run, cx)
+                .child(div().flex_1())
+                .child(panel::fight_tabs(run, cx)),
+        )
         .child(first)
         .child(ready)
         .child(
@@ -264,13 +274,24 @@ fn roster_faults(run: &Run) -> Vec<AnyElement> {
 }
 
 /// The rows, under their `INITIATIVE` label.
-fn rows(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+fn rows(run: &Run, wide: bool, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let c = colors();
     let mut column = kit::v_flex().w_full().child(
         kit::flex_row()
             .h(px(28.0))
             .items_end()
-            .child(div().flex_1())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pl(theme::S)
+                    .overflow_hidden()
+                    .child(kit::label("PARTICIPANTS", run.state.participants.len())),
+            )
+            .when(wide, |line| {
+                line.child(stats(None))
+                    .child(div().w(ROLL_WIDTH).flex_none())
+            })
             .child(div().w(px(SLOTS_RIGHT)).flex_none().child(kit::text(
                 Type::Label,
                 c.muted,
@@ -292,18 +313,67 @@ fn rows(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
         }
     }
     for (index, &place) in places.iter().enumerate() {
-        column = column.child(row(run, index, place, everyone_set, cx));
+        column = column.child(row(run, index, place, everyone_set, wide, cx));
     }
     column
 }
 
+const ROLL_WIDTH: gpui::Pixels = px(64.0);
+
+/// Keep the same columns as combat where there is room. The headings
+/// and the cells share one layout, even for a PC without a Roll button.
+fn stats(row: Option<&Participant>) -> gpui::Div {
+    let c = colors();
+    let number = |name: &'static str, value: Option<i64>| {
+        let text = if row.is_some() {
+            kit::text(
+                Type::Numeral,
+                c.muted,
+                value.map_or_else(|| "—".to_owned(), |n| n.to_string()),
+            )
+        } else {
+            kit::text(Type::Label, c.muted, name)
+        };
+        div().w(theme::L * 2.5).flex_none().child(text)
+    };
+    kit::h_flex()
+        .flex_none()
+        .child(number("AC", row.and_then(|p| p.armor_class)))
+        .child(if let Some(p) = row {
+            number("PP", roster::perception(p)).into_any_element()
+        } else {
+            number("PP", None)
+                .id("run-setup-pp")
+                .with_tooltip("Passive Perception")
+                .into_any_element()
+        })
+        .child(div().w(theme::L * 8.5).flex_none().child(match row {
+            Some(p) => roster::life(p, theme::RUN_COMPACT),
+            None => kit::text(Type::Label, c.muted, "HP"),
+        }))
+}
+
 /// The room from the initiative field's left: the field (`roster::INITIATIVE_FIELD`), tie,
 /// place, Absent and the menu.
-const SLOTS_RIGHT: f32 = 48.0 + 56.0 + 36.0 + 100.0 + 28.0 + 16.0;
+const SLOTS_RIGHT: f32 = 48.0 + 56.0 + 36.0 + 100.0 + 36.0;
+
+/// A row's key for Shift+F10 while the keyboard is inside it.
+pub(super) const ROW_KEY: &str = "RunSetupRow";
 
 /// The Setup menu of the row with this key: its button and Shift+F10 (`keys`) open it.
 pub(super) fn row_menu_id(key: &str) -> ElementId {
     ElementId::Name(format!("run-setup-menu-{key}").into())
+}
+
+/// Selecting a name or its details replaces fight notes with the participant's card.
+/// Keep the correction tools open while the DM works down the list.
+fn select(run: &mut Run, index: usize) {
+    run.selected = index;
+    if matches!(run.panel, Panel::Encounter | Panel::Log | Panel::Groups) {
+        run.panel = Panel::Reference;
+    }
+    run.close_lookup |= run.hide_panel;
+    run.return_focus = run.lookup_open && !run.hide_panel;
 }
 
 /// One participant's row in setup; `place` is its place in the order once every present row
@@ -313,11 +383,16 @@ fn row(
     index: usize,
     place: Option<usize>,
     everyone_set: bool,
+    wide: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let p = &run.state.participants[index];
-    let selected = run.panel == Panel::Record && run.selected == index;
-    let detail = detail_line(run, p);
+    let selected = run.selected == index
+        && matches!(
+            run.panel,
+            Panel::Reference | Panel::Conditions | Panel::Record
+        );
+    let detail = detail_line(run, p, wide);
     let name = p.name.clone();
     let row_name = format!(
         "{name} · {}",
@@ -329,8 +404,12 @@ fn row(
     );
     // The name shares its line with the controls, and the detail line runs under the whole row, so
     // a narrow roster gives the name the room and nothing overlaps (`setup_row`).
+    let label_id = ElementId::Name(format!("run-setup-row-{}", p.key).into());
     let label = div()
-        .id(ElementId::Name(format!("run-setup-row-{}", p.key).into()))
+        .id(label_id.clone())
+        .role(gpui::Role::Button)
+        .aria_label(row_name.clone())
+        .aria_selected(selected)
         .flex()
         .flex_col()
         .justify_center()
@@ -339,11 +418,8 @@ fn row(
         .min_h(Density::Scan.control())
         .px(theme::S)
         .cursor_pointer()
-        .child(kit::body_text(name.clone()))
-        .on_click(on_run(cx, move |run| {
-            run.selected = index;
-            run.return_focus = run.lookup_open;
-        }));
+        .child(kit::text(Type::Name, colors().text, name.clone()))
+        .on_click(on_run(cx, move |run| select(run, index)));
     let detail = div()
         .id(ElementId::Name(
             format!("run-setup-detail-{}", p.key).into(),
@@ -367,15 +443,13 @@ fn row(
                         .chain(std::iter::once(kit::text(Type::Small, color, words)))
                 }),
         )
-        .on_click(on_run(cx, move |run| {
-            run.selected = index;
-            run.return_focus = run.lookup_open;
-        }));
+        .on_click(on_run(cx, move |run| select(run, index)));
     let label = kit::target(kit::target(label, row_name), name.clone());
+    let label = kit::focus::stop(label, label_id, None, kit::focus::Ring::Border);
     let detail = kit::target(detail, format!("Detail of {name}"));
     // Party rows give up their Roll slot to the name (`setup_slots`).
     let roll = p.npc.then(|| {
-        div().w(px(64.0)).flex_none().child(
+        div().w(ROLL_WIDTH).flex_none().child(
             kit::Button::quiet(
                 ElementId::Name(format!("run-setup-roll-{}", p.key).into()),
                 "Roll",
@@ -522,6 +596,10 @@ fn row(
         .w_full()
         .pt(theme::XS)
         .child(label)
+        .when(wide, |line| line.child(stats(Some(p))))
+        .when(wide && !p.npc, |line| {
+            line.child(div().w(ROLL_WIDTH).flex_none())
+        })
         .children(roll)
         .child(initiative)
         .child(tie)
@@ -534,7 +612,10 @@ fn row(
         ))
         .child(div().w(px(100.0)).flex_none().child(absent))
         .child(menu);
+    let mut context = gpui::KeyContext::default();
+    context.set(ROW_KEY, p.key.clone());
     let mut block = kit::v_flex()
+        .key_context(context)
         .w_full()
         .relative()
         .when(selected, kit::selected_look)
@@ -582,7 +663,7 @@ fn row(
 
 /// The detail under a setup row's name: side, HP, temp HP, AC, HP state, conditions; a line
 /// that could not be read and Absent first.
-fn detail_line(run: &Run, p: &Participant) -> Vec<(String, gpui::Hsla)> {
+fn detail_line(run: &Run, p: &Participant, wide: bool) -> Vec<(String, gpui::Hsla)> {
     let c = colors();
     let display = |value: Option<i64>| value.map_or_else(|| "—".to_owned(), |n| n.to_string());
     let mut parts = Vec::new();
@@ -595,15 +676,15 @@ fn detail_line(run: &Run, p: &Participant) -> Vec<(String, gpui::Hsla)> {
     if !p.tag.is_empty() {
         parts.push((format!("Tag: {}", p.tag), c.text));
     }
-    let mut numbers = format!(
-        "{} · HP {}",
-        crate::design::reader::human_label(&p.side),
-        splat_party::combat_sync::fraction(display(p.hp()), display(p.max_hp))
-    );
-    if p.temporary_hp > 0 {
-        numbers.push_str(&format!(" +{} temp", p.temporary_hp));
+    let mut numbers = crate::design::reader::human_label(&p.side);
+    if !wide {
+        let hp = splat_party::combat_sync::fraction(display(p.hp()), display(p.max_hp));
+        numbers.push_str(&format!(" · HP {hp}"));
+        if p.temporary_hp > 0 {
+            numbers.push_str(&format!(" +{} temp", p.temporary_hp));
+        }
+        numbers.push_str(&format!(" · AC {}", display(p.armor_class)));
     }
-    numbers.push_str(&format!(" · AC {}", display(p.armor_class)));
     parts.push((numbers, c.muted));
     if let Some((_, word, color)) = crate::design::hp_word(p.hp(), p.max_hp) {
         parts.push((word.to_owned(), crate::gui::theme::color(color)));

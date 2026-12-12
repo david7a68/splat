@@ -1,6 +1,5 @@
-//! The Running phase: the header, the roster with its notices and
-//! message footer, the action line while the panel is hidden, the dock and the footer, with the
-//! run's panel beside them.
+//! A live roster, its notices and optional Log or Prep beside the selected card.
+//! With Lookup or Notes in the side column, move the controls below the list.
 use super::{Side, dock, footer, header, on_run, panel, roster};
 use crate::encounter_run::{Panel, view};
 use crate::gui::{SplatRoot, icons, kit, theme};
@@ -38,21 +37,14 @@ pub(super) fn render(
         .is_some_and(|run| std::mem::take(&mut run.scroll_to_selected));
     let resized = root.pages.run.roster_room != Some(height);
     root.pages.run.roster_room = Some(height);
-    let Some(hide_panel) = root.app.encounters.run().map(|run| run.hide_panel) else {
+    let Some(run) = root.app.encounters.run() else {
         return div().into_any_element();
     };
+    let hide_panel = run.hide_panel;
     let roster_width = if hide_panel {
         (room - theme::M).min(px(theme::RUN_LARGE.max_width))
     } else {
         room - side - theme::M
-    };
-    // `E` opens the dock's Effect line while the dock has room for Effect, else the Conditions
-    // tab's field: the dock's room decides it each frame.
-    if let Some(run) = root.app.encounters.run_mut() {
-        run.effect_in_dock = dock::effect_fits(roster_width);
-    }
-    let Some(run) = root.app.encounters.run() else {
-        return div().into_any_element();
     };
     // The roster's box as it was laid out last frame; before the first, an estimate.
     let measured = root.pages.run.roster_box.get();
@@ -61,9 +53,9 @@ pub(super) fn render(
     } else {
         f32::from(height)
             - (theme::RUN_REGULAR.hp * 1.6).max(36.0)
+            - f32::from(Density::Scan.control())
             - 32.0
-            - view::DOCK_HEIGHT
-            - FOOTER_HEIGHT
+            - if hide_panel { view::DOCK_HEIGHT } else { 0.0 }
             - if hide_panel {
                 crate::rolls::BAR_BUTTONS + 4.0
             } else {
@@ -86,8 +78,14 @@ pub(super) fn render(
         },
         window,
     );
-    let scale = plan.scale;
+
     let handle = root.pages.run.roster_scroll.clone();
+    let roster_focus = root
+        .pages
+        .run
+        .roster_focus
+        .get_or_insert_with(|| cx.focus_handle().tab_stop(true))
+        .clone();
     let spans = plan.spans(&order);
     let list_height = if plan.overflow {
         plan.room - view::OVERFLOW_LINE
@@ -157,7 +155,8 @@ pub(super) fn render(
             .h_full()
             .w(roster_width)
             .flex_none()
-            .child(header::live(run, roster_width, scale, window, cx))
+            .child(header::live(run, roster_width, window, cx))
+            .child(roster::labels(&plan, order.len()))
             .child(
                 kit::v_flex()
                     .relative()
@@ -201,7 +200,7 @@ pub(super) fn render(
                             )
                             .child(
                                 panel::group_drop_zone(
-                                    kit::v_flex().flex_1().min_h_0(),
+                                    kit::v_flex().flex_1().min_h_0().track_focus(&roster_focus),
                                     "run-roster-drop",
                                     cx,
                                 )
@@ -223,8 +222,46 @@ pub(super) fn render(
                     }),
             )
             .children(compact)
-            .child(dock::render(run, roster_width, cx))
-            .child(footer::live(run, cx));
+            .when(matches!(run.panel, Panel::Log | Panel::Encounter), |page| {
+                let scroll = root.pages.run.panel_scroll(&format!(
+                    "run-panel-body-{:?}-{}",
+                    run.panel, run.state.participants[run.selected].key
+                ));
+                let (title, body) = if run.panel == Panel::Log {
+                    ("Combat log", panel::log(run, cx))
+                } else {
+                    ("Encounter prep", panel::prep(run, Some(&scroll), cx))
+                };
+                page.child(
+                    kit::v_flex()
+                        .flex_none()
+                        .h(height * 0.32)
+                        .child(kit::rule())
+                        .child(
+                            kit::h_flex()
+                                .justify_between()
+                                .child(kit::text(Type::Heading, colors().text, title))
+                                .child(
+                                    kit::IconButton::new(
+                                        "run-close-reference",
+                                        icons::CLOSE,
+                                        "Close reference",
+                                    )
+                                    .on_click(on_run(cx, |run| run.panel = Panel::Reference)),
+                                ),
+                        )
+                        .child(kit::scroll::scroll_column_with(
+                            "run-reference",
+                            &scroll,
+                            body,
+                        )),
+                )
+            })
+            .when(hide_panel, |page| {
+                page.child(dock::render(run, roster_width, cx))
+                    .child(dock::dice(run, cx))
+            })
+            .when(run.ending, |page| page.child(footer::live(run, cx)));
     let mut page = kit::flex_row().size_full().child(main);
     if !hide_panel {
         let panel = panel::render(root, run, side, arrivals, window, cx);

@@ -1539,20 +1539,17 @@ impl Markdown {
             match &kept.hidden_rows {
                 Some((key, hidden)) if *key == made => hidden.clone(),
                 _ => {
-                    // The first row whose source starts at or after `at`.
-                    let row_of = |at: usize| {
-                        rows.partition_point(|row| {
-                            row.source.as_ref().is_some_and(|source| source.start < at)
-                        })
+                    let hidden = placed::Hidden {
+                        ranges: Rc::new(
+                            folds
+                                .hidden
+                                .iter()
+                                .map(|(_, body)| rows::in_range(rows, body))
+                                .filter(|rows| !rows.is_empty())
+                                .collect(),
+                        ),
+                        end: rows::first_from(rows, self.end.unwrap_or(self.source.len())),
                     };
-                    let hidden = placed::Hidden(Rc::new(
-                        folds
-                            .hidden
-                            .iter()
-                            .map(|(_, body)| row_of(body.start)..row_of(body.end))
-                            .filter(|rows| !rows.is_empty())
-                            .collect(),
-                    ));
                     kept.hidden_rows = Some((made, hidden.clone()));
                     hidden
                 }
@@ -2058,16 +2055,8 @@ impl RenderOnce for Markdown {
                 // The row whose source holds the byte; the line's own top comes from the drawn
                 // words once the row is built (`placed::Jump::line`).
                 jump::Want::Line(at) => {
-                    let row = rows
-                        .partition_point(|row| {
-                            row.source
-                                .as_ref()
-                                .is_some_and(|source| source.start <= *at)
-                        })
-                        .saturating_sub(1)
-                        .clamp(first, end.max(first + 1) - 1);
-                    return (first < end).then(|| placed::Jump {
-                        row,
+                    return Some(placed::Jump {
+                        row: rows::containing(&rows, first..end, *at)?,
                         below: px(0.0),
                         line: Some(*at),
                         want: want.clone(),

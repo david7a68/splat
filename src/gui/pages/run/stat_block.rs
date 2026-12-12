@@ -1,9 +1,6 @@
-//! The Stat block tab: the Reader's entry
-//! view in run mode, so the run's creature reads as it does in the Library and Lookup, with the
-//! run's live AC, HP and initiative over the printed ones, and its actions as tiles that arm
-//! (Ctrl+1 to 9) and roll for its row. Above it: the loot on the card, a sheet's read-only line
-//! and what the encounter or group changed. Under it, pinned at the panel's bottom: a snapshot
-//! whose file changed, went or cannot be read, with `Read the new version`.
+//! Show the participant's starting snapshot with the values of this fight.
+//! The Reader shares the parsed entry with the live card. Keep snapshot
+//! warnings visible while the DM scrolls its actions and spells.
 use crate::encounter_run::{Participant, Run, view};
 use crate::gui::pages::reader::entry::{self, EntryView, Source};
 use crate::gui::{SplatRoot, icons, kit, theme};
@@ -25,6 +22,7 @@ pub(super) fn render(
     run: &Run,
     index: usize,
     panel_scroll: &gpui::ScrollHandle,
+    reading: &entry::combat::Reading,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -104,6 +102,37 @@ pub(super) fn render(
         );
         move |link, window, cx| open(link, window, cx)
     });
+    let view = if run.state.phase == crate::encounter_run::Phase::Running {
+        column = column.pr(theme::XS);
+        let key = p.key.clone();
+        let id = run.id();
+        let change = kit::on_edit(cx, move |root, press: &entry::combat::Change| {
+            let Some(run) = root.app.encounters.run_mut().filter(|run| run.id() == id) else {
+                return;
+            };
+            let Some((row, p)) = run
+                .state
+                .participants
+                .iter()
+                .enumerate()
+                .find(|(_, p)| p.key == key)
+            else {
+                return;
+            };
+            let Some(at) = p.conditions.iter().position(|c| c == &press.condition) else {
+                return;
+            };
+            use crate::encounter_run::Command;
+            run.run_command(if press.restore {
+                Command::Refill(row, at)
+            } else {
+                Command::Spend(row, at)
+            });
+        });
+        view.combat(reading.card(&p.conditions, move |press, w, cx| change(press, w, cx)))
+    } else {
+        view
+    };
     column
         .child(RunReader {
             view,

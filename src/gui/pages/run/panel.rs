@@ -1,6 +1,5 @@
-//! The run's own panel beside the roster: the selected participant's name or `This fight · …`, the tabs, the death
-//! saves and a sync conflict, then the tab's body: the stat block or sheet with its action
-//! tiles, Conditions, Correct, Log, Prep, or Arrivals.
+//! The selected card and the views that run beside the roster. Setup keeps
+//! its tabs. Live play has pinned controls around a scrolling document.
 use super::{on_command, on_run};
 use crate::design::outcome::plain::PlainLine;
 use crate::encounter_run::{Command, MAX_FROM_SHEET, Panel, Participant, Phase, Run, view};
@@ -119,8 +118,13 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let fight = matches!(run.panel, Panel::Log | Panel::Encounter | Panel::Groups);
-    let index = if run.panel == Panel::Reference {
+    let live = run.state.phase == Phase::Running;
+    let panel = match run.panel {
+        Panel::Log | Panel::Encounter if live => Panel::Reference,
+        panel => panel,
+    };
+    let fight = matches!(panel, Panel::Log | Panel::Encounter | Panel::Groups);
+    let index = if panel == Panel::Reference {
         run.panel_row()
     } else {
         run.selected
@@ -138,25 +142,91 @@ pub(super) fn render(
     let inner = width - theme::L - theme::HAIRLINE_WIDTH;
     // A long name gives up whole words, keeping its copy number.
     let shown = super::measure::fit_name(window, Type::Title, &title, inner);
-    let mut top = kit::v_flex()
-        .flex_none()
-        .child(
-            div()
-                .id("run-panel-title")
-                .ty(Type::Title)
-                .text_color(c.text)
-                .truncate()
-                .child(shown)
-                .with_tooltip(title.clone()),
-        )
-        .child(tabs(
-            run,
-            if is_sheet { "Sheet" } else { "Stat block" },
-            inner,
-            window,
-            cx,
-        ))
-        .child(kit::rule());
+    let mut top = if live {
+        let mut top = kit::v_flex().flex_none();
+        if panel != Panel::Groups {
+            top = top
+                .child(super::dock::render(run, inner, cx))
+                .child(kit::rule());
+        }
+        if panel == Panel::Reference && !(run.sheet.is_some() && run.sheet_for == Some(index)) {
+            let scroll = root
+                .pages
+                .run
+                .panel_scroll(&format!("run-panel-body-{:?}-{}", panel, p.key));
+            let mut reading = root.pages.run.card.borrow_mut();
+            reading.select(run.id(), &p.key, run.revision.revision());
+            top = top.children(reading.shortcuts(&scroll, |name| {
+                kit::Button::quiet(ElementId::Name(format!("run-jump-{name}").into()), name)
+            }));
+            if let Some(armed) = run.armed_view() {
+                top = top.child(armed_line(&armed, cx));
+            }
+        }
+        if panel != Panel::Reference {
+            let label = match panel {
+                Panel::Record => "Correct",
+                Panel::Conditions => "Conditions",
+                _ => "Add to fight",
+            };
+            top = top.child(
+                kit::h_flex()
+                    .justify_between()
+                    .child(kit::text(Type::Heading, c.text, label))
+                    .child(
+                        kit::IconButton::new(
+                            "run-back-to-creature",
+                            icons::CLOSE,
+                            if is_sheet { "Sheet" } else { "Stat block" },
+                        )
+                        .on_click(on_run(cx, |run| run.panel = Panel::Reference)),
+                    ),
+            );
+        } else if index != run.selected {
+            top = top.child(kit::text(
+                Type::Strong,
+                c.accent,
+                format!("Rolling for {title}"),
+            ));
+        }
+        top
+    } else {
+        kit::v_flex()
+            .flex_none()
+            .child(
+                kit::h_flex()
+                    .gap(theme::S)
+                    .child(
+                        div()
+                            .id("run-panel-title")
+                            .flex_1()
+                            .min_w_0()
+                            .ty(Type::Title)
+                            .text_color(if fight { c.text } else { c.accent })
+                            .truncate()
+                            .child(shown)
+                            .with_tooltip(title.clone()),
+                    )
+                    .when(fight, |line| {
+                        line.child(
+                            kit::IconButton::new(
+                                "run-back-to-creature",
+                                icons::CLOSE,
+                                if is_sheet { "Sheet" } else { "Stat block" },
+                            )
+                            .on_click(on_run(cx, |run| run.panel = Panel::Reference)),
+                        )
+                    }),
+            )
+            .when(!fight, |top| {
+                top.child(participant_tabs(
+                    run,
+                    if is_sheet { "Sheet" } else { "Stat block" },
+                    cx,
+                ))
+            })
+            .child(kit::rule())
+    };
     if run.state.phase == Phase::Setup {
         top = top.children(sync_block(run, cx));
     }
@@ -171,12 +241,12 @@ pub(super) fn render(
         body = body.child(conflicts(index, None, sync, cx));
     }
     // The stat block's notice is the panel's footer, so the stat block keeps its top.
-    let stat_block = run.panel == Panel::Reference
+    let stat_block = panel == Panel::Reference
         && !(run.sheet.is_some() && run.sheet_for == Some(index))
         && p.definition.path != "Made up in this fight";
     let footer = if stat_block {
         super::stat_block::footer(run, index, cx)
-    } else if run.panel == Panel::Record && !fight {
+    } else if panel == Panel::Record && !fight {
         // This row's sync result (a rest D&D Beyond took, or one Stop sync dropped).
         crate::gui::pages::party::sync_editor::result(
             crate::gui::pages::party::sync_editor::Host::Run(index),
@@ -187,7 +257,7 @@ pub(super) fn render(
     } else {
         Vec::new()
     };
-    body = match run.panel {
+    body = match panel {
         Panel::Reference => body.child(reference(root, run, index, cx)),
         Panel::Conditions => body.child(conditions(
             run,
@@ -205,14 +275,14 @@ pub(super) fn render(
                 &root
                     .pages
                     .run
-                    .panel_scroll(&format!("run-panel-body-{:?}-{}", run.panel, p.key)),
+                    .panel_scroll(&format!("run-panel-body-{:?}-{}", panel, p.key)),
             ),
             cx,
         )),
         // Its own list, below (`arrivals_list`).
         Panel::Groups => body,
     };
-    let footer = if run.panel == Panel::Groups {
+    let footer = if panel == Panel::Groups {
         arrivals_footer(arrival_lines, cx)
     } else {
         footer
@@ -232,10 +302,10 @@ pub(super) fn render(
         .border_color(c.hairline)
         .child(top)
         .child(div().flex_1().min_h_0().pt(theme::S).child({
-            if run.panel == Panel::Groups {
+            if panel == Panel::Groups {
                 arrivals_list(root, run, inner, cx)
             } else {
-                let id = format!("run-panel-body-{:?}-{}", run.panel, p.key);
+                let id = format!("run-panel-body-{:?}-{}", panel, p.key);
                 let scroll = root.pages.run.panel_scroll(&id);
                 kit::scroll::scroll_column_with(ElementId::Name(id.into()), &scroll, body)
                     .into_any_element()
@@ -253,93 +323,63 @@ pub(super) fn render(
                     .children(footer),
             )
         })
+        .when(live && panel != Panel::Groups, |panel| {
+            panel.child(super::dock::dice(run, cx))
+        })
         .into_any_element()
 }
 
-/// `This fight · Log` and the other fight tabs' titles.
+/// Setup separates the two views of this fight from the tools for one row.
 pub(super) fn fight_title(panel: Panel) -> &'static str {
     match panel {
-        Panel::Log => "This fight · Log",
-        Panel::Encounter => "This fight · Prep",
-        Panel::Groups => "This fight · Arrivals",
+        Panel::Log => "Combat log",
+        Panel::Encounter => "Encounter prep",
+        Panel::Groups => "Add to fight",
         _ => "This fight",
     }
 }
 
-/// The participant's tabs, then the fight's (`panel_tabs`). When both do not fit in `room`, the
-/// fight's tabs become a `Fight` menu, underlined in the accent while one of them shows.
-fn tabs(
+pub(super) fn fight_tabs(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+    tabs(
+        run,
+        "run-panel-fight-tabs",
+        ["Log", "Prep"],
+        [Panel::Log, Panel::Encounter],
+        cx,
+    )
+}
+
+fn participant_tabs(
     run: &Run,
     reference: &'static str,
-    room: Pixels,
-    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
-    const PARTICIPANT: [Panel; 3] = [Panel::Reference, Panel::Conditions, Panel::Record];
-    const FIGHT: [(Panel, &str); 2] = [(Panel::Log, "Log"), (Panel::Encounter, "Prep")];
-    let chosen = |list: &[Panel]| {
-        list.iter()
-            .position(|panel| *panel == run.panel)
-            .unwrap_or(usize::MAX)
-    };
-    let participant_words = [reference, "Conditions", "Correct"];
-    let width = |words: &mut dyn Iterator<Item = &str>| {
-        words
-            .map(|label| super::measure::width(window, Type::Strong, label) + theme::L)
-            .fold(px(0.0), |sum, one| sum + one)
-    };
-    let fits = width(&mut participant_words.iter().copied())
-        + width(&mut FIGHT.iter().map(|(_, label)| *label))
-        + theme::L
-        <= room;
-    let participant =
-        kit::Segmented::new("run-panel-tabs", participant_words, chosen(&PARTICIPANT)).on_select(
-            kit::on_edit(cx, |root, at: &usize| {
-                if let Some(run) = root.app.encounters.run_mut() {
-                    run.panel = PARTICIPANT[*at];
-                }
-            }),
-        );
-    let fight: AnyElement = if fits {
-        let panels: Vec<Panel> = FIGHT.iter().map(|(panel, _)| *panel).collect();
-        kit::Segmented::new(
-            "run-panel-fight-tabs",
-            FIGHT.map(|(_, label)| label),
-            chosen(&panels),
-        )
-        .on_select(kit::on_edit(cx, |root, at: &usize| {
-            if let Some(run) = root.app.encounters.run_mut() {
-                run.panel = FIGHT[*at].0;
-            }
-        }))
-        .into_any_element()
-    } else {
-        let current = FIGHT.iter().any(|(panel, _)| *panel == run.panel);
-        let mut menu = kit::MenuButton::new(
-            "run-panel-fight-menu",
-            kit::Button::quiet("run-panel-fight", "Fight")
-                .icon(icons::DOWN)
-                .name("Fight menu")
-                .density(Density::Read),
-        );
-        for (panel, label) in FIGHT {
-            menu = menu.item(
-                kit::MenuItem::new(label)
-                    .checked(run.panel == panel)
-                    .on_click(on_run(cx, move |run| run.panel = panel)),
-            );
+    tabs(
+        run,
+        "run-panel-tabs",
+        [reference, "Conditions", "Correct"],
+        [Panel::Reference, Panel::Conditions, Panel::Record],
+        cx,
+    )
+}
+
+fn tabs<const N: usize>(
+    run: &Run,
+    id: &'static str,
+    labels: [&'static str; N],
+    panels: [Panel; N],
+    cx: &mut Context<SplatRoot>,
+) -> kit::Segmented {
+    let chosen = panels
+        .iter()
+        .position(|panel| !run.hide_panel && *panel == run.panel)
+        .unwrap_or(usize::MAX);
+    kit::Segmented::new(id, labels, chosen).on_select(kit::on_edit(cx, move |root, at: &usize| {
+        if let Some(run) = root.app.encounters.run_mut() {
+            run.panel = panels[*at];
+            run.close_lookup |= run.hide_panel;
         }
-        kit::v_flex()
-            .child(menu)
-            .when(current, |menu| {
-                menu.child(div().h(theme::HAIRLINE_WIDTH).w_full().bg(colors().accent))
-            })
-            .into_any_element()
-    };
-    kit::h_flex()
-        .gap(theme::L)
-        .child(div().flex_none().child(participant))
-        .child(div().flex_none().child(fight))
+    }))
 }
 
 /// The Arrivals footer: the newest arrival's result with a tie's `Move`, and each group's
@@ -406,6 +446,7 @@ fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl Int
                         .density(Density::Read)
                         .on_click(on_run(cx, move |run| {
                             run.roll_link(Ask {
+                                intent: rolls::Intent::Action,
                                 link: splat::content::dice_text::RollLink::d20(
                                     splat::content::dice_text::D20::DeathSave,
                                     0,
@@ -613,11 +654,11 @@ fn reference(root: &SplatRoot, run: &Run, index: usize, cx: &mut Context<SplatRo
             .into_any_element();
     }
     let p = &run.state.participants[index];
-    let scroll = root
-        .pages
-        .run
-        .panel_scroll(&format!("run-panel-body-{:?}-{}", run.panel, p.key));
-    super::stat_block::render(run, index, &scroll, cx)
+    let scroll =
+        root.pages
+            .run
+            .panel_scroll(&format!("run-panel-body-{:?}-{}", Panel::Reference, p.key));
+    super::stat_block::render(run, index, &scroll, &root.pages.run.card.borrow(), cx)
 }
 
 /// A linked character's Sheet tab (`reference_tab`): what the run changed, the sheet's age and
@@ -768,8 +809,11 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
                     .occurrence
                     .is_none_or(|armed| chip.spell_occurrence == Some(armed))
         });
+        let id = ElementId::Name(format!("run-tile-{index}-{at}").into());
         let tile = div()
-            .id(ElementId::Name(format!("run-tile-{index}-{at}").into()))
+            .id(id.clone())
+            .role(gpui::Role::Button)
+            .aria_label(chip.label.clone())
             .flex()
             .flex_col()
             .gap(px(2.0))
@@ -783,8 +827,6 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
             .border_color(if marked { c.accent } else { c.field_border })
             .cursor_pointer()
             .hover(|s| s.bg(c.hover))
-            // No tab stop, as a sheet's other tiles: nothing brings it into the panel's view on
-            // Tab (docs/design-system.md, Known gaps).
             .child(
                 kit::h_flex()
                     .gap(theme::XS)
@@ -802,7 +844,8 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
             .children(facts.map(kit::secondary_text))
             .on_click(chip_click(cx, &chip, index, &name));
         let tile = kit::WithTooltip::with_tooltip(tile, chip.text.clone());
-        column = column.child(kit::target(tile, chip.label.clone()));
+        let tile = kit::target(tile, chip.label.clone());
+        column = column.child(kit::focus::stop(tile, id, None, kit::focus::Ring::Edge));
         if marked && let Some(view) = &armed {
             column = column.child(armed_line(view, cx));
         }
@@ -824,6 +867,7 @@ fn chip_click(
         let keys = event.modifiers();
         if let Some(run) = root.app.encounters.run_mut() {
             run.roll_link(Ask {
+                intent: rolls::Intent::Action,
                 mode: Mode::from_held(&link, keys.shift, keys.secondary(cx)),
                 link: link.clone(),
                 occurrence,
@@ -869,10 +913,15 @@ fn armed_line(view: &rolls::ArmedView, cx: &mut Context<SplatRoot>) -> impl Into
         .gap(theme::XS)
         .pl(theme::S)
         .child(
-            kit::h_flex()
+            kit::flex_row()
+                .w_full()
                 .gap(theme::XS)
                 .child(kit::icon(icons::ARMED, Type::Small, c.accent))
-                .child(kit::text(Type::Small, c.text, view.status.clone())),
+                .child(
+                    kit::text(Type::Small, c.text, view.status.clone())
+                        .flex_1()
+                        .min_w_0(),
+                ),
         )
         .child(actions)
 }
@@ -1017,7 +1066,7 @@ fn conditions(
         .get(&key)
         .map(|field| field.words.clone())
         .unwrap_or_default();
-    let placeholder = if run.state.phase == Phase::Running && !run.effect_in_dock {
+    let placeholder = if run.state.phase == Phase::Running && !run.inline_effect() {
         view::OTHER_EFFECT_TIMED
     } else {
         "Other effect…"
@@ -1025,23 +1074,8 @@ fn conditions(
     let add = {
         let key = key.clone();
         move |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
-            if let Some(run) = root.app.encounters.run_mut()
-                && let Some(index) = run.state.participants.iter().position(|p| p.key == key)
-            {
-                let typed = run
-                    .effect_fields
-                    .get(&key)
-                    .map(|field| field.words.trim().to_owned())
-                    .unwrap_or_default();
-                if !typed.is_empty() {
-                    let command =
-                        view::other_effect_command(&run.state.participants[index], index, typed);
-                    run.run_command(command);
-                    if run.error.is_none() {
-                        run.effect_fields.remove(&key);
-                        run.focus_amount = run.state.phase == Phase::Running;
-                    }
-                }
+            if let Some(run) = root.app.encounters.run_mut() {
+                run.submit_effect(&key);
             }
             cx.notify();
         }
@@ -1545,7 +1579,7 @@ pub(super) fn log(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
         return kit::empty_state(
             icons::SESSIONS,
             "No log entries yet",
-            "Begin combat, or add a note on the Correct tab, to record what happens.",
+            "Begin combat or open Correct to add a note.",
             None::<AnyElement>,
         )
         .into_any_element();

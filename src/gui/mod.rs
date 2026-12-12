@@ -452,6 +452,14 @@ impl SplatRoot {
 
     /// Go to a page (the rail, a link). The page change's follow-up runs in the next frame.
     pub fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
+        // Both the rail and the fight's back link return to the ledger. The same
+        // guard as window Back keeps a draft that still needs the DM's attention.
+        if self.app.visible_page() == Some(Page::Run)
+            && page == Page::Encounters
+            && let Some(active) = self.app.campaigns.active_campaign()
+        {
+            self.app.encounters.return_to(None, &active);
+        }
         self.app.page = page;
         self.reported = None;
         cx.notify();

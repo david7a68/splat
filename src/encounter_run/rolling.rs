@@ -15,6 +15,14 @@ use splat::content::inspiration::Inspiration;
 use splat::execution::dice::Random;
 use std::collections::BTreeMap;
 
+/// Who last set Amount. A new roll replaces a copied result, never a manual edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AmountSource {
+    Action,
+    Typed,
+    Copied,
+}
+
 /// An armed action: whose, which, and how its d20 rolls.
 #[derive(Clone, Debug)]
 pub struct Armed {
@@ -42,8 +50,8 @@ pub struct Cast {
     also: std::collections::BTreeSet<usize>,
     halved: std::collections::BTreeSet<usize>,
     amount: String,
-    /// The DM had edited Amount since the damage was rolled.
-    amount_typed: bool,
+    /// The source of Amount before applying damage.
+    amount_source: AmountSource,
     /// The rows' own words then, such as `No damage · see the text`.
     badges: BTreeMap<usize, Badge>,
 }
@@ -292,8 +300,35 @@ impl Run {
     pub fn edit_amount(&mut self, words: String) {
         if self.amount != words {
             self.amount = words;
-            self.amount_typed = true;
+            self.amount_source = AmountSource::Typed;
             self.move_offer(OfferMove::AmountEdited);
+        }
+    }
+
+    /// Only damage can be copied. Checks, attack totals and
+    /// recharge rolls do not describe an amount of damage.
+    pub fn copyable_roll(&self) -> Option<i64> {
+        let roll = self.dock_roll.as_ref()?;
+        (self.amount.is_empty()
+            && self.armed.is_none()
+            && roll.total > 0
+            && matches!(roll.link, RollLink::Damage { .. }))
+        .then_some(roll.total)
+    }
+
+    pub fn copy_roll(&mut self, total: i64) {
+        if self.copyable_roll() == Some(total) {
+            self.amount = total.to_string();
+            self.amount_source = AmountSource::Copied;
+            self.move_offer(OfferMove::Taken);
+            self.focus_amount = true;
+        }
+    }
+
+    pub(super) fn forget_copy(&mut self) {
+        if self.amount_source == AmountSource::Copied {
+            self.amount.clear();
+            self.amount_source = AmountSource::Action;
         }
     }
 
@@ -429,6 +464,18 @@ impl Run {
         // inspiration to pay for it, there is none.
         let mode = if ask.inspired { Mode::Normal } else { ask.mode };
         let result = match &ask.link {
+            RollLink::Damage { parts, .. }
+                if ask.intent == rolls::Intent::Number && parts.len() == 1 =>
+            {
+                self.roll_alone(actor, &ask.link, mode, inspired)
+            }
+            RollLink::D20 {
+                what: D20::Attack,
+                damage,
+                ..
+            } if ask.intent == rolls::Intent::Number && damage.is_empty() => {
+                self.roll_alone(actor, &ask.link, mode, inspired)
+            }
             RollLink::D20 {
                 what: D20::Attack, ..
             }
@@ -493,6 +540,7 @@ impl Run {
         if self.selected != actor {
             self.select(actor);
         }
+        self.forget_copy();
         self.armed = Some(Armed {
             actor,
             link,
@@ -528,7 +576,8 @@ impl Run {
         if inspired {
             self.spend_inspiration(actor);
         }
-        if let Some(first) = &outcome.first {
+        if let Some(first) = outcome.first.as_ref().or(outcome.damage.as_ref()) {
+            self.dock_roll = Some(first.clone());
             self.badges.insert(actor, first.headline().into());
         }
         self.keep_for_reroll(actor, actor, outcome, None);
@@ -666,7 +715,12 @@ impl Run {
             self.show_save_damage(&outcome);
         } else if kept.shown != kept.actor {
             self.show_attack(kept.shown, &outcome);
-        } else if let Some(first) = &outcome.first {
+        } else if let Some(first) = outcome.first.as_ref().or(outcome.damage.as_ref()) {
+            if self.dock_roll.as_ref()
+                == kept.outcome.first.as_ref().or(kept.outcome.damage.as_ref())
+            {
+                self.dock_roll = Some(first.clone());
+            }
             self.badges.insert(kept.shown, first.headline().into());
         }
         Ok(())
@@ -716,6 +770,7 @@ impl Run {
         }
         let mut random = self.state.random.clone();
         let made = roll(&mut random)?;
+        self.forget_copy();
         let lines = lines(&made);
         for state in self
             .history
@@ -1306,7 +1361,7 @@ impl Run {
             .as_mut()
             .is_some_and(|armed| armed.damage.take().is_some())
         {
-            if !self.amount_typed {
+            if self.amount_source == AmountSource::Action {
                 self.amount.clear();
             }
             for row in self.save_targets() {
@@ -1530,7 +1585,7 @@ impl Run {
             return;
         };
         // A new roll takes the place of an amount from before, typed or not.
-        self.amount_typed = false;
+        self.amount_source = AmountSource::Action;
         for row in self.save_targets() {
             self.badges.remove(&row);
             self.state.roll_results.remove(&row);
@@ -1562,7 +1617,7 @@ impl Run {
                     .get(&self.selected)
                     .is_some_and(|save| *save >= dc));
         // An Amount that the DM edited since the roll is theirs, the same digits too.
-        if !self.amount_typed {
+        if self.amount_source == AmountSource::Action {
             self.amount = if lone_half { total / 2 } else { total }.to_string();
             self.focus_amount = true;
         }
@@ -1653,7 +1708,7 @@ impl Run {
             also: self.also.clone(),
             halved: self.halved.clone(),
             amount: self.amount.clone(),
-            amount_typed: self.amount_typed,
+            amount_source: self.amount_source,
             badges: self.badges.clone(),
         }
     }
@@ -1672,7 +1727,7 @@ impl Run {
         self.asking = None;
         self.saves.clear();
         self.amount.clear();
-        self.amount_typed = false;
+        self.amount_source = AmountSource::Action;
         self.clear_targets();
         self.move_offer(OfferMove::Disarm);
         if armed.actor < self.state.participants.len() {
@@ -1699,7 +1754,7 @@ impl Run {
         self.also = cast.also;
         self.halved = cast.halved;
         self.amount = cast.amount;
-        self.amount_typed = cast.amount_typed;
+        self.amount_source = cast.amount_source;
     }
 
     /// Mark the save targets at or above the DC to take half, and no target under it. A
@@ -1990,6 +2045,7 @@ mod tests {
 
     fn ask(link: RollLink, roller: usize) -> Ask {
         Ask {
+            intent: rolls::Intent::Action,
             link,
             occurrence: None,
             mode: Mode::Normal,
@@ -2321,7 +2377,7 @@ mod tests {
         assert_eq!(run.amount, "6");
         // An amount that the DM typed over the run's own stays through a change: the same
         // digits as the run's own too, which the DM cleared and typed again.
-        run.amount_typed = true;
+        run.amount_source = AmountSource::Typed;
         run.target(others[0], None);
         assert_eq!(run.amount, "6", "typed, so not made into 3");
         run.amount = "12".into();

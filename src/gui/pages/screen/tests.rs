@@ -3938,8 +3938,7 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
         4,
         "every view keeps the control"
     );
-    // The folded lines take no room: in the panel, `Open threads` comes right under the
-    // folded heading.
+    // The folded lines take no room. Only the heading gap separates the sections.
     let panel_line = |shell: &mut Shell, words: &str| {
         shell
             .texts()
@@ -3951,6 +3950,10 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
     let (ford_line, threads_line) = (
         panel_line(&mut shell, "At the ford"),
         panel_line(&mut shell, "Open threads"),
+    );
+    assert!(
+        threads_line.top() - ford_line.bottom() >= crate::gui::theme::S,
+        "a gap separates the folded heading from the next: {ford_line:?} {threads_line:?}"
     );
     assert!(
         threads_line.top() - ford_line.bottom() < px(40.0),
@@ -4941,10 +4944,16 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
             "party row 0 stat 0",
             "no row of the party tile is built in Arrange",
         );
+        // Arrange hides the tile’s contents. The live strip still shows the round.
         let words = painted(&mut shell);
+        let round = shell.read_run(|run| run.state_words(false));
+        assert_eq!(words.matches("Round ").count(), 1, "{words}");
+        assert!(words.lines().any(|word| word == round));
+        assert!(!words.contains("Next: "), "{words}");
+        let tile_words = painted_in(&mut shell, "Fight");
         assert!(
-            !words.contains("Round ") && !words.contains("Next: "),
-            "nor the fight's lines: {words}"
+            !tile_words.contains("Round ") && !tile_words.contains("Next: "),
+            "{tile_words}"
         );
         shell.capture(&format!("screen-arrange__01-idle__{suffix}"));
         let from = place_of(&mut shell, "fight").expect("the fight");

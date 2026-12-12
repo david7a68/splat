@@ -315,6 +315,14 @@ fn encounter_run_live() {
         pane(&mut shell) == roster && focused(&mut shell) == control,
         "Shift+F6 goes back to the roster control it left"
     );
+    shell.press("ctrl-up space");
+    assert_eq!(
+        shell.read_run(|run| run.also.len()),
+        1,
+        "Space targets the keyboard row after F6 returns"
+    );
+    shell.press("space");
+    assert!(shell.read_run(|run| run.also.is_empty()));
     let frightened = |shell: &mut Shell| {
         participant(shell, "Ember Cultist")
             .conditions
@@ -485,6 +493,15 @@ fn encounter_run_small() {
     shell.settle();
     assert!(shell.has_target("If it hits: put 10 damage in Amount"));
     shell.capture("encounter-run__05c-hit-offer__960x640");
+    shell.press("e");
+    shell.type_text("Marked");
+    assert!(shell.has_target("Other effect"));
+    assert!(shell.read_run(|run| {
+        run.effect_fields
+            .values()
+            .any(|field| field.words == "Marked")
+    }));
+    shell.press("escape");
     shell.press("i");
     assert_eq!(
         shell.read_run(|run| run.amount.clone()),
@@ -508,6 +525,7 @@ fn encounter_run_small() {
         redo.intersect(&next).is_empty(),
         "Redo is clear of Next turn: {redo:?} {next:?}"
     );
+    shell.click("Conditions for this participant");
     shell.capture("encounter-run__08b-redo__960x640");
 
     // The Keys panel lists the run's key table first at the narrowest window (the app's keys
@@ -589,6 +607,7 @@ fn encounter_run_setup() {
     let mut shell = Shell::new("encounter-run", Seed::Campaign);
     start(&mut shell, "Encounters/Shrine of Cinders.md");
     assert_eq!(shell.read_run(|run| run.state.phase.clone()), Phase::Setup);
+    shell.expect_bounds("Back to Encounters", "leave setup without closing it");
     shell.capture("encounter-run__12-run-setup__1200x800");
     let reason = shell.read_run(|run| run.setup_blocked());
     assert!(reason.is_some_and(|reason| reason.contains("need initiative")));
@@ -832,7 +851,64 @@ fn encounter_run_setup() {
             "{item} is whole and clear of the splitter: {at:?} {splitter:?}"
         );
     }
+    small.press("escape");
+    small.press("ctrl-k");
+    small.settle();
+    assert!(small.lookup_open() && small.read_run(|run| run.hide_panel));
+    small.click("Prep");
+    small.settle();
+    assert!(!small.lookup_open());
+    assert_eq!(small.read_run(|run| run.panel), Panel::Encounter);
+    small.expect_bounds("id:run-back-to-creature", "the requested panel is visible");
+    small.click("Brannoch Vale");
+    small.settle();
+    assert_eq!(small.read_run(|run| run.panel), Panel::Reference);
+    small.capture("encounter-run__12e-setup-card__960x1080");
+    let skill = small
+        .text_bounds(|words| words == "Animal Handling")
+        .expect("skill name");
+    let roll = small.expect_bounds("Nature +0", "the skill roll in the next column");
+    assert!(
+        skill.right() < roll.left(),
+        "skill name {skill:?} overlaps roll {roll:?}"
+    );
+    let skill_marks: Vec<_> = small
+        .texts()
+        .into_iter()
+        .filter(|(word, bounds)| word == "Proficient" && bounds.left() < roll.left())
+        .collect();
+    assert!(
+        !skill_marks.is_empty(),
+        "a proficiency label in the first column"
+    );
+    assert!(
+        skill_marks
+            .iter()
+            .all(|(_, bounds)| bounds.right() < roll.left()),
+        "proficiency labels stay clear of the second column: {skill_marks:?}"
+    );
+    // Shift+Tab from initiative lands on the player's name. The menu
+    // belongs to the focused row while the previous sheet is still open.
+    small.click("Initiative for Iselle Marrowind");
+    small.press("shift-tab");
+    let key = participant(&mut small, "Iselle Marrowind").key;
+    small.press("shift-f10");
+    assert!(
+        small.update(|_, window, cx| crate::gui::kit::menu::is_open(
+            &super::setup::row_menu_id(&key),
+            window,
+            cx
+        )),
+        "the menu belongs to the focused participant"
+    );
+    small.press("escape");
+    small.click("Log");
+    assert_eq!(small.read_run(|run| run.panel), Panel::Log);
     drop(small);
+    let mut wide = Shell::sized("encounter-run-wide", Seed::Campaign, 1920.0, 1080.0);
+    start(&mut wide, "Encounters/Shrine of Cinders.md");
+    wide.capture("encounter-run__12-run-setup__1920x1080");
+    drop(wide);
     shell.click(&format!("Initiative score ({score})"));
     assert!(
         group(&mut shell).iter().all(|p| p.initiative == Some(score)
@@ -927,7 +1003,7 @@ fn encounter_run_setup() {
         "a second Redo puts back the step after it"
     );
     let reopen = |shell: &mut Shell| {
-        shell.click("Close run");
+        shell.click_through(&["Run options", "Pause fight"]);
         assert!(!shell.read_app(|app| app.encounters.has_run()));
         shell.update(|root, _, cx| {
             let campaign = root.app.campaigns.active_campaign().unwrap();
@@ -972,7 +1048,7 @@ fn encounter_run_setup() {
 fn run_end_undo_and_close() {
     let mut shell = Shell::new("run-continue", Seed::Campaign);
     open_saved(&mut shell, RUN);
-    shell.click("End encounter…");
+    shell.click_through(&["Run options", "End encounter…"]);
     assert!(shell.read_run(|run| run.ending));
     shell.type_text("Fled");
     shell.click("id:run-end-confirm");
@@ -980,6 +1056,7 @@ fn run_end_undo_and_close() {
         shell.read_run(|run| run.state.phase.clone()),
         Phase::Ended { outcome } if outcome == "Fled"
     ));
+    shell.expect_bounds("Back to Encounters", "leave the result open");
     shell.capture("run-continue__02-ended-undo-is-the-way-on__1200x800");
     // The ended view says the fight's XP line, as Add rewards counts it, with nothing to enter.
     let xp = shell.read_run(|run| run.rewards().xp_words());
@@ -1009,8 +1086,8 @@ fn run_end_undo_and_close() {
         })
     };
     for keep in ["Keep running", "escape", "Keep running"] {
-        shell.click("id:run-close");
-        assert!(closing(&mut shell), "Close run asks first");
+        shell.click_through(&["Run options", "Pause fight"]);
+        assert!(closing(&mut shell), "Pause fight asks first");
         assert!(shell.has_target("Keep running"), "{:?}", names());
         if keep == "escape" {
             shell.press("escape");
@@ -1025,20 +1102,38 @@ fn run_end_undo_and_close() {
         assert_eq!(shell.page(), Page::Run);
     }
     conflict(&mut shell, false);
-    shell.click("id:run-close");
+    shell.click_through(&["Run options", "Pause fight"]);
     assert!(
         shell.read_app(|app| !app.encounters.has_run()),
-        "Close run closes a saved run in one step"
+        "Pause fight saves the fight in one step"
     );
     assert_ne!(shell.page(), Page::Run);
 }
 
-/// On another page the strip keeps the turn; Next turn there moves it, and Back to run returns.
+/// On another page the strip keeps the turn; Next turn there moves it, and Back to fight returns.
 #[test]
 fn run_strip_on_another_page() {
     const LONG_NAME: &str = "Seraphina Thornwood-Ashgrave of the Ninth Bell";
     let mut shell = Shell::new("run-long-names", Seed::Campaign);
+    let nav = shell.expect_bounds("id:nav-Encounters", "the rail before opening a fight");
     open_saved(&mut shell, RUN);
+    let turn = current_name(&mut shell);
+    let round = shell.read_run(|run| run.state.round);
+    for back in ["Back to Encounters", "id:nav-Encounters"] {
+        shell.click(back);
+        shell.settle();
+        assert_eq!(shell.page(), Page::Encounters);
+        shell.expect_no_target("id:nav-run", "Run belongs to Encounters");
+        shell.click("id:run-strip-back");
+        shell.settle();
+        assert_eq!(shell.page(), Page::Run);
+        assert_eq!(current_name(&mut shell), turn);
+        assert_eq!(shell.read_run(|run| run.state.round), round);
+        assert_eq!(
+            shell.expect_bounds("id:nav-Encounters", "same rail item"),
+            nav
+        );
+    }
     // Iselle, next up, has a long name and an effect, and the Library is read before the strip is
     // seen there.
     shell.update_app(|app| {
@@ -1083,7 +1178,7 @@ fn run_strip_on_another_page() {
     );
     shell.click("id:run-strip-next-turn");
     assert_ne!(before, current_name(&mut shell));
-    shell.click("Back to run");
+    shell.click("Back to fight");
     assert_eq!(shell.page(), Page::Run);
 }
 
@@ -1094,7 +1189,7 @@ fn run_loot() {
     // The fixture's run with loot, by name: the first saved run depends on when the list is read.
     open_saved(&mut shell, crate::fixtures::RUN_VAULT);
     shell.capture("run-loot__01-loot-on-the-card__1200x800");
-    shell.click_through(&["End encounter…", "id:run-end-confirm"]);
+    shell.click_through(&["Run options", "End encounter…", "id:run-end-confirm"]);
     shell.capture("run-loot__02-ended-with-loot__1200x800");
     let unrolled = shell.read_run(|run| {
         let holders: Vec<_> = run.holders().into_iter().filter(|h| h.open).collect();
@@ -1111,6 +1206,15 @@ fn run_loot() {
         "the loot is rolled"
     );
     shell.capture("run-loot__03-loot-rolled__1200x800");
+    shell.click("Veilglass Lantern");
+    shell.settle();
+    assert!(shell.lookup_open(), "a reward opens beside the result");
+    assert_eq!(
+        shell.lookup_entry_name().as_deref(),
+        Some("Veilglass Lantern")
+    );
+    assert_eq!(shell.page(), Page::Run);
+    shell.capture("run-loot__04-item-in-lookup__1200x800");
 }
 
 /// The fixture's saved run, signed in, with the party's sheets read.
@@ -1212,7 +1316,7 @@ fn run_sync_conflict() {
         before,
         "the strip's Next turn acts"
     );
-    shell.click_through(&["Back to run", "Brannoch Vale"]);
+    shell.click_through(&["Back to fight", "Brannoch Vale"]);
     assert_eq!(
         sync_of(&mut shell, "Brannoch Vale"),
         Some(SyncState::Conflict)
@@ -1435,10 +1539,12 @@ fn run_correct_sync_editor() {
     shell.click("Sheet");
     shell.expect_bounds("id:run-sheet-pages-Overview", "the sheet's page tabs");
     shell.capture("party-from-run__02-sheet-beside-run__1200x1600");
-    let check = shell.read_run(|run| {
-        run.sheet
-            .as_ref()
-            .and_then(|sheet| sheet.stat("strength_modifier"))
+    let (check, dex) = shell.read_run(|run| {
+        let sheet = run.sheet.as_ref().expect("a linked sheet");
+        (
+            sheet.stat("strength_modifier"),
+            sheet.stat("dexterity_modifier"),
+        )
     });
     let check = check.expect("a sheet with a strength modifier");
     let log = shell.read_run(|run| run.state.log.len());
@@ -1448,6 +1554,33 @@ fn run_correct_sync_editor() {
         log + 1,
         "the check rolls for this row, into the run's Log"
     );
+    let dex = dex.expect("a sheet with a dexterity modifier");
+    let number = format!("Dexterity {}", crate::design::signed(dex));
+    shell.press("tab");
+    let focused = crate::gui::kit::probe::focused().expect("Tab reaches the next roll");
+    assert_eq!(
+        focused.0,
+        crate::gui::kit::probe::find_all(&number)[0],
+        "Tab moves from Strength to Dexterity"
+    );
+    shell.press("space");
+    assert_eq!(shell.read_run(|run| run.state.log.len()), log + 2);
+    let line = shell.read_run(|run| run.state.log.last().unwrap().clone());
+    assert!(
+        line.contains("Iselle Marrowind") && line.contains("Dexterity"),
+        "Space rolls Dexterity for Iselle: {line}"
+    );
+    shell.click("id:run-sheet-pages-Actions");
+    let attack = shell.read_run(|run| run.chips(run.panel_row())[0].clone());
+    crate::gui::pages::party::tests::tab_to_attack(&mut shell, &attack.label);
+    shell.press("space");
+    assert!(shell.read_run(|run| {
+        run.armed_view()
+            .is_some_and(|view| view.link == attack.link)
+    }));
+    shell.capture("party-from-run__03-attack-armed__1200x1600");
+    shell.press("escape");
+    shell.click("id:run-sheet-pages-Overview");
     // #1099 on the run: a long rest waits for this row's sync, then the DM stops sync in
     // Correct. Correct's footer says the rest did not go; another row's Correct does not show
     // it; back on this row, Dismiss ends it there.
@@ -2199,7 +2332,7 @@ fn run_keys_after_lookup_and_notes() {
     shell.press("ctrl-v");
     // Make one, then back to the run with Notes beside it: the new note holds exactly what its
     // template wrote.
-    shell.click_through(&["New session", "Create session", "Back to run"]);
+    shell.click_through(&["New session", "Create session", "Back to fight"]);
     if !shell.notes_open() {
         shell.press("ctrl-j");
     }

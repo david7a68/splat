@@ -161,7 +161,7 @@ fn selected_label(shell: &mut Shell) -> Option<String> {
 fn session_notes_main_states() {
     let mut shell = Shell::new("session-notes", Seed::Campaign);
     shell.click("Session");
-    // The campaign's paused run shows in the rail once its encounters are read.
+    // Wait for the campaign's paused fight to be available in Encounters.
     wait_for_fights(&mut shell);
     shell.capture("session-notes__01-sessions-empty__1200x800");
     shell.click("New session");
@@ -835,7 +835,7 @@ fn plain_evening_small_window() {
 fn session_recording_states() {
     let mut shell = Shell::new("session-recording", Seed::Campaign);
     shell.click("Session");
-    // The campaign's paused run shows in the rail once its encounters are read.
+    // Wait for the campaign's paused fight to be available in Encounters.
     wait_for_fights(&mut shell);
     new_session(&mut shell, "The Bridge");
     shell.update_app(|app| app.processing.simulate_input("table.mic"));
@@ -863,7 +863,7 @@ fn session_recording_states() {
     let undo = crate::gui::kit::probe::first_name(|name| name.starts_with("Undo: 7 damage"))
         .unwrap_or_else(|| panic!("the damage's Undo: {:?}", crate::gui::kit::probe::names()));
     shell.click(&undo);
-    shell.click("Close run");
+    shell.click_through(&["Run options", "Pause fight"]);
     if shell.has_target("Close now") {
         shell.click("Close now");
     }
@@ -1333,7 +1333,7 @@ fn session_carry_over_offered() {
 fn recording_banner_priority() {
     let mut shell = Shell::new("recording-banner-priority", Seed::Campaign);
     shell.click("Session");
-    // The campaign's paused run shows in the rail once its encounters are read.
+    // Wait for the campaign's paused fight to be available in Encounters.
     wait_for_fights(&mut shell);
     // The first session's processing fails while the DM is there...
     new_session(&mut shell, "Failed processing");
@@ -7471,6 +7471,8 @@ fn find_in_the_note() {
     // it folds `On deck`, and on the `What happened` heading that section, around it. The find
     // reads the whole note as shown (`circle the` across `**circle** the`), counts the match
     // in the hidden words, and opens both folds.
+    // Clear the remembered search before folding: "lantern" itself opens both.
+    shell.press("ctrl-f ctrl-a backspace escape");
     let unfolded = note_words(&mut shell);
     let decked = unfolded.replace(
         "Gulls **circle** the mast.",
@@ -7513,14 +7515,42 @@ fn find_in_the_note() {
         !painted(&mut shell, "Lantern line 1 of the night watch."),
         "What happened is folded"
     );
-    shell.press("ctrl-f ctrl-a");
-    shell.type_text("circle the");
-    assert!(painted(&mut shell, "1 of 1"), "{:?}", shell.texts());
+    // Paste the whole phrase so a shorter match cannot open the folds first.
+    let paste_query = |shell: &mut Shell, query: &str| {
+        shell.update(|_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(query.to_owned()));
+        });
+        shell.press("ctrl-v");
+        assert!(painted(shell, "1 of 1"), "{query}: {:?}", shell.texts());
+    };
+    shell.press("ctrl-f");
+    let snapshot = shell.read_app(|app| app.sessions.gv_note_snapshot().unwrap());
+    snapshot.folds.read(|folds| {
+        assert!(folds.is_folded(decked.find("## What happened").unwrap()));
+        assert!(folds.is_folded(decked.find("### On deck").unwrap()));
+    });
+    paste_query(&mut shell, "circle the");
+    assert_eq!(
+        caret(&mut shell),
+        heading,
+        "Find leaves the caret on the outer heading"
+    );
     assert!(
         painted(&mut shell, "Lantern line 1 of the night watch.")
             && painted(&mut shell, "Gulls circle the mast."),
         "the find opens both folds: {:?}",
         shell.texts()
+    );
+    // A single match far below the fold must scroll into view on the search itself.
+    shell.press("ctrl-a backspace escape");
+    caret_at(&mut shell, heading);
+    shell.press("ctrl-shift-[ ctrl-f");
+    assert!(!painted(&mut shell, "The ferryman waits by the reeds."));
+    let last = "Lantern line 40 of the night watch.";
+    paste_query(&mut shell, last);
+    assert!(
+        painted(&mut shell, last),
+        "the match scrolls into view as its fold opens"
     );
     // The bar keeps its words for the next open: `lantern` again.
     shell.press("ctrl-a");

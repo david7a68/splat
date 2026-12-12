@@ -154,7 +154,8 @@ fn tile(
     let tip = view.tip.join("\n\n");
     let name = view.name.clone();
     let element = div()
-        .id(id)
+        .id(id.clone())
+        .role(gpui::Role::Button)
         // As many tiles as fit at their width share a line, and a tile alone on its line takes the
         // line (never wider than the reader measure), so a damage line does not wrap beside an
         // empty half of the panel.
@@ -234,13 +235,12 @@ fn tile(
                 }
             }
         });
-    // A tile of an entry view has its own focus handle (its reveal on Tab). One elsewhere (a
-    // party or Run sheet) is no tab stop: no reader column there brings it into view on Tab.
-    let element = match keys {
-        Some(keys) => keys.on(element, &name),
-        None => element,
-    };
-    kit::target(element, name).into_any_element()
+    let element = kit::target(element, name.clone());
+    match keys {
+        Some(keys) => keys.on(element, &name).into_any_element(),
+        // The Party sheet scrolls with the standard focus helper.
+        None => kit::focus::stop(element, id, None, kit::focus::Ring::Edge).into_any_element(),
+    }
 }
 
 use kit::WithTooltip;

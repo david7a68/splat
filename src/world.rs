@@ -88,7 +88,7 @@ pub struct PlainNote {
     pub role: Role,
     pub body: String,
     /// A World note's front matter, as Splat read it (`properties`). Other roles keep none.
-    pub properties: properties::Properties,
+    pub(crate) properties: Option<Arc<properties::Cached>>,
 }
 
 #[derive(Default)]
@@ -313,18 +313,12 @@ fn transcript_name(path: &Path) -> Option<String> {
 /// The plain note at `path` as a scan reads it: None for a file that is not one (an image, a
 /// Splat file, a recording's other files). The one reading of a plain note, for the scan of the
 /// campaign and for one changed file (`ContentIndex::followed`).
-pub fn plain_note(root: &Path, sessions_folder: &Path, path: &Path) -> Option<PlainNote> {
-    plain_note_with(root, sessions_folder, path, || {
-        fs::read_to_string(path).ok()
-    })
-}
-
-/// A scan skips non-notes before opening a file. A patch already has the stamped bytes
-/// and must parse those same bytes even if the file changes again.
-pub(crate) fn plain_note_with(
+/// A scan skips non-notes before opening a file. A patch parses the bytes it already stamped.
+pub(crate) fn plain_note(
     root: &Path,
     sessions_folder: &Path,
     path: &Path,
+    before: Option<&ContentIndex>,
     read: impl FnOnce() -> Option<String>,
 ) -> Option<PlainNote> {
     let file_name = path
@@ -369,17 +363,17 @@ pub(crate) fn plain_note_with(
             (stem, role)
         }
     };
-    let properties = if role == Role::World {
-        properties::Properties::read(front)
-    } else {
-        properties::Properties::None
-    };
+    let path = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let properties = front.filter(|_| role == Role::World).map(|front| {
+        let previous = before.and_then(|index| index.plain_properties(&path));
+        properties::Cached::read(front, previous)
+    });
     Some(PlainNote {
-        path: path
-            .strip_prefix(root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/"),
+        path,
         name,
         role,
         body: body.to_owned(),
@@ -388,6 +382,14 @@ pub(crate) fn plain_note_with(
 }
 
 pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
+    scan_after(root, sessions_folder, None)
+}
+
+pub(crate) fn scan_after(
+    root: &Path,
+    sessions_folder: &Path,
+    before: Option<&ContentIndex>,
+) -> Scan {
     let mut scan = Scan::default();
     let mut files = Vec::new();
     walk(root, &mut files);
@@ -425,7 +427,10 @@ pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
             scan.images.add(&place, path.clone());
             continue;
         }
-        scan.notes.extend(plain_note(root, sessions_folder, &path));
+        scan.notes
+            .extend(plain_note(root, sessions_folder, &path, before, || {
+                fs::read_to_string(&path).ok()
+            }));
     }
     scan
 }
