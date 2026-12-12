@@ -32,25 +32,51 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-/// The placeholder of an amount field (`amount_in_place`).
-pub(crate) const AMOUNT: &str = "Amount";
-
 /// The placeholder of a line's value field, and the start of its value button's name.
 pub(crate) const SET_VALUE: &str = "Set value";
+
+/// Both the button and its amount field wrap as one item of the same width.
+fn action_slot(width: Pixels) -> gpui::Div {
+    kit::flex_row().w(width).max_w_full()
+}
+
+pub(crate) fn quick_button(button: kit::Button, width: Option<Pixels>) -> AnyElement {
+    let button = button.fit();
+    match width {
+        Some(width) => action_slot(width)
+            .child(button.full_width())
+            .into_any_element(),
+        None => button.into_any_element(),
+    }
+}
 
 /// An action's amount field in its button's place, in every view that offers it (Trackers, a DM
 /// screen tile): the action's name, then the field, at a button's height. The name stays while
 /// the DM types, so the DM sees which action gets the amount.
-pub(crate) fn amount_in_place(words: &str, field: kit::TextField) -> gpui::AnyElement {
-    kit::flex_row()
-        .flex_none()
+pub(crate) fn amount_in_place(
+    window: &Window,
+    words: &str,
+    field: kit::TextField,
+    width: Pixels,
+) -> AnyElement {
+    let field = field
+        .placeholder("Amount")
+        .name(words.to_owned())
+        .tight()
+        .width(measure::amount_width(window));
+    action_slot(width)
         .items_center()
         .gap(S)
         .h(Density::Read.control())
-        .child(kit::text(Type::Strong, colors().text, words.to_owned()))
-        .child(field)
+        .child(
+            kit::text::one_line(Type::Strong, colors().text, words.to_owned())
+                .flex_1()
+                .min_w_0(),
+        )
+        .child(div().flex_none().child(field))
         .into_any_element()
 }
+
 /// This area's GPUI-only state, kept in `root.pages.trackers`.
 #[derive(Default)]
 pub struct State {
@@ -190,8 +216,12 @@ fn lay(state: &mut State, trackers: &Trackers, window: &Window) {
                     .quick
                     .iter()
                     .map(|quick| {
-                        measure::width(window, Type::Body, &quick.label).ceil()
-                            + (M + FOCUS_WIDTH) * 2.0
+                        if quick.asks() {
+                            measure::amount_slot(window, &quick.label)
+                        } else {
+                            measure::width(window, Type::Body, &quick.label).ceil()
+                                + (M + FOCUS_WIDTH) * 2.0
+                        }
                     })
                     .collect(),
             })
@@ -810,13 +840,10 @@ fn tracker_lines(
                 )
                 .into(),
             );
+            let width = tracker.action_widths[*at];
             if here {
                 let typed = asking.as_ref().map_or(String::new(), |(_, t)| t.clone());
                 let field = kit::TextField::new(id, typed)
-                    .placeholder(AMOUNT)
-                    .name(action.label.clone())
-                    .tight()
-                    .width(measure::amount_width(window))
                     .focus(focus)
                     .on_change(kit::on_edit(cx, |root, words: &str| {
                         root.app.trackers.set_typed(&AskedIn::Trackers, words);
@@ -832,13 +859,11 @@ fn tracker_lines(
                     .on_blur(act(cx, |root| {
                         root.app.trackers.end_asking(&AskedIn::Trackers, false)
                     }));
-                return amount_in_place(&action.label, field);
+                return amount_in_place(window, &action.label, field, width);
             }
             let by = asker.clone();
             let action = action.clone();
             let button = kit::Button::secondary(id, action.label.clone())
-                .fit()
-                .full_width()
                 .plain()
                 .name(action.words(false))
                 .density(Density::Read)
@@ -846,11 +871,7 @@ fn tracker_lines(
                     root.pages.trackers.hold.press();
                     root.app.trackers.press_quick(&action, by.clone());
                 }));
-            kit::flex_row()
-                .w(tracker.action_widths[*at])
-                .max_w_full()
-                .child(button)
-                .into_any_element()
+            quick_button(button, Some(width))
         });
         let row = kit::h_flex()
             .gap(S)

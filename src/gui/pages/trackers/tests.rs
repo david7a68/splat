@@ -789,6 +789,15 @@ fn editable_values_and_repeated_presses() {
 
 pub(crate) fn repeated_presses(shell: &mut Shell, undo: impl Fn(&mut Shell)) {
     use crate::gui::theme::{Density, FOCUS_WIDTH, HAIRLINE_WIDTH};
+    let next = shell.expect_unclipped("Collect soul");
+    shell.type_in("Fight minute", "2");
+    shell.expect_unclipped("Fight minute words");
+    assert_eq!(
+        shell.expect_unclipped("Collect soul"),
+        next,
+        "typing an amount keeps the following action in place"
+    );
+    shell.press("escape");
     // As in expect_focus_ring, the probe lies inside the border. Compare the whole target
     // even when Ctrl+Z turns its hairline into the focus ring.
     let target = |shell: &mut Shell| {

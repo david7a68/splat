@@ -6173,11 +6173,15 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         shell.click("id:screen-quick-table-6:narrow-view-0");
         assert_eq!(race_clock(&mut shell), 10);
         let narrow = tile_box(&mut shell, "narrow");
-        let first =
-            shell.expect_bounds("id:screen-quick-table-6:narrow-view-0", "its first button");
+        let first = shell.expect_unclipped("id:screen-quick-table-6:narrow-view-0");
         assert!(
             narrow.contains(&first.center()),
             "the body keeps its row in the least span"
+        );
+        let lane = narrow.right() - crate::gui::theme::SCROLL_BAR_WIDTH;
+        assert!(
+            first.right() + crate::gui::theme::HAIRLINE_WIDTH <= lane + px(0.5),
+            "the button {first:?} must end before the scroll bar at {lane:?}"
         );
         result_at_footer(&mut shell, "Undo: Enter room");
         shell.capture(&format!("screen-quick__00-result-least-span__{suffix}"));
@@ -6216,6 +6220,8 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         // Action 3 asks for an amount: its field opens in its place with the keyboard, in this
         // tile only; Trackers beside it draws its button. A digit typed there is the field's,
         // never action 2's press.
+        let fourth = "id:screen-quick-table-5:quick-view-3";
+        let next = shell.expect_unclipped(fourth);
         shell.press("3");
         assert!(shell.read_app(|app| app.trackers.asking_open()), "it asks");
         let fields = crate::gui::kit::probe::find_all("Fight minute words");
@@ -6235,6 +6241,11 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         assert!(shell.read_app(|app| app.trackers.asking_open()), "it stays");
         shell.type_text("2");
         assert_eq!(race_clock(&mut shell), 20, "the typed 2 pressed nothing");
+        assert_eq!(
+            shell.expect_unclipped(fourth),
+            next,
+            "the amount field keeps the next action in place"
+        );
         shell.capture(&format!("screen-quick__02-amount__{suffix}"));
         shell.press("enter");
         assert_eq!(

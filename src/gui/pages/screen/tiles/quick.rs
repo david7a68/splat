@@ -30,7 +30,7 @@
 //! the trackers or of the DM screen file (`Kept`); a frame with no change reads them.
 use super::super::tile::{Body, Room, View};
 use crate::design::memo::{Memo, Revision};
-use crate::gui::pages::trackers::measure;
+use crate::gui::pages::trackers::{self, measure};
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use crate::screen::resolved::Resolved;
@@ -275,10 +275,6 @@ pub(super) fn view(
             let (typed_in, entered, escaped, blurred) =
                 (from.clone(), from.clone(), from.clone(), from.clone());
             let field = kit::TextField::new(id, typed.clone())
-                .placeholder(crate::gui::pages::trackers::AMOUNT)
-                .name(words.clone())
-                .tight()
-                .width(measure::amount_width(window))
                 .focus(focus)
                 .on_change(super::super::tile::on(
                     root,
@@ -316,11 +312,12 @@ pub(super) fn view(
                         cx.notify();
                     },
                 ));
-            buttons.push(crate::gui::pages::trackers::amount_in_place(&words, field));
+            let width = measure::amount_slot(window, &words);
+            buttons.push(trackers::amount_in_place(window, &words, field, width));
             continue;
         }
-        match &slot.resolved {
-            Resolved::One(_) => {}
+        let reserved = match &slot.resolved {
+            Resolved::One(action) => action.asks.then(|| measure::amount_slot(window, &words)),
             Resolved::Many(_) => {
                 wrong.push(format!("More than one action is named “{words}”."));
                 buttons.push(not_a_button(format!(
@@ -333,29 +330,27 @@ pub(super) fn view(
                 buttons.push(not_a_button(format!("{words} (not in play)")));
                 continue;
             }
-        }
+        };
         let digit = (n < 9).then(|| (n + 1).to_string());
         let hint = match &digit {
             Some(digit) => format!("{words} ({digit})"),
             None => words.clone(),
         };
         let (pressed, by) = (slot.reference.clone(), asker.clone());
-        buttons.push(
-            kit::Button::secondary(id, words)
-                .key_before(digit, digits)
-                .hint(hint)
-                .density(Density::Read)
-                .on_click(super::super::tile::on(
-                    root,
-                    &room.key,
-                    cx,
-                    move |root, _, _, cx| {
-                        root.app.trackers.press_quick(&pressed, by.clone());
-                        cx.notify();
-                    },
-                ))
-                .into_any_element(),
-        );
+        let button = kit::Button::secondary(id, words)
+            .key_before(digit, digits)
+            .hint(hint)
+            .density(Density::Read)
+            .on_click(super::super::tile::on(
+                root,
+                &room.key,
+                cx,
+                move |root, _, _, cx| {
+                    root.app.trackers.press_quick(&pressed, by.clone());
+                    cx.notify();
+                },
+            ));
+        buttons.push(trackers::quick_button(button, reserved));
     }
     let more =
         more_line(quick.beyond().len()).map(|words| kit::secondary_text(words).into_any_element());
