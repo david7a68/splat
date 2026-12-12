@@ -4,7 +4,7 @@ use super::{footer, forms};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{Density, L, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::library::model::{EmptyList, ListMove, ListView, Section, SectionRow};
+use crate::library::model::{EmptyList, ListHeading, ListMove, ListView, Section, SectionRow};
 use crate::lookup::ContentIndex;
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, ScrollStrategy,
@@ -395,8 +395,11 @@ pub(super) fn entries_column(
             ),
         );
     }
-    if let Some((title, count)) = list.heading {
-        heading = heading.child(kit::label(title, count).flex_none());
+    if let Some(label) = list.heading {
+        heading = heading.child(match label {
+            ListHeading::Searching => kit::searching(),
+            ListHeading::Count(title) => kit::label(title, list.rows).flex_none(),
+        });
     }
     column = column.child(heading);
     if list.close_names {

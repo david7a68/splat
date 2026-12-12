@@ -8241,10 +8241,16 @@ mod tests {
                 list.last_mut().unwrap().text = "The old mill".into();
                 panel.set_written(list);
                 assert!(panel.written.search.get().is_none());
+                panel.open_results();
                 panel.set_query("wheel");
                 panel.set_query("old mill");
                 panel.set_written(Vec::new());
                 assert!(panel.busy());
+                assert!(
+                    !panel.results_shown(),
+                    "the pending search is not an empty result"
+                );
+                assert!(panel.search_pending());
                 panel.wait_for_load();
                 panel.finish_search();
                 assert_eq!(
@@ -8258,6 +8264,7 @@ mod tests {
                     "Old Mill"
                 );
                 panel.set_query("wheel");
+                assert!(panel.search_pending() && !panel.results_shown());
                 panel.navigate(at + 1);
                 panel.wait_for_load();
                 panel.finish_search();
@@ -8278,6 +8285,11 @@ mod tests {
                 assert!(!panel.busy());
                 panel.finish_search();
                 assert!(panel.current.is_none());
+                panel.set_query("zzzxqnomatch");
+                panel.wait_for_load();
+                panel.finish_search();
+                assert!(panel.results_shown() && panel.match_count() == 0);
+                assert!(!panel.search_pending());
             }
             counts.push(row);
         }
