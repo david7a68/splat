@@ -445,14 +445,29 @@ fn notice_line(
         .flex_1()
         .min_w_0()
         .overflow_hidden();
-    // The turn's reminders take only the room the notice, a sheet's changes and Undo leave: their
-    // whole words, else their count, else none. `Next: …` gives way.
+    // A sheet summary can take space from Undo, but must not hide the count
+    // of turn reminders already visible beside a conflict.
     let sheet = sheet_in_header(run, width, window);
     let sheet_room = sheet
         .as_ref()
         .map_or(px(0.0), |form| sheet_width(window, form));
     let line = width - sheet_room;
-    let undo_room_now = undo_room(run, line, window);
+    let reminders = run.turn_reminders();
+    let reminder_width = |words: &str| {
+        measure::icon_width(window, Type::Small, icons::PIN)
+            + theme::XS
+            + measure::width(window, Type::Small, words)
+    };
+    let mut undo_room_now = undo_room(run, line, window);
+    if sheet.is_some()
+        && strip.conflict.is_some()
+        && let Some((_, count, _)) = &reminders
+    {
+        let reserved = reminder_width(count) + theme::S + theme::XS * 2.0;
+        if undo_room_now - reserved >= undo_width(window, "Undo", false) {
+            undo_room_now -= reserved;
+        }
+    }
     let (notice, state) = notice_width(run, line, window);
     // `Next: …` gives way to the reminders (the roster marks NEXT on its row).
     let notice = if state { notice } else { px(0.0) };
@@ -463,15 +478,10 @@ fn notice_line(
         - theme::L
         - theme::S
         - theme::XS * 2.0;
-    let reminder = run.turn_reminders().and_then(|(whole, count, full)| {
+    let reminder = reminders.and_then(|(whole, count, full)| {
         [whole, count]
             .into_iter()
-            .find(|words| {
-                measure::icon_width(window, Type::Small, icons::PIN)
-                    + theme::XS
-                    + measure::width(window, Type::Small, words)
-                    <= room
-            })
+            .find(|words| reminder_width(words) <= room)
             .map(|words| (words, full))
     });
     if let Some(notice) = run.recording_notice.filter(|_| strip.conflict.is_none()) {
@@ -583,12 +593,7 @@ fn notice_line(
         .gap(theme::L)
         .h(Density::Read.control())
         .child(left)
-        .child(undo(
-            run,
-            undo_room(run, width - sheet_room, window),
-            window,
-            cx,
-        ))
+        .child(undo(run, undo_room_now, window, cx))
 }
 
 /// The sheet-change notice's width on the notice line: its mark and words, `Log`, its close

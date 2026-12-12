@@ -3175,7 +3175,8 @@ any new line, such as a dock roll's, ends it.
 The notice line has a third part after the state notice and the sheet summary: the current turn's reminders,
 from effects with a time, `Tone::Info` icon `PIN` and `text` words. They show whole in the room that the state
 notice, the summary and today's Undo label leave; else their count; else not at all, and the row has them.
-`Next:` gives way to them. No reminder makes Undo shorter or a state notice lose a word. A conflict's name
+`Next:` gives way to them. When a sheet summary fits beside a conflict, reserve the reminder count
+before fitting the Undo label. Keep the Undo button and the state notice visible. A conflict's name
 wider than the line beside the bare Undo shortens by the header's rule for its names; the icon, `Conflict`
 and Review stay.
 
