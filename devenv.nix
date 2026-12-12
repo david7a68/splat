@@ -83,8 +83,9 @@ in {
   # Test targets unify test-support features from dev dependencies. Lint the normal
   # build on its own so it also covers the live recording and credentials paths.
   scripts.check.exec = "cargo fmt --check && cargo clippy --locked --workspace --lib --bins -- -D warnings && cargo clippy --locked --all-targets -- -D warnings";
-  # Run once in the seed worktree before copying target/ to implementers.
-  scripts.audit-warm.exec = "cargo test --locked --no-run && check";
+  # Tests enable GPUI's test-support feature. Prepare the normal dependencies
+  # too, so a new worktree can build the app without recompiling them.
+  scripts.audit-warm.exec = "cargo build --locked && cargo test --locked --no-run && check";
   # The GPUI page tests and their captures (`src/gui/`). Captures land in
   # artifacts/screenshots/gpui/. `gui-test [filter] [test args]`: the filter defaults to `gui::`,
   # for example `gui-test gui::pages::run -- --nocapture`.

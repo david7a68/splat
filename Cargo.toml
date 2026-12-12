@@ -135,62 +135,45 @@ opt-level = "s"
 [profile.release.package.splat-content-ui]
 opt-level = "s"
 
-# Keep clean project builds small; preserve dependency runtime performance.
+# Keep file and line numbers in backtraces. Only cache incremental work for
+# workspace code. The patched GPUI dependencies are also local paths.
 [profile.dev]
 debug = "line-tables-only"
 codegen-units = 16
-incremental = false
+incremental = true
 
 [profile.dev.package."*"]
 opt-level = 2
+incremental = false
 
-# Tests only: `cargo build` and `cargo run` keep the app's own code unoptimized for
-# debugging. The visual suite runs the app's frames and content work thousands of
-# times, and optimized code cut its CPU time by more than half.
+# All page views live in this crate. Smaller units let a change to one view
+# reuse more of the previous build.
+[profile.dev.package.splat]
+codegen-units = 256
+
+# Level 1 saves time compiling the test binaries. The GUI suite draws
+# thousands of frames and loads content and characters on many pages.
+# Keep that work at level 2 and cache the desktop build for page edits.
+[profile.test]
+opt-level = 1
+incremental = false
+
 [profile.test.package.splat]
 opt-level = 2
+incremental = true
 
-[profile.test.package.splat-campaign]
+[profile.test.package.splat-content]
 opt-level = 2
 
 [profile.test.package.splat-character]
 opt-level = 2
 
-[profile.test.package.splat-content]
-opt-level = 2
-
-[profile.test.package.splat-design]
-opt-level = 2
-
-[profile.test.package.splat-execution]
-opt-level = 2
-
-[profile.test.package.splat-trackers]
-opt-level = 2
-
 [profile.test.package.splat-content-ui]
 opt-level = 2
 
-[profile.test.package.splat-encounters-ui]
-opt-level = 2
+# Keep the asset bundle and command-line tools at their development settings.
+[profile.test.package.splat-assets]
+opt-level = 0
 
-[profile.test.package.splat-session-records]
-opt-level = 2
-
-[profile.test.package.splat-party]
-opt-level = 2
-
-[profile.test.package.splat-party-page]
-opt-level = 2
-
-[profile.test.package.splat-sessions-ui]
-opt-level = 2
-
-[profile.test.package.splat-world-page]
-opt-level = 2
-
-[profile.test.package.splat-campaign-packages]
-opt-level = 2
-
-[profile.test.package.splat-library-page]
-opt-level = 2
+[profile.test.package.splat-cli]
+opt-level = 0
