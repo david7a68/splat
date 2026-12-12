@@ -20,7 +20,7 @@ pub fn prompt(
         app.confirm_close = false;
         // The rest of the window was drawn for an open prompt: draw it again. GPUI drops a
         // `notify` asked for while it draws; a next-frame callback it keeps.
-        window.on_next_frame(|window, _| window.refresh());
+        crate::gui::kit::refresh_next_frame(window);
         return div().into_any_element();
     }
     let only_sync = matches!(items.as_slice(), [(_, CloseWork::Sync)]);

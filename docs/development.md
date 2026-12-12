@@ -351,11 +351,14 @@ fn library_browse() {
 - Read state with `read(|root| …)`, `read_app(|app| …)` or `inspect(|cx| …)` for GPUI entities.
   These read the current frame without drawing or running tasks.
 - Use `update(|root, window, cx| …)` to change state during setup. Like `click`, `press` and
-  `type_text`, it draws the change and its result, then follows changes in the controls
-  and text for up to four draws in all per pass. Call `settle()`
+  `type_text`, it draws the change and its result. A draw that GPUI makes after the
+  final input handler counts as the first frame. The harness follows changes in controls,
+  text and scroll positions for up to four more draws. Use `kit::refresh_next_frame`
+  when a change during layout needs another frame. Call `settle()`
   yourself only for a change outside those helpers, such as setting a scroll offset directly,
   or to check what a quiet frame does.
-  The isolated note editor comparisons keep the rail's width and leave it empty.
+  The isolated note editor comparisons keep the rail's width and both editor positions.
+  They leave the rail empty and draw the other editor only when it can take part.
   After a key they use GPUI's own draw when the layout stayed still. Page tests
   and captures always use the full window and follow delayed scroll changes.
 - `settle()` runs pending tasks, draws one quiet frame and waits for the reads in

@@ -1040,7 +1040,7 @@ impl Element for PlacedRows {
         }
         if changed {
             // A row came out at another height (an image arrived): the next frame places by it.
-            window.on_next_frame(|window, _| window.refresh());
+            crate::gui::kit::refresh_next_frame(window);
         }
         #[cfg(test)]
         self.report(bounds, &visible, &layout, &placed, width, window, cx);
@@ -1172,7 +1172,7 @@ impl PlacedRows {
             .clamp(-column.max_offset().y, px(0.0));
         if (to - offset.y).abs() > px(0.5) {
             column.set_offset(point(offset.x, to));
-            window.on_next_frame(|window, _| window.refresh());
+            crate::gui::kit::refresh_next_frame(window);
         }
     }
 
@@ -1214,7 +1214,7 @@ impl PlacedRows {
             return;
         }
         column.set_offset(point(offset.x, to));
-        window.on_next_frame(|window, _| window.refresh());
+        crate::gui::kit::refresh_next_frame(window);
     }
 }
 
