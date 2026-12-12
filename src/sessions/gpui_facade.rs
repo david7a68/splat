@@ -3600,7 +3600,7 @@ impl Sessions {
                         hover: Some(disclosure.clone()),
                         act: RecordingAct::Process(disclosure),
                     });
-                    if let Some(reason) = reason.as_ref().filter(|_| !live && self.job.is_none() && recording.path.exists()) {
+                    if let Some(reason) = reason.as_ref().filter(|_| !busy && self.job.is_none() && recording.path.exists()) {
                         let speech = crate::processing::host(&settings.in_use().speech_url);
                         let key = reason.starts_with("Save an API key for this speech service");
                         let named = if key {

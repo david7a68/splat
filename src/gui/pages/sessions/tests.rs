@@ -1451,6 +1451,10 @@ fn session_recording_states() {
         "Stop recording first.",
         "the renamed WAV cannot be processed yet",
     );
+    shell.expect_no_target(
+        &format!("id:recording-reason-{}", renamed.display()),
+        "the Stop instruction must not send the DM to Settings",
+    );
     shell.update_and_notify(|root| root.app.sessions.simulate_recorder_health(Health::Stalled));
     assert!(shell.has_text(|words| words.contains("stopped saving audio")));
     shell.expect_no_target("Record again", "the live file is missing");
