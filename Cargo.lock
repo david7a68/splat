@@ -6834,6 +6834,7 @@ name = "splat-library-page"
 version = "0.1.0"
 dependencies = [
  "rfd",
+ "serde",
  "serde_json",
  "serde_yaml_ng",
  "splat-campaign",
@@ -6937,6 +6938,7 @@ dependencies = [
 name = "splat-world-page"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "splat-character",
  "splat-content",
  "splat-content-ui",

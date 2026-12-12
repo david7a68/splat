@@ -2068,6 +2068,16 @@ fn a_due_change_keeps_its_key_when_the_change_before_it_goes() {
         !race.trackers.ticked(&one),
         "same-line-reached: the DM unticked +1"
     );
+    let mut drafts = splat_content::recovery::Drafts::new(Some(race.campaign.id));
+    race.trackers.recover(&mut drafts);
+    let before = file(&race);
+    race.trackers = Trackers::with_ids(crate::hermetic::new_uuid);
+    read_again(&mut race);
+    assert!(race.trackers.ticked(&one));
+    drafts.restart();
+    race.trackers.recover(&mut drafts);
+    assert!(!race.trackers.ticked(&one) && race.trackers.ticked(&two));
+    assert_eq!(file(&race), before, "recovery did not act on the notice");
     let text = fs::read_to_string(&note).unwrap();
     let without = text.replacen(">     - {tracker: seals, for: Party, add: 1}\n", "", 1);
     fs::write(&note, without).unwrap();
@@ -2081,6 +2091,11 @@ fn a_due_change_keeps_its_key_when_the_change_before_it_goes() {
         race.trackers.ticked(&two),
         "due-same-line-key: the change that stays keeps its own tick, not the one that left"
     );
+    let wagon = race.trackers.state.due[0].clone();
+    race.trackers
+        .dismiss(&wagon, &race.trackers.asker(TRACKERS));
+    race.trackers.recover(&mut drafts);
+    assert!(drafts.is_empty(), "Dismiss ends the notice's draft");
 }
 
 #[test]

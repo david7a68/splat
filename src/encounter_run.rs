@@ -553,6 +553,9 @@ pub struct Run {
     pub sheet_inspiration: BTreeMap<usize, bool>,
     pub storage: Option<Storage>,
     pub recovery: Recovery,
+    /// Save as a new run changes the id. Carry the open fields to that copy
+    /// at the next checkpoint, leaving no drafts on the previous run.
+    draft_owner: Uuid,
     /// Each character's cached portrait, by D&D Beyond ID.
     pub portraits: BTreeMap<String, Option<PathBuf>>,
     pub portraits_read: Option<Instant>,
@@ -1348,6 +1351,7 @@ impl Run {
             sheet_inspiration: BTreeMap::new(),
             storage: None,
             recovery: Recovery::default(),
+            draft_owner: id,
             portraits: BTreeMap::new(),
             portraits_read: None,
             dirty: true,
@@ -1470,6 +1474,23 @@ impl Run {
             && self.history.is_empty()
             && !self.reopened
             && !self.undo_stopped
+            && !self.has_inputs()
+    }
+
+    /// Even a setup with no commands can own work waiting for submission.
+    pub fn has_inputs(&self) -> bool {
+        self.ad_hoc.has_input()
+            || (!self.ended() && !self.outcome.is_empty())
+            || self.note_fields.values().any(|words| !words.is_empty())
+            || !self.tag_fields.is_empty()
+            || self
+                .effect_fields
+                .values()
+                .any(|field| !field.words.is_empty())
+            || self
+                .syncs
+                .values()
+                .any(crate::combat_sync::CombatSync::preparing_rest)
     }
     /// Removes the file of a setup nobody touched, only while it holds the bytes this run last
     /// read or saved (`file_batch::write`, the one conditional write). A file that changed
@@ -2437,6 +2458,100 @@ impl Run {
     pub fn id(&self) -> Uuid {
         self.id
     }
+
+    /// Unsubmitted words belong to the saved fight. Opening the fight can fill
+    /// a field but never plays a command, changes its history or sends a rest.
+    pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
+        if self
+            .storage
+            .as_ref()
+            .is_none_or(|file| Some(file.campaign) != drafts.campaign())
+        {
+            return;
+        }
+        let owner = format!("run/{}", self.id);
+        if self.draft_owner != self.id {
+            drafts.move_prefix(&format!("run/{}/", self.draft_owner), &format!("{owner}/"));
+            self.draft_owner = self.id;
+        }
+        for (index, p) in self.state.participants.iter().enumerate() {
+            let row = format!("{owner}/{}/{}", p.definition.id, p.key);
+            let key = format!("{row}/note");
+            if let Some((mut before, words)) = drafts.restore::<(String, String)>(&key) {
+                // A crash between Add note and the next checkpoint can leave
+                // the draft of a line that already reached the run.
+                Self::append_note(&mut before, &words);
+                if p.notes != before {
+                    self.note_fields.entry(p.key.clone()).or_insert(words);
+                }
+            }
+            let note = self
+                .note_fields
+                .get(&p.key)
+                .filter(|words| !words.is_empty());
+            // Keep a submitted line until the run has actually saved.
+            if note.is_some() || !self.dirty {
+                drafts.keep(&key, note.map(|words| (&p.notes, words)));
+            }
+            let tag = format!("{row}/tag");
+            if let Some(words) = drafts.restore::<String>(&tag)
+                && words.trim() != p.tag
+            {
+                self.tag_fields.entry(p.key.clone()).or_insert(words);
+            }
+            drafts.keep(
+                &tag,
+                self.tag_fields
+                    .get(&p.key)
+                    .filter(|words| words.trim() != p.tag),
+            );
+            let effect = format!("{row}/effect");
+            if let Some(words) = drafts.restore(&effect) {
+                let field = self.effect_fields.entry(p.key.clone()).or_default();
+                if field.words.is_empty() {
+                    field.words = words;
+                }
+            }
+            drafts.keep(
+                &effect,
+                self.effect_fields
+                    .get(&p.key)
+                    .map(|field| &field.words)
+                    .filter(|words| !words.is_empty()),
+            );
+            if let Some(sync) = self.syncs.get_mut(&index) {
+                sync.recover_rest(drafts, &row);
+            }
+        }
+        self.ad_hoc.recover(
+            drafts,
+            &format!("{owner}/arrival"),
+            &self.state,
+            !self.dirty,
+        );
+        let outcome = format!("{owner}/outcome");
+        if self.ended() && self.dirty {
+            return;
+        }
+        if !self.ended()
+            && self.outcome.is_empty()
+            && let Some(words) = drafts.restore(&outcome)
+        {
+            self.outcome = words;
+        }
+        drafts.keep(
+            &outcome,
+            (!self.ended() && !self.outcome.is_empty()).then_some(&self.outcome),
+        );
+    }
+
+    fn append_note(notes: &mut String, words: &str) {
+        if !notes.is_empty() {
+            notes.push('\n');
+        }
+        notes.push_str(words.trim());
+    }
+
     pub fn ended(&self) -> bool {
         matches!(self.state.phase, Phase::Ended { .. })
     }
@@ -3164,10 +3279,7 @@ impl Run {
                 if note.trim().is_empty() {
                     return Err("Enter a note.".into());
                 }
-                if !p.notes.is_empty() {
-                    p.notes.push('\n');
-                }
-                p.notes.push_str(note.trim());
+                Self::append_note(&mut p.notes, &note);
                 format!("DM note: {}", note.trim())
             }
             _ => return Err("Invalid participant command.".into()),
@@ -10501,6 +10613,13 @@ mod tests {
     fn a_setup_with_nothing_done_is_untouched_until_sync_changes_it() {
         let mut run = run();
         assert!(run.untouched_setup());
+        run.ad_hoc.hp = "12x".into();
+        assert!(
+            !run.untouched_setup(),
+            "an unsubmitted arrival needs this file"
+        );
+        run.ad_hoc.hp.clear();
+        assert!(run.untouched_setup());
         run.undo_stopped = true;
         assert!(!run.untouched_setup());
     }
@@ -12310,6 +12429,71 @@ mod tests {
         reopened.undo();
         assert_eq!(reopened.state.participants.len(), before);
         assert_eq!(reopened.state.order.len(), before);
+    }
+
+    #[test]
+    fn recovering_run_inputs_never_plays_a_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut run = started();
+        let campaign = stored(&mut run, dir.path());
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
+        let first = run.state.participants[0].key.clone();
+        let second = run.state.participants[1].key.clone();
+        run.tag_fields.insert(first.clone(), "Blue".into());
+        run.effect_fields.entry(second.clone()).or_default().words = "Invisible".into();
+        run.note_fields.insert(first, "Watch the door".into());
+        run.note_fields.insert(second.clone(), "Wait here".into());
+        run.ad_hoc = form("wo", "12x");
+        let wolf = known_wolf();
+        run.ad_hoc.picked = Some(wolf.clone());
+        run.outcome = "A truce".into();
+        run.recover(&mut drafts);
+        // Add reached the run file but the new draft checkpoint never ran.
+        run.run_command(Command::Note(0, "Watch the door".into()));
+        let mut reopened = close_and_reopen(&mut run, campaign);
+        drafts.restart();
+        reopened.recover(&mut drafts);
+        assert_eq!(reopened.state.log.len(), run.state.log.len());
+        assert_eq!(reopened.state.participants[0].notes, "Watch the door");
+        assert!(reopened.state.participants[1].notes.is_empty());
+        assert_eq!(reopened.tag_fields, run.tag_fields);
+        assert_eq!(reopened.effect_fields[&second].words, "Invisible");
+        assert_eq!(reopened.note_fields, [(second, "Wait here".into())].into());
+        assert_eq!(
+            reopened.ad_hoc.picked.as_ref().unwrap().entry.id,
+            wolf.entry.id
+        );
+        assert_eq!(reopened.ad_hoc.hp, "12x");
+        assert_eq!(reopened.outcome, "A truce");
+        assert!(!reopened.ended());
+        assert_same_undo(&run, &reopened);
+
+        reopened.ad_hoc.hp = "12".into();
+        reopened.ad_hoc.total = "8".into();
+        reopened.recover(&mut drafts);
+        reopened.add_creature_from_form();
+        let mut after_add = close_and_reopen(&mut reopened, campaign);
+        drafts.restart();
+        after_add.recover(&mut drafts);
+        assert_eq!(after_add.state.participants.len(), 4);
+        assert!(
+            after_add.ad_hoc.picked.is_none(),
+            "the creature joined once"
+        );
+        assert_eq!(after_add.note_fields, reopened.note_fields);
+        let original = after_add.path().unwrap().to_owned();
+        after_add.save_as_new_run().unwrap();
+        after_add.recover(&mut drafts);
+        drafts.restart();
+        let mut old = Run::open(&original, campaign).unwrap();
+        old.recover(&mut drafts);
+        assert!(
+            old.note_fields.is_empty(),
+            "the original no longer owns the draft"
+        );
+        let mut copy = Run::open(after_add.path().unwrap(), campaign).unwrap();
+        copy.recover(&mut drafts);
+        assert_eq!(copy.note_fields, reopened.note_fields);
     }
 
     #[test]

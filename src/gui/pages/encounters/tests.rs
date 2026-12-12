@@ -1149,6 +1149,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
 #[test]
 fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     let mut shell = Shell::new("encounter-build", Seed::Campaign);
+    shell.block_campaign_drafts();
     ready(&mut shell);
     let edit = shell.target_starting("id:edit:");
     shell.click(&edit);
@@ -1314,13 +1315,13 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     shell.press("escape");
     assert!(!shell.update(|_, window, cx| crate::gui::kit::menu::any_open(window, cx)));
     // So does the close prompt, the window's own modal.
-    shell.update_app(|app| app.confirm_close = true);
+    assert!(!shell.close_window());
     shell.press("ctrl-s");
     assert!(
         shell.encounter_dirty(),
         "Ctrl+S under the close prompt saves nothing"
     );
-    shell.update_app(|app| app.confirm_close = false);
+    shell.click("Keep editing");
     // Ctrl+S saves it.
     shell.press("ctrl-s");
     assert!(!shell.encounter_dirty(), "Ctrl+S saves");
@@ -2535,6 +2536,11 @@ fn the_encounters_loot_list() {
     shell.click("Reroll result 1");
     shell.capture("run-loot__07-preview__1200x1400");
     assert_eq!(loot(&mut shell), before, "a preview leaves the draft alone");
+    // The preview is the only change. Relaunch must neither reroll nor accept it.
+    shell = shell.reopen("run-loot");
+    ready(&mut shell);
+    reads_done(&mut shell);
+    assert_eq!(loot(&mut shell), before);
     shell.click("Add to loot");
     let found = loot(&mut shell);
     assert_eq!(
@@ -2689,6 +2695,20 @@ fn the_encounters_loot_list() {
         "2× silver bells",
         "clearing a description to retype it keeps its quantity"
     );
+    // Keep the incomplete count apart from the accepted line and the pending addition.
+    let quantity = format!("Quantity for the encounter loot line {at}");
+    shell.type_in("Add loot to the encounter", "a painted token");
+    shell.replace_in(&quantity, "many");
+    shell = shell.reopen("run-loot");
+    ready(&mut shell);
+    shell.click(&quantity);
+    shell.press("ctrl-a ctrl-c");
+    let copied = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("many"));
+    assert_eq!(loot(&mut shell).last().unwrap(), "2× silver bells");
+    shell.click("Add loot to the encounter");
+    shell.press("enter");
+    assert_eq!(loot(&mut shell).last().unwrap(), "a painted token");
 }
 
 /// The item browser fits the narrow editor. Its link opens the same item
@@ -2776,6 +2796,10 @@ fn browse_loot_sources() {
             "Undo add loot",
             "the open draft still owns its last addition",
         );
+        // Adding an item did not accept the table preview. Keep that choice until Clear.
+        assert!(shell.read_app(|app| app.encounters.plan_group_blocked().is_some()));
+        shell.click("Generate loot for the encounter");
+        shell.click_starting("id:loot-clear:encounter:");
         shell.click("id:encounter-back");
         shell.settle();
         assert!(
@@ -2876,6 +2900,13 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     );
     // Hit points take the keyboard as the pane opens.
     shell.type_text("77");
+    shell = shell.reopen("encounter-build");
+    ready(&mut shell);
+    assert_eq!(
+        walk_md(&campaign).len(),
+        notes,
+        "recovery did not create the copy"
+    );
     let dirty = shell.update_app(|app| {
         app.encounters
             .creature_view()

@@ -67,6 +67,7 @@ mod tests {
     ///
     /// - `design::results`: `Results::record_timed` (the act's time), `Results::expire` and
     ///   the entry's own end check;
+    /// - `gui::recovery`: poll the draft timer and restart it after a checkpoint;
     /// - `recording`: the recorder's start, a heard sound (`poll`, `simulate_health`), and
     ///   `Recorder::expire`;
     /// - `sessions::page`: the stop (`stop_recorder`), `Sessions::settle_words`, and the page's
@@ -76,6 +77,7 @@ mod tests {
     ///   for file changes.
     const READS: &[(&str, usize)] = &[
         ("src/design/results.rs", 4),
+        ("src/gui/recovery.rs", 2),
         ("src/recording.rs", 5),
         ("src/sessions/page.rs", 4),
         ("src/timeline.rs", 2),

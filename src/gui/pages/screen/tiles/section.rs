@@ -1088,7 +1088,14 @@ fn editing(
     let mut editor = kit::NoteEditor::new(
         element(&room.key, "note"),
         snapshot,
-        crate::gui::links::note_links(root, cx),
+        crate::gui::links::note_links(
+            root,
+            cx,
+            match draft {
+                NoteDraft::World { id, .. } => crate::gui::links::Host::World(id),
+                NoteDraft::Session(id) => crate::gui::links::Host::Session(Some(id)),
+            },
+        ),
     )
     .handle(&handle)
     .name(heading.clone())
@@ -1410,7 +1417,7 @@ pub(super) fn key(
 }
 
 /// Where a section tile's heading is, as the settings form chooses it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum On {
     ThisSession,
     Note,
@@ -1419,7 +1426,7 @@ enum On {
 /// A section tile's settings in progress (`tiles::Draft::Section`): this session's note or a
 /// note by its path, and the heading, chosen from the note's headings or typed. The form edits
 /// only this; `Save` writes the kind it makes (`Settings::kind`).
-#[derive(Clone)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Settings {
     on: On,
     /// The note's path, kept while `This session` is chosen, so a change of mind keeps it.

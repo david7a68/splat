@@ -22,7 +22,7 @@ use splat_encounters_ui::encounters::ResultSort;
 use splat_encounters_ui::encounters::model::DuplicateRepair;
 use splat_encounters_ui::encounters::model::{
     AddView, ChangesOf, EditorView, GroupAt, HeadAct, OwnedAct, PartyButton, ResultRow, Roster,
-    RosterAct, RosterRow, RosterView, UnusedCreature,
+    RosterAct, RosterRow, RosterView, UnusedCreature, encounter_loot_key,
 };
 
 /// What the search offers besides its results: creatures of unused packages (`Use it`) and the
@@ -119,7 +119,7 @@ pub(super) fn render(
         (Some(roster), Some(add), false) => {
             super::common::scroll_owner(root, false, view.draft.as_u128());
             let roster_scroll = root.pages.encounters.roster_scroll.clone();
-            let key = format!("encounter:{}", roster.loot.owner);
+            let key = encounter_loot_key(roster.loot.owner);
             let new_group = owned
                 .as_ref()
                 .is_some_and(|groups| groups.cards.iter().any(|card| card.focus));

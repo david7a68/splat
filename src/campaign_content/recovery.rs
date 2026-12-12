@@ -1,0 +1,147 @@
+//! Local drafts for the three independent parts of Campaign → Packages. A background review
+//! can belong to the open campaign before the page has loaded that campaign, or vice versa.
+use super::{CampaignContent, CampaignDocument, PackageSelection, Repair, Selection, note_path};
+use splat_content::recovery::Drafts;
+use std::collections::{BTreeMap, BTreeSet};
+use uuid::Uuid;
+
+const REVIEW: &str = "package-review";
+const CHOICES: &str = splat_content::recovery::key::PACKAGE_CHOICES;
+const REPAIRS: &str = splat_content::recovery::key::PACKAGE_REPAIRS;
+
+pub(super) const CHANGED: &str = "Package choices changed on disk. Review the recovered choices, then discard them to see the file.";
+
+type Choices = (
+    Vec<PackageSelection>,
+    Vec<PackageSelection>,
+    BTreeMap<Uuid, Selection>,
+);
+type Repairs = BTreeMap<String, (String, String)>;
+
+/// A package can contain a hundred thousand individual choices. Any mutation, including
+/// Save or Undo, invalidates the checkpoint. Polls in between skip the whole list.
+pub(super) struct Document {
+    value: CampaignDocument,
+    checkpointed: bool,
+}
+
+impl Document {
+    pub(super) fn new(value: CampaignDocument) -> Self {
+        Self {
+            value,
+            checkpointed: false,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn into_inner(self) -> CampaignDocument {
+        self.value
+    }
+}
+
+impl std::ops::Deref for Document {
+    type Target = CampaignDocument;
+    fn deref(&self) -> &CampaignDocument {
+        &self.value
+    }
+}
+
+impl std::ops::DerefMut for Document {
+    fn deref_mut(&mut self) -> &mut CampaignDocument {
+        self.checkpointed = false;
+        &mut self.value
+    }
+}
+
+impl CampaignContent {
+    pub fn recover(&mut self, drafts: &mut Drafts) {
+        let Some(id) = drafts.campaign() else { return };
+        if self.reconcile.campaign.is_none_or(|owner| owner == id) {
+            if let Some(declined) = drafts.restore::<BTreeSet<String>>(REVIEW) {
+                self.set_check_owner(Some(id));
+                self.reconcile.declined = declined;
+                self.reconcile.rows = None;
+            }
+            let declined = &self.reconcile.declined;
+            drafts.keep(REVIEW, (!declined.is_empty()).then_some(declined));
+        }
+
+        let Some(active) = self.active.as_ref().filter(|c| c.id == id) else {
+            return;
+        };
+        if self.loading() {
+            // Only Save, Discard or an explicit Reload can replace a dirty page.
+            // A first load leaves the unopened drafts alone.
+            for key in [CHOICES, REPAIRS] {
+                if drafts.is_open(key) {
+                    drafts.keep(key, None::<()>);
+                }
+            }
+            return;
+        }
+        if let Some(snapshot) = &mut self.snapshot {
+            if let Some((before, choices, disabled)) = drafts.restore::<Choices>(CHOICES) {
+                snapshot.conflicting_choices = (before != self.saved_selections
+                    && choices != self.saved_selections)
+                    .then_some(before);
+                snapshot.document.selections = choices;
+                self.disabled_selections = disabled;
+            }
+            if snapshot.document.checkpointed {
+                drafts.unchanged(CHOICES);
+            } else {
+                let selected = &snapshot.document.selections;
+                let before = snapshot
+                    .conflicting_choices
+                    .as_ref()
+                    .unwrap_or(&self.saved_selections);
+                drafts.keep(
+                    CHOICES,
+                    (*selected != self.saved_selections).then_some((
+                        before,
+                        selected,
+                        &self.disabled_selections,
+                    )),
+                );
+                snapshot.document.checkpointed = true;
+            }
+        }
+
+        if let Some(mut recovered) = drafts.restore::<Repairs>(REPAIRS) {
+            for repair in &mut self.repairs {
+                if let Some((before, words)) = recovered.remove(&repair.path)
+                    && repair.baseline.as_str() != words
+                {
+                    // Save compares against what the DM edited, even if another editor
+                    // changed the file while Splat was closed.
+                    repair.baseline = crate::design::memo::Revised::new(before);
+                    repair.draft.replace(words);
+                    repair.check(active);
+                }
+            }
+            // An external repair or a move can take a file out of the list of broken notes.
+            // Keep the old draft available for copying. A successful Save just before a
+            // crash needs no recovery, even if the checkpoint still has it.
+            for (path, (before, words)) in recovered {
+                if note_path(&active.path, &path)
+                    .ok()
+                    .and_then(|file| std::fs::read_to_string(file).ok())
+                    .is_some_and(|text| text.replace("\r\n", "\n") == words)
+                {
+                    continue;
+                }
+                let mut repair = Repair::new(path, before, active);
+                repair.draft.replace(words);
+                repair.check(active);
+                self.repairs.push(repair);
+            }
+        }
+        let repairs: BTreeMap<_, _> = self
+            .repairs
+            .iter()
+            .filter(|r| r.dirty())
+            .map(|r| (&r.path, (r.baseline.as_str(), r.draft.as_str())))
+            .collect();
+        drafts.keep(REPAIRS, (!repairs.is_empty()).then_some(repairs));
+    }
+}

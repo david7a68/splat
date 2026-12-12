@@ -276,8 +276,10 @@ impl Sessions {
         self.notes.get(at)
     }
 
+    /// A file that needs a decision takes the pane first. A locally saved
+    /// form behind it comes back when the DM resolves the file.
     pub fn gv_form_open(&self) -> bool {
-        self.form.is_some()
+        self.form.is_some() && !self.gv_locked()
     }
 
     pub fn gv_new_template_open(&self) -> bool {
@@ -311,7 +313,9 @@ impl Sessions {
     /// The header's `New template`.
     pub fn gv_new_template(&mut self) {
         self.templates_list_only = false;
-        self.new_template = Some(String::new());
+        if self.new_template.is_none() {
+            self.new_template = Some(self.other_template.take().unwrap_or_default());
+        }
         self.template_error = None;
     }
 
@@ -389,7 +393,9 @@ impl Sessions {
 
     /// `Details`: the same fields for this session.
     pub fn gv_edit_details(&mut self) {
-        if let Some(note) = self.gv_selected_note() {
+        if !self.resume_form(self.selected)
+            && let Some(note) = self.gv_selected_note()
+        {
             self.form = Some(
                 Form {
                     editing: Some(note.clone()),
@@ -492,7 +498,7 @@ impl Sessions {
 
     /// A press on a row of the list.
     pub fn gv_choose(&mut self, id: Uuid) {
-        self.form = None;
+        self.leave_form();
         self.list_only = false;
         self.select(Some(id));
     }
@@ -1346,7 +1352,7 @@ impl Sessions {
         if let Some(session) = open {
             self.wants_sessions_page = true;
             self.view = View::Notes;
-            self.form = None;
+            self.leave_form();
             self.tab = Tab::Recordings;
             if Some(session) != self.selected {
                 self.select(Some(session));
@@ -3959,8 +3965,10 @@ impl Sessions {
     /// A press on a template's row.
     pub fn gv_choose_template(&mut self, name: &str) {
         self.templates_list_only = false;
-        self.new_template = None;
         self.select_template(name);
+        if let Some(name) = self.new_template.take().filter(|name| !name.is_empty()) {
+            self.other_template = Some(name);
+        }
     }
 
     /// The shown template, choosing the first when none is.
@@ -3970,34 +3978,29 @@ impl Sessions {
         {
             self.select_template(&first);
         }
-        let index = self
-            .template
-            .as_ref()
-            .and_then(|name| self.templates.iter().position(|t| &t.name == name))?;
-        let template = &self.templates[index];
+        let name = self.template.as_ref()?;
         let built_in = crate::sessions::BUILT_IN_TEMPLATES
             .iter()
-            .find(|(other, _)| *other == template.name)
+            .find(|(other, _)| *other == name)
             .map(|(_, words)| *words);
+        // A missing file leaves a draft even when the template list no
+        // longer contains its row. Keep the words and choices in the pane.
+        let file = self.template_draft.as_ref().map(|draft| {
+            (
+                draft.path.clone(),
+                draft.body.snapshot(),
+                draft.state.clone(),
+                if built_in.is_some() {
+                    "Go back to built-in"
+                } else {
+                    "Delete"
+                },
+            )
+        });
         Some(TemplateView {
-            name: template.name.clone(),
-            file: template
-                .path
-                .clone()
-                .zip(self.template_draft.as_ref())
-                .map(|(path, draft)| {
-                    (
-                        path,
-                        draft.body.snapshot(),
-                        draft.state.clone(),
-                        if built_in.is_some() {
-                            "Go back to built-in"
-                        } else {
-                            "Delete"
-                        },
-                    )
-                }),
-            built_in: built_in.filter(|_| template.path.is_none()),
+            name: name.clone(),
+            built_in: built_in.filter(|_| file.is_none()),
+            file,
         })
     }
 
@@ -4110,7 +4113,12 @@ impl Sessions {
 
     /// The New template form's name, while it is open.
     pub fn gv_new_template_name(&self) -> Option<&str> {
-        self.new_template.as_deref()
+        self.new_template.as_deref().filter(|_| {
+            !self
+                .template_draft
+                .as_ref()
+                .is_some_and(super::Draft::needs_attention)
+        })
     }
 
     pub fn gv_set_new_template_name(&mut self, name: &str) {

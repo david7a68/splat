@@ -5622,11 +5622,10 @@ fn arrange_mode_grids_tiles_and_row_height() {
         arranging(&mut narrow),
         "the empty grid's Arrange opens Arrange"
     );
-    // The rename dialog open, words typed: a grid that stacks ends Arrange mode, and the form
-    // goes with it, its words not written (not even by its Enter).
+    // A stacked grid ends Arrange. Its form closes with the new name still a local draft.
     narrow.click("More for grid “Grid 2”");
     narrow.click("Rename");
-    narrow.type_text("Lost");
+    narrow.type_text("Camp");
     narrow.update(|root, _, _| root.app.toggle_lookup());
     assert!(!arranging(&mut narrow), "a stacked grid ends Arrange mode");
     narrow.press("enter");
@@ -5646,6 +5645,14 @@ fn arrange_mode_grids_tiles_and_row_height() {
     );
     assert!(painted(&mut narrow).contains("Close Lookup to arrange tiles."));
     narrow.capture("screen-arrange-stacked__01-blocked__960x1080");
+    narrow.click("Close Lookup");
+    narrow.click_through(&["Arrange", "More for grid “Grid 2”", "Rename"]);
+    narrow.press("enter");
+    assert_eq!(
+        grid_shown(&mut narrow),
+        "Camp",
+        "the interrupted rename resumed"
+    );
 }
 
 /// A stamped view value reads only while what it names is as it was made from.
@@ -6471,15 +6478,22 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             "Enter room · Elapsed race time",
         ]);
         let before = path.read().expect("the file");
+        shell = shell.reopen(&sized("screen-quick", window));
+        shell.wait_for_index();
+        assert_eq!(
+            path.read().unwrap(),
+            before,
+            "close keeps the choices local"
+        );
+        shell.click("Choose actions");
         shell.click("Save");
-        let written: serde_json::Value = serde_json::from_slice(&path.read().unwrap()).unwrap();
+        let mut written: serde_json::Value = serde_json::from_slice(&path.read().unwrap()).unwrap();
         let none = written["grids"][0]["tiles"]
-            .as_array()
+            .as_array_mut()
             .unwrap()
-            .iter()
+            .iter_mut()
             .find(|tile| tile["id"] == "none")
-            .unwrap()
-            .clone();
+            .unwrap();
         assert_eq!(
             none["tabs"][0]["actions"],
             serde_json::json!([
@@ -6497,15 +6511,9 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         assert_eq!(path.read().unwrap(), before, "Undo: the bytes from before");
         // A Save after an outside change of the tile: the dialog stays, and says so.
         shell.click_through(&["Choose actions", "Enter room · Elapsed race time"]);
-        write_screen(
-            &mut shell,
-            &tracker_tiles().replace(
-                r#"{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 2, "kind": "quick-actions" }"#,
-                &format!(
-                    r#"{{ "id": "none", "col": 0, "row": 3, "cols": 3, "rows": 2, "kind": "quick-actions", "actions": {RACE_ACTIONS} }}"#
-                ),
-            ),
-        );
+        // Edit the current format, so startup does not convert a legacy fixture under the test.
+        none["tabs"][0]["actions"] = serde_json::from_str(RACE_ACTIONS).unwrap();
+        write_screen(&mut shell, &written.to_string());
         shell.click("Save");
         assert!(
             painted(&mut shell)
@@ -6513,7 +6521,18 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
             "the changed tile's state"
         );
         shell.capture(&format!("screen-quick__05-settings-changed__{suffix}"));
+        let outside = path.read().unwrap();
+        shell = shell.reopen(&sized("screen-quick", window));
+        shell.wait_for_index();
+        click_in(&mut shell, "none", "Tab actions for Quick actions");
+        shell.click("Change actions");
+        shell.expect_bounds("Keep editing", "the outside change still needs a decision");
         shell.click("Discard");
+        assert_eq!(
+            path.read().unwrap(),
+            outside,
+            "Discard kept the outside edit"
+        );
         if window != SIZES[1] {
             continue;
         }

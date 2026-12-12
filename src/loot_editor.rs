@@ -180,7 +180,7 @@ impl Catalogue {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Mode {
     #[default]
     Quick,

@@ -592,27 +592,31 @@ fn drawn_editor(
         let note = root.app.sessions.gv_note_of(session)?;
         Some(std::rc::Rc::<std::path::Path>::from(note.path.as_path()))
     });
-    let editor = kit::NoteEditor::new(id, now, crate::gui::links::note_links(root, cx))
-        .handle(&handle)
-        .name("Note text")
-        .typed_here(typed_here)
-        .fill()
-        .on_note_link(follow_link(cx))
-        .on_edit(move |edit, base, _, cx| {
-            on_edit
-                .update(cx, |root, cx| edited(root, &edits, edit, base, cx))
-                .ok()
-                .flatten()
-        })
-        .on_move(move |_, cx| {
-            let _ = on_move.update(cx, |root, _| root.app.sessions.gv_caret_moved());
-        })
-        .on_step(move |back, _, cx| {
-            on_step
-                .update(cx, |root, cx| stepped(root, back, cx))
-                .ok()
-                .flatten()
-        });
+    let editor = kit::NoteEditor::new(
+        id,
+        now,
+        crate::gui::links::note_links(root, cx, crate::gui::links::Host::Session(session)),
+    )
+    .handle(&handle)
+    .name("Note text")
+    .typed_here(typed_here)
+    .fill()
+    .on_note_link(follow_link(cx))
+    .on_edit(move |edit, base, _, cx| {
+        on_edit
+            .update(cx, |root, cx| edited(root, &edits, edit, base, cx))
+            .ok()
+            .flatten()
+    })
+    .on_move(move |_, cx| {
+        let _ = on_move.update(cx, |root, _| root.app.sessions.gv_caret_moved());
+    })
+    .on_step(move |back, _, cx| {
+        on_step
+            .update(cx, |root, cx| stepped(root, back, cx))
+            .ok()
+            .flatten()
+    });
     let editor = match file {
         Some(file) => editor.file(file),
         None => editor,

@@ -1,0 +1,130 @@
+//! Each restart drops the whole app and opens a new window over the same files.
+#![allow(
+    clippy::disallowed_methods,
+    reason = "the test edits a fixture as an outside editor would"
+)]
+use super::harness::{Exit, Shell};
+use super::pages::{library::tests::loaded, run::test_open::open_saved};
+use crate::fixtures::{RUN, Seed};
+use std::time::Duration;
+
+#[test]
+fn an_unfinished_session_survives_quit_and_close_until_cancel() {
+    const NAME: &str = "unfinished-session";
+    let mut shell = Shell::new(NAME, Seed::Campaign);
+    shell.click_through(&["Session", "New session"]);
+    shell.type_in("Session title", "Crossing the pass");
+    // Neither close gets a timer tick. The second must replace the first snapshot.
+    for (exit, date) in [(Exit::Quit, "wrong"), (Exit::Close, "2026-03-")] {
+        shell.replace_in("Date", date);
+        shell = shell.restart(NAME, exit);
+        let form = shell
+            .update_app(|app| app.sessions.gv_form())
+            .expect("the unfinished form");
+        assert_eq!(form.title, "Crossing the pass");
+        assert_eq!(form.date, date);
+        assert!(
+            form.reason.is_some(),
+            "the invalid date still needs attention"
+        );
+        assert!(
+            shell.selected_session().is_none(),
+            "recovery did not create a session"
+        );
+    }
+    shell.click("Session title");
+    shell.press("escape");
+    assert!(!shell.read_app(|app| app.sessions.gv_form_open()));
+    let mut shell = shell.reopen(NAME);
+    assert!(
+        !shell.read_app(|app| app.sessions.gv_form_open()),
+        "cancelled work stays cancelled"
+    );
+}
+
+#[test]
+fn a_crash_keeps_the_participants_note_and_the_library_edit_separate() {
+    const NAME: &str = "two-interrupted-editors";
+    const NOTE: &str = "Watch the door";
+    let mut shell = Shell::new(NAME, Seed::Campaign);
+    open_saved(&mut shell, RUN);
+    shell.click_through(&["Ember Cultist", "Correct"]);
+    shell.type_in("DM note", NOTE);
+    let (key, log) = shell.read_run(|run| {
+        (
+            run.state.participants[run.selected].key.clone(),
+            run.state.log.clone(),
+        )
+    });
+
+    shell.click("Library");
+    loaded(&mut shell);
+    shell.click_through(&[
+        "id:library-scope",
+        "Ashen Marches",
+        "Ash Exposure · Rule",
+        "Edit Markdown",
+        "Markdown editor",
+    ]);
+    let file = shell.read_app(|app| app.library.open_file().unwrap());
+    let before = std::fs::read_to_string(&file).unwrap();
+    shell.press("ctrl-end");
+    shell.type_text(" Draft ruling.");
+    let draft = shell.library_draft();
+    assert!(draft.contains("Draft ruling."));
+    // Let the recovery timer fire without a capture or close to flush the editors.
+    shell.advance_clock(Duration::from_secs(2));
+    assert!(shell.read(|root| root.ctx.waker().come_due_of("src/gui/recovery.rs")));
+    assert!(!shell.idle_until_closed(super::POLL_EVERY));
+    // Wait only for a write the timer started. No checkpoint on the way out.
+    shell.update_app(|app| app.recovery.finish_writes(true));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    let mut shell = shell.restart(NAME, Exit::Crash);
+    // A normal quit also keeps both drafts. It must never publish the valid source.
+    shell.click("Library");
+    loaded(&mut shell);
+    assert_eq!(shell.library_draft(), draft);
+    assert_eq!(
+        shell
+            .read_run(|run| run.note_fields.get(&key).cloned())
+            .as_deref(),
+        Some(NOTE)
+    );
+    let mut shell = shell.restart(NAME, Exit::Quit);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    let outside = format!("{before}\nWritten elsewhere.\n");
+    std::fs::write(&file, &outside).unwrap();
+    shell.read_run(|run| {
+        assert_eq!(run.note_fields.get(&key).map(String::as_str), Some(NOTE));
+        assert_eq!(run.state.log, log, "recovery never submits the note");
+    });
+    shell.click_through(&["Ember Cultist", "Correct", "Add note"]);
+    assert!(shell.read_run(|run| !run.note_fields.contains_key(&key)));
+    // The Library has not loaded yet. Closing must retain its pending recovery.
+    let mut shell = shell.reopen(NAME);
+    shell.read_run(|run| {
+        assert!(!run.note_fields.contains_key(&key), "Add retired this note");
+        assert_eq!(
+            run.state
+                .log
+                .iter()
+                .filter(|line| line.contains(NOTE))
+                .count(),
+            1
+        );
+    });
+    shell.click("Library");
+    loaded(&mut shell);
+    shell.advance_clock(Duration::from_secs(2));
+    shell.settle();
+    assert!(shell.library_dirty());
+    assert_eq!(shell.library_draft(), draft);
+    assert_eq!(
+        shell.read_app(|app| app.library.open_file()).as_ref(),
+        Some(&file)
+    );
+    shell.press("ctrl-s");
+    assert!(shell.read_app(|app| app.library.disk_changed()));
+    assert_eq!(shell.library_draft(), draft);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
+}

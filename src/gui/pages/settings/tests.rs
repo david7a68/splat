@@ -115,6 +115,7 @@ fn account_states() {
 fn edit_details_discard_and_undo() {
     let mut shell = settings("settings", Seed::Campaign);
     after_the_account_steps(&mut shell);
+    shell.block_draft_writes(None);
     shell.capture("settings__08-campaign-list__1200x800");
     let first = shell.read_app(|app| app.campaigns.all()[0].clone());
     shell.click(&format!("id:campaign-edit-{}", first.id));
@@ -396,6 +397,7 @@ fn add_the_first_campaign() {
 #[test]
 fn recording_tab() {
     let mut shell = settings("settings-recording", Seed::Campaign);
+    shell.block_draft_writes(None);
     shell.click("Recording and processing");
     assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Recording));
     assert!(shell.has_target("Speech API key"));

@@ -119,7 +119,19 @@ pub fn draft_repair_problem(
 /// Whose file a note is: its owner's kind and id. Settings check package and campaign UUIDs
 /// apart (`persistence.rs`), so a campaign and a package may share one: the kind is part of a
 /// file's identity (M-L0.4a). Every file key in the Library is a [`FileId`].
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    Debug,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub enum OwnerKey {
     #[default]
     Builtin,
@@ -1727,6 +1739,14 @@ impl Loaded {
             .iter()
             .copied()
             .find(|&at| self.notes[at].owner.key() == owner)
+    }
+
+    /// A moved file can only be followed by ID while one note has that ID.
+    pub fn only_entry(&self, id: Uuid) -> Option<usize> {
+        match self.duplicate_index().ids.get(&id)?.as_slice() {
+            [at] => Some(*at),
+            _ => None,
+        }
     }
 
     /// The index of what uses each entry.

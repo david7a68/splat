@@ -212,7 +212,12 @@ pub struct Issues {
 impl CampaignContent {
     /// The page's work before it draws (`show`'s first steps): a new campaign's load, a load
     /// that came in, and a changed draft's end of the Saved result.
-    pub fn prepare(&mut self, ctx: &StateContext, campaigns: &Campaigns) -> Ready {
+    pub fn prepare(
+        &mut self,
+        ctx: &StateContext,
+        campaigns: &Campaigns,
+        drafts: Option<&mut splat_content::recovery::Drafts>,
+    ) -> Ready {
         let scope = (self.module, self.dependencies);
         if self.notice_scope.is_some_and(|previous| previous != scope) {
             self.clear_notice();
@@ -221,7 +226,7 @@ impl CampaignContent {
         let Some(active) = campaigns.active_campaign() else {
             return Ready::NoCampaign;
         };
-        if self.refresh_pending {
+        if self.refresh_pending && !self.dirty() {
             self.reload(ctx, campaigns, active.clone());
         }
         if self
@@ -234,7 +239,15 @@ impl CampaignContent {
             }
             self.reload(ctx, campaigns, active.clone());
         }
-        self.take_load(campaigns, &active);
+        if self.loading() {
+            self.take_load(campaigns, &active);
+            // Present the recovered values before the DM can edit the loaded ones.
+            if !self.loading()
+                && let Some(drafts) = drafts
+            {
+                self.recover(drafts);
+            }
+        }
         self.uses.follow(ctx, &active);
         if self.dirty() {
             self.end_plain(PageResult::Saved);
@@ -328,13 +341,19 @@ impl CampaignContent {
             end_results(&mut self.results, document.campaign.id, |payload| {
                 matches!(payload, Payload::Discarded { .. })
             });
+        } else {
+            snapshot.conflicting_choices = None;
         }
         // The lock as the load read the campaign's files; the write asks again (`save`).
-        let repair = snapshot
-            .catalogue
-            .unknown_note
-            .as_deref()
-            .map(crate::content_workspace::save_lock_words);
+        let repair = if snapshot.conflicting_choices.is_some() {
+            Some(super::recovery::CHANGED.to_owned())
+        } else {
+            snapshot
+                .catalogue
+                .unknown_note
+                .as_deref()
+                .map(crate::content_workspace::save_lock_words)
+        };
         Some(SaveBar {
             changed,
             origin: if document.baseline.is_none() {
@@ -361,6 +380,7 @@ impl CampaignContent {
         let payload = Payload::Discarded {
             selections: std::mem::replace(&mut document.selections, self.saved_selections.clone()),
             baseline: document.baseline.clone(),
+            conflicting_choices: snapshot.conflicting_choices.take(),
         };
         super::new_result_of(self, payload);
     }

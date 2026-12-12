@@ -51,7 +51,7 @@ pub fn folder_typed(campaign: &Campaign) -> Result<PathBuf, FolderFault> {
     Ok(path)
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Note {
     pub id: Uuid,
     pub number: u32,

@@ -8,7 +8,7 @@ use crate::gui::SplatRoot;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
 };
-use splat_encounters_ui::encounters::model::{PageShown, dead_keys};
+use splat_encounters_ui::encounters::model::{PageShown, change_loot_key, dead_keys};
 
 mod changes;
 mod common;
@@ -36,11 +36,8 @@ pub struct State {
     pub search: String,
     /// The list's content issues are open (they start closed).
     pub issues_open: bool,
-    /// The side choice whose `Other…` field is open, by its id.
-    pub other_side: Option<String>,
-    /// The words typed in the open `Other…` field: the side, once Enter or leaving the field
-    /// sends them.
-    pub other_words: String,
+    /// The open Other field's owner and words, until Enter, blur or Escape.
+    pub other_side: Option<(String, String)>,
     /// The `Other…` field takes the keyboard in the next frame only (the frame it opens).
     pub other_focus: std::cell::Cell<bool>,
     /// Each loot list's kept state, by its key (`loot::list`).
@@ -77,6 +74,41 @@ pub struct State {
     pub ledger_keys: crate::gui::kit::KeyList,
 }
 
+impl State {
+    /// Restore the editor before its pending fields. The keys of an effect or a roll
+    /// belong to the draft that drew it, including when that draft is still clean.
+    pub(crate) fn recover(
+        &mut self,
+        page: &mut splat_encounters_ui::encounters::Encounters,
+        drafts: &mut splat_content::recovery::Drafts,
+    ) {
+        page.recover(drafts, |page, drafts| {
+            const KEY: &str = "encounter-choices";
+            if let Some((side, effects)) = drafts.restore::<(
+                Option<(String, String)>,
+                std::collections::HashMap<String, String>,
+            )>(KEY)
+            {
+                self.other_side = side;
+                self.other_effects = effects;
+            }
+            if !self.other_effects.is_empty() {
+                let owners = page.loot_watches();
+                self.other_effects.retain(|key, words| {
+                    !words.is_empty() && owners.contains_key(&change_loot_key(key))
+                });
+            }
+            let side = self
+                .other_side
+                .as_ref()
+                .filter(|(_, words)| !words.is_empty());
+            let pending = side.is_some() || !self.other_effects.is_empty();
+            drafts.keep(KEY, pending.then_some((side, &self.other_effects)));
+            loot::recover(&mut self.loot, page, drafts) || pending
+        });
+    }
+}
+
 /// Once per frame, before anything draws: the roster pane's scroll place ends when its draft
 /// closes (no encounter or group is open), so the same file opened again starts at the top.
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
@@ -91,6 +123,7 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context
     let open = root.app.encounters.editor_open() || root.app.encounters.group_open().is_some();
     if !open {
         state.roster_owner = None;
+        state.other_side = None;
     }
 }
 

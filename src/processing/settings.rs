@@ -303,6 +303,23 @@ enum FileState {
     Conflict(Vec<(String, serde_json::Value)>),
 }
 
+/// A conflict still needs a choice after a restart, even if the file did not change again.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Edit {
+    before: serde_json::Value,
+    mine: serde_json::Value,
+    conflict: bool,
+}
+
+type Edits = std::collections::BTreeMap<String, Edit>;
+
+fn fields(config: &Config) -> serde_json::Map<String, serde_json::Value> {
+    match serde_json::to_value(config) {
+        Ok(serde_json::Value::Object(fields)) => fields,
+        _ => serde_json::Map::new(),
+    }
+}
+
 /// The DM's words for a field of the settings file.
 fn field_words(field: &str) -> &str {
     match field {
@@ -603,6 +620,49 @@ impl ProcessingSettings {
         Err(())
     }
 
+    /// Keep only edits to the settings form. The key fields, held keys, and raw settings
+    /// file (which can include fields Splat does not recognise) never enter recovery.
+    pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
+        use splat_content::recovery::key::RECORDING as KEY;
+        if !self.started {
+            return;
+        }
+        if let Some((had_file, edits)) = drafts.restore::<(bool, Edits)>(KEY) {
+            self.apply_edits(edits);
+            if had_file
+                && self.store.baseline.is_none()
+                && !matches!(self.file, FileState::Failed(_))
+            {
+                self.file = FileState::Gone;
+            }
+        }
+        let had_file = self.store.baseline.is_some() || self.file == FileState::Gone;
+        drafts.keep(
+            KEY,
+            self.settings_unsaved().then(|| (had_file, self.edits())),
+        );
+    }
+
+    fn edits(&self) -> Edits {
+        let mut old = fields(&self.saved);
+        fields(&self.draft)
+            .into_iter()
+            .filter_map(|(field, mine)| {
+                let before = old.remove(&field).unwrap_or_default();
+                let conflict = matches!(&self.file, FileState::Conflict(choices)
+                if choices.iter().any(|(key, _)| key == &field));
+                (before != mine).then_some((
+                    field,
+                    Edit {
+                        before,
+                        mine,
+                        conflict,
+                    },
+                ))
+            })
+            .collect()
+    }
+
     /// Read the settings file, and set the form over it. Each field only the DM changed keeps
     /// the DM's value; each field only the file changed takes the file's; a field both changed
     /// differently waits for the DM's choice (`FileState::Conflict`). An instruction the file
@@ -621,40 +681,42 @@ impl ProcessingSettings {
             }
         };
         self.discards.owner_changed(&view::RecordingForm);
-        let values = |config: &Config| match serde_json::to_value(config) {
-            Ok(serde_json::Value::Object(fields)) => fields,
-            _ => serde_json::Map::new(),
-        };
-        let (old, draft, read) = (values(&self.saved), values(&self.draft), values(&file));
-        let mut merged = read.clone();
+        let edits = self.edits();
+        self.saved = file;
+        self.file = FileState::InStep;
+        self.apply_edits(edits);
+    }
+
+    fn apply_edits(&mut self, mut edits: Edits) {
+        let mut merged = fields(&self.saved);
+        for prompt in [view::Prompt::Clean, view::Prompt::Review] {
+            if !edits.contains_key(prompt.field())
+                && merged[prompt.field()].as_str() != Some(self.prompt(prompt))
+            {
+                self.prompt_resets.owner_changed(&prompt);
+            }
+        }
         let mut conflicts = Vec::new();
-        for (field, mine) in &draft {
-            let before = old.get(field);
-            let theirs = read.get(field);
-            let dm_changed = before != Some(mine);
-            let file_changed = before != theirs;
-            if dm_changed {
-                merged.insert(field.clone(), mine.clone());
-                if file_changed && theirs != Some(mine) {
-                    conflicts.push((field.clone(), theirs.cloned().unwrap_or_default()));
+        for (field, theirs) in &mut merged {
+            // Only Save key can set the service a key belongs to.
+            if field.ends_with("_key_for") {
+                continue;
+            }
+            if let Some(edit) = edits.remove(field)
+                && *theirs != edit.mine
+            {
+                if edit.conflict || edit.before != *theirs {
+                    conflicts.push((field.clone(), theirs.clone()));
                 }
-            } else if file_changed {
-                for prompt in [view::Prompt::Clean, view::Prompt::Review] {
-                    if field == prompt.field() {
-                        self.prompt_resets.owner_changed(&prompt);
-                    }
-                }
+                *theirs = edit.mine;
             }
         }
         if let Ok(draft) = serde_json::from_value(serde_json::Value::Object(merged)) {
             self.draft = draft;
         }
-        self.saved = file;
-        self.file = if conflicts.is_empty() {
-            FileState::InStep
-        } else {
-            FileState::Conflict(conflicts)
-        };
+        if !conflicts.is_empty() && self.file == FileState::InStep {
+            self.file = FileState::Conflict(conflicts);
+        }
     }
 
     /// A choice in the footer about the settings file: each one is a move of `FileState`.
@@ -920,9 +982,25 @@ mod tests {
         };
         let mut settings = ProcessingSettings::in_file(path.clone());
         settings.set_prompt(Prompt::Clean, "My first pass words.");
+        let mut drafts = splat_content::recovery::Drafts::new(None);
+        settings.speech_key.typing = "private-key-input".into();
+        settings.held_llm_key = Some(HeldKey {
+            key: Zeroizing::new("private-key-in-use".into()),
+            service: "my service".into(),
+        });
+        settings.recover(&mut drafts);
+        let bytes = serde_json::to_string(&drafts).unwrap();
+        assert!(!bytes.contains("private-key"));
+        drafts.restart();
+        let mut settings = ProcessingSettings::in_file(path.clone());
+        settings.recover(&mut drafts);
+        assert_eq!(settings.prompt(Prompt::Clean), "My first pass words.");
+        assert_ne!(settings.in_use().clean_prompt, "My first pass words.");
         assert!(!path.exists(), "an edit writes nothing");
         assert!(settings.settings_unsaved());
         settings.save_settings();
+        settings.recover(&mut drafts);
+        assert!(drafts.is_empty());
         assert_eq!(read(&path).clean_prompt, "My first pass words.");
         // Saved is the word of a draft with no change only.
         assert_eq!(
@@ -971,10 +1049,19 @@ mod tests {
         // The same field changed on both sides: Save writes nothing, and the footer shows the
         // file's words beside the form's until the DM chooses.
         settings.set_setting(view::Setting::SpeechModel, "whisper-mine");
+        settings.recover(&mut drafts);
         outside(&path, &|value| {
             value["speech_model"] = "whisper-theirs".into()
         });
         let theirs = fs::read(&path).unwrap();
+        // A conflict survives a second crash even though the file did not change again.
+        for _ in 0..2 {
+            drafts.restart();
+            settings = ProcessingSettings::in_file(path.clone());
+            settings.recover(&mut drafts);
+            assert_eq!(settings.in_use().speech_model, "whisper-theirs");
+            assert!(settings.settings_state().save_blocked().is_some());
+        }
         settings.save_settings();
         assert_eq!(
             fs::read(&path).unwrap(),

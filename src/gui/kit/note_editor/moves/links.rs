@@ -6,7 +6,7 @@
 //!   writes the link in place of `[[` and the words, and `Create “words”` makes the note and
 //!   links it.
 //! - `/` typed where a word starts opens the commands: `Link a note` turns the `/` into `[[`,
-//!   `Generate NPC` rolls one, and `Image from a file…` embeds the chosen files.
+//!   `Generate NPC` resumes this note’s draft or rolls one, and `Image from a file…` embeds the chosen files.
 //! - Ctrl+K with words selected on one line opens the picker with a search field: the search
 //!   words start as the selected words and the DM may change them; the link shows the selected
 //!   words exactly (white space stays outside it). Over part of a link, the link is taken whole.
@@ -36,8 +36,9 @@ use splat_content_ui::note_editor::{
     InsertPlace, LinkContext, NoteByte, NoteModel, Stamped, Toward, slice,
 };
 use splat_content_ui::npc_generator::Generated;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
+use std::rc::Rc;
 
 /// The layer's width.
 const WIDTH: gpui::Pixels = px(320.0);
@@ -203,6 +204,12 @@ pub(crate) struct LinkView {
     found: Cell<(usize, usize)>,
 }
 
+impl LinkView {
+    fn held_npc(&self) -> Option<Rc<RefCell<Generated>>> {
+        self.links.as_ref()?.held_npc()
+    }
+}
+
 /// A row: a note by its file, or a command.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum LinkKey {
@@ -267,7 +274,9 @@ impl PickerSource<LinkView> for Rows {
                     key: LinkKey::Command(command),
                     words: command.word().into(),
                     detail: Some(Detail::Words(
-                        if matches!(command, Command::Table(_)) && found.len() > 1 {
+                        if command == Command::GenerateNpc && view.held_npc().is_some() {
+                            "Continue the NPC draft".into()
+                        } else if matches!(command, Command::Table(_)) && found.len() > 1 {
                             "3 × 3 · Set size with /4x3".into()
                         } else {
                             command.hint()
@@ -324,7 +333,7 @@ enum Stage {
         selected: Range<usize>,
     },
     /// `Generate NPC`: the NPC rolled (or why none was), to save and link at the range's start.
-    Npc(Result<Generated, String>),
+    Npc(Result<Rc<RefCell<Generated>>, String>),
 }
 
 /// An open picker.
@@ -556,7 +565,7 @@ impl NoteState {
         };
         let model = self.note.read();
         let words = model.source();
-        let kept = match &open.stage {
+        let kept = match &mut open.stage {
             Stage::Selection { selected, .. } => model
                 .read(&open.range)
                 .filter(|_| {
@@ -565,7 +574,18 @@ impl NoteState {
                         .is_some_and(|selection| selection.range() == *selected)
                 })
                 .cloned(),
-            Stage::Npc(_) => model.read(&open.range).cloned(),
+            // The same note can have another editor. A saved or discarded card there can no
+            // longer be edited, submitted or discarded here.
+            Stage::Npc(Ok(card)) => self
+                .links_state
+                .view
+                .as_ref()
+                .and_then(|view| view.read(cx).held_npc())
+                .and_then(|current| {
+                    *card = current;
+                    model.read(&open.range).cloned()
+                }),
+            Stage::Npc(Err(_)) => model.read(&open.range).cloned(),
             Stage::Link | Stage::Command(_) => model.typed_range(&open.range).filter(|range| {
                 model.selection().is_some_and(|selection| {
                     selection.range() == (range.end.get()..range.end.get())
@@ -642,7 +662,15 @@ impl NoteState {
             }
             Pick::Row(LinkKey::Command(Command::GenerateNpc)) => {
                 if let Some((start, _)) = self.links_write_keep("", window, cx) {
-                    self.links_restage(Stage::Npc(links.roll_npc()), start..start, cx);
+                    let card = match links.held_npc() {
+                        Some(card) => Ok(card),
+                        None => links.roll_npc().map(|npc| {
+                            let card = Rc::new(RefCell::new(npc));
+                            links.keep_npc(Some(card.clone()));
+                            card
+                        }),
+                    };
+                    self.links_restage(Stage::Npc(card), start..start, cx);
                 }
             }
             Pick::Row(LinkKey::Command(Command::Image)) => {
@@ -730,6 +758,9 @@ impl NoteState {
         };
         match links.make(&new, cx) {
             Ok(made) => {
+                if matches!(new.made, Made::Npc(_)) {
+                    links.keep_npc(None);
+                }
                 // The result keeps its one edit: where the link went, and the words it replaced.
                 let model = self.note.read();
                 let at = model.stamp(model.byte(written)..model.byte(written + new.link.len()));
@@ -1112,17 +1143,20 @@ impl NoteState {
         cx.notify();
     }
 
+    /// Save and Discard both require the card that is still open in this note.
+    fn links_card(&mut self, cx: &mut Context<Self>) -> Option<Rc<RefCell<Generated>>> {
+        self.links_check(cx);
+        match &self.links_state.open.as_ref()?.stage {
+            Stage::Npc(Ok(card)) => Some(card.clone()),
+            _ => None,
+        }
+    }
+
     /// `Save to World`: the rolled NPC becomes a World note, and its link goes in.
     fn links_save_npc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Open {
-            stage: Stage::Npc(Ok(npc)),
-            ..
-        }) = &self.links_state.open
-        else {
-            return;
-        };
-        let npc = npc.clone();
-        self.links_make(Made::Npc(npc), window, cx);
+        if let Some(card) = self.links_card(cx) {
+            self.links_make(Made::Npc(card.borrow().clone()), window, cx);
+        }
     }
 
     /// `Reroll all`: a new NPC, and `Undo reroll all` for the one it replaced.
@@ -1131,20 +1165,15 @@ impl NoteState {
             return;
         };
         if let Some(open) = &mut self.links_state.open
-            && let Stage::Npc(npc) = &mut open.stage
+            && let Stage::Npc(Ok(npc)) = &open.stage
         {
-            match std::mem::replace(npc, links.roll_npc()) {
-                Ok(before) if npc.is_ok() => open.rerolled.rerolled(before),
-                Ok(before) => {
-                    // No new NPC: the card keeps the one it had, and says why.
-                    open.error = npc.as_ref().err().cloned();
-                    *npc = Ok(before);
-                    cx.notify();
-                    return;
+            open.error = match links.roll_npc() {
+                Ok(next) => {
+                    open.rerolled.rerolled(npc.replace(next));
+                    None
                 }
-                Err(_) => open.rerolled.end(),
-            }
-            open.error = None;
+                Err(why) => Some(why),
+            };
             cx.notify();
         }
     }
@@ -1162,7 +1191,7 @@ impl NoteState {
             && let Stage::Npc(Ok(npc)) = &mut open.stage
         {
             open.rerolled.end();
-            open.error = links.reroll_npc_part(npc, part).err();
+            open.error = links.reroll_npc_part(&mut npc.borrow_mut(), part).err();
             cx.notify();
         }
     }
@@ -1172,7 +1201,7 @@ impl NoteState {
         if let Some(open) = &mut self.links_state.open
             && let Stage::Npc(Ok(npc)) = &mut open.stage
         {
-            npc.rename(words);
+            npc.borrow_mut().rename(words);
             open.rerolled.end();
             cx.notify();
         }
@@ -1183,10 +1212,10 @@ impl NoteState {
     /// keyboard out of the note, and that closes the card. Enter there then saves.
     fn links_undo_reroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(open) = &mut self.links_state.open
-            && let Stage::Npc(npc) = &mut open.stage
+            && let Stage::Npc(Ok(npc)) = &open.stage
             && let Some(before) = open.rerolled.take()
         {
-            *npc = Ok(before);
+            npc.replace(before);
             open.error = None;
             self.keyboard_to_note(window, cx);
             cx.notify();
@@ -1316,12 +1345,24 @@ pub(super) fn made_lines(
     use crate::gui::kit;
     let links = &state.read(cx).links_state;
     let lines = &links.made;
-    if lines.is_empty() && links.refused.is_none() {
+    let resume = !links.is_open()
+        && links
+            .view
+            .as_ref()
+            .is_some_and(|view| view.read(cx).held_npc().is_some());
+    if lines.is_empty() && links.refused.is_none() && !resume {
         return None;
     }
     let scope = kit::UndoScope::new(id.clone());
     let child = |part: String| ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.into());
     let mut column = crate::gui::kit::v_flex().gap(XS).pt(XS);
+    if resume {
+        column = column.child(kit::text(
+            Type::Small,
+            colors().muted,
+            "Type /gen to resume the NPC draft.",
+        ));
+    }
     if let Some(refused) = &links.refused {
         let dismisses = state.clone();
         column = column.child(
@@ -1411,7 +1452,7 @@ pub(super) fn layer(
             list: open.list.clone(),
             error: open.error.clone(),
             npc: match &open.stage {
-                Stage::Npc(npc) => Some(npc.clone()),
+                Stage::Npc(npc) => Some(npc.clone().map(|npc| npc.borrow().clone())),
                 _ => None,
             },
             can_undo_reroll: open.rerolled.can_undo(),
@@ -1565,6 +1606,11 @@ pub(super) fn layer(
                                     .density(theme::Density::Read)
                                     .on_click(move |_, window, cx| {
                                         discards.update(cx, |state, cx| {
+                                            if state.links_card(cx).is_some()
+                                                && let Some(links) = state.links_source(cx)
+                                            {
+                                                links.keep_npc(None);
+                                            }
                                             state.links_dismiss(window, cx);
                                         });
                                     }),

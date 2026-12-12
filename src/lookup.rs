@@ -4465,7 +4465,12 @@ impl Lookup {
     fn transition(&mut self, to: Transition) {
         match to {
             Transition::View => self.held.card_closed(),
-            Transition::Campaign(campaign) => self.held.campaign_changed(campaign),
+            Transition::Campaign(campaign) => {
+                self.held.campaign_changed(campaign);
+                // A copied note in the new campaign can have the same id. Its reader must
+                // start without the previous campaign's forms.
+                self.reader = Reader::keep_log_lines(std::mem::take(&mut self.reader));
+            }
         }
     }
 
@@ -4517,6 +4522,39 @@ impl Lookup {
     /// Trackers just came into view: it shows from its top, once.
     pub fn take_trackers_from_top(&mut self) -> bool {
         std::mem::take(&mut self.trackers_from_top)
+    }
+
+    /// Recover the card without opening Lookup over the page the DM left.
+    pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
+        let Some(active) = self.campaign.as_ref() else {
+            return;
+        };
+        let campaign = active.id;
+        if drafts.campaign() != Some(campaign) {
+            return;
+        }
+        self.reader.recover(
+            drafts,
+            splat_content::recovery::key::LOOKUP_READER,
+            active,
+            self.index.as_deref(),
+        );
+        if let Some(card) =
+            drafts.restore::<GeneratedCard>(splat_content::recovery::key::LOOKUP_NPC)
+            && card.campaign == campaign
+            && !self.held.is_held()
+        {
+            self.keep_generated(card);
+        }
+        drafts.keep(
+            splat_content::recovery::key::LOOKUP_NPC,
+            self.held.get().map(|npc| GeneratedCard {
+                campaign,
+                npc: npc.clone(),
+                problems: self.generator_problems.clone(),
+                sources: self.generator_sources.clone(),
+            }),
+        );
     }
 
     /// The name of the NPC this panel rolled and has not saved.
@@ -4893,7 +4931,7 @@ impl Lookup {
 }
 
 /// A generated NPC with the table facts its card shows.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GeneratedCard {
     /// The campaign whose tables rolled it, and where it will be saved.
     pub campaign: Uuid,
@@ -6828,6 +6866,21 @@ mod tests {
             crate::npc_generator::generate(&tables, &mut splat::execution::dice::Random::seeded(1))
                 .unwrap();
         assert_eq!(npc.name, "World Name");
+        let lookup = || Lookup {
+            campaign: Some(campaign.clone()),
+            ..Lookup::default()
+        };
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
+        let mut first = lookup();
+        first.held.hold(npc.clone());
+        first.recover(&mut drafts);
+        drafts.restart();
+        let mut second = lookup();
+        second.recover(&mut drafts);
+        assert_eq!(second.generated(), Some(&npc));
+        second.discard_generated();
+        second.recover(&mut drafts);
+        assert!(drafts.is_empty());
 
         // Review of PR 355: a link's words and the note it opens agree. A session's name
         // (`Session 1: The Crossing`) shows only on a link that opens that session: by its path,
