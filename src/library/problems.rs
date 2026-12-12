@@ -214,8 +214,9 @@ impl Loaded {
             (rows.files.clone(), rows.links.rows.clone())
         } else {
             if index.is_some() {
-                let _ = self.users();
-                dirty.extend(0..self.notes.len());
+                // Lookup may arrive after the list. Only sources of actual
+                // links can add to the file problems already counted below.
+                dirty.extend(self.users().body_links.values().flatten().copied());
             }
             (
                 self.problem_files

@@ -654,6 +654,9 @@ pub fn first_image(body: &str) -> Option<String> {
 
 /// The file or note each link in a body names, in lower case, without its heading.
 pub fn links_in(body: &str) -> Vec<String> {
+    if !body.contains("[[") {
+        return Vec::new();
+    }
     let mut links = Vec::new();
     outside_code(body, |part, _| {
         for (_, _, target, _) in each_link(part) {

@@ -9,6 +9,8 @@
 //! - `builtin`: the embedded SRD and definitions.
 //! - `read`: one read of each package and campaign folder.
 //! - `library`, `packages`: one page's loader.
+//! - `library-ui`: first visit, reload, then reload with Lookup arriving late.
+//!   Times page state and the first 24 rows, without GPUI layout or paint.
 //!
 //! Add `+warm` to load built-in content first, as a running app already has. Add `+read`
 //! to read every folder first, as when a page loads again. To count work on a busy
@@ -70,6 +72,51 @@ fn load_bench() {
                 crate::library::load_all(modules, Some(campaign))
             })
             .unwrap();
+        }
+        "library-ui" => {
+            // Accepting a renamed package can update its name in settings.
+            let temp = tempfile::tempdir().unwrap();
+            let settings = temp.path().join("settings.json");
+            let mut store = crate::persistence::Store::at(settings.clone());
+            store.load().unwrap();
+            store.save(&data).unwrap();
+            let mut campaigns = crate::campaigns::Campaigns::at(settings);
+            let ctx = crate::state_context::StateContext::new();
+            let index = std::sync::Arc::new(
+                time("lookup", || {
+                    crate::lookup::ContentIndex::load(modules, Some(campaign))
+                })
+                .unwrap(),
+            );
+            let mut library = crate::library::Library::default();
+            for late in [false, false, true] {
+                ctx.put(crate::requests::LINK_INDEX, (!late).then(|| index.clone()));
+                time("start", || {
+                    library.refresh_destination(&campaign.path, &ctx, &campaigns);
+                    library.begin(&ctx, &mut campaigns);
+                });
+                time("worker", || library.wait_for_load());
+                time("accept", || library.begin(&ctx, &mut campaigns));
+                if late {
+                    time("before lookup", || library.header(&campaigns, None, true));
+                    ctx.set(crate::requests::LINK_INDEX, index.clone());
+                }
+                time("header", || library.header(&campaigns, Some(&index), true));
+                let list = time("list", || {
+                    library.list_view(&campaigns, Some(&index), false, 1060.0)
+                })
+                .unwrap();
+                time("rows", || {
+                    for i in 0..list.rows.min(24) {
+                        std::hint::black_box(library.entry_row(i, Some(&index))).unwrap();
+                    }
+                });
+                time("next frame", || library.begin(&ctx, &mut campaigns));
+                assert!(
+                    !library.loading(),
+                    "opening after a refresh loaded the Library twice"
+                );
+            }
         }
         "packages" => {
             time("packages", || {

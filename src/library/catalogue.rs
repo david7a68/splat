@@ -1265,7 +1265,7 @@ pub use problems::{IssueLines, IssueLinks, IssuePages, IssueRows};
 thread_local! {
     // Notes examined for diagnostics, subtitles and the header's link counts.
     pub(super) static VALIDATED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub(super) static SUBTITLED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static SUBTITLED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static LINKS_CHECKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// A quiet frame makes no new header rows.
     pub static ISSUE_ROWS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1741,6 +1741,21 @@ impl Loaded {
             .iter()
             .copied()
             .find(|&at| self.notes[at].owner.key() == owner)
+    }
+
+    /// A valid manifest carries its own package's id. A duplicate in
+    /// another folder must never supply this package's display name.
+    pub fn package_name(&self, package: Uuid) -> Option<&str> {
+        self.duplicate_index()
+            .ids
+            .get(&package)?
+            .iter()
+            .find_map(|&at| {
+                let note = &self.notes[at];
+                let entry = note.entry.as_ref()?;
+                (note.owner.is_package(package) && note.error.is_none() && entry.kind == "package")
+                    .then_some(entry.name.as_str())
+            })
     }
 
     /// A moved file can only be followed by ID while one note has that ID.
@@ -2379,7 +2394,7 @@ impl Loaded {
 
     fn subtitle(&self, at: usize, kept: &Subtitles) -> String {
         let note = &self.notes[at];
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         SUBTITLED.set(SUBTITLED.get() + 1);
         let source = match &note.owner {
             Owner::Builtin => {
@@ -3505,7 +3520,10 @@ fn problem_note(
 }
 
 pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
-    let mut notes = source_notes(module)?;
+    let mut notes = match module {
+        Some(module) => package_notes(module, package_folder(module)?.as_ref())?,
+        None => builtin_notes()?,
+    };
     notes.sort_by_cached_key(|n| natural_key(n.name()));
     Ok(Loaded {
         notes: notes.into(),
@@ -3513,72 +3531,74 @@ pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
     })
 }
 
+fn package_folder(module: &Module) -> Result<std::sync::Arc<content::Folder>, String> {
+    let path = module
+        .path
+        .canonicalize()
+        .map_err(splat_content::file_fault::on_read(&module.path))?;
+    content::read_folder(&path)
+}
+
 // A combined catalogue sorts once, after all its sources have arrived.
-fn source_notes(module: Option<&Module>) -> Result<Vec<Note>, String> {
+fn package_notes(module: &Module, folder: &content::Folder) -> Result<Vec<Note>, String> {
     let mut notes = Vec::new();
-    if let Some(module) = module {
-        let path = module
-            .path
-            .canonicalize()
-            .map_err(splat_content::file_fault::on_read(&module.path))?;
-        let folder = content::read_folder(&path)?;
-        let mut errors = folder.errors.clone();
-        let manifest_path = crate::content_workspace::manifest_path_in(&folder, module);
-        let has_manifest = folder.entries.iter().any(|entry| entry.kind == "package");
-        let missing_manifest = !has_manifest
-            && !crate::content_workspace::manifest_file_exists(module, &manifest_path);
-        if !has_manifest
-            && !missing_manifest
-            && !errors.iter().any(|error| error.path == manifest_path)
-        {
-            let message = loaded_text(&module.path, &folder, &manifest_path)
-                .and_then(|text| Entry::parse(&manifest_path, &text))
-                .err();
-            if let Some(message) = message {
-                errors.push(content::Diagnostic {
-                    path: manifest_path.clone(),
-                    message,
-                });
-            }
-        }
-        for entry in &folder.entries {
-            let text = loaded_text(&module.path, &folder, &entry.path)?;
-            let mut note = Note::from_entry(entry.clone(), text, Owner::Package(module.clone()));
-            if entry.kind == "package" && entry.id != module.id {
-                note.entry = None;
-                note.error = Some("Package details have another identity. Replace with the registered details, or restore the original id.".into());
-            }
-            notes.push(note);
-        }
-        if missing_manifest {
-            notes.push(Note {
+    let mut errors = folder.errors.clone();
+    let manifest_path = crate::content_workspace::manifest_path_in(folder, module);
+    let has_manifest = folder.entries.iter().any(|entry| entry.kind == "package");
+    let missing_manifest =
+        !has_manifest && !crate::content_workspace::manifest_file_exists(module, &manifest_path);
+    if !has_manifest && !missing_manifest && !errors.iter().any(|error| error.path == manifest_path)
+    {
+        let message = loaded_text(&module.path, folder, &manifest_path)
+            .and_then(|text| Entry::parse(&manifest_path, &text))
+            .err();
+        if let Some(message) = message {
+            errors.push(content::Diagnostic {
                 path: manifest_path.clone(),
-                text: crate::design::memo::Revised::default(),
-                entry: None,
-                error: Some(crate::content_workspace::DELETED_MANIFEST.into()),
-                fault: None,
-                manifest_gone: true,
-                owner: Owner::Package(module.clone()),
+                message,
             });
         }
-        for error in errors {
-            notes.push(problem_note(
-                &module.path,
-                &folder,
-                error,
-                Owner::Package(module.clone()),
-            )?);
+    }
+    for entry in &folder.entries {
+        let text = loaded_text(&module.path, folder, &entry.path)?;
+        let mut note = Note::from_entry(entry.clone(), text, Owner::Package(module.clone()));
+        if entry.kind == "package" && entry.id != module.id {
+            note.entry = None;
+            note.error = Some("Package details have another identity. Replace with the registered details, or restore the original id.".into());
         }
-    } else {
-        for entry in content::definitions::entries()?.iter().cloned() {
-            let text =
-                content::definitions::source_file(&entry.path).ok_or("Missing built-in note")?;
-            notes.push(Note::from_entry(
-                entry,
-                SharedText::embedded(text),
-                Owner::Builtin,
-            ));
-        }
+        notes.push(note);
+    }
+    if missing_manifest {
+        notes.push(Note {
+            path: manifest_path.clone(),
+            text: crate::design::memo::Revised::default(),
+            entry: None,
+            error: Some(crate::content_workspace::DELETED_MANIFEST.into()),
+            fault: None,
+            manifest_gone: true,
+            owner: Owner::Package(module.clone()),
+        });
+    }
+    for error in errors {
+        notes.push(problem_note(
+            &module.path,
+            folder,
+            error,
+            Owner::Package(module.clone()),
+        )?);
+    }
+    Ok(notes)
+}
+
+fn builtin_notes() -> Result<Vec<Note>, String> {
+    let mut notes = Vec::new();
+    for entry in content::definitions::entries()?.iter().cloned() {
+        let text = content::definitions::source_file(&entry.path).ok_or("Missing built-in note")?;
+        notes.push(Note::from_entry(
+            entry,
+            SharedText::embedded(text),
+            Owner::Builtin,
+        ));
     }
     Ok(notes)
 }
@@ -3586,7 +3606,7 @@ fn source_notes(module: Option<&Module>) -> Result<Vec<Note>, String> {
 /// The whole catalogue: built-in, every package, and the active campaign's own entries.
 pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loaded, String> {
     let mut all = Loaded {
-        notes: source_notes(None)?.into(),
+        notes: builtin_notes()?.into(),
         ..Default::default()
     };
     all.owners = modules
@@ -3595,6 +3615,7 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
         .map(Owner::Package)
         .chain(campaign.cloned().map(Owner::Campaign))
         .collect();
+    let mut folders = Vec::with_capacity(modules.len() + 1);
     for module in modules {
         // A load error names its package, and its folder when another package has the same name.
         let owner = Owner::Package(module.clone());
@@ -3608,41 +3629,43 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
             all.load_errors
                 .push((key.clone(), format!("{name}: {error}")));
         }
-        match source_notes(Some(module)) {
+        let read = package_folder(module);
+        match read
+            .clone()
+            .and_then(|folder| package_notes(module, &folder))
+        {
             Ok(notes) => all.notes.0.extend(notes),
             Err(error) => all.load_errors.push((key, format!("{name}: {error}"))),
         }
+        folders.push(read);
     }
     if let Some(campaign) = campaign {
         let owner = Owner::Campaign(campaign.clone());
         let read = crate::content_workspace::read_campaign_folder(&campaign.path);
-        match read {
-            Ok(folder) => {
-                for entry in folder.entries.iter().filter(|e| {
-                    e.kind != "campaign" && !splat::character::campaign_package::is_manifest(e)
-                }) {
-                    let text = loaded_text(&campaign.path, &folder, &entry.path)?;
-                    all.notes
-                        .0
-                        .push(Note::from_entry(entry.clone(), text, owner.clone()));
-                }
-                for error in folder.errors.iter().cloned() {
-                    all.notes
-                        .0
-                        .push(problem_note(&campaign.path, &folder, error, owner.clone())?);
-                }
+        if let Ok(folder) = &read {
+            for entry in folder.entries.iter().filter(|e| {
+                e.kind != "campaign" && !splat::character::campaign_package::is_manifest(e)
+            }) {
+                let text = loaded_text(&campaign.path, folder, &entry.path)?;
+                all.notes
+                    .0
+                    .push(Note::from_entry(entry.clone(), text, owner.clone()));
             }
-            Err(error) => all.load_errors.push((
-                (OwnerKey::Campaign(campaign.id), String::new()),
-                format!("{}: {error}", campaign.name),
-            )),
+            for error in folder.errors.iter().cloned() {
+                all.notes
+                    .0
+                    .push(problem_note(&campaign.path, folder, error, owner.clone())?);
+            }
         }
         // If the selections cannot be read, say so and show everything rather than nothing.
-        match CampaignDocument::load(campaign)
-            .and_then(|document| Ok((document, Catalogue::load(modules, Some(campaign))?)))
-        {
-            Ok((document, catalogue)) => {
-                let closure = catalogue.closure(&document.selections, campaign.id);
+        let selections = read.and_then(|folder| {
+            let document = CampaignDocument::from_folder(campaign, &folder)?;
+            folders.push(Ok(folder));
+            let catalogue = Catalogue::from_folders(modules, Some(campaign), folders)?;
+            Ok(catalogue.closure(&document.selections, campaign.id))
+        });
+        match selections {
+            Ok(closure) => {
                 all.chosen = Some(closure.direct.iter().copied().collect());
                 all.uses = Some(
                     closure
@@ -3661,10 +3684,13 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
     }
     all.notes.0.sort_by_cached_key(|n| natural_key(n.name()));
     all.refresh_diagnostics();
-    // What uses each entry: made here, at the load, so Delete reads an index.
-    let _ = all.users();
-    // The list's index is made here, on the load's thread, so no frame waits for it.
-    let _ = all.index();
+    // Each pass reads the same checked notes. Prepare them together so that
+    // the first visible row never builds subtitles for the whole Library.
+    std::thread::scope(|scope| {
+        scope.spawn(|| all.users());
+        scope.spawn(|| all.subtitles());
+        let _ = all.index();
+    });
     Ok(all)
 }
 

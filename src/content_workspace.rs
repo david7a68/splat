@@ -1520,6 +1520,21 @@ impl Catalogue {
     /// Every page builds this catalogue from the same folders, often at the same time.
     /// The last one built is reused while its inputs are unchanged.
     pub fn load(modules: &[Module], campaign: Option<&Campaign>) -> Result<Arc<Self>, String> {
+        let folders = modules
+            .iter()
+            .map(|module| content::read_folder(&module.path))
+            .chain(campaign.map(|campaign| read_campaign_folder(&campaign.path)))
+            .collect();
+        Self::from_folders(modules, campaign, folders)
+    }
+
+    /// The Library already has a reading of each folder. Resolve its selections
+    /// against those same notes, including any errors from that read.
+    pub(crate) fn from_folders(
+        modules: &[Module],
+        campaign: Option<&Campaign>,
+        folders: Vec<Result<Arc<content::Folder>, String>>,
+    ) -> Result<Arc<Self>, String> {
         type Folders = Vec<Result<Arc<content::Folder>, String>>;
         type Key = (
             Vec<Module>,
@@ -1559,11 +1574,6 @@ impl Catalogue {
         };
         let mut built = BUILT[lane].lock().unwrap_or_else(PoisonError::into_inner);
         let neighbours = neighbouring_packages(modules);
-        let folders: Folders = modules
-            .iter()
-            .map(|module| content::read_folder(&module.path))
-            .chain(campaign.map(|campaign| read_campaign_folder(&campaign.path)))
-            .collect();
         if let Some((_, catalogue)) = built.iter().find(|((m, c, n, f), _)| {
             m.as_slice() == modules
                 && c.as_ref() == campaign
@@ -2144,11 +2154,20 @@ impl Closure {
 
 /// The campaign's folder as a load reads it. Saved formats advance once: the load converts each
 /// encounter with a former roster or side declaration (`splat_campaign::roster_former`), then
-/// reads the folder again when one changed. A note that does not convert stays as it is, a
+/// reads the folder again after a conversion or refusal. A note that does not convert stays as it is, a
 /// wrong file that its own flag names.
 pub fn read_campaign_folder(root: &Path) -> Result<Arc<content::Folder>, String> {
-    let folder = content::read_folder(root)?;
-    if splat_campaign::roster_former::convert(root, &folder).changed > 0 {
+    finish_campaign_read(root, content::read_folder(root)?)
+}
+
+fn finish_campaign_read(
+    root: &Path,
+    folder: Arc<content::Folder>,
+) -> Result<Arc<content::Folder>, String> {
+    let converted = splat_campaign::roster_former::convert(root, &folder);
+    // Another page may have converted the file first, so even a refused
+    // write can mean this reading still has the old roster.
+    if converted.changed > 0 || !converted.kept.is_empty() {
         content::read_folder(root)
     } else {
         Ok(folder)
@@ -2157,6 +2176,13 @@ pub fn read_campaign_folder(root: &Path) -> Result<Arc<content::Folder>, String>
 
 fn campaign_manifest(root: &Path, expected: Option<Uuid>) -> Result<Option<Entry>, String> {
     let folder = content::read_folder(root)?;
+    campaign_manifest_in(&folder, expected)
+}
+
+fn campaign_manifest_in(
+    folder: &content::Folder,
+    expected: Option<Uuid>,
+) -> Result<Option<Entry>, String> {
     let (entries, errors) = (&folder.entries, &folder.errors);
     if !errors.is_empty() && !entries.iter().any(|e| e.kind == "campaign") {
         return Err(errors
@@ -2355,8 +2381,16 @@ impl CampaignDocument {
     }
 
     pub fn load(campaign: &Campaign) -> Result<Self, String> {
+        let folder = content::read_folder(&campaign.path)?;
+        Self::from_folder(campaign, &folder)
+    }
+
+    pub(crate) fn from_folder(
+        campaign: &Campaign,
+        folder: &content::Folder,
+    ) -> Result<Self, String> {
         let (path, baseline, text) = if let Some(manifest) =
-            campaign_manifest(&campaign.path, Some(campaign.id))?
+            campaign_manifest_in(folder, Some(campaign.id))?
         {
             if manifest.id != campaign.id {
                 return Err(format!(
@@ -3464,6 +3498,30 @@ mod tests {
     fn campaign(path: &std::path::Path) -> Campaign {
         let campaign = Campaign::local(Uuid::new_v4(), "Test campaign", path);
         with_document(campaign)
+    }
+
+    #[test]
+    fn concurrent_campaign_reads_both_see_the_converted_roster() {
+        let (dir, _) = temp_campaign(campaign);
+        let path = "Bridge.md";
+        let old = format!(
+            "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: encounter\nsplat_name: Bridge\n---\n\n\
+             ## Roster\n\n| Side | Creature | Name | Changes | Note |\n\
+             | --- | --- | --- | --- | --- |\n| enemies | [[Rook]] | | | |\n",
+            Uuid::new_v4()
+        );
+        fs::write(dir.path().join(path), old).unwrap();
+        // Both loaders read the old file before the first finishes converting it.
+        let pending = content::read_folder(dir.path()).unwrap();
+        let first = read_campaign_folder(dir.path()).unwrap();
+        let second = finish_campaign_read(dir.path(), pending).unwrap();
+        assert!(
+            first
+                .text(path)
+                .unwrap()
+                .contains("| enemies | 1 | [[Rook]]")
+        );
+        assert_eq!(second.text(path), first.text(path));
     }
 
     #[test]

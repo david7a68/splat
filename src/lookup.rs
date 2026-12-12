@@ -3190,6 +3190,9 @@ impl ContentIndex {
 
     /// The targets counted by the Library header and kept in its reverse index.
     pub(crate) fn body_links(body: &str) -> Vec<String> {
+        if !body.contains("[[") {
+            return Vec::new();
+        }
         let visible = body
             .lines()
             .filter(|line| !presentation::hidden_provenance_line(line))

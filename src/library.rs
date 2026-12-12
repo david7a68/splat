@@ -513,15 +513,6 @@ impl Place {
     }
 }
 
-/// The note that is this file: its owner's kind and id, and its path. The one key that Back and
-/// Forward (`Place::find`), the reselection after a reload and the new entry's selection use,
-/// so a campaign file never stands for a package file with the same UUID and path (M-L0.4a).
-fn file_at(notes: &[Note], (owner, path): (OwnerKey, &str)) -> Option<usize> {
-    notes
-        .iter()
-        .position(|note| note.owner.key() == owner && note.path == path)
-}
-
 /// Delete's result: the entry went, and what still uses it, by kind (`Loaded::users_of`). A file
 /// Splat could not read may use it too: the words name it, so no clean answer is shown.
 fn deleted_words(name: &str, users: &EntryUsers) -> Sentence {
@@ -1099,6 +1090,10 @@ impl Library {
         self.rosters
             .disk_changed(|source| registrations.get(&source.owner).is_some());
         self.rosters.reconcile(&());
+        // No registration can depend on a package's manifest until a copy is registered.
+        if self.registrations.is_empty() {
+            return;
+        }
         let scopes: Vec<Option<Uuid>> = std::iter::once(None)
             .chain(campaigns.all().iter().map(|campaign| Some(campaign.id)))
             .collect();
@@ -1774,12 +1769,10 @@ impl Library {
             let _ = self.kept.take_removed();
         }
         let discard_changed = self.kept.discarded().is_some_and(|(owner, path, _)| {
-            let loaded = self.loaded.as_ref().and_then(|loaded| {
-                loaded
-                    .notes
-                    .iter()
-                    .find(|note| note.owner.key() == *owner && &note.path == path)
-            });
+            let loaded = self
+                .loaded
+                .as_ref()
+                .and_then(|loaded| loaded.file(*owner, path).map(|at| &loaded.notes[at]));
             match (loaded, self.kept.removed()) {
                 (Some(note), _) => changed_here(&note.owner, path, Some(&note.text)),
                 (None, Some(LetGo { note, .. })) if &note.path == path => false,
@@ -1834,16 +1827,68 @@ impl Library {
     pub fn reload(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
         self.cancel_link_check();
         self.reselect = self.open_after_load.take().or_else(|| self.open_file_id());
-        self.load_key = Some(load_key(campaigns));
-        let modules = campaigns.modules().to_vec();
-        let campaign = campaigns.active_campaign();
-        self.loaded = None;
         self.body_search = Default::default();
         self.invalidate();
         self.set_open(None);
         self.error = None;
-        self.pending = Some(ctx.background(move || load_all(&modules, campaign.as_ref())));
+        let previous = self.loaded.take();
+        self.start_load(ctx, campaigns, previous);
     }
+
+    fn start_load(&mut self, ctx: &StateContext, campaigns: &Campaigns, previous: Option<Loaded>) {
+        self.load_key = Some(load_key(campaigns));
+        let modules = campaigns.modules().to_vec();
+        let campaign = campaigns.active_campaign();
+        // This read covers every change already reported. Changes during the
+        // read still set stale and request another load.
+        self.stale = false;
+        let index = ctx.get(splat_content_ui::requests::LINK_INDEX);
+        self.pending = Some(ctx.background(move || {
+            drop(previous);
+            let loaded = load_all(&modules, campaign.as_ref())?;
+            // The header reuses this work only for the same Lookup generation.
+            loaded.issue_rows(index.as_ref());
+            Ok(loaded)
+        }));
+    }
+
+    fn accept_load(&mut self, loaded: Loaded, campaigns: &mut Campaigns) {
+        for module in campaigns.modules().to_vec() {
+            if let Some(name) = loaded.package_name(module.id)
+                && name != module.name
+            {
+                let _ = campaigns.rename_module(module.id, name.to_owned());
+            }
+        }
+        let reselected = self
+            .reselect
+            .as_ref()
+            .and_then(|(owner, path)| loaded.file(*owner, path));
+        if let Some(i) = reselected {
+            let _ = self.draft.replace(loaded.notes[i].text.as_str());
+            self.list_move = Some(model::ListMove::Reveal);
+        }
+        self.focus_repair = reselected.is_some_and(|i| loaded.notes[i].error.is_some());
+        self.forget_changed_undos();
+        self.reconcile_registrations(campaigns);
+        // An offer whose entry changed outside Splat, or whose names now name
+        // another entry, goes; it is checked again before any write too.
+        self.renamed_links
+            .disk_changed(|offer| loaded.offer_holds(offer));
+        self.loaded = Some(loaded);
+        // The open note, in the new notes' layout.
+        self.reopen(reselected);
+        // Try again can make the file readable. Follow it out of
+        // Cannot be read before the list chooses a different file.
+        if self.section == Section::Unreadable
+            && let Some(at) = reselected
+            && self.reading().is_some()
+        {
+            self.open_entry(at);
+        }
+        self.invalidate();
+    }
+
     /// The draft of note `i`, parsed. The same revision of the draft keeps the same parse (layout
     /// PR 9b: a quiet frame compares no words).
     fn parsed_draft(&mut self, i: usize) -> ParsedDraft {
@@ -1938,74 +1983,26 @@ impl Library {
                 self.finish_link_check(ctx, campaigns);
             }
         }
-        if self.loaded.is_none() && self.pending.is_none() && self.error.is_none() {
-            self.reload(ctx, campaigns);
-        } else if (changed || self.stale) && !self.dirty() && self.pending.is_none() {
-            self.stale = false;
-            self.reload(ctx, campaigns);
-        }
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
-                Ok(result) => {
+                Err(mpsc::TryRecvError::Empty) => {}
+                answer if changed || self.stale => {
+                    // Keep the original selection until a read covers the last change.
+                    self.start_load(ctx, campaigns, answer.ok().and_then(Result::ok));
+                }
+                answer => {
                     self.pending = None;
-                    match result {
-                        Ok(l) => {
-                            for module in campaigns.modules().to_vec() {
-                                if let Some(name) = l
-                                    .notes
-                                    .iter()
-                                    .filter(|n| n.owner.is_package(module.id) && n.error.is_none())
-                                    .find_map(|n| {
-                                        n.entry
-                                            .as_ref()
-                                            .filter(|entry| entry.kind == "package")
-                                            .map(|entry| entry.name.clone())
-                                    })
-                                    && name != module.name
-                                {
-                                    let _ = campaigns.rename_module(module.id, name);
-                                }
-                            }
-                            let reselected = self
-                                .reselect
-                                .as_ref()
-                                .and_then(|(owner, path)| file_at(&l.notes, (*owner, path)));
-                            if let Some(i) = reselected {
-                                let _ = self.draft.replace(l.notes[i].text.as_str());
-                            }
-                            if reselected.is_some() {
-                                self.list_move = Some(model::ListMove::Reveal);
-                            }
-                            self.focus_repair =
-                                reselected.is_some_and(|i| l.notes[i].error.is_some());
-                            self.forget_changed_undos();
-                            self.reconcile_registrations(campaigns);
-                            // An offer whose entry changed outside Splat, or whose names now name
-                            // another entry, goes; it is checked again before any write too.
-                            self.renamed_links
-                                .disk_changed(|offer| l.offer_holds(offer));
-                            self.loaded = Some(l);
-                            // The open note, in the new notes' layout.
-                            self.reopen(reselected);
-                            // Try again can make the file readable. Follow it out of
-                            // Cannot be read before the list chooses a different file.
-                            if self.section == Section::Unreadable
-                                && let Some(at) = reselected
-                                && self.reading().is_some()
-                            {
-                                self.open_entry(at);
-                            }
-                            self.invalidate();
-                        }
-                        Err(e) => self.error = Some(e.into()),
+                    match answer {
+                        Ok(Ok(loaded)) => self.accept_load(loaded, campaigns),
+                        Ok(Err(error)) => self.error = Some(error.into()),
+                        Err(_) => self.error = Some(PageError::Own(LOADING_STOPPED.clone())),
                     }
                 }
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.pending = None;
-                    self.error = Some(PageError::Own(LOADING_STOPPED.clone()));
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
             }
+        } else if (self.loaded.is_none() && self.error.is_none())
+            || ((changed || self.stale) && !self.dirty())
+        {
+            self.reload(ctx, campaigns);
         }
         if self.pending.is_none() && !self.stale && !changed {
             self.open_pending(campaigns.active_id());
@@ -3141,6 +3138,51 @@ mod tests {
         let index = std::sync::Arc::new(
             crate::lookup::ContentIndex::load(std::slice::from_ref(&module), None).unwrap(),
         );
+        // A change before the first visit is covered by that visit's load. The
+        // foreground should only have to read the completed header and rows.
+        let mut campaigns = Campaigns::at(dir.path().join("settings.json"));
+        campaigns.register_module(module.clone()).unwrap();
+        let ctx = StateContext::new();
+        ctx.set(splat_content_ui::requests::LINK_INDEX, index.clone());
+        let mut page = Library::default();
+        let walks = content::work::folders_walked();
+        let made = ISSUE_ROWS_MADE.get();
+        let subtitled = SUBTITLED.get();
+        page.refresh_destination(&module.path, &ctx, &campaigns);
+        page.begin(&ctx, &mut campaigns);
+        page.wait_for_load();
+        page.begin(&ctx, &mut campaigns);
+        assert_eq!(
+            issues_word(&page, Some(&index)).as_deref(),
+            Some("3 files need fixing")
+        );
+        page.list_view(&campaigns, Some(&index), false, 1200.0)
+            .unwrap();
+        page.entry_row(0, Some(&index)).unwrap();
+        page.begin(&ctx, &mut campaigns);
+        assert_eq!(
+            (
+                page.loading(),
+                content::work::folders_walked() - walks,
+                ISSUE_ROWS_MADE.get() - made,
+                SUBTITLED.get() - subtitled
+            ),
+            (false, 0, 0, 0),
+            "no second load, folder walk, header build or subtitle pass on the first frames"
+        );
+        // A change after the worker read the files must not flash the
+        // obsolete rows or wait for another input before reading again.
+        page.reload(&ctx, &campaigns);
+        page.wait_for_load();
+        page.refresh_destination(&module.path, &ctx, &campaigns);
+        page.begin(&ctx, &mut campaigns);
+        assert!(
+            page.loading() && !page.loaded(),
+            "a change during a load replaces its result immediately"
+        );
+        page.wait_for_load();
+        page.begin(&ctx, &mut campaigns);
+        assert!(page.loaded() && !page.loading());
         let names = |loaded: &Loaded, notes: Vec<(usize, usize)>| -> Vec<String> {
             notes
                 .into_iter()
@@ -4511,12 +4553,18 @@ mod tests {
         fs::write(module.path.join("Rule.md"), &text).unwrap();
         crate::content_workspace::use_in_campaign(&campaign, module.id, &module.name, Some(id))
             .unwrap();
+        let walks = content::work::folders_walked();
         assert!(
             load_all(std::slice::from_ref(&module), Some(&campaign))
                 .unwrap()
                 .uses
                 .unwrap()
                 .contains(&id)
+        );
+        assert_eq!(
+            content::work::folders_walked() - walks,
+            2,
+            "read the package and campaign once each"
         );
         fs::write(
             module.path.join("Rule.md"),
