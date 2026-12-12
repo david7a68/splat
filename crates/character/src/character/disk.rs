@@ -99,7 +99,7 @@ pub(super) fn owned(
     point()?;
     let path = file.path();
     #[cfg(test)]
-    faults::before_write(&path);
+    faults::before_write(file);
     // The record's bytes before, read only while a record is open: what is there now.
     let before = recording_open().then(|| Before::read(&path));
     splat_campaign::file_batch::owned::write(file, bytes)?;
@@ -492,18 +492,14 @@ pub(super) mod faults {
         BLOCK.set(Some(path.to_owned()));
     }
 
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "simulate an outside change in a test campaign"
-    )]
-    pub(super) fn before_write(path: &std::path::Path) {
+    pub(super) fn before_write(file: splat_campaign::file_batch::owned::Owned<'_>) {
         let Some(block) = BLOCK.take() else { return };
-        if block != path {
+        if block != file.path() {
             BLOCK.set(Some(block));
             return;
         }
-        std::fs::remove_file(path).unwrap();
-        std::fs::create_dir_all(path.join("in the way")).unwrap();
+        splat_campaign::file_batch::owned::remove(file).unwrap();
+        std::fs::create_dir_all(block.join("in the way")).unwrap();
     }
 
     /// From now on, fault point `at` (0 is the next one) fails in this way.
