@@ -313,6 +313,15 @@ pub fn parse_with_sessions(
     sessions: &BTreeMap<Uuid, String>,
 ) -> (Vec<Event>, Vec<Flag>) {
     let (mut rows, mut flags) = rows(text);
+    resolve_links(rows.iter_mut(), sessions, &mut flags);
+    (rows.into_iter().map(|r| r.event).collect(), flags)
+}
+
+fn resolve_links<'a>(
+    rows: impl Iterator<Item = &'a mut Row>,
+    sessions: &BTreeMap<Uuid, String>,
+    flags: &mut Vec<Flag>,
+) {
     // A repeated name resolves to no session.
     let mut names = HashMap::new();
     for (&id, name) in sessions {
@@ -321,7 +330,7 @@ pub fn parse_with_sessions(
             .and_modify(|only| *only = None)
             .or_insert(Some(id));
     }
-    for row in &mut rows {
+    for row in rows {
         for line in &row.lines {
             let Some((label, value)) = line
                 .text
@@ -352,7 +361,6 @@ pub fn parse_with_sessions(
             }
         }
     }
-    (rows.into_iter().map(|r| r.event).collect(), flags)
 }
 fn clean(text: &str) -> String {
     text.replace(['\r', '\n'], " ")
@@ -591,7 +599,16 @@ pub fn patch(
     sessions: &BTreeMap<Uuid, String>,
     run_only: bool,
 ) -> Result<String, String> {
-    let (old, _) = rows(text);
+    let (mut old, _) = rows(text);
+    // Compare a damaged fight with the session the DM saw. Healthy rows still
+    // compare with the stored ID so that a changed link updates that ID.
+    if old.iter().any(|row| row.bad_sessions.is_some()) {
+        resolve_links(
+            old.iter_mut().filter(|row| row.bad_sessions.is_some()),
+            sessions,
+            &mut Vec::new(),
+        );
+    }
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     let days = day_numbers(events);
@@ -1214,18 +1231,26 @@ mod tests {
             &format!("{second},{third}"),
             &format!("{second},oops,{third}"),
         );
-        let (mut events, flags) = parse(&broken);
+        // A hand-edited session link wins over the saved ID, even on the damaged row.
+        let first = Uuid::from_u128(1);
+        let sessions = BTreeMap::from([(stale, "Old".into()), (first, "New".into())]);
+        let broken = broken.replace(
+            "  - weather:",
+            &format!("  - Session: [[New]]\n  %% splat session={stale} %%\n  - weather:"),
+        );
+        let (mut events, flags) = parse_with_sessions(&broken, &sessions);
         assert_eq!(flags.len(), 1);
+        assert_eq!(events[1].own_session(), Some(first));
         assert!(events[1].is_in(Some(second)) && events[1].is_in(Some(third)));
         assert!(!events[1].is_in(Some(stale)));
         events[0].title = "Dawn".into();
         assert_eq!(
-            patch(&broken, &events, &BTreeMap::new(), false).unwrap(),
+            patch(&broken, &events, &sessions, false).unwrap(),
             broken.replace("Begins", "Dawn")
         );
         events[1].result = "Round 2".into();
         assert_eq!(
-            patch(&broken, &events, &BTreeMap::new(), true).unwrap_err(),
+            patch(&broken, &events, &sessions, true).unwrap_err(),
             flags[0].message
         );
     }
