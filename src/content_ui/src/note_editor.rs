@@ -1324,6 +1324,13 @@ impl NoteModel {
         (!in_code).then_some(context)
     }
 
+    /// Check the whole replacement before the picker creates a file.
+    pub fn link_context_for(&self, range: &Range<usize>) -> Option<LinkContext> {
+        self.can_pick(range)
+            .then(|| self.link_context(range.start))
+            .flatten()
+    }
+
     /// Where words the DM adds from outside the text (a link, an image) go: over the selection,
     /// else at the end of what this view shows (`window`: the whole note, or a section tile's
     /// part), never in another part of the note. The one place for the link insertion, the
@@ -1926,6 +1933,11 @@ impl NoteModel {
         reader: impl FnOnce(&str, &markdown_keys::Proposal) -> bool,
     ) -> Option<Edit> {
         let selection = self.selection()?;
+        if key == markdown_keys::MarkdownKey::Enter
+            && self.touches_hidden_comment(&selection.range())
+        {
+            return None;
+        }
         let managed =
             |at: usize| self.segments[owner(&self.segments, at)].kind == BlockKind::Managed;
         if managed(selection.range().start) || managed(selection.range().end) {
@@ -1982,9 +1994,7 @@ impl NoteModel {
         reader: impl FnOnce(&str, &markdown_keys::LinkProposal) -> bool,
     ) -> Option<Edit> {
         let selection = self.selection()?;
-        let managed =
-            |at: usize| self.segments[owner(&self.segments, at)].kind == BlockKind::Managed;
-        if managed(selection.range().start) || managed(selection.range().end) {
+        if !self.can_pick(&selection.range()) {
             return None;
         }
         let proposal = markdown_keys::link_over(
@@ -2018,10 +2028,11 @@ impl NoteModel {
         // An exact match can still be a destination: replacing the visible
         // word in [[Gate]] or [Gate][] would redirect the link. Check once
         // over the whole note, including links whose definition is elsewhere.
+        let breaks_label = with.contains(['[', ']', '\\']);
         let targets: Vec<_> = parse(&self.source)
             .filter_map(|(event, range)| match event {
                 Event::Start(Tag::Link { link_type, .. })
-                    if projection::implicit_target(link_type) =>
+                    if breaks_label || projection::implicit_target(link_type) =>
                 {
                     Some(range)
                 }
@@ -2078,7 +2089,7 @@ impl NoteModel {
         }
         let managed =
             |at: usize| self.segments[owner(&self.segments, at)].kind == BlockKind::Managed;
-        !managed(range.start) && !managed(range.end)
+        !managed(range.start) && !managed(range.end) && !self.touches_hidden_comment(range)
     }
 
     /// Write a link or its inverse. The draft accepts it only on these words. Undo add and

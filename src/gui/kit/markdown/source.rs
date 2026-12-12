@@ -959,17 +959,27 @@ impl Presses {
         tint(&self.hits.borrow(), source, &range, space)
     }
 
-    /// The boxes of each of a find's `found` matches (in draw order, by block) on the rows built,
+    /// The boxes of each of a find's `found` matches (in draw order, by block) on the visible rows,
     /// as `each(index, box)`, from where each is drawn (`found::Place`): a paragraph's words by
     /// their shown bytes, a cell by its bounds, a block drawn whole by its rows. One pass over the
     /// frame's hits and cells, each finding its block's matches by a binary search: O(hits × log
     /// matches + boxes), so the matches off the built rows are never visited.
-    pub fn tint_found(&self, found: &[Match], mut each: impl FnMut(usize, Bounds<Pixels>)) {
+    pub fn tint_found(
+        &self,
+        found: &[Match],
+        clip: Bounds<Pixels>,
+        mut each: impl FnMut(usize, Bounds<Pixels>),
+    ) {
         let of_block = |block: usize| {
             found.partition_point(|found| found.block < block)
                 ..found.partition_point(|found| found.block <= block)
         };
         for hit in self.hits.borrow().iter() {
+            // Placement also builds a screenful on either side for scrolling,
+            // and rows for Tab. None of those need highlight geometry.
+            if !hit.bounds.intersects(&clip) {
+                continue;
+            }
             for at in of_block(hit.block) {
                 #[cfg(test)]
                 super::placed::VISITED.with(|visited| visited.set(visited.get() + 1));

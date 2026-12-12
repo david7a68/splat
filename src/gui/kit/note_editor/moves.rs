@@ -32,6 +32,8 @@ use splat_content_ui::note_editor::{
 };
 use std::ops::Range;
 
+const NOTE_CLIPBOARD: &str = "splat:markdown\n";
+
 #[path = "note_owner.rs"]
 mod note;
 #[cfg(test)]
@@ -2155,6 +2157,24 @@ impl NoteState {
                 true
             }
             Key::Swallow => true,
+            Key::Copy { cut } => {
+                self.dm(window, cx, |_, _, _| ());
+                let Some((text, markdown)) = self.note.read().copied() else {
+                    return false;
+                };
+                if cut {
+                    // The transferable text must survive clipboard managers
+                    // that keep only the plain string.
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(markdown));
+                    self.note.paste("", window, cx)
+                } else {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string_with_metadata(
+                        text.to_owned(),
+                        format!("{NOTE_CLIPBOARD}{markdown}"),
+                    ));
+                    true
+                }
+            }
             Key::Paste { plain } => self.paste(&mut cx.read_from_clipboard(), plain, window, cx),
             // Enter where no rule applies is the text area's line break; Ctrl+B, Ctrl+I,
             // Ctrl+] and Ctrl+[ do nothing there.
@@ -2197,6 +2217,19 @@ impl NoteState {
     ) -> bool {
         let text = clipboard.as_ref().and_then(|item| item.text());
         if !plain {
+            if let Some(words) = clipboard
+                .as_ref()
+                .and_then(|item| item.metadata())
+                .and_then(|data| data.strip_prefix(NOTE_CLIPBOARD))
+            {
+                self.dm(window, cx, |_, _, _| ());
+                let words = match (text.as_deref(), self.note.read().copied()) {
+                    (Some(text), Some((old, _))) if old == text => text,
+                    _ => words,
+                };
+                return self.offer_table_source(words, window, cx)
+                    || self.note.paste(words, window, cx);
+            }
             if let Some(images) = rich_paste::images(clipboard, text.as_deref()) {
                 self.attach(images, window, cx);
                 return true;
@@ -3061,6 +3094,9 @@ pub(super) enum Key {
     /// Enter, Ctrl+B or Ctrl+I: the rule's one edit (`NoteModel::markdown_key`); where no rule
     /// applies, Enter is the text area's line break.
     Markdown(MarkdownKey),
+    Copy {
+        cut: bool,
+    },
     /// Ctrl+V: a URL over selected words makes them a link (`NoteModel::paste_link`), one Undo
     /// step; else the text area pastes. Ctrl+Shift+V (`plain`): the text goes in as typed.
     Paste {
@@ -3258,8 +3294,8 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     let frame = take::<library::MoveToEndOfLine>(frame, state, Key::Native);
     let frame = take::<library::SelectToStartOfLine>(frame, state, Key::LineStart);
     let frame = take::<library::SelectToEndOfLine>(frame, state, Key::Native);
-    let frame = take::<library::Copy>(frame, state, Key::Native);
-    let frame = take::<library::Cut>(frame, state, Key::Native);
+    let frame = take::<library::Copy>(frame, state, Key::Copy { cut: false });
+    let frame = take::<library::Cut>(frame, state, Key::Copy { cut: true });
     // Escape closes the link picker and leaves the words; else the text area's.
     let escapes = state.clone();
     let frame = frame.capture_action(move |_: &library::Escape, window, cx| {

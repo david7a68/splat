@@ -1102,7 +1102,7 @@ impl Element for PlacedRows {
                 FOUND.with(|marks| marks.borrow_mut().push((bounds, current)));
                 window.paint_quad(gpui::fill(bounds, color));
             };
-            presses.tint_found(&found.marks.found, &mut mark);
+            presses.tint_found(&found.marks.found, clip, &mut mark);
             if let Some(input) = &found.input {
                 input.tint(&found.marks.found, clip, cx, mark);
             }

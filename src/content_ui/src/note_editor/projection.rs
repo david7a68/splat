@@ -28,6 +28,10 @@ struct Pair {
 }
 
 impl Pair {
+    fn emphasis(&self, source: &str) -> bool {
+        source[self.outer.start..].starts_with(['*', '_', '~'])
+    }
+
     fn bare_wiki(&self) -> bool {
         matches!(self.link, Some(LinkType::WikiLink { has_pothole: false }))
     }
@@ -50,6 +54,7 @@ pub struct Projection {
     text: String,
     gaps: Vec<Gap>,
     pairs: Vec<Pair>,
+    prefixes: Vec<Range<usize>>,
     comments: Vec<Range<usize>>,
     escapes: Vec<usize>,
 }
@@ -90,7 +95,7 @@ impl Projection {
         let start = floor_boundary(context, seat.start).min(end);
         let source = &context[start..end];
         let inside = |r: &Range<usize>| r.start >= start && r.end <= end;
-        let parsed = Marks::read(context);
+        let parsed = Marks::read(context, &seat);
         let local = |range: Range<usize>| {
             range.start.saturating_sub(start)..range.end.saturating_sub(start)
         };
@@ -130,15 +135,19 @@ impl Projection {
         if let Some(pair) = pending {
             pairs.push(pair);
         }
-        // Each mark supplies the default caret on its side of the gap. At
-        // adjacent pairs (`**A**[B](url)`), typing belongs between the two.
-        let mut marks: Vec<_> = parsed
+        let mut prefixes: Vec<_> = parsed
             .prefixes
             .into_iter()
             .filter(inside)
             .map(local)
             .filter(|r| !overlaps(r))
-            .chain(comments.iter().cloned())
+            .collect();
+        prefixes.sort_unstable_by_key(|r| r.start);
+        // Each mark supplies the default caret on its side of the gap. At
+        // adjacent pairs (`**A**[B](url)`), typing belongs between the two.
+        let mut marks: Vec<_> = prefixes
+            .iter()
+            .chain(&comments)
             .map(|r| (r.clone(), r.end))
             .collect();
         let escapes: Vec<_> = parsed
@@ -197,6 +206,7 @@ impl Projection {
             text,
             gaps,
             pairs,
+            prefixes,
             comments,
             escapes,
         }
@@ -212,6 +222,14 @@ impl Projection {
 
     pub fn has_comments(&self) -> bool {
         !self.comments.is_empty()
+    }
+
+    pub(super) fn touches_comment(&self, range: Range<usize>) -> bool {
+        !range.is_empty()
+            && self
+                .comments
+                .iter()
+                .any(|c| c.start < range.end && range.start < c.end)
     }
 
     /// A source position anywhere in a mark lands on its one displayed stop.
@@ -241,6 +259,36 @@ impl Projection {
         }
     }
 
+    /// Carry complete spans verbatim. A partial span contributes its selected
+    /// words without an unmatched opener or closer. Never copy a hidden comment.
+    pub(super) fn copied(&self, source: &str, mut range: Range<usize>) -> String {
+        let mut omit = self.comments.clone();
+        // The parser closes children before parents, so selecting the whole
+        // label in [**Gate**](path) takes both surrounds.
+        for pair in &self.pairs {
+            if range.start <= pair.inner.start && pair.inner.end <= range.end {
+                range.start = range.start.min(pair.outer.start);
+                range.end = range.end.max(pair.outer.end);
+            } else if pair.outer.start < range.end && range.start < pair.outer.end {
+                omit.push(pair.outer.start..pair.inner.start);
+                omit.push(pair.inner.end..pair.outer.end);
+            }
+        }
+        omit.sort_unstable_by_key(|piece| piece.start);
+        let mut copied = String::with_capacity(range.len());
+        let mut at = range.start;
+        for piece in omit {
+            if piece.start < range.end && piece.end > at {
+                if at < piece.start {
+                    copied.push_str(&source[at..piece.start]);
+                }
+                at = piece.end.min(range.end);
+            }
+        }
+        copied.push_str(&source[at..range.end]);
+        copied
+    }
+
     /// Translate the text area's replacement into one edit of the note. The
     /// selection is in the original Markdown and can distinguish the two sides
     /// of a mark even when both are drawn at the same position.
@@ -256,10 +304,6 @@ impl Projection {
             if selected.is_empty()
                 && selected.start <= source.len()
                 && self.shown(selected.start) == replaced.start
-                // A space typed after a bold word must follow the closing
-                // stars, or the parser will treat them as literal stars.
-                && !(selected.start < at && added.ends_with(char::is_whitespace))
-                && !(selected.start > at && added.starts_with(char::is_whitespace))
                 // Ctrl+Home and Tab put the caret at the first source byte.
                 // Typing there belongs after the heading or quote prefix.
                 && !(selected.start < at
@@ -268,6 +312,17 @@ impl Projection {
                     || selected.start == self.source(replaced.start, true))
             {
                 at = selected.start;
+                // Whitespace against an emphasis mark makes it literal.
+                // Cross only those marks, keeping any enclosing link intact.
+                for pair in &self.pairs {
+                    if pair.emphasis(source) && !pair.inner.is_empty() {
+                        if at == pair.inner.end && added.ends_with(char::is_whitespace) {
+                            at = pair.outer.end;
+                        } else if at == pair.inner.start && added.starts_with(char::is_whitespace) {
+                            at = pair.outer.start;
+                        }
+                    }
+                }
             }
             at..at
         } else {
@@ -285,6 +340,22 @@ impl Projection {
         // inside the selection or create a redundant alias.
         if self.text.get(replaced.clone()) == Some(added) {
             return (range.clone(), source[range.clone()].to_owned(), range.end);
+        }
+        // A joined line loses its quote and heading prefixes. A comment or
+        // opening mark in the same gap still belongs to the following words.
+        let left = if added.is_empty() {
+            &source[..range.start]
+        } else {
+            added
+        };
+        if source[range.clone()].ends_with('\n') && !left.is_empty() && !left.ends_with('\n') {
+            let first = self.prefixes.partition_point(|p| p.start < range.end);
+            for prefix in &self.prefixes[first..] {
+                if prefix.start != range.end {
+                    break;
+                }
+                range.end = prefix.end;
+            }
         }
         let mut before = Vec::new();
         let mut after = Vec::new();
@@ -304,7 +375,7 @@ impl Projection {
                 range.end = range.end.max(pair.outer.end);
                 continue;
             }
-            let emphasis = source[pair.outer.start..].starts_with(['*', '_', '~']);
+            let emphasis = pair.emphasis(source);
             if inner.start < range.end
                 && range.end < inner.end
                 && (range.start < inner.start
@@ -407,7 +478,7 @@ struct Marks {
 }
 
 impl Marks {
-    fn read(words: &str) -> Self {
+    fn read(words: &str, seat: &Range<usize>) -> Self {
         let mut marks = Self::default();
         let mut comments = comments::Marks::of(words);
         struct Open {
@@ -424,7 +495,11 @@ impl Marks {
                 c.read(&event, &range);
             }
             match event {
-                Event::Start(Tag::Table(_)) => table = true,
+                // A whole table stays literal. An individual cell still needs
+                // its inline marks when parsing for definitions elsewhere.
+                Event::Start(Tag::Table(_)) => {
+                    table = !(range.start < seat.start && seat.end <= range.end)
+                }
                 Event::End(TagEnd::Table) => table = false,
                 _ => {}
             }
@@ -617,6 +692,18 @@ mod tests {
             source.replace("渡", "Bridge")
         );
         assert_eq!(change("**Mara** left", "Mara", ""), " left");
+        assert_eq!(change("> one\n> two", "\n", ""), "> onetwo");
+        assert_eq!(change("one\n## **two**", "\n", " "), "one **two**");
+        assert_eq!(
+            change("> one\n> ## %%secret%%[two](door)", "\n", " "),
+            "> one %%secret%%[two](door)"
+        );
+        assert_eq!(change("> one\n> two", "one\n", "start\n"), "> start\n> two");
+        assert_eq!(change("one\n## two", "one\n", ""), "## two");
+        assert_eq!(
+            change("```\none\n> two\n```", "one\n", "first"),
+            "```\nfirst> two\n```"
+        );
         assert_eq!(change("**Mara Ash**", "Mara", ""), " **Ash**");
         assert_eq!(change("**Mara Ash**", "Ash", ""), "**Mara** ");
         assert_eq!(change("[**Mara**](door)", "Mara", "渡"), "[**渡**](door)");
@@ -670,6 +757,23 @@ mod tests {
         assert_eq!(link.caret(4), words.len());
         assert_eq!(link.edit(words, 0..0, "X", 1..1), (1..1, "X".into(), 2));
         assert_eq!(link.edit(words, 4..4, "X", 5..5), (5..5, "X".into(), 6));
+        for words in [
+            "[East](gate.md)",
+            "[[Gate|East]]",
+            "`East`",
+            "[**East**](gate.md)",
+        ] {
+            let map = Projection::new(words, 0);
+            let end = words.find("East").unwrap() + 4;
+            let inside = end + if words.contains("**") { 2 } else { 0 };
+            let (range, added, caret) = map.edit(words, 4..4, " ", end..end);
+            let mut changed = words.to_owned();
+            changed.replace_range(range, &added);
+            let mut expected = words.to_owned();
+            expected.insert(inside, ' ');
+            assert_eq!(changed, expected, "a space stays in its link or code span");
+            assert_eq!(caret, inside + 1);
+        }
         let pair = Projection::empty_pair("****", 0, 2, 2);
         assert_eq!(pair.text(), "");
         assert_eq!(pair.edit("****", 0..0, "X", 2..2), (2..2, "X".into(), 3));

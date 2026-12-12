@@ -99,8 +99,12 @@ destination.
 Press **Ctrl+E** or select **Source** to edit the Markdown of the block at
 the caret. To see the source of several blocks, select them first. Press
 **Ctrl+E** again or select **Formatted** to return. You keep your place,
-selection and Undo history. **Ctrl+C** copies the selected words. To copy
-the Markdown, switch to **Source** first. Templates use the same keys.
+selection and Undo history. Templates use the same keys.
+
+**Ctrl+C** copies the selected words. Splat can also paste their formatting
+when the clipboard keeps it. **Ctrl+Shift+V** pastes plain text. **Ctrl+X**
+cuts the Markdown so you can move a sentence with its links. Hidden comments
+stay in the note. To copy the Markdown as text, switch to **Source** first.
 
 On the Session page, **Headings** shows the word count and lets you jump to
 a heading. An empty template shows its headings as prompts. Once you write

@@ -8076,7 +8076,8 @@ fn find_in_the_note() {
             "Gulls **circle** the mast.",
             &format!(
                 "**{word}** [{word}](dawn-secret) [[Gate]]\n\n![[{last}#What happened]]\n\n\
-                 [[Gate]]\n\n| Signal | Post |\n| --- | --- |\n| [{word}](dawn-hidden) | North |"
+                 [[Gate]]\n\n| Signal | Post |\n| --- | --- |\n| [{word}](dawn-hidden) | North |\n\n\
+                 [unused]: extra"
             ),
             1,
         )
@@ -8275,8 +8276,27 @@ fn find_in_the_note() {
     shell.press("ctrl-f");
     shell.type_text("lantern");
     assert!(painted(&mut shell, "1 of 40"), "{:?}", shell.texts());
+    // Measure a full column of matches in both notes. The headings above
+    // the first match take different amounts of room in each presentation.
+    let scroll_matches = |shell: &mut Shell| {
+        shell.scroll(
+            area.center(),
+            gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-400.0))),
+            gpui::Modifiers::default(),
+        );
+    };
+    scroll_matches(&mut shell);
     let (visited, _) = quiet(&mut shell);
     assert!(visited > 0, "a quiet frame marks the matches in view");
+    let visible = shell
+        .texts()
+        .iter()
+        .filter(|(text, _)| text.starts_with("Lantern line"))
+        .count();
+    assert!(
+        visited <= visible + 1,
+        "paint skips the rows built outside the view: {visited} visits for {visible} lines"
+    );
     read(&mut shell, 300, 0);
     assert!(painted(&mut shell, "1 of 340"), "{:?}", shell.texts());
     let (far, _) = quiet(&mut shell);
@@ -8284,14 +8304,19 @@ fn find_in_the_note() {
         far <= visited + 2,
         "matches far off screen are not visited: {far} against {visited}"
     );
+    // A full scroll can reach the added "Lantern far line" rows, past
+    // every original "Lantern line". Measure the column's movement directly.
+    let offset = |shell: &mut Shell| shell.inspect(|cx| note.scroll(cx).offset().y);
+    let before = offset(&mut shell);
     crate::gui::kit::markdown::VISITED.set(0);
-    shell.scroll(
-        line,
-        gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-400.0))),
-        gpui::Modifiers::default(),
-    );
-    shell.settle();
+    // Shell::scroll settles the scroll. Count all its draws, without
+    // requesting a further quiet frame.
+    scroll_matches(&mut shell);
     let scrolled = crate::gui::kit::markdown::VISITED.get();
+    assert!(
+        offset(&mut shell) < before,
+        "the note scrolled past matches"
+    );
     assert!(
         scrolled > 0 && scrolled <= visited * 3,
         "a scroll visits the rows it shows: {scrolled} against {visited}"

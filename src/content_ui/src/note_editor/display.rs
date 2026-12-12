@@ -91,6 +91,18 @@ impl NoteModel {
         SeatByte::new(self.projection().map_or(at, |map| map.caret(at)))
     }
 
+    /// Commands that splice raw Markdown cannot remove a hidden comment.
+    /// Ordinary text input moves the comment around the replacement instead.
+    pub(super) fn touches_hidden_comment(&self, range: &Range<usize>) -> bool {
+        let Some(seat) = self.seat() else {
+            return false;
+        };
+        let start = seat.start().get();
+        self.projection().is_some_and(|map| {
+            map.touches_comment(range.start.saturating_sub(start)..range.end.saturating_sub(start))
+        })
+    }
+
     pub fn display(&self) -> Option<View<'_>> {
         let view = self.view()?;
         let Some(map) = self.projection() else {
@@ -104,6 +116,19 @@ impl NoteModel {
                 view.selection.reversed(),
             ),
         })
+    }
+
+    /// The plain clipboard text and its Markdown when the two differ.
+    pub fn copied(&self) -> Option<(&str, String)> {
+        let view = self.view()?;
+        let map = self.projection()?;
+        let range = view.selection.range();
+        let text = &map.text()[map.shown(range.start)..map.shown(range.end)];
+        if text.is_empty() {
+            return None;
+        }
+        let markdown = map.copied(view.text, range);
+        (markdown != text).then_some((text, markdown))
     }
 
     /// Map one input report back to a source edit. Never replace a Markdown
@@ -147,7 +172,8 @@ impl NoteModel {
             && !map.has_comments()
             && range == (0..old.len())
         {
-            (selected, added.to_owned(), added.len())
+            let put = if old == added { view.text } else { added };
+            (selected, put.to_owned(), put.len())
         } else {
             map.edit(view.text, range, added, selected)
         };
@@ -165,6 +191,9 @@ fn replacement<'a>(
     reported: Option<Range<usize>>,
     selected: Range<usize>,
 ) -> (Range<usize>, &'a str) {
+    // An input method can report the entire buffer when it cannot locate the
+    // start of composition. Preserve matching ends unless all words were selected.
+    let reported = reported.filter(|r| *r != (0..old.len()) || *r == selected);
     for range in reported.into_iter().chain([selected]) {
         if let Some(prefix) = old.get(..range.start)
             && let Some(suffix) = old.get(range.end..)

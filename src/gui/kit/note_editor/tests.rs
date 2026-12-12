@@ -1019,6 +1019,61 @@ fn formatted_words_stay_in_place_while_editing() {
     shell.press("ctrl-z");
     assert_eq!(pair.note_text(&mut shell), secret);
 
+    let list = "- M%%secret%%ara";
+    pair.reset_note_at(&mut shell, list, 2);
+    shell.press("shift-end enter");
+    let changed = pair.note_text(&mut shell);
+    assert!(
+        changed.contains("%%secret%%"),
+        "Enter lost a hidden comment: {changed:?}"
+    );
+    assert!(!changed.contains("ara") && changed.contains('\n'));
+    shell.press("ctrl-z");
+    assert_eq!(pair.note_text(&mut shell), list);
+
+    let marked = "See [Gate](gate.md) and **Mara**";
+    pair.reset_note_at(&mut shell, marked, 0);
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("See Gate and Mara"));
+    shell.press("ctrl-v");
+    assert_eq!(
+        pair.note_text(&mut shell),
+        marked,
+        "pasting the same words keeps the link"
+    );
+
+    let at = marked.find("Gate").unwrap();
+    pair.reset(&mut shell, Which::Note, marked, at..at + 4, false);
+    shell.type_text("East");
+    shell.press("space");
+    shell.type_text("Gate");
+    assert_eq!(
+        pair.note_text(&mut shell),
+        "See [East Gate](gate.md) and **Mara**"
+    );
+
+    let moved = "Meet [[Hobb]] at the [ford](gate.md), **armed**";
+    let note = format!("{moved}\n\nLater: ");
+    pair.reset(&mut shell, Which::Note, &note, 0..moved.len(), false);
+    shell.press("ctrl-x");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some(moved),
+        "Cut carries the Markdown"
+    );
+    assert_eq!(pair.note_text(&mut shell), "\n\nLater: ");
+    shell.press("ctrl-end ctrl-v");
+    assert_eq!(pair.note_text(&mut shell), format!("\n\nLater: {moved}"));
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(pair.note_text(&mut shell), note);
+    pair.reset(&mut shell, Which::Note, &note, 0..moved.len(), false);
+    shell.press("ctrl-c ctrl-end ctrl-v");
+    assert_eq!(
+        pair.note_text(&mut shell),
+        format!("{note}{moved}"),
+        "Copy keeps link targets in a note"
+    );
+
     // The very next input after a closing mark uses the new caret position.
     pair.reset_note_at(&mut shell, "At ", 3);
     shell.type_then_press_unsettled("**dawn**!", "left");
@@ -10908,6 +10963,16 @@ fn the_link_picker() {
         });
     };
     links.created.borrow_mut().clear();
+    let hidden = "M%%secret%%ara";
+    pair.reset(&mut shell, Which::Note, hidden, 0..hidden.len(), false);
+    clip(&mut shell, gpui::ImageFormat::Png);
+    shell.press("ctrl-v");
+    assert_eq!(
+        words(&pair),
+        hidden,
+        "image paste must keep hidden comments"
+    );
+    assert!(links.created.borrow().is_empty(), "no image was saved");
     pair.reset(&mut shell, Which::Note, "Map: here", 5..9, false);
     clip(&mut shell, gpui::ImageFormat::Png);
     shell.press("ctrl-shift-v");

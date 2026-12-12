@@ -1058,7 +1058,9 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   second row shows under it: the `Replace with` field, then `Replace` and `Replace all` (quiet buttons).
   Enter replaces the current match and moves to the next one. Ctrl+Alt+Enter replaces every editable
   match. Find counts words in embedded notes. Replace skips them and reports the read-only count.
-  One Undo restores the edits on both sides of a preview.
+  One Undo restores the edits on both sides of a preview. Skip a match when replacing it
+  would redirect a link that uses its label as the target or break a label with a bracket
+  or backslash. Count these matches under formatting.
   A replace changes only `found::Match::source`: the source bytes that hold the match exactly as it is
   drawn, as the parser carried them (`source::Map`, a paragraph's words and each table cell's). A match that
   is not one exact run of the source (across a mark, beside a link's hidden target, a field or a title drawn
@@ -4119,7 +4121,11 @@ The Markdown is the document. Keep selections, link targets, spelling edits and 
 positions. Only the active input needs positions in the displayed words. `NoteModel::display`
 maps the source and selection to the input. `take_display` maps each replacement back to a
 Markdown edit. Preserve the marks outside the edit and keep paired marks together. Ctrl+C
-copies the selected text as shown in the input.
+copies the selected text as shown in the input. Include the Markdown for complete spans in
+clipboard metadata for use in Splat. Ctrl+X puts the Markdown on the clipboard as text,
+so moving a sentence keeps its formatting and link destinations. Leave hidden comments
+behind. If a selection contains a hidden comment, refuse an image or a link insertion
+before creating a file. An ordinary text edit keeps the comment.
 
 Ctrl+E switches between formatted text and Markdown in this editor. Keep the caret, both ends
 of the selection, its direction and the draft's history. Show source for the active blocks and

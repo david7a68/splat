@@ -507,7 +507,7 @@ impl NoteState {
         else {
             return false;
         };
-        let Some(context) = model.link_context(range.start) else {
+        let Some(context) = model.link_context_for(&range) else {
             return false;
         };
         let range = model.stamp(model.byte(range.start)..model.byte(range.end));
@@ -956,7 +956,7 @@ impl NoteState {
                 (place.range, None, (place.before, place.then))
             }
         };
-        let context = model.link_context(range.start).ok_or_else(|| {
+        let context = model.link_context_for(&range).ok_or_else(|| {
             "No link can go here: it is code, a comment or the front matter.".to_owned()
         })?;
         let link = write(&links, shown.as_deref(), context)?;
@@ -1124,7 +1124,7 @@ impl NoteState {
             .clone()
             .ok_or_else(|| "Images go into a note’s file, and this text has none.".to_owned())?;
         let model = self.note.read();
-        model.link_context(place.range.start).ok_or_else(|| {
+        model.link_context_for(&place.range).ok_or_else(|| {
             "No image can go here: it is code, a comment or the front matter.".to_owned()
         })?;
         let joiner = model.joiner(place.range.start);

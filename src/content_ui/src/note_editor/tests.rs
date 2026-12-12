@@ -718,6 +718,13 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
         .replace_matches(&matches, "Door", |_, _| true)
         .unwrap();
     assert_eq!(changed, 2);
+    let door = links.source().find("Door").unwrap();
+    assert!(
+        links
+            .replace_matches(std::slice::from_ref(&(door..door + 4)), "A]", |_, _| true)
+            .is_none(),
+        "Replace must not break a link label"
+    );
     assert_eq!(
         links.source(),
         "[[Gate]] [Gate][] [Gate] [Door](path) Door\n\n[Gate]: keep.md"
@@ -812,6 +819,16 @@ fn a_new_note_is_at_rest_until_it_opens() {
     assert_eq!(model.selection(), Some(Selection::caret(0)));
     assert_eq!(model.view().unwrap().text, "# Road");
     assert_eq!(model.seat_kind(), Some(BlockKind::Heading(1)));
+    let mut composed = NoteModel::new("[ford](gate.md) x");
+    composed.set_selection(Selection::caret(composed.source().len()));
+    let shown = "ford xy";
+    let caret = ViewSelection::of(shown.len()..shown.len(), false);
+    composed.take_display(shown, caret, Some(0.."ford x".len()));
+    assert_eq!(
+        composed.source(),
+        "[ford](gate.md) xy",
+        "a whole-input report preserves the link"
+    );
     model.set_selection(Selection::caret(9));
     model.open();
     assert_eq!(
