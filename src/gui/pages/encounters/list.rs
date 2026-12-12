@@ -468,9 +468,12 @@ fn ledger_body(
     let details = details::pane(&root.app.encounters, ledger, slot, &scroll, window, cx);
     let left = kit::v_flex()
         .size_full()
+        .relative()
+        .child(kit::layer::room_start(theme::SCROLL_BAR_WIDTH))
         .child(search_line(&words, &keys, cx))
         .children(pinned.map(|(section, counts)| tabs(section, counts, cx)))
-        .child(div().flex_1().min_h_0().child(ledger_list));
+        .child(div().flex_1().min_h_0().child(ledger_list))
+        .child(kit::layer::room_end());
     let panes = if width < theme::PANEL_MIN_WIDTH * 2.0 + L {
         // Lookup can take half a small window. Keep both views and their scroll lanes.
         kit::v_flex()

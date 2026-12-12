@@ -139,7 +139,7 @@ pub(super) fn pane(
         }
     };
     if let Some(preview) = preview {
-        body = body.child(preparation(preview, cx));
+        body = body.child(preparation(preview, cx).pr(XS));
     }
     pane.child(body.child(kit::gap(L)))
 }

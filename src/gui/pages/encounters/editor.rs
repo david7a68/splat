@@ -22,7 +22,7 @@ use splat_encounters_ui::encounters::ResultSort;
 use splat_encounters_ui::encounters::model::DuplicateRepair;
 use splat_encounters_ui::encounters::model::{
     AddView, ChangesOf, EditorView, GroupAt, HeadAct, OwnedAct, PartyButton, ResultRow, Roster,
-    RosterAct, RosterRow, RosterView, UnusedCreature, encounter_loot_key,
+    RosterAct, RosterRow, RosterView, SaveTarget, UnusedCreature, encounter_loot_key,
 };
 
 /// What the search offers besides its results: creatures of unused packages (`Use it`) and the
@@ -114,7 +114,7 @@ pub(super) fn render(
     let narrow = content < NARROW;
     let add_width = add_width(content, window, cx);
     let roster_width = (content - add_width).clamp(PANEL_MIN_WIDTH, LIST_MEASURE);
-    let head = head(&view, (roster_width, content, narrow), focus_name, cx);
+    let head = head(root, &view, (roster_width, content, narrow), focus_name, cx);
     let body: AnyElement = match (roster, add, view.reading) {
         (Some(roster), Some(add), false) => {
             super::common::scroll_owner(root, false, view.draft.as_u128());
@@ -138,7 +138,7 @@ pub(super) fn render(
             let roster_pane =
                 roster_drop("encounter-roster-drop", Roster::Encounter, roster_pane, cx);
             let side: AnyElement = match (&creature, picker) {
-                (Some(creature), _) => super::creature::pane(creature, cx),
+                (Some(creature), _) => super::creature::pane(root, creature, cx),
                 (_, Some(picker)) => picker.into_any_element(),
                 (None, None) => {
                     let room = if narrow { content } else { add_width - M };
@@ -308,6 +308,7 @@ pub(super) fn button_width(window: &mut Window, words: &str) -> Pixels {
 
 /// The toolbar, title with save state, and any note about the run.
 fn head(
+    root: &SplatRoot,
     view: &EditorView,
     (roster_width, content, narrow): (Pixels, Pixels, bool),
     focus: bool,
@@ -323,12 +324,15 @@ fn head(
             page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Back);
         }),
     );
-    let save = kit::Button::primary_when(view.save_primary, "encounter-save", "Save encounter")
-        .blocked(view.save_blocked.clone())
-        .key("Ctrl+S")
-        .on_click(on_page(cx, |page, ctx, active, campaigns| {
-            page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Save);
-        }));
+    let save = super::common::save_button(
+        &root.app.encounters,
+        SaveTarget::Encounter,
+        view.save_primary,
+    )
+    .blocked(view.save_blocked.clone())
+    .on_click(on_page(cx, |page, ctx, active, campaigns| {
+        page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Save);
+    }));
     let start = kit::Button::primary_when(view.start_primary, "encounter-start", view.start_word)
         .icon(icons::RUN)
         .blocked(view.start_blocked.clone())
@@ -672,7 +676,11 @@ fn owned_groups(
     if !owned.cards.is_empty() {
         block = block.child(kit::gap(XS));
     }
-    for card in owned.cards {
+    let moving = owned.cards.len() - owned.count;
+    for (position, card) in owned.cards.into_iter().enumerate() {
+        if position == owned.count {
+            block = block.child(kit::group_heading("Moving on save", moving, false));
+        }
         let index = card.index;
         let at = GroupAt::Owned(index);
         // Move to: the card's own Belongs to picker, which searches the campaign's encounters
@@ -687,7 +695,7 @@ fn owned_groups(
             kit::MenuItem::new("Make available to any encounter").on_click(owned_act(
                 cx,
                 index,
-                OwnedAct::AnyEncounter,
+                OwnedAct::Move(None),
             )),
         );
         items.push(

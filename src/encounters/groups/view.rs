@@ -697,7 +697,7 @@ impl Encounters {
                 _ if own => None,
                 None => Some("A run of any encounter offers this group."),
                 Some(_) if gone => None,
-                Some(_) => Some("Only runs of this encounter offer this group."),
+                Some(_) => Some("Only runs of the selected encounter offer this group."),
             },
             belongs_fault: gone.then_some(GONE_ENCOUNTER),
             count: count as usize,
@@ -1095,6 +1095,7 @@ pub struct GroupCard {
 
 /// The open encounter's groups (`of_encounter`).
 pub struct OwnedGroups {
+    /// The first `count` groups belong here. The rest move on Save and stay editable until then.
     pub count: usize,
     pub cards: Vec<GroupCard>,
 }
@@ -1104,8 +1105,8 @@ pub struct OwnedGroups {
 pub enum OwnedAct {
     /// `Add here`, or `Adding here` to stop.
     AddHere,
-    /// `Make available to any encounter`.
-    AnyEncounter,
+    /// The card's picker, Move to, or Make available to any encounter.
+    Move(Option<Uuid>),
     Delete,
     Name(String),
 }
@@ -1124,13 +1125,10 @@ impl Encounters {
             .as_mut()
             .and_then(|draft| draft.focus_group.take());
         let draft = self.draft.as_ref()?;
-        let cards: Vec<GroupCard> = draft
+        let (mut cards, moving): (Vec<_>, Vec<_>) = draft
             .groups
             .iter()
             .enumerate()
-            .filter(|(_, group)| {
-                group.setup.encounter.as_ref().and_then(|owner| owner.id) == Some(this)
-            })
             .filter_map(|(index, group)| {
                 Some(GroupCard {
                     index,
@@ -1141,11 +1139,21 @@ impl Encounters {
                     focus: focus.as_deref() == Some(group.path.as_str()),
                 })
             })
-            .collect();
-        Some(OwnedGroups {
-            count: cards.len(),
-            cards,
-        })
+            .partition(|card| card.fields.belongs == Some(this));
+        let count = cards.len();
+        cards.extend(moving);
+        Some(OwnedGroups { count, cards })
+    }
+
+    pub fn group_belongs_to(&mut self, at: GroupAt, encounter: Option<Uuid>) {
+        match at {
+            GroupAt::Open => {
+                if let Some(group) = &mut self.group_draft {
+                    group.set_owner(encounter.map(EntryRef::id));
+                }
+            }
+            GroupAt::Owned(index) => self.owned_act(index, OwnedAct::Move(encounter)),
+        }
     }
 
     /// A press on one of the encounter's own groups (`of_encounter`).
@@ -1171,27 +1179,45 @@ impl Encounters {
                 group.name = words;
                 group.touch();
             }
-            OwnedAct::AnyEncounter | OwnedAct::Delete => {
-                let delete = matches!(act, OwnedAct::Delete);
-                let gone = group.clone();
-                if draft.add_to.as_deref() == Some(gone.path()) {
-                    draft.add_to = None;
+            OwnedAct::Move(to) => {
+                let owner = to.map(EntryRef::id);
+                if group.setup.encounter == owner {
+                    return;
                 }
-                if delete {
-                    let removed = draft.groups.remove(index);
-                    draft.deleted_groups.push(removed);
-                } else {
-                    draft.groups[index].setup.encounter = None;
-                    // N1: a group for any encounter is checked against the others' names.
-                    draft.groups[index].touch();
-                }
+                let destination = match to {
+                    None => "any encounter".to_owned(),
+                    Some(id) if id == draft.id => draft.name.clone(),
+                    Some(id) => {
+                        let Some(target) = self
+                            .snapshot
+                            .as_ref()
+                            .and_then(|s| s.templates.first_with_id(id))
+                        else {
+                            return;
+                        };
+                        target.name.clone()
+                    }
+                };
+                draft.new_results.push(super::super::DraftUndo::MovedGroup {
+                    key: group.results_key(),
+                    watch: group.results_watch(),
+                    name: group.name(),
+                    from: group.setup.encounter.clone(),
+                    destination,
+                });
+                group.set_owner(owner);
+                draft.add_to.take_if(|target| *target == path);
+            }
+            OwnedAct::Delete => {
+                draft.add_to.take_if(|target| *target == path);
+                let removed = draft.groups.remove(index);
                 draft
                     .new_results
                     .push(super::super::DraftUndo::RemovedGroup {
                         index,
-                        group: Box::new(gone),
-                        delete,
+                        group: Box::new(removed.clone()),
                     });
+                draft.deleted_groups.push(removed);
             }
         }
     }

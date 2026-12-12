@@ -31,6 +31,14 @@ pub enum PageShown {
     Group,
 }
 
+/// The one button that shows and handles Ctrl+S.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SaveTarget {
+    Creature,
+    Group,
+    Encounter,
+}
+
 /// A footer line (`design::outcome::plain`): a kept result's press carries its store's ticket,
 /// so it reaches only the entry the line showed (`Encounters::footer_press`).
 pub type Line = PlainLine<FooterPress>;
@@ -458,12 +466,24 @@ impl Encounters {
         })
     }
 
-    /// Ctrl+S from the page: the open creature while it has changes, else the open group or
-    /// encounter (`save_by_key`). Only while an editor is open.
+    pub fn save_target(&self) -> Option<SaveTarget> {
+        if self.creature_dirty() {
+            Some(SaveTarget::Creature)
+        } else if self.group_draft.is_some() {
+            Some(SaveTarget::Group)
+        } else {
+            self.draft.as_ref().map(|_| SaveTarget::Encounter)
+        }
+    }
+
     pub fn save_by_key_now(&mut self, ctx: &StateContext, active: &Campaign, modules: &[Module]) {
-        if self.creature.is_some() || self.draft.is_some() || self.group_draft.is_some() {
-            self.save_key = true;
-            self.save_by_key(ctx, active, modules);
+        match self.save_target() {
+            Some(SaveTarget::Creature) => self.save_creature(active, modules),
+            Some(SaveTarget::Group) => self.save_group_draft(ctx, active, modules),
+            Some(SaveTarget::Encounter) if self.encounter_dirty() && !self.save_refused => {
+                self.save_draft(ctx, active, modules)
+            }
+            _ => {}
         }
     }
 

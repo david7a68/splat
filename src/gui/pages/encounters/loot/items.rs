@@ -158,10 +158,7 @@ impl List {
                     line = loot_editor::with_quantity(state.quantity.unwrap_or(1), &line);
                 }
                 if list.add(lines, state, vec![line], None) {
-                    state.add.clear();
-                    state.quantity = None;
-                    state.highlight = None;
-                    state.item_page = 0;
+                    state.clear_item();
                 }
             })
         }
@@ -284,34 +281,40 @@ impl List {
         block = block.child(input);
         if browse {
             let list = self.clone();
-            block = block.child(
-                kit::wrapping_row()
-                    .gap(S)
-                    .child(kit::secondary_text("Qty"))
-                    .child(
-                        kit::Stepper::new(
-                            self.id("quantity"),
-                            "loot quantity",
-                            i64::from(state.quantity.unwrap_or(1)),
-                            1..=i64::from(loot_editor::MAX_QTY),
-                        )
-                        .well(XXL + L + S)
-                        .on_change(kit::on_edit(cx, move |root, n: &i64| {
-                            list.state(root).quantity = Some(*n as u32)
-                        })),
+            let mut actions = kit::wrapping_row()
+                .gap(S)
+                .child(kit::secondary_text("Qty"))
+                .child(
+                    kit::Stepper::new(
+                        self.id("quantity"),
+                        "loot quantity",
+                        i64::from(state.quantity.unwrap_or(1)),
+                        1..=i64::from(loot_editor::MAX_QTY),
                     )
-                    .child(
-                        kit::Button::secondary(self.id("manual"), "Add as text")
-                            .blocked(
-                                state
-                                    .add
-                                    .trim()
-                                    .is_empty()
-                                    .then_some("Type a description first."),
-                            )
-                            .on_click(kit::clicked(cx, self.submit(None, false))),
-                    ),
-            );
+                    .well(XXL + L + S)
+                    .on_change(kit::on_edit(cx, move |root, n: &i64| {
+                        list.state(root).quantity = Some(*n as u32)
+                    })),
+                )
+                .child(
+                    kit::Button::secondary(self.id("manual"), "Add as text")
+                        .blocked(
+                            state
+                                .add
+                                .trim()
+                                .is_empty()
+                                .then_some("Type a description first."),
+                        )
+                        .on_click(kit::clicked(cx, self.submit(None, false))),
+                );
+            if state.item_pending() {
+                actions = actions.child(
+                    kit::Button::quiet(self.id("clear-item"), "Clear")
+                        .name("Clear item")
+                        .on_click(kit::clicked(cx, self.update(LootState::clear_item))),
+                );
+            }
+            block = block.child(actions);
             if rows.is_empty() {
                 block = block.child(kit::help(
                     "No items match. You can add your own description.",

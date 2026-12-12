@@ -11,7 +11,21 @@ use gpui::{
     SharedString, Styled, Window, div, px,
 };
 use splat_encounters_ui::encounters::Encounters;
-use splat_encounters_ui::encounters::model::{ChangesOf, GroupAt, Line, NarrowPane};
+use splat_encounters_ui::encounters::model::{ChangesOf, GroupAt, Line, NarrowPane, SaveTarget};
+
+pub(super) fn save_button(page: &Encounters, target: SaveTarget, primary: bool) -> kit::Button {
+    let (id, label) = match target {
+        SaveTarget::Creature => ("creature-save", "Save creature"),
+        SaveTarget::Encounter => ("encounter-save", "Save encounter"),
+        SaveTarget::Group => ("group-save", "Save group"),
+    };
+    let button = kit::Button::primary_when(primary, id, label);
+    if page.save_target() == Some(target) {
+        button.key("Ctrl+S")
+    } else {
+        button
+    }
+}
 
 /// Run `act` on the page's state with the active campaign and the state context, in a pass of its
 /// own (`StateContext::begin_pass`), for the state methods that start a read in the background.

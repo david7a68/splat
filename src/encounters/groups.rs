@@ -643,9 +643,9 @@ impl GroupDraft {
     pub(super) fn results_watch(&self) -> super::results_key::KeyWatch {
         self.results_key.watch()
     }
-    /// Give this group the owner `earlier` had, and change nothing else: Undo of a move.
-    pub(super) fn take_owner_from(&mut self, earlier: &GroupDraft) {
-        self.setup.encounter = earlier.setup.encounter.clone();
+    /// Move only the ownership. Members, notes and their results stay with the group.
+    pub(super) fn set_owner(&mut self, owner: Option<EntryRef>) {
+        self.setup.encounter = owner;
         self.touch();
     }
     /// The draft changed: Save's cached check runs again.
@@ -2134,10 +2134,6 @@ impl GroupEdit<'_> {
             self.0.setup.side = side.trim().to_lowercase();
             self.0.touch();
         }
-    }
-    pub fn belongs(&mut self, encounter: Option<Uuid>) {
-        self.0.setup.encounter = encounter.map(EntryRef::id);
-        self.0.touch();
     }
     pub fn notes(&mut self, words: &str) {
         self.0.notes = words.to_owned().into();

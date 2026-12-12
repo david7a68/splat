@@ -51,12 +51,21 @@ pub struct LootState {
     cell: Option<Vec<String>>,
 }
 impl LootState {
+    // Quick and Add item share the description. Either can submit it as plain text.
+    fn item_pending(&self) -> bool {
+        !self.add.is_empty() || self.quantity.is_some()
+    }
+
+    fn clear_item(&mut self) {
+        self.add.clear();
+        self.quantity = None;
+        self.highlight = None;
+        self.item_page = 0;
+        self.reason = None;
+    }
+
     fn pending(&self) -> bool {
-        (self.mode != Mode::Items && !self.add.is_empty())
-            || self.quantity.is_some()
-            || self.count.is_some()
-            || self.editing.is_some()
-            || !self.tables.idle()
+        self.item_pending() || self.count.is_some() || self.editing.is_some() || !self.tables.idle()
     }
 
     fn show(&mut self, mode: Mode) {
@@ -307,19 +316,27 @@ pub(super) fn list(
     };
     let scope = kit::UndoScope::new(list.id("list"));
     let mut actions = kit::wrapping_row().gap(XS);
-    for (part, label, icon, mode) in [
-        ("generate", "Generate", icons::DICE, Mode::Tables),
-        ("items", "Add item", icons::ADD, Mode::Items),
+    let roll = if state.mode != Mode::Tables && !state.tables.idle() {
+        ("Review roll", format!("Review roll for {name}"))
+    } else {
+        ("Generate", format!("Generate loot for {name}"))
+    };
+    let item = if state.mode != Mode::Items
+        && (state.quantity.is_some() || (state.mode == Mode::Tables && state.item_pending()))
+    {
+        ("Review item", format!("Review item for {name}"))
+    } else {
+        ("Add item", format!("Add item to {name}"))
+    };
+    for (part, (label, action), icon, mode) in [
+        ("generate", roll, icons::DICE, Mode::Tables),
+        ("items", item, icons::ADD, Mode::Items),
     ] {
         let button = kit::Button::secondary(list.id(part), label)
             .icon(icon)
             .density(Density::Read)
             .selected(state.mode == mode)
-            .name(if mode == Mode::Tables {
-                format!("Generate loot for {name}")
-            } else {
-                format!("Add item to {name}")
-            })
+            .name(action)
             .on_click(kit::clicked(
                 cx,
                 list.update(move |s| {
