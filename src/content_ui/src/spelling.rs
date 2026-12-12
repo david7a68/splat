@@ -1,43 +1,31 @@
-//! The immutable English dictionary is shared. Names and package prose belong to each
+//! The computer’s dictionary is shared. Names and package prose belong to each
 //! content snapshot. A body patch changes the counts of just that file's words.
 use pulldown_cmark::{Event, LinkType, Tag};
 use splat_content::content::{Entry, formats, source_events};
 use std::{ops::Range, sync::OnceLock};
 
-fn english() -> &'static spellbook::Dictionary {
-    static ENGLISH: OnceLock<spellbook::Dictionary> = OnceLock::new();
-    #[allow(
-        clippy::expect_used,
-        reason = "both dictionary files ship with the binary"
-    )]
-    ENGLISH.get_or_init(|| {
-        spellbook::Dictionary::new(
-            include_str!("../../../assets/spelling/en_US.aff"),
-            include_str!("../../../assets/spelling/en_US.dic"),
-        )
-        .expect("bundled English dictionary")
-    })
-}
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
+
+mod dictionary;
+use dictionary::dictionary;
 
 pub fn suggestions(word: &str) -> Vec<String> {
-    let mut choices = Vec::new();
-    english().suggest(&word.replace('’', "'"), &mut choices);
-    choices.truncate(5);
-    choices
+    dictionary().suggestions(word)
 }
 
 pub fn key(word: &str) -> String {
     let mut normalized = word.replace('’', "'");
-    normalized.make_ascii_lowercase();
-    normalized
+    if normalized.is_ascii() {
+        normalized.make_ascii_lowercase();
+        normalized
+    } else {
+        normalized.to_lowercase()
+    }
 }
 
 pub fn accepted(word: &str, extra: impl Fn(&str) -> bool) -> bool {
     let lower = key(word);
-    extra(&lower)
-        || lower.strip_suffix("'s").is_some_and(extra)
-        || english().check(&lower)
-        || (word != lower && english().check(word))
+    extra(&lower) || lower.strip_suffix("'s").is_some_and(extra) || dictionary().check(word, &lower)
 }
 
 /// For these links the displayed words are also the destination. Replacing a
@@ -55,13 +43,18 @@ pub fn words(text: &str, mut each: impl FnMut(Range<usize>, &str)) {
         if part.contains("://") || part.contains('@') || part.starts_with("www.") {
             continue;
         }
-        for word in part.split(|c: char| !(c.is_alphanumeric() || matches!(c, '’' | '\'' | '_')))
-        {
+        // Keep combining marks with their word. Skip the whole token below
+        // rather than offering to replace just the letters before an accent.
+        for word in part.split(|c: char| {
+            !(c.is_alphanumeric()
+                || matches!(c, '’' | '\'' | '_')
+                || (!c.is_ascii() && c.general_category_group() == GeneralCategoryGroup::Mark))
+        }) {
             let word = word.trim_matches(['’', '\'']);
             if (2..=64).contains(&word.len())
                 && word
                     .chars()
-                    .all(|c| c.is_ascii_alphabetic() || matches!(c, '’' | '\''))
+                    .all(|c| c.is_alphabetic() || matches!(c, '’' | '\''))
             {
                 let at = word.as_ptr() as usize - text.as_ptr() as usize;
                 each(at..at + word.len(), word);
@@ -84,8 +77,8 @@ impl Vocabulary {
         static BUILTIN: OnceLock<Vocabulary> = OnceLock::new();
         BUILTIN
             .get_or_init(|| {
-                // Parse English once on the same background load.
-                english();
+                // Load the dictionary once on the same background load.
+                dictionary();
                 let mut words = Vocabulary::default();
                 for entry in entries {
                     words.change(entry, true, true);
