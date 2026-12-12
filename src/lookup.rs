@@ -679,6 +679,7 @@ pub struct ContentIndex {
     /// words may name a file is one look-up here, not a read of every note, for a file's rename
     /// (`linking_candidates`).
     link_words: matching::WordIndex,
+    bodies: Arc<crate::body_search::Bodies>,
     /// The items of each section, by its label in lower case: a search for a section's name
     /// finds its items (`search`).
     sections: HashMap<String, Vec<usize>>,
@@ -1146,9 +1147,7 @@ fn entry_item(entry: Entry, from: ItemSource) -> Item {
         source: Source::Entry,
         // Another name finds a world entry as its words do.
         lower_body: if world {
-            TextWords::new(
-                format!("{} {}", world::aliases(&entry).join(" "), entry.body).to_lowercase(),
-            )
+            TextWords::new(crate::body_search::prose(&entry).to_lowercase())
         } else {
             TextWords::default()
         },
@@ -1641,6 +1640,20 @@ impl ContentIndex {
         }
         index.items = items.into_iter().map(Arc::new).collect();
         index.index_words();
+        let roots: HashMap<_, _> = modules.iter().map(|m| (m.id, m.path.as_path())).collect();
+        index.bodies = Arc::new(crate::body_search::Bodies::new(
+            index.items.iter().enumerate().filter_map(|(at, item)| {
+                if item.source != Source::Entry || item.entry.kind == "world" {
+                    return None;
+                }
+                let root = match index.folder_of(at) {
+                    Folder::Builtin => None,
+                    Folder::Campaign => Some(campaign?.path.as_path()),
+                    Folder::Package(owner) => Some(*roots.get(&owner)?),
+                };
+                Some((at, root, &item.entry))
+            }),
+        ));
         index.shared_world_names = index.find_shared_world_names();
         index.session_names = session_names;
         let matcher = MentionMatcher::new(&index);
@@ -1867,6 +1880,7 @@ impl ContentIndex {
             session_names,
             words,
             link_words,
+            bodies,
             sections,
             world_words,
             world_facets,
@@ -1923,6 +1937,7 @@ impl ContentIndex {
             session_names: session_names.clone(),
             words: words.clone(),
             link_words: link_words.clone(),
+            bodies: bodies.clone(),
             sections: sections.clone(),
             world_words: world_words.clone(),
             world_facets: world_facets.clone(),
@@ -3157,21 +3172,11 @@ impl ContentIndex {
         #[cfg(any(test, feature = "test-support"))]
         MATCH_LINES.with(|read| read.set(read.get() + 1));
         let item = &self.items[position];
-        let name = item.entry.name.trim();
         if item.entry.kind == "world" || item.is_world_note() {
             // The reader's lines hold no title heading (`world::lines::lines`).
             matching::match_line(item.lines.iter().map(Line::words), terms)
         } else {
-            matching::match_line(
-                item.entry.body.lines().filter(|line| {
-                    !(line.starts_with('#')
-                        && line
-                            .trim_start_matches('#')
-                            .trim()
-                            .eq_ignore_ascii_case(name))
-                }),
-                terms,
-            )
+            matching::match_line(crate::body_search::prose(&item.entry).lines(), terms)
         }
     }
 
@@ -3425,7 +3430,7 @@ impl ContentIndex {
     /// ranks in the one creature order (M3: a word and anywhere are one tier); results of one
     /// rank, of any kind, sort by origin and then by name.
     pub fn search(&self, query: &str) -> Vec<usize> {
-        self.search_typos(query)
+        self.search_typos(&query.trim().to_lowercase())
             .into_iter()
             .map(|(at, _)| at)
             .collect()
@@ -3435,28 +3440,34 @@ impl ContentIndex {
     /// search's words can match (`matching::WordIndex`) and those of a section it names.
     fn search_typos(&self, query: &str) -> Vec<(usize, bool)> {
         let typed = Typed::new(query);
-        let mut candidates = self.words.candidates(&typed);
-        if let Some(section) = self.sections.get(query) {
-            candidates.extend_from_slice(section);
-            candidates.sort_unstable();
-            candidates.dedup();
-        }
-        self.ranked(&typed, query, candidates)
+        let bodies = self.bodies.search(&typed);
+        self.ranked(&typed, query, self.candidates(&typed), bodies)
     }
 
-    /// The note editor's link picker: `search`'s best `best` results, best first, with session
-    /// notes among them (a link may name a session), and how many it found. Each candidate the
-    /// words can match is ranked once, and only the best are sorted: O(candidates + best ·
-    /// log best), never a sort of every match.
-    pub fn search_best(&self, query: &str, best: usize) -> (Vec<usize>, usize) {
-        let typed = Typed::new(query);
-        let mut candidates = self.words.candidates(&typed);
-        if let Some(section) = self.sections.get(query) {
+    fn candidates(&self, typed: &Typed) -> Vec<usize> {
+        let mut candidates = self.words.candidates(typed);
+        if let Some(section) = self.sections.get(typed.phrase()) {
             candidates.extend_from_slice(section);
             candidates.sort_unstable();
             candidates.dedup();
         }
-        let mut found = self.rank(&typed, query, candidates, |item| {
+        candidates
+    }
+
+    /// Pinning and linking pick entries by their names, sections and World
+    /// text. Only the link picker also lists sessions.
+    pub fn pin_candidates(&self, query: &str) -> Vec<usize> {
+        let typed = Typed::new(query);
+        self.ranked(&typed, query, self.candidates(&typed), HashMap::new())
+            .into_iter()
+            .map(|(at, _)| at)
+            .collect()
+    }
+
+    /// Rank once and sort only the best results for the note editor's link picker.
+    pub fn search_best(&self, query: &str, best: usize) -> (Vec<usize>, usize) {
+        let typed = Typed::new(query);
+        let mut found = self.rank(&typed, query, self.candidates(&typed), |item| {
             item.searched() || matches!(item.source, Source::Note(Role::Session))
         });
         let total = found.len();
@@ -3470,8 +3481,13 @@ impl ContentIndex {
 
     /// `search_typos` as it ranked every item: the oracle the indexed search is held to.
     #[cfg(test)]
-    fn search_typos_every(&self, query: &str) -> Vec<(usize, bool)> {
-        self.ranked(&Typed::new(query), query, 0..self.items.len())
+    fn search_typos_every(&self, query: &str, prose: &[(usize, TextWords)]) -> Vec<(usize, bool)> {
+        let typed = Typed::new(query);
+        let bodies = prose
+            .iter()
+            .filter_map(|(i, text)| Some((*i, typed.with_text(None, text, 7)?)))
+            .collect();
+        self.ranked(&typed, query, 0..self.items.len(), bodies)
     }
 
     /// The items of `candidates` that `typed` finds, best first.
@@ -3480,8 +3496,19 @@ impl ContentIndex {
         typed: &Typed,
         query: &str,
         candidates: impl IntoIterator<Item = usize>,
+        mut bodies: HashMap<usize, Rank>,
     ) -> Vec<(usize, bool)> {
         let mut found = self.rank(typed, query, candidates, Item::searched);
+        for (rank, _, at) in &mut found {
+            if let Some(body) = bodies.remove(at) {
+                *rank = (*rank).min(body);
+            }
+        }
+        found.extend(
+            bodies
+                .into_iter()
+                .map(|(at, rank)| (rank, self.items[at].origin(), at)),
+        );
         found.sort_unstable();
         found
             .into_iter()
@@ -3666,6 +3693,7 @@ pub struct Lookup {
     host: Host,
     pub run_open: bool,
     query: panel_view::search_words::SearchWords,
+    search_context: Option<StateContext>,
     index: Option<Arc<ContentIndex>>,
     /// The next index, being read: a load of every file or a follow of `index` (`poll`).
     pending: Option<mpsc::Receiver<Result<ContentIndex, String>>>,
@@ -3856,7 +3884,7 @@ impl Lookup {
     /// from disk, so it counts until its answer is in.
     #[cfg(any(test, feature = "test-support"))]
     pub fn busy(&self) -> bool {
-        self.pending.is_some() || self.checking.is_some()
+        self.pending.is_some() || self.checking.is_some() || self.query.pending.is_some()
     }
 
     /// Block until the index read and the files check in flight have their results (their
@@ -3865,6 +3893,9 @@ impl Lookup {
     /// counts: when it lands late and finds a change, every page reads again (`files_changed`).
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_load(&mut self) -> bool {
+        if let Some(job) = &mut self.query.pending {
+            crate::state_context::wait_for_answer(&mut job.answer);
+        }
         if let Some(checking) = &mut self.checking {
             crate::state_context::wait_for_answer(checking);
         }
@@ -3888,6 +3919,7 @@ impl Lookup {
 
     /// Load or reload in the background when the active campaign or packages change.
     pub fn poll(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
+        self.search_context = Some(ctx.clone());
         let active = campaigns.active_campaign();
         // At the first poll, show what was written while the app was closed; when the window
         // gets the focus back (`check_files`), what was just written in Obsidian or a file manager.
@@ -3968,6 +4000,7 @@ impl Lookup {
                 _ => self.start_load(ctx, campaigns.modules().to_vec(), active),
             },
         }
+        self.finish_search();
     }
 
     /// Splat wrote these files: the next index takes them in (`poll`).
@@ -4458,6 +4491,10 @@ impl Lookup {
 
     /// Show `landing` in the reader, with no step on the trail.
     fn land(&mut self, landing: Landing) {
+        // Back or another explicit choice wins over a pending search.
+        if let Some(job) = &mut self.query.pending {
+            job.open_best = false;
+        }
         self.reader.drop_choice();
         match landing {
             Landing::Entry(position) => {
@@ -5154,6 +5191,11 @@ mod tests {
             assert!(lookup.open && lookup.results_open);
             assert_eq!(lookup.query(), words);
         }
+        // Both words occur in the Trinkets table, on separate rows.
+        assert_eq!(index.items[lookup.current.unwrap()].entry.name, "Trinkets");
+        const MISSING: &str = "Unknown Zyxthraal";
+        lookup.open_words(MISSING);
+        assert_eq!(lookup.match_count(), 0);
         // A missing name is one search, as typed: words that find nothing leave no entry on
         // screen under them.
         assert_eq!(
@@ -5171,9 +5213,9 @@ mod tests {
         lookup.open_words("docket");
         lookup.toggle_trackers();
         assert!(lookup.trackers_shown);
-        lookup.search_from_trackers("Unknown name");
+        lookup.search_from_trackers(MISSING);
         assert!(!lookup.trackers_shown && lookup.results_open);
-        assert_eq!(lookup.query(), "Unknown name");
+        assert_eq!(lookup.query(), MISSING);
         assert_eq!(
             lookup.current, None,
             "Trackers' search that finds nothing shows no old entry"
@@ -5181,7 +5223,7 @@ mod tests {
         // A missing name searches at once in a Lookup that has read no found notes yet (a
         // World link followed before Lookup opened): the found notes' empty index is made as
         // any other and finds nothing.
-        for (words, least) in [("Twin", 2), ("Unknown name", 0)] {
+        for (words, least) in [("Twin", 2), ("Unknown name", 1), (MISSING, 0)] {
             let mut fresh = Lookup {
                 index: Some(index.clone()),
                 ..Default::default()
@@ -5384,6 +5426,7 @@ mod tests {
             session_names,
             words,
             link_words,
+            bodies: _,
             sections,
             world_words,
             world_facets,
@@ -6204,7 +6247,10 @@ mod tests {
         assert_eq!(names("gate mechanics")[0], "Gate Mechanics");
         assert_eq!(names("reliability")[0], "Reliability");
         // A body match comes after every name match. A session note has its own results.
-        assert_eq!(names("quartz"), ["Gate Mechanics"]);
+        assert_eq!(
+            names("quartz"),
+            ["Gate Mechanics", "Necklace of Prayer Beads", "Wall of Ice"]
+        );
         // The link picker finds a session note by its name.
         assert!(
             index
@@ -6758,6 +6804,44 @@ mod tests {
     #[test]
     fn search_ranks_exact_then_prefix_then_word_and_covers_built_in_content() {
         let index = ContentIndex::load(&[], None).unwrap();
+        let octopus = index
+            .items
+            .iter()
+            .position(|item| item.entry.name == "Giant Octopus")
+            .unwrap();
+        let library = crate::library::load(None).unwrap();
+        let at = library
+            .notes
+            .iter()
+            .position(|note| note.name() == "Giant Octopus")
+            .unwrap();
+        for (q, typo) in [("grapple", false), ("ink cloud", false), ("grppled", true)] {
+            assert!(
+                index.search_typos(q).contains(&(octopus, typo)),
+                "Lookup {q}"
+            );
+            let found = library.index().find(
+                &library,
+                (crate::library::Scope::All, presentation::Section::All, None),
+                q,
+                &Default::default(),
+            );
+            let row = found.row_of(at).expect("Library finds the action");
+            assert_eq!(row >= found.typo_from(), typo, "Library {q}");
+        }
+        assert!(
+            index
+                .match_line(octopus, &["grapple".into()])
+                .unwrap()
+                .to_lowercase()
+                .contains("grapple")
+        );
+        assert!(
+            !index
+                .search_best("grapple", usize::MAX)
+                .0
+                .contains(&octopus)
+        );
         let results = index.search("fireball");
         assert_eq!(index.items[results[0]].entry.name, "Fireball");
         let wolves = index.search("wolf");
@@ -7159,8 +7243,26 @@ mod tests {
             }
         }
         let mut found = 0;
+        let prose: Vec<_> = index
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| {
+                item.source == Source::Entry
+                    && !matches!(
+                        item.entry.kind.as_str(),
+                        "world" | "package" | "campaign" | "reference"
+                    )
+            })
+            .map(|(at, item)| {
+                (
+                    at,
+                    TextWords::new(crate::body_search::prose(&item.entry).to_lowercase()),
+                )
+            })
+            .collect();
         for query in &queries {
-            let every = index.search_typos_every(query);
+            let every = index.search_typos_every(query, &prose);
             assert_eq!(index.search_typos(query), every, "the query {query:?}");
             found += every.len();
         }
@@ -7293,6 +7395,34 @@ mod tests {
                     listed, most,
                     "{search:?}: the World list reads World notes only"
                 );
+            }
+            if notes == 100_000 {
+                let mut panel = Lookup {
+                    index: Some(Arc::new(index)),
+                    search_context: Some(StateContext::new()),
+                    ..Default::default()
+                };
+                panel.set_query("wheel");
+                panel.set_query("old mill");
+                assert!(panel.busy());
+                panel.wait_for_load();
+                panel.finish_search();
+                let at = panel.current.unwrap();
+                assert_eq!(
+                    panel.index.as_ref().unwrap().items[at].entry.name,
+                    "Old Mill"
+                );
+                panel.set_query("wheel");
+                panel.navigate(at + 1);
+                panel.wait_for_load();
+                panel.finish_search();
+                assert_eq!(panel.current, Some(at + 1));
+                assert!(panel.match_count() > 0);
+                panel.set_query("mill");
+                panel.clear_search();
+                assert!(!panel.busy());
+                panel.finish_search();
+                assert!(panel.current.is_none());
             }
             counts.push(row);
         }

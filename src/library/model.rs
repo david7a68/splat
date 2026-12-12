@@ -829,32 +829,36 @@ impl Library {
                 && kept.words == query
                 && kept.filter == filter
         };
-        if self.matches_scope != Some(scope)
-            || self
+        let keep = self.matches_scope == Some(scope)
+            && self
                 .matches
                 .as_ref()
-                .is_none_or(|(kept, found)| !found_for(kept) || !found.of(notes))
-        {
+                .is_some_and(|(kept, found)| found_for(kept) && found.of(notes));
+        if !keep || self.body_search.busy() {
             // A new scope shows the selected row, unless Back or Forward already asked for the
             // place the DM left (`ListMove::Restore`).
             if self.matches_scope != Some(scope) && self.list_move != Some(ListMove::Restore) {
                 self.list_move = Some(ListMove::Reveal);
             }
             self.matches_scope = Some(scope);
-            let found = notes.find(
+            let place = (scope, self.section, self.unreadable_kind);
+            if let Some(found) = self.body_search.find(
+                self.search_context.as_ref(),
                 loaded,
-                (scope, self.section, self.unreadable_kind),
+                place,
                 &query,
                 &filter,
-            );
-            let kept = ListQuery {
-                scope,
-                section: self.section,
-                unreadable_kind: self.unreadable_kind,
-                words: query.clone(),
-                filter,
-            };
-            self.matches = Some((kept, Arc::new(found)));
+                keep,
+            ) {
+                let kept = ListQuery {
+                    scope,
+                    section: self.section,
+                    unreadable_kind: self.unreadable_kind,
+                    words: query.clone(),
+                    filter,
+                };
+                self.matches = Some((kept, Arc::new(found)));
+            }
         }
         let mut groups = Vec::new();
         for &(group, sections) in Section::GROUPS {
@@ -928,6 +932,7 @@ impl Library {
         let whole_catalogue = self.section == Section::All && query.is_empty();
         let mut select = None;
         if !dirty
+            && !self.body_search.busy()
             && self
                 .selected()
                 .is_none_or(|i| matches.row_of(i).is_none() && !loaded.notes[i].is_manifest())

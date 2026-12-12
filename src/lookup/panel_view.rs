@@ -94,30 +94,77 @@ impl Lookup {
                 .as_ref()
                 .is_none_or(|found| found.query != query)
         {
-            let hits = if query.is_empty() {
-                Vec::new()
+            if !query.is_empty()
+                && index.items.len() > crate::body_search::INLINE_LIMIT
+                && let Some(ctx) = &self.search_context
+            {
+                if self.query.pending.is_none() {
+                    self.matches = None;
+                    let words = query.clone();
+                    self.query.pending = Some(search_words::Pending {
+                        generation: index.generation(),
+                        answer: ctx.background(move || index.search_typos(&words)),
+                        open_best: false,
+                    });
+                }
             } else {
-                merge_hits(
-                    &index.search_typos(&query),
-                    &search_written(&self.written_search, &query),
-                )
-            };
-            let new_name = !query.is_empty()
-                && !index.names_exactly(&query)
-                && !self.written_search.has_title(&query);
-            self.matches = Some(Matches {
-                made: super::next_made(),
-                query: query.clone(),
-                terms: crate::matching::search_terms(&query, false),
-                hits,
-                lines: Default::default(),
-                new_name,
-            });
-            self.highlight = 0;
-            self.arrowed = false;
-            self.show_all = false;
+                let entries = if query.is_empty() {
+                    Vec::new()
+                } else {
+                    index.search_typos(&query)
+                };
+                self.keep_matches(query.clone(), entries);
+            }
         }
         query
+    }
+
+    pub(super) fn finish_search(&mut self) {
+        let Some(job) = &self.query.pending else {
+            return;
+        };
+        if self
+            .index
+            .as_ref()
+            .is_none_or(|index| index.generation() != job.generation)
+        {
+            self.query.pending = None;
+            return;
+        }
+        let entries = match job.answer.try_recv() {
+            Ok(hits) => hits,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Vec::new(),
+        };
+        let open_best = job.open_best;
+        self.query.pending = None;
+        self.keep_matches(self.query.trim().to_lowercase(), entries);
+        if open_best {
+            self.open_best();
+        }
+    }
+
+    fn keep_matches(&mut self, query: String, entries: Vec<(usize, bool)>) {
+        let index = self.index.as_ref().unwrap();
+        let hits = if query.is_empty() {
+            Vec::new()
+        } else {
+            merge_hits(&entries, &search_written(&self.written_search, &query))
+        };
+        let new_name = !query.is_empty()
+            && !index.names_exactly(&query)
+            && !self.written_search.has_title(&query);
+        self.matches = Some(Matches {
+            made: super::next_made(),
+            query: query.clone(),
+            terms: crate::matching::search_terms(&query, false),
+            hits,
+            lines: Default::default(),
+            new_name,
+        });
+        self.highlight = 0;
+        self.arrowed = false;
+        self.show_all = false;
     }
 
     fn hits(&self) -> &[Hit] {

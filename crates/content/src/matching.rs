@@ -44,6 +44,11 @@ impl Rank {
         Self { typo: true, tier }
     }
 
+    /// A correction in the body sorts after a correction in the name.
+    pub const fn text_typo() -> Self {
+        Self::typo(1)
+    }
+
     /// FI5, M3: where the creature order puts a name rank: a name that holds the search as a
     /// whole word (2) sorts with any other name that holds it (3). Private, so that only
     /// [`Typed::creature`] and [`creature_tier`] rank a creature.
@@ -197,6 +202,15 @@ impl Typed {
         }
     }
 
+    /// The literal phrase and the significant words with their edit limits, for full-text indexes.
+    pub fn phrase(&self) -> &str {
+        &self.phrase
+    }
+
+    pub fn terms(&self) -> impl Iterator<Item = (&str, usize)> {
+        self.words.iter().map(|w| (w.as_str(), typos_allowed(w)))
+    }
+
     /// How a lower-case name fits: as `name_rank` ranks the search as typed, then each typed
     /// word in any order, as whole words (tier 4) or as the start of words (5), then with a
     /// typo.
@@ -288,7 +302,7 @@ impl Typed {
             Some(Fit::Exact) => Some(Rank::typed(from + 1)),
             Some(Fit::Start) => Some(Rank::typed(from + 2)),
             _ if name.is_some() => name,
-            Some(Fit::Typo) => Some(Rank::typo(1)),
+            Some(Fit::Typo) => Some(Rank::text_typo()),
             None => None,
         }
     }

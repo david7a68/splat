@@ -6,16 +6,26 @@
 use super::super::{Hit, Landing, Lookup};
 
 #[derive(Default)]
-pub struct SearchWords(String);
+pub struct SearchWords {
+    text: String,
+    pub(in crate::lookup) pending: Option<Pending>,
+}
+
+pub(in crate::lookup) struct Pending {
+    pub generation: u64,
+    pub answer: std::sync::mpsc::Receiver<Vec<(usize, bool)>>,
+    pub open_best: bool,
+}
 
 impl SearchWords {
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.text
     }
 
     /// The field names nothing: an entry opened from elsewhere, or Clear.
     pub fn clear(&mut self) {
-        self.0.clear();
+        self.text.clear();
+        self.pending = None;
     }
 }
 
@@ -23,7 +33,7 @@ impl std::ops::Deref for SearchWords {
     type Target = str;
 
     fn deref(&self) -> &str {
-        &self.0
+        &self.text
     }
 }
 
@@ -41,30 +51,32 @@ impl Lookup {
         if self.query.as_str() == words {
             return;
         }
-        self.query.0 = words.to_owned();
+        self.query.pending = None;
+        self.query.text = words.to_owned();
         if self.query.trim().is_empty() {
             self.typed_shown = false;
         }
-        let Some(index) = self.index.clone() else {
-            return;
-        };
         let query = self.refresh_matches();
-        if query.is_empty() {
-            return;
+        if let Some(job) = &mut self.query.pending {
+            job.open_best = true;
+        } else if !query.is_empty() && self.index.is_some() {
+            self.open_best();
         }
+    }
+
+    pub(in crate::lookup) fn open_best(&mut self) {
         let matches = self
             .matches
             .as_ref()
-            .map(|found| found.hits.clone())
-            .unwrap_or_default();
+            .map_or(&[][..], |found| found.hits.as_slice());
         self.results_open = matches.len() != 1;
-        match matches.first() {
+        match matches.first().copied() {
             Some(Hit::Entry(top)) => {
-                let (position, heading) = index.target_of(*top);
+                let (position, heading) = self.index.as_ref().unwrap().target_of(top);
                 self.show_typed(Landing::Entry(position));
                 self.reader.show_heading(heading);
             }
-            Some(Hit::Written(top)) => self.show_typed(Landing::Written(*top)),
+            Some(Hit::Written(top)) => self.show_typed(Landing::Written(top)),
             None => self.show_nothing_typed(),
         }
     }
@@ -72,6 +84,7 @@ impl Lookup {
     /// An entry opened from another page's own result list: the field names it, as the DM
     /// would have typed it, with no search of its own (the entry is already chosen).
     pub(in crate::lookup) fn name_entry_on_screen(&mut self, name: &str) {
-        name.clone_into(&mut self.query.0);
+        self.query.pending = None;
+        name.clone_into(&mut self.query.text);
     }
 }

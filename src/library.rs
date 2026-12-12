@@ -254,6 +254,8 @@ pub struct Library {
     same_heading: crate::design::text_draft::KeptCompare,
     same_vital: crate::design::text_draft::KeptCompare,
     search: String,
+    search_context: Option<StateContext>,
+    body_search: index::BodySearch,
     /// The list's matches (the index's answer), with what they were found for; `Found::of`
     /// says whether they are of the index the notes have now.
     matches: Option<(ListQuery, std::sync::Arc<index::Found>)>,
@@ -1301,7 +1303,7 @@ impl Library {
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn busy(&self) -> bool {
-        self.pending.is_some() || self.link_check.is_some()
+        self.pending.is_some() || self.link_check.is_some() || self.body_search.busy()
     }
 
     /// The DM chose the file over the draft. The draft stays one step of undo away.
@@ -1676,6 +1678,7 @@ impl Library {
             }
             *rx = ready;
         }
+        self.body_search.wait();
         if let Some(check) = &mut self.link_check {
             wait(&mut check.answer);
         }
@@ -1692,6 +1695,7 @@ impl Library {
         let modules = campaigns.modules().to_vec();
         let campaign = campaigns.active_campaign();
         self.loaded = None;
+        self.body_search = Default::default();
         self.invalidate();
         self.set_open(None);
         self.error = None;
@@ -1760,6 +1764,7 @@ impl Library {
     /// error ends with the form; the repair guidance and Remove's Undo end with their owners;
     /// a load starts, or its result arrives; an edit or a repair another page asked for opens.
     pub fn begin(&mut self, ctx: &StateContext, campaigns: &mut Campaigns) {
+        self.search_context = Some(ctx.clone());
         // The New entry form's error ends with the form, however it closed.
         if !self.new_form {
             self.new_error = None;

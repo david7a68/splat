@@ -11,6 +11,7 @@ pub mod file_batch {
 pub mod art;
 #[path = "../../auth.rs"]
 pub mod auth;
+mod body_search;
 #[path = "../../campaigns.rs"]
 pub mod campaigns;
 #[path = "../../content_workspace.rs"]
