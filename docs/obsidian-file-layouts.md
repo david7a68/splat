@@ -23,6 +23,16 @@ Embeds inside the shown words show too, three levels deep. An embed that finds
 no note, finds two notes with one name, or comes back to a note already shown
 says so in its place.
 
+## Campaign words
+
+Splat creates `Campaign words.txt` in the campaign folder the first time you choose
+**Add to campaign words**. Use one word per line in UTF-8. Capitalisation does not matter.
+You can edit the list in a text editor. Splat reads changes while the campaign is open.
+If you use Obsidian Sync, turn on **Sync all other types** to sync this file.
+
+Names in the campaign index and words from registered reference packages count automatically.
+They stay in their source files. Removing a package removes its contribution to the dictionary.
+
 ## Check files
 
 From the Splat repository, build Splat and run its file checker. Use the path

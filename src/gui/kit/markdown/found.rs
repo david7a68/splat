@@ -102,7 +102,7 @@ fn whole(found: &mut Vec<Match>, block: usize, count: usize, range: Range<usize>
 /// run of the source that holds the shown words byte for byte. The parser carries where words
 /// are (`source::Map`); nothing here finds them again by comparing text, so a match across a
 /// mark or beside a link's hidden target has no source and no replace reaches it.
-fn exact_source(
+pub(super) fn exact_source(
     map: &super::source::Map,
     words: &str,
     shown: Range<usize>,

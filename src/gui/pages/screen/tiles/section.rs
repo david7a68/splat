@@ -1015,6 +1015,7 @@ pub(super) fn view(
             // In a tile the tile's title rule is the only rule across it, and a table runs to the
             // text width (docs/design-system.md, The tile).
             let text = kit::markdown::Markdown::new(element(&room.key, "text"), text)
+                .spelling(Default::default())
                 .wide_tables()
                 .unruled_headings()
                 .document(file)

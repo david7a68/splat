@@ -11091,3 +11091,136 @@ fn table_cells_in_a_note_with_the_mouse() {
         assert_eq!(pair.note_words.borrow().as_str(), wide);
     }
 }
+
+#[test]
+fn spelling_in_drawn_words_and_source() {
+    for width in [960, 1200] {
+        let mut shell = Shell::sized(
+            &format!("spelling-{width}"),
+            Seed::Campaign,
+            width as f32,
+            800.,
+        );
+        let words = "Cross the **brdge**. `zzcode` [gate](zzurl) [[Rook#Brdgezz]] 2d20\n\nFind Zyrrith.\n\n| Watch `zzcell` |\n| --- |\n| brdge |";
+        let pair = show(&mut shell, words);
+        let marks = |shell: &mut Shell| {
+            shell.in_window(|window, _| {
+                window
+                    .painted_underlines()
+                    .iter()
+                    .filter(|line| line.wavy.as_bool())
+                    .count()
+            })
+        };
+        shell.settle();
+        assert_eq!(marks(&mut shell), 3, "two prose words and a table cell");
+        let hit = |shell: &mut Shell, word: &str| {
+            shell.update(|_, _, cx| {
+                let state = pair.note.0.read(cx);
+                state
+                    .spelling_marks()
+                    .find(|mark| &state.read().words[mark.range.clone()] == word)
+                    .unwrap_or_else(|| panic!("missing underline for {word}"))
+                    .bounds
+                    .center()
+            })
+        };
+        let at = hit(&mut shell, "Zyrrith");
+        shell.pointer_batch(pointer::click(at, Right, Default::default(), 1).into());
+        shell.settle();
+        shell.click("Add to campaign words");
+        shell.settle();
+        assert_eq!(marks(&mut shell), 2, "the campaign accepts a custom word");
+        let path = shell.read_app(|app| {
+            app.campaigns
+                .active_campaign()
+                .unwrap()
+                .path
+                .join(splat_content_ui::spelling::FILE)
+        });
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "Zyrrith\n");
+        let note = pair.note.clone();
+        // A second editor races a sync. Its warning must not take this editor's Undo.
+        shell.in_window(|window, cx| {
+            use crate::gui::kit::spelling;
+            let second = NoteHandle::new("", window, cx);
+            std::fs::write(&path, "Outside\n").unwrap();
+            spelling::change(second.0.entity_id(), Some("Kyrvax"), window, cx);
+            let (added, problem) = spelling::result(second.0.entity_id(), window, cx);
+            assert!(added.is_none() && problem.is_some());
+            assert_eq!(
+                spelling::result(note.0.entity_id(), window, cx).0,
+                Some("Zyrrith")
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "Outside\n");
+            std::fs::write(&path, "Zyrrith\n").unwrap();
+        });
+        shell.in_window(|window, cx| {
+            note.set_caret(words.find("brdge").unwrap() + 2, window, cx);
+            note.focus(window, cx);
+        });
+        shell.settle();
+        assert_eq!(marks(&mut shell), 2, "the mark stays in the open block");
+        shell.press("shift-f10");
+        shell.expect_bounds("bridge", "suggestions open at the caret");
+        shell.capture(&format!("note-spelling__menu__{width}x800"));
+        shell.click("bridge");
+        shell.settle();
+        assert_eq!(
+            *pair.note_words.borrow(),
+            words.replacen("brdge", "bridge", 1)
+        );
+        assert_eq!(marks(&mut shell), 1);
+        shell.click("Undo add “Zyrrith”");
+        shell.settle();
+        assert!(!path.exists());
+        assert_eq!(marks(&mut shell), 2, "word Undo keeps the other correction");
+        shell.in_window(|window, cx| note.focus(window, cx));
+        shell.press("ctrl-z");
+        shell.settle();
+        assert_eq!(*pair.note_words.borrow(), words);
+
+        let cell = shell.text_bounds(|s| s == "brdge").expect("drawn cell");
+        shell.click_at(cell.center());
+        shell.settle();
+        assert!(shell.in_window(|_, cx| note.model(cx, |model| model.active_cell().is_some())));
+        shell.press("shift-f10");
+        shell.expect_bounds("Insert row below", "cell actions remain available");
+        shell.expect_bounds("bridge", "cell suggestions");
+        shell.capture(&format!("note-spelling__cell__{width}x800"));
+        shell.press("escape");
+        let wrapped = "W".repeat(60);
+        pair.reset_note_at(&mut shell, &wrapped, 2);
+        shell.settle();
+        assert!(marks(&mut shell) >= 2, "both rows of a wrapped word");
+        shell.press("shift-f10");
+        shell.expect_bounds("Add to campaign words", "wrapped word at the caret");
+        shell.press("escape");
+        let long = format!("brdge\n\n{}Distantzz", "Quiet water.\n\n".repeat(1000));
+        // Start at the top. Replacing an open draft can show its end for a frame
+        // before the test moves the caret, which legitimately checks the last word.
+        drop(shell);
+        let mut shell = Shell::sized(
+            &format!("spelling-long-{width}"),
+            Seed::Campaign,
+            width as f32,
+            800.,
+        );
+        let pair = show(&mut shell, &long);
+        shell.settle();
+        assert_eq!(marks(&mut shell), 1);
+        assert!(
+            !shell.in_window(|w, cx| crate::gui::kit::spelling::checked("Distantzz", w, cx)),
+            "no lookup for distant prose"
+        );
+        shell.in_window(|window, cx| {
+            pair.note.set_caret(long.len(), window, cx);
+            pair.note.focus(window, cx);
+        });
+        shell.settle();
+        assert!(
+            shell.in_window(|w, cx| crate::gui::kit::spelling::checked("Distantzz", w, cx)),
+            "the last word is checked when it comes into view"
+        );
+    }
+}

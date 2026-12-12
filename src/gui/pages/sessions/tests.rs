@@ -346,7 +346,7 @@ fn read_draws_obsidian_constructs() {
         new_session_on_page(&mut shell, TITLE);
         let words = note_words(&mut shell).replace(
             "## What happened\n",
-            "## What happened\n\n> [!warning] Bridge out\n> The north bridge fell in the storm.\n\n\
+            "## What happened\n\n> [!warning] Bridge out\n> The north brdge fell in the storm.\n\n\
              > [!tip]- What the ferryman knows\n> He takes bribes.\n\n\
              The party paid the toll. %% The ferryman lies. %%\n\n\
              %%\nA plan the players must not see.\n%%\n\n\
@@ -362,6 +362,13 @@ fn read_draws_obsidian_constructs() {
         }
         shell.click("Read");
         shell.capture(&format!("session-notes__obsidian-read__{width}x{height}"));
+        assert!(
+            shell.in_window(|window, _| window
+                .painted_underlines()
+                .iter()
+                .any(|line| line.wavy.as_bool())),
+            "Read marks the misspelling in the callout"
+        );
         // The folded callout opens and closes by its fold control; the note's words stay.
         let fold = "Callout: Tip \u{b7} What the ferryman knows";
         let bribes = |shell: &mut Shell| {

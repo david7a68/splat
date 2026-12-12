@@ -853,6 +853,7 @@ fn parts(
                 ReadPart::Words { words, .. } => {
                     let mut document =
                         kit::markdown::Markdown::new(ElementId::Name(id.into()), words)
+                            .spelling(Default::default())
                             .full_width()
                             .jump_in(scroll)
                             .find(find)
@@ -905,6 +906,7 @@ fn parts(
                         )
                         // Its links resolve from the embedded note's file.
                         .document(file)
+                        .spelling(Default::default())
                         .full_width()
                         .jump_in(scroll)
                         .find(find)

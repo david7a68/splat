@@ -1126,6 +1126,9 @@ impl Element for PlacedRows {
         for element in elements {
             element.paint(window, cx);
         }
+        if let (Some(presses), Some(marks)) = (&self.presses, &self.draw.spelling) {
+            presses.spelling(&self.draw, marks, window, cx);
+        }
     }
 }
 

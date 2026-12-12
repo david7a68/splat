@@ -589,6 +589,7 @@ pub struct EntryFile {
 /// Every entry the active campaign can see, including all registered packages.
 #[derive(Default)]
 pub struct ContentIndex {
+    pub spelling: crate::spelling::Vocabulary,
     pub campaign: Option<Campaign>,
     /// The Timeline belongs to the session folder, outside the searchable notes.
     pub(crate) timeline_folder: Option<PathBuf>,
@@ -781,6 +782,16 @@ impl Item {
             typed.creature(&self.lower, words)
         } else {
             typed.name_with_words(&self.lower, words)
+        }
+    }
+
+    fn spelling(&self, words: &mut crate::spelling::Vocabulary, add: bool) {
+        if !self.is_builtin()
+            && (!self.private
+                || self.in_world()
+                || matches!(self.entry.kind.as_str(), "creature" | "character"))
+        {
+            words.change(&self.entry, !self.private, add);
         }
     }
 
@@ -1678,7 +1689,23 @@ impl ContentIndex {
             images: Arc::new(images),
             ..Default::default()
         };
+        // The catalogue includes reference pages that have no Lookup row.
+        index.spelling = crate::spelling::Vocabulary::builtin(
+            catalogue
+                .entries
+                .values()
+                .filter(|e| Some(e.owner) == builtin && !e.private)
+                .map(|e| &e.entry),
+        );
+        for record in catalogue
+            .entries
+            .values()
+            .filter(|e| !e.private && Some(e.owner) != builtin && e.entry.kind == "reference")
+        {
+            index.spelling.change(&record.entry, true, true);
+        }
         for (position, item) in items.iter().enumerate() {
+            item.spelling(&mut index.spelling, true);
             index.by_id.insert(item.entry.id, position);
             index
                 .by_lower
@@ -1936,6 +1963,8 @@ impl ContentIndex {
                     errors,
                     seen: (file, stamp),
                 } => {
+                    next.items[at].spelling(&mut next.spelling, false);
+                    item.spelling(&mut next.spelling, true);
                     if item.in_world() {
                         next.world_note_changed(at, *item, errors);
                         changed.push(at);
@@ -2003,6 +2032,7 @@ impl ContentIndex {
             changed_links: _,
             usable,
             package_owners,
+            spelling,
             by_id,
             by_key,
             key_files,
@@ -2056,6 +2086,7 @@ impl ContentIndex {
             changed_links: self.changed_links.clone(),
             usable: usable.clone(),
             package_owners: package_owners.clone(),
+            spelling: spelling.clone(),
             by_id: by_id.clone(),
             by_key: by_key.clone(),
             key_files: key_files.clone(),
@@ -5613,6 +5644,7 @@ mod tests {
             changed_links: _,
             usable,
             package_owners,
+            spelling,
             by_id,
             by_key,
             key_files,
@@ -5672,6 +5704,7 @@ mod tests {
         // The order of the errors is the order the files were read in, which says nothing.
         errors.sort();
         vec![
+            ("spelling", one(format!("{:?}", spelling.sorted()))),
             (
                 "items",
                 items
@@ -5881,6 +5914,14 @@ mod tests {
             .expect("schema-2 fixture"),
         )
         .unwrap();
+        std::fs::write(
+            shelf.path().join("Gazette.md"),
+            splat::content::formats::fixture(
+                "Gazette.md",
+                &format!("splat_id: {}\nsplat_kind: reference\nsplat_name: Fen Gazette\nsplat_reference: {{source: Fen, category: Places, executable: false}}\n", Uuid::new_v4()),
+                "The **Vyrthfen** lies beyond [Kyrrath](zzurl). `zzcode` [[Rook#Brdgezz]] [[Rook|Vyrrax]]",
+            ).unwrap(),
+        ).unwrap();
         let creature_key = "fen_book:creatures/bog-beast";
         std::fs::create_dir(shelf.path().join("Creatures")).unwrap();
         std::fs::write(
@@ -5940,13 +5981,29 @@ mod tests {
         // campaign's notes require (`usable`), as a stat block does.
         crate::content_workspace::CampaignDocument::save_metadata(&campaign, None).unwrap();
         let mut index = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+        assert!(
+            index.spelling.contains("vyrthfen") && index.spelling.contains("kyrrath"),
+            "reference pages without a Lookup row"
+        );
+        assert!(index.spelling.contains("vyrrax") && !index.spelling.contains("brdgezz"));
+        assert!(!index.spelling.contains("zzurl") && !index.spelling.contains("zzcode"));
+        assert!(
+            index.spelling.contains("tremorsense"),
+            "built-in reference prose"
+        );
+        assert!(index.spelling.contains("rook") && index.spelling.contains("harbour"));
+        assert!(
+            !index.spelling.contains("smugglers"),
+            "note prose cannot teach itself"
+        );
         // A package save, then an outside change of the same file. Each keeps unrelated
         // entries, even when a campaign has notes with unresolved requirements.
         let beast = "Creatures/Bog Beast.md";
         let beast_file = modules[0].path.join(beast);
         let mill_at = index.position(mill).unwrap();
-        for (saved, words) in [(true, "Swims."), (false, "Returns to shore.")] {
+        for (saved, words) in [(true, "Swims. Zylvark."), (false, "Returns to shore.")] {
             let mut source = std::fs::read_to_string(&beast_file).unwrap();
+            source = source.replace("Zylvark.", "");
             source.push_str(words);
             std::fs::write(&beast_file, source).unwrap();
             let next = if saved {
@@ -5971,6 +6028,11 @@ mod tests {
                     .entry
                     .body
                     .contains(words)
+            );
+            assert_eq!(
+                next.spelling.contains("zylvark"),
+                saved,
+                "package words follow edits"
             );
             let fresh = ContentIndex::load(&modules, Some(&campaign)).unwrap();
             assert!(

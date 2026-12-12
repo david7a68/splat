@@ -41,6 +41,8 @@ mod links;
 pub(crate) use links::ROWS_ASKED;
 
 mod folds;
+mod spelling;
+pub(super) use spelling::{spell_layer, spell_result};
 
 /// The mouse on the note: the one state of every press and drag (`NoteState::pointer` is its
 /// one function of moves, and it names every pair of state and step). The editor owns every
@@ -720,6 +722,8 @@ pub struct NoteState {
     held_drop: Option<HeldDrop>,
     /// The link picker (`links`): `[[`, `/` and Ctrl+K.
     links_state: links::Links,
+    marks: crate::gui::kit::spelling::Marks,
+    spelling: Option<spelling::Popup>,
     /// What this view keeps of the note's heading folds between frames (`folds::Kept`).
     folded: folds::Kept,
     /// Whether the window's last keystroke was the editor's own Escape (`escapes`).
@@ -810,6 +814,8 @@ impl NoteState {
             file: None,
             held_drop: None,
             links_state: links::Links::default(),
+            marks: Default::default(),
+            spelling: None,
             folded: folds::Kept::default(),
             escape_armed: false,
             after_escape: false,
@@ -1013,6 +1019,7 @@ impl NoteState {
         // selection and this window.
         let model = self.note.read();
         self.painted = Some(model.stamp(Painted::of(model)));
+        self.marks = Default::default();
         // The bytes the hole in the drawn blocks takes: the seat's, and the empty line after its
         // last line ending, which the text area shows as its last row (an empty blank run at the
         // seat's end).
@@ -2094,6 +2101,9 @@ impl NoteState {
     /// the text area acts on it natively, after the move (a widened seat, a ended composition).
     fn key(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match key {
+            Key::Menu => {
+                self.spelling_menu(None, window, cx) || self.key(Key::Table(None), window, cx)
+            }
             Key::Table(how) => {
                 let model = self.note.read();
                 let Some(cell) = model.active_cell() else {
@@ -3176,6 +3186,7 @@ pub(super) struct Edge {
 /// What a key of the note does, as the DM's move (`NoteState::key`).
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Key {
+    Menu,
     Table(Option<Insert>),
     /// The text area acts on it, after the move ended a composition and took the view.
     Native,
@@ -3367,7 +3378,7 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
             cx.stop_propagation();
         }
     });
-    let frame = take::<super::TableMenu>(frame, state, Key::Table(None));
+    let frame = take::<super::TableMenu>(frame, state, Key::Menu);
     let frame = take::<library::MoveLeft>(frame, state, edge(Start, Caret, Segment));
     let frame = take::<library::MoveRight>(frame, state, edge(End, Caret, Segment));
     let frame = take::<base::SelectLeft>(frame, state, edge(Start, Head, Segment));

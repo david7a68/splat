@@ -396,6 +396,7 @@ impl RenderOnce for NoteEditor {
             tables,
             headings,
         } = state.update(cx, |state, cx| state.frame(&snapshot, given, window, cx));
+        let spelling = moves::spell_layer(&state, &tables, window, cx);
         let name = self.name.clone().unwrap_or_default();
         let at_rest = seat.is_none();
         let area = seat.as_ref().map(|_| {
@@ -411,6 +412,7 @@ impl RenderOnce for NoteEditor {
                 .text_size(ty.size_px())
                 .line_height(line);
             let side = gpui_component::Size::XSmall.input_px();
+            let checking = state.clone();
             let area = div()
                 .relative()
                 .ml(-side)
@@ -419,6 +421,9 @@ impl RenderOnce for NoteEditor {
                 .line_height(line)
                 .text_color(colors().text)
                 .child(textarea)
+                .child(super::on_paint(move |_, window, cx| {
+                    checking.update(cx, |state, cx| state.paint_spelling(window, cx));
+                }))
                 .when(self.heading_rules, |area| {
                     area.child(field::section_rules(
                         input.clone(),
@@ -471,7 +476,13 @@ impl RenderOnce for NoteEditor {
             document(
                 &self.id,
                 (words, window_start..window_end),
-                (seat, selection, headings, tables),
+                (
+                    seat,
+                    selection,
+                    headings,
+                    tables,
+                    state.read(cx).spelling_marks(),
+                ),
                 area,
                 &self.links,
                 (
@@ -625,6 +636,7 @@ impl RenderOnce for NoteEditor {
             )
             .child(column)
             .children(after)
+            .children(spelling)
             .child(watch);
         // Filling its parent, the note scrolls in the kit's column: its bar has a lane of its
         // own, so no word runs under it.
@@ -678,15 +690,28 @@ impl RenderOnce for NoteEditor {
                 claim_press(window, cx);
             }
         });
+        let right = state.clone();
+        frame = frame.capture_any_mouse_down(move |event, window, cx| {
+            if event.button == gpui::MouseButton::Right
+                && right.update(cx, |state, cx| {
+                    state.spelling_menu(Some(event.position), window, cx)
+                })
+            {
+                claim_press(window, cx);
+                cx.stop_propagation();
+            }
+        });
         frame = moves::keys(frame, &state);
         // The link picker, while it is open, under the place it opened at.
         frame = frame.children(moves::link_layer(&state, &self.id, window, cx));
         let frame = target(frame, name);
         let frame = target(frame, element_name(&self.id));
         // The notes the picker made, under the note, each with its Undo.
-        match moves::made_lines(&state, &self.id, cx) {
-            None => frame.into_any_element(),
-            Some(lines) => crate::gui::kit::v_flex()
+        let lines = moves::made_lines(&state, &self.id, cx);
+        let spelling = moves::spell_result(&state, &self.id, window, cx);
+        match (lines, spelling) {
+            (None, None) => frame.into_any_element(),
+            (lines, spelling) => crate::gui::kit::v_flex()
                 .w_full()
                 .when(self.fill, |column| column.h_full())
                 .child(if self.fill {
@@ -694,7 +719,8 @@ impl RenderOnce for NoteEditor {
                 } else {
                     frame
                 })
-                .child(lines)
+                .children(lines)
+                .children(spelling)
                 .into_any_element(),
         }
     }
@@ -737,7 +763,7 @@ pub const KEYS: &[super::KeyRow<NoteKeyAct>] = &[
     super::KeyRow {
         action: NoteKeyAct::TableMenu,
         chords: &[super::Chord::Shift("f10")],
-        words: "Open the cell menu in a table",
+        words: "Check spelling or open the cell menu",
     },
     super::KeyRow {
         action: NoteKeyAct::Fold,
@@ -848,11 +874,12 @@ type Documents = (Option<crate::lookup::NoteFile>, Option<uuid::Uuid>);
 fn document(
     id: &ElementId,
     (words, window): (SharedString, Range<usize>),
-    (seat, selection, headings, tables): (
+    (seat, selection, headings, tables, marks): (
         Option<Range<usize>>,
         Vec<Range<usize>>,
         super::markdown::HeadingFolds,
         super::markdown::table::Editor,
+        super::spelling::Marks,
     ),
     area: Option<AnyElement>,
     links: &Links,
@@ -894,6 +921,7 @@ fn document(
                 }))
         })
         .source_probe(probe)
+        .spelling(marks)
         .table_editor(tables)
         .heading_folds(headings)
         // The Reader says only what the press is on; the byte comes from the editor's one
