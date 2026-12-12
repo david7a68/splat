@@ -71,9 +71,10 @@ impl Party {
         let campaign =
             campaign.and_then(|c| Some((c.id, c.dndbeyond_campaign_id.clone()?, c.path.clone())));
         let wake = self.connected && campaign.is_some();
+        // Both sync and tick can take a roster reply.
+        let before = self.reader.revision.revision();
         self.reader.sync(ctx, epoch, campaign, self.connected);
         self.reader.on_page = visible;
-        let before = self.reader.revision.revision();
         self.reader.tick(session.clone(), ctx);
         if before != self.reader.revision.revision() {
             self.refresh_sheet_names();
