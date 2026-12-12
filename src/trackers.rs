@@ -595,6 +595,8 @@ pub struct Trackers {
     /// The bytes read or written last; `None` before the first read.
     baseline: Option<Option<Vec<u8>>>,
     pub state: State,
+    /// First open notice by the change that raised it, for links on kept result lines.
+    first_due: HashMap<String, NoticeRef>,
     /// The entries that `Undo` takes back now: worked out when the ledger or the session changes.
     newest: Vec<Entry>,
     /// The newest act's label and the result line's words, worked out with `newest`.
@@ -789,6 +791,14 @@ impl Trackers {
     fn settle(&mut self) {
         self.state = replay(&self.rules, &self.ledger, &self.today);
         self.view.end_resolved(&self.ledger);
+        self.first_due.clear();
+        for notice in &self.state.due {
+            if let NoticeRef::Value { change, .. } = &notice.id {
+                self.first_due
+                    .entry(change.clone())
+                    .or_insert_with(|| notice.id.clone());
+            }
+        }
         self.history = history::rows(&self.rules, &self.ledger, &self.state);
         self.problems = history::problems(&self.rules, &self.state);
         self.settle_result();

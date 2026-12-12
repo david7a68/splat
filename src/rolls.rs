@@ -928,7 +928,8 @@ pub struct ArmedView {
 }
 
 impl ArmedView {
-    fn marks(&self, chip: &Chip) -> bool {
+    /// Only the chosen copy is active when a creature has the same spell twice.
+    pub fn marks(&self, chip: &Chip) -> bool {
         self.link == chip.link
             && self
                 .occurrence

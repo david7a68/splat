@@ -9,9 +9,8 @@
 //!   trimmed and its runs of spaces are one space. It is a label whose text is the plain words:
 //!   the DM can select and copy them exactly, a screen reader can focus it, and its accessible
 //!   value is those words.
-//! - [`tile_label`]: a stat tile's label that holds its own number (`Str: 8` over `+1`), in the
-//!   same form (round 31 SL12).
-//! - [`roll_tile`]: the rolling stat tile, a [`super::stat_tile`] whose value rolls.
+//! - [`tile_label`]: the ability and its score (`Str: 18`). The sheet places this label beside
+//!   the modifier (`+4`) in a single roll button.
 //!
 //! ```
 //! use splat_design::fact::{tile_label, words};

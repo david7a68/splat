@@ -1,5 +1,5 @@
 //! What the Timeline's pickers offer: the sessions (Session of this event, Show one session,
-//! Session for new events) and the events (Place after). Each is a [`ChoiceList`], made once
+//! New events and runs) and the events (Place after). Each is a [`ChoiceList`], made once
 //! for each change of what it lists (`TimelinePage::follow_choices`), never at a frame or a
 //! key. A word edit changes only that event's entry (`set_words`). A search
 //! reads the list's name index, and a picker asks for the rows in view only.

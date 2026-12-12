@@ -1,5 +1,5 @@
 //! The Timeline's pickers' sources: the sessions (Session of this event, Show one session,
-//! Session for new events) and the events (Place after). Each reads a list the page made once
+//! New events and runs) and the events (Place after). Each reads a list the page made once
 //! for each change of what it lists (`TimelinePage::follow_choices`): a search reads its name
 //! index, and a picker asks for the rows in view only.
 use crate::gui::{SplatRoot, kit};

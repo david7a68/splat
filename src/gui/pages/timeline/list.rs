@@ -4,10 +4,10 @@
 //! and its second line in `Small` with each status part in its own colour; an open fight's result
 //! is a link back to its run.
 use crate::gui::kit::RowIds as _;
-use crate::gui::theme::{HAIRLINE_WIDTH, S, Type, TypeExt, TypeFace, XS, colors};
+use crate::gui::theme::{HAIRLINE_WIDTH, PANEL_MIN_WIDTH, S, Type, TypeExt, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{RowTint, RowWords, long_rest_status, short_session};
-use crate::timeline::{Kind, kind_icon};
+use crate::timeline::{Kind, kind_icon, time_of_day};
 use gpui::{
     AnyElement, Context, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
     ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, StyledText, TextRun, div,
@@ -21,7 +21,11 @@ const ROW_GAP: gpui::Pixels = px(6.0);
 const ICON_COLUMN: gpui::Pixels = px(16.0);
 
 /// The list, or `No matching events` when the filters hide every event.
-pub(crate) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(crate) fn render(
+    root: &mut SplatRoot,
+    width: gpui::Pixels,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let view = root.app.timeline_page.view(&root.app.timeline);
     if view.rows.is_empty() {
         // An unreadable file has its own message, and no filter caused it.
@@ -68,6 +72,7 @@ pub(crate) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             .scroll()
             .scroll_to_item(row.saturating_sub(1), ScrollStrategy::Top);
     }
+    let clock = (width >= PANEL_MIN_WIDTH && view.now.is_some()).then(|| root.app.timeline.shape());
     let count = view.rows.len();
     let open = root.app.timeline_page.selected.clone();
     let page = root.pages.timeline.list.page(ROW + ROW_GAP, 10);
@@ -112,6 +117,7 @@ pub(crate) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
                     Some(row_element(
                         event.id.clone(),
                         event.kind,
+                        clock.as_ref().and_then(|shape| shape.starts()[index]),
                         words,
                         (selected, unsaved),
                         (&row_keys, row),
@@ -151,10 +157,6 @@ fn index(root: &mut SplatRoot) -> std::rc::Rc<kit::RowIndex> {
 /// Open the event `id`, as a press on its row does.
 fn open_event(root: &mut SplatRoot, id: String) {
     let page = &mut root.app.timeline_page;
-    if page.selected.as_ref() != Some(&id) {
-        page.reset_detail = true;
-        root.pages.timeline.form_top = true;
-    }
     page.select(Some(id));
     page.focus_title = false;
 }
@@ -256,6 +258,7 @@ fn second_line(words: &RowWords, from: usize) -> StyledText {
 fn row_element(
     id: String,
     kind: Kind,
+    start: Option<u64>,
     words: RowWords,
     (selected, unsaved): (bool, bool),
     (keys, at): (&kit::Keys<SplatRoot>, usize),
@@ -335,18 +338,26 @@ fn row_element(
             );
         }
     }
+    let clock = start.filter(|_| !day).map(time_of_day);
+    let name = match &clock {
+        Some(time) => format!("{} · {time}", words.name),
+        None => words.name,
+    };
     let keys = keys.clone();
-    let row = kit::Row::new(
-        ElementId::Name(format!("timeline-row-{id}").into()),
-        words.name.clone(),
-    )
-    .listed(keys.listed())
-    .height(ROW)
-    .selected(selected)
-    .unsaved(unsaved)
-    .on_click(cx.listener(move |root, _, window, cx| keys.act(root, at, window, cx)))
-    .child(icon)
-    .child(text);
+    let row = kit::Row::new(ElementId::Name(format!("timeline-row-{id}").into()), name)
+        .listed(keys.listed())
+        .height(ROW)
+        .selected(selected)
+        .unsaved(unsaved)
+        .on_click(cx.listener(move |root, _, window, cx| keys.act(root, at, window, cx)))
+        .child(icon)
+        .children(clock.map(|time| {
+            kit::secondary_text(time)
+                .number_align()
+                .flex_none()
+                .w(S * 5.0)
+        }))
+        .child(text);
     let row = div().h(ROW + ROW_GAP).pb(ROW_GAP).child(row);
     // A length the clock cannot count says why on hover, and how to write one.
     if words.warning {

@@ -1,6 +1,6 @@
 //! The Library's forms, in the reader's place: New entry (`Library::new_entry`) and Manage
 //! packages (`Library::package_form`); and the unregister confirmation (`unregister_dialog`).
-use crate::gui::theme::TypeFace;
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use gpui::{
@@ -58,20 +58,16 @@ pub(super) fn new_entry(
             app.library.create_entry(&app.campaigns);
         }));
     let cancel = kit::Button::quiet("library-new-cancel", "Cancel")
-        .density(Density::Read)
         .line_start()
         .on_click(kit::clicked(cx, |root| {
             root.app.library.close_new_entry();
         }));
-    let words = view.blocked.map(str::to_owned).or(view
-        .preview
-        .as_ref()
-        .map(|(_, relative, destination)| format!("Will create {destination}/{relative}")));
     kit::v_flex()
         .w_full()
         .max_w(FORM_WIDTH)
-        .child(kit::group_heading("New entry", 0, true))
-        .child(kit::secondary_text("Creates the entry, then opens it in the editor.",
+        .child(kit::heading(kit::Heading::Panel("New entry"), true))
+        .child(kit::secondary_text(
+            "Creates the entry, then opens it in the editor.",
         ))
         .child(kit::gap(S))
         .child(kit::field(
@@ -134,27 +130,24 @@ pub(super) fn new_entry(
             )
         }))
         .child(
-            kit::flex_row()
-                .items_start()
-                .gap(S)
-                .child(
-                    div().flex_1().min_w_0().child(
-                        kit::field(
-                            "Folder",
-                            Some(SharedString::new_static(
-                                "Type a new folder, or choose one. A new folder is made with the file.",
-                            )),
-                            None,
-                            folder,
-                        )
-                        .pb(gpui::px(0.0)),
-                    ),
-                )
-                // Create stands on the field's line, below its caption.
-                .child(div().pt(Type::Small.line_px() + XS).child(create)),
+            kit::field(
+                "Folder",
+                Some(SharedString::new_static(
+                    "Choose a folder or type a new one. Splat creates it with the entry.",
+                )),
+                None,
+                folder,
+            )
+            .pb(XS),
         )
-        .child(kit_line_gap())
-        .child(kept_line(Some(cancel.into_any_element()), words))
+        .children(view.blocked.map(kit::help))
+        .children(view.preview.map(|(_, relative, destination)| {
+            let words = format!("Will create {destination}/{relative}");
+            kit::text::path_line(Type::Small, colors().muted, words.clone())
+                .id("library-new-preview")
+                .with_tooltip(words)
+        }))
+        .child(kit::wrapping_row().pt(L).gap(S).child(cancel).child(create))
         .into_any_element()
 }
 
@@ -266,10 +259,6 @@ pub(super) fn folder_combo(
         }))
         .trailing(suggestions)
         .into_any_element()
-}
-
-fn kit_line_gap() -> impl IntoElement {
-    kit::gap(XS)
 }
 
 /// Manage packages: add a package folder (or register a copy), make a new package, and the

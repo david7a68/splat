@@ -27,6 +27,9 @@ const TURN_BAR: gpui::Pixels = gpui::px(6.0);
 /// inside a tight field's padding (`kit::TextField::tight`).
 pub(super) const INITIATIVE_FIELD: Pixels = px(48.0);
 
+/// Keep AC near the name on a wide monitor, at the same edge throughout the fight.
+pub(super) const NAME_LIMIT: Pixels = px(theme::RUN_REGULAR.name * 24.0);
+
 /// A row's place in the turn order.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum TurnMark {
@@ -452,7 +455,11 @@ fn live_plan(
         130.0
     };
     let free = width - name_left - ac_width - temp_width - hp_width;
-    let name_width = if width < 530.0 { free } else { free * 0.55 };
+    let name_width = if width < 530.0 {
+        free
+    } else {
+        (free * 0.55).min(f32::from(NAME_LIMIT))
+    };
     let ac_right = name_left + name_width + ac_width;
     let temp_right = ac_right + temp_width;
     let hp_right = temp_right + hp_width;

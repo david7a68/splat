@@ -28,36 +28,28 @@ pub(super) fn plan(
     entry: &Entry,
     sections: &[ReadingSection<'_>],
 ) -> Vec<(Option<gpui::SharedString>, Prose)> {
-    let mut planned = Vec::new();
-    for section in sections {
-        if section.title == "Source text" {
-            let text = creature::rules_prose(entry, section.body);
-            planned.push((None, Prose::new(&entry.body, &text, true)));
-        } else {
-            let body = if section.body.contains("<!-- splat:") {
-                creature::authored_prose(section.body)
-            } else {
-                section.body.to_owned()
-            };
-            if body.trim().is_empty() {
-                continue;
+    sections
+        .iter()
+        .filter_map(|section| {
+            let body = creature::section_prose(entry, section);
+            let source = section.title == "Source text";
+            if !source && body.trim().is_empty() {
+                return None;
             }
-            let heading = (section.title != "Overview").then(|| section.title.clone().into());
-            planned.push((heading, Prose::new(&entry.body, &body, true)));
-        }
-    }
-    planned
+            let heading =
+                (!source && section.title != "Overview").then(|| section.title.clone().into());
+            Some((heading, Prose::new(&entry.body, &body, true)))
+        })
+        .collect()
 }
 
-/// A styled stat block: its head, then each section's rules prose.
+/// The rules prose that follows a styled creature's stats.
 pub(super) fn show(
     out: &mut Out<'_>,
-    entry: &Entry,
     sections: &[(Option<gpui::SharedString>, Prose)],
     values: Option<&RunValues>,
     spells: &mut SpellLinks<'_>,
 ) {
-    stat_head(out, entry, values);
     // A styled stat block's first heading is Markdown's after this gap.
     out.push(kit::gap(S));
     for (heading, prose) in sections {

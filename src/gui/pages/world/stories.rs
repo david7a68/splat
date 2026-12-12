@@ -45,25 +45,33 @@ impl Scene {
             self.selected = 0;
         }
         let cue = *self.cues.get(self.selected)?;
-        let mut line = reminder(index, cue, None, 0, cx);
+        let line = reminder(index, cue, None, 0, cx);
         let count = self.cues.len();
-        if count > 1 {
-            let next = (self.selected + 1) % count;
-            line = line.child(
-                kit::Button::quiet(
-                    "story-next",
-                    format!("Next · {} of {count}", self.selected + 1),
-                )
-                .density(theme::Density::Read)
-                .on_click(kit::clicked(cx, move |root| {
-                    let scene = &mut root.pages.world.scene;
-                    if scene.key == Some(key) {
-                        scene.selected = next;
-                    }
-                })),
-            );
+        if count == 1 {
+            return Some(line.into_any_element());
         }
-        Some(line.into_any_element())
+        let next = (self.selected + 1) % count;
+        let advance = kit::Button::quiet(
+            "story-next",
+            format!("Next · {} of {count}", self.selected + 1),
+        )
+        .line_start()
+        .density(theme::Density::Read)
+        .on_click(kit::clicked(cx, move |root| {
+            let scene = &mut root.pages.world.scene;
+            if scene.key == Some(key) {
+                scene.selected = next;
+            }
+        }));
+        Some(
+            kit::flex_row()
+                .items_start()
+                .pl(advance.hang())
+                .gap(theme::S)
+                .child(advance)
+                .child(line.flex_1().min_w_0())
+                .into_any_element(),
+        )
     }
 }
 

@@ -150,6 +150,20 @@ pub fn has_stats(entry: &Entry) -> bool {
     entry.kind == "creature" && entry.fields.contains_key("splat_stats")
 }
 
+/// A styled creature's visible rules, without the stat rows or generated data blocks.
+pub fn section_prose<'a>(
+    entry: &Entry,
+    section: &presentation::ReadingSection<'a>,
+) -> std::borrow::Cow<'a, str> {
+    if section.title == "Source text" {
+        rules_prose(entry, section.body).into()
+    } else if section.body.contains("<!-- splat:") {
+        authored_prose(section.body).into()
+    } else {
+        section.body.into()
+    }
+}
+
 /// Remove only source rows represented by the styled values. Unknown prose stays.
 pub fn rules_prose(entry: &Entry, source: &str) -> String {
     let identity = size(entry)
@@ -258,17 +272,20 @@ fn block_anchor(text: &str) -> bool {
     })
 }
 
-/// The spells a creature's spellcasting lists. The built-in files keep the list under
-/// `spells` (the Priest, the Adult Bronze Dragon) or under `options` (the Druid, the Mage).
+/// A creature lists its spells directly or inside its spellcasting profile.
 pub fn spell_references(entry: &Entry) -> Vec<Reference> {
     let spellcasting = ["parameters", "features", "spellcasting"]
         .into_iter()
         .fold(entry.fields.get("splat_rule"), |value, key| {
             value.and_then(|v| v.get(key))
         });
-    ["spells", "options"]
+    let Some(casting) = spellcasting else {
+        return Vec::new();
+    };
+    let profile = casting.get("profile").and_then(|p| p.get("spells"));
+    [casting.get("spells"), casting.get("options"), profile]
         .into_iter()
-        .filter_map(|key| spellcasting.and_then(|v| v.get(key)))
+        .flatten()
         .filter_map(|v| v.as_sequence())
         .flatten()
         .filter_map(|row| {

@@ -4913,6 +4913,15 @@ mod tests {
         for (reference, index) in references.iter().zip(1..8) {
             assert_eq!(loaded.resolve_spell(reference), Some(index));
         }
+        // The red dragon's printed choices refer to the built-in spells even when a
+        // character has a same-name copy in the campaign.
+        let path = "definitions/creatures/adult_red_dragon.md";
+        let dragon = Entry::parse(path, content::definitions::source_file(path).unwrap()).unwrap();
+        assert_eq!(
+            creature::spell_references(&dragon),
+            ["command", "detect_magic", "scorching_ray", "fireball"]
+                .map(|name| content::Reference::Key(format!("dnd2024:spells/{name}")))
+        );
         // The Druid keeps its list under `options`, not `spells`.
         let path = "definitions/creatures/druid.md";
         let druid = Entry::parse(path, content::definitions::source_file(path).unwrap()).unwrap();
@@ -6756,7 +6765,7 @@ mod tests {
                 words.push((*label).into());
             }
             words.extend(bar.draft_reason.clone());
-            words.extend(bar.reasons.iter().cloned());
+            words.extend(bar.duplicate_reason.clone());
             let line = &view.file_line;
             words.push(format!("{} {}", line.status.0, line.status.1));
             if let Some((_, relative)) = &line.file {

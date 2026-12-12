@@ -1164,14 +1164,7 @@ pub const NO_MAX_HP_CAUSE: &str = "it has no maximum HP. Set it with this member
 /// Arrivals all take their words from here. `(as <base>)` is left out when the member keeps its
 /// base name or the base is not known; `line N` when the note gives the member no line.
 pub fn member_fault(shown: &str, base: Option<&str>, line: Option<usize>, cause: &str) -> String {
-    let shown = shown.trim();
-    let mut text = shown.to_owned();
-    if let Some(base) = base
-        .map(str::trim)
-        .filter(|base| !base.is_empty() && *base != shown)
-    {
-        text.push_str(&format!(" (as {base})"));
-    }
+    let mut text = member_fault_name(shown, base);
     if let Some(line) = line {
         // `line 15` wraps whole.
         text.push_str(&format!(" · line\u{a0}{line}"));
@@ -1181,6 +1174,14 @@ pub fn member_fault(shown: &str, base: Option<&str>, line: Option<usize>, cause:
         "{text}: {}.",
         splat::content::layout::cause_words(cause.trim().trim_end_matches('.'))
     )
+}
+
+fn member_fault_name(shown: &str, base: Option<&str>) -> String {
+    let shown = shown.trim();
+    match base.map(str::trim) {
+        Some(base) if !base.is_empty() && base != shown => format!("{shown} (as {base})"),
+        _ => shown.to_owned(),
+    }
 }
 
 fn missing_member_name(changed: Option<&str>, link: Option<&str>) -> String {
@@ -1193,6 +1194,29 @@ fn missing_member_name(changed: Option<&str>, link: Option<&str>) -> String {
         .filter(|name| !name.is_empty())
         .unwrap_or("Unknown creature")
         .to_owned()
+}
+
+/// The member's displayed name and the creature it was based on.
+fn unread_member_names(
+    member: &splat::content::list_formats::UnreadGroupMember,
+    catalogue: Option<&Catalogue>,
+) -> (String, String) {
+    let base = member
+        .creature
+        .clone()
+        .and_then(|value| serde_yaml_ng::from_value::<EntryRef>(value).ok())
+        .and_then(|reference| catalogue?.resolve_ref(&reference).ok())
+        .and_then(|id| catalogue?.entries.get(&id))
+        .map_or_else(
+            || missing_member_name(None, Some(&member.label)),
+            |entry| entry.entry.name.clone(),
+        );
+    let shown = if member.name.is_empty() {
+        base.clone()
+    } else {
+        member.name.clone()
+    };
+    (shown, base)
 }
 
 /// The campaign's groups, each with its members resolved and any reason it cannot be added.
@@ -1466,33 +1490,14 @@ fn resolve_group(
         }
     }
     for member in unread {
-        let name = member
-            .creature
-            .clone()
-            .and_then(|value| serde_yaml_ng::from_value::<EntryRef>(value).ok())
-            .and_then(|reference| catalogue.resolve_ref(&reference).ok())
-            .and_then(|id| catalogue.entries.get(&id))
-            .map_or_else(
-                || missing_member_name(None, Some(&member.label)),
-                |entry| entry.entry.name.clone(),
-            );
-        let shown = if member.name.is_empty() {
-            &name
-        } else {
-            &member.name
+        let (shown, base) = unread_member_names(&member, Some(catalogue));
+        let flag = &member.flag;
+        // A flag read back from a saved run already includes its line.
+        let words = match flag.cause() {
+            Some(cause) => member_fault(&shown, Some(&base), Some(flag.line), cause),
+            None => member_fault(&shown, Some(&base), None, &flag.message),
         };
-        warnings.push(MemberFault::new(
-            // R41 (lead ruling, s30 B11): a member row that cannot be read is unreadable data,
-            // an error in the list, Arrivals and the editor alike.
-            FaultKind::Unreadable,
-            // The row, its line and the cause, as a roster row says them; the help stays in the
-            // editor. A flag without its parts (read back from a saved run) says its own
-            // sentence, which already starts with its line.
-            member.flag.cause().map_or_else(
-                || member_fault(shown, Some(&name), None, &member.flag.message),
-                |cause| member_fault(shown, Some(&name), Some(member.flag.line), cause),
-            ),
-        ));
+        warnings.push(MemberFault::new(FaultKind::Unreadable, words));
         let count = member.count.unwrap_or(1);
         unavailable = unavailable.saturating_add(count);
         unavailable_members.push((member.before, count, format!("{shown} (not read)")));

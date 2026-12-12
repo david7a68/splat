@@ -62,19 +62,45 @@ pub(super) fn render(
         .child(kit::secondary_text(format!("Outcome: {outcome}")))
         // The XP line `Add rewards` writes in the session note, from the same rewards.
         .child(kit::secondary_text(run.rewards().xp_words()));
-    let close_reason = run.close_reason();
+    // Reserve the same space before and after a loot roll. Undo can change its words
+    // and Continue fight can appear without moving the loot under the pointer.
+    let edge = (rows_width - theme::S).min(px(theme::RUN_LARGE.max_width));
+    let undo_room = theme::L * 14.0;
+    let continue_room = (theme::L * 15.0).min(edge - undo_room - theme::S);
+    // Leave room for the title and save word on the left, Close after sync on the right.
+    let close_room = room - edge - continue_room - theme::S * 2.0;
+    let stacked = edge < undo_room + theme::L * 20.0 || close_room < theme::L * 10.0;
+    let undo = kit::h_flex()
+        .w(undo_room)
+        .flex_none()
+        .justify_end()
+        .children(ended_undo(run, undo_room, window, cx));
+    let resume = continue_fight(run, continue_room, cx);
     let close = kit::v_flex()
         .items_end()
+        .max_w(close_room.max(theme::L * 10.0))
         .child(super::footer::close_button(run, "run-close", true, cx))
-        .children(close_reason.map(kit::secondary_text));
-    let header = kit::h_flex()
+        .children(run.close_reason().map(kit::secondary_text));
+    let summary = kit::h_flex()
         .gap(theme::M)
         .min_h(theme::L * 4.0)
-        .flex_none()
         .child(title)
-        .child(save_status(run))
-        .children(undo_or_continue(run, cx))
-        .child(close);
+        .child(save_status(run));
+    let actions = kit::h_flex().gap(theme::S).justify_end();
+    let header = if stacked {
+        kit::v_flex().child(summary.child(close)).child(
+            actions
+                .w(edge)
+                .min_h(theme::L * 3.0)
+                .child(undo)
+                .children(resume),
+        )
+    } else {
+        kit::h_flex()
+            .gap(theme::S)
+            .child(summary.w(edge).flex_none().child(undo))
+            .child(actions.flex_1().children(resume).child(close))
+    };
     // Only the rows in view (and a view's height each side) are built, as in the live roster:
     // a long roster's end costs a frame what a short one does (`kit::placed_rows`). The rows
     // start under the heading, well inside that margin.
@@ -128,7 +154,7 @@ pub(super) fn render(
     kit::v_flex()
         .size_full()
         .child(super::header::path(run, cx))
-        .child(header)
+        .child(header.flex_none())
         .child(kit::rule())
         .child(kit::gap(theme::S))
         .child(body)
@@ -144,45 +170,47 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// Undo of the ending (the way the fight goes on), or Continue fight, or why it cannot go on.
-fn undo_or_continue(run: &Run, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
-    let mut parts = Vec::new();
-    let continues = run.undo_continues() && run.undo_blocked().is_none();
-    if !continues {
-        if let Some(reason) = run.continue_words() {
-            parts.push(
-                div()
-                    .max_w(theme::L * 15.0)
-                    .child(kit::secondary_text(reason))
-                    .into_any_element(),
-            );
-        } else {
-            parts.push(
-                kit::Button::secondary("run-continue-fight", "Continue fight")
-                    .icon(icons::RUN)
-                    .density(Density::Glance)
-                    .on_click(on_run(cx, |run| run.wants_unend = Some(Unend::Continue)))
-                    .into_any_element(),
-            );
-        }
+/// Undo of the ending already continues the fight.
+fn continue_fight(
+    run: &Run,
+    room: gpui::Pixels,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    if run.undo_continues() && run.undo_blocked().is_none() {
+        return None;
     }
-    if run.step_count() > 0 && run.undo_blocked().is_none() {
-        let label = run.undo_label();
-        parts.push(
-            super::undo_button(
-                run,
-                &super::page_scope(),
-                ("run-undo", label),
-                Density::Glance,
-                super::on_run_plain(cx, |run| {
-                    run.undo();
-                    run.return_focus = run.lookup_open;
-                }),
-            )
-            .into_any_element(),
-        );
+    Some(if let Some(reason) = run.continue_words() {
+        kit::secondary_text(reason).max_w(room).into_any_element()
+    } else {
+        kit::Button::secondary("run-continue-fight", "Continue fight")
+            .icon(icons::RUN)
+            .density(Density::Glance)
+            .on_click(on_run(cx, |run| run.wants_unend = Some(Unend::Continue)))
+            .into_any_element()
+    })
+}
+
+fn ended_undo(
+    run: &Run,
+    room: gpui::Pixels,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<kit::Undo> {
+    if run.step_count() == 0 || run.undo_blocked().is_some() {
+        return None;
     }
-    parts
+    let (words, key) = super::header::undo_words(run, room, window);
+    let undo = super::undo_button(
+        run,
+        &super::page_scope(),
+        ("run-undo", words),
+        Density::Glance,
+        super::on_run_plain(cx, |run| {
+            run.undo();
+            run.return_focus = run.lookup_open;
+        }),
+    );
+    Some(if key { undo } else { undo.fixed_width() })
 }
 
 /// Beside the final state: sync that has not settled, Prep and the combat log, each a section

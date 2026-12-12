@@ -161,8 +161,7 @@ pub(super) fn press(
         Kind::QuickActions(_) | Kind::Due => {
             if let (super::tile::TileAct::Tracker(action), Some(ticket)) = (press.id, &press.ticket)
             {
-                let asker = root.app.trackers.asker(asked_in(key));
-                root.app.trackers.press_footer(action, ticket, asker);
+                crate::gui::pages::trackers::press_footer(root, asked_in(key), action, ticket);
             }
         }
         Kind::Party => party::press(root, press),

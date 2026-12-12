@@ -6,6 +6,7 @@ use crate::Page;
 use crate::encounter_run::{Command, Panel, Phase};
 use crate::fixtures::{GROUP_GOBLINS, RUN, Seed};
 use crate::gui::harness::Shell;
+use crate::gui::theme::{Type, TypeFace as _};
 use gpui::px;
 
 pub(super) fn current_name(shell: &mut Shell) -> Option<String> {
@@ -491,6 +492,12 @@ fn encounter_run_small() {
     // The dock's second line at the smallest window: Amount's refusal, then an attack's offer.
     shell.type_in("Ember Cultist", "5-");
     shell.press("enter");
+    let reason = shell.read_run(|run| run.amount_refusal().unwrap().to_owned());
+    let refusal = shell.expect_unclipped(&reason);
+    assert!(
+        refusal.size.height >= Type::Small.line_px() * 2.0,
+        "the full Amount hint wraps inside the panel: {refusal:?}"
+    );
     shell.capture("encounter-run__05b-amount-refused__960x640");
     shell.press("backspace backspace");
     shell.update_app(|app| {
@@ -804,6 +811,19 @@ fn encounter_run_setup() {
         "",
         "Undo takes the tag away"
     );
+    let ready = shell
+        .text_bounds(|words| words.starts_with("Everyone is ready"))
+        .expect("the ready line");
+    let undo_label = undo(&mut shell);
+    let undo_at = shell.expect_unclipped(&undo_label);
+    let redo_at = shell.expect_unclipped(&format!("Redo: tag on {a}"));
+    shell.capture("encounter-run__13b-setup-undo-redo__1200x800");
+    assert!(
+        ready.bottom() <= undo_at.top()
+            && undo_at.top() == redo_at.top()
+            && undo_at.right() <= redo_at.left(),
+        "Undo and Redo share a row below the ready line: {ready:?} {undo_at:?} {redo_at:?}"
+    );
     // A creature group's start, from any of its rows' menu: its initiative score for every
     // row of it, then HP rolled from the stat block's dice, each row its own roll.
     let (npc, score, dice) = shell.read_app(|app| {
@@ -902,10 +922,40 @@ fn encounter_run_setup() {
     small.click("Log");
     assert_eq!(small.read_run(|run| run.panel), Panel::Log);
     drop(small);
-    let mut wide = Shell::sized("encounter-run-wide", Seed::Campaign, 1920.0, 1080.0);
-    start(&mut wide, "Encounters/Shrine of Cinders.md");
-    wide.capture("encounter-run__12-run-setup__1920x1080");
-    drop(wide);
+    for (w, h) in [(3840, 2160), (1920, 1080)] {
+        let mut wide = Shell::sized("encounter-run-wide", Seed::Campaign, w as f32, h as f32);
+        start(&mut wide, "Encounters/Shrine of Cinders.md");
+        if w == 3840 {
+            // A saved narrow panel leaves most of a full screen to the roster.
+            wide.update(|_, _, cx| {
+                crate::gui::kit::edge::set_column_width("run_setup_panel", Some(480.0), cx);
+                cx.notify();
+            });
+        }
+        wide.capture(&format!("encounter-run__12-run-setup__{w}x{h}"));
+        let name = wide.expect_unclipped("Iselle Marrowind");
+        let setup = name.size.width;
+        let roll = wide.expect_unclipped("Roll NPC initiative").left();
+        open_saved(&mut wide, RUN);
+        wide.capture(&format!("encounter-run__12e-live-columns__{w}x{h}"));
+        let live = wide.expect_unclipped("Name of Iselle Marrowind").size.width;
+        let amount = wide.expect_unclipped("Amount").left();
+        assert!(
+            roll.max(amount) < px(1920.0),
+            "keep the main actions in reach of the roster, roll {roll:?}, amount {amount:?}"
+        );
+        assert!(
+            setup.max(live) <= px(432.0),
+            "keep AC beside the names at {w} px, setup {setup:?}, live {live:?}"
+        );
+        wide.click_through(&["Run options", "End encounter…", "id:run-end-confirm"]);
+        wide.capture(&format!("encounter-run__12f-ended-columns__{w}x{h}"));
+        let close = wide.expect_unclipped("Close run");
+        assert!(
+            close.right() - name.left() <= px(2080.0),
+            "the ended header stays with the roster: {close:?}"
+        );
+    }
     shell.click(&format!("Initiative score ({score})"));
     assert!(
         group(&mut shell).iter().all(|p| p.initiative == Some(score)
@@ -1227,6 +1277,13 @@ fn run_loot() {
     );
     assert_eq!(shell.page(), Page::Run);
     shell.capture("run-loot__04-item-in-lookup__1200x800");
+    let close = shell.expect_unclipped("Close run");
+    let undo = shell.expect_unclipped("id:run-undo");
+    let resume = shell.expect_unclipped("Continue fight");
+    assert!(
+        close.bottom() <= undo.top() && undo.top() == resume.top() && undo.right() <= resume.left(),
+        "give the ended title room beside Lookup: {close:?} {undo:?} {resume:?}"
+    );
 }
 
 /// The fixture's saved run, signed in, with the party's sheets read.

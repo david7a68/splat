@@ -4,7 +4,7 @@
 //! draws the same view ([`view`]) under the tile's own title line, which holds Back and the open
 //! action, with no Close.
 use crate::gui::kit::{self, Button, IconButton, Link, Message, Row, TextField, Tone};
-use crate::gui::theme::{Density, L, M, S, Type, XS, colors};
+use crate::gui::theme::{Density, L, M, S, Type, TypeFace, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use crate::lookup::panel_view::{Showing, search_hint};
 use gpui::{
@@ -548,10 +548,13 @@ fn result_row(
                             )
                             .when(!fitted.is_empty(), |line| line.child(detail_line(&fitted))),
                     )
-                    // The words around the match in the text, quiet, with the match marked.
-                    .when_some(row.line.clone(), |column, line| {
-                        column.child(kit::marked(Type::Small, c.muted, line, &row.terms))
-                    }),
+                    // Reserve the second baseline even for a title-only match.
+                    .child(
+                        div().h(Type::Small.line_px()).children(
+                            row.line
+                                .map(|line| kit::marked(Type::Small, c.muted, line, &row.terms)),
+                        ),
+                    ),
             ),
     )
 }
@@ -703,7 +706,7 @@ fn result_commands(root: &mut SplatRoot, row: usize) -> Vec<kit::RowCommand<Spla
     )]
 }
 
-/// `New NPC “…”` and `New location “…”` for a name nothing has, or `Generate NPC`.
+/// The field already shows the proposed name. Keep it in each action's help and accessible name.
 fn creation(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let lookup = &root.app.lookup;
     let name = lookup.new_name();
@@ -720,8 +723,11 @@ fn creation(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         .into_iter()
         .enumerate()
         {
+            let full = SharedString::from(format!("{word} “{name}”"));
             actions.push(
-                Button::quiet(("lookup-new", at), format!("{word} “{name}”"))
+                Button::quiet(("lookup-new", at), word)
+                    .name(full.clone())
+                    .hint(full)
                     .density(Density::Read)
                     .on_click(kit::clicked(cx, move |root| {
                         root.app.lookup.create_named(&kind);

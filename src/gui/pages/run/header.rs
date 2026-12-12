@@ -84,10 +84,7 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
     // The Undo the line really draws at its shortest (with `Nothing to undo` beside it while
     // the history is empty), and a recording notice before the alert.
     let undo = if run.step_count() == 0 {
-        // Its reason gives way down to the short words (`undo`'s rule).
-        empty_undo_width(run, window)
-            + theme::S
-            + small(run.empty_undo_words()).min(small("Nothing to undo"))
+        empty_undo_min_width(run, window)
     } else {
         undo_width(window, "Undo", false)
     };
@@ -442,7 +439,10 @@ pub(super) fn live(
             px(120.0)
         }
         - redo_width(run, window);
-    let separate = notice || width < px(530.) || run.strip().not_saved;
+    let separate = notice
+        || width < px(530.)
+        || run.strip().not_saved
+        || (run.step_count() == 0 && room < empty_undo_min_width(run, window));
 
     kit::v_flex()
         .flex_none()
@@ -671,6 +671,9 @@ fn undo_room(run: &Run, width: Pixels, window: &Window) -> Pixels {
     if state {
         return room;
     }
+    if run.step_count() == 0 {
+        return room.max(empty_undo_min_width(run, window));
+    }
     // `Next: …` gives way to Undo's shortest form that still names its target.
     let label = run.undo_label();
     let shortest = run
@@ -716,12 +719,16 @@ fn notice_width(run: &Run, width: Pixels, window: &Window) -> (Pixels, bool) {
     (notice + theme::S, state)
 }
 
-/// Undo's words for `room` and whether it shows its key letter (`undo`'s rule).
-fn undo_words(run: &Run, room: Pixels, window: &Window) -> (String, bool) {
+/// Keep the target of Undo. Drop the shortcut before shortening the label.
+pub(super) fn undo_words(run: &Run, room: Pixels, window: &Window) -> (String, bool) {
     let label = run.undo_label();
-    let keys = !run.lookup_open;
-    if undo_width(window, &label, keys) <= room {
-        (label, keys)
+    let shortcut = if run.ended() {
+        Some(kit::undo_key::KEY)
+    } else {
+        (!run.lookup_open).then_some("U")
+    };
+    if measure::button_width(window, &label, true, shortcut) <= room {
+        (label, shortcut.is_some())
     } else if undo_width(window, &label, false) <= room {
         (label, false)
     } else {
@@ -741,7 +748,7 @@ fn undo_shown_width(run: &Run, room: Pixels, window: &Window) -> Pixels {
     if run.step_count() == 0 {
         return empty_undo_width(run, window)
             + theme::S
-            + measure::width(window, Type::Small, run.empty_undo_words())
+            + measure::width(window, Type::Small, empty_undo_words(run, room, window))
             + redo;
     }
     let (words, key) = undo_words(run, room, window);
@@ -772,6 +779,23 @@ pub(super) fn redo(run: &Run, cx: &mut Context<SplatRoot>) -> Option<impl IntoEl
                 run.follow_with_keyboard();
             })),
     )
+}
+
+/// The shortest explanation beside a blocked Undo, including the gap and the button.
+fn empty_undo_min_width(run: &Run, window: &Window) -> Pixels {
+    empty_undo_width(run, window)
+        + theme::S
+        + measure::width(window, Type::Small, "Nothing to undo")
+}
+
+fn empty_undo_words<'a>(run: &'a Run, room: Pixels, window: &Window) -> &'a str {
+    let words = run.empty_undo_words();
+    if empty_undo_width(run, window) + theme::S + measure::width(window, Type::Small, words) <= room
+    {
+        words
+    } else {
+        "Nothing to undo"
+    }
 }
 
 /// The blocked Undo as `undo_button` draws it while there is nothing to undo: `Undo`, and its
@@ -823,15 +847,17 @@ fn undo(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -
         let full = run.empty_undo_reason().to_owned();
         // Its words give way to the line's notice (Undo shortens first): cut to the room
         // beside the button, whole on hover.
-        let words = run.empty_undo_words().to_owned();
+        let words = empty_undo_words(run, room, window);
         let room = (room - empty_undo_width(run, window) - theme::S).max(px(0.0));
         return row
             .child(kit::target(
                 div()
                     .id("run-nothing-to-undo")
+                    .role(gpui::Role::Label)
+                    .aria_label(full.clone())
                     .min_w_0()
                     .max_w(room)
-                    .child(kit::text::one_line(Type::Small, c.muted, words.clone()))
+                    .child(kit::text::one_line(Type::Small, c.muted, words.to_owned()))
                     .with_tooltip(full),
                 format!("Nothing to undo: {words}"),
             ))

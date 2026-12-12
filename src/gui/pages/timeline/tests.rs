@@ -125,6 +125,37 @@ fn session_notes_timeline_steps() {
         "the rail says Processed on the Timeline page"
     );
     shell.capture("session-notes__18-timeline-event__1200x800");
+    let time = |shell: &mut Shell, clock: &str| {
+        shell
+            .text_bounds(|words| words == clock)
+            .unwrap_or_else(|| panic!("no event starts at {clock}"))
+    };
+    let rest_start = time(&mut shell, "00:00");
+    let travel_start = time(&mut shell, "08:00");
+    assert!(
+        rest_start.right() == travel_start.right() && rest_start.bottom() < travel_start.top(),
+        "the next event starts eight hours later in the same column"
+    );
+    // Alternate between the same two rows. Neither navigating to an event nor reading
+    // it should require a second click or move the list.
+    let targets = [&now[2], &now[1]].map(|event| {
+        let row = format!("id:timeline-row-{}", event.id);
+        let at = shell.expect_bounds(&row, "the session’s event").center();
+        (event, at)
+    });
+    for (event, at) in targets.into_iter().cycle().take(20) {
+        shell.click_at(at);
+        let link = shell.expect_bounds("Open this session", "one press opens the source");
+        let title = shell.expect_bounds("Title", "the event title");
+        assert!(
+            selected(&mut shell).as_deref() == Some(event.id.as_str())
+                && link.bottom() <= title.top()
+                && shell.update(|root, window, _| root.pages.timeline.list.focused(window))
+                && shell.read(|root| root.pages.timeline.form.offset().y) == px(0.0),
+            "one click reads {} with the source above Title and focus in the list",
+            event.title
+        );
+    }
     shell.click("Rests");
     assert_eq!(
         selected(&mut shell),
@@ -224,6 +255,16 @@ fn a_disk_conflict_compares_the_draft_and_the_file() {
     let failed = |shell: &mut Shell| shell.read_app(|app| app.timeline.not_saved());
     assert!(failed(&mut shell), "the write failed");
     shell.capture("timeline-conflict__00-write-failed__1200x800");
+    let error = shell.read_app(|app| app.timeline.error.as_ref().unwrap().message.clone());
+    assert_eq!(
+        shell
+            .visible_words()
+            .filter(|line| line.contains(&error))
+            .count(),
+        1,
+        "the full save error appears once, with the retry"
+    );
+    shell.expect_bounds("Try to save again", "retry in the list footer");
     assert!(
         failed(&mut shell),
         "the capture left the failure for the DM"
@@ -233,6 +274,9 @@ fn a_disk_conflict_compares_the_draft_and_the_file() {
         saved,
         "the capture wrote nothing"
     );
+    shell.press("ctrl-k");
+    shell.capture("timeline-conflict__01-write-failed-beside-lookup__1200x800");
+    shell.click("Close Lookup");
     shell.press("ctrl-s");
     assert!(!failed(&mut shell), "Ctrl+S tried again");
     let saved = fs::read_to_string(&path).unwrap();
@@ -578,6 +622,16 @@ fn a_journeys_checks() {
     shell.click("Travel");
     shell.click("Timeline");
     shell.update_and_notify(|root| root.app.timeline_page.select(Some(journey.clone())));
+    let source = shell.expect_bounds("Open this session", "the journey has a session");
+    let title = shell.expect_bounds("Title", "the event title");
+    let notes = shell.expect_bounds("Notes on this event", "the journey’s notes");
+    let length = shell.expect_bounds("How long", "the journey’s duration");
+    assert!(
+        source.bottom() <= title.top()
+            && notes.bottom() <= length.top()
+            && notes.bottom() <= shell.size().height,
+        "open the session from the header and read notes before timing and checks"
+    );
     check_notes(&mut shell, "y");
     shell.click("More actions for Travel");
     shell.click("Roll for encounters");
@@ -617,6 +671,12 @@ fn a_journeys_checks() {
         event(&mut shell).checks.is_empty(),
         "Clear takes the result"
     );
+    let own = event(&mut shell)
+        .own_session()
+        .expect("the journey’s session");
+    shell.click("Open this session");
+    assert_eq!(shell.page(), crate::Page::Sessions);
+    assert_eq!(shell.read_app(|app| app.sessions.selected()), Some(own));
 }
 
 /// The Add strip keeps Fight and Long rest on its line; when the line has no room for every
@@ -637,11 +697,23 @@ fn the_add_strip_shares_more_when_short() {
     shell.expect_no_target("Add Day", "Day goes to More");
     shell.click("More Add actions");
     shell.capture("timeline-add-strip__01-more-add-actions__960x640");
+    let menu = shell.expect_unclipped("Day");
+    let lookup = shell.expect_bounds("Resize Lookup column", "Lookup beside the menu");
     let before = events(&mut shell).len();
     shell.click("Day");
     let now = events(&mut shell);
     assert_eq!(now.len(), before + 1);
     assert_eq!(now.last().unwrap().kind, Kind::Day, "More adds its kind");
+    let destination = shell.expect_unclipped("New events and runs");
+    let add = shell.expect_unclipped("Add Long rest");
+    assert_eq!(destination.center().y, add.center().y, "one Add line");
+    shell.capture("timeline-add-strip__02-day-beside-lookup__960x640");
+    let back = shell.expect_unclipped("All events");
+    let rail = shell.expect_bounds("Resize navigation column", "the rail beside the form");
+    assert!(
+        menu.right() <= lookup.left() && back.left() >= rail.right(),
+        "menu {menu:?} and back {back:?} stay between splitters {rail:?} and {lookup:?}"
+    );
 }
 
 /// Round 29 G142: after a roll, the check's result and its offers scroll least into view.
@@ -697,6 +769,19 @@ fn a_rolled_checks_result_comes_into_view() {
         "the result is in view: {clear:?} in {window:?}"
     );
     shell.capture("timeline-checks-reveal__01-result-in-view__1200x520");
+    shell.update_and_notify(|root| root.pages.timeline.form.set_offset(point(px(0.0), px(0.0))));
+    shell.click("More actions for Travel");
+    shell.capture("timeline-checks-reveal__02-jump-menu__1200x520");
+    shell.click("Show encounter checks");
+    let table = shell.expect_bounds(
+        &format!("id:timeline-checks-{journey}-table-button"),
+        "the checks table",
+    );
+    assert!(
+        table.top() >= shell.expect_bounds("Title", "the fixed title").bottom()
+            && table.bottom() <= window.height,
+        "the menu brings the table into view"
+    );
 }
 
 /// Review of #817: in a window so short that the title line would leave the form no room, the
@@ -1161,7 +1246,7 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         ("Place this event after", "01-place-after"),
         ("Session of this event", "02-session-of-the-event"),
         ("Show one session", "03-show-one-session"),
-        ("Session for new events", "04-session-for-new-events"),
+        ("New events and runs", "04-session-for-new-events"),
     ] {
         shell.click(name);
         shell.expect_bounds(&format!("{name} choices"), &format!("{name} opened"));
@@ -1417,5 +1502,12 @@ fn list_formats_timeline() {
             assert!(saved.contains(words), "{words} in {saved}");
         }
         list_capture(shell, size, "16-renumbered-day");
+        shell.update_and_notify(|root| {
+            root.app.timeline.edit_event("t-f3-road", |event| {
+                event.checks_table = Some(String::new());
+            });
+        });
+        shell.click("More actions for Stone bridge");
+        list_capture(shell, size, "17-timeline-checks-menu");
     });
 }

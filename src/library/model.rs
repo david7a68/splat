@@ -159,16 +159,14 @@ pub struct Header {
     /// Why `Packages` waits.
     pub packages_blocked: Option<String>,
     pub issues: Option<Issues>,
-    /// With no campaign open: its words and its action's.
-    pub no_campaign: Option<(String, &'static str)>,
+    /// The setup action when no campaign is open.
+    pub no_campaign: Option<&'static str>,
 }
 
 /// One row of the sections column.
 pub struct SectionRow {
     pub label: &'static str,
     pub count: usize,
-    /// Whether the count is painted (All entries paints none without a search).
-    pub painted: bool,
     pub selected: bool,
     pub section: Section,
     /// An unreadable kind, under Cannot be read.
@@ -195,6 +193,8 @@ pub enum EmptyList {
 pub struct ListView {
     pub about: Option<(NoteAt, String, bool)>,
     pub groups: Vec<SectionGroup>,
+    /// Choosing a section ends the search.
+    pub searching: bool,
     /// The section drop-down of a compact page: each section with a count, its full and short
     /// label, and the chosen one.
     pub section_choices: Vec<(Section, &'static str)>,
@@ -264,8 +264,8 @@ pub struct Toolbar {
     pub mode_blocked: Option<String>,
     /// Each extra: its words, what it does and why it waits.
     pub actions: Vec<(&'static str, ReaderAct, Option<String>)>,
-    /// Steady causes said once under the toolbar.
-    pub reasons: Vec<String>,
+    /// Several actions can wait on the same duplicate file.
+    pub duplicate_reason: Option<String>,
     /// The draft's reason on the toolbar's line, with no save row.
     pub draft_reason: Option<String>,
 }
@@ -277,9 +277,8 @@ const MAKE_NEEDS_COPY: &str =
 /// Why `Make NPC note` waits with no campaign open.
 const MAKE_NEEDS_CAMPAIGN: &str = "Open a campaign first. An NPC note belongs to a campaign.";
 
-/// Why `Compare in Lookup` waits: Lookup shows only what the active campaign can use.
-pub const COMPARE_NEEDS_USE: &str =
-    "Lookup shows only what this campaign can use. Choose this entry for the campaign first.";
+/// Searching finds every package. Comparing needs a campaign choice.
+pub const COMPARE_NEEDS_USE: &str = "Choose this entry for the campaign before comparing it.";
 
 /// Why Open in World, Open in Encounters or Compare in Lookup waits: another file has the
 /// entry's id.
@@ -680,24 +679,11 @@ impl Library {
                     .map(str::to_owned),
             });
         let no_campaign = campaigns.active_campaign().is_none().then(|| {
-            (
-                format!(
-                    "{} {}",
-                    if campaigns.all().is_empty() {
-                        "No campaign yet."
-                    } else {
-                        "No campaign open."
-                    },
-                    no_place
-                        .as_ref()
-                        .map_or("The Library works without one.", |reason| reason.as_str())
-                ),
-                if campaigns.all().is_empty() {
-                    "Add campaign"
-                } else {
-                    "Choose a campaign"
-                },
-            )
+            if campaigns.all().is_empty() {
+                "Add campaign"
+            } else {
+                "Choose a campaign"
+            }
         });
         Header {
             context: (total > 0 && wide).then(|| design::count(total, "entry", "entries")),
@@ -884,7 +870,6 @@ impl Library {
                                 kind.label()
                             },
                             count,
-                            painted: true,
                             selected: !about_open
                                 && self.section == section
                                 && self.unreadable_kind == Some(kind)
@@ -895,22 +880,9 @@ impl Library {
                     }
                     continue;
                 }
-                let (count, painted) = if section == Section::All {
-                    let found = self
-                        .matches
-                        .as_ref()
-                        .filter(|(kept, _)| {
-                            searching && kept.words == query && self.matches_scope == Some(scope)
-                        })
-                        .map(|(_, found)| found.len());
-                    (found.unwrap_or(count), found.is_some())
-                } else {
-                    (count, true)
-                };
                 rows.push(SectionRow {
                     label: section.label(),
                     count,
-                    painted,
                     selected: self.section == section && !searching && !about_open,
                     section,
                     kind: None,
@@ -1016,6 +988,7 @@ impl Library {
         Some(ListView {
             about,
             groups,
+            searching,
             section_choices,
             chosen_section: (!about_open && !searching).then_some(self.section),
             heading,
@@ -1926,7 +1899,6 @@ impl Library {
         let draft_reason = held.then_some(long);
         let copy_waits = Places::of(campaigns).copy();
         let mut actions: Vec<(&'static str, ReaderAct, Option<String>)> = Vec::new();
-        let mut reasons = Vec::new();
         // Another page finds an entry by its id: World, Encounters and Lookup. A second file with
         // the same id (a sync conflict) makes each action that sends it there wait until the two
         // are separate entries, so no page opens the other file.
@@ -1946,13 +1918,11 @@ impl Library {
             }
         }
         if can_copy {
-            let reason = match &copy_waits {
-                Some(reason) => {
-                    reasons.push(reason.as_str().to_owned());
-                    Some(reason.as_str().to_owned())
-                }
-                None => draft_reason.map(str::to_owned),
-            };
+            let reason = copy_waits
+                .as_ref()
+                .map(|reason| reason.as_str())
+                .or(draft_reason)
+                .map(str::to_owned);
             actions.push(("Copy to…", ReaderAct::Copy, reason));
         }
         if let Some(waits) = can_make {
@@ -1973,9 +1943,6 @@ impl Library {
         {
             let usable = campaigns.active_id().is_none()
                 || self.loaded.as_ref().unwrap().in_scope(note, Scope::Uses);
-            if !usable {
-                reasons.push(COMPARE_NEEDS_USE.to_owned());
-            }
             let reason = one_file.or((!usable).then_some(COMPARE_NEEDS_USE));
             actions.push((
                 "Compare in Lookup",
@@ -1983,14 +1950,11 @@ impl Library {
                 reason.map(str::to_owned),
             ));
         }
-        // The reason shows once, first, when an action waits for it.
-        if let Some(reason) = one_file
-            && actions
+        let duplicate_reason = one_file.filter(|reason| {
+            actions
                 .iter()
-                .any(|(_, _, why)| why.as_deref() == Some(reason))
-        {
-            reasons.insert(0, reason.to_owned());
-        }
+                .any(|(_, _, why)| why.as_deref() == Some(*reason))
+        });
         // Delete entry, last: an entry the campaign owns. Its result has Undo.
         if matches!(note.owner, Owner::Campaign(_)) && note.entry.is_some() && editable {
             actions.push((
@@ -2011,7 +1975,7 @@ impl Library {
             },
             mode_blocked: fault.as_ref().map(|_| UNREAD_EDIT.as_str().to_owned()),
             actions,
-            reasons,
+            duplicate_reason: duplicate_reason.map(str::to_owned),
             draft_reason: (!save_row && cites && held).then(|| long.to_owned()),
         };
         let save_row = save_row.then(|| {

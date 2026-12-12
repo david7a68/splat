@@ -698,6 +698,13 @@ fn a_narrow_room_stacks_the_tiles() {
     assert_eq!(party.size.width, fight.size.width, "the full width");
     assert!(party.bottom() < fight.top(), "in reading order");
     shell.capture("screen-stacked__01-lookup-open__960x1080");
+    let player = row_press(&mut shell, "table", "party", 1);
+    shell.click(&player);
+    assert_eq!(shell.page(), Page::Party);
+    assert!(shell.lookup_open());
+    shell.expect_bounds("Back to the party", "a tile opens the sheet beside Lookup");
+    assert!(shell.shows_text("Iselle Marrowind"));
+    shell.capture("screen-stacked__02-party-sheet__960x1080");
 }
 
 /// A file that does not parse stops only the DM screen: the page says so with the reason, its
@@ -1934,20 +1941,11 @@ fn the_lookup_tile_is_the_windows_lookup() {
             .expect("the best match opens in the tile");
         assert_eq!(lookup_place(&mut shell), Place::Tile);
         crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the Lookup tile");
-        // #1013: each creation action that starts a line stands at the text edge, also one that
-        // wrapped there (`kit::button::line`); on one line they stand `S` apart.
+        // The short creation actions stand S apart even in the half-window tile.
         let npc = shell.expect_bounds("New NPC “Goblin”", "New NPC");
         let location = shell.expect_bounds("New location “Goblin”", "New location");
-        if location.top() > npc.top() {
-            assert_eq!(
-                location.left(),
-                npc.left(),
-                "a wrapped action starts its line where the first does"
-            );
-        } else {
-            assert_eq!(location.left(), npc.right() + crate::gui::theme::S);
-            assert!(window.0 > 960.0, "at 960 × 1080 the line wraps");
-        }
+        assert_eq!(location.top(), npc.top());
+        assert_eq!(location.left(), npc.right() + crate::gui::theme::S);
         shell.capture(&format!("screen-lookup__02-entry-focused__{suffix}"));
         // A second entry: the title line holds Back, with its word, and Back goes back.
         let other = shell.read_app(|app| {
@@ -5852,6 +5850,13 @@ fn the_due_tile_is_the_trackers_due_list() {
             "and no other row"
         );
         result_at_footer(&mut shell, "Undo: Cistern or Sands");
+        shell.click("Show notice");
+        crate::gui::pages::trackers::tests::expect_focus(&mut shell, "Roll Rival Track");
+        shell.press("ctrl-t");
+        assert!(
+            !shell.lookup_open(),
+            "the link opened the panel, Ctrl+T closes it"
+        );
         if window == SIZES[0] {
             click_in(&mut shell, "due", "Read notice");
             let detail = painted(&mut shell);
@@ -6027,6 +6032,44 @@ fn the_due_tile_is_the_trackers_due_list() {
     }
 }
 
+/// The shared footer can point into Trackers while it is in the grid. The rail jumps there
+/// again after a second action, with the first notice still open.
+#[test]
+fn trackers_in_the_lookup_tile() {
+    use crate::gui::pages::trackers::tests::expect_focus;
+    for window in SIZES {
+        let suffix = dims(window);
+        let mut shell = trackers_screen(&sized("screen-trackers-lookup", window), window);
+        write_screen(
+            &mut shell,
+            r#"{
+          "version": 1,
+          "grids": [{ "id": "table", "name": "Table", "tiles": [
+            { "id": "lookup", "col": 0, "row": 0, "cols": 4, "rows": 8, "kind": "lookup" }
+          ] }]
+        }"#,
+        );
+        shell.press("ctrl-t");
+        shell.capture(&format!("screen-trackers__07-in-lookup__{suffix}"));
+        crate::gui::pages::trackers::tests::repeated_presses(&mut shell, |shell| {
+            shell.press("ctrl-z")
+        });
+        shell.click("Cistern or Sands");
+        shell.click("Show notice");
+        expect_focus(&mut shell, "Roll Rival Track");
+        shell.press("enter");
+        shell.click("Take seal: Party");
+        shell.click("Show notice");
+        expect_focus(&mut shell, "Done: First seal for Party");
+        shell.click("id:rail-trackers");
+        expect_focus(&mut shell, "Roll Rival Track");
+        assert!(in_tile(&mut shell, "lookup", "Roll Rival Track"));
+        shell.capture(&format!("screen-trackers__08-notices-in-lookup__{suffix}"));
+        shell.press("ctrl-t");
+        assert!(!shell.trackers_open(), "Ctrl+T returns to Lookup");
+    }
+}
+
 /// The campaign's file `name`.
 fn campaign_file(shell: &mut Shell, name: &str) -> std::path::PathBuf {
     shell.read_app(|app| {
@@ -6121,11 +6164,15 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         shell.click("id:screen-quick-table-6:narrow-view-0");
         assert_eq!(race_clock(&mut shell), 10);
         let narrow = tile_box(&mut shell, "narrow");
-        let first =
-            shell.expect_bounds("id:screen-quick-table-6:narrow-view-0", "its first button");
+        let first = shell.expect_unclipped("id:screen-quick-table-6:narrow-view-0");
         assert!(
             narrow.contains(&first.center()),
             "the body keeps its row in the least span"
+        );
+        let lane = narrow.right() - crate::gui::theme::SCROLL_BAR_WIDTH;
+        assert!(
+            first.right() + crate::gui::theme::HAIRLINE_WIDTH <= lane + px(0.5),
+            "the button {first:?} must end before the scroll bar at {lane:?}"
         );
         result_at_footer(&mut shell, "Undo: Enter room");
         shell.capture(&format!("screen-quick__00-result-least-span__{suffix}"));
@@ -6164,6 +6211,8 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         // Action 3 asks for an amount: its field opens in its place with the keyboard, in this
         // tile only; Trackers beside it draws its button. A digit typed there is the field's,
         // never action 2's press.
+        let fourth = "id:screen-quick-table-5:quick-view-3";
+        let next = shell.expect_unclipped(fourth);
         shell.press("3");
         assert!(shell.read_app(|app| app.trackers.asking_open()), "it asks");
         let fields = crate::gui::kit::probe::find_all("Fight minute words");
@@ -6183,6 +6232,11 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         assert!(shell.read_app(|app| app.trackers.asking_open()), "it stays");
         shell.type_text("2");
         assert_eq!(race_clock(&mut shell), 20, "the typed 2 pressed nothing");
+        assert_eq!(
+            shell.expect_unclipped(fourth),
+            next,
+            "the amount field keeps the next action in place"
+        );
         shell.capture(&format!("screen-quick__02-amount__{suffix}"));
         shell.press("enter");
         assert_eq!(

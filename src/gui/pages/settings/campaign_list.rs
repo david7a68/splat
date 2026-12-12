@@ -38,6 +38,7 @@ pub(super) fn list(
     root: &mut SplatRoot,
     session: Option<Session>,
     blocked: Option<&'static str>,
+    stacked: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -61,6 +62,7 @@ pub(super) fn list(
     });
     let mut column = kit::v_flex().w_full().child(
         kit::h_flex()
+            .min_h(Density::Read.control())
             .justify_between()
             .child(kit::group_heading("Campaigns", all.len(), true))
             .children(reload),
@@ -203,10 +205,8 @@ pub(super) fn list(
     let campaigns = &root.app.campaigns;
     if campaigns.editing().is_none() && !campaigns.import_open() {
         column = column.child(add_section(root, unwritable, window, cx));
-        if session.is_none()
-            && root.app.campaigns.form_open()
-            && window.viewport_size().width < gpui::px(1000.0)
-        {
+        // At first launch the account's own invitation follows the local form directly.
+        if stacked && !all.is_empty() && session.is_none() && root.app.campaigns.form_open() {
             column = column.child(import_hint(cx));
         }
     }
@@ -386,15 +386,16 @@ pub(crate) enum CampaignSave {
 /// open, unchanged form does not take the key from the folder the DM edits. The add form takes
 /// Enter instead.
 pub(crate) fn campaign_save(root: &SplatRoot) -> CampaignSave {
-    let editing = root.app.campaigns.editing().is_some();
+    let campaigns = &root.app.campaigns;
     match root.app.page {
         crate::Page::Settings
-            if root.app.settings_tab == crate::SettingsTab::Account && editing =>
+            if root.app.settings_tab == crate::SettingsTab::Account
+                && campaigns.editing().is_some() =>
         {
             CampaignSave::Details
         }
         crate::Page::Campaign if root.app.campaign_tab() == crate::CampaignTab::Link => {
-            if editing && !root.app.campaigns.form_unchanged() {
+            if campaigns.editing_active() && !campaigns.form_unchanged() {
                 CampaignSave::Details
             } else if !root.app.sessions.folder_unsaved()
                 && let Some(kind) = root.app.encounters.edited_folder()
@@ -423,9 +424,9 @@ pub(crate) fn save_details_key(root: &mut SplatRoot) -> bool {
 fn editing_in_place(root: &SplatRoot) -> bool {
     let campaigns = &root.app.campaigns;
     root.app.page == crate::Page::Campaign
+        && campaigns.editing_active()
         && campaigns.active_campaign().is_some_and(|active| {
-            campaigns.editing() == Some(active.id)
-                && active.path == std::path::Path::new(campaigns.form_words().1.trim())
+            active.path == std::path::Path::new(campaigns.form_words().1.trim())
         })
 }
 
@@ -760,7 +761,7 @@ pub(crate) fn link_dropdown(
         dropdown = dropdown.blocked_choice(at, lock);
     }
     let dropdown = dropdown
-        .width(FORM_WIDTH)
+        // The picker fills the campaign column, which narrows beside the folder forms.
         .blocked(blocked)
         .on_select(cx.listener(move |root, index: &usize, _, cx| {
             if let Some((id, locked)) = ids.get(*index)

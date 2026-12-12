@@ -1,22 +1,17 @@
-//! Campaign → Rules and runs: how NPCs roll initiative, ties in roster order, the inspiration
-//! rule when there are several, the house rules in play, then the save row; the tab's footer
-//! holds the discard's Undo, the unread rule choices and the errors. The run folder is on Link
-//! and folder, with the Session folder (`link.rs`).
-use crate::gui::SplatRoot;
+//! Campaign → Rules and runs: one save row for the initiative and inspiration choices,
+//! fight difficulty and house rules. The footer keeps the results and unread rules.
 use crate::gui::kit::{self, Checkbox, Dropdown, Pane};
-use crate::gui::theme::{FORM_WIDTH, L, S, Type, XS, colors};
+use crate::gui::theme::{L, S, Type, XS, colors};
+use crate::gui::{SplatRoot, icons};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
 };
 
 /// `Roll NPC initiative`'s help (`INITIATIVE_HELP`).
 const INITIATIVE_HELP: &str = "Run setup starts with this choice. You can change it there for one roll. Groups that arrive later use it too.";
-/// The stated party's help: when it weighs a fight.
+/// The campaign's party always takes precedence, even while a fallback is being edited.
 const WEIGH_FOR_HELP: &str =
-    "While the campaign has no party, each fight’s difficulty is weighed for this party.";
-/// The stated party's help while the campaign has a party.
-const WEIGH_FOR_PARTY_HELP: &str =
-    "The campaign has a party, so each fight’s difficulty is weighed for it, not for this one.";
+    "If the campaign has no party, Splat rates fights for the group you save here.";
 /// A new stated party: four characters at level 1.
 const WEIGH_FOR_NEW: (u64, u64) = (4, 1);
 /// The house rules' help (`HOUSE_RULES_HELP`).
@@ -24,7 +19,7 @@ const HOUSE_RULES_HELP: &str = "Trackers (Ctrl+T) shows the trackers of each not
 
 pub(super) fn render(
     root: &mut SplatRoot,
-    _: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -46,56 +41,74 @@ pub(super) fn render(
         .then_some("Save or discard the open encounter first.");
     let lines = root.app.encounters.run_settings_lines(&active);
     let row = root.app.encounters.run_row(&active);
-    let mut column = kit::v_flex().w_full().max_w(FORM_WIDTH).pt(S).pb(L);
     let id = |name: &str| ElementId::Name(SharedString::from(format!("{name}-{}", active.id)));
-    column = column.child(kit::field(
+    let mut initiative = kit::v_flex().child(kit::field(
         "Roll NPC initiative",
         Some(INITIATIVE_HELP.into()),
         None,
         Dropdown::new(
             id("run_initiative"),
             "Roll NPC initiative",
-            form.groupings.clone(),
+            form.groupings,
             Some(form.grouping),
         )
-        .width(FORM_WIDTH)
         .blocked(closed)
         .on_select(crate::gui::kit::on_edit(cx, |root, at: &usize| {
             root.app.encounters.set_grouping(*at);
         })),
     ));
     let ties = form.roster_ties;
-    column = column.child(
-        div().pb(L).child(
-            Checkbox::new(
-                id("run_ties"),
-                "Break initiative ties in roster order",
-                ties,
-            )
-            .blocked(closed)
-            .on_click(kit::clicked(cx, move |root| {
-                root.app.encounters.set_roster_ties(!ties);
-            })),
-        ),
-    );
-    // Row 10: the party a fight is weighed for while the campaign has none.
-    let stated = form.weigh_for;
-    let mut weigh = kit::v_flex().gap(XS).child(
+    initiative = initiative.child(
         Checkbox::new(
-            id("run_weigh_for"),
-            "Weigh fights for a stated party",
-            stated.is_some(),
+            id("run_ties"),
+            "Break initiative ties in roster order",
+            ties,
         )
         .blocked(closed)
         .on_click(kit::clicked(cx, move |root| {
-            let next = if stated.is_some() {
-                None
-            } else {
-                Some(WEIGH_FOR_NEW)
-            };
-            root.app.encounters.set_weigh_for(next);
+            root.app.encounters.set_roster_ties(!ties);
         })),
     );
+    if let Some((lines, chosen)) = form.inspiration {
+        initiative = initiative.child(kit::gap(L)).child(kit::field(
+            "Inspiration rule",
+            form.inspiration_unset.then(|| {
+                "This campaign’s packages have more than one inspiration rule. Runs offer inspiration once you choose one.".into()
+            }),
+            None,
+            Dropdown::new(id("run_inspiration"), "Inspiration rule", lines, chosen)
+                .placeholder("Inspiration rule")
+                .blocked(closed)
+                .on_select(kit::on_edit(cx, |root, at: &usize| {
+                    root.app.encounters.set_inspiration(*at);
+                })),
+        ));
+    }
+    let party = if form.has_party {
+        "Using the campaign party"
+    } else {
+        "No campaign party"
+    };
+    let stated = form.weigh_for;
+    let mut weigh = kit::v_flex()
+        .gap(XS)
+        .child(kit::status(&kit::Status::new(icons::PARTY, party, c.text)))
+        .child(
+            Checkbox::new(
+                id("run_weigh_for"),
+                "Use a fallback party",
+                stated.is_some(),
+            )
+            .blocked(closed)
+            .on_click(kit::clicked(cx, move |root| {
+                let next = if stated.is_some() {
+                    None
+                } else {
+                    Some(WEIGH_FOR_NEW)
+                };
+                root.app.encounters.set_weigh_for(next);
+            })),
+        );
     if let Some((count, level)) = stated {
         let (most, highest) = form.weigh_most;
         let number = |at: i64| u64::try_from(at).unwrap_or(1);
@@ -135,44 +148,18 @@ pub(super) fn render(
                 ),
         );
     }
-    column = column.child(kit::field(
+    let mut rules = kit::v_flex().child(kit::field(
         "Difficulty",
-        Some(
-            if form.has_party {
-                WEIGH_FOR_PARTY_HELP
-            } else {
-                WEIGH_FOR_HELP
-            }
-            .into(),
-        ),
+        Some(WEIGH_FOR_HELP.into()),
         None,
         weigh,
     ));
-    if let Some((lines, chosen)) = form.inspiration.clone() {
-        column = column.child(kit::field(
-            "Inspiration rule",
-            None,
-            None,
-            Dropdown::new(id("run_inspiration"), "Inspiration rule", lines, chosen)
-                .placeholder("Inspiration rule")
-                .width(FORM_WIDTH)
-                .blocked(closed)
-                .on_select(crate::gui::kit::on_edit(cx, |root, at: &usize| {
-                    root.app.encounters.set_inspiration(*at);
-                })),
-        ));
-        if form.inspiration_unset {
-            column = column.child(kit::help(
-                "This campaign’s packages have more than one inspiration rule. Runs offer inspiration once you choose one.",
-            ));
-        }
-    }
     // The one next step, as the Trackers empty state says it (`house_rule_step`).
     if crate::trackers::view::house_rule_step(Some(form.house_rules.len()))
         == crate::trackers::view::HouseRuleStep::MakeNote
     {
         let (_, words) = crate::trackers::view::HouseRuleStep::MakeNote.words();
-        column = column.child(kit::field(
+        rules = rules.child(kit::field(
             "House rules in play",
             Some(words.into()),
             None,
@@ -197,35 +184,39 @@ pub(super) fn render(
                     })),
             );
         }
-        column = column.child(kit::field(
+        rules = rules.child(kit::field(
             "House rules in play",
             Some(HOUSE_RULES_HELP.into()),
             None,
             switches,
         ));
     }
+    let scope = kit::UndoScope::new("run-settings");
+    let (groups, width) = super::form_groups(root.page_width(window, cx), initiative, rules);
+    let mut pane = Pane::new("run-settings")
+        .flush()
+        .scope(&scope)
+        .child(groups.pt(S));
     if let Some(row) = row {
         let save_active = active.clone();
-        column = column.child(
-            kit::SaveRow::new(
-                crate::SettingsForm::RunSettings,
-                "Save run settings",
-                &row.state,
-            )
-            .key(true)
-            .discard_locked(closed.is_some())
-            .on_save(cx.listener(move |root, _, _, cx| {
-                root.app.encounters.save_run_settings(&save_active);
-                cx.notify();
-            }))
-            .on_discard(cx.listener(|root, _, _, cx| {
-                root.app.encounters.discard_run_settings();
-                cx.notify();
-            })),
-        );
+        let save = kit::SaveRow::new(
+            crate::SettingsForm::RunSettings,
+            "Save run settings",
+            &row.state,
+        )
+        .key(true)
+        .discard_locked(closed.is_some())
+        .on_save(cx.listener(move |root, _, _, cx| {
+            root.app.encounters.save_run_settings(&save_active);
+            cx.notify();
+        }))
+        .on_discard(cx.listener(|root, _, _, cx| {
+            root.app.encounters.discard_run_settings();
+            cx.notify();
+        }));
+        pane = pane.header(kit::v_flex().w(width).child(save).child(kit::rule()));
     }
     let press_active = active.clone();
-    let scope = kit::UndoScope::new("run-settings");
     let footer = kit::messages::lines(
         "run-settings-footer",
         &scope,
@@ -237,10 +228,6 @@ pub(super) fn render(
             cx.notify();
         }),
     );
-    let mut pane = Pane::new("run-settings")
-        .flush()
-        .scope(&scope)
-        .child(column);
     for line in footer {
         pane = pane.footer(line);
     }

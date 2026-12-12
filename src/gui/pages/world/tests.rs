@@ -1621,6 +1621,12 @@ fn world_escape_closes_a_picker() {
     );
     shell.reload_index(Some(rook));
     shell.update_app(|app| app.world_page.press_note(rook));
+    for folder in ["North", "South"] {
+        shell.expect_bounds(
+            &format!("Gate House · Locations/{folder}/Gate House.md"),
+            "the outline distinguishes places that share a name and filename",
+        );
+    }
     shell.click("Change Place");
     assert!(shell.read_app(|app| app.world_page.reader.picker_view().is_some()));
     shell.type_text("gate house");
@@ -1685,6 +1691,12 @@ fn world_escape_closes_a_picker() {
         assert!(chosen, "{typed} + Enter chooses a Wolf: {line}");
         shell.reload_index(Some(rook));
     }
+    shell.type_in("Search the world", "North");
+    shell.settle();
+    shell.expect_bounds(
+        "Gate House · Locations/North/Gate House.md",
+        "a matching folder appears once in the row",
+    );
     // The picker at the smallest window: its layer stays clear of the window's edge.
     let mut shell = world("world-escape", size(px(960.0), px(1080.0)));
     entry(
@@ -1925,21 +1937,15 @@ fn a_heading_link_in_a_sync_copy_stays_in_its_file() {
     let folder = shell.campaign().path;
     let fill = "Down the bank.\n\n".repeat(70);
     let body = |link: &str| format!("\n[[#Ford|{link}]]\n\n{fill}### Ford\n\nThe ford.\n\n{fill}");
-    // Lookup can show the link label as plain text in a result as well as
-    // a clickable link in the reader. Check where the click will land.
-    let press = |shell: &mut Shell, link: &str| {
-        let results: Vec<_> = (0..shell.read_app(|app| app.lookup.result_count()))
-            .filter_map(|at| shell.bounds(&format!("id:lookup-result-{at}")))
-            .collect();
+    // The search excerpt and the reader can show the same link text.
+    let press = |shell: &mut Shell, link: &str, reader: gpui::Bounds<gpui::Pixels>| {
         let seen = shell
             .texts()
             .into_iter()
             .find(|(words, bounds)| {
-                words.contains(link)
-                    && !words.contains("[[")
-                    && !results.iter().any(|row| row.contains(&bounds.center()))
+                words.contains(link) && !words.contains("[[") && reader.contains(&bounds.center())
             })
-            .unwrap_or_else(|| panic!("{link} is drawn"))
+            .unwrap_or_else(|| panic!("{link} is drawn in the reader at {reader:?}"))
             .1;
         shell.click_at(gpui::point(seen.left() + px(5.0), seen.center().y));
     };
@@ -1973,14 +1979,12 @@ fn a_heading_link_in_a_sync_copy_stays_in_its_file() {
         ("Ford Guard Copy", "Copy ford"),
     ] {
         look_up(&mut shell, name);
-        shell.update(move |root, _, _| {
-            root.pages
-                .lookup
-                .jump
-                .scroll(id)
-                .set_offset(gpui::point(px(0.0), px(0.0)))
+        let reader = shell.update(move |root, _, _| {
+            let scroll = root.pages.lookup.jump.scroll(id);
+            scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+            scroll.bounds()
         });
-        press(&mut shell, link);
+        press(&mut shell, link, reader);
         let down = shell.update(move |root, _, _| root.pages.lookup.jump.scroll(id).offset().y);
         assert_eq!(
             (shell.lookup_entry_name().as_deref(), down < px(-500.0)),
@@ -2028,7 +2032,8 @@ fn a_heading_link_in_a_sync_copy_stays_in_its_file() {
             })
         };
         assert_eq!(path(&mut shell), Some(format!("Places/{file}")));
-        press(&mut shell, link);
+        let reader = shell.update(move |root, _, _| root.pages.world.jump.scroll(shown).bounds());
+        press(&mut shell, link, reader);
         let down = shell.update(move |root, _, _| root.pages.world.jump.scroll(shown).offset().y);
         assert_eq!(
             (

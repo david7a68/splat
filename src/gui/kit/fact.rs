@@ -6,10 +6,9 @@
 //!   a middle dot, so every dot stays with the word after it; a word too long for a line breaks
 //!   between whole characters (graphemes). So no line ends at a dot.
 //! - [`words`] and [`tile_label`]: the same form as words (`Str: 8`), from `design::fact`.
-//! - [`roll_tile`]: a stat tile whose value rolls: its muted label line over the caller's link.
-use crate::gui::kit::v_flex;
-use crate::gui::theme::{Type, colors};
-use gpui::{Div, IntoElement, ParentElement};
+//! - [`roll_tile`]: a score beside its modifier inside one roll link.
+use crate::gui::theme::{S, Type, colors};
+use gpui::{Div, IntoElement, ParentElement, Styled, px};
 use std::fmt::Display;
 
 pub use crate::design::fact::{tile_label, words};
@@ -22,16 +21,12 @@ pub fn fact_line(label: &str, values: impl IntoIterator<Item = impl Display>) ->
     super::body_text(words(label, values).replace("· ", AFTER_DOT))
 }
 
-/// A stat tile whose value rolls: the label line (sentence-case muted `Small` words, cut to the
-/// tile) above the caller's roll link.
-pub fn roll_tile(label: &str, link: impl IntoElement) -> Div {
-    v_flex()
-        .child(super::text::one_line(
-            Type::Small,
-            colors().muted,
-            label.to_owned(),
-        ))
-        .child(link)
+/// Give each short label room for a two-digit score, keeping the modifiers aligned.
+pub fn roll_tile(label: &str, number: impl IntoElement) -> Div {
+    super::h_flex()
+        .gap(S)
+        .child(super::text(Type::Body, colors().text, label.to_owned()).min_w(px(48.0)))
+        .child(number)
 }
 
 #[cfg(test)]

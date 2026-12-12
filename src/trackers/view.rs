@@ -37,23 +37,6 @@ pub(crate) struct ViewState {
         std::cell::RefCell<Option<(crate::design::memo::Revision, std::sync::Arc<[QuickAction]>)>>,
 }
 
-/// The fewest digits a value slot holds, so a value that gains a digit moves no action.
-const SLOT_DIGITS: usize = 3;
-
-/// The text a value's slot is measured on: its digits and its goal's, at least
-/// `SLOT_DIGITS`, as zeros. The digits are tabular, so every value up to that many digits
-/// fits the slot exactly.
-pub fn value_slot(value: i64, goal: Option<i64>) -> String {
-    let digits = |n: i64| n.unsigned_abs().to_string().len();
-    let wide = digits(value).max(goal.map_or(0, digits)).max(SLOT_DIGITS);
-    let sign = if value < 0 { "-" } else { "" };
-    let zeros = "0".repeat(wide);
-    match goal {
-        Some(goal) => format!("{sign}{zeros} / {goal}"),
-        None => format!("{sign}{zeros}"),
-    }
-}
-
 /// The view an act was pressed in, and an amount field opened in: the Trackers view (in Lookup's
 /// panel or in the Lookup tile: one view, drawn in one place), or a DM screen tile by its grid
 /// and tile ids. Every press names it where the DM pressed. Only that view draws the field,
@@ -452,18 +435,21 @@ pub enum TrackerPress {
     ShowFile,
     /// `Undo: <label>` of a typed value that is no longer the newest act: its line's own Undo.
     UndoSet,
+    /// Go to the first open notice named by the result.
+    ShowNotice,
 }
 
 impl TrackerPress {
     /// Every press, in one order: a view that carries a press by number (a DM screen tile's
     /// footer) gets the same press back by its place here.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::UndoAct,
         Self::AddToTimeline,
         Self::UndoAdd,
         Self::ReadAgain,
         Self::ShowFile,
         Self::UndoSet,
+        Self::ShowNotice,
     ];
 
     /// Its place in [`Self::ALL`].
@@ -551,12 +537,20 @@ fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
     }
 }
 
-/// A Due row's parts, as `design::NoticeRow` lays them: its words, each roll's label with why
-/// it is blocked, the rolls' results, and each proposed change's words.
+/// A roll and the results it owns. Two tables can have the same heading.
+pub struct DueRoll {
+    pub table: String,
+    pub label: String,
+    pub blocked: Option<&'static str>,
+    pub results: Vec<String>,
+}
+
+/// One notice, in reading order.
 pub struct DueParts {
     pub words: String,
-    pub rolls: Vec<(String, Option<&'static str>)>,
-    pub results: Option<String>,
+    pub rolls: Vec<DueRoll>,
+    /// A note edited since the roll can leave a result without a button.
+    pub other_results: Vec<String>,
     pub checks: Vec<String>,
     /// The notice's short name (the row's menu's), `Done`'s label and its accessible name.
     pub short: String,
@@ -570,34 +564,40 @@ pub struct DueParts {
 const EACH_ROLLED: &str = "Each name has its roll.";
 
 pub fn due_parts(rules: &Rules, notice: &super::Notice, mark: Says<'_>) -> DueParts {
-    let rolls = mark
+    let mut by_table = std::collections::HashMap::new();
+    let mut rolls: Vec<_> = mark
         .tables
         .iter()
-        .map(|table| {
+        .enumerate()
+        .map(|(at, table)| {
             let key = table.key();
-            let rolled = notice.rolls.iter().filter(|r| r.table == key).count();
-            let each_rolled = !table.names().is_empty() && rolled >= table.names().len();
-            (
-                format!("Roll {}", rules.table_name(key)),
-                each_rolled.then_some(EACH_ROLLED),
-            )
+            by_table.entry(key).or_insert(at);
+            DueRoll {
+                table: key.to_owned(),
+                label: format!("Roll {}", rules.table_name(key)),
+                blocked: None,
+                results: Vec::new(),
+            }
         })
         .collect();
-    // The results are listed under the buttons, one line each, as one block of words.
-    let results = (!mark.tables.is_empty() && !notice.rolls.is_empty()).then(|| {
-        notice
-            .rolls
-            .iter()
-            .map(|roll| {
-                let name = roll
-                    .name
-                    .as_deref()
-                    .unwrap_or_else(|| rules.table_name(&roll.table));
-                format!("{name}: {} · {}", roll.value, roll.row)
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    });
+    let mut other_results = Vec::new();
+    for roll in &notice.rolls {
+        let name = roll
+            .name
+            .as_deref()
+            .unwrap_or_else(|| rules.table_name(&roll.table));
+        let words = format!("{name}: {} · {}", roll.value, roll.row);
+        match by_table.get(roll.table.as_str()) {
+            Some(&at) => rolls[at].results.push(words),
+            None => other_results.push(words),
+        }
+    }
+    for (at, table) in mark.tables.iter().enumerate() {
+        let names = table.names();
+        if !names.is_empty() && rolls[by_table[table.key()]].results.len() >= names.len() {
+            rolls[at].blocked = Some(EACH_ROLLED);
+        }
+    }
     let checks = mark
         .changes
         .iter()
@@ -628,17 +628,16 @@ pub fn due_parts(rules: &Rules, notice: &super::Notice, mark: Says<'_>) -> DuePa
         finish: finish_label(notice),
         short,
         rolls,
-        results,
+        other_results,
         checks,
     }
 }
 
 /// One notice of the Due list as a view draws it: the notice as drawn (an act on it is refused
-/// when it changed since), its parts' words, and its rolls' table keys.
+/// when it changed since), its words and its actions.
 pub struct DueRow {
     pub notice: super::Notice,
     pub parts: DueParts,
-    pub tables: Vec<String>,
 }
 
 /// The Due list by the trackers' rules, in their order: every open notice whose mark is still
@@ -658,7 +657,6 @@ pub fn due_rows(trackers: &Trackers) -> Vec<DueRow> {
             Some(DueRow {
                 notice: notice.clone(),
                 parts: due_parts(rules, notice, mark),
-                tables: mark.tables.iter().map(|t| t.key().to_owned()).collect(),
             })
         })
         .collect()
@@ -800,25 +798,31 @@ impl Trackers {
     }
 
     /// A press in a footer line of the trackers' kept result, by `from`, with the ticket of
-    /// the line it was made on. It acts only while that line is the newest act's; a line
-    /// replaced since (another act, a read of the file, another campaign or session) does
-    /// nothing.
+    /// the line it was made on. An old ticket or a result from another session does
+    /// nothing. A link returns its destination to the view without recording an act.
     pub fn press_footer(
         &mut self,
         press: TrackerPress,
         ticket: &crate::design::results::Ticket,
         from: Asker,
-    ) {
+    ) -> Option<NoticeRef> {
         if press == TrackerPress::UndoSet {
             if let Some(shown) = self.set_results.get_by(ticket) {
                 let line = shown.value().0.clone();
                 self.press_in_view(Act::UndoSet(line), from);
             }
-            return;
+            return None;
         }
-        let Some(owner) = self.played_owner() else {
-            return;
-        };
+        let owner = self.played_owner()?;
+        if press == TrackerPress::ShowNotice
+            && let Some(shown) = self.set_results.get_by(ticket)
+        {
+            let super::SetKept(line, entries) = shown.value();
+            if line.root == owner.root && line.session == owner.session {
+                return result_notice(self, entries).cloned();
+            }
+            return None;
+        }
         let current = self.results.get_by(ticket).is_some_and(|shown| {
             let NewestAct(made_for, made) = shown.value();
             *made_for == owner
@@ -829,11 +833,15 @@ impl Trackers {
                     .all(|(id, entry)| *id == entry.id)
         });
         if !current {
-            return;
+            return None;
+        }
+        if press == TrackerPress::ShowNotice {
+            return result_notice(self, &self.newest).cloned();
         }
         if let Some(act) = footer_act(self, press) {
             self.press_in_view(act, from);
         }
+        None
     }
 
     /// `Done` pressed on a Due row's notice as drawn, by `from`, with its proposed changes'
@@ -882,12 +890,12 @@ fn finish_label(notice: &super::Notice) -> String {
 /// the line that leaves one out says under it, once for the tracker.
 pub struct LineWords {
     pub name: String,
-    pub value: String,
+    pub goal: Option<i64>,
     /// The line's value as a number: what its `Set value` field opens with.
     pub number: i64,
-    /// Each action the line shows: its place in `quick` (for its element's id only), its
-    /// accessible name, and its reference, which its press and its amount field take.
-    pub actions: Vec<(usize, String, super::ActionRef)>,
+    /// Each action's place in `quick` (for its element's id) and the reference that
+    /// supplies its label, accessible name, press and amount field.
+    pub actions: Vec<(usize, super::ActionRef)>,
     pub instance: Option<String>,
     pub twin: usize,
     pub fault: Option<TrackerFault>,
@@ -932,26 +940,14 @@ pub fn line_words(
             .filter(|_| leaves_out && !said)
             .map(|repeat| TrackerFault::Problem(super::repeat_words(repeat)));
         said |= fault.is_some();
-        let actions: Vec<(usize, String, super::ActionRef)> = (0..def.quick.len())
+        let actions = (0..def.quick.len())
             .filter(|at| !left_out(*at))
-            .map(|at| {
-                let quick = &def.quick[at];
-                let label = &quick.label;
-                let named = match instance {
-                    Some(name) => format!("{label}: {name}"),
-                    None => label.clone(),
-                };
-                (at, named, super::ActionRef::of(key, instance, quick))
-            })
+            .map(|at| (at, super::ActionRef::of(key, instance, &def.quick[at])))
             .collect();
         let number = state.value(rules, key, instance);
-        let value = match def.goal {
-            Some(goal) => format!("{number} / {goal}"),
-            None => number.to_string(),
-        };
         lines.push(LineWords {
             name: instance.unwrap_or(&def.name).to_owned(),
-            value,
+            goal: def.goal,
             number,
             actions,
             instance: instance.map(str::to_owned),
@@ -960,6 +956,35 @@ pub fn line_words(
         });
     }
     lines
+}
+
+/// A result names notices raised by its changes, except for a roll, Done or Dismiss,
+/// whose sentence is about the notice it acted on. A later act may have ended the notice.
+fn result_notice<'a>(trackers: &'a Trackers, entries: &[Entry]) -> Option<&'a NoticeRef> {
+    if trackers.due() == 0 || super::head(entries)?.notice.is_some() {
+        return None;
+    }
+    entries
+        .iter()
+        .find_map(|entry| trackers.first_due.get(&entry.id))
+}
+
+fn with_notice(
+    said: Said<TrackerPress>,
+    trackers: &Trackers,
+    entries: &[Entry],
+) -> Said<TrackerPress> {
+    if result_notice(trackers, entries).is_some() {
+        said.choice(Choice::new(
+            MessageChoice::Link {
+                word: "Show notice",
+                hover: None,
+            },
+            TrackerPress::ShowNotice,
+        ))
+    } else {
+        said
+    }
 }
 
 /// The Trackers view's footer messages, made before the body runs: why its last act recorded
@@ -1005,17 +1030,16 @@ pub fn set_lines<'f>(
             let words =
                 super::result_words(&trackers.rules, &trackers.ledger, &trackers.state, entries);
             shown.outcome(frame, |_| {
-                Said::new(words)
-                    .undo(UndoStep::act(label.as_str()).pressed_as(TrackerPress::UndoSet))
-                    .into()
+                let said = Said::new(words)
+                    .undo(UndoStep::act(label.as_str()).pressed_as(TrackerPress::UndoSet));
+                with_notice(said, trackers, entries).into()
             })
         })
         .collect()
 }
 
-/// The room a view gives the kept result: `Whole` offers every choice (Trackers), `Short` only
-/// the result and its Undo (a DM screen tile, whose body must keep its room); `Add to Timeline`
-/// stays on Trackers.
+/// Both sizes offer Undo and a link to a notice the result names while it is due.
+/// Only Trackers itself offers `Add to Timeline`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Room {
     Whole,
@@ -1082,6 +1106,7 @@ pub fn kept<'f>(
         None => {
             let said = Said::new(words.clone())
                 .undo(UndoStep::act(label.as_str()).pressed_as(TrackerPress::UndoAct));
+            let said = with_notice(said, trackers, entries);
             match room {
                 Room::Whole => said
                     .choice(Choice::new(

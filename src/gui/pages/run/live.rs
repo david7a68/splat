@@ -149,9 +149,9 @@ pub(super) fn render(
     let header_sheet = header::sheet_in_header(run, roster_width, window).is_some();
     let notice = live_notice(run, header_sheet, roster_width, window, cx);
     let messages = footer::messages(run, false, cx);
-    let compact = hide_panel.then(|| panel::compact_actions(run, cx));
     let main =
         kit::v_flex()
+            .relative()
             .h_full()
             .w(roster_width)
             .flex_none()
@@ -221,7 +221,11 @@ pub(super) fn render(
                         )
                     }),
             )
-            .children(compact)
+            .when(hide_panel, |page| {
+                page.child(kit::layer::room_start(px(0.0)))
+                    .child(panel::compact_actions(run, roster_width, window, cx))
+                    .child(kit::layer::room_end())
+            })
             .when(matches!(run.panel, Panel::Log | Panel::Encounter), |page| {
                 let scroll = root.pages.run.panel_scroll(&format!(
                     "run-panel-body-{:?}-{}",

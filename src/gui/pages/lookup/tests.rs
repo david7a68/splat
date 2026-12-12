@@ -541,8 +541,7 @@ fn nothing_found_offers_new_entries() {
         shell.read_app(|app| app.lookup.new_name()).is_none(),
         "an entry has the name"
     );
-    // In the narrowest window a long name wraps the line: a wrapped action starts its line at
-    // the text edge, as the first does (`kit::button::line`).
+    // Even a long name leaves both actions on one line. Each keeps its full accessible name.
     let mut shell = Shell::with_size(
         "lookup-new",
         Seed::Campaign,
@@ -559,11 +558,10 @@ fn nothing_found_offers_new_entries() {
         .bounds(&format!("New location “{name}”"))
         .expect("New location for the long name");
     assert!(
-        place.top() >= npc.bottom(),
-        "the line wraps at 960 px: {npc:?} {place:?}"
+        place.top() == npc.top() && place.left() == npc.right() + crate::gui::theme::S,
+        "the actions share one line at 960 px: {npc:?} {place:?}"
     );
-    // An action wider than a whole line ends at the panel's text edge, where Clear ends, its
-    // words cut with "…"; the whole words are its hover (`kit::Button::fit`).
+    // Both targets end inside the panel's text edge, where Clear ends.
     let edge = shell.expect_bounds("Clear", "Clear").right();
     for action in [npc, place] {
         assert!(
@@ -579,7 +577,7 @@ fn nothing_found_offers_new_entries() {
     });
     shell.wait(std::time::Duration::from_secs(1));
     assert!(tipped(&mut shell), "the hover shows the whole words");
-    shell.capture("lookup-new__02-line-wraps__960x1080");
+    shell.capture("lookup-new__02-long-name__960x1080");
 }
 
 /// A World entry of `kind` at `path` in the open campaign.

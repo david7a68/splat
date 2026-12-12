@@ -15,56 +15,76 @@ pub(crate) mod tests;
 use crate::design::memo::Revision;
 use crate::design::outcome::{PaneFrame, fault_words, plain::fault_tone};
 use crate::gui::theme::{
-    Density, HAIRLINE_WIDTH, L, M, PANEL_MIN_WIDTH, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors,
+    Density, FOCUS_WIDTH, HAIRLINE_WIDTH, L, M, RADIUS_CONTROL, S, Type, XS, colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
+use crate::trackers::ledger::NoticeRef;
 use crate::trackers::view::{
-    Act, Asked, AskedIn, Asker, DueRow, HouseRuleStep, LineWords, MAKE_HOUSE_RULE, RULES_ROUTE,
-    TrackerLine, house_rule_step,
+    Act, ActOn, Asked, AskedIn, Asker, DueRow, HouseRuleStep, LineWords, MAKE_HOUSE_RULE,
+    RULES_ROUTE, TrackerLine, TrackerPress, house_rule_step,
 };
 use crate::trackers::{TrackerFault, Trackers};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     ScrollHandle, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
-use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::cell::Cell;
+use std::collections::HashSet;
 use std::rc::Rc;
-
-/// The placeholder of an amount field (`amount_in_place`).
-pub(crate) const AMOUNT: &str = "Amount";
 
 /// The placeholder of a line's value field, and the start of its value button's name.
 pub(crate) const SET_VALUE: &str = "Set value";
 
-/// What a value button takes around its number: a quiet button's padding and its frame.
-fn value_chrome() -> Pixels {
-    S * 2.0 + HAIRLINE_WIDTH * 2.0
+/// Both the button and its amount field wrap as one item of the same width.
+fn action_slot(width: Pixels) -> gpui::Div {
+    kit::flex_row().w(width).max_w_full()
+}
+
+pub(crate) fn quick_button(button: kit::Button, width: Option<Pixels>) -> AnyElement {
+    let button = button.fit();
+    match width {
+        Some(width) => action_slot(width)
+            .child(button.full_width())
+            .into_any_element(),
+        None => button.into_any_element(),
+    }
 }
 
 /// An action's amount field in its button's place, in every view that offers it (Trackers, a DM
 /// screen tile): the action's name, then the field, at a button's height. The name stays while
 /// the DM types, so the DM sees which action gets the amount.
-pub(crate) fn amount_in_place(words: &str, field: kit::TextField) -> gpui::AnyElement {
-    kit::flex_row()
-        .flex_none()
+pub(crate) fn amount_in_place(
+    window: &Window,
+    words: &str,
+    field: kit::TextField,
+    width: Pixels,
+) -> AnyElement {
+    let field = field
+        .placeholder("Amount")
+        .name(words.to_owned())
+        .tight()
+        .width(measure::amount_width(window));
+    action_slot(width)
         .items_center()
         .gap(S)
         .h(Density::Read.control())
-        .child(kit::text(Type::Strong, colors().text, words.to_owned()))
-        .child(field)
+        .child(
+            kit::text::one_line(Type::Strong, colors().text, words.to_owned())
+                .flex_1()
+                .min_w_0(),
+        )
+        .child(div().flex_none().child(field))
         .into_any_element()
 }
+
 /// This area's GPUI-only state, kept in `root.pages.trackers`.
 #[derive(Default)]
 pub struct State {
     /// What the view worked out for the trackers' revision: the Due rows' words, each tracker's
     /// lines and the panel's columns.
     laid: Option<Laid>,
-    /// The widest value slot since the definitions were read: an Undo that takes `1000` back to
-    /// `999` keeps the room. It ends when the trackers' keys change.
-    widest_value: Pixels,
-    widest_keys: Vec<String>,
+    /// A rail or result link, consumed once by the next layout in either host.
+    jump: Option<NoticeRef>,
     /// `More trackers` is open.
     more_open: bool,
     /// The view's scroll, which opens at its top when Trackers comes into view.
@@ -83,200 +103,180 @@ pub struct State {
     pub(crate) history_shown: history::Shown,
 }
 
-/// What the hold keeps between frames: each quick action's top in the last frame, the pressed
-/// action and its top at the press (with the frames it still holds), and the blank room after
-/// the content that lets a short view scroll to keep the action where it was.
+/// Every quick action moves by the same amount when notices come or go. Measure one
+/// point just above the trackers, after the heading and its space, for the whole view.
 #[derive(Default)]
 struct Hold {
-    tops: RefCell<HashMap<String, Pixels>>,
-    held: RefCell<Option<Held>>,
+    top: Cell<Pixels>,
+    held: Cell<Option<Held>>,
+    /// Extra height after the content so even a short view can keep the action in place.
     room: Cell<Pixels>,
 }
 
+#[derive(Clone, Copy)]
 struct Held {
-    action: String,
     top: Pixels,
-    /// Frames left in which a change is still the press's own.
     frames: u8,
 }
 
-/// How many frames after its press a change may come and still be the press's own: the shell
-/// applies an act after the view drew.
-const CHANGE_FRAMES: u8 = 4;
-
 impl Hold {
-    /// The DM pressed `action`: hold it where the last frame drew it.
-    fn press(&self, action: &str) {
-        let top = self.tops.borrow().get(action).copied();
-        *self.held.borrow_mut() = top.map(|top| Held {
-            action: action.to_owned(),
-            top,
-            frames: CHANGE_FRAMES,
-        });
+    fn press(&self) {
+        // A press is applied after the view draws. Stop waiting after a few frames if it
+        // changes no notice, so a later scroll belongs to the DM.
+        self.held.set(Some(Held {
+            top: self.top.get(),
+            frames: 4,
+        }));
     }
 
-    /// A frame begins: an old hold ends.
-    fn frame(&self) {
-        let mut held = self.held.borrow_mut();
-        if let Some(hold) = held.as_mut() {
-            hold.frames = hold.frames.saturating_sub(1);
-            if hold.frames == 0 {
-                *held = None;
-            }
+    fn frame(&self, scroll: &ScrollHandle) {
+        if let Some(held) = self.held.get() {
+            self.held.set((held.frames > 1).then_some(Held {
+                frames: held.frames - 1,
+                ..held
+            }));
+        } else if self.room.get() > px(0.0) {
+            // As the DM scrolls back up, give back the room no longer in use.
+            let spare = scroll.max_offset().y + scroll.offset().y;
+            self.room.set(if scroll.offset().y == px(0.0) {
+                px(0.0)
+            } else {
+                (self.room.get() - spare).clamp(px(0.0), self.room.get())
+            });
         }
     }
 
-    /// With no hold, the blank room is only what the view's place still needs: the part of the
-    /// scroll past the content. A view the DM scrolled back up loses the room it no longer shows.
-    fn fit_room(&self, scroll: &ScrollHandle) {
-        let room = self.room.get();
-        if room <= px(0.0) || self.held.borrow().is_some() {
-            return;
-        }
-        let past = -scroll.offset().y - (scroll.max_offset().y - room);
-        self.room.set(past.clamp(px(0.0), room));
-    }
-
-    /// `action` was laid out at `top`: when it is the held one and it moved, the view scrolls
-    /// by as much, adding blank room after the content where it is too short to scroll. One
-    /// correction ends the hold, so a later scroll of the DM's stays theirs.
-    fn seen(&self, action: &str, top: Pixels, scroll: &ScrollHandle, window: &mut Window) {
-        self.tops.borrow_mut().insert(action.to_owned(), top);
-        let mut held = self.held.borrow_mut();
-        let Some(hold) = held.as_ref().filter(|hold| hold.action == action) else {
-            return;
-        };
-        let moved = top - hold.top;
+    fn seen(&self, top: Pixels, scroll: &ScrollHandle, window: &mut Window) {
+        self.top.set(top);
+        let Some(held) = self.held.get() else { return };
+        let moved = top - held.top;
         if moved.abs() < px(0.5) {
             return;
         }
-        *held = None;
+        self.held.set(None);
         let offset = scroll.offset();
         let wanted = (offset.y - moved).min(px(0.0));
-        let short = -wanted - scroll.max_offset().y;
-        if short > px(0.0) {
-            self.room.set(self.room.get() + short);
+        // A zero maximum scroll can hide spare space. Measure the actual column so the
+        // gap covers both that space and the distance the action needs to move.
+        if wanted == px(0.0) {
+            self.room.set(px(0.0));
+        } else if let Some(content) = scroll.bounds_for_item(0) {
+            let short = scroll.bounds().size.height - content.size.height - wanted;
+            self.room.set((self.room.get() + short).max(px(0.0)));
         }
         scroll.set_offset(gpui::point(offset.x, wanted));
         window.refresh();
     }
 }
 
-/// One tracker as laid: its key, its name over its lines (a tracker with `per`), its lines with
-/// their names as the column shows them, and whether its actions stand beside its values.
+/// The lines stand above their actions, so a wider number never moves a button.
 struct TrackerView {
     key: String,
     title: Option<String>,
     pin: bool,
-    lines: Vec<(LineWords, String)>,
-    beside: bool,
-    /// Each quick action's label, by its place in `quick`.
-    labels: Vec<String>,
+    lines: Vec<LineWords>,
+    /// Each action keeps its width when the keyboard gives it a thicker border.
+    action_widths: Vec<Pixels>,
 }
 
 struct Laid {
     revision: Revision,
-    room: Pixels,
     due: Vec<DueRow>,
     trackers: Vec<TrackerView>,
-    name: Pixels,
-    value: Pixels,
+    /// Keep the current numbers on one right edge, even beside a goal.
+    goal: Pixels,
 }
 
-/// The most of a line that its name column takes, so the value and an action keep room.
-const NAME_SHARE: f32 = 0.4;
-
-/// The room inside the panel: its width less the view's sides and the scroll bar's lane.
-fn panel_room(panel: Option<Pixels>) -> Pixels {
-    panel.unwrap_or(PANEL_MIN_WIDTH) - M * 2.0 - SCROLL_BAR_WIDTH
-}
-
-/// Lay the view out for the trackers' revision and the panel's room: once per change, never on
-/// a quiet frame.
-fn lay(state: &mut State, trackers: &Trackers, room: Pixels, window: &Window) {
+fn lay(state: &mut State, trackers: &Trackers, window: &Window) {
     let revision = trackers.revision();
     if state
         .laid
         .as_ref()
-        .is_some_and(|laid| laid.revision == revision && laid.room == room)
+        .is_some_and(|laid| laid.revision == revision)
     {
         return;
     }
-    let (rules, values) = (&trackers.rules, &trackers.state);
-    let due = crate::trackers::view::due_rows(trackers);
-    let keys: Vec<String> = rules.trackers.iter().map(|t| t.key.clone()).collect();
-    if keys != state.widest_keys {
-        state.widest_keys = keys;
-        state.widest_value = px(0.0);
-    }
-    let (mut name, mut value) = (px(0.0), state.widest_value);
-    let mut pairs = Vec::new();
-    let mut words = Vec::new();
-    for tracker in &rules.trackers {
-        let Ok(def) = &tracker.def else { continue };
-        let indent = if def.per.is_empty() { px(0.0) } else { L };
-        let lead: Pixels = def
-            .quick
-            .iter()
-            .take(2)
-            .enumerate()
-            .map(|(at, quick)| {
-                let gap = if at == 0 { px(0.0) } else { S };
-                gap + measure::button_width(window, &quick.label, false)
+    let rules = &trackers.rules;
+    let mut goal = px(0.0);
+    let rows = rules
+        .trackers
+        .iter()
+        .filter_map(|tracker| {
+            let def = tracker.def.as_ref().ok()?;
+            if let Some(end) = def.goal {
+                goal =
+                    goal.max(measure::width(window, Type::Small, &format!("/ {end}")).ceil() + XS);
+            }
+            Some(TrackerView {
+                key: tracker.key.clone(),
+                title: (!def.per.is_empty()).then(|| def.name.clone()),
+                pin: def.pin,
+                lines: crate::trackers::view::line_words(rules, &trackers.state, &tracker.key, def),
+                action_widths: def
+                    .quick
+                    .iter()
+                    .map(|quick| {
+                        if quick.asks() {
+                            measure::amount_slot(window, &quick.label)
+                        } else {
+                            measure::width(window, Type::Body, &quick.label).ceil()
+                                + (M + FOCUS_WIDTH) * 2.0
+                        }
+                    })
+                    .collect(),
             })
-            .fold(px(0.0), |a, b| a + b);
-        pairs.push(lead);
-        for instance in def.instances() {
-            let line = instance.unwrap_or(&def.name);
-            name = name.max(indent + measure::width(window, Type::Body, line));
-            let slot = crate::trackers::view::value_slot(
-                values.value(rules, &tracker.key, instance),
-                def.goal,
-            );
-            // The value is a quiet button's words (`Set value`), in the body type.
-            value = value
-                .max(measure::width(window, Type::Numeral, &slot))
-                .max(measure::width(window, Type::Body, &slot));
-        }
-        words.push((tracker, def, indent));
-    }
-    let name = name.min(room * NAME_SHARE);
-    state.widest_value = value;
-    // The line's parts and the gaps between them: name, S, value, S, then the actions.
-    let used = name + value + S * 3.0;
-    let actions_room = room - used;
-    let trackers_laid = words
-        .into_iter()
-        .zip(pairs)
-        .map(|((tracker, def, indent), lead)| TrackerView {
-            key: tracker.key.clone(),
-            title: (!def.per.is_empty()).then(|| def.name.clone()),
-            pin: def.pin,
-            lines: crate::trackers::view::line_words(rules, values, &tracker.key, def)
-                .into_iter()
-                .map(|line| {
-                    let fitted = measure::fit_words(window, Type::Body, &line.name, name - indent);
-                    (line, fitted)
-                })
-                .collect(),
-            beside: lead <= actions_room,
-            labels: def.quick.iter().map(|quick| quick.label.clone()).collect(),
         })
         .collect();
     state.laid = Some(Laid {
         revision,
-        room,
-        due,
-        trackers: trackers_laid,
-        name,
-        value: value + value_chrome(),
+        due: crate::trackers::view::due_rows(trackers),
+        trackers: rows,
+        goal,
     });
 }
 
-/// Trackers in Lookup's panel: its title line (Back while Lookup holds something, Close), the
-/// search field that leaves Trackers for a search, and the view.
-/// Trackers as Lookup's view: in the side panel (`tile` is `None`), or in the DM screen's Lookup
-/// tile, `tile` wide, under the tile's title line, with no Close and no sides of its own.
+/// Both the rail and a result can bring a notice into the window's one Trackers view.
+/// An explicit jump ends the quick action's hold even when Trackers is already open.
+pub(crate) fn show(root: &mut SplatRoot, notice: Option<NoticeRef>) {
+    match root.app.lookup.place() {
+        crate::lookup::Place::Arranged => return,
+        crate::lookup::Place::Tile => {}
+        _ => root.app.notes_give_way(),
+    }
+    root.app.lookup.show_trackers();
+    let state = &mut root.pages.trackers;
+    state.jump = notice;
+    state.start_at_top();
+}
+
+impl State {
+    fn start_at_top(&mut self) {
+        self.hold.held.take();
+        self.hold.room.set(px(0.0));
+        self.scroll.set_offset(gpui::Point::default());
+    }
+}
+
+/// A ticket belongs to the result, whichever copy of that result the DM pressed.
+pub(crate) fn press_footer(
+    root: &mut SplatRoot,
+    from: AskedIn,
+    press: TrackerPress,
+    ticket: &crate::design::results::Ticket,
+) {
+    if press == TrackerPress::UndoAct
+        && root.app.trackers.result_origin() == Some(&AskedIn::Trackers)
+        && matches!(root.app.trackers.newest_on(), Some(ActOn::Pressed(_)))
+    {
+        root.pages.trackers.hold.press();
+    }
+    let asker = root.app.trackers.asker(from);
+    if let Some(notice) = root.app.trackers.press_footer(press, ticket, asker) {
+        show(root, Some(notice));
+    }
+}
+
+/// The title, search and Trackers view. The DM screen’s Lookup tile has its own sides and no Close.
 pub(crate) fn render_view(
     root: &mut SplatRoot,
     tile: Option<Pixels>,
@@ -318,12 +318,7 @@ pub(crate) fn render_view(
         .on_change(kit::on_edit(cx, |root, words: &str| {
             root.app.lookup.search_from_trackers(words);
         }));
-    // The view's sides and its room for its rows: the panel's, or the tile's (its text edge is
-    // the tile's).
-    let (sides, room) = match tile {
-        Some(width) => (px(0.0), width - SCROLL_BAR_WIDTH),
-        None => (M, panel_room(root.side_width(window, cx))),
-    };
+    let sides = if tile.is_some() { px(0.0) } else { M };
     kit::v_flex()
         .size_full()
         .when(tile.is_none(), |view| view.pt(M))
@@ -340,16 +335,15 @@ pub(crate) fn render_view(
             div()
                 .flex_1()
                 .min_h_0()
-                .child(render_body(root, room, sides, window, cx)),
+                .child(render_body(root, sides, window, cx)),
         )
         .into_any_element()
 }
 
 /// The view itself, without Lookup's title line and search: the empty state, a file that cannot
-/// be read, or the trackers, then the message footer. `room` is the rows' width inside `sides`.
+/// be read, or the trackers, then the message footer.
 pub(crate) fn render_body(
     root: &mut SplatRoot,
-    room: Pixels,
     sides: Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -381,18 +375,10 @@ pub(crate) fn render_body(
             .into_any_element()
     } else {
         if root.app.lookup.take_trackers_from_top() {
-            root.pages
-                .trackers
-                .scroll
-                .set_offset(gpui::point(px(0.0), px(0.0)));
-            root.pages.trackers.hold.room.set(px(0.0));
+            root.pages.trackers.start_at_top();
         }
-        root.pages.trackers.hold.frame();
-        root.pages
-            .trackers
-            .hold
-            .fit_room(&root.pages.trackers.scroll);
-        body(root, room, window, cx)
+        root.pages.trackers.hold.frame(&root.pages.trackers.scroll);
+        body(root, window, cx)
     };
     let scroll = root.pages.trackers.scroll.clone();
     let room = root.pages.trackers.hold.room.get();
@@ -435,9 +421,7 @@ fn footer(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) ->
         lines,
         kit::messages::handler(cx, |root, press, _, cx| {
             if let Some(ticket) = &press.ticket {
-                // The ticket says the line is the one drawn; the press carries its owner.
-                let asker = root.app.trackers.asker(AskedIn::Trackers);
-                root.app.trackers.press_footer(press.id, ticket, asker);
+                press_footer(root, AskedIn::Trackers, press.id, ticket);
                 cx.notify();
             }
         }),
@@ -450,13 +434,9 @@ fn fault_message(fault: &TrackerFault, small: bool) -> kit::Message {
     if small { message.small() } else { message }
 }
 
-fn body(
-    root: &mut SplatRoot,
-    room: Pixels,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let trackers = &root.app.trackers;
+    let jump = root.pages.trackers.jump.take();
     if let Some(error) = &trackers.unreadable {
         let fault = TrackerFault::LedgerUnreadable(error.clone());
         let mut message = fault_message(&fault, false).action(
@@ -482,7 +462,7 @@ fn body(
             .child(fault_message(&fault, false))
             .into_any_element();
     }
-    lay(&mut root.pages.trackers, &root.app.trackers, room, window);
+    lay(&mut root.pages.trackers, &root.app.trackers, window);
     let focus = root.app.trackers.take_focus_asking(&AskedIn::Trackers);
     let trackers = &root.app.trackers;
     let state = &root.pages.trackers;
@@ -500,8 +480,12 @@ fn body(
     }
     if !laid.due.is_empty() {
         column = column.child(kit::group_heading("Due", laid.due.len(), banner.is_none()));
-        for row in &laid.due {
-            column = column.child(due_row(trackers, row, cx));
+        for (at, row) in laid.due.iter().enumerate() {
+            if at > 0 {
+                column = column.child(kit::rule().my(XS));
+            }
+            let jump = jump.as_ref() == Some(&row.notice.id);
+            column = column.child(due_row(trackers, row, jump, window, cx));
         }
     }
     // Only a field opened on Trackers is drawn here; one open in a tile stays the tile's.
@@ -517,17 +501,17 @@ fn body(
             0,
             laid.due.is_empty() && banner.is_none(),
         ));
-        for tracker in pinned {
-            column = column.child(tracker_lines(
-                laid,
-                tracker,
-                &asking,
-                focus,
-                (&state.hold, &state.scroll, &asker),
-                window,
-                cx,
-            ));
-        }
+    }
+    let (hold, scroll) = (state.hold.clone(), state.scroll.clone());
+    column = column.child(
+        kit::gap(px(0.0)).child(kit::on_prepaint(move |bounds, window, _| {
+            hold.seen(bounds.top(), &scroll, window);
+        })),
+    );
+    for tracker in pinned {
+        column = column.child(tracker_lines(
+            laid, tracker, &asking, focus, &asker, window, cx,
+        ));
     }
     let more: Vec<&TrackerView> = laid.trackers.iter().filter(|t| !t.pin).collect();
     if !more.is_empty() {
@@ -545,13 +529,7 @@ fn body(
         if open {
             for tracker in more {
                 column = column.child(tracker_lines(
-                    laid,
-                    tracker,
-                    &asking,
-                    focus,
-                    (&state.hold, &state.scroll, &asker),
-                    window,
-                    cx,
+                    laid, tracker, &asking, focus, &asker, window, cx,
                 ));
             }
         }
@@ -587,7 +565,7 @@ pub(crate) fn section_heading(
         .gap(XS)
         .mt(L)
         .min_h(Density::Read.control())
-        .rounded(crate::gui::theme::RADIUS_CONTROL)
+        .rounded(RADIUS_CONTROL)
         .cursor_pointer()
         .hover(|s| s.bg(c.hover))
         .aria_expanded(open)
@@ -599,26 +577,48 @@ pub(crate) fn section_heading(
         .child(kit::label(title.to_owned(), count))
         .on_click(on_click);
     let heading = kit::named_target(heading, gpui::Role::Button, title.to_owned());
-    kit::target(heading, kit::button::element_name(&id))
+    let heading = kit::target(heading, kit::button::element_name(&id));
+    kit::focus::stop(heading, id, None, kit::focus::Ring::Border)
 }
 
 /// One Due row: its words, its rolls with why each is blocked, the rolls' results, a check for
 /// each proposed change, then `Done` and the row's menu (`Dismiss`, `Dismiss all`) at its end.
-fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+fn due_row(
+    trackers: &Trackers,
+    row: &DueRow,
+    jump: bool,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> impl IntoElement {
     // Each press carries the owner the row was drawn for (`trackers::view::Asker`).
     let asker = trackers.asker(AskedIn::Trackers);
     let parts = &row.parts;
     // By the notice, not the row's place: a control keeps its id (and its focus) when a row
     // above it goes.
     let notice = match &row.notice.id {
-        crate::trackers::ledger::NoticeRef::Value { change, at } => format!("{change}-{at}"),
-        crate::trackers::ledger::NoticeRef::Day { mark, day } => format!("{mark}-day-{day}"),
+        NoticeRef::Value { change, at } => format!("{change}-{at}"),
+        NoticeRef::Day { mark, day } => format!("{mark}-day-{day}"),
     };
     let id = |part: &str| ElementId::Name(format!("trackers-due-{notice}-{part}").into());
+    // Give each control its own stable handle. A blocked roll is still a Tab stop for its
+    // reason, but a jump skips it.
+    let first = parts.rolls.iter().position(|roll| roll.blocked.is_none());
+    let mut handle = |id: &ElementId, chosen: bool, cx: &mut gpui::App| {
+        let focus = kit::focus::own_handle(id, window, cx);
+        // A notice can be taller than its tile. Reveal the chosen control itself.
+        let reveal = (jump && chosen).then(|| {
+            window.focus(&focus, cx);
+            kit::reveal::Align::Least
+        });
+        (focus, reveal)
+    };
+    let done = id("done");
+    let (done_focus, reveal) = handle(&done, first.is_none() && parts.checks.is_empty(), cx);
     let finish = {
         let (done_notice, ticks, done_by) =
             (row.notice.clone(), parts.ticks.clone(), asker.clone());
-        let done = kit::Button::quiet(id("done"), parts.finish.clone())
+        let done = kit::Button::quiet(done, parts.finish.clone())
+            .focus_handle(&done_focus)
             .name(parts.done_name.clone())
             .density(Density::Read)
             .on_click(kit::clicked(cx, move |root| {
@@ -658,30 +658,40 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
             .gap(XS)
             .child(done)
             .child(menu)
+            .children(reveal.map(kit::reveal::reveal))
     };
     let words = kit::body_text(parts.words.clone());
-    let plain = parts.rolls.is_empty() && parts.checks.is_empty() && parts.results.is_none();
+    let plain = parts.rolls.is_empty() && parts.checks.is_empty() && parts.other_results.is_empty();
     let mut block = kit::v_flex().gap(XS).pb(XS);
     if plain {
         return block.child(
             kit::flex_row()
                 .items_end()
                 .gap(S)
-                .child(words.flex_1().min_w_0())
+                .child(words.flex_1().min_w_0().pb(XS))
                 .child(finish),
         );
     }
     block = block.child(words);
-    for (slot, ((label, reason), table)) in parts.rolls.iter().zip(&row.tables).enumerate() {
-        let (notice, table, rolled_by) = (row.notice.clone(), table.clone(), asker.clone());
+    let results = |lines: &[String]| {
+        kit::v_flex()
+            .pl(L)
+            .children(lines.iter().cloned().map(kit::body_text))
+    };
+    for (slot, roll) in parts.rolls.iter().enumerate() {
+        let (notice, table, rolled_by) = (row.notice.clone(), roll.table.clone(), asker.clone());
+        let roll_id = id(&format!("roll-{slot}"));
+        let (focus, reveal) = handle(&roll_id, first == Some(slot), cx);
         block = block.child(
             kit::wrapping_row()
                 .gap(S)
                 .child(
-                    kit::Button::secondary(id(&format!("roll-{slot}")), label.clone())
+                    kit::Button::secondary(roll_id, roll.label.clone())
+                        .focus_handle(&focus)
+                        .fit()
                         .icon(icons::DICE)
                         .density(Density::Read)
-                        .blocked(*reason)
+                        .blocked(roll.blocked)
                         .on_click(kit::clicked(cx, move |root| {
                             root.app.trackers.press_in_view(
                                 Act::Roll(notice.clone(), table.clone()),
@@ -689,73 +699,59 @@ fn due_row(trackers: &Trackers, row: &DueRow, cx: &mut Context<SplatRoot>) -> im
                             );
                         })),
                 )
-                .children(reason.map(kit::secondary_text)),
+                .children(roll.blocked.map(kit::secondary_text))
+                .children(reveal.map(kit::reveal::reveal)),
         );
+        if !roll.results.is_empty() {
+            block = block.child(results(&roll.results));
+        }
     }
-    if let Some(results) = &parts.results {
-        block = block.child(
-            kit::v_flex()
-                .pl(L)
-                .children(results.lines().map(|line| kit::body_text(line.to_owned()))),
-        );
+    if !parts.other_results.is_empty() {
+        block = block.child(results(&parts.other_results));
     }
     for (slot, (words, tick)) in parts.checks.iter().zip(&parts.ticks).enumerate() {
         let on = trackers.ticked(tick);
         let tick = tick.clone();
-        block = block.child(
-            kit::Checkbox::new(id(&format!("check-{slot}")), words.clone(), on).on_click(
-                kit::clicked(cx, move |root| {
-                    let on = root.app.trackers.ticked(&tick);
-                    root.app.trackers.set_ticked(&tick, !on);
-                }),
-            ),
-        );
+        let check = id(&format!("check-{slot}"));
+        let (focus, reveal) = handle(&check, first.is_none() && slot == 0, cx);
+        let checkbox = kit::Checkbox::new(check, words.clone(), on)
+            .focus_handle(&focus)
+            .on_click(kit::clicked(cx, move |root| {
+                let on = root.app.trackers.ticked(&tick);
+                root.app.trackers.set_ticked(&tick, !on);
+            }));
+        block = block.child(kit::reveal::revealed(checkbox, reveal));
     }
     block.child(kit::flex_row().justify_end().child(finish))
 }
 
-/// A tracker's lines: its name over them (a tracker with `per`), then one line for each, each in
-/// the panel's columns: the name, the value, and its actions beside the value when its first two
-/// fit there, else on the rows under it from the name's edge. An action that asks for an amount
-/// has the amount field in its place while it asks.
+/// One name and value above each group of quick actions, also for an instance under a title.
 fn tracker_lines(
     laid: &Laid,
     tracker: &TrackerView,
     asking: &Option<(Asked, String)>,
     focus: bool,
-    held: (&Rc<Hold>, &ScrollHandle, &Asker),
+    asker: &Asker,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
-    let (hold, scroll, asker) = held;
     let indent = if tracker.title.is_some() { L } else { px(0.0) };
-    let mut block = kit::v_flex().pb(XS);
+    let mut block = kit::v_flex().pb(S);
     if let Some(title) = &tracker.title {
         block = block.child(
             div()
                 .min_h(Density::Read.control())
                 .flex()
                 .items_center()
-                .child(kit::text::one_line(Type::Body, c.text, title.clone())),
+                .child(kit::text(Type::Strong, c.text, title.clone())),
         );
     }
-    for (line, (words, fitted)) in tracker.lines.iter().enumerate() {
-        let key = tracker.key.clone();
-        let name = div()
-            .id(ElementId::Name(
-                format!("trackers-name-{}-{line}", tracker.key).into(),
-            ))
-            .w(laid.name - indent)
-            .flex_none()
-            .ty(Type::Body)
-            .text_color(c.text)
-            .whitespace_nowrap()
-            .overflow_hidden()
-            .child(fitted.clone())
-            .when(*fitted != words.name, |name| {
-                name.tooltip(kit::tooltip::tip(words.name.clone().into()))
-            });
+    for words in &tracker.lines {
+        let key = &tracker.key;
+        let name = kit::text(Type::Strong, c.text, words.name.clone())
+            .flex_1()
+            .min_w_0();
         // The value is a button: a press opens its field in its place, with the value in it.
         // A line that `per` names twice draws the field once, on its first line.
         let this_line = TrackerLine {
@@ -799,34 +795,43 @@ fn tracker_lines(
                 .into_any_element()
         } else {
             let (number, by) = (words.number, asker.clone());
-            div()
-                .w(laid.value)
+            let description = words
+                .goal
+                .map_or_else(|| number.to_string(), |goal| format!("{number} / {goal}"));
+            let button = kit::h_flex()
+                .id(value_id.clone())
                 .flex_none()
-                .flex()
-                .justify_end()
-                .child(
-                    kit::Button::quiet(value_id, words.value.clone())
-                        .plain()
-                        .name(value_name)
-                        .hint(SET_VALUE)
-                        .density(Density::Read)
-                        .on_click(cx.listener(move |root, _, _, cx| {
-                            root.app
-                                .trackers
-                                .ask_value(this_line.clone(), number, by.clone());
-                            cx.notify();
-                        })),
-                )
-                .into_any_element()
+                .h(Density::Read.control())
+                .px(XS - FOCUS_WIDTH)
+                .border(FOCUS_WIDTH)
+                .border_color(gpui::transparent_black())
+                .rounded(RADIUS_CONTROL)
+                .cursor_pointer()
+                .hover(|button| button.bg(c.hover))
+                .aria_description(description.clone())
+                .tooltip(kit::tooltip::tip(
+                    format!("{value_name} · {description}").into(),
+                ))
+                .child(kit::text(Type::Numeral, c.text, number.to_string()))
+                .child(div().w(laid.goal).when_some(words.goal, |slot, goal| {
+                    slot.pl(XS).child(kit::secondary_text(format!("/ {goal}")))
+                }))
+                .child(kit::icon(icons::EDIT, Type::Body, c.muted).ml(XS))
+                .on_click(kit::clicked(cx, move |root| {
+                    root.app
+                        .trackers
+                        .ask_value(this_line.clone(), number, by.clone());
+                }));
+            let button = kit::named_target(button, gpui::Role::Button, value_name);
+            let button = kit::target(button, kit::button::element_name(&value_id));
+            kit::focus::stop(button, value_id, None, kit::focus::Ring::Edge).into_any_element()
         };
-        let actions = words.actions.iter().map(|(at, named, action)| {
-            let label = tracker.labels.get(*at).cloned().unwrap_or_default();
-            let action = action.clone();
+        let actions = words.actions.iter().map(|(at, action)| {
             // A line that `per` names twice draws the field once, on its first line.
             let here = words.twin == 0
                 && asking
                     .as_ref()
-                    .is_some_and(|(asked, _)| asked.amount() == Some(&action));
+                    .is_some_and(|(asked, _)| asked.amount() == Some(action));
             let id = ElementId::Name(
                 format!(
                     "trackers-action-{key}-{}-{}-{at}",
@@ -835,28 +840,18 @@ fn tracker_lines(
                 )
                 .into(),
             );
-            let held_name = match &id {
-                ElementId::Name(name) => name.to_string(),
-                _ => String::new(),
-            };
+            let width = tracker.action_widths[*at];
             if here {
                 let typed = asking.as_ref().map_or(String::new(), |(_, t)| t.clone());
                 let field = kit::TextField::new(id, typed)
-                    .placeholder(AMOUNT)
-                    .name(label.clone())
-                    .tight()
-                    .width(measure::amount_width(window))
                     .focus(focus)
                     .on_change(kit::on_edit(cx, |root, words: &str| {
                         root.app.trackers.set_typed(&AskedIn::Trackers, words);
                     }))
                     // Enter is the press: the action keeps its place as a click's does.
-                    .on_enter(act(cx, {
-                        let held = held_name.clone();
-                        move |root| {
-                            root.pages.trackers.hold.press(&held);
-                            root.app.trackers.end_asking(&AskedIn::Trackers, true)
-                        }
+                    .on_enter(act(cx, |root| {
+                        root.pages.trackers.hold.press();
+                        root.app.trackers.end_asking(&AskedIn::Trackers, true)
                     }))
                     .on_escape(act(cx, |root| {
                         root.app.trackers.end_asking(&AskedIn::Trackers, false)
@@ -864,56 +859,36 @@ fn tracker_lines(
                     .on_blur(act(cx, |root| {
                         root.app.trackers.end_asking(&AskedIn::Trackers, false)
                     }));
-                return amount_in_place(&label, field);
+                return amount_in_place(window, &action.label, field, width);
             }
-            let (pressed, by) = (held_name.clone(), asker.clone());
-            let button = kit::Button::secondary(id, label)
-                .name(named.clone())
+            let by = asker.clone();
+            let action = action.clone();
+            let button = kit::Button::secondary(id, action.label.clone())
+                .plain()
+                .name(action.words(false))
                 .density(Density::Read)
                 .on_click(kit::clicked(cx, move |root| {
-                    root.pages.trackers.hold.press(&pressed);
+                    root.pages.trackers.hold.press();
                     root.app.trackers.press_quick(&action, by.clone());
                 }));
-            // Where the action is in each frame, for the hold.
-            let (hold, scroll) = (hold.clone(), scroll.clone());
-            div()
-                .relative()
-                .child(button)
-                .child(kit::on_prepaint(move |bounds, window, _| {
-                    hold.seen(&held_name, bounds.top(), &scroll, window)
-                }))
-                .into_any_element()
+            quick_button(button, Some(width))
         });
-        let actions: Vec<AnyElement> = actions.collect();
-        let has_actions = !actions.is_empty();
         let row = kit::h_flex()
             .gap(S)
             .pl(indent)
             .min_h(Density::Read.control())
             .child(name)
             .child(value);
-        if tracker.beside {
+        block = block.child(row);
+        if !words.actions.is_empty() {
             block = block.child(
-                row.items_start().child(
-                    kit::flex_row()
-                        .flex_wrap()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(S)
-                        .children(actions),
-                ),
+                kit::wrapping_row()
+                    .pl(indent)
+                    .pb(XS)
+                    .gap_x(S)
+                    .gap_y(XS)
+                    .children(actions),
             );
-        } else {
-            block = block.child(row).when(has_actions, |block| {
-                block.child(
-                    kit::flex_row()
-                        .flex_wrap()
-                        .pl(indent)
-                        .pb(XS)
-                        .gap(S)
-                        .children(actions),
-                )
-            });
         }
         if let Some(fault) = &words.fault {
             block = block.child(div().pl(indent).child(fault_message(fault, true)));

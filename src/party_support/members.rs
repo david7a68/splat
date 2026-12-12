@@ -1006,7 +1006,7 @@ pub fn read(root: &Path) -> Read {
         if !text.contains("splat_party") {
             continue;
         }
-        match Entry::parse(&relative, &plain(&text)) {
+        match Entry::read(&relative, &plain(&text)) {
             Ok(entry) => match (source(&entry, None), Values::of(&entry)) {
                 (Some(Source::ByHand { guest }), Ok(values)) => read.members.push(Member {
                     id: entry.id,
@@ -1032,7 +1032,16 @@ pub fn read(root: &Path) -> Read {
             },
             Err(error) => read.faults.push(Fault {
                 path: relative,
-                reason: format!("Splat cannot read this character: {error}"),
+                // Even a character that fails schema validation can have all its fields.
+                // Name the value with the same words the form would use.
+                reason: error
+                    .known
+                    .as_deref()
+                    .filter(|entry| entry.fields.contains_key("splat_character"))
+                    .and_then(|entry| Values::of(entry).err())
+                    .unwrap_or_else(|| {
+                        format!("Splat cannot read this character: {}", error.message)
+                    }),
                 copy_of: None,
             }),
         }

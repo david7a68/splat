@@ -623,6 +623,8 @@ fn run_add_creature() {
     shell.type_text("Ghost of the Mill");
     assert!(shell.read_run(|run| run.creature_add().made_up));
     shell.capture("run-add-creature__02-arrivals-made-up-needs-hp__1200x800");
+    let before_add = shell.expect_unclipped("id:run-creature-add");
+    let count_x = shell.expect_unclipped("New creature count").left();
 
     for (field, words) in [
         ("New creature HP", "22"),
@@ -634,6 +636,16 @@ fn run_add_creature() {
     }
     assert!(shell.read_run(|run| run.creature_add().blocked.is_none()));
     shell.capture("run-add-creature__03-arrivals-made-up-ready__1200x800");
+    assert_eq!(
+        (
+            shell.expect_unclipped("id:run-creature-add").top(),
+            shell
+                .expect_unclipped("New creature initiative total")
+                .left()
+        ),
+        (before_add.top(), count_x),
+        "the Add button stays in place and the first fields align"
+    );
 
     let before = count(&mut shell);
     shell.click("Add Ghost of the Mill to the initiative list");
@@ -840,6 +852,11 @@ fn run_add_creature() {
         clear_of_bar(&mut shell, name);
     }
     shell.capture("run-add-creature__02-arrivals-made-up-needs-hp__960x640");
+    assert_eq!(
+        shell.expect_unclipped("New creature AC").top(),
+        shell.expect_unclipped("New creature count").top(),
+        "Count, HP and AC fit in the first row"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1204,6 +1221,8 @@ fn run_lookup() {
     open_lookup(&mut shell);
     shell.type_text("fireball");
     assert!(shell.read_app(|app| app.lookup.match_count()) > 0);
+    shell.expect_unclipped("Cinder Dart +3");
+    shell.expect_no_target("id:run-compact-more", "all three actions fit");
     shell.capture("run-lookup__02-reading-spell-beside-run__1200x800");
 
     shell.press("ctrl-a");
@@ -1338,7 +1357,27 @@ fn run_lookup() {
     in_the_run(&mut shell);
     open_lookup(&mut shell);
     shell.type_text("fireball");
+    shell.expect_unclipped("Ember Burst DC 12");
+    shell.expect_no_target("Cinder Dart +3", "no partial button beside Lookup");
+    shell.expect_unclipped("1 more");
+    let caster = index(&mut shell, CASTER);
     shell.capture("run-lookup__02-reading-spell-beside-run__960x640");
+    shell.click("1 more");
+    let item = shell.expect_unclipped("Cinder Dart +3");
+    let edge = shell.read(|root| root.pages.run.roster_scroll.bounds().right());
+    assert!(
+        item.right() <= edge,
+        "the menu stays in the roster: {item:?}, {edge:?}"
+    );
+    shell.capture("run-lookup__02b-more-actions__960x640");
+    shell.click("Cinder Dart +3");
+    assert!(shell.lookup_open());
+    assert!(
+        shell.read_run(|run| run.armed.as_ref().is_some_and(|armed| {
+            armed.actor == caster && crate::rolls::link_label(&armed.link) == "Cinder Dart"
+        })),
+        "the menu arms the selected creature’s action"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1418,6 +1457,15 @@ fn column_resize() {
     assert_eq!(saved(&mut shell), None);
     let edge = shell.expect_bounds(splitter, "the panel splitter");
     assert_eq!(edge.center().x, natural);
+    on_run(&mut shell, Run::simulate_fresh_live_history);
+    let reason = shell.expect_unclipped("Nothing to undo: Nothing to undo");
+    let needed = shell.update(|_, window, _| {
+        kit::measure::exact_width(window, crate::gui::theme::Type::Small, "Nothing to undo")
+    });
+    assert!(
+        reason.size.width + px(0.5) >= needed,
+        "the whole reason fits beside Undo: {reason:?}, {needed:?}"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------

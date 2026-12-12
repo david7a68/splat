@@ -76,6 +76,10 @@ fn library_browse() {
     // A search opens its first result, which is the highlighted row.
     search(&mut shell, "dragon");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Dragon Orb"));
+    assert!(
+        shell.has_target("Copy to…") && !shell.has_text(|s| s.contains("to copy entries into.")),
+        "the copy restriction belongs to the disabled action"
+    );
     shell.capture("library-browse__02-search-dragon__1200x800");
     open_row(&mut shell, "Adult Black Dragon · ");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Adult Black Dragon"));
@@ -365,6 +369,17 @@ fn library_author() {
     assert_eq!(form(&mut shell).1, "");
     shell.click_through(&["Suggestions for Folder", "Creatures"]);
     shell.capture("library-author__10-new-entry-form__1200x800");
+    let preview = shell
+        .text_bounds(|s| s.starts_with("Will create "))
+        .expect("the destination");
+    let cancel = shell.expect_bounds("id:library-new-cancel", "Cancel");
+    let create = shell.expect_bounds("Create entry", "Create entry");
+    assert!(
+        preview.bottom() <= cancel.top()
+            && cancel.right() < create.left()
+            && cancel.center().y == create.center().y,
+        "the destination comes before both actions: {preview:?}, {cancel:?}, {create:?}"
+    );
     assert!(
         shell.shows_text("A monster or NPC with a stat block."),
         "the Kind field says what the chosen kind is"
@@ -512,11 +527,23 @@ fn library_scope() {
     assert_eq!(shell.library_search(), "fireball");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
     shell.expect_no_target("Show file", "the built-in Fireball stays open");
+    let total = shell.read_app(|app| crate::design::count(app.library.total(), "", ""));
+    shell.expect_bounds(
+        &format!("All entries {total}"),
+        "Browse keeps the scope total in the row’s accessible name during a search",
+    );
     shell.capture("library-scope__02-scope-everything__1200x800");
     open_row(&mut shell, "Fireball · Spell · Level 3 · Campaign");
     shell.expect_bounds("Show file", "the campaign's Fireball is open");
     shell.expect_bounds("id:library-back", "Back returns to the built-in Fireball");
+    shell.expect_no_target(
+        "Delete entry",
+        "Delete stays inside More even with room beside Copy",
+    );
     shell.capture("library-scope__03-campaign-fireball__1200x800");
+    shell.click("id:library-more");
+    shell.capture("library-scope__03b-delete-in-more__1200x800");
+    shell.press("escape");
     // Delete entry takes the campaign's Fireball away, with Undo; Undo puts its exact bytes back.
     let file = shell
         .read_app(|app| app.library.open_file())
@@ -529,7 +556,7 @@ fn library_scope() {
     };
     // A read-only file stays, as it does for Save, and the reason says so.
     set_mode(&file, 0o444);
-    shell.click("Delete entry");
+    reader_action(&mut shell, "Delete entry");
     let kept = file.is_file();
     if kept {
         set_mode(&file, 0o644);
@@ -542,7 +569,7 @@ fn library_scope() {
     let mut edited = bytes.clone();
     edited.extend_from_slice(b"\nA line a sync added.\n");
     splat_campaign::file_batch::outside::write(&file, &edited).unwrap();
-    shell.click("Delete entry");
+    reader_action(&mut shell, "Delete entry");
     assert_eq!(
         std::fs::read(&file).unwrap(),
         edited,
@@ -569,7 +596,7 @@ fn library_scope() {
         Some(&file),
         "the reload keeps the campaign's Fireball open"
     );
-    shell.click("Delete entry");
+    reader_action(&mut shell, "Delete entry");
     loaded(&mut shell);
     assert!(!file.exists(), "Delete entry removed {}", file.display());
     assert!(
@@ -710,12 +737,13 @@ fn library_scope() {
     library(&mut shell);
     search(&mut shell, "Ash Wraith");
     open_row(&mut shell, "Ash Wraith · ");
-    reader_action(&mut shell, "Compare in Lookup");
+    show_action(&mut shell, "Compare in Lookup");
     assert!(
-        says(&mut shell, crate::library::model::COMPARE_NEEDS_USE)
-            && in_lookup(&mut shell).is_none(),
-        "a creature Lookup cannot show waits, and says why"
+        says(&mut shell, crate::library::model::COMPARE_NEEDS_USE),
+        "the disabled Compare command says how to enable it"
     );
+    reader_action(&mut shell, "Compare in Lookup");
+    assert!(in_lookup(&mut shell).is_none(), "Compare stays blocked");
     // A second file with the creature's id and another name (a sync conflict): Lookup finds a
     // creature by its id, so Compare waits, and says why, until the two are separate entries.
     let wolf = package_folder(&mut shell).join("Creatures/Cinder Wolf.md");
@@ -984,6 +1012,10 @@ fn library_keys() {
         "Enter opens the row Down reached"
     );
     shell.capture("library-keys__01-down-and-enter__1200x800");
+    assert!(
+        !shell.has_text(|s| s.contains(crate::library::model::COMPARE_NEEDS_USE)),
+        "the comparison restriction belongs to the command in More"
+    );
     shell.press("up enter");
     assert_eq!(open(&mut shell), Some(first.clone()), "Up goes back a row");
     // The list's opens leave a trail: Back returns, Forward goes again.
@@ -1231,6 +1263,9 @@ fn library_find() {
     let mut shell = Shell::sized("library-find", Seed::Empty, 960.0, 1080.0);
     library(&mut shell);
     search(&mut shell, "fireball");
+    shell.click("Filter entries");
+    shell.capture("library-find__00-filter__960x1080");
+    shell.press("escape");
     open_row(&mut shell, "Fireball · ");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
     let edge = shell
@@ -1645,7 +1680,9 @@ Read the row for your class level. A slot is spent when you cast a spell of that
         let name = format!("reader-tables__01-wide-table-in-library__{w}x{h}");
         library(&mut shell);
         shell.type_in("id:library-new", "Spell Progression");
-        shell.click_through(&["Kind of entry", "Rule", "Create entry"]);
+        shell.click_through(&["Kind of entry", "Rule"]);
+        shell.capture(&format!("reader-tables__00-new-entry__{w}x{h}"));
+        shell.click("Create entry");
         loaded(&mut shell);
         assert_eq!(open_name(&mut shell).as_deref(), Some("Spell Progression"));
         assert!(
@@ -4475,7 +4512,7 @@ fn builtin_reader_text() {
 fn a_spell_description_link_comes_into_view_on_tab() {
     let mut shell = Shell::sized("library-spell-links", Seed::Campaign, 1200.0, 520.0);
     library(&mut shell);
-    scope(&mut shell, "All entries");
+    scope(&mut shell, "Everything");
     open_found(&mut shell, "Mage");
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     let column = shell.read(|root| root.pages.library.reader_scroll.bounds());
@@ -4764,12 +4801,31 @@ fn reader_more_follows_the_open_file() {
         };
         open(&mut shell, "Cinder Wolf", "cinder_wolf");
         open(&mut shell, "Ember Cultist", "ember_cultist");
+        let challenge = shell
+            .text_bounds(|s| s == "Challenge")
+            .expect("the last stat");
+        let actions = shell
+            .text_bounds(|s| s == "Actions")
+            .expect("the rules heading");
         if w == 1920 {
+            assert!(
+                actions.left() >= challenge.right() && actions.top() < challenge.top(),
+                "rules start beside the stats: {challenge:?}, {actions:?}"
+            );
             assert!(shell.has_target("Compare in Lookup"));
             shell.expect_no_target("id:library-more", "the whole toolbar fits");
             shell.capture("library-more__01-reader-actions__1920x1080");
+            shell.click("Compare in Lookup");
+            shell.expect_index();
+            search(&mut shell, "Cinder Wolf");
+            open_row(&mut shell, "Cinder Wolf · ");
+            shell.capture("library-more__02-beside-lookup__1920x1080");
             continue;
         }
+        assert!(
+            actions.top() >= challenge.bottom() && actions.left() == challenge.left(),
+            "rules follow the stats in one column at {w}×{h}: {challenge:?}, {actions:?}"
+        );
         shell.click("id:library-more");
         shell.capture(&format!("library-more__01-reader-actions__{w}x{h}"));
         shell.press("alt-left");

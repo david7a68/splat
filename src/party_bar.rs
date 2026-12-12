@@ -11,6 +11,8 @@ use uuid::Uuid;
 pub struct Glance {
     pub id: String,
     pub name: String,
+    /// A manual sheet has no fetch time, even in a party with linked sheets.
+    pub by_hand: bool,
     pub portrait: Option<PathBuf>,
     pub hp: Option<i64>,
     pub max_hp: Option<i64>,
@@ -75,7 +77,7 @@ impl Glance {
     pub fn stats(&self) -> Vec<(&'static str, Option<i64>)> {
         let mut stats = vec![
             ("AC", self.ac),
-            ("Per", self.perception),
+            ("PP", self.perception),
             ("Ins", self.insight),
         ];
         if self.spell_dc.is_some() {
@@ -140,7 +142,7 @@ pub struct Step {
     pub state_word: bool,
 }
 
-/// From the fullest bar down. The optional stats (Per, Ins, DC) drop from the end, down to AC. Then the portraits go together, then AC.
+/// From the fullest bar down. The optional stats (PP, Ins, DC) drop from the end, down to AC. Then the portraits go together, then AC.
 /// HP and temporary HP always stay. Only when first names and HP do not fit do the names
 /// shorten to an initial (`B.`). If that does not fit, initials stay and the HP state keeps its
 /// icon and colour without its word. No item is ever cut off: when even that does not fit, the
@@ -371,7 +373,7 @@ mod tests {
             temp: None,
             full_word: bloodied.then_some(50.0),
             icon_word: bloodied.then_some(12.0),
-            // AC, Per, Ins, DC.
+            // AC, PP, Ins, DC.
             stats: vec![34.0, 38.0, 36.0, 32.0],
         }
     }

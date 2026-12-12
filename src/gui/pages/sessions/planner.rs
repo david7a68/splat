@@ -319,7 +319,7 @@ pub(super) fn play_button(
 ) -> kit::Button {
     let sessions = &mut root.app.sessions;
     let returning = sessions.gv_explicit_play().is_some();
-    kit::Button::primary(
+    kit::Button::quiet(
         "session-play",
         if returning {
             "Return to play"

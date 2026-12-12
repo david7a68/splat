@@ -200,19 +200,15 @@ fn header(
             .child(kit::secondary_text(words).min_w_0())
             .into_any_element()
     };
-    let undo = if run.step_count() == 0 {
-        kit::h_flex()
-            .gap(theme::S)
-            .child(kit::secondary_text(run.empty_undo_words().to_owned()))
-            .child(super::undo_button(
-                run,
-                &super::page_scope(),
-                ("run-undo", "Undo".into()),
-                Density::Read,
-                super::on_run_plain(cx, |_| {}),
-            ))
-    } else {
-        div().child(super::undo_button(
+    let undo = kit::wrapping_row()
+        .flex_1()
+        .min_w_0()
+        .justify_end()
+        .gap(theme::S)
+        .when(run.step_count() == 0, |row| {
+            row.child(kit::secondary_text(run.empty_undo_words().to_owned()))
+        })
+        .child(super::undo_button(
             run,
             &super::page_scope(),
             ("run-undo", run.undo_label()),
@@ -222,9 +218,7 @@ fn header(
                 run.return_focus = run.lookup_open;
             }),
         ))
-    }
-    // The header's one Redo, as in combat: the Undo of Begin combat leaves the fight to redo.
-    .children(super::header::redo(run, cx));
+        .children(super::header::redo(run, cx));
     let add = kit::Button::secondary("run-add-to-fight", "Add to fight")
         .icon(icons::ADD)
         .name("Add to fight")
@@ -243,14 +237,7 @@ fn header(
         )
         .child(first)
         .child(ready)
-        .child(
-            kit::h_flex()
-                .gap(theme::S)
-                .h(Density::Read.control())
-                .child(add)
-                .child(div().flex_1())
-                .child(undo),
-        )
+        .child(kit::h_flex().gap(theme::S).child(add).child(undo))
 }
 
 /// Roll NPCs in a way: the step, then the keyboard goes to the first missing initiative.
@@ -263,14 +250,11 @@ fn roll_npcs(
 
 /// Each unread roster row's fault, with the file's line (`roster_faults`).
 fn roster_faults(run: &Run) -> Vec<AnyElement> {
-    run.roster_faults
-        .iter()
-        .map(|fault| {
-            kit::Message::new(kit::Tone::Error, fault.words())
-                .small()
-                .into_any_element()
-        })
-        .collect()
+    super::super::encounters::unread_rows(
+        "run-setup",
+        &run.roster_faults,
+        run.roster_source.as_ref(),
+    )
 }
 
 /// The rows, under their `INITIATIVE` label.
@@ -284,6 +268,7 @@ fn rows(run: &Run, wide: bool, cx: &mut Context<SplatRoot>) -> impl IntoElement 
                 div()
                     .flex_1()
                     .min_w_0()
+                    .when(wide, |name| name.max_w(roster::NAME_LIMIT))
                     .pl(theme::S)
                     .overflow_hidden()
                     .child(kit::label("PARTICIPANTS", run.state.participants.len())),
@@ -415,6 +400,7 @@ fn row(
         .justify_center()
         .flex_1()
         .min_w_0()
+        .when(wide, |name| name.max_w(roster::NAME_LIMIT))
         .min_h(Density::Scan.control())
         .px(theme::S)
         .cursor_pointer()

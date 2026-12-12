@@ -23,6 +23,7 @@ pub struct RollNumber {
     id: ElementId,
     words: SharedString,
     ty: Type,
+    score: Option<SharedString>,
     link: RollLink,
     entry: Option<String>,
     roller: Option<usize>,
@@ -40,9 +41,15 @@ impl RollNumber {
             words: words.into(),
             ty,
             link,
+            score: None,
             entry: None,
             roller: None,
         }
+    }
+
+    properties! {
+        /// An ability score beside the modifier inside the same button.
+        score(text),
     }
 
     /// Who rolls, as the result names them: the sheet's name.
@@ -62,9 +69,23 @@ impl RenderOnce for RollNumber {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let keyboard = focus::own_handle(&self.id, window, cx).tab_stop(true);
-        let hint = crate::rolls::hint(&self.link);
+        let mut hint = crate::rolls::hint(&self.link);
+        if let Some(score) = &self.score {
+            hint = format!("{score}. {hint}");
+        }
         let name = format!("{} {}", crate::rolls::link_label(&self.link), self.words);
         let (link, entry, roller) = (self.link, self.entry, self.roller);
+        let shown = div().child(super::markdown::select::label(self.words.clone()));
+        #[cfg(test)]
+        let shown = super::shown_text(shown, &self.words);
+        let number = div()
+            .border_b(HAIRLINE_WIDTH)
+            .border_color(c.accent.opacity(0.6))
+            .child(shown);
+        let body = match self.score {
+            Some(score) => super::fact::roll_tile(&score, number),
+            None => number,
+        };
         let element = div()
             .id(self.id)
             .flex()
@@ -81,17 +102,7 @@ impl RenderOnce for RollNumber {
             .hover(move |s| s.text_color(c.focus))
             .whitespace_nowrap()
             .aria_label(SharedString::from(hint.clone()))
-            .child(
-                div()
-                    .border_b(HAIRLINE_WIDTH)
-                    .border_color(c.accent.opacity(0.6))
-                    .child({
-                        let shown = div().child(super::markdown::select::label(self.words.clone()));
-                        #[cfg(test)]
-                        let shown = super::shown_text(shown, &self.words);
-                        shown
-                    }),
-            )
+            .child(body)
             .with_tooltip(hint)
             .on_click(move |_, window, cx| {
                 let Some(ctx) = cx.try_global::<Host>().map(|host| host.0.clone()) else {

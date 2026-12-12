@@ -13,7 +13,7 @@ use gpui::{
 use splat_content::matching::choices::{ChoiceDetail, Found};
 use splat_party::combat_sync::SyncState;
 use std::rc::Rc;
-use theme::{Density, Type, TypeExt, colors};
+use theme::{Density, Type, TypeExt, TypeFace, colors};
 use uuid::Uuid;
 
 /// The creature search's matches (`creature_list`): the list's keys, its rows, and how many
@@ -803,13 +803,8 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
     let mut column = kit::v_flex().gap(theme::XS);
     for (at, chip) in chips.into_iter().enumerate() {
         let (detail, facts) = rolls::tile_words(&chip);
-        let marked = armed.as_ref().is_some_and(|view| {
-            view.link == chip.link
-                && view
-                    .occurrence
-                    .is_none_or(|armed| chip.spell_occurrence == Some(armed))
-        });
-        let id = ElementId::Name(format!("run-tile-{index}-{at}").into());
+        let marked = armed.as_ref().is_some_and(|view| view.marks(&chip));
+        let id = ElementId::Name(format!("run-tile-{}", chip_key(run, index, at, &chip)).into());
         let tile = div()
             .id(id.clone())
             .role(gpui::Role::Button)
@@ -851,6 +846,19 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
         }
     }
     column.into_any_element()
+}
+
+/// A reload can move shortcuts. Keyboard focus must never follow a slot to another spell.
+fn chip_key(run: &Run, row: usize, at: usize, chip: &rolls::Chip) -> String {
+    let owner = &run.state.participants[row].key;
+    let label = &chip.label;
+    match chip.spell_occurrence {
+        Some(spell) => format!(
+            "{owner}-{}-{}-{}-{label}",
+            spell.paragraph, spell.line, spell.item
+        ),
+        None => format!("{owner}-{at}-{label}"),
+    }
 }
 
 /// A sheet action uses the actor and spell occurrence of the tile or compact chip that was pressed.
@@ -928,7 +936,12 @@ fn armed_line(view: &rolls::ArmedView, cx: &mut Context<SplatRoot>) -> impl Into
 
 /// The action tiles as one line above the dock while Lookup or Notes hide the panel
 /// (`compact_actions`): `Death saves` first where the panel has them.
-pub(super) fn compact_actions(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn compact_actions(
+    run: &Run,
+    mut room: Pixels,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let row = run.panel_row();
     let chips = run.chips(row);
     let death_saves = run.state.participants[run.selected].shows_death_saves();
@@ -944,29 +957,62 @@ pub(super) fn compact_actions(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElem
         ))
         .gap(theme::XS)
         .h(px(rolls::BAR_BUTTONS + 4.0))
-        .flex_none()
-        .overflow_hidden();
+        .flex_none();
     if death_saves {
-        line = line.child(
-            kit::Button::quiet("run-compact-death-saves", "Death saves")
-                .density(Density::Read)
-                .on_click(on_run(cx, |run| run.close_lookup = true)),
-        );
+        let saves = kit::Button::quiet("run-compact-death-saves", "Death saves")
+            .line_start()
+            .density(Density::Read)
+            .on_click(on_run(cx, |run| run.close_lookup = true));
+        room -= saves.width(window) - saves.hang() + theme::XS;
+        line = line.child(saves);
     }
-    for (at, chip) in chips.into_iter().enumerate() {
-        let marked = armed.as_ref().is_some_and(|view| view.link == chip.link);
+    // Keep the longest prefix of whole buttons that leaves room for the menu, if needed.
+    let width = |label: &str| super::measure::button_width(window, label, true, None).ceil();
+    let more = |count| format!("{count} more");
+    let mut shown = 0;
+    for (at, chip) in chips.iter().enumerate() {
+        room -= width(&chip.label);
+        if room < px(0.0) {
+            break;
+        }
+        room -= theme::XS;
+        let left = chips.len() - at - 1;
+        if left == 0 || width(&more(left)) <= room {
+            shown = at + 1;
+        }
+    }
+    let marked = |chip| armed.as_ref().is_some_and(|view| view.marks(chip));
+    for (at, chip) in chips.iter().take(shown).enumerate() {
         // Framed: a press rolls.
         line = line.child(
             kit::Button::secondary(
-                ElementId::Name(format!("run-compact-{at}").into()),
+                ElementId::Name(format!("run-compact-{}", chip_key(run, row, at, chip)).into()),
                 chip.label.clone(),
             )
             .icon(tile_icon(&chip.link))
             .density(Density::Read)
-            .selected(marked)
+            .selected(marked(chip))
             .hint(chip.text.clone())
-            .on_click(chip_click(cx, &chip, row, &name)),
+            .on_click(chip_click(cx, chip, row, &name)),
         );
+    }
+    if shown < chips.len() {
+        let mut menu = kit::MenuButton::new(
+            ("run-compact-menu", row),
+            kit::Button::secondary("run-compact-more", more(chips.len() - shown))
+                .icon_after(icons::DOWN)
+                .density(Density::Read),
+        );
+        for (at, chip) in chips.iter().enumerate().skip(shown) {
+            let mut item = kit::MenuItem::keyed(chip_key(run, row, at, chip), chip.label.clone())
+                .checked(marked(chip))
+                .on_click(chip_click(cx, chip, row, &name));
+            if at < 9 {
+                item = item.key(format!("Ctrl+{}", at + 1));
+            }
+            menu = menu.item(item);
+        }
+        line = line.child(menu);
     }
     line.child(kit::markdown::select::end()).into_any_element()
 }
@@ -2343,8 +2389,13 @@ fn creature_form(
     let fits = |hint: &str, least: f32| {
         (f32::from(super::measure::width(window, Type::Body, hint)) + FIELD_CHROME).max(least)
     };
+    let first_label = |words: &'static str| {
+        kit::secondary_text(words)
+            .w(super::measure::width(window, Type::Small, "Initiative").ceil())
+    };
+    let first_field = fits("Roll", 52.0);
     let field = |id: &'static str,
-                 label: &'static str,
+                 label: gpui::Div,
                  name: &'static str,
                  value: String,
                  hint: String,
@@ -2352,50 +2403,47 @@ fn creature_form(
                  focus: bool,
                  set: fn(&mut crate::encounter_run::ad_hoc::AdHoc, String),
                  cx: &mut Context<SplatRoot>| {
-        kit::h_flex()
-            .gap(theme::XS)
-            .child(kit::secondary_text(label))
-            .child(
-                div().key_context("RunField").w(px(width)).child(
-                    kit::TextField::new(ElementId::Name(format!("{id}-{hint}").into()), value)
-                        .placeholder(hint)
-                        .name(name)
-                        .focus(focus)
-                        .on_change(kit::on_edit(cx, move |root, words: &str| {
-                            if let Some(run) = root.app.encounters.run_mut() {
-                                set(&mut run.ad_hoc, words.to_owned());
-                                run.ad_hoc.focus_hp = false;
-                            }
-                        }))
-                        .on_enter(super::plain(cx, |root, _, cx| {
-                            if let Some(run) = root.app.encounters.run_mut() {
-                                run.add_creature_from_form();
-                            }
-                            cx.notify();
-                        })),
-                ),
-            )
+        kit::h_flex().gap(theme::XS).child(label).child(
+            div().key_context("RunField").w(px(width)).child(
+                kit::TextField::new(ElementId::Name(format!("{id}-{hint}").into()), value)
+                    .placeholder(hint)
+                    .name(name)
+                    .focus(focus)
+                    .on_change(kit::on_edit(cx, move |root, words: &str| {
+                        if let Some(run) = root.app.encounters.run_mut() {
+                            set(&mut run.ad_hoc, words.to_owned());
+                            run.ad_hoc.focus_hp = false;
+                        }
+                    }))
+                    .on_enter(super::plain(cx, |root, _, cx| {
+                        if let Some(run) = root.app.encounters.run_mut() {
+                            run.add_creature_from_form();
+                        }
+                        cx.notify();
+                    })),
+            ),
+        )
     };
     let form = &run.ad_hoc;
     column = column
         .child(
             kit::flex_row()
                 .flex_wrap()
-                .gap(theme::M)
+                .gap(theme::S)
                 .child(field(
                     "run-creature-count",
-                    "Count",
+                    first_label("Count"),
                     "New creature count",
                     form.count.clone(),
                     "1".into(),
-                    fits("99", 52.0),
+                    first_field,
                     false,
                     |form, words| form.count = words,
                     cx,
                 ))
                 .child(field(
                     "run-creature-hp",
-                    "HP",
+                    kit::secondary_text("HP"),
                     "New creature HP",
                     form.hp.clone(),
                     add.hp_hint.clone(),
@@ -2406,7 +2454,7 @@ fn creature_form(
                 ))
                 .child(field(
                     "run-creature-ac",
-                    "AC",
+                    kit::secondary_text("AC"),
                     "New creature AC",
                     form.ac.clone(),
                     add.ac_hint.clone(),
@@ -2418,21 +2466,25 @@ fn creature_form(
         )
         .child(
             kit::wrapping_row()
-                .gap(theme::M)
+                .gap(theme::S)
                 .child(field(
                     "run-creature-total",
-                    "Initiative",
+                    first_label("Initiative"),
                     "New creature initiative total",
                     form.total.clone(),
                     "Roll".into(),
-                    fits("Roll", 52.0),
+                    first_field,
                     false,
                     |form, words| form.total = words,
                     cx,
                 ))
                 .child(side_choice(run, cx)),
         )
-        .children(add.blocked.clone().map(kit::secondary_text))
+        .child(
+            div()
+                .min_h(Type::Small.line_px())
+                .children(add.blocked.clone().map(kit::secondary_text)),
+        )
         .child(
             kit::Button::secondary("run-creature-add", add.label.clone())
                 .icon(icons::ADD)

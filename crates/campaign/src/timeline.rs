@@ -562,13 +562,13 @@ pub fn day_now(events: &[Event]) -> Option<u64> {
 /// A moment on the clock in the words a DM reads: the day, then hours and minutes, so that two
 /// events within one hour read apart. Whole hours read the same way (`Day 2, 01:00`).
 pub fn clock_words(minute: u64) -> String {
+    format!("Day {}, {}", minute / DAY + 1, time_of_day(minute))
+}
+
+/// The time under a day heading, on the same clock as the full date.
+pub fn time_of_day(minute: u64) -> String {
     let within = minute % DAY;
-    format!(
-        "Day {}, {:02}:{:02}",
-        minute / DAY + 1,
-        within / HOUR,
-        within % HOUR
-    )
+    format!("{:02}:{:02}", within / HOUR, within % HOUR)
 }
 
 /// The day each event falls on, in list order. Zero means before the first day.

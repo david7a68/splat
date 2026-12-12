@@ -3826,8 +3826,18 @@ fn list_formats_group() {
         ready(shell);
         open_group(shell, "Bridge guards");
         assert!(shell.has_text(|s| s.contains("HP lots")));
+        assert!(
+            shell.has_text(|s| s.contains("Scout (as Goblin Warrior)") && s.contains("HP lots")),
+            "the warning identifies the unread member"
+        );
+        for action in ["Edit in Obsidian", "Show file"] {
+            shell.expect_bounds(
+                &format!("{action}: Encounter Groups/Bridge guards.md"),
+                "the member warning links to its group file",
+            );
+        }
         list_capture(shell, size, "09-flagged-cell");
-        // An unread row is a warning. Repair the cell on disk, as the DM
+        // An unread row is an error. Repair the cell on disk, as the DM
         // can in a text editor, then open that member's changes in Splat.
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
         shell.click("Back to encounters");
@@ -3885,11 +3895,18 @@ fn list_formats_roster() {
                 .unwrap()
                 .guard_campaign(&campaign.path)
         });
+        shell.settle();
         assert!(shell.has_text(|s| s.contains("HP lots")));
         assert!(shell.read_run(|run| {
             run.setup_blocked()
                 .is_some_and(|reason| reason.contains("unread row"))
         }));
+        for action in ["Edit in Obsidian", "Show file"] {
+            shell.expect_bounds(
+                &format!("{action}: {file}"),
+                "the setup warning links to its encounter note",
+            );
+        }
         list_capture(shell, size, "14-unread-roster-in-setup");
         assert_eq!(fs::read_to_string(&path).unwrap(), bad);
     });

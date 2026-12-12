@@ -341,8 +341,9 @@ pub struct GroupFields {
     pub count: usize,
     pub heading: String,
     pub members: Vec<MemberRow>,
-    /// Members whose rows cannot be read, as their words.
-    pub unread: Vec<String>,
+    /// Keep each member's name separate from the parser's sentence.
+    pub unread: Vec<crate::encounters::RosterFault>,
+    pub unread_source: Option<(std::path::PathBuf, String)>,
     pub notes: String,
 }
 
@@ -706,9 +707,28 @@ impl Encounters {
                 snapshot.map_or_else(String::new, |snapshot| members_heading(draft, snapshot))
             },
             members,
+            unread_source: self
+                .active
+                .as_ref()
+                .filter(|_| {
+                    !unread.is_empty() && draft.origin() == design::save_row::DraftOrigin::Saved
+                })
+                .map(|campaign| (campaign.path.clone(), draft.path().to_owned())),
             unread: unread
                 .iter()
-                .map(|member| member.flag.message.clone())
+                .map(|member| {
+                    let (shown, base) =
+                        unread_member_names(member, snapshot.map(|s| s.catalogue.as_ref()));
+                    crate::encounters::RosterFault {
+                        name: member_fault_name(&shown, Some(&base)),
+                        line: member.flag.line,
+                        problem: member
+                            .flag
+                            .words()
+                            .unwrap_or_else(|| member.flag.message.clone()),
+                        before: member.before,
+                    }
+                })
                 .collect(),
             notes: draft.notes.to_string(),
         })

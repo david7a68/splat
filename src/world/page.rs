@@ -2151,15 +2151,12 @@ impl WorldPage {
 pub fn list_row(index: &ContentIndex, position: usize, depth: usize) -> ListRow {
     let entry = &index.items[position].entry;
     let duplicate = index.duplicate_world.contains_key(&entry.path);
-    let file = || {
+    let name = if duplicate {
         std::path::Path::new(&entry.path)
             .file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned()
-    };
-    let name = if duplicate {
-        file()
     } else {
         entry.name.clone()
     };
@@ -2167,18 +2164,22 @@ pub fn list_row(index: &ContentIndex, position: usize, depth: usize) -> ListRow 
     let narrow = fault
         .and_then(crate::world::NoteFault::narrow_words)
         .map(|words| format!("{} {words}", icons::WARN));
+    let shared = entry.kind == "world" && index.shares_name(position);
     let kept = if let Some(fault) = fault {
         format!("{} {}", icons::WARN, fault.words())
-    } else if entry.kind == "world" && index.shares_name(position) {
-        file()
+    } else if shared {
+        entry.path.clone()
     } else {
         String::new()
     };
     let detail = if fault.is_some() {
         kept.clone()
-    } else if crate::world::stories::is_story(&index.items[position])
-        && !index.shares_name(position)
-    {
+    } else if shared {
+        match crate::world::status(entry) {
+            "" => kept.clone(),
+            status => format!("{kept} · {status}"),
+        }
+    } else if crate::world::stories::is_story(&index.items[position]) {
         index.stories.targets(position).next().map_or_else(
             || crate::world::status(entry).to_owned(),
             |target| {
@@ -2190,22 +2191,15 @@ pub fn list_row(index: &ContentIndex, position: usize, depth: usize) -> ListRow 
             },
         )
     } else if entry.kind == "world" {
-        if index.shares_name(position) {
-            match crate::world::status(entry) {
-                "" => file(),
-                status => format!("{} · {status}", file()),
-            }
-        } else {
-            [
-                crate::world::date_words(entry),
-                Some(crate::world::status(entry).to_owned()),
-            ]
-            .into_iter()
-            .flatten()
-            .filter(|word| !word.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ")
-        }
+        [
+            crate::world::date_words(entry),
+            Some(crate::world::status(entry).to_owned()),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
     } else {
         String::new()
     };

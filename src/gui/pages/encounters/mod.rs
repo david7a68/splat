@@ -23,6 +23,29 @@ pub(super) use loot::items::reward;
 #[cfg(test)]
 pub(crate) mod tests;
 
+/// Compact file faults have the same keyboard links as the encounter editor footer.
+pub(super) fn unread_rows(
+    id: &str,
+    rows: &[splat_encounters_ui::encounters::RosterFault],
+    file: Option<&(std::path::PathBuf, String)>,
+) -> Vec<AnyElement> {
+    use crate::gui::kit;
+    rows.iter()
+        .enumerate()
+        .map(|(i, row)| {
+            let source = file.filter(|_| i + 1 == rows.len());
+            kit::messages::message(
+                gpui::ElementId::Name(format!("{id}-unread-{i}").into()),
+                &kit::UndoScope::new("unread-rows"),
+                splat_encounters_ui::encounters::unread_row_message(row, source),
+                std::rc::Rc::new(|press, _, _| match press.id {}),
+                true,
+            )
+            .into_any_element()
+        })
+        .collect()
+}
+
 /// This area's GPUI-only state, kept in `root.pages.encounters`.
 #[derive(Default)]
 pub struct State {

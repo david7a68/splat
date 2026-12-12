@@ -100,7 +100,7 @@ fn list_and_sheet() {
     }
     // Tab reaches each heading, and focus shows its whole name, as hover does: the keys press
     // Tab until the box with the words shows.
-    for (word, whole) in [("PER", "Passive Perception"), ("DC", "Spell save DC")] {
+    for (word, whole) in [("PP", "Passive Perception"), ("DC", "Spell save DC")] {
         let box_name = format!("party-compare-{word}-words");
         shell.expect_no_target(&box_name, &format!("{whole}: no box before focus"));
         let mut presses = 0;
@@ -118,7 +118,7 @@ fn list_and_sheet() {
                 .any(|(words, at)| words == whole && shown.contains(&at.center())),
             "the box says {whole}"
         );
-        if word == "PER" {
+        if word == "PP" {
             shell.capture("party__03-heading-focused__1200x800");
         }
     }
@@ -178,7 +178,10 @@ fn list_and_sheet() {
             )
             .into_any_element()
         };
-        super::sheet::columns(vec![cell(0, 3.0), cell(1, 1.0), cell(2, 1.0), cell(3, 1.0)])
+        super::sheet::columns(
+            vec![cell(0, 3.0), cell(1, 1.0), cell(2, 1.0), cell(3, 1.0)],
+            px(480.0),
+        )
     });
     shell.show_preview(preview);
     let cell =
@@ -190,6 +193,73 @@ fn list_and_sheet() {
         "the next pair on one line: {cells:?}"
     );
     assert!(cells[1].top() >= cells[0].bottom() && cells[1].top() >= cells[2].bottom());
+}
+
+#[test]
+fn the_roster_follows_its_splitter() {
+    let mut shell = party("party-split");
+    for (dx, wide, step) in [(-110.0, false, "01-compact"), (140.0, true, "02-wide")] {
+        let edge = shell
+            .expect_bounds("Resize party members column", "the splitter")
+            .center();
+        shell.drag(edge, gpui::point(edge.x + px(dx), edge.y));
+        assert_eq!(
+            shell.has_target("Passive Insight"),
+            wide,
+            "the columns follow the splitter"
+        );
+        shell.expect_bounds("Passive Perception", "PP stays next to AC");
+        shell.capture(&format!("party-split__{step}__1200x800"));
+    }
+}
+
+#[test]
+fn sheet_entries_keep_their_owner_and_keyboard() {
+    let mut shell = party("party-disclosures");
+    shell.screen_reader();
+    shell.click_starting("Iselle Marrowind · ");
+    shell.click("Spells");
+    shell.type_in("Filter this page", "light");
+    shell.press("tab enter");
+    assert!(
+        shell.shows_text("A small object gives light."),
+        "Enter opens the filtered spell"
+    );
+    assert_eq!(shell.accessible("Button", "Light")["expanded"], true);
+    let path = shell.capture("party-disclosures__01-spell__1200x800");
+    shell.expect_focus_ring(&path, "Light");
+    shell.click("Filter this page");
+    shell.press("ctrl-a backspace");
+    assert!(
+        shell.shows_text("A small object gives light."),
+        "clearing the filter keeps Light open"
+    );
+    shell.press("tab tab space");
+    assert_eq!(shell.accessible("Button", "Light")["expanded"], false);
+    shell.click_through(&["Features", "Old Contacts · Background"]);
+    let words = "Someone in most towns remembers you and will share news.";
+    assert!(shell.shows_text(words));
+    // Two casters share the same feature. One press per switch, without moving the rows.
+    let members = ["Oren Thistlewick · ", "Iselle Marrowind · "].map(|prefix| {
+        let target = shell.target_starting(prefix);
+        let bounds = shell.expect_bounds(&target, "a visible member");
+        (target, bounds)
+    });
+    for turn in 0..20 {
+        let (target, bounds) = &members[turn % 2];
+        assert_eq!(shell.bounds(target), Some(*bounds), "switch {turn}");
+        shell.click_at(bounds.center());
+        let open = turn % 2 == 1;
+        assert_eq!(
+            shell.accessible("Button", "Old Contacts · Background")["expanded"],
+            open
+        );
+        assert_eq!(
+            shell.shows_text(words),
+            open,
+            "only Iselle’s feature is open"
+        );
+    }
 }
 
 /// A campaign with no link asks to link it, and the press opens Campaign → Link and folder.
@@ -281,16 +351,15 @@ fn a_party_made_by_hand() {
                 .any(|name| name.starts_with("Ana Brightwater · Guest · Fighter · Level 3")),
             "the list's row"
         );
-        // Issue 1119: too narrow for the compare columns, the row's own line names the values
-        // in whole words, with no heading to hover.
+        // PP keeps its labelled column. Insight takes a line with its whole name.
         if w < 1000.0 {
+            let pp = shell.expect_bounds("party-compare-PP", "the compact PP column");
             assert!(
-                shell
-                    .texts()
-                    .iter()
-                    .any(|(words, _)| words == "Perception 13 · Insight —"),
-                "the narrow line's words"
+                shell.texts().iter().any(|(words, bounds)| words == "13"
+                    && (bounds.center().x - pp.center().x).abs() < px(2.0)),
+                "13 is under PP"
             );
+            assert!(shell.shows_text("Insight —"), "the narrow line’s words");
         }
         shell.capture(&format!("party__14-character-saved__{w}x{h}"));
 
@@ -390,6 +459,13 @@ fn a_party_made_by_hand() {
         assert!(
             shell.has_text(|words| words.starts_with("Characters/Broken.md: ")),
             "the page names the file"
+        );
+        assert!(
+            shell.shows_text("Characters/Broken.md: Level must be a whole number from 1 to 20.")
+        );
+        shell.expect_bounds(
+            "Show file: Characters/Broken.md",
+            "open the broken note’s folder",
         );
         // The discarded level keeps its Undo, also after another note's change.
         assert!(
@@ -727,6 +803,10 @@ fn party_sync_editor() {
         read_sheet(&mut shell);
         assert!(shell.has_target("Combat sync · On"));
         shell.capture(&format!("signed-in__07-party-sync-editable__{size}"));
+        shell.click("Spells");
+        shell.expect_bounds("Combat sync · On", "the other tab keeps the state");
+        shell.expect_no_target("Decrease Current HP", "the other tab closes the editor");
+        shell.click_through(&["Overview", "Combat sync · On"]);
         shell.click("Short rest…");
         assert!(shell.has_target("Take short rest"));
         shell.capture(&format!("signed-in__06-party-short-rest__{size}"));
@@ -798,6 +878,8 @@ fn party_sync_editor() {
             &format!("signed-in-hand-{w}"),
             gpui::size(gpui::px(w), gpui::px(h)),
         );
+        shell.capture(&format!("party__23-linked__{size}"));
+        assert!(shell.shows_text("Survival"), "all skills fit at {size}");
         shell.click("Add a character");
         for (field, words) in [
             ("Name", "Bex Hand"),
@@ -815,6 +897,11 @@ fn party_sync_editor() {
             "the member made by hand is saved"
         );
         shell.capture(&format!("signed-in__09-hand-beside-linked__{size}"));
+        assert!(
+            crate::gui::kit::probe::names()
+                .iter()
+                .any(|name| name.starts_with("Bex Hand · ") && name.contains("Made by hand"))
+        );
         // The party bar: the member made by hand's hover names where its HP comes from.
         shell.update_app(|app| app.sessions.party_bar = Some(true));
         shell.click("Session");
@@ -824,6 +911,10 @@ fn party_sync_editor() {
         assert!(
             item.contains(splat_party::party_bar::HpFrom::Sheet.words()),
             "its HP is the note's: {item}"
+        );
+        assert!(
+            item.contains("Made by hand") && !item.contains("Sheets fetched"),
+            "a manual member has no linked sheet fetch time: {item}"
         );
         let at = shell.bounds(&item).expect("its item").center();
         shell.update(move |_, window, cx| {
@@ -1106,13 +1197,33 @@ fn sheet_numbers_roll() {
         )
     });
     let number = format!("Strength {}", crate::design::signed(check));
-    shell.click(&number);
+    let score = shell
+        .texts()
+        .into_iter()
+        .find(|(words, _)| words == "Str: 18")
+        .expect("the score")
+        .1;
+    assert!(
+        shell
+            .expect_bounds(&number, "the Strength check")
+            .contains(&score.center()),
+        "the score rolls too"
+    );
+    shell.click_at(score.center());
     let strength = RollLink::d20(D20::Check, check, "Strength");
     let rolled =
         shell.read(|root| crate::rolls::plain::preview_words(&root.ctx, &name, &[&strength]));
     assert!(rolled.is_some(), "the press made a preview roll for {name}");
 
     let skill = format!("Survival {}", crate::design::signed(bonus));
+    assert!(
+        shell.shows_text("Survival"),
+        "the last skill fits in a desk window"
+    );
+    // Keep the scroll and focus check in a window where the last skill starts below the fold.
+    let mut shell = Shell::sized("party-rolls", Seed::Campaign, 960.0, 640.0);
+    shell.click("Party");
+    shell.wait_until("the first sheet", sheet_ready);
     let (bounds, view) = probe::find_in_view(&skill).expect("the last skill");
     assert!(
         bounds.top() >= view.bottom(),
@@ -1127,7 +1238,7 @@ fn sheet_numbers_roll() {
     // GPUI places the probe inside the border. The ring must also fit in the pane.
     let bounds = bounds.dilate(crate::gui::theme::FOCUS_WIDTH);
     assert_eq!(bounds.intersect(&view), bounds, "Tab shows the whole roll");
-    let path = shell.capture("party-rolls__01-focused-skill__1200x800");
+    let path = shell.capture("party-rolls__01-focused-skill__960x640");
     shell.expect_focus_ring(&path, &skill);
     shell.press("enter");
     let link = RollLink::d20(D20::Skill, bonus, "Survival");
@@ -1180,6 +1291,11 @@ fn party_bar_holds_through_a_fight() {
             .iter()
             .find(|glance| glance.hp_from != HpFrom::Fight)
             .expect("the member out of the fight");
+        assert_eq!(
+            &apart.stats()[..2],
+            &[("AC", apart.ac), ("PP", apart.perception)],
+            "the Session bar and DM screen present AC and PP in the Party list's order"
+        );
         assert!(
             apart.facts()[0].ends_with(&format!(" · {}", apart.hp_from.words())),
             "its hover names its own source: {}",
@@ -1224,6 +1340,30 @@ fn party_bar_holds_through_a_fight() {
         before, after,
         "the bar holds its level and widths in the fight"
     );
+    shell.click_starting("Iselle Marrowind · HP ");
+    shell.click("Spells");
+    shell.type_in("Filter this page", "light");
+    shell.click("Session");
+    shell.click_starting("Oren Thistlewick · HP ");
+    shell.expect_no_target("Filter this page", "Oren has a short list");
+    assert!(
+        shell.shows_text("Bless"),
+        "Oren’s spells ignore Iselle’s filter"
+    );
+    shell.click_starting("Iselle Marrowind · ");
+    assert!(
+        shell.shows_text("Fire Bolt"),
+        "a member change cleared the filter"
+    );
+    shell.click("Add a character");
+    shell.type_in("Name", "Mira");
+    shell.click("Session");
+    shell.click_starting("Oren Thistlewick · HP ");
+    assert_eq!(
+        shell.read_app(|app| app.party.by_hand.form.as_ref().unwrap().form.name.clone()),
+        "Mira"
+    );
+    assert!(shell.shows_text(splat_party::members::SAVE_OR_DISCARD));
 }
 
 /// The fixture's saved run open with three of five players Bloodied and two with temporary HP,
@@ -1317,4 +1457,18 @@ fn party_bar_more_takes_keyboard_focus() {
         "the list is under `{more}`: {list:?} {count:?}"
     );
     shell.capture("party-bar-crowded__02-more-focused__700x640");
+    shell.press("shift-tab");
+    let player =
+        crate::gui::kit::probe::first_name(|name| name.starts_with("Oren Thistlewick · HP "))
+            .expect("the last player before the count");
+    assert_eq!(
+        player.to_lowercase().matches("from the open fight").count(),
+        1,
+        "say the source once: {player}"
+    );
+    let path = shell.capture("party-bar-crowded__03-player-focused__700x640");
+    shell.expect_focus_ring(&path, &player);
+    shell.press("space");
+    assert_eq!(shell.page(), Page::Party);
+    assert!(shell.shows_text("Oren Thistlewick"));
 }

@@ -16,6 +16,7 @@ pub struct Checkbox {
     id: ElementId,
     label: SharedString,
     checked: bool,
+    focus: Option<gpui::FocusHandle>,
     mixed: bool,
     name: Option<SharedString>,
     blocked: Option<SharedString>,
@@ -28,11 +29,18 @@ impl Checkbox {
             id: id.into(),
             label: label.into(),
             checked,
+            focus: None,
             mixed: false,
             name: None,
             blocked: None,
             on_click: None,
         }
+    }
+
+    /// As on a button, a jump can give this box the keyboard and show its ring.
+    pub fn focus_handle(mut self, handle: &gpui::FocusHandle) -> Self {
+        self.focus = Some(handle.clone());
+        self
     }
 
     properties! {
@@ -71,7 +79,7 @@ impl RenderOnce for Checkbox {
                 mark.child(SharedString::new_static(phosphor::MINUS))
             });
         line(
-            (window, cx),
+            (window, cx, self.focus),
             self.id,
             self.label,
             self.name,
@@ -134,7 +142,7 @@ impl RenderOnce for Switch {
                 c.text
             }));
         line(
-            (window, cx),
+            (window, cx, None),
             self.id,
             self.label,
             None,
@@ -146,7 +154,7 @@ impl RenderOnce for Switch {
 }
 
 fn line(
-    (window, cx): (&mut Window, &mut App),
+    (window, cx, focus): (&mut Window, &mut App, Option<gpui::FocusHandle>),
     id: ElementId,
     label: SharedString,
     name: Option<SharedString>,
@@ -155,7 +163,8 @@ fn line(
     on_click: Option<OnClick>,
 ) -> impl IntoElement {
     let c = colors();
-    let keyboard = super::focus::own_handle(&id, window, cx);
+    let always = focus.is_some();
+    let keyboard = focus.unwrap_or_else(|| super::focus::own_handle(&id, window, cx));
     let line = div()
         .id(id.clone())
         .flex()
@@ -165,6 +174,12 @@ fn line(
         .min_h(MIN_TARGET)
         .pr(XS)
         .rounded(RADIUS_CONTROL)
+        .when(always, |line| {
+            line.focus(|s| {
+                s.border(crate::gui::theme::FOCUS_WIDTH)
+                    .border_color(c.focus)
+            })
+        })
         .role(gpui::Role::CheckBox)
         .aria_label(name.clone().unwrap_or_else(|| label.clone()))
         .aria_toggled(toggled)

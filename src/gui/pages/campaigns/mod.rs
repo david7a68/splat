@@ -6,8 +6,35 @@ mod run_settings;
 #[cfg(test)]
 mod tests;
 
-use crate::gui::SplatRoot;
-use gpui::{AnyElement, Context, Window};
+use crate::gui::theme::{FORM_WIDTH, L, READER_MEASURE, S, SCROLL_BAR_WIDTH, XXL};
+use crate::gui::{SplatRoot, kit};
+use gpui::{AnyElement, Context, Div, ParentElement, Pixels, Styled, Window};
+
+/// Leave a gap between the page's scroll bar and the forms or list beside it.
+fn content_width(page: Pixels) -> Pixels {
+    page - SCROLL_BAR_WIDTH - S
+}
+
+/// Keep the two groups in reading and Tab order, including beside an open side panel.
+/// Each needs room for its help before they share a line. Return the width for a shared save row.
+fn form_groups(page: Pixels, first: Div, second: Div) -> (Div, Pixels) {
+    let room = content_width(page);
+    if room >= READER_MEASURE * 2.0 + XXL {
+        let width = room.min(FORM_WIDTH * 2.0 + XXL);
+        let groups = kit::flex_row()
+            .w(width)
+            .items_start()
+            .gap(XXL)
+            .children([first, second].map(|group| group.flex_1().min_w_0()));
+        (groups, width)
+    } else {
+        let width = room.min(FORM_WIDTH);
+        (
+            kit::v_flex().w(width).gap(L).child(first).child(second),
+            width,
+        )
+    }
+}
 
 /// This area's GPUI-only state, kept in `root.pages.campaigns`.
 #[derive(Default)]

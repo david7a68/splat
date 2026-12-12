@@ -129,6 +129,8 @@ pub enum Review {
 /// are ticked.
 pub struct ReviewRows {
     pub rows: Vec<ReviewRow>,
+    /// Only offer a tick when the list has a checkbox.
+    has_choices: bool,
     /// The keys of the ticked changes that can apply: what Apply sends, and what its label
     /// counts (two rows can share a key).
     pub chosen: std::collections::BTreeSet<String>,
@@ -1079,12 +1081,18 @@ impl CampaignContent {
                     .filter(|row| row.chosen)
                     .map(|row| row.key.clone())
                     .collect();
-                std::sync::Arc::new(ReviewRows { rows, chosen })
+                std::sync::Arc::new(ReviewRows {
+                    has_choices: rows.iter().any(|row| row.blocked.is_none()),
+                    rows,
+                    chosen,
+                })
             })
             .clone();
         let count = rows.chosen.len();
         let refusal = if self.selections_unsaved() {
             Some("Save or discard your selection changes first.")
+        } else if !rows.has_choices {
+            Some("No changes are available to apply.")
         } else if count == 0 {
             Some("Tick a change to apply it.")
         } else {

@@ -319,6 +319,7 @@ impl Party {
                 let stat = |key| record.and_then(|r| r.stat(key));
                 crate::party_bar::Glance {
                     id: member.id.clone(),
+                    by_hand: false,
                     name: member.name.clone(),
                     portrait: record.and_then(|record| {
                         crate::party_sync::portrait_path(self.reader.local_scope()?, record)
@@ -358,6 +359,7 @@ impl Party {
                 );
                 crate::party_bar::Glance {
                     id: member.id.to_string(),
+                    by_hand: true,
                     name: facts.name.clone(),
                     portrait: member.portrait.clone(),
                     hp,
