@@ -4756,7 +4756,11 @@ fn section_tile_states() {
                 .find(|name| name.starts_with(words))
                 .and_then(|name| shell.bounds(&name))
         };
-        let rows = [row("Link a note"), row("Generate NPC")];
+        let rows = [
+            row("Link a note"),
+            row("Generate NPC"),
+            row("Image from a file…"),
+        ];
         assert!(
             rows.iter().all(Option::is_some),
             "the / list shows its commands in the tile"

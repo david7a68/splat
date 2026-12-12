@@ -18,6 +18,15 @@ fn vault_of(campaign_root: &Path) -> Option<&Path> {
         .find(|folder| folder.join(".obsidian").is_dir())
 }
 
+/// In a larger vault a leading slash makes the link exact, even if another campaign has
+/// the same folders. Keep ordinary campaign-relative links when the campaign is the vault.
+pub(super) fn vault_prefix(campaign: &Path) -> Option<String> {
+    let vault = vault_of(campaign)?;
+    let inside = campaign.strip_prefix(vault).ok()?;
+    (!inside.as_os_str().is_empty())
+        .then(|| format!("/{}/", inside.to_string_lossy().replace('\\', "/")))
+}
+
 /// Where Obsidian puts a new attachment, as its setting says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Setting {
@@ -207,7 +216,7 @@ pub fn dropped(name: &str, head: &[u8]) -> Result<(), String> {
     } else {
         Err(format!(
             "{subject} is {}, but its name does not end in .{shown}, so nothing was added. Rename \
-             it, then drop it again.",
+             it, then try again.",
             format.map_or("", Format::words)
         ))
     }
@@ -217,8 +226,8 @@ pub fn dropped(name: &str, head: &[u8]) -> Result<(), String> {
 /// embedded as it is.
 const LINK_MARKS: [char; 5] = ['|', '#', '^', '[', ']'];
 
-/// The embed that names exactly the file at `file` (`![[Art/map.png]]`): its path from the
-/// campaign's folder, which the reader finds before any other image (`Images::find`), whatever
+/// The embed that names exactly the file at `file` (`![[Art/map.png]]`), qualified from the
+/// vault root in a nested campaign. The reader finds it before any other image (`Images::find`), whatever
 /// the index knows of other images. The one maker of an image embed: it gives one only when the
 /// reader's own parse (`first_image`) reads it back as an embed of that path; else why not.
 pub fn embed_for(campaign_root: &Path, file: &Path) -> Result<String, String> {
@@ -238,7 +247,12 @@ pub fn embed_for(campaign_root: &Path, file: &Path) -> Result<String, String> {
             _ => None,
         })
         .collect();
-    let target = parts.map(|parts| parts.join("/")).unwrap_or_default();
+    let mut target = parts.map(|parts| parts.join("/")).unwrap_or_default();
+    if !target.is_empty()
+        && let Some(prefix) = vault_prefix(campaign_root)
+    {
+        target.insert_str(0, &prefix);
+    }
     if let Some(mark) = target.chars().find(|c| LINK_MARKS.contains(c)) {
         return Err(format!(
             "“{target}” has a “{mark}” in its path, and a link ends there, so nothing was added. \
@@ -403,6 +417,10 @@ mod tests {
         app_json(vault, Some("Campaign/Art"));
         assert_eq!(folder_for(&campaign, &note), campaign.join("Art"));
         assert_eq!(vault_attachments(&campaign), None);
+        let made = save(&campaign, &campaign.join("Art"), "map", "png", PNG).unwrap();
+        assert_eq!(made.embed, "![[/Campaign/Art/map.png]]");
+        assert_eq!(embed_for(&campaign, &made.path).unwrap(), made.embed);
+        assert!(embed_for(&campaign, &vault.join("Art/map.png")).is_err());
         app_json(vault, Some("Shared"));
         assert_eq!(folder_for(&campaign, &note), beside);
         assert_eq!(vault_attachments(&campaign), Some(vault.join("Shared")));
@@ -515,7 +533,7 @@ mod tests {
             dropped("map.jpg", PNG),
             Err(
                 "“map.jpg” is a PNG image, but its name does not end in .png, so nothing was \
-                 added. Rename it, then drop it again."
+                 added. Rename it, then try again."
                     .to_owned()
             )
         );

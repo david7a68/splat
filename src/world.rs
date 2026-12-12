@@ -101,6 +101,8 @@ pub struct Scan {
 /// The images under a campaign, read once per scan, so each embed is found by one look-up.
 #[derive(Clone, Debug, Default)]
 pub struct Images {
+    /// A nested campaign's path from the vault root, with slashes on both ends.
+    vault_prefix: Option<String>,
     /// Each image by its path from the campaign's folder, as the file system spells it
     /// (`Maps/Cellar/map.png`). Two paths that differ only in case are two images.
     exact: HashMap<String, PathBuf>,
@@ -129,28 +131,44 @@ impl Images {
     /// `path` is the image's place under the campaign's folder, `file` the file itself.
     pub fn add(&mut self, path: &str, file: PathBuf) {
         let path = path.replace('\\', "/");
+        self.add_tails(&path, &file);
+        self.exact.insert(path, file);
+    }
+
+    /// An external sessions folder can supply a short link, but can never take the
+    /// place of a campaign image with the same path.
+    fn add_tails(&mut self, path: &str, file: &Path) {
         let lower = path.to_lowercase();
         let starts = std::iter::once(0).chain(lower.match_indices('/').map(|(at, _)| at + 1));
         for start in starts {
             self.tails
                 .entry(lower[start..].to_owned())
                 .or_default()
-                .push(file.clone());
+                .push(file.to_path_buf());
         }
-        self.exact.insert(path, file);
     }
 
-    /// The image an embed's target names, as Obsidian finds it: the path as written from the
-    /// campaign's folder, else the one image whose path ends with the written words in any
+    /// A rooted vault link in a nested campaign names just that file, never a suffix.
+    /// Otherwise take the path as written from the campaign's folder, else the one
+    /// image whose path ends with the written words in any
     /// case. Two or more such images are a named state, never a silent pick.
     pub fn find(&self, target: &str) -> ImageFound<'_> {
-        let wanted = target.trim().trim_start_matches('/').replace('\\', "/");
-        if let Some(file) = self.exact.get(&wanted) {
+        let target = target.trim().replace('\\', "/");
+        if target.starts_with('/')
+            && let Some(prefix) = &self.vault_prefix
+        {
+            return target
+                .strip_prefix(prefix)
+                .and_then(|path| self.exact.get(path))
+                .map_or(ImageFound::Missing, |path| ImageFound::Found(path));
+        }
+        let wanted = target.trim_start_matches('/');
+        if let Some(file) = self.exact.get(wanted) {
             return ImageFound::Found(file);
         }
         match self.tails.get(&wanted.to_lowercase()).map(Vec::as_slice) {
             None | Some([]) => {
-                let name = wanted.rsplit('/').next().unwrap_or(&wanted);
+                let name = wanted.rsplit('/').next().unwrap_or(wanted);
                 if self.outside.contains(&name.to_lowercase()) {
                     ImageFound::Outside(name.to_owned())
                 } else {
@@ -159,7 +177,7 @@ impl Images {
             }
             Some([file]) => ImageFound::Found(file),
             Some(many) => {
-                let name = wanted.rsplit('/').next().unwrap_or(&wanted).to_owned();
+                let name = wanted.rsplit('/').next().unwrap_or(wanted).to_owned();
                 ImageFound::Several(name, many.len())
             }
         }
@@ -388,6 +406,7 @@ pub(crate) fn scan_after(
     before: Option<&ContentIndex>,
 ) -> Scan {
     let mut scan = Scan::default();
+    scan.images.vault_prefix = attach::vault_prefix(root);
     let mut files = Vec::new();
     walk(root, &mut files);
     // A session folder can be an absolute path outside the campaign.
@@ -415,13 +434,12 @@ pub(crate) fn scan_after(
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default();
         if FORMATS.contains(&extension.as_str()) {
-            let place = path
-                .strip_prefix(root)
-                .or_else(|_| path.strip_prefix(sessions_folder))
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .into_owned();
-            scan.images.add(&place, path.clone());
+            if let Ok(place) = path.strip_prefix(root) {
+                scan.images.add(&place.to_string_lossy(), path.clone());
+            } else if let Ok(place) = path.strip_prefix(sessions_folder) {
+                scan.images
+                    .add_tails(&place.to_string_lossy().replace('\\', "/"), &path);
+            }
             continue;
         }
         scan.notes
@@ -5672,13 +5690,28 @@ mod tests {
         fs::write(vault.join("Pasted.png"), b"x").unwrap();
         fs::write(vault.join("Notes.txt"), b"x").unwrap();
         fs::write(campaign.join("Own.png"), b"x").unwrap();
-        let scan = super::scan(&campaign, &campaign.join("Sessions"));
+        fs::create_dir_all(campaign.join("Campaign")).unwrap();
+        fs::write(campaign.join("Map.png"), b"map").unwrap();
+        let other = campaign.join("Campaign/Map.png");
+        fs::write(&other, b"other").unwrap();
+        let sessions = vault.join("Other sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(sessions.join("Map.png"), b"external").unwrap();
+        let scan = super::scan(&campaign, &sessions);
         assert_eq!(
             scan.images.find("pasted.png"),
             ImageFound::Outside("pasted.png".to_owned())
         );
         assert_eq!(scan.images.find("Notes.txt"), ImageFound::Missing);
         assert!(matches!(scan.images.find("own.png"), ImageFound::Found(_)));
+        let mut images = scan.images;
+        let map = campaign.join("Map.png");
+        assert_eq!(images.find("/Campaign/Map.png"), ImageFound::Found(&map));
+        assert_eq!(images.find("Campaign/Map.png"), ImageFound::Found(&other));
+        images.remove("Map.png");
+        assert_eq!(images.find("/Campaign/Map.png"), ImageFound::Missing);
+        images.add("Map.png", map.clone());
+        assert_eq!(images.find("/Campaign/Map.png"), ImageFound::Found(&map));
     }
 
     #[test]

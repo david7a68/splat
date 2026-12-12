@@ -228,7 +228,7 @@ fn attach(
             let read = |error: &std::io::Error| {
                 crate::world::file_fault::FileFault::read(&path, error).message()
             };
-            // The dropped file the DM gave: Splat reads it and never changes it.
+            // Splat reads the original file and never changes it.
             let mut head = Vec::new();
             std::fs::File::open(&path)
                 .and_then(|file| {
@@ -245,7 +245,7 @@ fn attach(
                 {
                     return Err(format!(
                         "“{name}” is in a folder Splat does not read (a hidden folder, or a link \
-                         to another folder), so it cannot show here. Move it, then drop it again."
+                         to another folder), so it cannot show here. Move it, then try again."
                     ));
                 }
                 return Ok(Attach::Embed(attach::embed_for(campaign, &path)?));

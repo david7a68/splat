@@ -11,6 +11,7 @@ use super::super::field::{self, LinkPress, Links};
 use super::super::markdown::table::{self, Action as TableAction, Editor as TableEditor};
 use super::super::markdown::{DrawnRow, SourceProbe, TaskAct};
 use super::super::markdown_source::{PastePlain, ToggleEmphasis, ToggleStrong};
+use super::super::rich_paste;
 use super::{NoteHandle, NoteRead, OnEdit, OnMove, OnStep};
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Type, colors};
@@ -2192,7 +2193,7 @@ impl NoteState {
                 true
             }
             Key::Swallow => true,
-            Key::Paste { plain } => self.paste(plain, window, cx),
+            Key::Paste { plain } => self.paste(&mut cx.read_from_clipboard(), plain, window, cx),
             // Enter where no rule applies is the text area's line break; Ctrl+B, Ctrl+I,
             // Ctrl+] and Ctrl+[ do nothing there.
             Key::Markdown(MarkdownKey::Enter) if self.note.read().active_cell().is_some() => {
@@ -2225,10 +2226,19 @@ impl NoteState {
         }
     }
 
-    fn paste(&mut self, plain: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let clipboard = cx.read_from_clipboard();
+    fn paste(
+        &mut self,
+        clipboard: &mut Option<gpui::ClipboardItem>,
+        plain: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let text = clipboard.as_ref().and_then(|item| item.text());
         if !plain {
+            if let Some(images) = rich_paste::images(clipboard, text.as_deref()) {
+                self.attach(images, window, cx);
+                return true;
+            }
             if let Some(text) = text.as_deref() {
                 let reader = crate::gui::kit::markdown::KeyReader::of(cx);
                 let (from, managed) = (self.links.from.clone(), self.managed);
@@ -2240,20 +2250,11 @@ impl NoteState {
                     self.note.edited(edit);
                     return true;
                 }
-            } else if let Some(image) = clipboard.as_ref().and_then(|item| {
-                item.entries().iter().find_map(|entry| match entry {
-                    gpui::ClipboardEntry::Image(image) => Some(super::NewImage::Pasted {
-                        bytes: image.bytes.clone(),
-                    }),
-                    _ => None,
-                })
-            }) {
-                self.attach(vec![image], window, cx);
-                return true;
             }
-            if let Some(words) = super::super::rich_paste::markdown(clipboard.as_ref()) {
+            if let Some(words) = rich_paste::markdown(clipboard.as_ref()) {
                 self.dm(window, cx, |_, _, _| ());
-                return self.insert_rich_paste(&words, window, cx);
+                return self.offer_table_source(&words, window, cx)
+                    || self.note.paste(&words, window, cx);
             }
         }
         if text
@@ -2277,15 +2278,6 @@ impl NoteState {
         cx: &mut Context<Self>,
     ) -> bool {
         words.contains(['\n', '\r']) && self.key(Key::Table(None), window, cx)
-    }
-
-    fn insert_rich_paste(
-        &mut self,
-        words: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.offer_table_source(words, window, cx) || self.note.paste(words, window, cx)
     }
 
     /// A Markdown key's rule (`NoteModel::markdown_key`): true when it made its edit. The Reader
@@ -3278,7 +3270,6 @@ fn tab_in<A: Action>(frame: Div, state: &Entity<NoteState>, forward: bool) -> Di
     })
 }
 
-/// Whether the link picker is open.
 /// The files held over the note land: each embedded as an image (`links::attach`).
 /// Files from another program held in the window (`NoteState::hold_drop`), as the last move
 /// of the drag gave them: the files, and the note's bounds and the pointer's place then.
@@ -3656,12 +3647,17 @@ impl NoteHandle {
         gpui::ElementInputHandler::new(bounds, input)
     }
 
-    /// Give the note a rich paste while the Notes panel's host has the keyboard.
-    pub(crate) fn paste_markdown(&self, words: &str, window: &mut Window, cx: &mut App) -> bool {
+    /// The same paste as Ctrl+V in the editor, after the page has finished updating.
+    pub(crate) fn paste_from_page(
+        &self,
+        item: &mut Option<gpui::ClipboardItem>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
         self.focus(window, cx);
         self.0.update(cx, |state, cx| {
-            let took = state.insert_rich_paste(words, window, cx);
-            state.defer_flush(window, cx);
+            let took = state.paste(item, false, window, cx);
+            state.flush(window, cx);
             took
         })
     }

@@ -4042,10 +4042,13 @@ Timeline work.
   Then it removes the file and puts the replaced words back. It never searches the note for the link.
   Each made note has its own line until its Undo; a line whose Undo ended goes with its Dismiss or at the
   next make.
-- An image pasted (Ctrl+V of a clipboard that holds an image and no words) or files dropped on the note
-  go in as embeds over the selected words, else at the caret, else at the end of what the editor shows (a
+- Ctrl+V embeds a clipboard image with no words. A list of local image files or one `file://` URL per
+  line also goes in as images when every path names an existing PNG, JPEG or WebP file. A mix of URLs
+  and other words stays text. Ctrl+Shift+V always pastes words only. The same rules apply beside the
+  Notes panel when no other control has the keyboard. A paste or drop puts the embeds over the selected
+  words, else at the caret, else at the end of what the editor shows (a
   section tile's own section, never another part of the note; `NoteModel::insert_place`, the one place for
-  the link insertion, the paste and the drop). All the images of one paste or drop are one edit of the
+  the link insertion, the paste and the drop). All the images of one choice, paste or drop are one edit of the
   note: one step of Ctrl+Z. Two embeds are parted by the block's joiner (`NoteModel::joiner`): a space in
   a table or a list item, else a line break that repeats the line's quote marks, so a quote or a callout
   keeps them. An image's kind is read from its first bytes, never its name (`world::attach::Format`):
@@ -4055,17 +4058,19 @@ Timeline work.
   Obsidian puts the vault's attachments (`attachmentFolderPath` in `.obsidian/app.json`), while the scan
   reads images there (`world::scan_reaches`: in the campaign, not hidden, no folder link on the way); else
   beside the note. A pasted image is named as Obsidian names one, `Pasted image 20261206153000.png`; a
-  dropped file keeps its name, with `-` for a mark that cuts a link (`|`, `#`, `^`, `[`, `]`). The embed
-  names the file by its path from the campaign folder (`![[Art/map.png]]`; `world::attach::embed_for`, the
-  one maker, which the reader's own parse must read back as that file), so another image of the name never
-  shows in its place. The index takes the one image in (`ContentIndex::follow_image`), so the embed shows
+  file keeps its name, with `-` for a mark that cuts a link (`|`, `#`, `^`, `[`, `]`). In a campaign
+  inside a larger Obsidian vault, a new embed names the file from the vault root
+  (`![[/Campaign/Art/map.png]]`). The leading slash requires that exact image in the campaign.
+  In other campaigns the path starts at the campaign folder (`![[Art/map.png]]`). Existing unrooted
+  links still read from the campaign folder. The reader checks every embed that
+  `world::attach::embed_for` makes. The index takes the one image in (`ContentIndex::follow_image`), so the embed shows
   at once. The image's line under the editor is a made file's, `Saved “X” in Art and embedded it.`, with
   `Undo add “X”`, which takes back the embed and removes the file only while it holds exactly the bytes
-  Splat wrote (`file_batch::BytesPrint`: a byte-order mark or a line ending added is a change). A dropped
+  Splat wrote (`file_batch::BytesPrint`: a byte-order mark or a line ending added is a change). An image
   file the scan already reads is embedded as it is, with no copy and no line (Ctrl+Z takes it back); one
   whose path holds a mark that cuts a link is refused with the reason. A write that fails, or a place
   with no embed (code, a comment, the front matter), puts nothing in, and a warning line under the editor
-  says why until its Dismiss or the next image. Ctrl+Shift+V pastes words only. Files held over the note
+  says why until its Dismiss or the next image. Files held over the note
   show its ring. Each note keeps the held files and its bounds at each move of the drag, and the note the
   release is inside takes them, wherever the last move was, so a drop right after typing lands too
   (`moves::drop_files`).
@@ -4089,8 +4094,11 @@ Timeline work.
   the file keep a fold only where its heading line is found with the same words under it. The find opens
   every fold, at every depth, that holds a match. It scrolls to the current match once the folds open.
   A jump opens the folds around its target, then lands.
-- `/` where a line or a word starts lists the commands: `Link a note` (the `/` becomes `[[`) and
-  `Generate NPC` (a card with `Save to World`, `Roll again` and `Discard`; Enter saves it and links it).
+- `/` where a line or a word starts lists `Link a note` (the `/` becomes `[[`), `Generate NPC` (a card
+  with `Save to World`, `Roll again` and `Discard`) and `Image from a file…`. Enter on the NPC card saves
+  it and links it. The image command opens the system file chooser. The chosen images replace the
+  command in one edit. Cancel leaves the command as typed. The command list uses compact rows
+  (`MIN_TARGET`, 24 px) so all four commands fit below the caret in the session note.
   The letters typed after the `/` narrow the list (`/generate n` too); with only the `/`, Enter ends the
   line. `and/or`, `3/4` and a URL open nothing. On a line of its own, `/` also offers **Insert table**.
   Type `/table` for three rows and three columns or `/4x3` or `/table 4x3` for four rows and three columns.
