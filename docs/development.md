@@ -276,12 +276,35 @@ either filter. Each test runs once even if both filters match.
 Pillow on the machine where you view them. Use a new output directory each time.
 
 ```sh
-python3 scripts/gui_review.py artifacts/screenshots/gpui --filter session-plan --out /tmp/plan-review
+python3 scripts/gui_review.py artifacts/screenshots/gpui --filter session-plan --filter session-find --columns 2 --out /tmp/plan-review
 ```
 
-For a comparison, use the same tests, machine and renderer. Start each run with a fresh
-capture directory. A focused run leaves earlier files in place, so move an existing directory
-aside before starting. Keep the first run and compare it with the second.
+Repeat `--filter` to combine groups. Each filter must match a filename or test name.
+Each image appears once. Use `--columns 2` for larger previews or omit it for six across.
+To check the same images after another run, from the same directory run
+`sha256sum --quiet -c /tmp/plan-review/captures.sha256`. This checks the exact files you
+reviewed. It does not detect added captures or prove the tests ran again.
+
+For a quick clipping check, run this after a test that wrote captures. The filter accepts
+part of a filename or a Rust test name. Omit it to review the whole run.
+
+```sh
+python3 scripts/gui_review.py artifacts/screenshots/gpui --layout-only --filter gui::pages::sessions --out /tmp/session-layout
+```
+
+`layout.tsv` names the test, capture, control or label, and pixels outside each edge.
+Open its `clip-*.png` files to see the areas at actual size. Identical crops share a file.
+The harness flags a menu outside the room left by its pane and a single-line kit label
+cut horizontally by its clip. It allows a pixel for rounding. Inspect each finding.
+An intentional horizontal scroll can cut a label, and a covered control can still have
+layout. Wrapped text, table cells, vertical text clipping and overlapping controls need
+visual inspection. The tool also runs this check when making sheets or comparing runs.
+
+For a comparison, use the same tests, machine and renderer. Start with fresh folders.
+The first capture of a test process starts `captures.jsonl` in the capture directory.
+The tool uses this list to exclude old PNGs. Without a list it reads all PNGs in the
+folder. A run with no captures leaves the previous list in place. Keep each run in its
+own directory if you need results from separate commands.
 
 ```sh
 mv artifacts/screenshots/gpui artifacts/screenshots/before
@@ -321,12 +344,21 @@ fn library_browse() {
 - `Shell::new(name, Seed)` builds the fixture of that seed (`fixtures::World`). Use
   `Shell::with_size(name, seed, size(px(w), px(h)))` for another window size: a window cannot change
   size after it opens. Use `Shell::over(app, tempdir, size)` for a `Splat` that you built.
-- `update(|root, window, cx| …)` changes state as a test's setup. `read(|root| …)` reads it. `settle()`
-  runs frames until the app is idle. It also waits, on each one's own result, for the app's reads on
-  their own threads that are in flight: one list of them (`BACKGROUND_READS` in `src/gui/harness.rs`:
-  the party's sheets, Lookup's content index and its check of the files). A new read whose result changes
-  what a page shows goes on that list. `wait(Duration)` moves the clock on (timers, the poll).
-  `new_index_in_one_frame()` lands a new content index in exactly one frame, with no settle after it.
+- Read state with `read(|root| …)`, `read_app(|app| …)` or `inspect(|cx| …)` for GPUI entities.
+  These read the current frame without drawing or running tasks.
+- Use `update(|root, window, cx| …)` to change state during setup. Like `click`, `press` and
+  `type_text`, it draws the change and its result, then follows changes in the controls
+  and text for up to four draws in all per pass. Call `settle()`
+  yourself only for a change outside those helpers, such as setting a scroll offset directly,
+  or to check what a quiet frame does.
+- `settle()` runs pending tasks, draws one quiet frame and waits for the reads in
+  `BACKGROUND_READS` in `src/gui/harness.rs`. It draws again for their results. Add a new read
+  that changes what a page shows to that list. For other jobs use `wait_until` with the result
+  you need. Use `wait(Duration)` to advance the clock for timers.
+- `expect_index()` checks that the content index is ready. After editing fixture files,
+  `reload_index(Some(id))` checks that a new index contains the note. Use `None` to check
+  only that the index changed. `new_index_in_one_frame()` delivers a new index in exactly
+  one frame with no settle after it.
 - `display_frame(time)` advances the test clock and sends one platform display signal. A callback
   queued by a callback waits for the next signal. `close_window()` presses the platform close button
   and returns whether the window closed. A draft can veto the close.
@@ -344,6 +376,9 @@ fn library_browse() {
   field draws its caret and selection in a capture. `screenshot()` gives a capture's pixels to a test.
 - `click(name)` presses only what the DM can see: a target outside its scroll view's seen part is
   scrolled into view first (a touchpad scroll), and one that no scroll brings into view fails the test.
+- Use `expect_unclipped(name)` when the whole control must fit. It checks all four edges
+  against the window and the inherited clip, without scrolling. It returns the bounds for
+  further checks, such as clearance from a splitter. It cannot tell if another control covers it.
 - `bounds(name)` and `click_at(point)` find and press a place; `click_at_with(point, Modifiers)` presses
   with keys held (a Ctrl+click). `drag(from, to)` drags (a splitter), and
   `drag_target(from, to)` drags between two targets by name. `scroll(at, ScrollDelta, Modifiers)`

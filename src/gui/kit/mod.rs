@@ -313,6 +313,8 @@ pub(crate) fn kept_for(id: gpui::WindowId, cx: &gpui::App) -> Vec<&'static str> 
 /// The harness's record of named targets and where they were last laid out.
 #[cfg(test)]
 pub(crate) mod probe {
+    pub(crate) mod layout;
+
     use gpui::{Bounds, IntoElement, Pixels, SharedString};
     use std::cell::RefCell;
 
@@ -320,8 +322,8 @@ pub(crate) mod probe {
         /// The targets of the last frame, in paint order. One thread per test (each test's app
         /// runs on its own thread), so no test sees another's targets.
         static TARGETS: RefCell<Vec<Target>> = const { RefCell::new(Vec::new()) };
-        /// What the last frame painted, in paint order: text where it is seen, and covers.
-        static PAINTED: RefCell<Vec<Painted>> = const { RefCell::new(Vec::new()) };
+        /// Visible text and its clipped bounds in paint order.
+        static PAINTED: RefCell<Vec<(SharedString, Bounds<Pixels>)>> = const { RefCell::new(Vec::new()) };
         /// The window that drew the last frame, by its number on this thread (`window`). A test
         /// may hold two windows on its thread, each in its own app, where both have the same
         /// `WindowId`; a shell that reads the records first draws its own window when another
@@ -395,12 +397,6 @@ pub(crate) mod probe {
         })
     }
 
-    /// One painted record: text and the part of it inside its clip, or a covering layer.
-    enum Painted {
-        Text(SharedString, Bounds<Pixels>),
-        Cover(Bounds<Pixels>),
-    }
-
     /// An invisible child as large as its parent, which notes the parent's words where they
     /// are painted: the part of its bounds inside the clip that paints it (scroll views, panes).
     /// Nothing is noted when none of it is inside.
@@ -409,9 +405,7 @@ pub(crate) mod probe {
             let seen = bounds.intersect(&window.content_mask().bounds);
             if seen.size.width > gpui::px(0.0) && seen.size.height > gpui::px(0.0) {
                 PAINTED.with(|painted| {
-                    painted
-                        .borrow_mut()
-                        .push(Painted::Text(words.clone(), seen));
+                    painted.borrow_mut().push((words.clone(), seen));
                 });
             }
         })
@@ -421,33 +415,35 @@ pub(crate) mod probe {
     /// painted before it, where it overlaps, is not seen.
     pub(super) fn cover() -> impl IntoElement {
         super::on_paint(|bounds, _, _| {
-            PAINTED.with(|painted| painted.borrow_mut().push(Painted::Cover(bounds)));
+            // A cover hides only earlier text. Apply it once, leaving later text alone.
+            PAINTED.with_borrow_mut(|painted| painted.retain(|(_, seen)| !bounds.intersects(seen)));
         })
     }
 
     /// The text the last frame painted where it is seen: inside its clip and under no later
     /// cover. In paint order, with the seen part of its bounds.
     pub(crate) fn texts() -> Vec<(String, Bounds<Pixels>)> {
-        PAINTED.with(|painted| {
-            let painted = painted.borrow();
+        PAINTED.with_borrow(|painted| {
             painted
                 .iter()
-                .enumerate()
-                .filter_map(|(at, record)| match record {
-                    Painted::Text(words, seen) => {
-                        let covered = painted[at + 1..].iter().any(|later| {
-                            matches!(later, Painted::Cover(cover) if cover.intersects(seen))
-                        });
-                        (!covered).then(|| (words.to_string(), *seen))
-                    }
-                    Painted::Cover(_) => None,
-                })
+                .map(|(words, seen)| (words.to_string(), *seen))
                 .collect()
+        })
+    }
+
+    /// Find one visible part without copying the other words on the page.
+    pub(crate) fn text_bounds(matches: impl Fn(&str) -> bool) -> Option<Bounds<Pixels>> {
+        PAINTED.with_borrow(|painted| {
+            painted
+                .iter()
+                .find(|(words, _)| matches(words))
+                .map(|(_, seen)| *seen)
         })
     }
 
     /// A target of the last frame: its name, where it was laid out, and the part of the window
     /// its scroll views and clips let the DM see (its content mask).
+    #[derive(PartialEq)]
     struct Target {
         name: SharedString,
         bounds: Bounds<Pixels>,
@@ -469,11 +465,25 @@ pub(crate) mod probe {
         })
     }
 
+    // Rotate the buffers instead of copying all the labels on every frame.
+    thread_local! {
+        static LAST_TARGETS: RefCell<Vec<Target>> = const { RefCell::new(Vec::new()) };
+        static LAST_PAINTED: RefCell<Vec<(SharedString, Bounds<Pixels>)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(crate) fn layout_changed() -> bool {
+        TARGETS.with_borrow(|now| LAST_TARGETS.with_borrow(|last| now != last))
+            || PAINTED.with_borrow(|now| LAST_PAINTED.with_borrow(|last| now != last))
+    }
+
     /// Forget the last frame's targets: `window` draws a frame now (the root does this as each
     /// frame starts).
     pub(crate) fn clear(window: u64) {
-        TARGETS.with(|targets| targets.borrow_mut().clear());
-        PAINTED.with(|painted| painted.borrow_mut().clear());
+        layout::clear();
+        TARGETS.with(|now| LAST_TARGETS.with(|last| now.swap(last)));
+        PAINTED.with(|now| LAST_PAINTED.with(|last| now.swap(last)));
+        TARGETS.with_borrow_mut(Vec::clear);
+        PAINTED.with_borrow_mut(Vec::clear);
         FOCUSED.with(|focused| focused.set(None));
         REVEALS.with(|count| count.set(0));
         MOVES.with(|moves| moves.set(0));

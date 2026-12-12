@@ -293,9 +293,9 @@ fn packages_choose_and_discard() {
         "the last row is whole in view: {shown:?} {list:?}"
     );
     shell.capture("campaign-content__02b-needed-last-row__1200x800");
-    shell.wait_for_index();
+    shell.expect_index();
     shell.press("enter");
-    shell.wait_for_index();
+    shell.expect_index();
     assert_eq!(
         shell.read_app(|app| app.lookup.current_id()),
         Some(last.id),
@@ -383,7 +383,7 @@ fn packages_choose_and_discard() {
     });
     shell.right_click("Use Ash Wraith");
     shell.click("Open in Lookup");
-    shell.wait_for_index();
+    shell.expect_index();
     assert_eq!(
         shell.read(|root| root.app.lookup.current_id()),
         Some(wraith),
@@ -1641,7 +1641,6 @@ fn data_integrity() {
     let copy = folder.join("Session 0.md");
     fs::copy(&note.path, &copy).unwrap();
     shell.update_app(|app| app.sessions.refresh());
-    shell.settle();
     let claim = format!(
         "{} and Session 0.md claim to be the same session.",
         note.path.file_name().unwrap().to_string_lossy()
@@ -1668,7 +1667,6 @@ fn data_integrity() {
     assert_eq!(crate::sessions::list_notes(&folder)[0].path, note.path);
     fs::remove_file(&copy).unwrap();
     shell.update_app(|app| app.sessions.refresh());
-    shell.settle();
     // 04: a recording whose audio is gone keeps its summary and transcript.
     let made = crate::sessions::recordings_folder(&folder, note.id);
     fs::create_dir_all(&made).unwrap();
@@ -1687,7 +1685,6 @@ fn data_integrity() {
         app.sessions.select(None);
         app.sessions.select(Some(id));
     });
-    shell.settle();
     let tab =
         crate::gui::kit::probe::first_name(|name| name.starts_with("id:session-tabs-Recordings"))
             .expect("the Recordings tab");
@@ -1725,7 +1722,6 @@ fn data_integrity() {
         app.timeline.touch();
         app.timeline.save();
     });
-    shell.settle();
     assert_eq!(fs::read_to_string(&timeline).unwrap(), text);
     assert!(
         shown(&mut shell, "1 event"),
@@ -1762,7 +1758,6 @@ fn data_integrity() {
     shell.click("id:nav-Encounters");
     let active = campaign.clone();
     shell.update_app(move |app| app.encounters.read_runs_again(&active));
-    shell.settle();
     const UNFINISHED_GONE: &str =
         "Splat cannot find the run folder, so it cannot show unfinished runs.";
     const ENDED_GONE: &str = "Splat cannot find the run folder, so it cannot show ended fights.";
@@ -1809,7 +1804,6 @@ fn data_integrity() {
     shell.click("id:nav-Encounters");
     let active = campaign.clone();
     shell.update_app(move |app| app.encounters.read_runs_again(&active));
-    shell.settle();
     assert!(
         !shown(&mut shell, UNFINISHED_GONE) && !shown(&mut shell, ENDED_GONE),
         "Encounters no longer says the folder is gone: {:?}",
@@ -1822,7 +1816,6 @@ fn data_integrity() {
     shell.click("Session");
     fs::rename(&folder, campaign.path.join("Moved sessions")).unwrap();
     shell.update_app(|app| app.sessions.refresh());
-    shell.settle();
     assert!(
         shown(&mut shell, "Session folder not found")
             && shown(&mut shell, "It may have been moved or renamed.")

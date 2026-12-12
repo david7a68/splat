@@ -851,11 +851,7 @@ mod tests {
                 .unwrap();
             std::fs::write(&path, format!("# {name}\n\nWords.\n")).unwrap();
         }
-        shell.update(|root, _, _| {
-            root.app.lookup.refresh();
-            root.app.lookup.wait_for_load();
-        });
-        shell.settle();
+        shell.reload_index(None);
         shell.read(|root| {
             let index = root.app.lookup.index().expect("the index");
             let mut book = None;
@@ -917,11 +913,7 @@ mod tests {
         // A source an editor keeps holds the index weakly: a new read frees the old one.
         let links = shell.update(|root, _, cx| campaign_links(root, cx));
         assert!(!links.loading(), "the source reads the index");
-        shell.update(|root, _, _| {
-            root.app.lookup.refresh();
-            root.app.lookup.wait_for_load();
-        });
-        shell.settle();
+        shell.reload_index(None);
         assert!(
             links.loading() && links.index().is_none(),
             "the old index is freed while the source lives"

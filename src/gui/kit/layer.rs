@@ -345,6 +345,15 @@ impl Element for Placed {
         });
         self.shown = true;
         if !self.passive {
+            #[cfg(test)]
+            super::probe::layout::menu(
+                &self.id,
+                Bounds::new(
+                    bounds.origin + point(offset.x.round(), offset.y.round()),
+                    size,
+                ),
+                room,
+            );
             super::menu::mark_drawn(&self.id, window, cx);
         }
     }
