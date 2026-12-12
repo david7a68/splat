@@ -3,19 +3,29 @@
   lib,
   ...
 }: let
-  patchedCrate = crate: version: sha256: patch:
+  patchedSource = name: url: sha256: patch:
     pkgs.stdenvNoCC.mkDerivation {
-      name = "${crate}-${version}";
-      src = pkgs.fetchurl {
-        url = "https://static.crates.io/crates/${crate}/${crate}-${version}.crate";
-        inherit sha256;
-      };
+      inherit name;
+      src = pkgs.fetchurl {inherit url sha256;};
       unpackPhase = "tar xzf $src --strip-components=1";
       patches = [patch];
+      # Cargo builds the libraries. Kit's Makefile builds its web demo.
+      dontBuild = true;
       installPhase = "mkdir -p $out && cp -r . $out/";
     };
-  gpui = patchedCrate "gpui-pre" "0.3.14" "ab22c23c1304a0b3f34f64568f59a4ce2abbfab3727273a90c66b37924d31089" ./nix/gpui.patch;
-  gpuiBase = patchedCrate "gpui-base" "0.11.0" "604d277dd339c63d13a3016d22a84622cc7511fdfd8e88573c0709088ede3500" ./nix/gpui-base.patch;
+  gpui =
+    patchedSource "gpui-0.3.0"
+    "https://static.crates.io/crates/gpui/gpui-0.3.0.crate"
+    "92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c"
+    ./nix/gpui.patch;
+  # The published Kit crates still use the preview runtime. Keep both crates on
+  # one revision of the upstream migration to GPUI 0.3.0.
+  kitRev = "8ee238fcef5ab071529a628fb5a506eb86111144";
+  gpuiKit =
+    patchedSource "gpui-kit-${kitRev}"
+    "https://codeload.github.com/longbridge/gpui-kit/tar.gz/${kitRev}"
+    "1kxkakshxzlanrqi1xxy5z3l3r64l3qhljhikwjvc6b2yv72zix4"
+    ./nix/gpui-base.patch;
   # GUI test captures (`gui::harness`) use an Intel or AMD GPU when there is one, otherwise
   # Mesa's software Vulkan driver.
   lavapipe = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
@@ -54,8 +64,8 @@ in {
   # its library. With no Intel or AMD GPU, the shell lists Mesa's software Vulkan driver (lavapipe)
   # in their place. The tests always list it (`withSoftwareVulkan`).
   enterShell = ''
-    ln -sfn ${gpui} "$DEVENV_ROOT/.devenv/gpui-pre"
-    ln -sfn ${gpuiBase} "$DEVENV_ROOT/.devenv/gpui-base"
+    ln -sfn ${gpui} "$DEVENV_ROOT/.devenv/gpui"
+    ln -sfn ${gpuiKit} "$DEVENV_ROOT/.devenv/gpui-kit"
     drivers=
     for vendor in $(cat /sys/class/drm/card*/device/vendor 2>/dev/null | sort -u); do
       case "$vendor" in

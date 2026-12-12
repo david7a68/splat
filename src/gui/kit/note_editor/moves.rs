@@ -232,9 +232,8 @@ impl Held {
     /// Whether the pointer at `position` makes the press a drag; `moved`: it moved with the
     /// button held (not only the release). In the open block any such move is a drag, also one
     /// back to the press's own place, as the library text area's drag takes every move with the
-    /// button held (gpui-base `on_drag_move`, state.rs:4302: after a triple press it moves the
-    /// line's end to the pointer). Elsewhere a press may move the click's allowance (`near`) and
-    /// stay a press.
+    /// button held (gpui-base `on_drag_move`). Elsewhere a press may move the click's allowance
+    /// (`near`) and stay a press.
     fn drags(&self, position: Point<Pixels>, moved: bool) -> bool {
         if self.source {
             moved
@@ -244,14 +243,64 @@ impl Held {
     }
 }
 
-/// What a press selects, as the library text area selects it at its press (`press_grip`): a
-/// caret, Shift's range from the selection's anchor, a double press's word or a triple press's
-/// line; and the word a drag after a double press keeps whole (`extend`). A click's release
-/// commits `selection`; a drag moves its head.
+/// What a press selects and how a drag extends it, as in GPUI Kit's text area.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Grip {
     selection: Selection,
-    word: Option<(NoteByte, NoteByte)>,
+    unit: Option<SelectionUnit>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SelectionUnit {
+    Word,
+    Line,
+}
+
+impl SelectionUnit {
+    /// Look up a word or line in the block under the pointer. At a paragraph break a
+    /// double press must leave the blank line alone. At the end of the note GPUI Kit
+    /// takes the preceding word, unless the note ends with a line break.
+    fn range(self, model: &NoteModel, at: NoteByte) -> Option<Range<usize>> {
+        let block = model.press_text(at);
+        let text = &model.source()[block.clone()];
+        let offset = at.get() - block.start;
+        let found = match self {
+            // In the whole note this press selects the newline. Clip it to the block,
+            // but keep word selection active for a drag back into the paragraph.
+            Self::Word if offset == text.len() && at.get() < model.source().len() => offset..offset,
+            Self::Word => {
+                let offset = if at.get() == model.source().len() {
+                    let last = text
+                        .chars()
+                        .next_back()
+                        .filter(|c| !matches!(c, '\n' | '\r'))?;
+                    offset - last.len_utf8()
+                } else {
+                    offset
+                };
+                word_at(text, offset)?
+            }
+            Self::Line => line_at(text, offset),
+        };
+        Some(found.start + block.start..found.end + block.start)
+    }
+
+    /// GPUI Kit's private `snap_to_selected_unit` (input/base/selection.rs:80).
+    /// Going forward by word, take the character the pointer just passed.
+    fn snap(self, model: &NoteModel, selected: Selection, to: NoteByte) -> usize {
+        let range = selected.range();
+        let forward = to.get() > range.end;
+        if !forward && to.get() >= range.start {
+            return to.get();
+        }
+        let at = if forward && self == Self::Word {
+            model.byte(to.get() - 1)
+        } else {
+            to
+        };
+        self.range(model, at)
+            .map_or(to.get(), |unit| if forward { unit.end } else { unit.start })
+    }
 }
 
 /// What one paint of the editor showed (`NoteState::painted_frame`), with the words' revision
@@ -390,16 +439,9 @@ fn near(a: Point<Pixels>, b: Point<Pixels>) -> bool {
 
 /// The word a double press at byte `at` of `text` selects, by the library text area's rule
 /// (gpui-base's `word_range_from_chars`, which it does not export): the character at `at` and
-/// the characters of its kind around it, at most 128 on each side. A word character (`_`, an
-/// ASCII letter or digit, a Latin or Cyrillic letter, a combining mark) joins word characters,
-/// a blank joins blanks, and any other character (a dot, a mark, a line break) is a word of its
-/// own: so `12.50` is the words `12`, `.` and `50`, and a press on the blank after a word
-/// selects that blank. `None` at the text's end, where no character is: the library then leaves
-/// the selection as the first press made it.
-///
-/// A copy: the library’s rule is private (gpui-base 0.11 `src/text_boundary.rs:28`, used by
-/// `select_word`, `src/input/base/selection.rs:25`). Its oracle is the gesture walk’s `double` and
-/// `double_drag` kinds (`gestures_in_the_open_block_agree_with_the_plain_editor`).
+/// the characters of its kind around it, at most 128 on each side. Blanks join blanks,
+/// punctuation stands alone. The gesture walk compares this to the library's double press
+/// and drag (`gpui-base` text_boundary.rs:62 and input/base/selection.rs:40).
 fn word_at(text: &str, at: usize) -> Option<Range<usize>> {
     #[derive(Clone, Copy, PartialEq)]
     enum Kind {
@@ -408,9 +450,19 @@ fn word_at(text: &str, at: usize) -> Option<Range<usize>> {
         Break,
         Other,
     }
+    // Match the scripts in GPUI Kit's private `is_word_character`. Punctuation in
+    // Greek, Hebrew and Arabic breaks a word, but nonspacing marks stay attached.
     let kind = |letter: char| {
+        use unicode_bidi::{BidiClass, bidi_class};
+        let script = matches!(letter,
+            '\u{0370}'..='\u{03FF}' | '\u{1F00}'..='\u{1FFF}' |
+            '\u{0590}'..='\u{06FF}' | '\u{0750}'..='\u{077F}' | '\u{0870}'..='\u{08FF}' |
+            '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}' | '\u{10EC0}'..='\u{10EFF}');
+
         if letter == '_'
             || letter.is_ascii_alphanumeric()
+            || (script && (letter.is_alphanumeric() || bidi_class(letter) == BidiClass::NSM))
+            || matches!(letter, '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' | '\u{AC00}'..='\u{D7A3}')
             || matches!(letter, '\u{00C0}'..='\u{024F}' | '\u{0400}'..='\u{04FF}' | '\u{1E00}'..='\u{1EFF}' | '\u{0300}'..='\u{036F}')
         {
             Kind::Word
@@ -440,43 +492,28 @@ fn word_at(text: &str, at: usize) -> Option<Range<usize>> {
     Some(start..end)
 }
 
-/// A drag's move by the library text area's rule (gpui-base's `extend_selection`): the
-/// selection's moving end (its head) goes to `to`, and when it crosses the other end the two
-/// swap; after a double press (`word`), the selection then keeps that word whole. So the head
-/// of a range that holds the word moves by character, and inside the word the direction stays
-/// what the last move made it. The new anchor and head.
-///
-/// A copy: the library’s function is private (gpui-base 0.11 `src/input/base/state.rs:4010`).
-/// Its oracle is the gesture walk’s `source_drag`, `drag_left`, `drag_right`, `double_drag` and
-/// `triple_drag` kinds.
-fn extend(
-    selection: Selection,
-    to: NoteByte,
-    word: Option<(NoteByte, NoteByte)>,
-) -> (usize, usize) {
-    let range = selection.range();
-    let (mut start, mut end, mut reversed) = (range.start, range.end, selection.reversed());
-    if reversed {
-        start = to.get();
+/// Follow GPUI Kit's private `extend_selection` (input/base/state.rs:4369). When the
+/// head crosses the anchor, reverse direction. Keep the original word or line whole.
+/// The gesture walk compares the direction and range after each kind of drag.
+fn extend(model: &NoteModel, grip: Grip, selection: Selection, to: NoteByte) -> (usize, usize) {
+    let anchor = selection.anchor.get();
+    let Some(unit) = grip.unit else {
+        return (anchor, to.get());
+    };
+    let head = unit.snap(model, grip.selection, to);
+    let original = grip.selection.range();
+    if head < anchor || (head == anchor && selection.reversed()) {
+        (anchor.max(original.end), head.min(original.start))
     } else {
-        end = to.get();
+        (anchor.min(original.start), head.max(original.end))
     }
-    if end < start {
-        reversed = !reversed;
-        std::mem::swap(&mut start, &mut end);
-    }
-    if let Some((first, last)) = word {
-        start = start.min(first.get());
-        end = end.max(last.get());
-    }
-    if reversed { (end, start) } else { (start, end) }
 }
 
 /// The source line of `text` that holds byte `at`, without its line break: the line a triple
 /// press selects, as the library text area's `line_range` gives it.
 ///
-/// A copy: the library’s function is not exported (gpui-base 0.11
-/// `src/input/base/selection.rs:65`, used by `select_line` at `:48`). Its oracle is the gesture
+/// A copy: the library’s function is not exported (gpui-base 0.13
+/// `src/input/base/selection.rs:114`, used by `select_line` at `:66`). Its oracle is the gesture
 /// walk’s `triple` and `triple_drag` kinds.
 fn line_at(text: &str, at: usize) -> Range<usize> {
     let at = floor_boundary(text, at);
@@ -2656,65 +2693,43 @@ fn hard_line(model: &mut NoteModel, toward: Toward, shift: bool) -> Vertical {
 /// decides anything, as the library text area chooses them at its press: from the pressed byte
 /// `pressed` (in the words it was stamped for), a caret there; with Shift, the range from the
 /// selection's anchor (the window's start at rest) to it; for a second press (`clicks`, the
-/// platform's count, which `NoteState::press` trusts only while its record holds), the word at
-/// the byte (`word_at`; at the end of its text, where there is none, the byte's caret), which a
-/// drag from it keeps whole; for a third, the byte's line (`line_at`). The word and the line are
-/// read in the text the press is in (`NoteModel::press_text`: the open block's, as the text
-/// area holds it, or the drawn block's own source), never across a block's edge. A drag's
-/// extension (`extend`) works on note bytes, the same as on the text's own: it only moves and
-/// compares them, and the word it keeps whole is this one. `None` when the pressed byte is of
-/// other words.
+/// platform's count, which `NoteState::press` trusts only while its record holds), the word
+/// there, and for a third, its line. A drag keeps that unit whole. `None` for stale words.
 fn press_grip(
     model: &NoteModel,
     pressed: Stamped<NoteByte>,
     (clicks, shift): (usize, bool),
 ) -> Option<(Stamped<Grip>, Stamped<NoteByte>)> {
     let at = model.carry(&pressed)?;
-    let first = at;
-    let caret = |at: NoteByte| Grip {
-        selection: model.caret(at.get()),
-        word: None,
+    let unit = match clicks {
+        0 | 1 => None,
+        2 => Some(SelectionUnit::Word),
+        _ => Some(SelectionUnit::Line),
     };
-    // The word and the line are read in the text the press is in (`NoteModel::press_text`):
-    // the one place a rule's bytes in that text become the note's.
-    let in_press_text = |rule: &dyn Fn(&str, usize) -> Option<Range<usize>>| {
-        let text = model.press_text(first);
-        rule(&model.source()[text.clone()], first.get() - text.start)
-            .map(|found| found.start + text.start..found.end + text.start)
-    };
-    let (grip, at) = match (clicks, shift) {
-        (0 | 1, true) => {
+    let grip = if let Some(unit) = unit {
+        match unit.range(model, at) {
+            Some(range) => Grip {
+                selection: model.select(range, false),
+                unit: Some(unit),
+            },
+            None => Grip {
+                selection: model.caret(at.get()),
+                unit: None,
+            },
+        }
+    } else {
+        let selection = if shift {
             let anchor = model
                 .selection()
-                .map_or(model.window().start(), |selection| selection.anchor);
+                .map_or(model.window().start(), |s| s.anchor);
             let (anchor, head) = (anchor.get(), at.get());
-            let selection = model.select(anchor.min(head)..anchor.max(head), head < anchor);
-            (
-                Grip {
-                    selection,
-                    word: None,
-                },
-                at,
-            )
-        }
-        (0 | 1, false) => (caret(at), at),
-        (2, _) => {
-            let grip = in_press_text(&word_at).map_or(caret(first), |word| {
-                let selection = model.select(word, false);
-                Grip {
-                    selection,
-                    word: Some((selection.anchor, selection.head)),
-                }
-            });
-            (grip, first)
-        }
-        _ => {
-            let line = in_press_text(&|text: &str, at: usize| Some(line_at(text, at)));
-            let grip = Grip {
-                selection: line.map_or(model.caret(first.get()), |line| model.select(line, false)),
-                word: None,
-            };
-            (grip, first)
+            model.select(anchor.min(head)..anchor.max(head), head < anchor)
+        } else {
+            model.caret(at.get())
+        };
+        Grip {
+            selection,
+            unit: None,
         }
     };
     Some((model.stamp(grip), model.stamp(at)))
@@ -2732,7 +2747,7 @@ fn hold_to(model: &mut NoteModel, grip: &Stamped<Grip>, head: Option<NoteByte>) 
         .flatten()
         .unwrap_or(grip.selection);
     let (anchor, head) = match head {
-        Some(head) => extend(held, head, grip.word),
+        Some(head) => extend(model, grip, held, head),
         None => (held.anchor.get(), held.head.get()),
     };
     let (anchor, head) = (model.byte(anchor), model.byte(head));
@@ -3014,10 +3029,10 @@ fn utf16_byte(text: &str, units: usize) -> usize {
 const PAST_EDGE: f32 = 0.01;
 
 /// The byte of the open block's `text` under `position` on display row `row`, as the library
-/// text area reads a press or a drag there: gpui-base `resolve_mouse_position` (state.rs:3896)
-/// with GPUI's `ShapedLine::closest_index_for_x` (gpui-pre line_layout.rs:79), both private.
-/// Built on two public functions of the library: `character_index_for_point` (state.rs:5387,
-/// GPUI's `index_for_x`) gives the glyph under a point, and `range_to_bounds` (state.rs:4481,
+/// text area reads a press or a drag there: gpui-base `resolve_mouse_position` (state.rs:4242)
+/// with GPUI's `LineLayout::closest_index_for_x` (line_layout.rs:267).
+/// Built on two public functions of the library: `character_index_for_point` (state.rs:5812,
+/// GPUI's `index_for_x`) gives the glyph under a point, and `range_to_bounds` (state.rs:4841,
 /// GPUI's `x_for_index`) a byte's caret place, which is the left edge of the glyph at or after
 /// it. The adapter is `closest_index_for_x` on them: the glyph under the pointer, or the next
 /// glyph when the pointer is strictly nearer to the next glyph's left edge than to this one's

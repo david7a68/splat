@@ -48,38 +48,9 @@
              font_weight: other.font_weight.or(self.font_weight),
              font_style: other.font_style.or(self.font_style),
              background_color: other.background_color.or(self.background_color),
---- a/src/platform/test/window.rs
-+++ b/src/platform/test/window.rs
-@@ -29,6 +29,7 @@
-     // TODO: Replace with `Rc`
-     sprite_atlas: Arc<dyn PlatformAtlas>,
-     renderer: Option<Box<dyn PlatformHeadlessRenderer>>,
-+    pub(crate) accessibility: Option<crate::A11yCallbacks>,
-     pub(crate) should_close_handler: Option<Box<dyn FnMut() -> bool>>,
-     close_callback: Option<Box<dyn FnOnce()>>,
-     hit_test_window_control_callback: Option<Box<dyn FnMut() -> Option<WindowControlArea>>>,
-@@ -110,6 +111,7 @@
-             title: Default::default(),
-             edited: false,
-             document_path: None,
-+            accessibility: None,
-             should_close_handler: None,
-             close_callback: None,
-             hit_test_window_control_callback: None,
-@@ -616,6 +618,10 @@
-         self.0.lock().display_changed_callback = Some(callback)
-     }
-
-+    fn a11y_init(&self, callbacks: crate::A11yCallbacks) {
-+        self.0.lock().accessibility = Some(callbacks);
-+    }
-+
-     fn on_should_close(&self, callback: Box<dyn FnMut() -> bool>) {
-         self.0.lock().should_close_handler = Some(callback);
-     }
 --- a/src/app/headless_app_context.rs
 +++ b/src/app/headless_app_context.rs
-@@ -125,6 +125,34 @@
+@@ -125,6 +125,31 @@
          )
      }
 
@@ -105,10 +76,7 @@
 +
 +    /// Connect a screen reader to this window. Other windows stay inactive.
 +    pub fn activate_accessibility(&self, window: AnyWindowHandle) {
-+        let platform = test_window(&self.app, window);
-+        let state = platform.0.lock();
-+        let callbacks = state.accessibility.as_ref().expect("accessibility enabled");
-+        (callbacks.activation)();
++        test_window(&self.app, window).simulate_accessibility_activation();
 +    }
 +
      /// Runs all pending tasks until parked.

@@ -1,147 +1,106 @@
---- a/src/input/editor/decorations.rs
-+++ b/src/input/editor/decorations.rs
-@@ -787,7 +787,7 @@
-     }
+--- a/crates/base/src/input/base/element.rs
++++ b/crates/base/src/input/base/element.rs
+@@ -253,7 +253,7 @@
  }
 
--fn adjust_range_for_edit(
-+pub(super) fn adjust_range_for_edit(
-     range: &Range<usize>,
-     edited_range: &Range<usize>,
-     inserted_len: usize,
-@@ -891,6 +891,10 @@
-     pub fn set_decorations(&mut self, decorations: Vec<TextDecoration>, cx: &mut Context<Self>) {
-         let decorations = normalize(&self.text, decorations);
-         if self.extras.decorations != decorations {
-+            let families = decorations.iter().filter_map(|d| {
-+                Some((d.range.clone(), d.style.font_family?))
-+            }).collect();
-+            self.display_map.set_families(families, cx);
-             self.extras.decorations = decorations;
-             cx.notify();
+ impl<M: InputModeKind> InputBaseState<M> {
+-    /// Give soft wrap the ranges that decorations draw in another weight or style than the
++    /// Give soft wrap the ranges that decorations draw in another family, weight or style than the
+     /// font, so that a bold run wraps where it is drawn instead of running past the edge.
+     /// Worked out again only when the text or the decorations changed.
+     pub(super) fn sync_font_spans(&mut self, cx: &mut gpui::Context<Self>) {
+@@ -266,8 +266,9 @@
+             return;
          }
---- a/src/input/editor/display_map/display_map.rs
-+++ b/src/input/editor/display_map/display_map.rs
-@@ -242,6 +242,15 @@
-         self.rebuild_fold_projection();
-     }
+         self.font_spans_key = Some(key);
+-        let changes_font =
+-            |d: &&TextDecoration| d.style.font_weight.is_some() || d.style.font_style.is_some();
++        let changes_font = |d: &&TextDecoration| {
++            d.style.font_family.is_some() || d.style.font_weight.is_some() || d.style.font_style.is_some()
++        };
+         // A masked input draws no decorations.
+         let layers: Vec<Vec<TextDecoration>> = if self.masked {
+             Vec::new()
+@@ -287,12 +288,14 @@
+             );
+             for (range, style) in styles.unwrap_or_default() {
+                 let (weight, font_style) = (style.font_weight, style.font_style);
+-                if weight.is_none() && font_style.is_none() {
++                let family = style.font_family;
++                if family.is_none() && weight.is_none() && font_style.is_none() {
+                     continue;
+                 }
+                 match spans.last_mut() {
+                     Some(last)
+                         if last.range.end == range.start
++                            && last.family == family
+                             && last.weight == weight
+                             && last.style == font_style =>
+                     {
+@@ -300,6 +303,7 @@
+                     }
+                     _ => spans.push(FontSpan {
+                         range,
++                        family,
+                         weight,
+                         style: font_style,
+                     }),
+--- a/crates/base/src/input/editor/display_map/text_wrapper.rs
++++ b/crates/base/src/input/editor/display_map/text_wrapper.rs
+@@ -27,11 +27,12 @@
+     tab_stops::{expanded_width, tab_stop_width},
+ };
 
-+    pub(crate) fn set_families(
-+        &mut self,
-+        families: Vec<(std::ops::Range<usize>, &'static str)>,
-+        cx: &mut App,
-+    ) {
-+        self.wrap_map.set_families(families, cx);
-+        self.rebuild_fold_projection();
-+    }
-+
-     /// Update layout parameters (wrap width or font)
-     pub(crate) fn set_inline_metrics(
-         &mut self,
---- a/src/input/editor/display_map/wrap_map.rs
-+++ b/src/input/editor/display_map/wrap_map.rs
-@@ -116,6 +116,14 @@
-         self.wrapper.update(changed_text, range, new_text, cx);
-     }
-
-+    pub(super) fn set_families(
-+        &mut self,
-+        families: Vec<(std::ops::Range<usize>, &'static str)>,
-+        cx: &mut App,
-+    ) {
-+        self.wrapper.set_families(families, cx);
-+    }
-+
-     /// Update layout parameters (wrap width or font)
-     pub(super) fn set_inline_metrics(
-         &mut self,
---- a/src/input/editor/display_map/text_wrapper.rs
-+++ b/src/input/editor/display_map/text_wrapper.rs
-@@ -517,6 +517,7 @@
+-/// A byte range drawn in another weight or style than the wrapper's font, such as a bold
++/// A byte range drawn in another family, weight or style than the wrapper's font, such as a bold
+ /// text decoration. Wrapping measures it as drawn, so it does not run past the wrap width.
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ pub(crate) struct FontSpan {
+     pub(crate) range: Range<usize>,
++    pub(crate) family: Option<&'static str>,
+     pub(crate) weight: Option<FontWeight>,
+     pub(crate) style: Option<FontStyle>,
+ }
+@@ -39,6 +40,7 @@
+ impl FontSpan {
+     fn font(&self, base: &Font) -> Font {
+         Font {
++            family: self.family.map_or_else(|| base.family.clone(), gpui::SharedString::new_static),
+             weight: self.weight.unwrap_or(base.weight),
+             style: self.style.unwrap_or(base.style),
+             ..base.clone()
+@@ -536,7 +538,7 @@
      pub(crate) lines: SumTree<LineItem>,
 
      inline_metrics: Rc<[(Range<usize>, Pixels)]>,
-+    families: Rc<[(Range<usize>, &'static str)]>,
+-    /// Sorted, disjoint ranges drawn in another weight or style than `font`.
++    /// Sorted, disjoint ranges drawn in another family, weight or style than `font`.
+     font_spans: Rc<[FontSpan]>,
      /// Exact native widths avoid reshaping the same prefix when a drag crosses wrap thresholds.
      width_measurements: Rc<std::cell::RefCell<WidthMeasurements>>,
-     /// Whether the font measures printable ASCII by lookup; `None` until first needed.
-@@ -541,6 +542,7 @@
-             tab_size: TabSize::default().tab_size,
-             lines: SumTree::new(&()),
-             inline_metrics: Rc::from([]),
-+            families: Rc::from([]),
-             width_measurements: Rc::default(),
-             monospace: None,
-             scratch: WrapScratch::default(),
-@@ -797,6 +799,7 @@
-             .text_system()
-             .line_wrapper(self.font.clone(), self.font_size);
-         let metrics = self.inline_metrics.clone();
-+        let families = self.families.clone();
-         let measurements = self.width_measurements.clone();
-         if reuse == Reuse::Nothing {
-             measurements.borrow_mut().clear();
-@@ -872,6 +875,39 @@
+@@ -952,7 +954,7 @@
                  offset = range.end;
              }
-             if fragments.is_empty() {
-+                // The same word and grapheme breaks, measured with the painted
-+                // families. The plain-text cache cannot distinguish these runs.
-+                let first = families.partition_point(|(r, _)| r.end <= line_start);
-+                if families.get(first).is_some_and(|(r, _)| r.start < line_start + line_str.len()) {
-+                    return measured_wrap_ranges(line_str, wrap_width, wrapping_indent, &mut scratch, |range| {
-+                        let text = &line_str[range.clone()];
-+                        let mut at = line_start + range.start;
-+                        let end = line_start + range.end;
-+                        let mut runs = SmallVec::<[gpui::TextRun; 4]>::new();
-+                        let mut push = |len, font| runs.push(gpui::TextRun {
-+                            len, font, color: gpui::black(), background_color: None,
-+                            underline: None, strikethrough: None,
-+                        });
-+                        let start = families.partition_point(|(r, _)| r.end <= at);
-+                        for (r, family) in &families[start..] {
-+                            if at >= end || r.start >= end { break; }
-+                            if at < r.start {
-+                                push(r.start - at, font.clone());
-+                                at = r.start;
-+                            }
-+                            let to = r.end.min(end);
-+                            if to > at {
-+                                let mut code = font.clone();
-+                                code.family = gpui::SharedString::new_static(*family);
-+                                push(to - at, code);
-+                                at = to;
-+                            }
-+                        }
-+                        if at < end { push(end - at, font.clone()); }
-+                        let layout = text_system.layout_line(text, font_size, &runs, None);
-+                        expanded_width(&layout, text, tab_stop)
-+                    });
-+                }
-                 if let Some(monospace) = &monospace
-                     && is_printable_ascii(line_str)
-                 {
-@@ -928,7 +964,23 @@
-         self.char_widths = char_widths;
+             if !has_elements {
+-                // A line drawn partly in another weight or style, or with inlays between its
++                // A line drawn partly in another family, weight or style, or with inlays between its
+                 // characters, is measured as drawn. The shortcuts below, and the cache, know
+                 // only the wrapper's font and the text.
+                 let line_end = line_start + line_str.len();
+@@ -1152,7 +1154,7 @@
+             .collect();
      }
 
-+    pub(super) fn set_families(&mut self, mut families: Vec<(Range<usize>, &'static str)>, cx: &mut App) {
-+        families.sort_by_key(|(r, _)| r.start);
-+        if self.families.as_ref() != families.as_slice() {
-+            self.families = families.into();
-+            if self.is_prepared() {
-+                self.update_all(&self.text.clone(), cx);
-+            }
-+        }
-+    }
-+
-     pub(crate) fn adjust_inline_metrics(&mut self, range: &Range<usize>, new_len: usize) {
-+        if !self.families.is_empty() {
-+            self.families = self.families.iter().filter_map(|(r, family)| {
-+                let r = crate::input::decorations::adjust_range_for_edit(r, range, new_len);
-+                (!r.is_empty()).then_some((r, *family))
-+            }).collect();
-+        }
-         if self.inline_metrics.is_empty() {
-             return;
-         }
+-    /// Set the ranges drawn in another weight or style than the font, sorted and disjoint,
++    /// Set the ranges drawn in another family, weight or style than the font, sorted and disjoint,
+     /// and wrap again the lines whose spans changed.
+     pub(crate) fn set_font_spans(&mut self, spans: Rc<[FontSpan]>, cx: &mut App) {
+         if self.font_spans == spans {
+@@ -2358,6 +2360,7 @@
+     fn font_spans_follow_edits_like_decorations() {
+         let bold = |range: Range<usize>| FontSpan {
+             range,
++            family: None,
+             weight: Some(FontWeight::BOLD),
+             style: None,
+         };

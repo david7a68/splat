@@ -2,7 +2,7 @@
   languages.rust = {
     enable = true;
     channel = "stable";
-    version = "1.95.0";
+    version = "1.100.0";
     components = ["rust-src" "rustc" "cargo" "clippy" "rustfmt" "rust-analyzer"];
 
     # Linux x86_64 only: wild rides on -C linker-features=-lld, which devenv

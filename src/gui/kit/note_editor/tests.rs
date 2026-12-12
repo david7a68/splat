@@ -4954,7 +4954,7 @@ fn walk_gesture(
             let ways = [0.0, 0.1, 0.3, 0.49, 0.7, 0.9];
             let nudge = (rng.pick(&ways), rng.pick(&ways));
             // A hand's tremor: while the first press is held, and between the presses, inside
-            // the platform's double-click allowance (gpui-pre-linux `DOUBLE_CLICK_DISTANCE`,
+            // the platform's double-click allowance (gpui_platform_linux `DOUBLE_CLICK_DISTANCE`,
             // 5 px). Each editor gets the same.
             let tremor = (
                 rng.pick(&[0.0, 0.0, 0.5, 1.0, 2.0]),
@@ -10209,7 +10209,7 @@ fn a_double_press_in_a_long_word_takes_128_letters_on_each_side() {
     );
 }
 
-/// What the library text area's own left press did (gpui-base `on_mouse_down`, state.rs:2845),
+/// What the library text area's own left press did (gpui-base `on_mouse_down`, state.rs:2948),
 /// now that the editor takes the press: each part that a DM can see, as a case. Its right press
 /// is still the text area's own.
 #[test]
@@ -10226,7 +10226,7 @@ fn a_press_in_the_open_block_does_what_the_text_areas_press_did() {
             gpui::point(caret.left() + px(1.0), caret.center().y)
         })
     };
-    // (state.rs:2892) The input method's Esc leaves an empty marked range: a press then still
+    // (state.rs:2996) The input method's Esc leaves an empty marked range: a press then still
     // places the caret.
     pair.reset_note_at(&mut shell, words, 17);
     shell.update(|_, window, cx| {
@@ -10240,7 +10240,7 @@ fn a_press_in_the_open_block_does_what_the_text_areas_press_did() {
         (words.to_owned(), 4..4, false),
         "a press after the input method's Esc places the caret"
     );
-    // (state.rs:2865) A press ends the typing group: elsewhere in the block, and at the caret's
+    // (state.rs:2968) A press ends the typing group: elsewhere in the block, and at the caret's
     // own place.
     for (name, to) in [("elsewhere", 4), ("at the caret", words.len() + 2)] {
         pair.reset_note_at(&mut shell, words, 17);
@@ -10262,7 +10262,7 @@ fn a_press_in_the_open_block_does_what_the_text_areas_press_did() {
             "a press {name} ends the typing group: Undo takes only the letters after it"
         );
     }
-    // (state.rs:2875) The window's own text selection does not start at the press.
+    // (state.rs:2978) The window's own text selection does not start at the press.
     pair.reset_note_at(&mut shell, words, 17);
     let at = place(&mut shell, 4);
     shell.mouse(Down, at, none);
@@ -10271,7 +10271,7 @@ fn a_press_in_the_open_block_does_what_the_text_areas_press_did() {
         "a press in the open block keeps the window's text selection from starting"
     );
     shell.mouse(Up, at, none);
-    // (state.rs:2924, 2968) The right button is the text area's: a right press outside the
+    // (state.rs:3027, 3071) The right button is the text area's: a right press outside the
     // selection moves the caret there, one inside keeps it, and the menu opens at the release.
     for (name, at, kept) in [("outside", 13, 13..13), ("inside", 6, 4..8)] {
         pair.reset(&mut shell, Which::Note, words, 4..8, false);
@@ -10296,7 +10296,7 @@ fn a_press_in_the_open_block_does_what_the_text_areas_press_did() {
         );
         shell.press("escape");
     }
-    // (state.rs:2972) A drag that comes back to its press: an empty selection, not reversed.
+    // (state.rs:3077) A drag that comes back to its press: an empty selection, not reversed.
     pair.reset_note_at(&mut shell, words, 17);
     let (from, back) = (place(&mut shell, 8), place(&mut shell, 4));
     shell.mouse(Down, from, none);
@@ -10362,7 +10362,7 @@ fn a_double_press_reads_its_word_in_its_own_block() {
 
 /// A second press is what the platform's click count says it is: a tremor of the pointer while
 /// the first press is held, or a move between the two presses inside the platform's allowance
-/// (gpui-pre-linux `DOUBLE_CLICK_DISTANCE`, 5 px), still makes a double press, in the note as in
+/// (gpui_platform_linux `DOUBLE_CLICK_DISTANCE`, 5 px), still makes a double press, in the note as in
 /// the plain editor.
 #[test]
 fn a_double_press_is_the_platforms_count() {

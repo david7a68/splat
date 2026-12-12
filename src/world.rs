@@ -332,10 +332,7 @@ pub(crate) fn plain_note(
     }
     // A recording leaves several files. Only one is worth reading.
     let transcript = if path.starts_with(&recordings) {
-        match transcript_name(path) {
-            Some(name) => Some(name),
-            None => return None,
-        }
+        Some(transcript_name(path)?)
     } else {
         None
     };
