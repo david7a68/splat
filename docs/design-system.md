@@ -5483,6 +5483,8 @@ Each kind has a least span, below which a resize stops, and a default span for a
 Add **Current scene** with **Arrange → Add tile** or **Add tab**. Play and Resume leave the
 layout alone. Move, resize or remove the tile in Arrange. Each tab scrolls independently.
 It keeps its place through Prep and starts at the top when the live section changes.
+With the tile itself focused, Up and Down scroll one line, Page Up and Page Down scroll
+one page, and Home and End go to the start and end. A focused field keeps its keys.
 
 Read the live section from the session draft, from just below its heading through its
 subheadings. Keep Markdown links and the scene's reminder. The play bar, **Show in play**

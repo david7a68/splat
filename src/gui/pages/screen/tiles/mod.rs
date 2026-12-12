@@ -232,11 +232,17 @@ pub(super) fn key(
         Kind::Run => run::key(root, key, own, cx),
         Kind::QuickActions(quick) => quick::key(root, held, quick, key, cx),
         Kind::Section(section) => section::key(root, held, section, key, own, window, cx),
+        Kind::CurrentScene => {
+            own && crate::gui::kit::scroll::key_step(
+                &root.pages.screen.tab(held, cx).body,
+                key,
+                window,
+            )
+        }
         // Lookup's own controls take their keys.
         Kind::Party
         | Kind::Encounters
         | Kind::Due
-        | Kind::CurrentScene
         | Kind::Lookup
         | Kind::Entry(_)
         | Kind::Unknown(_) => false,

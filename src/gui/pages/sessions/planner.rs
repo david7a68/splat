@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct Scene {
-    session: Uuid,
+    pub(crate) session: Uuid,
     name: HeadingKey,
     /// None holds the old name for the DM to resolve. Never infer its former ordinal.
     occurrence: Option<usize>,
@@ -770,8 +770,7 @@ fn live_outline(root: &mut SplatRoot) -> Result<(Rc<Outline>, Option<usize>), &'
             "Choose Play session on the Session page."
         });
     };
-    if sessions.gv_played() == Some(id)
-        && sessions.gv_open_played() == Some(id)
+    if sessions.gv_open_played() == Some(id)
         && !sessions.gv_conflict()
         && let Some(snapshot) = sessions.gv_note_snapshot()
     {
@@ -843,6 +842,7 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
                 "The last section is missing or its name is repeated.",
             ));
         }
+        let has_headings = !model.headings.as_slice().is_empty();
         let title = at.map_or_else(|| "Choose section".to_string(), |i| model.label(i));
         let mut menu = kit::MenuButton::new(
             "play-scenes",
@@ -852,7 +852,7 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
                 .fit(),
         );
         let entity = cx.entity().downgrade();
-        let scenes = model.clone();
+        let scenes = model;
         menu = menu.items_when_open(move || {
             scenes
                 .headings
@@ -880,7 +880,7 @@ pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Opt
                 })
                 .collect()
         });
-        if !model.headings.as_slice().is_empty() {
+        if has_headings {
             bar = bar.child(div().max_w(theme::LIST_MEASURE).child(menu));
         }
     }

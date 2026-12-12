@@ -691,17 +691,27 @@ pub(crate) fn return_to_tab(root: &mut SplatRoot, window: &mut Window, cx: &mut 
     tabs::choose(root, &key, window, cx)
 }
 
+/// Choose the sibling tab before opening the link. Otherwise Lookup also opens
+/// the side panel and leaves it open when Back returns to the source tab.
 pub(super) fn lookup_for_link(
     root: &mut SplatRoot,
     from: &TabKey,
     window: &mut Window,
     cx: &mut gpui::App,
+    open: impl FnOnce(&mut SplatRoot),
 ) {
-    if let Some(View::Grid(grid)) = view(root)
-        && let Some(key) = grid.lookup_tab()
-        && key.tile_key() == from.tile_key()
-        && tabs::choose(root, &key, window, cx)
-    {
+    let lookup = match view(root) {
+        Some(View::Grid(grid)) => grid.lookup_tab(),
+        _ => None,
+    };
+    let switched = lookup.is_some_and(|key| {
+        key.tile_key() == from.tile_key() && tabs::choose(root, &key, window, cx)
+    });
+    open(root);
+    if root.app.lookup.place() == crate::lookup::Place::Panel {
+        root.app.notes_give_way();
+    }
+    if switched {
         root.pages.screen.lookup_return = Some((from.clone(), root.app.lookup.current_id()));
         root.app.lookup.take_keyboard();
     }

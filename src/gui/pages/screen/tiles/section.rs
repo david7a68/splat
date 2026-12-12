@@ -936,6 +936,43 @@ fn scroll_for(
     state.body.clone()
 }
 
+/// Live and pinned readers share the tile's scroll lane, table width and link routing.
+/// The session still handles its own Timeline links and reports unresolved names.
+fn reader(
+    root: &mut SplatRoot,
+    key: &TabKey,
+    reading: Reading,
+    text: kit::markdown::Markdown,
+    body: std::ops::Range<usize>,
+    cx: &mut Context<SplatRoot>,
+) -> kit::markdown::Markdown {
+    use crate::lookup::card::Destination;
+    let live = matches!(reading, Reading::Live(_));
+    let scroll = scroll_for(root, key, reading, cx);
+    let origin = key.clone();
+    text.wide_tables()
+        .unruled_headings()
+        .start(body.start)
+        .end(body.end)
+        .jump_in(&scroll)
+        .on_note(super::super::tile::on(
+            root,
+            key,
+            cx,
+            move |root, to: &Destination, window, cx| {
+                if live && matches!(to, Destination::Timeline(_) | Destination::Nothing { .. }) {
+                    root.app.sessions.gv_open_destination(to);
+                } else {
+                    super::super::lookup_for_link(root, &origin, window, cx, |root| {
+                        root.app.lookup.open_destination(to);
+                        root.ctx.request_repaint();
+                    });
+                }
+                cx.notify();
+            },
+        ))
+}
+
 /// Current scene is a read-only window on the live draft. It has no pin or editor.
 pub(super) fn current_scene(
     root: &mut SplatRoot,
@@ -951,35 +988,18 @@ pub(super) fn current_scene(
             });
         }
     };
-    let scroll = scroll_for(root, &room.key, Reading::Live(section.scene), cx);
-    let origin = room.key.clone();
-    let text = kit::markdown::Markdown::new(element(&room.key, "scene"), section.words)
-        .wide_tables()
-        .unruled_headings()
-        .start(section.body.start)
-        .end(section.body.end)
-        .jump_in(&scroll)
-        .on_note(super::super::tile::on(
-            root,
-            &room.key,
-            cx,
-            move |root, to: &crate::lookup::card::Destination, window, cx| {
-                use crate::lookup::card::Destination;
-                match to {
-                    Destination::Timeline(_) | Destination::Nothing { .. } => {
-                        root.app.sessions.gv_open_destination(to);
-                    }
-                    _ => {
-                        root.app.open_destination_in_lookup(to);
-                        super::super::lookup_for_link(root, &origin, window, cx);
-                    }
-                }
-                cx.notify();
-            },
-        ));
+    // A new session can start with the same template. Its rolls and folds are its own.
+    let id = element(&room.key, &format!("scene-{}", section.scene.session));
+    let text = reader(
+        root,
+        &room.key,
+        Reading::Live(section.scene),
+        kit::markdown::Markdown::new(id, section.words),
+        section.body,
+        cx,
+    );
     View::body(Body::Content(
         kit::v_flex()
-            .max_w(theme::READER_MEASURE)
             .children(section.reminder)
             .child(text)
             .into_any_element(),
@@ -1088,39 +1108,17 @@ pub(super) fn view(
             text,
             range,
         } => {
-            let id = file.id();
-            let scroll = scroll_for(
+            let text = reader(
                 root,
                 &room.key,
-                Reading::Pin(NoteId::Read(id), section.heading.clone()),
+                Reading::Pin(NoteId::Read(file.id()), section.heading.clone()),
+                kit::markdown::Markdown::new(element(&room.key, "text"), text)
+                    .entry(name.clone())
+                    .spelling(Default::default())
+                    .document(file),
+                range,
                 cx,
             );
-            // In a tile the tile's title rule is the only rule across it, and a table runs to the
-            // text width (docs/design-system.md, The tile).
-            let origin = room.key.clone();
-            let text = kit::markdown::Markdown::new(element(&room.key, "text"), text)
-                .entry(name.clone())
-                .spelling(Default::default())
-                .wide_tables()
-                .unruled_headings()
-                .document(file)
-                .start(range.start)
-                .end(range.end)
-                .jump_in(&scroll)
-                .on_note(super::super::tile::on(
-                    root,
-                    &room.key,
-                    cx,
-                    move |root: &mut SplatRoot,
-                          to: &crate::lookup::card::Destination,
-                          window,
-                          cx| {
-                        root.app.lookup.open_destination(to);
-                        super::super::lookup_for_link(root, &origin, window, cx);
-                        root.ctx.request_repaint();
-                        cx.notify();
-                    },
-                ));
             View {
                 actions: named(Some(name), window),
                 warning: None,
@@ -1202,10 +1200,11 @@ fn editing(
         &room.key,
         cx,
         move |root: &mut SplatRoot, note: &str, window, cx| {
-            root.app
-                .lookup
-                .open_note_link(note, from.as_ref(), &root.ctx);
-            super::super::lookup_for_link(root, &origin, window, cx);
+            super::super::lookup_for_link(root, &origin, window, cx, |root| {
+                root.app
+                    .lookup
+                    .open_note_link(note, from.as_ref(), &root.ctx);
+            });
             cx.notify();
         },
     ))
