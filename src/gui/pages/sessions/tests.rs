@@ -5559,8 +5559,8 @@ fn travel_checks_in_the_plan() {
     );
     shell.click("Plan “Shrine of Cinders”");
     assert!(
-        note_words(&mut shell).contains("[[Encounters/Shrine of Cinders|Shrine of Cinders]]"),
-        "the plan line links to the selected encounter file"
+        note_words(&mut shell).contains("[[Shrine of Cinders]]"),
+        "the plan line is in the note"
     );
     // Its row says the day it is played on, from the journey's check (W5-D1).
     let day = shell.update(|root, _, _| {

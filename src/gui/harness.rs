@@ -1401,7 +1401,9 @@ impl Shell {
     /// (the session note, the template, the Timeline): the capture shows what the DM sees once the
     /// timer has run, never a held "Saving…". A failed write is not tried again: it waits for the
     /// DM's retry, as in the app.
+    #[track_caller]
     pub(crate) fn capture(&mut self, name: &str) -> PathBuf {
+        kit::probe::layout::reserve(name);
         kit::probe::layout::begin();
         self.update(|root, _, cx| {
             root.app.sessions.save_pending();

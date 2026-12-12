@@ -1,4 +1,5 @@
 import csv
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -29,7 +30,8 @@ class CaptureReview(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             return result.stderr
         self.assertEqual(result.returncode, 0, result.stderr)
-        with (self.out / "report.tsv").open() as report:
+        report = "layout.tsv" if "--layout-only" in args else "report.tsv"
+        with (self.out / report).open() as report:
             return {row["capture"]: row for row in csv.DictReader(report, delimiter="\t")}
 
     def test_compares_decoded_pixels_and_keeps_both_views(self):
@@ -69,6 +71,33 @@ class CaptureReview(unittest.TestCase):
         original = sheet.read_bytes()
         self.review(success=False)
         self.assertEqual(sheet.read_bytes(), original)
+
+    def test_clips_use_the_current_run_and_keep_every_location(self):
+        for name in ("one", "two", "stale"):
+            Image.new("RGB", (260, 220), "red").save(self.after / f"{name}.png")
+        self.assertIn("captures.jsonl", self.review("--layout-only", success=False))
+        manifest = self.after / "captures.jsonl"
+        def record(name):
+            return json.dumps(dict(capture=name, test="gui::pages::example", findings=[
+                dict(kind="label", name="Move", bounds=[60, 60, 185, 90], room=[0, 0, 160, 210])
+            ])) + "\n"
+        manifest.write_text(record("one.png") * 2)
+        self.assertIn("duplicate", self.review(success=False))
+        manifest.write_text(record("missing.png"))
+        self.assertIn("missing capture", self.review(success=False))
+        manifest.write_text(record("one.png") + record("two.png"))
+        self.assertIn("no PNG", self.review("--filter", "stale", success=False))
+        rows = self.review("--layout-only", "--filter", "gui::pages::example")
+        self.assertEqual(set(rows), {"one.png", "two.png"})
+        self.assertEqual(rows["one.png"]["outside_px"], "right 25.0")
+        self.assertEqual(rows["one.png"]["view"], rows["two.png"]["view"])
+        with Image.open(self.out / rows["one.png"]["view"]) as crop:
+            self.assertEqual(crop.size, (205, 110))
+        self.assertFalse(list(self.out.glob("sheet-*.png")))
+        self.out = self.out.parent / "compared"
+        (self.before / "one.png").write_bytes((self.after / "one.png").read_bytes())
+        compared = self.review("--before", self.before, "--filter", "gui::pages::example")
+        self.assertEqual(compared["one.png"]["status"], "unchanged")
 
 
 if __name__ == "__main__":

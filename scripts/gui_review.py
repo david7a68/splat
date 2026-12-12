@@ -9,6 +9,8 @@ import argparse
 from collections import Counter
 import csv
 from functools import reduce
+from hashlib import sha256
+import json
 from pathlib import Path
 from textwrap import fill
 
@@ -18,10 +20,55 @@ except ModuleNotFoundError:
     raise SystemExit("GPUI capture review requires Python 3 with Pillow.") from None
 
 
-def captures(folder, match):
+def captures(folder, *, require_manifest=False):
     if not folder.is_dir():
         raise ValueError(f"no capture folder at {folder}")
-    return {p.name: p for p in folder.glob("*.png") if match in p.name and p.is_file()}
+    manifest = folder / "captures.jsonl"
+    if not manifest.exists():
+        if require_manifest:
+            raise ValueError(f"layout review needs {manifest}")
+        return {p.name: {} for p in folder.glob("*.png") if p.is_file()}
+    # The copy back from a build host can leave PNGs from previous runs.
+    records = {}
+    with manifest.open(encoding="utf-8") as file:
+        for line in file:
+            record = json.loads(line)
+            name = record["capture"]
+            if Path(name).name != name or not name.endswith(".png") or not (folder / name).is_file():
+                raise ValueError(f"invalid or missing capture {name!r} in {manifest}")
+            if name in records:
+                raise ValueError(f"duplicate capture {name!r} in {manifest}")
+            records[name] = record
+    return records
+
+
+def layout_report(folder, records, out):
+    """A repeated issue with identical pixels needs only one close-up."""
+    seen = {}
+    with (out / "layout.tsv").open("w", encoding="utf-8", newline="") as file:
+        writer = csv.writer(file, delimiter="\t")
+        writer.writerow(("view", "capture", "test", "kind", "name", "outside_px", "bounds", "room"))
+        for name, record in sorted(records.items()):
+            if not record.get("findings"):
+                continue
+            with Image.open(folder / name) as image:
+                for item in record["findings"]:
+                    x, y, right, bottom = item["bounds"]
+                    left_edge, top_edge, right_edge, bottom_edge = item["room"]
+                    lost = (left_edge - x, top_edge - y, right - right_edge, bottom - bottom_edge)
+                    edges = ", ".join(f"{edge} {n:.1f}" for edge, n in
+                                      zip(("left", "top", "right", "bottom"), lost) if n > 1)
+                    box = (max(0, x - 40), max(0, y - 40),
+                           min(image.width, right + 40), min(image.height, bottom + 40))
+                    crop = image.crop(box)
+                    key = (crop.mode, crop.size, sha256(crop.tobytes()).digest())
+                    if key not in seen:
+                        seen[key] = f"clip-{len(seen) + 1:04}.png"
+                        crop.save(out / seen[key])
+                    writer.writerow((seen[key], name, record["test"], item["kind"], item["name"],
+                                     edges, item["bounds"], item["room"]))
+    print(f"{len(seen)} distinct possible clipping regions in {len(records)} captures")
+    print(out / "layout.tsv")
 
 
 def compare(before, after, output):
@@ -72,16 +119,24 @@ def sheets(entries, out):
         board.save(out / filename)
 
 
-def review(after, out, before=None, match=""):
-    current = captures(after, match)
-    previous = captures(before, match) if before is not None else {}
-    names = sorted(previous.keys() | current.keys())
+def review(after, out, before=None, match="", layout_only=False):
+    current = captures(after, require_manifest=layout_only)
+    previous = captures(before) if before is not None else {}
+    # A test can change its name, or one folder can predate the manifest.
+    names = sorted(name for name in previous.keys() | current.keys()
+                   if match in name or any(match in (run.get(name, {}).get("test") or "")
+                                           for run in (previous, current)))
     if not names:
         raise ValueError(f"no PNG captures matched {match!r}")
     out.mkdir(parents=True, exist_ok=False)
+    if (after / "captures.jsonl").exists():
+        layout_report(after, {n: current[n] for n in names if n in current}, out)
+    if layout_only:
+        return
     rows, previews = [], []
     for name in names:
-        old, new = previous.get(name), current.get(name)
+        old = before / name if name in previous else None
+        new = after / name if name in current else None
         view = details = ""
         if old and new:
             pair = out / f"pair-{len(rows) + 1:04}.png"
@@ -92,7 +147,8 @@ def review(after, out, before=None, match=""):
             status = "capture"
         else:
             status = "added" if new else "missing"
-        row = dict(status=status, capture=name, view=view, details=details)
+        row = dict(status=status, capture=name, view=view, details=details,
+                   test=(current.get(name) or previous.get(name) or {}).get("test"))
         rows.append(row)
         if status in ("capture", "added", "missing", "resized"):
             previews.append((new or old, row))
@@ -100,7 +156,7 @@ def review(after, out, before=None, match=""):
     sheets(previews, out)
     report = out / "report.tsv"
     with report.open("w", encoding="utf-8", newline="") as file:
-        writer = csv.DictWriter(file, ("status", "capture", "view", "details"), delimiter="\t")
+        writer = csv.DictWriter(file, ("status", "capture", "view", "details", "test"), delimiter="\t")
         writer.writeheader()
         writer.writerows(rows)
     counts = Counter(row["status"] for row in rows)
@@ -111,13 +167,15 @@ def review(after, out, before=None, match=""):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("after", type=Path, help="folder of GPUI PNG captures")
-    parser.add_argument("--before", type=Path, help="compare with this earlier capture folder")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--before", type=Path, help="compare with this earlier capture folder")
+    mode.add_argument("--layout-only", action="store_true", help="only crop possible layout faults")
     parser.add_argument("--out", required=True, type=Path, help="new folder for images and report.tsv")
-    parser.add_argument("--filter", default="", help="only filenames containing this text")
+    parser.add_argument("--filter", default="", help="only filenames or test names containing this text")
     args = parser.parse_args()
     try:
-        review(args.after, args.out, args.before, args.filter)
-    except (OSError, ValueError) as error:
+        review(args.after, args.out, args.before, args.filter, args.layout_only)
+    except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
 
 

@@ -21,6 +21,16 @@ pub(crate) fn begin() {
     REVIEW.set(Some(Vec::new()));
 }
 
+/// One shared output directory per test process. Reject the second writer before
+/// it opens the first test's PNG, even when the tests run on different threads.
+#[track_caller]
+pub(crate) fn reserve(name: &str) {
+    static NAMES: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> =
+        std::sync::LazyLock::new(Mutex::default);
+    let first = NAMES.lock().unwrap().insert(name.to_owned());
+    assert!(first, "duplicate capture {name:?}");
+}
+
 pub(crate) fn take() -> Vec<Finding> {
     REVIEW.take().expect("capture started")
 }

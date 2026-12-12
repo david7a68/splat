@@ -28,7 +28,7 @@ fn search_open_and_back() {
         crate::lookup::panel_view::Showing::Entry(_)
     )));
     assert!(shell.read_app(|app| app.lookup.results_shown()));
-    shell.capture("run-lookup__02-reading-spell-beside-run__1200x800");
+    shell.capture("run-lookup__00b-best-match-and-results__1200x800");
     // A scroll over the entry closes the list: the DM is reading it.
     let entry = shell
         .texts()
