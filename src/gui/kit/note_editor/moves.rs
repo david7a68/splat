@@ -11,6 +11,7 @@ use super::super::field::{self, LinkPress, Links};
 use super::super::markdown::table::{self, Action as TableAction, Editor as TableEditor};
 use super::super::markdown::{DrawnRow, SourceProbe, TaskAct};
 use super::super::markdown_source::{PastePlain, ToggleEmphasis, ToggleStrong};
+use super::super::rich_paste;
 use super::{NoteHandle, NoteRead, OnEdit, OnMove, OnStep};
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{Type, colors};
@@ -2234,7 +2235,7 @@ impl NoteState {
     ) -> bool {
         let text = clipboard.as_ref().and_then(|item| item.text());
         if !plain {
-            if let Some(images) = image_files(clipboard.as_ref(), text.as_deref()) {
+            if let Some(images) = rich_paste::images(clipboard, text.as_deref()) {
                 self.attach(images, window, cx);
                 return true;
             }
@@ -2249,18 +2250,8 @@ impl NoteState {
                     self.note.edited(edit);
                     return true;
                 }
-            } else if let Some(image) = clipboard.take().and_then(|item| {
-                item.into_entries().find_map(|entry| match entry {
-                    gpui::ClipboardEntry::Image(image) => {
-                        Some(super::NewImage::Pasted { bytes: image.bytes })
-                    }
-                    _ => None,
-                })
-            }) {
-                self.attach(vec![image], window, cx);
-                return true;
             }
-            if let Some(words) = super::super::rich_paste::markdown(clipboard.as_ref()) {
+            if let Some(words) = rich_paste::markdown(clipboard.as_ref()) {
                 self.dm(window, cx, |_, _, _| ());
                 return self.offer_table_source(&words, window, cx)
                     || self.note.paste(&words, window, cx);
@@ -3277,45 +3268,6 @@ fn tab_in<A: Action>(frame: Div, state: &Entity<NoteState>, forward: bool) -> Di
             cx.stop_propagation();
         }
     })
-}
-
-/// Paste files only when the entire list names local images. A paragraph that
-/// happens to mention a file keeps its usual text or Markdown paste.
-fn image_files(
-    item: Option<&gpui::ClipboardItem>,
-    text: Option<&str>,
-) -> Option<Vec<super::NewImage>> {
-    let paths: Vec<_> = match item.map(gpui::ClipboardItem::entries) {
-        Some([gpui::ClipboardEntry::ExternalPaths(files)]) => files.paths().to_vec(),
-        Some(_) => text?
-            .lines()
-            .map(|line| {
-                if !line.starts_with("file://") || line.chars().any(char::is_whitespace) {
-                    return None;
-                }
-                let url = url::Url::parse(line).ok()?;
-                if url.host().is_some() || url.query().is_some() || url.fragment().is_some() {
-                    return None;
-                }
-                url.to_file_path().ok()
-            })
-            .collect::<Option<_>>()?,
-        // A Linux file manager may offer only text/uri-list, which GPUI skips.
-        #[cfg(all(target_os = "linux", not(any(test, feature = "test-support"))))]
-        None => arboard::Clipboard::new().ok()?.get().file_list().ok()?,
-        #[cfg(any(not(target_os = "linux"), test, feature = "test-support"))]
-        None => return None,
-    };
-    if paths.is_empty() {
-        return None;
-    }
-    paths
-        .into_iter()
-        .map(|path| {
-            crate::world::attach::shown_extension(path.extension()?.to_str()?)?;
-            (path.is_absolute() && path.is_file()).then_some(super::NewImage::File(path))
-        })
-        .collect()
 }
 
 /// The files held over the note land: each embedded as an image (`links::attach`).
