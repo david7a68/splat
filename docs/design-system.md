@@ -310,7 +310,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Markdown (`markdown`) | `markdown(id, source)` / `Markdown::new(id, source)` | Every Markdown document. See [Reader parts](#reader-parts) |
 | Nav (`nav`) | `NavItem::new(..).detail(..).selected(bool).on_click(f)`, `NavToggle::new(..).hint(..).on_click(f)` | The rail only: icon and word, an accent bar when selected. A toggle (Lookup, panels) has its own `Open` word, so it is not read as the current page. Its accessible name is its word alone, and open is its expanded state |
 | Tooltip (`tooltip`) | `.with_tooltip(words)` on an element with an id (`WithTooltip`), `tooltip::tip(words)` | Hints and blocked reasons |
-| Target | `kit::target(element, name)` | Name your own pressable element for the harness |
+| Target | `kit::named_target(element, role, label)`, `kit::target(element, test_name)` | Give a custom control a role and a label the harness can also find. Use `target` only for test names, such as ids or layout markers. |
 
 ### Menus, drop-downs and choices
 
@@ -3657,6 +3657,17 @@ words. Only the rows in view are drawn.
 
 Notes are Markdown in the campaign folder. Store exactly what was typed so Obsidian reads the same text.
 
+The note editor and Read mark a possible spelling error with a wavy line in the error colour.
+In the editor, right-click the word or put the caret in it and press Shift+F10. Choose a
+suggestion to replace that occurrence. Ctrl+Z undoes the correction. In a table, the same
+menu also has the cell actions. **Add to campaign words** accepts the word across the campaign.
+The last addition has its own Undo until the list changes or the campaign closes.
+
+Use US English. Accept World, creature and character names and aliases, party names and the
+words in registered reference packages, including the built-in rules. Follow changes to those
+sources without copying their words into the [campaign word list](obsidian-file-layouts.md#campaign-words).
+Check only visible prose. Skip code, link destinations, addresses, dice and identifiers.
+
 The session note's Write view and the template editor each show one document (`NoteEditor`). Every block is drawn as the Reader draws it, in
 written spacing: each source line keeps its line, a blank line is a line of space, a comment (`<!-- -->`, or
 Obsidian's `%% %%`) is one muted mark. The parse decides which lines are blank, not their characters: a line in no paragraph, heading,
@@ -3868,7 +3879,8 @@ moves the blocks below it.
   selects the blank after it and one in `12.50` selects `12`. Drag after a double press to select
   whole words or after a triple press to select whole lines. The first word or line stays selected.
   On a row of the open block, a point past the last character's left edge is the row's end: right of a
-  soft-wrapped row that is the next row's first byte. A second or third press counts only while the frame
+  soft-wrapped row that is the next row's first byte. The caret stays on the row the DM clicked, even
+  when a click on the other row selects the same byte. A second or third press counts only while the frame
   puts the words where the first press read them: after a scroll (also one while the button was held), a
   load, an edit, a key or the keyboard leaving the note it is a first press where the pointer is. In the
   open block a first press that moved while held (a drag of a few characters, or none) still counts as
@@ -3916,17 +3928,15 @@ moves the blocks below it.
   keyboard or the app, ends a hold where it is. A frame with the pointer and the column at rest works out
   nothing.
 - How the open block reads the pointer. The editor takes every left press, also in the open block: its
-  capture handler prevents the default, so the text area's own press returns at once. Where the text area
-  has a public function, the editor calls it; it keeps a copy only where the text area gives no way, and
-  the gesture walk (each gesture made in the note and in `TextEditor::markdown_source`, compared) is that
-  copy's proof. The byte under the pointer: `character_index_for_point` gives the glyph under it, and
-  `range_to_bounds` that glyph's left edge and the next glyph's place; the next glyph's byte is the glyph
-  just right of that place. Then the text area's rule: the next glyph when the pointer is strictly nearer
-  its edge, past the row's last glyph the row's end, and never inside a grapheme (a joined emoji, a letter
-  with its combining mark). Copies, each with the text area's file and line and the walk kind that is its
-  oracle: the word rule (`word_at`, the Double kind), the line rule (`line_at`, the Triple kind) and the
-  drag's extension (`extend`, the drag kinds). In the open block any move with the button held is a drag,
-  also one back to the press's own place.
+  capture handler prevents the default so that a drag can cross blocks. The press pauses the caret
+  blink. The text area gives the byte and the side of a soft wrap (`index_for_mouse_position`).
+  The editor keeps them together until it sets the selection (`set_selected_range_with_affinity`).
+  Only the head at that byte in those words can use that side. When a glyph starts inside a
+  character, Kit places the caret at the nearer edge of the whole character.
+  GPUI Kit finds the word or line in each block (`word_range_at`, `line_range_at`). On a drag,
+  Kit finds which end of the unit to use (`SelectionUnitKind::snap`) and extends the selection
+  in whole-note bytes (`extend_selection_range`). In the open block any move with the button held
+  is a drag, also one back to the press's own place.
   A Ctrl+press on a link is the link's while the pointer stays within 3 px (the link handler's own test
   and allowance, `field::past_slop`). The keyboard leaving the editor ends a press; a move of the keyboard
   inside the editor does not. Of the text area's press the editor keeps: the end of the typing group, the
@@ -3935,16 +3945,11 @@ moves the blocks below it.
   menu opens at the release. A press in the room the text area keeps right of its rows (which the column
   clips) is the text area's press, as on its rows; a press in the host around that (the frame's padding,
   the scroll bar's lane) keeps the caret.
-- Stated differences from the text area, each pinned by a test (`the_limits_of_the_open_block_hit_test`).
-  Within one step of the window's pixel grid of a glyph's exact edge or of the exact middle between two
-  edges, the text area decides by bits that no public function gives, and the note gives one of the two
-  sides. In right-to-left letters the note lands on a letter's boundary in the word, not always the text
-  area's. A joined emoji, a combining sequence or a conjunct of an Indic script can land at its other end
-  (within one grapheme). At a
-  soft wrap the note keeps the byte, not the row the text area draws its caret on (no public setter takes
-  the caret's side). The caret shows when the press ends (the text area's `focus` restarts its blink); the
-  text area's pause at the press is not public. Dropped on purpose: Alt+press (a second caret),
-  Alt+Shift+press (a column selection), touch, and inline completion.
+- The gesture walk compares clicks and drags in the note with the same gestures in
+  `TextEditor::markdown_source`. `open_block_pointer_matches_the_text_area` checks glyph edges,
+  joined emoji, combining marks, Indic conjuncts, right-to-left text and both sides of a soft wrap.
+  The note omits Alt+press (a second caret), Alt+Shift+press (a column selection), touch and
+  inline completion.
 - The caret's line stays in view with a line of room above and below. Read uses the one Reader, anchored left, at no more than READER_MEASURE
 (at most 75 characters per line).
 Write keeps the same left-aligned READER_MEASURE as Read (at most 75 characters per line), inside a

@@ -907,8 +907,14 @@ fn written(
     }
     // The note's words, shared: the same string on each frame until the notes are read again.
     let text = SharedString::from(note.text.clone());
-    column =
-        column.child(kit::markdown::Markdown::new(("lookup-written-text", at), text).compact());
+    column = column.child(
+        kit::markdown::Markdown::new(("lookup-written-text", at), text)
+            .when(
+                matches!(note.place, crate::lookup::WrittenIn::Session(_)),
+                |reader| reader.spelling(Default::default()),
+            )
+            .compact(),
+    );
     kit::Pane::new(("lookup-written", at))
         .flush()
         .scroll_ruled(&view.scroll)

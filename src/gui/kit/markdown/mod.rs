@@ -178,6 +178,7 @@ pub struct Markdown {
     /// The headings that fold, and where a press on a fold control goes (`heading_folds`).
     heading_folds: Option<HeadingFolds>,
     table_editor: Option<table::Editor>,
+    spelling: Option<super::spelling::Marks>,
     hole: Option<Hole>,
     /// The source bytes shown selected on the drawn rows (`selection`), none empty.
     selection: Vec<Range<usize>>,
@@ -403,6 +404,12 @@ pub fn markdown(id: impl Into<ElementId>, source: impl Into<SharedString>) -> Ma
 }
 
 impl Markdown {
+    /// Mark prose in a campaign note. Other Markdown, such as a rule book, stays unmarked.
+    pub(crate) fn spelling(mut self, marks: super::spelling::Marks) -> Self {
+        self.spelling = Some(marks);
+        self
+    }
+
     /// Enable table editing only in the note that owns the input.
     pub(crate) fn table_editor(mut self, editor: table::Editor) -> Self {
         self.table_editor = Some(editor);
@@ -440,6 +447,7 @@ impl Markdown {
             heading_folds: None,
             on_table: None,
             table_editor: None,
+            spelling: None,
             hole: None,
             selection: Vec::new(),
             start: 0,
@@ -1896,6 +1904,7 @@ impl RenderOnce for Markdown {
         let presses = (on_press_source.is_some()
             || !self.selection.is_empty()
             || marks.is_some()
+            || self.spelling.is_some()
             || self.probe.is_some())
         .then(|| Rc::new(source::Presses::default()));
         if let Some(probe) = &self.probe {
@@ -1912,6 +1921,7 @@ impl RenderOnce for Markdown {
         });
         let draw = Rc::new(Draw {
             table_editor: self.table_editor,
+            spelling: self.spelling,
             id: self.id.clone(),
             mode,
             written: self.written,
@@ -2649,6 +2659,7 @@ pub(crate) fn runs(words: &Words) -> Vec<TextRun> {
 /// What drawing a document's blocks needs.
 struct Draw {
     table_editor: Option<table::Editor>,
+    spelling: Option<super::spelling::Marks>,
     id: ElementId,
     mode: Mode,
     /// The note as it is written (`Markdown::written`).
@@ -3114,7 +3125,12 @@ impl Draw {
             },
             cx,
         );
-        embedded(link, words)
+        embedded(
+            link,
+            words.when(self.spelling.is_some(), |words| {
+                words.spelling(Default::default())
+            }),
+        )
     }
 
     /// A callout's title words (`words`) after its fold control: a caret that points right
@@ -3772,7 +3788,7 @@ impl Draw {
                 laid,
                 matched,
                 recorder.as_ref().zip(self.source_of(at)),
-                (self.table_editor.as_ref(), area),
+                (self.table_editor.as_ref(), area, self.spelling.is_some()),
                 (window, cx),
             )),
             TABLE,

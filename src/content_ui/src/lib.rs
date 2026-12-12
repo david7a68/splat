@@ -62,6 +62,7 @@ pub mod design;
 pub mod note_editor;
 pub mod roster;
 pub mod session_notes;
+pub mod spelling;
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "../../test_support.rs"]

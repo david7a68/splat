@@ -2324,7 +2324,7 @@ dependencies = [
 
 [[package]]
 name = "gpui-base"
-version = "0.13.0"
+version = "0.13.0+splat.1"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -6567,6 +6567,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "spellbook"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0d204abcbdf8e88729306a8d0ca01a79d8a49969fe1f84696909d6dbc4321c1a"
+dependencies = [
+ "foldhash 0.2.0",
+ "hashbrown 0.17.1",
+]
+
+[[package]]
 name = "spin"
 version = "0.9.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6638,7 +6648,6 @@ dependencies = [
  "tempfile",
  "tikv-jemallocator",
  "tungstenite",
- "unicode-bidi",
  "unicode-segmentation",
  "url",
  "uuid",
@@ -6751,6 +6760,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml_ng",
+ "spellbook",
  "splat-campaign",
  "splat-character",
  "splat-content",

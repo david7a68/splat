@@ -8,7 +8,8 @@
       inherit name;
       src = pkgs.fetchurl {inherit url sha256;};
       unpackPhase = "tar xzf $src --strip-components=1";
-      patches = [patch];
+      # Read the patch during evaluation so devenv notices edits to it.
+      patches = [(builtins.toFile (baseNameOf patch) (builtins.readFile patch))];
       # Cargo builds the libraries. Kit's Makefile builds its web demo.
       dontBuild = true;
       installPhase = "mkdir -p $out && cp -r . $out/";

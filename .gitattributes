@@ -3,3 +3,5 @@ builtin/srd-5.2.1/source.txt -text -whitespace
 builtin/srd-5.2.1.pdf binary
 # Bundled fonts are binary and must not change.
 assets/fonts/*.ttf binary
+# Preserve the upstream Hunspell data and licence.
+assets/spelling/* -text -whitespace

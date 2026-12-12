@@ -15,8 +15,13 @@ Enter the shell before running Cargo, including `cargo metadata`. Nix checks the
 GPUI crate and the pinned GPUI Kit archive against their SHA-256 hashes and links the patched copies
 under `.devenv/`. The [GPUI patch](../nix/gpui.patch) lets a highlight set a font family and
 exposes the headless platform callbacks below. The [text area patch](../nix/gpui-base.patch)
-uses those same families when it measures line breaks. Remove each change when upgrading to
-a release that includes it.
+uses those same families when it measures line breaks. It also exposes Kit's word, line, drag
+and caret functions so the note editor can use them across blocks. It keeps clicks and drags in a
+text area on whole character boundaries. Remove each change when a release includes it.
+
+When you change the text area patch, increment the `+splat.N` suffix in the patch and in
+`Cargo.lock`. Cargo can reuse the old build because the Nix store gives both copies the same
+file times and the path under `.devenv/` stays the same.
 
 ## Check a change
 
@@ -27,7 +32,7 @@ or its inputs, review the text, links and commands as applicable.
 | Affected domain | Checks |
 | --- | --- |
 | Rust code in the app or workspace crates | Run formatting, Clippy and the tests for the affected packages. Include the callers that the trace reaches. |
-| App workflows, UI, rendering or captures | Run the affected pages' GUI tests (`devenv shell -- gui-test gui::pages::run`) and review their captures in `artifacts/screenshots/gpui/`. Before review, run all of them (`devenv shell -- gui-test`). |
+| App workflows, UI, rendering or captures | Use [focused GUI tests](#gui-tests) while editing. Before review, run the full GUI suite once on the proposed merge source and review the affected captures in `artifacts/screenshots/gpui/`. |
 | Scripts and command-line tools | Run the affected tests and exercise the changed command through its normal entry point. Check arguments, output, exit codes and file changes that callers depend on. |
 | Generators, schemas and bundled content | Run the relevant generator or verifier, compare the outputs and test the readers the trace reaches. See [SRD conversion checks](srd-definitions.md#reproduce-and-verify). |
 | Build, shell and test setup | Run the changed build, shell or check through its normal entry point. Follow any effect on its users. Use `devenv test` for the devenv setup. |
@@ -42,7 +47,11 @@ devenv shell -- cargo test --locked -p splat-content
 ```
 
 `devenv shell -- check` runs formatting and Clippy for the workspace.
-`devenv test` and `cargo test --locked --workspace` run every test, the GUI tests too.
+When checks overlap, run the widest one you need. An unfiltered
+`devenv shell -- cargo test --locked -p splat`, `devenv shell -- cargo test --locked --workspace`
+or `devenv test` already runs the full GUI suite and writes its captures. A successful run
+on the same source covers `devenv shell -- gui-test` too. If only the GUI suite is needed,
+use `devenv shell -- gui-test`.
 
 A script may change files that the app embeds through `crates/assets`,
 even when the app has no import of that script. Follow the generated files
@@ -87,6 +96,7 @@ lease as for any other build (`local-compile.sh <label> -- …`).
 | Path | Contents |
 | --- | --- |
 | `crates/assets` | Bundled assets |
+| `assets/spelling` | US English dictionary from [LibreOffice](https://github.com/LibreOffice/dictionaries/tree/master/en). Keep the affix file, word list and [licence notices](../assets/spelling/README_en_US.txt) together. |
 | `crates/content` | Content and search ranking |
 | `crates/character` | Character data and rules |
 | `crates/execution` | Rules execution |
@@ -144,7 +154,8 @@ The UI is GPUI:
 - GPUI Kit supplies `gpui-component` and `gpui-base`. The published 0.13.0 crates still use
   the preview runtime, so both dependencies point to the same
   [upstream migration](https://github.com/longbridge/gpui-kit/commit/8ee238fcef5ab071529a628fb5a506eb86111144).
-  Move both to a published release when it supports GPUI 0.3.0 and the required font handling.
+  Move both to a published release when it supports GPUI 0.3.0, the required font handling
+  and the note editor’s pointer functions.
   Splat's kit (`src/gui/kit/`) wraps the text inputs, editor, scroll bars, resizable panels,
   popovers, menus and virtual lists in Splat's tokens.
 
@@ -254,7 +265,10 @@ take `Fn(&ClickEvent, &mut Window, &mut App)`, which `cx.listener` makes.
 (an Intel or AMD GPU when there is one, otherwise the software rasterizer), and writes its
 captures to `artifacts/screenshots/gpui/`, which git ignores. No test compares the pictures: look
 at the captures your change can affect. `gui-test <filter> [-- <test args>]` runs a subset, for
-example `devenv shell -- gui-test gui::pages::run -- --nocapture`.
+example `devenv shell -- gui-test gui::pages::run -- --nocapture`. To check several pages
+in one process, give all their filters together. For example,
+`devenv shell -- gui-test gui::pages::run -- gui::pages::encounters` runs tests matching
+either filter. Each test runs once even if both filters match.
 
 ### The harness
 
@@ -290,8 +304,8 @@ fn library_browse() {
 - `display_frame(time)` advances the test clock and sends one platform display signal. A callback
   queued by a callback waits for the next signal. `close_window()` presses the platform close button
   and returns whether the window closed. A draft can veto the close.
-- `screen_reader()` starts accessibility for that window. `accessibility_tree()` reads GPUI's
-  AccessKit nodes, including their roles, labels and states.
+- `screen_reader()` starts accessibility for that window. Use `accessible(role, label)` to check
+  a control and read its state, or `accessibility_tree()` to read all of GPUI's AccessKit nodes.
 - `outside_change(bytes)` is the one way a test lands an outside change of the DM screen's file: the
   bytes go in, the page's follower is brought to the wake it asked for on its own clock (a page that
   forgot to ask fails there), and one pass of the frame logic takes it, with no sleep, no other part's
@@ -311,7 +325,8 @@ fn library_browse() {
 - `frame_cost(frames)` gives the mean time of a quiet frame (`gui::tests::frame_cost_report`).
 - A control's harness names are its words, its accessible name when `.name(..)` says more (`Button`,
   `Link`), and `id:<element id>`: `shell.click("Undo remove Ash")` or `shell.click("id:…")`. Use
-  `kit::target(element, name)` to name a pressable element that is not a kit part. GPUI's
+  `kit::named_target(element, role, label)` for a custom control. `kit::target(element, test_name)`
+  adds a test alias only. A click by name cannot prove that the control has an accessible label. GPUI's
   `debug_selector` bounds cannot be read from a headless window, so the harness needs these targets.
 - `texts()` reads the page: the words each text part painted in the last frame (`kit::text`, messages,
   Markdown paragraphs, table and stat block cells, links, roll numbers, tile titles), in paint order, with

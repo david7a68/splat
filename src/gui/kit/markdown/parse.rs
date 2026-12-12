@@ -956,6 +956,8 @@ struct ReaderEvents<'a, 'i> {
     wiki: Option<(Range<usize>, Wiki)>,
     /// Where the closing bracket of a figure's brackets is.
     figure_close: Option<usize>,
+    /// Bare destination to mark in the source map before drawing its resolved words.
+    destination: Option<Range<usize>>,
 }
 
 impl<'a, 'i> ReaderEvents<'a, 'i> {
@@ -969,6 +971,7 @@ impl<'a, 'i> ReaderEvents<'a, 'i> {
             queued: std::collections::VecDeque::new(),
             wiki: None,
             figure_close: None,
+            destination: None,
         }
     }
 
@@ -1050,6 +1053,9 @@ impl<'a> Iterator for ReaderEvents<'a, '_> {
                 return Some(event);
             }
             let (event, range) = self.events.next()?;
+            if splat_content_ui::spelling::destination(&event) {
+                self.destination = Some(range.clone());
+            }
             if let Some((link, how)) = self.wiki.clone() {
                 if matches!(event, Event::End(TagEnd::Link | TagEnd::Image)) && range == link {
                     self.wiki = None;
@@ -1648,7 +1654,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     // The note's comments, found once (`note_editor::comments`): the events and the callout
     // titles both ask this one answer.
     let comments = splat_content_ui::note_editor::comments::comments(markdown);
-    let events = Uncommented::new(
+    let mut events = Uncommented::new(
         ReaderEvents::new(markdown, inputs),
         markdown,
         &comments,
@@ -1656,7 +1662,12 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     );
     // Every foldable callout of the source, counted also where the parse draws nothing.
     let mut folds: Vec<FoldKey> = Vec::new();
-    for (event, range) in events {
+    while let Some((event, range)) = events.next() {
+        if let Some(range) = events.events.destination.take()
+            && let Some(offsets) = &mut blocks.offsets
+        {
+            offsets.skip_spelling.push(range);
+        }
         let fold_key = matches!(event, Event::Start(Tag::BlockQuote(_)))
             .then(|| callout::callout(&parsed[range.clone()]))
             .flatten()

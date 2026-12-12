@@ -517,6 +517,13 @@ impl Out<'_> {
         let id = self.next_id("sections");
         let markdown = self.document_of(
             kit::Markdown::new(id, text.clone())
+                .when(
+                    self.text
+                        .entry
+                        .as_ref()
+                        .is_some_and(|entry| entry.kind == "world"),
+                    |reader| reader.spelling(Default::default()),
+                )
                 .sections(kit::markdown::SectionLook::Entry, at_top),
         );
         self.push_prose(markdown);

@@ -258,9 +258,10 @@ fn half_mark(
     let half = run.halved.contains(&index);
     let key = p.key.clone();
     Some(
-        kit::target(
+        kit::named_target(
             div()
                 .id(ElementId::Name(format!("run-row-{}-half", p.key).into()))
+                .aria_toggled(half.into())
                 .size(px(24.0))
                 .flex_none()
                 .flex()
@@ -284,6 +285,7 @@ fn half_mark(
                     }),
                 )
                 .with_tooltip("This target saved, so it takes half, rounded down."),
+            gpui::Role::CheckBox,
             format!("Half damage for {}", p.name),
         )
         .into_any_element(),
@@ -1326,7 +1328,7 @@ fn second_line(
             } else {
                 element
             };
-            words = words.child(kit::target(element, name));
+            words = words.child(kit::named_target(element, gpui::Role::Button, name));
         } else {
             words = words.child(kit::target(element, part.words.clone()));
         }
@@ -1602,8 +1604,9 @@ pub(super) fn row(
                     cx.notify();
                 },
             ));
-            kit::target(
+            kit::named_target(
                 kit::WithTooltip::with_tooltip(column, "Change initiative"),
+                gpui::Role::Button,
                 format!("Change initiative for {}", p.name),
             )
             .into_any_element()
@@ -1948,7 +1951,7 @@ pub(super) fn row(
     } else {
         row.with_tooltip(format!("{}\n{side}", p.name))
     };
-    let name_words = row_name(p, turn, sync);
+    let row = kit::named_target(row, gpui::Role::Group, row_name(p, turn, sync));
     if live {
         let key = p.key.clone();
         let row = row.cursor_pointer().on_click(cx.listener(
@@ -2000,7 +2003,7 @@ pub(super) fn row(
             row
         };
         let menu = row_menu(&menu_id, &p.key, index, sections, asking, window, cx);
-        let row = kit::target(kit::target(row, name_words), p.name.clone());
+        let row = kit::target(row.aria_selected(selected), p.name.clone());
         return kit::v_flex()
             .w_full()
             .flex_none()
@@ -2008,7 +2011,7 @@ pub(super) fn row(
             .children(menu)
             .into_any_element();
     }
-    kit::target(row, name_words).into_any_element()
+    row.into_any_element()
 }
 
 /// A state word beside the HP: `♡ Bloodied`, `0 HP`, a sync state.

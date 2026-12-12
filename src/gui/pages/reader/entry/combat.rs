@@ -284,11 +284,12 @@ pub(super) fn head(out: &mut Out<'_>, entry: &Entry, values: &RunValues) {
                     window.refresh();
                 }
             });
+        let target = out.keyboard(ability).on(target, &label);
         table = table.child(
             div()
                 .w(gpui::relative(1. / 3.))
                 .min_w(px(92.))
-                .child(kit::target(out.keyboard(ability).on(target, &label), label)),
+                .child(kit::named_target(target, gpui::Role::Button, label)),
         );
         if let Some(save) = stat(entry, &format!("save_{ability}")) {
             saves = saves.child(roll(
@@ -478,8 +479,8 @@ pub(super) fn actions(out: &mut Out<'_>, tiles: &[(Option<usize>, Chip)]) {
                 );
                 window.refresh();
             });
-        let target = kit::target(out.keyboard(&id.to_string()).on(row, &name), name.clone());
-        out.push(target);
+        let row = out.keyboard(&id.to_string()).on(row, &name);
+        out.push(kit::named_target(row, gpui::Role::Button, name.clone()));
         let text = out
             .combat
             .as_ref()
@@ -589,6 +590,9 @@ pub(super) fn spells(out: &mut Out<'_>, line: &SpellLine) {
             .gap(XS)
             .min_h(Density::Read.control())
             .id(parts::child(&out.id, id.clone()))
+            .role(gpui::Role::Button)
+            .aria_label(name.clone())
+            .aria_expanded(expanded)
             .rounded(theme::RADIUS_CONTROL)
             .cursor_pointer()
             .hover(|s| s.bg(colors().hover))

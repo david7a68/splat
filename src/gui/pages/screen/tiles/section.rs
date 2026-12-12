@@ -1016,6 +1016,7 @@ pub(super) fn view(
             // text width (docs/design-system.md, The tile).
             let origin = room.key.clone();
             let text = kit::markdown::Markdown::new(element(&room.key, "text"), text)
+                .spelling(Default::default())
                 .wide_tables()
                 .unruled_headings()
                 .document(file)

@@ -362,6 +362,7 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
         .text_color(c.accent)
         .hover(move |s| s.text_color(c.focus))
         .whitespace_nowrap()
+        .role(gpui::Role::Button)
         .aria_label(crate::rolls::hint(link))
         .child(
             div()

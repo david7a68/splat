@@ -2090,6 +2090,7 @@ impl RenderOnce for NoteSections {
             return div().into_any_element();
         }
         let mut markdown = kit::markdown::Markdown::new(id, words)
+            .spelling(Default::default())
             .sections(kit::markdown::SectionLook::Note, at_top)
             .document(crate::lookup::NoteFile::of(&item.entry))
             .jump_in(&scroll)

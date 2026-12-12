@@ -1095,6 +1095,7 @@ impl Render for SplatRoot {
         kit::menu::begin_frame(window, cx);
         kit::link_card::begin_frame(&self.cards, window, cx);
         self.frame_logic(window, cx);
+        kit::spelling::poll(self, window, cx);
         self.place_lookup(window, cx);
         // The one observer of the window's focus: a key that moved it brings the control with
         // the keyboard into view in this frame (`kit::focus`).

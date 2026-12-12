@@ -131,6 +131,11 @@ fn encounter_run_live() {
     assert_eq!(also.len(), 1, "Ctrl+click adds {other} as a target");
     // The mark has its own place in the row: it covers neither the initiative nor the name.
     let mark = shell.bounds("Half damage for Ember Cultist").unwrap();
+    shell.screen_reader();
+    let half = |shell: &mut Shell| {
+        shell.accessible("CheckBox", "Half damage for Ember Cultist")["toggled"].clone()
+    };
+    assert_eq!(half(&mut shell), "False");
     let number = shell.bounds("Initiative of Ember Cultist").unwrap();
     let name = shell.bounds("Name of Ember Cultist").unwrap();
     for (covered, under) in [("the initiative", number), ("the name", name)] {
@@ -145,7 +150,9 @@ fn encounter_run_live() {
         (also.clone(), [selected].into(), selected),
         "the mark halves its row and keeps the targets"
     );
+    assert_eq!(half(&mut shell), "True");
     shell.click("Half damage for Ember Cultist");
+    assert_eq!(half(&mut shell), "False");
     assert_eq!(targets(&mut shell), (also, Default::default(), selected));
     shell.press("escape");
     shell.click("Ember Cultist");
@@ -1820,6 +1827,13 @@ fn run_arrivals_add_tie_and_drag() {
             .expect("a total that is not a number waits")
     });
     let blocked = format!("{first} cannot join now {waits}");
+    shell.screen_reader();
+    assert!(
+        shell.accessible("Label", &blocked)["description"]
+            .as_str()
+            .is_some_and(|words| words.contains("Fight after: ")),
+        "the handle names the reason and describes the fight after the group joins"
+    );
     shell.expect_no_target(
         &format!("Drag {first} to the initiative list"),
         "a waiting group offers no drag",
@@ -2185,6 +2199,8 @@ fn run_effects_on_rows() {
     );
     // A row's initiative field closes on Escape and on a click away, leaving the total.
     let open_total = |shell: &mut Shell| shell.read_run(|run| run.live_initiative);
+    shell.screen_reader();
+    shell.accessible("Button", "Change initiative for Ember Cultist");
     shell.click("Change initiative for Ember Cultist");
     assert!(
         open_total(&mut shell).is_some(),

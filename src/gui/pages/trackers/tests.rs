@@ -557,7 +557,16 @@ fn quick_actions_notices_and_amounts() {
         crate::Page::Sessions,
         "the plan stays beside Lookup"
     );
+    shell.screen_reader();
+    assert_eq!(
+        shell.accessible("Button", "Seals history")["expanded"],
+        false
+    );
     shell.click(&history);
+    assert_eq!(
+        shell.accessible("Button", "Seals history")["expanded"],
+        true
+    );
     // The state: three notices due, and the Seals history holds the Old Guard's seal and last
     // week's wrong press on the Keyring.
     assert_eq!(shell.due_count(), 3);
