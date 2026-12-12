@@ -1074,11 +1074,6 @@ pub(super) fn render(
             .child(div().relative().size_full().child(content).child(overlay)),
         (None, None) => pane.fixed().child(content),
     };
-    let layer = if let Some(swaps) = swaps {
-        super::arrange::tile_layer(key, &swaps.titles[&tile.id], (width, height), cx)
-    } else {
-        Vec::new()
-    };
     // The tile a drag moves or resizes is faded until the drag ends; its outline holds its title.
     let dragged = root
         .pages
@@ -1103,15 +1098,17 @@ pub(super) fn render(
         .child(kit::pane_step::takes_keyboard(tile_scope.name(), &focus))
         .aria_label(format!("{title}, tile {number}"))
         .role(gpui::Role::Group)
-        // In Arrange the frame lies `XS` outside the tile (`arrange::tile_layer`), so its title
-        // keeps its place in both modes.
-        .when(dragged, |tile| tile.opacity(kit::button::DISABLED_OPACITY))
-        .child(if arranging {
-            pane.into_any_element()
-        } else {
-            gate(InputOwner::Tile(key.clone()), true, pane, cx)
-        })
-        .children(layer);
+        .when(dragged, |tile| tile.opacity(kit::button::DISABLED_OPACITY));
+    let tile_box = if let Some(swaps) = swaps {
+        // The frame lies `XS` outside the tile so its title keeps its place in both modes.
+        let layer = super::arrange::tile_layer(key, &swaps.titles[&tile.id], (width, height), cx);
+        tile_box.child(pane).children(layer)
+    } else {
+        // The children scroll first. Stop the event before it also moves the grid.
+        tile_box
+            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .child(gate(InputOwner::Tile(key.clone()), true, pane, cx))
+    };
     // Named by its title, and by its id (`id:screen-tile-<grid>-<tile>-box`): two tiles of one
     // kind share a title.
     let tile_box = kit::target(tile_box, format!("tile {title}"));
