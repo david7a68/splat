@@ -104,3 +104,190 @@
              weight: Some(FontWeight::BOLD),
              style: None,
          };
+--- a/crates/base/src/input/mod.rs
++++ b/crates/base/src/input/mod.rs
+@@ -76,6 +76,8 @@
+ mod search;
+ #[path = "base/selection.rs"]
+ mod selection;
++pub use selection::SelectionUnitKind;
++pub use crate::text_boundary::{line_range_at, word_range_at};
+ #[path = "editor/spacers.rs"]
+ mod spacers;
+ #[path = "base/spelling.rs"]
+--- a/crates/base/src/text_boundary.rs
++++ b/crates/base/src/text_boundary.rs
+@@ -86,7 +86,7 @@
+     start..end
+ }
+
+-pub(crate) fn word_range_at(text: &str, offset: usize) -> Option<Range<usize>> {
++pub fn word_range_at(text: &str, offset: usize) -> Option<Range<usize>> {
+     let mut offset = clip_offset_left(text, offset);
+     if offset == text.len() {
+         // A click past the last character, as on a Latin word or number that
+@@ -107,7 +107,7 @@
+     ))
+ }
+
+-pub(crate) fn line_range_at(text: &str, offset: usize) -> Range<usize> {
++pub fn line_range_at(text: &str, offset: usize) -> Range<usize> {
+     let offset = clip_offset_left(text, offset);
+     let start = text[..offset].rfind('\n').map_or(0, |newline| newline + 1);
+     let end = text[offset..]
+--- a/crates/base/src/input/base/selection.rs
++++ b/crates/base/src/input/base/selection.rs
+@@ -20,7 +20,7 @@
+
+ /// Whether a double or triple click selected a word or a line.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+-pub(super) enum SelectionUnitKind {
++pub enum SelectionUnitKind {
+     Word,
+     Line,
+ }
+@@ -81,26 +81,31 @@
+         let Some(selected) = self.selected_unit else {
+             return offset;
+         };
+-        let forward = offset > selected.range.end;
+-        if !forward && offset >= selected.range.start {
++        selected.kind.snap(selected.range.start..selected.range.end, offset, |at| {
++            match selected.kind {
++                SelectionUnitKind::Word => TextSelector::word_range(&self.text, at),
++                SelectionUnitKind::Line => Some(TextSelector::line_range(&self.text, at)),
++            }
++        })
++    }
++}
++
++impl SelectionUnitKind {
++    /// Snap a drag to whole units. The lookup clips a byte inside a character
++    /// to its start, and can resolve the unit in a different block of text.
++    pub fn snap(
++        self,
++        selected: Range<usize>,
++        offset: usize,
++        range_at: impl FnOnce(usize) -> Option<Range<usize>>,
++    ) -> usize {
++        let forward = offset > selected.end;
++        if !forward && offset >= selected.start {
+             return offset;
+         }
+-        match selected.kind {
+-            SelectionUnitKind::Word => {
+-                // Going forward, the pointer has passed the character before it.
+-                let at = if forward {
+-                    self.text.clip_offset(offset - 1, Bias::Left)
+-                } else {
+-                    offset
+-                };
+-                TextSelector::word_range(&self.text, at)
+-                    .map_or(offset, |word| if forward { word.end } else { word.start })
+-            }
+-            SelectionUnitKind::Line => {
+-                let line = TextSelector::line_range(&self.text, offset);
+-                if forward { line.end } else { line.start }
+-            }
+-        }
++        // Going forward by word, the pointer has passed the character before it.
++        let at = if forward && self == Self::Word { offset - 1 } else { offset };
++        range_at(at).map_or(offset, |unit| if forward { unit.end } else { unit.start })
+     }
+ }
+
+--- a/crates/base/src/input/base/state.rs
++++ b/crates/base/src/input/base/state.rs
+@@ -4146,6 +4146,17 @@
+         reversed: bool,
+         cx: &mut Context<Self>,
+     ) {
++        self.set_selected_range_with_affinity(range, reversed, false, cx);
++    }
++
++    /// Set a directed selection with the head's affinity from index_for_mouse_position.
++    pub fn set_selected_range_with_affinity(
++        &mut self,
++        range: Range<usize>,
++        reversed: bool,
++        line_end_affinity: bool,
++        cx: &mut Context<Self>,
++    ) {
+         let range = self.normalize_token_range(range);
+         let end_bias = if range.start == range.end {
+             Bias::Left
+@@ -4159,7 +4170,7 @@
+         self.move_to(anchor, None, cx);
+         self.active_selection_mut().reversed = false;
+         self.selected_unit = None;
+-        self.select_to(head, cx);
++        self.select_to_with_affinity(head, line_end_affinity, cx);
+     }
+
+     /// Add `range` as an additional selection, keeping the existing ones —
+@@ -4355,6 +4366,21 @@
+         } else {
+             index.min(self.text.len())
+         }
++    }
++
++    /// Extend a directed selection in document coordinates across text areas.
++    /// The caller snaps the offset to a unit in the destination block first.
++    pub fn extend_selection_range(
++        range: Range<usize>,
++        reversed: bool,
++        offset: usize,
++        original: Option<Range<usize>>,
++    ) -> (Range<usize>, bool) {
++        let cursor = |r: Range<usize>| CursorSelection::new(Default::default(), r.start, r.end);
++        let mut selection = cursor(range);
++        selection.reversed = reversed;
++        Self::extend_selection(&mut selection, offset, original.map(cursor));
++        (selection.start..selection.end, selection.reversed)
+     }
+
+     /// Returns a y offsetted point for the line origin.
+@@ -4643,7 +4669,7 @@
+         self.replace_text_in_range_silent(Some(range), &new_text, window, cx);
+     }
+
+-    pub(super) fn pause_blink_cursor(&mut self, cx: &mut Context<Self>) {
++    pub fn pause_blink_cursor(&mut self, cx: &mut Context<Self>) {
+         self.blink_cursor.update(cx, |cursor, cx| {
+             cursor.pause(cx);
+         });
+--- a/crates/base/src/input/editor/display_map/text_wrapper.rs
++++ b/crates/base/src/input/editor/display_map/text_wrapper.rs
+@@ -1809,7 +1809,22 @@
+     ) -> Option<(usize, bool)> {
+         let (i, offset, x) = self.wrapped_line_at(pos, last_layout)?;
+         let line = &self.wrapped_lines[i];
+-        let ix = line.closest_index_for_x(x);
++        let mut ix = line.closest_index_for_x(x);
++        // A shaped cluster can start inside a grapheme, for example in
++        // an Indic conjunct. A caret belongs at the nearer whole edge.
++        let text: &str = &line.text;
++        if ix > 0 && ix < text.len() {
++            let cursor = || unicode_segmentation::GraphemeCursor::new(ix, text.len(), true);
++            if cursor().is_boundary(text, 0) == Ok(false) {
++                let left = cursor().prev_boundary(text, 0).ok().flatten().unwrap_or(0);
++                let right = cursor().next_boundary(text, 0).ok().flatten().unwrap_or(text.len());
++                ix = if (x - line.x_for_index(left)).abs() <= (x - line.x_for_index(right)).abs() {
++                    left
++                } else {
++                    right
++                };
++            }
++        }
+         let line_end_affinity = i + 1 < self.wrapped_lines.len() && ix == line.len;
+
+         Some((offset + ix, line_end_affinity))
+--- a/crates/base/Cargo.toml
++++ b/crates/base/Cargo.toml
+@@ -10,5 +10,5 @@
+ homepage = "https://gpui-kit.com"
+ documentation = "https://docs.rs/gpui-base"
+-version = "0.13.0"
++version = "0.13.0+splat.1"
+ publish = true
+ edition.workspace = true
