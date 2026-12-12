@@ -5,4 +5,5 @@ pub mod dice;
 pub mod file_fault;
 pub mod markdown_events;
 pub mod matching;
+pub mod memo;
 pub mod recovery;
