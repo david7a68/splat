@@ -10642,6 +10642,16 @@ fn the_link_picker() {
         "a failed create leaves no Redo"
     );
     assert_eq!(pair.draft.borrow().versions.steps(), typed);
+    // A failed Create also leaves an earlier Redo available.
+    pair.reset(&mut shell, Which::Note, "Ash Tower", 9..9, false);
+    shell.type_text("s");
+    shell.press("ctrl-z ctrl-a ctrl-k");
+    assert_eq!(words(&pair), "Ash Tower");
+    assert_eq!(pair.draft.borrow().versions.steps(), (0, 1));
+    shell.press("enter");
+    assert!(says(&mut shell, "The file appeared before Create."));
+    shell.press("escape ctrl-shift-z");
+    assert_eq!(words(&pair), "Ash Towers", "Redo still owns the suffix");
     links.created.borrow_mut().clear();
     // Ctrl+K over selected words, then Create: Undo gives the selected words back whole.
     pair.reset(&mut shell, Which::Note, "Met Ash Tower today", 4..13, false);

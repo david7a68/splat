@@ -873,12 +873,41 @@ fn an_open_event_at_the_smallest_window() {
         "a changed event keeps the linked note"
     );
     assert_eq!(notes(&mut shell), pending);
-    assert_eq!(fs::read_to_string(path).unwrap(), changed);
+    assert_eq!(fs::read_to_string(&path).unwrap(), changed);
     assert!(
         shell
             .visible_words()
             .any(|line| line.contains("could not verify this event"))
     );
+
+    // Even if the saved link still matches, the book cannot save its removal
+    // while a failed write waits for a retry. The linked note must stay.
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(&path, saved).unwrap();
+    shell.click(&format!("id:timeline-row-{open}"));
+    shell.click(field);
+    shell.press("ctrl-end");
+    shell.type_text(" [[Elm Hill");
+    shell.press("enter ctrl-s");
+    let linked = dir.join("Elm Hill.md");
+    assert!(linked.exists());
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("[[Elm Hill]]"));
+    let folder = path.parent().unwrap();
+    let writable = fs::metadata(folder).unwrap().permissions();
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+    shell.type_in("Where", "Old mill");
+    shell.press("ctrl-s");
+    fs::set_permissions(folder, writable).unwrap();
+    assert!(shell.read_app(|app| app.timeline.not_saved()));
+    let before = events(&mut shell);
+    let at = shell.scroll_into_view("Undo add “Elm Hill”");
+    shell.click_at(at);
+    shell.settle();
+    assert!(linked.exists(), "a failed save keeps the linked note");
+    assert_eq!(events(&mut shell), before);
+    assert_eq!(fs::read_to_string(path).unwrap(), saved);
+    shell.expect_no_target("Undo add “Elm Hill”", "the unsafe Undo ended");
 }
 
 /// F9: a journey's encounter checks on Timeline: `Roll for encounters` from its menu, a table,
@@ -1349,7 +1378,7 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         at(&ids[40]) + 1,
         "Stop 57 now comes after the second Watch change"
     );
-    // Issue #1153: Place after leaves its result with Undo (`Book::reorder_back`). A word edit
+    // Issue #1153: Place after leaves its result with Undo. A word edit
     // of an unrelated event B keeps it; its Undo puts the story order back, and B's words stay.
     shell.expect_bounds("Undo move Stop 57", "the move's result has its Undo");
     shell.update(|root, _, cx| {

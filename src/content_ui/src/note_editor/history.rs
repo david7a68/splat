@@ -544,11 +544,36 @@ enum Open {
 struct History {
     done: Vec<Step>,
     undone: Vec<Step>,
+    /// A pick is a new branch unless Create fails in this same press. Only its
+    /// immediate cancellation can put the old Redo steps back.
+    before_pick: Option<Vec<Step>>,
 }
 
 impl History {
+    fn pick(&mut self, step: Step, action: LinkEdit) {
+        match action {
+            LinkEdit::Insert => {
+                self.before_pick = Some(std::mem::take(&mut self.undone));
+                self.done.push(step);
+            }
+            LinkEdit::Cancel(_) => {
+                if let Some(undone) = self.before_pick.take()
+                    && self.done.pop().is_some_and(|pick| {
+                        pick.at == step.at && pick.old == step.new && pick.new == step.old
+                    })
+                {
+                    self.undone = undone;
+                } else {
+                    *self = Self::default();
+                }
+            }
+            LinkEdit::UndoFile => *self = Self::default(),
+        }
+    }
+
     /// Record an edit, joining the last step when the rule allows.
     fn record(&mut self, step: Step) {
+        self.before_pick = None;
         self.undone.clear();
         if let Some(last) = self.done.last_mut()
             && let Some(joined) = join(last, &step)
@@ -949,16 +974,8 @@ impl Versions {
             }
         };
         match link {
-            Some(LinkEdit::UndoFile) => self.history = History::default(),
-            Some(LinkEdit::Cancel(_)) => {
-                // Only the failed pick can be dropped. A different history cannot be replayed.
-                if !self.history.done.pop().is_some_and(|pick| {
-                    pick.at == step.at && pick.old == step.new && pick.new == step.old
-                }) {
-                    self.history = History::default();
-                }
-            }
-            Some(LinkEdit::Insert) | None => self.history.record(step),
+            Some(action) => self.history.pick(step, action),
+            None => self.history.record(step),
         }
         let stated = ((carried || restated) && joining != Joining::Task).then_some(after);
         let revision = self.logged(vec![change], stated, WriteKind::Edit);
@@ -1047,9 +1064,14 @@ impl Versions {
 
     /// Apply a history step in the requested direction. Editing resumes a new typing group.
     pub fn step(&mut self, words: &mut String, back: bool) -> Option<Stepped> {
-        let History { done, undone } = &mut self.history;
+        let History {
+            done,
+            undone,
+            before_pick,
+        } = &mut self.history;
         let (from, to) = if back { (done, undone) } else { (undone, done) };
         let mut step = from.pop()?;
+        *before_pick = None;
         let (current, restored, selection) = if back {
             (&step.new, &step.old, step.before)
         } else {

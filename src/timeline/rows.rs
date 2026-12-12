@@ -3,7 +3,7 @@
 //! write captures both sides from the exact inputs to the conditional write.
 use super::{
     Book, Event,
-    formats::{self, OriginalRow},
+    formats::{self, OriginalRow, RestoreRow},
 };
 use std::collections::HashMap;
 
@@ -47,40 +47,30 @@ impl RowUndo {
     }
 
     pub(super) fn restore(self, book: &mut Book, id: &str) {
-        match self {
-            Self::Written {
-                before: Some(row), ..
-            } => {
-                book.restoring.insert(id.to_owned(), row);
-            }
-            Self::Written {
-                before: None,
-                after: Some(_),
-            } => {
-                book.undo_adds.insert(id.to_owned());
-            }
-            Self::Written {
-                before: None,
-                after: None,
-            }
-            | Self::Pending => {}
+        if let Self::Written {
+            before: Some(row), ..
+        } = self
+        {
+            book.restoring
+                .insert(id.to_owned(), RestoreRow::Original(row));
         }
     }
 }
 
 impl Book {
-    pub(super) fn clear_restored_rows(&mut self) {
-        self.restoring.clear();
-        self.undo_adds.clear();
-    }
-
     pub(super) fn rows_written(&mut self, source: Option<&str>, text: &str) {
         let file = self.file();
         let results = &mut self.results;
         if results.acts.is_empty() && results.ruling.is_empty() && results.removal.is_empty() {
             return;
         }
-        let before = source.map(formats::original_rows).unwrap_or_default();
+        let mut before = source.map(formats::original_rows).unwrap_or_default();
+        // An earlier Undo may still be waiting for this very write.
+        for (id, restore) in &self.restoring {
+            if let RestoreRow::Original(row) = restore {
+                before.insert(id.clone(), row.clone());
+            }
+        }
         let after = formats::original_rows(text);
         results.acts.source_changed(|act| {
             act.owner.file != file || act.row.saved(&act.owner.id, &before, &after)
@@ -94,7 +84,7 @@ impl Book {
     }
 
     pub(super) fn check_undo_rows(&self, source: &str) -> Result<(), String> {
-        if self.restoring.is_empty() && self.undo_adds.is_empty() {
+        if self.restoring.is_empty() {
             return Ok(());
         }
         // A sync of a different event must not lose the original spelling.
@@ -107,7 +97,6 @@ impl Book {
             if self
                 .restoring
                 .keys()
-                .chain(&self.undo_adds)
                 .any(|id| before.get(id) != now.get(id))
             {
                 return Err("Timeline.md changed during Undo. Compare it before saving.".into());
@@ -123,7 +112,6 @@ impl Book {
             &self.session_links,
             self.run_write,
             &self.restoring,
-            &self.undo_adds,
         )
     }
 }

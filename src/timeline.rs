@@ -209,12 +209,10 @@ enum Act {
     /// `<event> added.` The event was added, on Timeline or in a plan. Its Undo removes it while
     /// it is as the add left it, in the book and in the file (`undo_added`).
     Added,
-    /// `Moved "<event>".` Place after (issue #1153): the story order before the move, and the
-    /// one it left. It stays while the order is the one it left; its Undo is
-    /// `Book::reorder_back`, the one Undo of a reorder (`undo_placed`).
+    /// One event moved. The saved order guards both indices until Undo.
     Placed {
-        up: bool,
-        before: std::rc::Rc<[String]>,
+        from: usize,
+        to: usize,
         after: std::rc::Rc<[String]>,
     },
 }
@@ -244,7 +242,7 @@ impl EventAct {
 
     pub fn placed_up(&self) -> Option<bool> {
         match self.what {
-            Act::Placed { up, .. } => Some(up),
+            Act::Placed { from, to, .. } => Some(to < from),
             _ => None,
         }
     }
@@ -657,8 +655,7 @@ pub struct Book {
     pub run_open: bool,
     baseline: Option<Vec<u8>>,
     /// Original blocks queued by Undo, until the next write or reload.
-    restoring: std::collections::HashMap<String, formats::OriginalRow>,
-    undo_adds: std::collections::HashSet<String>,
+    restoring: std::collections::HashMap<String, formats::RestoreRow>,
     /// The generated body last written, even while frontmatter is edited elsewhere.
     pending_run: Option<(RunFact, Option<Uuid>, bool, Option<Within>)>,
     /// Another timeline file in the Timeline's folder: the page warns, with its file line.
@@ -1134,7 +1131,7 @@ impl Book {
     /// Only a stamp taken before a read can describe its bytes. A stat after a write
     /// could already see another writer's file, so a write gives no stamp.
     fn set_baseline(&mut self, bytes: Option<Vec<u8>>, stamp: Option<Stamp>) {
-        self.clear_restored_rows();
+        self.restoring.clear();
         self.baseline = bytes;
         self.checked = stamp;
         self.revision.advance();
@@ -1217,7 +1214,7 @@ impl Book {
     }
 
     fn load(&mut self, read: Option<std::io::Result<Vec<u8>>>, stamp: Option<Stamp>) {
-        self.clear_restored_rows();
+        self.restoring.clear();
         self.checked = None;
         self.changes += 1;
         self.revision.advance();
@@ -1650,7 +1647,10 @@ impl Book {
             return None;
         };
         let at = at?;
-        if !act.is_placed() {
+        if act.is_added() {
+            self.restoring
+                .insert(id.clone(), formats::RestoreRow::UndoAdd);
+        } else if !act.is_placed() {
             act.row.restore(self, &id);
         }
         match act.what {
@@ -1663,10 +1663,7 @@ impl Book {
             }
             Act::Checks(done) => done.restore(&mut self.events[at]),
             Act::RunMoved(previous) => self.events[at].restore_run_sessions(previous),
-            Act::Placed { before, after, .. } => {
-                self.reorder_back(&after, &before).ok()?;
-                return Some(id);
-            }
+            Act::Placed { from, to, .. } => self.move_event(to, from),
         }
         self.touch();
         Some(id)
@@ -2652,10 +2649,20 @@ impl Book {
             .map(|ruling| ruling.after.id.as_str())
     }
 
+    fn can_put_back(current: bool) -> Result<(), crate::design::results::Refusal> {
+        use crate::design::results::{Cause, FailedAct, File, Part, Recovery, Refusal, Step};
+        current.then_some(()).ok_or_else(|| {
+            Refusal::new(
+                FailedAct::NothingPutBack,
+                Cause::PartChanged(Part::Event),
+                Recovery::First(Step::Check(File::Timeline)),
+            )
+        })
+    }
+
     /// `Undo ruling`, pressed on the result its ticket names: the rest as it was, while it is
     /// still as the ruling left it.
     pub fn undo_restores(&mut self, ticket: crate::design::results::Ticket) {
-        use crate::design::results::{Cause, FailedAct, File, Part, Recovery, Refusal, Step};
         let Some(shown) = self.results.ruling.get_by(&ticket) else {
             return;
         };
@@ -2667,15 +2674,11 @@ impl Book {
         let current = self.rest_undo_id() == Some(id)
             && ruling.row.matches(self, id)
             && self.event_unchanged_on_disk(id);
-        if let Ok((ruling, ())) = self.results.ruling.undo_or_refuse(ticket, |_| {
-            current.then_some(()).ok_or_else(|| {
-                Refusal::new(
-                    FailedAct::NothingPutBack,
-                    Cause::PartChanged(Part::Event),
-                    Recovery::First(Step::Check(File::Timeline)),
-                )
-            })
-        }) {
+        if let Ok((ruling, ())) = self
+            .results
+            .ruling
+            .undo_or_refuse(ticket, |_| Self::can_put_back(current))
+        {
             ruling.row.restore(self, &ruling.after.id);
             let at = self.position(&ruling.after.id).expect("the unchanged rest");
             self.events[at].restores = ruling.before;
@@ -2686,7 +2689,7 @@ impl Book {
     /// Put event `id` where `place` says: first, or straight after another. The list is the
     /// story's order. Refused with its reason, and nothing moves, when either event is gone (a
     /// sync removed it) or the event would go after itself.
-    fn place_after(&mut self, id: &str, place: &Place) -> Result<(), &'static str> {
+    pub fn place_with_undo(&mut self, id: &str, place: &Place) -> Result<(), &'static str> {
         let Some(index) = self.events.iter().position(|event| event.id == id) else {
             return Err("This event is no longer in the timeline. Nothing moved.");
         };
@@ -2704,67 +2707,29 @@ impl Book {
             }
         };
         if at != index {
-            let event = self.events.remove(index);
-            self.events.insert(at, event);
-            self.reordered.insert(id.to_owned());
+            self.move_event(index, at);
             self.touch();
+            self.record_act(
+                id,
+                Act::Placed {
+                    from: index,
+                    to: at,
+                    after: self.story_order(),
+                },
+            );
         }
         Ok(())
     }
 
-    /// The events' ids in story order: what a reorder's Undo keeps (`reorder_back`).
+    fn move_event(&mut self, from: usize, to: usize) {
+        let event = self.events.remove(from);
+        self.reordered.insert(event.id.clone());
+        self.events.insert(to, event);
+    }
+
+    /// The events' ids in story order.
     pub fn story_order(&self) -> std::rc::Rc<[String]> {
         self.events.iter().map(|event| event.id.clone()).collect()
-    }
-
-    /// The Undo of a reorder: the events go back to the story order `before`, only while their
-    /// order is exactly `after`, the order the reorder left. Any other order (an event added,
-    /// removed or moved since, here or in the file) keeps the events and says why.
-    fn reorder_back(&mut self, after: &[String], before: &[String]) -> Result<(), &'static str> {
-        const CHANGED: &str = "The timeline’s order changed since. Nothing moved.";
-        if !same_order(&self.events, after) {
-            return Err(CHANGED);
-        }
-        let place: std::collections::HashMap<&str, usize> = before
-            .iter()
-            .enumerate()
-            .map(|(at, id)| (id.as_str(), at))
-            .collect();
-        if place.len() != self.events.len()
-            || self
-                .events
-                .iter()
-                .any(|event| !place.contains_key(event.id.as_str()))
-        {
-            return Err(CHANGED);
-        }
-        let mut events = std::mem::take(&mut self.events);
-        events.sort_by_key(|event| place[event.id.as_str()]);
-        self.events = events;
-        // Each event that changed its place is the DM's reorder, as `place_after` marks it.
-        for (event, id) in self.events.iter().zip(after) {
-            if event.id != *id {
-                self.reordered.insert(event.id.clone());
-            }
-        }
-        self.touch();
-        Ok(())
-    }
-
-    /// Place after, as the DM's act on the Timeline page: `place_after`, and the move's result
-    /// with its Undo (`Placed`). A new move ends the event's older one, and any other event's,
-    /// as it changes the order they left.
-    pub fn place_with_undo(&mut self, id: &str, place: &Place) -> Result<(), &'static str> {
-        let before = self.story_order();
-        let start = self.position(id);
-        self.place_after(id, place)?;
-        let after = self.story_order();
-        if after != before {
-            // The event's one slot: the move replaces its older act (an add, a move).
-            let up = self.position(id) < start;
-            self.record_act(id, Act::Placed { up, before, after });
-        }
-        Ok(())
     }
 
     /// The Place after results of this book's file, newest first, to show (`Act::Placed`). A
@@ -2780,7 +2745,7 @@ impl Book {
 
     /// `Undo move` of a Place after, pressed on the result its ticket names. First the book
     /// follows the file, by the poll's own path (`read_if_changed`); then the story order
-    /// before the move comes back (`reorder_back`), only while the file holds what Splat read
+    /// before the move comes back only while the file holds what Splat read
     /// and the order is the one the move left. Else the result stays and says why. The event's
     /// id, when it moved back.
     pub fn undo_placed(&mut self, ticket: crate::design::results::Ticket) -> Option<String> {
@@ -2844,7 +2809,6 @@ impl Book {
     /// The event goes back after the event that was before it, so edits in other sessions since
     /// do not move it. An event that came back another way is not added twice.
     pub fn undo_remove(&mut self, ticket: crate::design::results::Ticket) -> Option<String> {
-        use crate::design::results::{Cause, FailedAct, File, Part, Recovery, Refusal, Step};
         let shown = self.results.removal.get_by(&ticket)?;
         let gone = shown.value();
         if gone.file != self.file() {
@@ -2864,15 +2828,7 @@ impl Book {
         let (removal, ()) = self
             .results
             .removal
-            .undo_or_refuse(ticket, |_| {
-                current.then_some(()).ok_or_else(|| {
-                    Refusal::new(
-                        FailedAct::NothingPutBack,
-                        Cause::PartChanged(Part::Event),
-                        Recovery::First(Step::Check(File::Timeline)),
-                    )
-                })
-            })
+            .undo_or_refuse(ticket, |_| Self::can_put_back(current))
             .ok()?;
         removal.row.restore(self, &id);
         let at = match &removal.after {
@@ -3668,7 +3624,7 @@ mod tests {
         timeline.save();
         assert!(!timeline.event_unsaved(&event));
         timeline
-            .place_after(&rest, &Place::After(event.clone()))
+            .place_with_undo(&rest, &Place::After(event.clone()))
             .unwrap();
         assert!(timeline.event_unsaved(&rest));
         assert!(!timeline.event_unsaved(&event));
@@ -4038,10 +3994,10 @@ mod tests {
         book.add(Kind::LongRest, None);
         book.add(Kind::Day, None);
         assert_eq!(day_numbers(&book.events), [0, 1, 1, 2]);
-        book.place_after(&first, &Place::Start).unwrap();
+        book.place_with_undo(&first, &Place::Start).unwrap();
         assert_eq!(day_numbers(&book.events), [1, 1, 1, 2]);
         let order: Vec<_> = book.events.iter().map(|event| event.id.clone()).collect();
-        book.place_after(&first, &Place::Start).unwrap();
+        book.place_with_undo(&first, &Place::Start).unwrap();
         assert_eq!(
             book.events
                 .iter()
@@ -4984,7 +4940,7 @@ mod tests {
         let rest = book.add(Kind::LongRest, one);
         book.remove(&rest);
         let other = book.add(Kind::Day, two);
-        book.place_after(&other, &Place::Start).unwrap();
+        book.place_with_undo(&other, &Place::Start).unwrap();
         assert_eq!(book.events[0].id, other, "B's edit happened");
         assert_eq!(book.removed(), Some("Long rest"), "B's edit keeps A's Undo");
         assert_eq!(
@@ -5030,6 +4986,22 @@ mod tests {
             fs::read_to_string(&path).unwrap(),
             original.replace("River", "Ford")
         );
+
+        // A second removal before the first Undo reaches disk must still own the original.
+        let text =
+            "---\ntimeline_version: 2\n---\n\n- Encounter: **Bridge** ^t-a\n  - Restores: maybe\n";
+        fs::write(&path, text).unwrap();
+        let mut saved = self::book(dir.path());
+        for _ in 0..2 {
+            saved.remove("t-a");
+            saved.save();
+            assert_eq!(
+                press_footer_undo(&mut saved, TestUndo::Remove).as_deref(),
+                Some("t-a")
+            );
+        }
+        saved.save();
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
 
         // M0543 (M-P0.28): a run's update in the removal's own session is that session's new
         // state, not an edit: the removal follows it (by its hold), so a later edit in another
@@ -5231,13 +5203,13 @@ mod tests {
         let first = book.add(Kind::Day, None);
         let second = book.add(Kind::Day, None);
         let third = book.add(Kind::LongRest, None);
-        book.place_after(&third, &Place::After(first.clone()))
+        book.place_with_undo(&third, &Place::After(first.clone()))
             .unwrap();
         assert_eq!(book.events[1].id, third);
-        book.place_after(&second, &Place::Start).unwrap();
+        book.place_with_undo(&second, &Place::Start).unwrap();
         assert_eq!(book.events[0].id, second);
         // Later in the list: straight after it.
-        book.place_after(&second, &Place::After(third.clone()))
+        book.place_with_undo(&second, &Place::After(third.clone()))
             .unwrap();
         let order = |book: &Book| -> Vec<String> {
             book.events.iter().map(|event| event.id.clone()).collect()
@@ -5246,14 +5218,14 @@ mod tests {
         // After what is gone, or after itself, it is refused with its reason, and nothing moves.
         let changes = book.changes;
         assert_eq!(
-            book.place_after(&second, &Place::After("gone".to_owned())),
+            book.place_with_undo(&second, &Place::After("gone".to_owned())),
             Err("That event is no longer in the timeline. Nothing moved.")
         );
         assert_eq!(
-            book.place_after(&first, &Place::After(first.clone())),
+            book.place_with_undo(&first, &Place::After(first.clone())),
             Err("An event cannot go after itself. Nothing moved.")
         );
-        assert!(book.place_after("gone", &Place::Start).is_err());
+        assert!(book.place_with_undo("gone", &Place::Start).is_err());
         assert_eq!(order(&book), [first.clone(), third, second]);
         assert_eq!(
             book.changes, changes,

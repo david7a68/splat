@@ -50,6 +50,12 @@ pub(crate) fn check_host(root: &SplatRoot, id: &str, base: BodyRevision) -> Resu
                     .position(id)
                     .is_some_and(|at| draft.body.same_words(&book.events()[at].notes))
         });
+    if book.not_saved() {
+        return Err(
+            "Timeline.md could not be saved. The linked file stays. Check the Timeline first."
+                .to_owned(),
+        );
+    }
     if !current || !book.event_unchanged_on_disk(id) {
         return Err("Splat could not verify this event in Timeline.md. The file stays. Check the event before removing it.".to_owned());
     }
