@@ -828,8 +828,8 @@ impl RenderOnce for TextEditor {
             .items_start()
             .w_full()
             .child({
-                // A minimum height on the outer frame leaves the inner input at one row
-                // when an EditorHandle owns it. Give it a definite height for hit testing.
+                // With only a minimum height, an EditorHandle's input receives presses
+                // on the first row alone. Size the input for every row and both insets.
                 let area = Textarea::new(&input)
                     .appearance(false)
                     .readonly(self.read_only)
@@ -837,7 +837,8 @@ impl RenderOnce for TextEditor {
                 let area = if self.fill {
                     area.h_full()
                 } else {
-                    area.h(ty.line_px() * self.rows as f32 - HAIRLINE_WIDTH * 2.0)
+                    area.h(ty.line_px() * self.rows as f32
+                        + gpui_component::Size::default().input_py() * 2.0)
                 };
                 // gpui-component sets its own small size and line; the editor's type replaces
                 // them always.
