@@ -2314,7 +2314,8 @@ A value row moves its action to the next line if the reader is narrow.
 places with reminders. The story, its linked note and the current scene all offer **Record…**.
 **Linked notes** in Connections lists the World notes named in the story, once each.
 Show up to three reminders in a reader and one in a live scene. **More reminders** and **Next**
-reach the rest. **Log and clear** saves the DM's account and removes only the selected reminder.
+reach the rest. Keep **Next** at the start of the live row so a longer reminder cannot move it.
+**Log and clear** saves the DM's account and removes only the selected reminder.
 One Undo restores both changes. Changing the party's status leaves reminders alone.
 The DM writes each reminder as a single bullet under `## Reminders`, for example
 `- [[Court]]: Ask about the seal.` Keep these private prompts separate from the party's status.
@@ -3188,6 +3189,8 @@ When it no longer fits, scroll the roster independently of the card. Build only 
 Give the live card the usual side panel width by default. In setup and live play, limit the wide
 name column to 432 px (24 times the regular name size). This keeps AC, PP and HP near the name
 even on a full 4K screen. Give the remaining room to conditions in play.
+Limit the whole Run page to two large roster widths plus the usual maximum card width
+(2,080 px). Keep the card beside the roster within that space.
 The DM can still drag the splitter and keep that width.
 
 Setup reserves initiative, Absent and menu columns on the name line, centred on initiative. Only NPC rows
@@ -3491,6 +3494,8 @@ spell, in printed order. A spell with an attack or a save is an action tile: the
 (`+6 to hit with spell attacks`) or spell save DC, the damage of a hit or a failed save at the level the list casts it
 (`Guiding Bolt (level 2 version)`), then the spell's level, casting time, range, `Concentration` and
 `half on a success`. It arms and rolls as any action tile does, and its number follows the stat block's own actions.
+Resolve the spell from the creature's references, including its spellcasting profile, before
+looking up a matching name. Different sources can contain spells of the same name.
 If two lists name the same spell, their tiles have separate numbers. A reload that shifts the numbers keeps an armed
 spell on its own tile. Its right-click menu ends with `Read <spell>`,
 which opens the spell. A spell with neither shows a magic wand icon, its level, casting time and range, and opens
@@ -3753,6 +3758,8 @@ reference can find it again. The button beside Last time
 shows the previous note while the current draft stays open. The session link still opens that
 session and Carry over still acts on the current draft.
 
+Use quiet header actions for **Play session** and **Return to play**. Keep the accent fill
+for the main fight or recording action.
 **Play session** makes the open session current and opens the DM screen on the chosen heading.
 It leaves the date alone. **Prep** returns to drafting. Opening or creating a different draft
 during play leaves quick notes, runs and events with the session in play. **Return to play**
@@ -5667,6 +5674,7 @@ that sign-in is optional. `Connect…` opens the form below the status and focus
 cookie field. Preserve the value, caret and open help when the layout changes. Show pending
 requests, errors and warnings with their actions. When connected, put account controls under
 `Sign-in details`.
+Keep the optional sign-in explanation visible after a failed attempt so Connect stays in place.
 A failed Connect says `Connect failed` with the error icon and colour, on the page and in the rail; `Not connected`
 is only the quiet idle state. Its cause sits in Connect's reason slot, `S` left of Connect, where the DM pressed; it
 wraps there and never moves Connect. While the cookie field is empty, the slot says `Paste your sign-in cookie

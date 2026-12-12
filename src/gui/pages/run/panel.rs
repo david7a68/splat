@@ -13,7 +13,7 @@ use gpui::{
 use splat_content::matching::choices::{ChoiceDetail, Found};
 use splat_party::combat_sync::SyncState;
 use std::rc::Rc;
-use theme::{Density, Type, TypeExt, colors};
+use theme::{Density, Type, TypeExt, TypeFace, colors};
 use uuid::Uuid;
 
 /// The creature search's matches (`creature_list`): the list's keys, its rows, and how many
@@ -2389,8 +2389,13 @@ fn creature_form(
     let fits = |hint: &str, least: f32| {
         (f32::from(super::measure::width(window, Type::Body, hint)) + FIELD_CHROME).max(least)
     };
+    let first_label = |words: &'static str| {
+        kit::secondary_text(words)
+            .w(super::measure::width(window, Type::Small, "Initiative").ceil())
+    };
+    let first_field = fits("Roll", 52.0);
     let field = |id: &'static str,
-                 label: &'static str,
+                 label: gpui::Div,
                  name: &'static str,
                  value: String,
                  hint: String,
@@ -2398,29 +2403,26 @@ fn creature_form(
                  focus: bool,
                  set: fn(&mut crate::encounter_run::ad_hoc::AdHoc, String),
                  cx: &mut Context<SplatRoot>| {
-        kit::h_flex()
-            .gap(theme::XS)
-            .child(kit::secondary_text(label))
-            .child(
-                div().key_context("RunField").w(px(width)).child(
-                    kit::TextField::new(ElementId::Name(format!("{id}-{hint}").into()), value)
-                        .placeholder(hint)
-                        .name(name)
-                        .focus(focus)
-                        .on_change(kit::on_edit(cx, move |root, words: &str| {
-                            if let Some(run) = root.app.encounters.run_mut() {
-                                set(&mut run.ad_hoc, words.to_owned());
-                                run.ad_hoc.focus_hp = false;
-                            }
-                        }))
-                        .on_enter(super::plain(cx, |root, _, cx| {
-                            if let Some(run) = root.app.encounters.run_mut() {
-                                run.add_creature_from_form();
-                            }
-                            cx.notify();
-                        })),
-                ),
-            )
+        kit::h_flex().gap(theme::XS).child(label).child(
+            div().key_context("RunField").w(px(width)).child(
+                kit::TextField::new(ElementId::Name(format!("{id}-{hint}").into()), value)
+                    .placeholder(hint)
+                    .name(name)
+                    .focus(focus)
+                    .on_change(kit::on_edit(cx, move |root, words: &str| {
+                        if let Some(run) = root.app.encounters.run_mut() {
+                            set(&mut run.ad_hoc, words.to_owned());
+                            run.ad_hoc.focus_hp = false;
+                        }
+                    }))
+                    .on_enter(super::plain(cx, |root, _, cx| {
+                        if let Some(run) = root.app.encounters.run_mut() {
+                            run.add_creature_from_form();
+                        }
+                        cx.notify();
+                    })),
+            ),
+        )
     };
     let form = &run.ad_hoc;
     column = column
@@ -2430,18 +2432,18 @@ fn creature_form(
                 .gap(theme::M)
                 .child(field(
                     "run-creature-count",
-                    "Count",
+                    first_label("Count"),
                     "New creature count",
                     form.count.clone(),
                     "1".into(),
-                    fits("99", 52.0),
+                    first_field,
                     false,
                     |form, words| form.count = words,
                     cx,
                 ))
                 .child(field(
                     "run-creature-hp",
-                    "HP",
+                    kit::secondary_text("HP"),
                     "New creature HP",
                     form.hp.clone(),
                     add.hp_hint.clone(),
@@ -2452,7 +2454,7 @@ fn creature_form(
                 ))
                 .child(field(
                     "run-creature-ac",
-                    "AC",
+                    kit::secondary_text("AC"),
                     "New creature AC",
                     form.ac.clone(),
                     add.ac_hint.clone(),
@@ -2467,18 +2469,22 @@ fn creature_form(
                 .gap(theme::M)
                 .child(field(
                     "run-creature-total",
-                    "Initiative",
+                    first_label("Initiative"),
                     "New creature initiative total",
                     form.total.clone(),
                     "Roll".into(),
-                    fits("Roll", 52.0),
+                    first_field,
                     false,
                     |form, words| form.total = words,
                     cx,
                 ))
                 .child(side_choice(run, cx)),
         )
-        .children(add.blocked.clone().map(kit::secondary_text))
+        .child(
+            div()
+                .min_h(Type::Small.line_px())
+                .children(add.blocked.clone().map(kit::secondary_text)),
+        )
         .child(
             kit::Button::secondary("run-creature-add", add.label.clone())
                 .icon(icons::ADD)

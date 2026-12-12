@@ -933,13 +933,27 @@ fn encounter_run_setup() {
             });
         }
         wide.capture(&format!("encounter-run__12-run-setup__{w}x{h}"));
-        let setup = wide.expect_unclipped("Iselle Marrowind").size.width;
+        let name = wide.expect_unclipped("Iselle Marrowind");
+        let setup = name.size.width;
+        let roll = wide.expect_unclipped("Roll NPC initiative").left();
         open_saved(&mut wide, RUN);
         wide.capture(&format!("encounter-run__12e-live-columns__{w}x{h}"));
         let live = wide.expect_unclipped("Name of Iselle Marrowind").size.width;
+        let amount = wide.expect_unclipped("Amount").left();
+        assert!(
+            roll.max(amount) < px(1920.0),
+            "keep the main actions in reach of the roster, roll {roll:?}, amount {amount:?}"
+        );
         assert!(
             setup.max(live) <= px(432.0),
             "keep AC beside the names at {w} px, setup {setup:?}, live {live:?}"
+        );
+        wide.click_through(&["Run options", "End encounter…", "id:run-end-confirm"]);
+        wide.capture(&format!("encounter-run__12f-ended-columns__{w}x{h}"));
+        let close = wide.expect_unclipped("Close run");
+        assert!(
+            close.right() - name.left() <= px(2080.0),
+            "the ended header stays with the roster: {close:?}"
         );
     }
     shell.click(&format!("Initiative score ({score})"));

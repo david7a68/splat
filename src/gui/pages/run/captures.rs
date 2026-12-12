@@ -623,6 +623,8 @@ fn run_add_creature() {
     shell.type_text("Ghost of the Mill");
     assert!(shell.read_run(|run| run.creature_add().made_up));
     shell.capture("run-add-creature__02-arrivals-made-up-needs-hp__1200x800");
+    let before_add = shell.expect_unclipped("id:run-creature-add");
+    let count_x = shell.expect_unclipped("New creature count").left();
 
     for (field, words) in [
         ("New creature HP", "22"),
@@ -634,6 +636,16 @@ fn run_add_creature() {
     }
     assert!(shell.read_run(|run| run.creature_add().blocked.is_none()));
     shell.capture("run-add-creature__03-arrivals-made-up-ready__1200x800");
+    assert_eq!(
+        (
+            shell.expect_unclipped("id:run-creature-add").top(),
+            shell
+                .expect_unclipped("New creature initiative total")
+                .left()
+        ),
+        (before_add.top(), count_x),
+        "the Add button stays in place and the first fields align"
+    );
 
     let before = count(&mut shell);
     shell.click("Add Ghost of the Mill to the initiative list");

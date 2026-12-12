@@ -231,14 +231,16 @@ pub(crate) fn render(
         .flex()
         .flex_col()
         .size_full()
+        .max_w(room)
         .child(body)
         .children(dialog)
         .into_any_element()
 }
 
-/// The page's width: the window less the rail, the page's padding and a side panel.
+/// Even with a narrow saved panel, keep the roster and its actions within one glance.
 fn page_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {
-    root.page_width(window, cx)
+    let limit = px(theme::RUN_LARGE.max_width * 2.0) + theme::PANEL_MAX_WIDTH;
+    root.page_width(window, cx).min(limit)
 }
 
 /// The live roster uses spare width for conditions. Setup and Ended
