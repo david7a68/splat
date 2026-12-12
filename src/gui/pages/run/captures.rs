@@ -373,6 +373,15 @@ fn run_rolls() {
     shell.capture("run-rolls__01-tiles-in-the-stat-block__960x640");
     shell.click_starting("Bite");
     shell.capture("run-rolls__02-attack-armed__960x640");
+    let (_, hint) = shell
+        .texts()
+        .into_iter()
+        .find(|(text, _)| text.starts_with("Click a target"))
+        .expect("an armed attack explains how to use it");
+    assert!(
+        hint.right() <= shell.size().width - crate::gui::theme::S,
+        "the full attack hint fits inside the card: {hint:?}"
+    );
 }
 
 fn index_in(run: &Run, name: &str) -> usize {
@@ -431,7 +440,7 @@ fn run_sync_states() {
             .simulate_sync_state("Sable Harrowgate", SyncState::Error);
         app.encounters.simulate_sync_conflict("Iselle Marrowind");
     });
-    shell.click_through(&["End encounter…", "id:run-end-confirm"]);
+    shell.click_through(&["Run options", "End encounter…", "id:run-end-confirm"]);
     assert!(matches!(phase(&mut shell), Phase::Ended { .. }));
     // The ended view keeps the sync's choices and a way to stop it, or the run cannot close.
     assert!(
@@ -461,13 +470,13 @@ fn run_sync_states() {
     shell.show_page(Page::Library);
     crate::gui::pages::library::tests::loaded(&mut shell);
     // The strip's link (`kit::status_link`) names its words as its target; it stands in view,
-    // before Back to run (the strip reads from its right edge).
-    let back = shell.expect_bounds("Back to run", "Back to run");
+    // before Back to fight (the strip reads from its right edge).
+    let back = shell.expect_bounds("Back to fight", "Back to fight");
     let (link, view) = kit::probe::find_in_view("Sync conflict: Brannoch Vale")
         .unwrap_or_else(|| panic!("the strip shows the conflict: {:?}", kit::probe::names()));
     assert!(
         view.contains(&link.center()) && link.right() < back.left(),
-        "the strip’s conflict link {link:?} is in view {view:?}, before Back to run {back:?}"
+        "the strip’s conflict link {link:?} is in view {view:?}, before Back to fight {back:?}"
     );
     shell.capture("run-sync-states__04-conflict-on-strip__1200x800");
 
@@ -523,6 +532,16 @@ fn run_add_creature() {
         choose_group(&mut shell, name);
     }
     shell.capture("run-add-creature__01-arrivals-empty__1200x800");
+    shell.update(|root, window, cx| window.focus(&root.focus, cx));
+    shell.press("7");
+    assert_eq!(
+        shell.read_run(|run| run.panel),
+        Panel::Reference,
+        "typing damage shows the selected participant"
+    );
+    shell.expect_bounds("Amount", "the typed amount is visible");
+    shell.press("ctrl-a backspace");
+    shell.press("ctrl-g");
 
     shell.click(FIELD);
     shell.type_text("Ghost of the Mill");
@@ -831,7 +850,7 @@ fn run_edge_states() {
     change_on_disk(&mut shell, &path, "3");
     shell.capture("run-edge-states__06-changed-on-disk__1200x800");
 
-    shell.click("Close run");
+    shell.click_through(&["Run options", "Pause fight"]);
     assert!(has_target(&mut shell, "Save as a new run and close"));
     shell.capture("run-edge-states__07-close-while-not-saved__1200x800");
 
@@ -855,7 +874,7 @@ fn run_edge_states() {
     );
     let before = std::fs::read_to_string(&new_path).expect("read the new run");
     change_on_disk(&mut shell, &new_path, "1");
-    shell.click("Close run");
+    shell.click_through(&["Run options", "Pause fight"]);
     assert!(has_target(&mut shell, "Save as a new run and close"));
     shell.capture("run-edge-states__08-save-new-run-before-close__1200x800");
 
@@ -909,7 +928,7 @@ fn run_edge_states() {
     shell.capture("run-edge-states__09-saved-new-run-and-closed__1200x800");
 
     // 10: the first Resume (the list is last closed first) opens the recovery copy closed
-    // last, with End beside Close run. Three buttons say Resume: the DM presses the top one.
+    // last, with End beside Pause fight. Three buttons say Resume: the DM presses the top one.
     let top = kit::probe::find_all("Resume")
         .into_iter()
         .min_by(|a, b| a.top().partial_cmp(&b.top()).unwrap())
@@ -922,9 +941,10 @@ fn run_edge_states() {
             .is_some_and(|copy| *copy != new_path && *copy != path),
         "Resume opens the recovery copy: {resumed:?}, not {new_path:?} or {path:?}"
     );
+    shell.click("Run options");
     assert!(
-        has_target(&mut shell, "End encounter…"),
-        "End stays beside Close run"
+        has_target(&mut shell, "End encounter…") && has_target(&mut shell, "Pause fight"),
+        "End stays beside Pause fight"
     );
     shell.capture("run-edge-states__10-resumed-last-closed-copy__1200x800");
 
@@ -1040,6 +1060,25 @@ fn run_overrides() {
         kit::probe::names()
     );
     shell.capture("run-overrides__01-overridden-participant__1200x800");
+    shell.click_starting("+4,");
+    assert_eq!(
+        shell.read_run(|run| run.dock_roll.as_ref().unwrap().flat),
+        4,
+        "the direct attack has the changed bonus"
+    );
+    assert!(
+        shell.read_run(|run| {
+            let rolled = run.dock_roll.as_ref().unwrap();
+            rolled.natural.is_some() && rolled.headline().ends_with("to hit") && run.armed.is_none()
+        }),
+        "the attack number rolls a standalone attack"
+    );
+    shell.click_starting("1d6+3");
+    assert_eq!(
+        shell.read_run(|run| run.dock_roll.as_ref().unwrap().pieces[0].dice.clone()),
+        "1d6+3",
+        "the damage expression has the bonus without its average"
+    );
     // The captain's attack through its tile and a target: the target row's roll words say,
     // on hover and as their name, the dice and the run change with the bonus it replaced.
     shell.click_starting("Scorching Sickle");
@@ -1110,6 +1149,7 @@ fn run_lookup() {
     shell.capture("run-lookup__06-back-in-the-run__1200x800");
 
     shell.click_starting("Ashfall");
+    shell.click("Open Ashfall in Lookup");
     assert!(shell.lookup_open(), "the spell opens beside the run");
     shell.capture("run-lookup__07-spell-from-stat-block__1200x800");
 
@@ -1387,8 +1427,8 @@ fn npc_in_encounter() {
     assert_eq!(shell.page(), Page::Encounters);
     assert!(shell.encounter_editor_open());
     assert!(
-        has_target(&mut shell, "Back to run"),
-        "the editor leads back to the run"
+        has_target(&mut shell, "Back to setup"),
+        "the editor leads back to setup"
     );
     shell.capture("npc-in-encounter__04-edit-encounter-from-prep__1200x800");
 
@@ -1397,10 +1437,21 @@ fn npc_in_encounter() {
     const NOTES: &str = "Rook waits under the bridge.";
     shell.click("Read-aloud and notes");
     shell.type_text(NOTES);
+    shell.click_through(&["Back to setup", "id:nav-Encounters"]);
+    shell.settle();
+    assert!(shell.encounter_editor_open() && shell.encounter_dirty());
     shell.click("Save encounter");
     assert!(!shell.encounter_dirty());
-    shell.click("Back to run");
+    shell.click("Back to setup");
     assert_eq!(shell.page(), Page::Run);
+    shell.click("Back to Encounters");
+    shell.settle();
+    assert_eq!(shell.page(), Page::Encounters);
+    assert!(
+        !shell.encounter_editor_open(),
+        "the clean builder returns to the list"
+    );
+    shell.click("Back to setup");
     on_run(&mut shell, |run| run.panel = Panel::Encounter);
     shell.settle();
     let shown = shell.texts();
@@ -1529,7 +1580,7 @@ fn run_large_roster() {
     // The ended view's final state is a virtual list too, and keeps its plan while nothing it
     // reads changes: a quiet frame builds only the rows near the view and fits none again.
     let live_fits = made();
-    shell.click_through(&["End encounter…", "id:run-end-confirm"]);
+    shell.click_through(&["Run options", "End encounter…", "id:run-end-confirm"]);
     assert!(matches!(phase(&mut shell), Phase::Ended { .. }));
     shell.settle();
     assert!(
@@ -1674,7 +1725,7 @@ fn run_restart() {
     let current = current_name(&mut shell);
     shell.capture("run-restart__01-before-restart__1200x800");
 
-    shell.click("id:run-close");
+    shell.click_through(&["Run options", "Pause fight"]);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     open_saved(&mut shell, RUN);
     assert_eq!(
@@ -1682,7 +1733,7 @@ fn run_restart() {
         current,
         "the saved turn comes back"
     );
-    shell.capture("run-restart__06-paused-run-resumed-from-rail__1200x800");
+    shell.capture("run-restart__06-paused-run-resumed__1200x800");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2126,4 +2177,147 @@ fn a_prep_link_comes_into_view_on_tab() {
         }
     }
     panic!("Tab never reached the Prep link");
+}
+
+/// Use the real add-to-fight and spell resolution paths, including two copies
+/// of one definition. A direct roll never spends a use or applies damage.
+#[test]
+fn live_spellbook() {
+    for (w, h) in [(960, 640), (960, 1080), (1200, 800), (1920, 1080)] {
+        let mut shell = Shell::sized("run-spells", Seed::Campaign, w as f32, h as f32);
+        open_saved(&mut shell, RUN);
+        let capture = |shell: &mut Shell, step: &str| {
+            shell.capture(&format!("run-spells__{step}__{w}x{h}"));
+        };
+        let (mage, twin, lich, dragon) = on_run(&mut shell, |run| {
+            let mut add = |file: &str| {
+                let path = format!("definitions/creatures/{file}.md");
+                let source = splat::content::definitions::source_file(&path).unwrap();
+                let entry = splat::content::Entry::parse(&path, source).unwrap();
+                let at = run.state.participants.len();
+                run.add_entry_to_fight(std::sync::Arc::new(entry), None)
+                    .unwrap();
+                at
+            };
+            let rows = (
+                add("archmage"),
+                add("archmage"),
+                add("lich"),
+                add("adult_red_dragon"),
+            );
+            run.select(rows.0);
+            rows
+        });
+        shell.settle();
+        capture(&mut shell, "01-stats");
+        shell.click("Run options");
+        capture(&mut shell, "02-menu");
+        shell.press("escape");
+        shell.click("More");
+        capture(&mut shell, "02-more");
+        shell.press("escape");
+        shell.click("Log");
+        capture(&mut shell, "03-log");
+        shell.click("Prep");
+        capture(&mut shell, "04-prep");
+        assert_eq!(shell.read_run(|run| run.selected), mage);
+        shell.click("Close reference");
+        shell.click("Spells");
+        capture(&mut shell, "05-spells");
+        shell.click("Lightning Bolt");
+        capture(&mut shell, "06-lightning");
+        let left = |shell: &mut Shell, row: usize, name: &str| {
+            shell.read_run(|run| {
+                run.state.participants[row]
+                    .conditions
+                    .iter()
+                    .find_map(|condition| match condition.time() {
+                        Some(crate::encounter_run::effect::Time::Uses { left, .. })
+                            if condition.name() == name =>
+                        {
+                            Some(left)
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            })
+        };
+        let before = shell.read_run(Run::log_len);
+        shell.click("12d6");
+        assert_eq!(shell.read_run(Run::log_len), before + 1);
+        assert_eq!(left(&mut shell, mage, "Lightning Bolt"), 2);
+        assert!(shell.read_run(|run| run.amount.is_empty()));
+        let result = shell.read_run(|run| run.dock_roll().unwrap().0);
+        shell.click("id:run-transfer");
+        assert_eq!(shell.read_run(|run| run.amount.clone()), result.to_string());
+        shell.click("12d6");
+        assert!(
+            shell.read_run(|run| run.amount.is_empty()),
+            "a new result retires copied damage"
+        );
+        shell.click("id:run-transfer");
+        shell.replace_in("Amount", "17");
+        shell.click("12d6");
+        assert_eq!(
+            shell.read_run(|run| run.amount.clone()),
+            "17",
+            "a roll keeps typed damage"
+        );
+        shell.click_starting("Spend Lightning Bolt");
+        let pip = shell.scroll_into_view("Spend Lightning Bolt · 1 of 2 left");
+        shell.click_at(pip);
+        shell.click_at(pip);
+        assert_eq!(left(&mut shell, mage, "Lightning Bolt"), 0);
+        assert_eq!(left(&mut shell, twin, "Lightning Bolt"), 2);
+        assert!(
+            !kit::probe::names()
+                .iter()
+                .any(|name| name.starts_with("Spend Lightning Bolt")),
+            "Spent has no spend button"
+        );
+        capture(&mut shell, "07-spent");
+        shell.click("Restore Lightning Bolt");
+        assert_eq!(left(&mut shell, mage, "Lightning Bolt"), 2);
+        shell.press("ctrl-z");
+        assert_eq!(left(&mut shell, mage, "Lightning Bolt"), 0);
+        shell.click("Cone of Cold");
+        shell.expect_bounds("12d8", "level nine");
+        shell.replace_in("Amount", "1");
+        shell.press("backspace");
+        assert!(shell.read_run(|run| run.amount.is_empty()));
+        shell.click_through(&["Teleport", "1d100"]);
+        assert_eq!(
+            shell.read_run(|run| run.dock_roll.as_ref().unwrap().expression.clone()),
+            "1d100"
+        );
+        shell.expect_no_target("id:run-transfer", "a destination die is not damage");
+        shell.click("Reactions");
+        shell.click_starting("Spend Protective Magic");
+        assert_eq!(left(&mut shell, mage, "Protective Magic"), 2);
+        on_run(&mut shell, |run| run.select(lich));
+        shell.click_through(&["Spells", "Lightning Bolt"]);
+        shell.expect_bounds("10d6", "level five");
+        capture(&mut shell, "08-lich");
+        shell.click("Legendary");
+        shell.click_starting("Spend Legendary actions");
+        assert_eq!(left(&mut shell, lich, "Legendary actions"), 2);
+        capture(&mut shell, "09-legendary");
+        on_run(&mut shell, |run| run.select(dragon));
+        shell.settle();
+        capture(&mut shell, "10-dragon");
+        shell.click_starting("Spend Legendary Resistance");
+        assert_eq!(left(&mut shell, dragon, "Legendary Resistance"), 2);
+        assert_eq!(left(&mut shell, lich, "Legendary actions"), 2);
+        shell.click("Legendary");
+        assert_eq!(
+            kit::probe::find_all("Scorching Ray").len(),
+            2,
+            "a legendary action reuses its listed spell"
+        );
+        capture(&mut shell, "11-dragon-legendary");
+        open_saved(&mut shell, RUN);
+        assert_eq!(left(&mut shell, mage, "Lightning Bolt"), 0);
+        assert_eq!(left(&mut shell, twin, "Lightning Bolt"), 2);
+        assert_eq!(left(&mut shell, dragon, "Legendary Resistance"), 2);
+    }
 }

@@ -231,8 +231,8 @@ impl<'a> RunsNow<'a> {
             .find(|row| self.open.as_ref().is_none_or(|open| !covers(open, row)))
     }
 
-    /// The newest unfinished row the open run does not stand over: the paused run the rail
-    /// offers. With no run open, it is the index's first, and no row is walked.
+    /// The newest unfinished row the open run does not stand over: the paused run the DM
+    /// screen offers. With no run open, it is the index's first, and no row is walked.
     pub fn paused(&self) -> Option<&'a SavedRunInfo> {
         let index = &self.rows.index;
         if self.open.is_none() {

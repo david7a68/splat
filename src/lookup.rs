@@ -2241,14 +2241,23 @@ impl ContentIndex {
                                     .as_ref()
                                     .is_none_or(|usable| usable.contains(&item.entry.id)))
                     })
-                    .map(|at| {
+                    .filter_map(|at| {
                         let item = &self.items[at];
-                        splat_campaign::loot::Item {
+                        let link = self.link_to(at);
+                        // A copy or a duplicate id can redirect a link. Only offer the row
+                        // when the saved link takes the DM back to this very entry.
+                        let target = link.strip_prefix("[[")?.strip_suffix("]]")?;
+                        if !matches!(self.resolve_link(target, None), Go::Item(found, _) if found == at) {
+                            return None;
+                        }
+                        Some(splat_campaign::loot::Item {
                             name: item.entry.name.clone(),
                             lower: item.lower.clone(),
-                            link: self.link_to(at),
+                            link,
                             detail: item.result_detail(),
-                        }
+                            source: if item.private { "Campaign".into() } else { item.owner.clone() },
+                            facts: creature_filter::Facets::of(&item.entry).unwrap_or_default(),
+                        })
                     })
                     .collect();
                 Arc::new(splat_campaign::loot::Sources {

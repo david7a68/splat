@@ -5,6 +5,33 @@ use crate::encounter_run::{FightSummary, SavedRunInfo};
 use std::collections::HashMap;
 use std::path::Path;
 
+/// A second Loot section, or one with more than a list, stays in the notes as written.
+/// The preview and editor must show the same words.
+pub(super) struct Notes {
+    pub body: String,
+    pub loot: Vec<String>,
+    pub loot_owned: bool,
+}
+
+pub(super) fn notes_and_loot(prose: String) -> Notes {
+    use splat::content::loot;
+    let body = loot::without(&prose);
+    let loot_owned = loot::only_items(&prose) && !loot::has_section(&body);
+    if loot_owned {
+        Notes {
+            body,
+            loot: loot::items(&prose),
+            loot_owned,
+        }
+    } else {
+        Notes {
+            body: prose,
+            loot: Vec::new(),
+            loot_owned,
+        }
+    }
+}
+
 /// Why a Ready row's Start fight is blocked while its run is open (FJ7), and the link to it.
 pub const FIGHT_OPEN: &str = "This fight is open.";
 

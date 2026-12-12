@@ -121,7 +121,13 @@ fn take_key(
     let place = Place {
         typing: kit::field::typing(window) && !in_amount,
         in_amount,
-        at_page: root.focus.is_focused(window),
+        at_page: root.focus.is_focused(window)
+            || root
+                .pages
+                .run
+                .roster_focus
+                .as_ref()
+                .is_some_and(|handle| handle.is_focused(window)),
         beside,
     };
     let Some(run) = root.app.encounters.run_mut() else {
@@ -140,7 +146,13 @@ fn take_key(
             kit::menu::open_popup(super::roster::row_menu_id(&key), window, cx);
         }
         Took::SetupMenu(key) => {
-            kit::menu::open_popup(super::setup::row_menu_id(&key), window, cx);
+            // Tab can focus another row without changing the selected card.
+            let row = stack
+                .iter()
+                .rev()
+                .find_map(|context| context.get(super::setup::ROW_KEY))
+                .map_or(key.as_str(), |focused| focused.as_str());
+            kit::menu::open_popup(super::setup::row_menu_id(row), window, cx);
         }
     }
     cx.stop_propagation();
@@ -219,6 +231,16 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
     if run.state.phase != Phase::Running {
         return Took::No;
     }
+    // Arrivals owns the entire card. Never apply an amount the DM cannot see.
+    if run.panel == Panel::Groups && !run.hide_panel {
+        match action {
+            RunKey::Damage | RunKey::Heal | RunKey::TempHp => return Took::No,
+            RunKey::Effect | RunKey::TypeAmount | RunKey::FocusAmount | RunKey::Arm => {
+                run.panel = Panel::Reference
+            }
+            _ => {}
+        }
+    }
     // Enter and Space press a focused control; they are the run's in Amount or at the page.
     let free = place.in_amount || place.at_page;
     match action {
@@ -228,6 +250,9 @@ fn take(run: &mut Run, action: RunKey, key: &str, place: Place) -> Took {
                 run.live_initiative = None;
             } else if run.armed.is_some() {
                 run.disarm();
+            } else if run.panel != Panel::Reference {
+                run.panel = Panel::Reference;
+                run.focus_amount = true;
             } else if let Some(current) = run.current()
                 && (run.selected != current || !run.also.is_empty())
             {

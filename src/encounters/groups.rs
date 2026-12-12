@@ -1409,7 +1409,7 @@ pub(super) fn row_detail(group: &RunGroup) -> String {
         } else {
             ""
         },
-        group.summary()
+        group.heading()
     )
 }
 
@@ -3369,6 +3369,15 @@ mod tests {
             ],
             "{:?}",
             group.warnings
+        );
+
+        let mut allies = (**group).clone();
+        allies.members[0].overrides.side = Some("allies".into());
+        assert_eq!(
+            super::super::model::Preview::group(&allies).roster[0]
+                .1
+                .side,
+            "Allies"
         );
 
         // The same invalid member that Arrivals leaves behind stops the editor's Save.

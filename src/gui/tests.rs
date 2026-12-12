@@ -2089,19 +2089,6 @@ fn a_wrapped_link_gives_way_in_a_row() {
     );
 }
 
-/// The rail's Run slot shortens a long state to the word that matters, and keeps a state that fits
-/// whole.
-#[test]
-fn the_run_slot_detail_fits_the_rail() {
-    let mut shell = Shell::new("gpui-run-detail", Seed::Campaign);
-    let fit = |shell: &mut Shell, detail: &'static str, width: f32| {
-        shell.update(move |_, window, _| super::kit::nav::fit_run_detail(window, detail, px(width)))
-    };
-    assert_eq!(fit(&mut shell, "Ended · Round 3", 120.0), "Ended");
-    assert_eq!(fit(&mut shell, "Round 2 · Paused", 120.0), "Paused");
-    assert_eq!(fit(&mut shell, "Ended · Round 3", 400.0), "Ended · Round 3");
-}
-
 /// Wait until `done`, letting the app's background work land (a load on a thread).
 fn wait_for(shell: &mut Shell, what: &str, done: impl Fn(&super::SplatRoot) -> bool) {
     for _ in 0..400 {
@@ -2554,9 +2541,8 @@ fn nav_state() {
         "the Library keeps its search"
     );
     assert!(shell.has_target(&first_named("Adult Black Dragon ·")));
-    // Issue #1041: the rail offers the paused run from the index of the run read, so a quiet
-    // frame walks no run row.
-    shell.expect_bounds("Paused run", "the rail offers the paused run");
+    // Issue #1041: a quiet frame walks no run row, even with a paused fight.
+    shell.expect_no_target("id:nav-run", "paused fights live in Encounters");
     shell.settle();
     let walked = crate::encounters::rows_walked();
     shell.frame_cost(5);
@@ -2949,7 +2935,7 @@ fn a_list_keeps_its_place_after_a_visit() {
     wait_for(&mut shell, "the encounters are read", |root| {
         root.app.encounters.is_read()
     });
-    shell.click("Groups section");
+    shell.click("Groups 16");
     let top = shell
         .bounds("In progress 2")
         .unwrap_or_else(|| panic!("the first heading: {:?}", super::kit::probe::names()));

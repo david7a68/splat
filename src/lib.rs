@@ -261,15 +261,10 @@ enum Connection {
     Offline,
 }
 
-/// The rail's Run slot with no fight open. It keeps the slot, so no rail target moves.
+/// The DM screen's fight tile when no fight is open.
 pub(crate) const NO_FIGHT_OPEN: &str = "No fight open";
 
-/// The empty Run slot's accessible name. It does not start like an open run's `Run · …`.
-pub(crate) fn no_run_name() -> String {
-    format!("Run: {NO_FIGHT_OPEN}")
-}
-
-/// One flat level. A run is a place, not a mode of a tab.
+/// Run has its own keyboard and layout within the Encounters section.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 enum Page {
     /// The DM screen: tiles on a grid, for play (`screen`).

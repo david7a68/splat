@@ -4944,10 +4944,16 @@ fn arrange_mode_moves_a_tile_by_the_pointer() {
             "party row 0 stat 0",
             "no row of the party tile is built in Arrange",
         );
+        // Arrange hides the tile’s contents. The live strip still shows the round.
         let words = painted(&mut shell);
+        let round = shell.read_run(|run| run.state_words(false));
+        assert_eq!(words.matches("Round ").count(), 1, "{words}");
+        assert!(words.lines().any(|word| word == round));
+        assert!(!words.contains("Next: "), "{words}");
+        let tile_words = painted_in(&mut shell, "Fight");
         assert!(
-            !words.contains("Round ") && !words.contains("Next: "),
-            "nor the fight's lines: {words}"
+            !tile_words.contains("Round ") && !tile_words.contains("Next: "),
+            "{tile_words}"
         );
         shell.capture(&format!("screen-arrange__01-idle__{suffix}"));
         let from = place_of(&mut shell, "fight").expect("the fight");

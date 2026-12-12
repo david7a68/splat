@@ -312,28 +312,20 @@ fn fact(label: &str, values: impl IntoIterator<Item = impl std::fmt::Display>) -
     kit::body_text(crate::design::fact::tile_label(label, values.join(" · "))).into_any_element()
 }
 
-/// Rows of items in columns: where six tiles fit, three columns two tiles wide; where three fit, a
-/// two-tile column and the rest; else two halves. The items fill each column in turn, top to
-/// bottom.
+/// Fill each column top to bottom. Share the available width equally so
+/// either column can hold a long skill name or a proficiency label.
 pub(super) fn columns(items: Vec<AnyElement>) -> AnyElement {
-    let spans: &[usize] = match tile_columns(ROOM.get()) {
-        6 => &[2, 2, 2],
-        3 => &[2, 1],
-        _ => &[1, 1],
-    };
+    let across = if tile_columns(ROOM.get()) == 6 { 3 } else { 2 };
     // One row per line: a value that wraps pushes its whole line down, so the next line's cells
     // stay level. Items still fill each column top to bottom.
-    let rows = items.len().div_ceil(spans.len());
+    let rows = items.len().div_ceil(across);
     let mut items: Vec<Option<AnyElement>> = items.into_iter().map(Some).collect();
     let lines = (0..rows).map(|line| {
-        let cells = spans.iter().enumerate().map(|(column, span)| {
-            let cell = div().min_w_0();
-            let cell = if column + 1 == spans.len() {
-                cell.flex_1()
-            } else {
-                cell.flex_none().w((TILE_WIDTH + S) * *span as f32 - S)
-            };
-            cell.children(items.get_mut(column * rows + line).and_then(Option::take))
+        let cells = (0..across).map(|column| {
+            div()
+                .min_w_0()
+                .flex_1()
+                .children(items.get_mut(column * rows + line).and_then(Option::take))
         });
         kit::flex_row().gap(S).children(cells.collect::<Vec<_>>())
     });
@@ -351,8 +343,15 @@ fn bonus_line(
         .gap(S)
         .min_h(px(24.0))
         .child(bonus)
-        .child(kit::body_text(words))
-        .children(marks.map(kit::secondary_text))
+        .child(
+            kit::h_flex()
+                .flex_1()
+                .min_w_0()
+                .flex_wrap()
+                .gap_x(S)
+                .child(kit::body_text(words).min_w_0())
+                .children(marks.map(|mark| kit::secondary_text(mark).min_w_0())),
+        )
         .into_any_element()
 }
 

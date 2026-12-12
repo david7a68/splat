@@ -3110,7 +3110,7 @@ fn package_file_changed() {
             .next()
             .unwrap_or_else(|| panic!("the run's wolf: {:?}", names_starting("C")));
         shell.click(&row);
-        shell.click("Stat block");
+        shell.settle();
     };
     wolf_panel(&mut shell);
     assert!(
@@ -3123,7 +3123,7 @@ fn package_file_changed() {
     );
     shell.capture("package-file-changed__13-invalid-package-in-paused-run__1200x800");
     // The file repaired in Library.
-    shell.click("Close run");
+    shell.click_through(&["Run options", "Pause fight"]);
     shell.settle();
     library(&mut shell);
     search(&mut shell, "Cinder Wolf");

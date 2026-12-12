@@ -6,6 +6,7 @@ use super::{on_command, on_run};
 use crate::encounter_run::{Command, NOBODY_PRESENT, Panel, Run};
 use crate::gui::kit::WithTooltip;
 use crate::gui::{SplatRoot, icons, kit, theme};
+use gpui::prelude::*;
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, Pixels, StatefulInteractiveElement,
     Styled, Window, div, px,
@@ -151,8 +152,6 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
         )
     } else if let Some(name) = &strip.sync_error {
         named(icons::ERROR, "Sync error: ", name, c.result.error)
-    } else if party_sync_off {
-        alert(icons::SYNC_OFF, "Sync off for the party".into(), c.muted)
     } else {
         None
     }
@@ -190,18 +189,11 @@ fn fit_turn(
     name: &str,
     width: Pixels,
     scale: theme::RunScale,
-    add_words: bool,
     window: &Window,
 ) -> Fitted {
     let turn = px(scale.hp);
     let least = px((scale.name + f32::from(theme::HAIRLINE_WIDTH)).min(scale.hp));
     let keys_work = !run.lookup_open;
-    let add_width = measure::button_width(
-        window,
-        if add_words { "Add to fight" } else { "Add" },
-        true,
-        None,
-    );
     let next_width = |letter: bool| {
         measure::width(window, Type::Heading, "Next turn")
             + theme::M * 2.0
@@ -218,17 +210,9 @@ fn fit_turn(
         Some(turn),
         &format!("Round {}", run.state.round.max(1)),
     );
-    let room = |letter: bool| {
-        width
-            - next_width(letter)
-            - GAP
-            - add_width
-            - GAP
-            - round_width
-            - GAP
-            - theme::HAIRLINE_WIDTH
-    };
-    let at = |size: Pixels, words: &str| measure::width_at(window, Type::Name, Some(size), words);
+    let room =
+        |letter: bool| width - next_width(letter) - GAP - round_width - GAP - theme::HAIRLINE_WIDTH;
+    let at = |size: Pixels, words: &str| measure::width_at(window, Type::Title, Some(size), words);
     // The largest size from `turn` down to `least` at which the whole text is inside `room`.
     let scaled = |text: &str, room: Pixels| -> Option<(String, Pixels)> {
         let mut size = turn;
@@ -253,7 +237,11 @@ fn fit_turn(
             .iter()
             .all(|p| at(least, &p.shown_name()) <= room)
     };
-    let full = format!("{name}\u{2019}s turn");
+    let full = if name.contains(" · ") {
+        name.to_owned()
+    } else {
+        format!("{name}\u{2019}s turn")
+    };
     let order: [(Words, bool, Option<bool>); 6] = [
         (Words::Turn, true, Some(true)),
         (Words::Name, true, Some(true)),
@@ -312,11 +300,42 @@ fn letters(name: &str, fit: impl Fn(&str) -> bool) -> Option<String> {
         .find(|cut| fit(cut))
 }
 
+/// The route stays visible through setup, play and the result. Leaving the
+/// page keeps the fight open, including a pending sync or an unsaved edit.
+pub(super) fn path(run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
+    kit::h_flex()
+        .flex_none()
+        .gap(theme::S)
+        .pl(theme::ICON_SLOT + theme::S)
+        .child(
+            kit::Button::quiet("run-back-encounters", "Encounters")
+                .line_start()
+                .icon(icons::HISTORY_BACK)
+                .density(Density::Scan)
+                .name("Back to Encounters")
+                .hint("Return to Encounters and keep this fight open")
+                .on_click(cx.listener(|root: &mut SplatRoot, _, _, cx| {
+                    root.show_page(crate::Page::Encounters, cx);
+                })),
+        )
+        .child(
+            div()
+                .id("run-encounter")
+                .min_w_0()
+                .child(kit::text::one_line(
+                    Type::Small,
+                    colors().muted,
+                    run.name.clone(),
+                ))
+                .with_tooltip(run.name.clone()),
+        )
+        .children(run.copy_label.clone().map(kit::secondary_text))
+}
+
 /// The header of the live view.
 pub(super) fn live(
     run: &Run,
     width: gpui::Pixels,
-    scale: theme::RunScale,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
@@ -326,7 +345,8 @@ pub(super) fn live(
         .current()
         .and_then(|at| run.state.participants.get(at))
         .map(crate::encounter_run::Participant::shown_name);
-    let turn_size = px(scale.hp);
+    let scale = theme::RUN_REGULAR;
+    let turn_size = px(scale.stat);
     let round = div()
         .flex_none()
         .ty(Type::Round)
@@ -337,7 +357,7 @@ pub(super) fn live(
     let add_words = f32::from(width) >= crate::design::turn_heading::ADD_WORDS_FROM;
     let fitted = current
         .as_ref()
-        .map(|name| fit_turn(run, name, width, scale, add_words, window));
+        .map(|name| fit_turn(run, name, width, scale, window));
     let letter = fitted.as_ref().is_none_or(|fitted| fitted.letter) && !run.lookup_open;
     let name = current.zip(fitted).map(|(name, fitted)| {
         let whole = format!("{name}\u{2019}s turn");
@@ -347,14 +367,14 @@ pub(super) fn live(
             .min_w_0()
             .overflow_hidden()
             .whitespace_nowrap()
-            .ty(Type::Name)
+            .ty(Type::Title)
             .text_size(fitted.size)
-            .text_color(c.turn.current)
+            .text_color(c.text)
             .child(fitted.name.clone());
         // Tests read the words as drawn: `Turn heading: Guard 2 · Green`.
         kit::target(heading, format!("Turn heading: {}", fitted.name)).with_tooltip(whole)
     });
-    let add = kit::Button::secondary(
+    let add = kit::Button::quiet(
         "run-add-to-fight",
         if add_words { "Add to fight" } else { "Add" },
     )
@@ -373,18 +393,68 @@ pub(super) fn live(
     let first = kit::h_flex()
         .gap(GAP)
         .min_h(px((scale.hp * 1.6).max(36.0)))
-        .child(round)
         .child(name.map_or_else(
             || div().flex_1().into_any_element(),
             IntoElement::into_any_element,
         ))
-        .child(add)
+        .child(round)
         .child(next);
+    let reference = |id, label, panel, cx: &mut Context<SplatRoot>| {
+        kit::Button::quiet(id, label)
+            .density(Density::Read)
+            .selected(run.panel == panel)
+            .on_click(on_run(cx, move |run| {
+                run.panel = if run.panel == panel {
+                    Panel::Reference
+                } else {
+                    panel
+                };
+            }))
+    };
+    let sync = super::footer::sync_party(run, cx).map(|button| {
+        if run.party_sync_off() {
+            button.name("Sync off for the party")
+        } else {
+            button
+        }
+    });
+    let actions = kit::h_flex()
+        .gap(theme::XS)
+        .flex_wrap()
+        .child(super::footer::options(run, cx))
+        .child(add)
+        .child(reference("run-log", "Log", Panel::Log, cx))
+        .child(reference("run-prep-open", "Prep", Panel::Encounter, cx))
+        .children(sync)
+        .when(run.strip().not_saved, |bar| {
+            bar.child(super::save_status(run))
+        });
+    let notice = nobody_present
+        || run.recording_notice.is_some()
+        || sync_alert(run, width, window).is_some()
+        || run.turn_reminders().is_some()
+        || sheet_in_header(run, width, window).is_some();
+    let room = width
+        - px(if add_words { 364.0 } else { 274.0 })
+        - if run.linked_participants().is_empty() {
+            px(0.0)
+        } else {
+            px(120.0)
+        }
+        - redo_width(run, window);
+    let separate = notice || width < px(530.) || run.strip().not_saved;
+
     kit::v_flex()
         .flex_none()
+        .child(path(run, cx))
         .child(first)
         .child(kit::gap(px(2.0)))
-        .child(notice_line(run, width, window, cx))
+        .child(actions.when(!separate, |bar| {
+            bar.child(div().flex_1()).child(undo(run, room, window, cx))
+        }))
+        .when(separate, |bar| {
+            bar.child(notice_line(run, width, window, cx))
+        })
         .child(kit::gap(px(2.0)))
         .child(kit::rule())
 }
@@ -408,14 +478,29 @@ fn notice_line(
         .flex_1()
         .min_w_0()
         .overflow_hidden();
-    // The turn's reminders take only the room the notice, a sheet's changes and Undo leave: their
-    // whole words, else their count, else none. `Next: …` gives way.
+    // A sheet summary can take space from Undo, but must not hide the count
+    // of turn reminders already visible beside a conflict.
     let sheet = sheet_in_header(run, width, window);
     let sheet_room = sheet
         .as_ref()
         .map_or(px(0.0), |form| sheet_width(window, form));
     let line = width - sheet_room;
-    let undo_room_now = undo_room(run, line, window);
+    let reminders = run.turn_reminders();
+    let reminder_width = |words: &str| {
+        measure::icon_width(window, Type::Small, icons::PIN)
+            + theme::XS
+            + measure::width(window, Type::Small, words)
+    };
+    let mut undo_room_now = undo_room(run, line, window);
+    if sheet.is_some()
+        && strip.conflict.is_some()
+        && let Some((_, count, _)) = &reminders
+    {
+        let reserved = reminder_width(count) + theme::S + theme::XS * 2.0;
+        if undo_room_now - reserved >= undo_width(window, "Undo", false) {
+            undo_room_now -= reserved;
+        }
+    }
     let (notice, state) = notice_width(run, line, window);
     // `Next: …` gives way to the reminders (the roster marks NEXT on its row).
     let notice = if state { notice } else { px(0.0) };
@@ -426,15 +511,10 @@ fn notice_line(
         - theme::L
         - theme::S
         - theme::XS * 2.0;
-    let reminder = run.turn_reminders().and_then(|(whole, count, full)| {
+    let reminder = reminders.and_then(|(whole, count, full)| {
         [whole, count]
             .into_iter()
-            .find(|words| {
-                measure::icon_width(window, Type::Small, icons::PIN)
-                    + theme::XS
-                    + measure::width(window, Type::Small, words)
-                    <= room
-            })
+            .find(|words| reminder_width(words) <= room)
             .map(|words| (words, full))
     });
     if let Some(notice) = run.recording_notice.filter(|_| strip.conflict.is_none()) {
@@ -546,12 +626,7 @@ fn notice_line(
         .gap(theme::L)
         .h(Density::Read.control())
         .child(left)
-        .child(undo(
-            run,
-            undo_room(run, width - sheet_room, window),
-            window,
-            cx,
-        ))
+        .child(undo(run, undo_room_now, window, cx))
 }
 
 /// The sheet-change notice's width on the notice line: its mark and words, `Log`, its close

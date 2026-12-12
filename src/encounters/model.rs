@@ -4,8 +4,9 @@
 //! a view fits the words itself.
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
 use super::*;
+use crate::design::memo::{Memo, Revision};
 use crate::design::outcome::plain::PlainLine;
-use crate::encounter_run::SavedRunInfo;
+use crate::encounter_run::{RunGroup, SavedRunInfo};
 use splat_content::matching::KeyedNames;
 use std::path::PathBuf;
 
@@ -19,6 +20,7 @@ pub use super::groups::view::{
     SideView,
 };
 pub use super::groups::{ANY_ENCOUNTER, GroupEdit, GroupView, MemberAct, MemberRow};
+pub use super::results_key::{KeyWatch, dead_keys};
 
 /// What the page shows now (`Encounters::show_page`).
 pub enum PageShown {
@@ -103,6 +105,111 @@ pub struct Ledger {
     pub history: History,
 }
 
+/// The saved encounter note, separate from a run's own state. Load and Save both publish
+/// this with the template. A selection never reads a file or opens an editor.
+#[derive(Default)]
+pub struct Preview {
+    pub roster: Vec<(u64, Participant)>,
+    pub notes: String,
+    pub loot: Vec<String>,
+}
+
+#[derive(PartialEq, Eq)]
+pub struct Participant {
+    pub name: String,
+    pub side: String,
+    pub cr: Option<String>,
+    pub hp: Option<i64>,
+    pub ac: Option<i64>,
+    pub loot: Option<String>,
+    pub note: Option<String>,
+}
+
+impl Participant {
+    fn new(entry: &Entry, side: &str, changes: &Overrides) -> Self {
+        let base = splat::content::overrides::Base::of(entry, side);
+        let stats = changes.resolve(&base).ok();
+        Self {
+            name: changes.name.clone().unwrap_or_else(|| entry.name.clone()),
+            side: design::reader::human_label(changes.side.as_deref().unwrap_or(side)),
+            cr: crate::library::presentation::challenge_text(entry)
+                .and_then(|text| text.split_whitespace().next())
+                .map(str::to_owned),
+            hp: stats.as_ref().and_then(|stats| stats.max_hp),
+            ac: stats.and_then(|stats| stats.armor_class),
+            loot: changes.loot.clone(),
+            note: changes.note.clone(),
+        }
+    }
+}
+
+impl Preview {
+    pub(super) fn encounter(
+        entry: &Entry,
+        setup: &Setup,
+        catalogue: &Catalogue,
+        known: &BTreeMap<String, String>,
+    ) -> Self {
+        let prose = splat::content::list_formats::prose(entry);
+        let list::Notes {
+            body: notes, loot, ..
+        } = list::notes_and_loot(prose);
+        let mut roster: Vec<(u64, Participant)> = Vec::new();
+        for slot in &setup.roster {
+            let entry = slot.definition(catalogue);
+            let count = slot.count();
+            let side = slot.side_now();
+            let member = match (entry, Overrides::parse(&slot.overrides)) {
+                (Some(entry), Ok(changes)) => Participant::new(entry, side, &changes),
+                _ => Participant {
+                    name: roster_name(slot, entry, known),
+                    side: design::reader::human_label(side),
+                    cr: None,
+                    hp: None,
+                    ac: None,
+                    loot: None,
+                    note: None,
+                },
+            };
+            if let Some((total, last)) = roster.last_mut()
+                && *last == member
+            {
+                *total = total.saturating_add(count);
+            } else {
+                roster.push((count, member));
+            }
+        }
+        Self {
+            roster,
+            notes,
+            loot,
+        }
+    }
+
+    pub(super) fn group(group: &crate::encounter_run::RunGroup) -> Self {
+        Self {
+            notes: group.notes.clone(),
+            roster: group
+                .members
+                .iter()
+                .map(|member| {
+                    (
+                        member.count,
+                        Participant::new(&member.entry, &group.side, &member.overrides),
+                    )
+                })
+                .collect(),
+            loot: Vec::new(),
+        }
+    }
+}
+
+impl Encounters {
+    pub fn ledger_preview(&self, path: &str) -> Option<&Preview> {
+        self.snapshot.as_ref()?.previews.get(path)
+    }
+}
+
 /// An In progress row: a paused run, or the open one.
 pub struct RunRow {
     pub path: PathBuf,
@@ -112,7 +219,6 @@ pub struct RunRow {
     /// The open run's state word (`Running`), with its link back.
     pub open: Option<String>,
     pub edit: Option<String>,
-    pub resume_primary: bool,
     pub blocked: Option<&'static str>,
     /// `Start another fight`, with its reason when it waits.
     pub start_another: Option<(String, Option<&'static str>)>,
@@ -129,7 +235,8 @@ pub struct ReadyRow {
     pub form: Vec<(String, bool)>,
     /// The party's budgets, on hover over the word.
     pub budgets: Option<String>,
-    pub start_primary: bool,
+    pub xp: Option<String>,
+    pub difficulty: Option<&'static str>,
     pub start_blocked: Option<&'static str>,
     /// The short reason Start waits, painted after it; `go_to_run` adds the link to the run.
     pub short_reason: Option<&'static str>,
@@ -273,10 +380,14 @@ impl LedgerSearch {
 }
 
 pub struct GroupRow {
+    pub xp: Option<String>,
+    pub members: String,
+    pub summary: String,
     pub path: String,
     pub name: String,
     pub detail: String,
     pub blocked: Option<&'static str>,
+    pub warning: Option<&'static str>,
     /// Each member fault: its message and whether its repair is Packages (else Edit group).
     pub faults: Vec<(PlainLine<()>, bool)>,
     /// The group's own problems (no member can join), in the warning tone.
@@ -285,8 +396,7 @@ pub struct GroupRow {
 
 /// History.
 pub struct History {
-    /// A saved run is open in this section, so show it even when the section was closed.
-    pub reading: bool,
+    pub unread_folder: bool,
     /// Why it is empty or cannot be read; then nothing else shows.
     pub reason: Option<String>,
     pub sessions: Vec<(String, Vec<PastRow>)>,
@@ -413,6 +523,15 @@ impl Encounters {
     /// Whether an ended run is read in History.
     pub fn history_open(&self) -> bool {
         self.history_read.is_some()
+    }
+
+    /// Select a newly opened run once, including when a plan opens the same file again.
+    pub fn take_history_reveal(&mut self) -> Option<PathBuf> {
+        if std::mem::take(&mut self.history_reveal) {
+            self.history_read.as_ref().map(|(path, _)| path.clone())
+        } else {
+            None
+        }
     }
 
     /// The one writer of the ended run read in History: each change is a new revision of it,
@@ -666,8 +785,7 @@ fn in_progress_rows(
     let twins = list::Twins::new(&page.in_progress, told);
     page.in_progress
         .iter()
-        .enumerate()
-        .map(|(index, run)| {
+        .map(|run| {
             let open = live.is_some_and(|live| live.id == run.id);
             let template = templates.of(run);
             RunRow {
@@ -676,7 +794,6 @@ fn in_progress_rows(
                 detail: until.note(list::paused_run_detail(run, &twins, open, told, now)),
                 open: open.then(|| list::run_state_word(run, false)),
                 edit: template.map(|template| template.path.clone()),
-                resume_primary: index == 0 && live.is_none(),
                 blocked,
                 start_another: template.map(|template| (template.path.clone(), blocked)),
                 delete: (!open).then(|| loading.then_some("Still reading this campaign.")),
@@ -698,8 +815,7 @@ fn ready_rows(
 ) -> Vec<ReadyRow> {
     page.ready
         .iter()
-        .enumerate()
-        .map(|(index, row)| {
+        .map(|row| {
             let template = row.template;
             let (open, short_reason) = list::ready_reason(runs, row, live);
             let start_blocked = if row.unfinished_run {
@@ -726,17 +842,24 @@ fn ready_rows(
                 Some(fitted) => (fitted.lead, fitted.form),
                 None => (detail, Vec::new()),
             };
+            let difficulty = (!row.unfinished_run).then_some(&template.difficulty);
             ReadyRow {
                 path: template.path.clone(),
                 name: template.name.clone(),
                 detail,
                 form,
-                budgets: template
-                    .difficulty
-                    .rating
-                    .as_ref()
+                budgets: difficulty
+                    .and_then(|d| d.rating.as_ref())
                     .map(crate::difficulty::Rating::budget_line),
-                start_primary: index == 0 && page.in_progress.is_empty() && live.is_none(),
+                xp: difficulty
+                    .filter(|d| d.unknown == 0 && (d.xp > 0 || d.rating.is_some()))
+                    .map(|d| crate::encounter_run::grouped_number(d.xp)),
+                difficulty: difficulty.and_then(|d| {
+                    d.rating
+                        .as_ref()
+                        .map(|rating| rating.word.text())
+                        .or_else(|| d.missing.as_ref().map(crate::difficulty::Missing::short))
+                }),
                 start_blocked,
                 short_reason,
                 go_to_run: open && short_reason.is_some(),
@@ -753,6 +876,17 @@ fn group_sets(snapshot: &Snapshot, blocked: Option<&'static str>) -> Vec<GroupSe
         path: group.path.clone(),
         name: group.name.clone(),
         detail: groups::row_detail(group),
+        xp: group
+            .xp_unknown
+            .is_empty()
+            .then(|| crate::encounter_run::grouped_number(group.xp)),
+        members: group.count_label(),
+        summary: group.member_summary(),
+        warning: if group.problem.is_some() {
+            Some("Cannot join")
+        } else {
+            (!group.warnings.is_empty()).then_some("Check members")
+        },
         blocked,
         faults: group
             .warnings
@@ -811,19 +945,18 @@ fn history_view(
 ) -> History {
     if let Some(fault) = page.runs_unread {
         return History {
-            reading: false,
+            unread_folder: true,
             reason: Some(fault.list_words(true).to_owned()),
             sessions: Vec::new(),
         };
     }
     if page.ended_count() == 0 && unread.is_empty() {
         return History {
-            reading: false,
+            unread_folder: false,
             reason: Some("No ended fights yet.".to_owned()),
             sessions: Vec::new(),
         };
     }
-    let mut reading = false;
     let sessions: Vec<(String, Vec<PastRow>)> = page
         .history
         .iter()
@@ -841,7 +974,6 @@ fn history_view(
                         });
                         read_run(read.summary, blocked.filter(|_| !here), not_last)
                     });
-                    reading |= read.is_some();
                     PastRow {
                         path: run.path.clone(),
                         name: run.encounter.clone(),
@@ -860,7 +992,7 @@ fn history_view(
         })
         .collect();
     History {
-        reading,
+        unread_folder: false,
         reason: None,
         sessions,
     }
@@ -995,6 +1127,9 @@ pub const MAKE_IT_YOURS: &str = "Make it yours";
 pub const EDIT_OWN_CREATURE: &str = "Edit creature";
 
 pub struct RosterRow {
+    /// The side in play, including a change to the side.
+    pub side: String,
+    pub level: Option<u64>,
     pub key: String,
     pub index: usize,
     pub name: String,
@@ -1025,6 +1160,10 @@ pub struct RosterRow {
 }
 
 impl RosterRow {
+    pub fn party(&self) -> bool {
+        row_count::is_party(&self.side)
+    }
+
     /// The row's title: `1. Wolf`, or `1. 3 × Wolf` for a count, as a group's summary writes one.
     pub fn title(&self) -> String {
         if self.count > 1 {
@@ -1038,8 +1177,6 @@ impl RosterRow {
 /// An open row's fields.
 pub struct RowForm {
     pub side: String,
-    /// How many of the creature: none for a party member, who counts once.
-    pub count: Option<u64>,
     pub sides: Vec<String>,
     pub group: String,
     /// `Starting HP` and `Temp HP`: on with a value, or off; none while D&D Beyond decides them.
@@ -1055,6 +1192,8 @@ pub struct SyncView {
 }
 
 pub struct LootView {
+    /// A fresh read starts a new list, even when only the notes changed.
+    pub owner: Uuid,
     /// The note's Loot section holds more than a list: the field does not own it.
     pub owned: bool,
     pub lines: Vec<String>,
@@ -1062,6 +1201,7 @@ pub struct LootView {
 
 /// Add participants, as data.
 pub struct AddView {
+    pub has_unavailable: bool,
     /// The roster these results add to: the page's, handed back to each Add and drop.
     pub roster: Roster,
     pub party: PartyButton,
@@ -1548,6 +1688,7 @@ impl Encounters {
             sync,
             repeatable: draft.setup.repeatable,
             loot: LootView {
+                owner: draft.results_key.id(),
                 owned: draft.loot_owned,
                 lines: draft.loot.clone(),
             },
@@ -1635,7 +1776,7 @@ impl Encounters {
         let (party, adding_to, on_roster) = match roster {
             Roster::Encounter => {
                 let draft = self.draft.as_mut()?;
-                let party = draft.party_button(&snapshot.creatures);
+                let party = draft.party_button(snapshot.run_party());
                 let has_groups = !draft.groups.is_empty();
                 let target = draft.target_group().map(|group| group.name());
                 let on_roster = target.is_none().then_some(&*draft);
@@ -1663,10 +1804,17 @@ impl Encounters {
                 || on_roster
                     .is_some_and(|draft| !draft.roster_ids().eq(kept.on_roster.iter().copied()))
         }) {
-            self.search_ranked = Some(SearchRanked::rank(key, list, snapshot, on_roster));
+            self.search_ranked = Some(SearchRanked::rank(
+                key,
+                list,
+                snapshot,
+                on_roster,
+                &self.recent_creatures,
+            ));
         }
         let ranked = self.search_ranked.as_ref()?;
         Some(AddView {
+            has_unavailable: ranked.has_unavailable,
             roster,
             party,
             adding_to,
@@ -1681,6 +1829,14 @@ impl Encounters {
     /// The search's words.
     pub fn set_search(&mut self, words: &str) {
         self.search = words.to_owned();
+    }
+
+    pub fn starting_fight_after(&self, id: Uuid) -> Option<String> {
+        let draft = self.draft.as_ref()?;
+        if draft.adds_to_group() {
+            return None;
+        }
+        Some(self.snapshot.as_ref()?.after_add(&draft.setup, id))
     }
 
     /// The order of Add participants' results.
@@ -1712,17 +1868,10 @@ impl Encounters {
             return;
         };
         let missing: Vec<Uuid> = snapshot
-            .creatures
+            .run_party()
             .iter()
-            .filter(|c| {
-                c.party
-                    && !draft
-                        .setup
-                        .roster
-                        .iter()
-                        .any(|slot| slot.creature.as_ref().is_some_and(|r| r.id == Some(c.id)))
-            })
-            .map(|c| c.id)
+            .map(|c| c.entry.id)
+            .filter(|id| !draft.roster_ids().any(|present| present == *id))
             .collect();
         for id in missing {
             draft.add(id, true);
@@ -1752,6 +1901,14 @@ impl Encounters {
                     Some((stat, name)) => group.add_named(stat, name),
                     None => group.add(id),
                 }
+            }
+        }
+        if !party && self.recent_creatures.first() != Some(&id) {
+            self.recent_creatures.retain(|other| *other != id);
+            self.recent_creatures.insert(0, id);
+            self.recent_creatures.truncate(12);
+            if self.result_sort == ResultSort::Recent {
+                self.search_ranked = None;
             }
         }
         self.focus_search = true;
@@ -1925,7 +2082,7 @@ fn roster_row(
         .creature
         .as_ref()
         .and_then(|reference| snapshot.catalogue.unreadable_ref(reference));
-    let creature = resolved.and_then(|id| snapshot.creatures.iter().find(|c| c.id == id));
+    let creature = resolved.and_then(|id| snapshot.creature_by_id(id));
     let synced = live.is_some() && creature.is_some_and(|c| c.synced_sheet());
     let sheet = live
         .zip(creature)
@@ -1952,9 +2109,10 @@ fn roster_row(
         Some(source) => format!("{detail} · {source}"),
         None => detail,
     };
-    let side_icon = if slot.side == "party" {
+    let side_now = slot.side_now().trim();
+    let side_icon = if row_count::is_party(side_now) {
         icons::PARTY
-    } else if slot.side == "enemies" {
+    } else if side_now == "enemies" {
         icons::ENCOUNTERS
     } else {
         icons::GROUP
@@ -1967,7 +2125,7 @@ fn roster_row(
         !(slot.overrides.is_empty()
             || slot.overrides.len() == 1 && snapshot.npc_name_for(entry, &slot.overrides).is_some())
     });
-    let side = design::reader::human_label(&slot.side);
+    let side = design::reader::human_label(side_now);
     let muted = colors().muted;
     let (fault_icon, fault_color) = missing_creature_mark(unreadable);
     let fault_words = unreadable.map_or(MISSING_CREATURE, |note| {
@@ -2014,7 +2172,6 @@ fn roster_row(
         .or_else(|| (changed && !open && !missing).then(|| "Changed".to_owned()));
     let form = (open && !missing).then(|| RowForm {
         side: slot.side.clone(),
-        count: (!row_count::is_party(slot.side_now())).then_some(slot.count()),
         sides: sides.to_vec(),
         group: slot
             .extra
@@ -2046,6 +2203,10 @@ fn roster_row(
         },
     });
     RosterRow {
+        side: side_now.to_owned(),
+        level: definition
+            .and_then(|entry| snapshot.scale.level(entry))
+            .flatten(),
         key: slot.key.clone(),
         index: i,
         name,
@@ -2146,6 +2307,154 @@ impl Encounters {
                 self.filter_choices = Some((key, choices.clone()));
                 choices
             }
+        }
+    }
+}
+
+/// Only groups available to any encounter can be copied into a starting roster. Build their
+/// index once per campaign read and keep the result until the read or search changes.
+#[derive(Default)]
+pub(super) struct GroupFinder {
+    query: Revised<String>,
+    index: Memo<Revision, GroupIndex>,
+    shown: Memo<(Revision, Revision), splat_content::matching::Shown>,
+}
+
+struct GroupIndex {
+    groups: Arc<Vec<Arc<RunGroup>>>,
+    names: splat_content::matching::NameList,
+}
+
+#[derive(Clone)]
+pub struct GroupMatches {
+    read: Revision,
+    groups: Arc<Vec<Arc<RunGroup>>>,
+    shown: splat_content::matching::Shown,
+}
+
+impl GroupMatches {
+    pub fn len(&self) -> usize {
+        self.shown.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.shown.is_empty()
+    }
+
+    fn group(&self, at: usize) -> Option<&RunGroup> {
+        self.groups.get(self.shown.at(at)?).map(Arc::as_ref)
+    }
+
+    pub fn copy_blocked(&self, at: usize) -> Option<&'static str> {
+        let group = self.group(at)?;
+        (group.problem.is_some() || !group.warnings.is_empty())
+            .then_some("Repair the group before copying it.")
+    }
+
+    pub fn row(&self, at: usize) -> Option<(String, String, Option<String>)> {
+        let group = self.group(at)?;
+        Some((group.name.clone(), group.heading(), group.problem.clone()))
+    }
+}
+
+impl Encounters {
+    pub fn find_groups(&mut self, words: &str) -> Option<GroupMatches> {
+        let read = self.plan_fights_revision();
+        let snapshot = self.snapshot.as_ref()?;
+        let finder = &mut self.group_finder;
+        let index = finder.index.get_or(read, || {
+            let groups: Vec<_> = snapshot.groups.for_any().cloned().collect();
+            let names = splat_content::matching::NameList::new(
+                groups.iter().map(|group| group.name.as_str()),
+            );
+            GroupIndex {
+                groups: Arc::new(groups),
+                names,
+            }
+        });
+        finder.query.set(words.trim().to_lowercase());
+        let shown = finder.shown.get_or((read, finder.query.revision()), || {
+            index.names.holding(&finder.query)
+        });
+        Some(GroupMatches {
+            read,
+            groups: index.groups.clone(),
+            shown: shown.clone(),
+        })
+    }
+
+    /// Copy a complete group as a new draft. Never silently discard a broken member.
+    pub fn copy_group_for_later(&mut self, matches: &GroupMatches, at: usize) {
+        if matches.read == self.plan_fights_revision()
+            && matches.copy_blocked(at).is_none()
+            && let Some(group) = matches.group(at)
+        {
+            self.start_owned_group(Some(group));
+        }
+    }
+
+    /// Copy the members that can join, as Arrivals does. Each member keeps its own changes and
+    /// count. A party slot always brings one, so several allies need separate slots.
+    pub fn add_saved_group(&mut self, matches: &GroupMatches, at: usize) {
+        // The press belongs to the list the DM saw. An outside edit can replace it.
+        if matches.read != self.plan_fights_revision() {
+            return;
+        }
+        let Some(draft) = &mut self.draft else {
+            return;
+        };
+        let Some(group) = matches.group(at).filter(|group| group.problem.is_none()) else {
+            return;
+        };
+        for member in &group.members {
+            let side = member.overrides.side.as_deref().unwrap_or(&group.side);
+            let party = row_count::is_party(side);
+            for _ in 0..if party { member.count } else { 1 } {
+                draft.add(member.entry.id, false);
+                let slot = draft.setup.roster.last_mut().expect("added slot");
+                slot.side.clone_from(&group.side);
+                slot.count = if party {
+                    RowCount::ONE
+                } else {
+                    RowCount::new(member.count)
+                };
+                slot.overrides = member.overrides.to_mapping();
+            }
+        }
+        draft.keep_sides();
+    }
+
+    /// Unlike the general search, the Party tab also lists members already in the fight.
+    pub fn party_choices(&self, words: &str) -> Vec<ResultRow> {
+        let (Some(snapshot), Some(draft)) = (&self.snapshot, &self.draft) else {
+            return Vec::new();
+        };
+        let query = words.trim().to_lowercase();
+        snapshot
+            .run_party()
+            .iter()
+            .filter(|c| c.lower.contains(&query))
+            .filter_map(|c| snapshot.creature_by_id(c.entry.id))
+            .map(|c| ResultRow::of(c, draft.roster_ids().any(|id| id == c.id)))
+            .collect()
+    }
+
+    /// Act on the membership shown by the tab. A stale Add can never remove a row.
+    pub fn set_party_member(&mut self, id: Uuid, include: bool) {
+        let (Some(snapshot), Some(draft)) = (&self.snapshot, &mut self.draft) else {
+            return;
+        };
+        if !snapshot.creature_by_id(id).is_some_and(|c| c.party) {
+            return;
+        }
+        let position =
+            draft.setup.roster.iter().position(|slot| {
+                slot.creature.as_ref().and_then(|reference| reference.id) == Some(id)
+            });
+        match (include, position) {
+            (true, None) => draft.add(id, true),
+            (false, Some(at)) => self.roster_act(RosterAct::Remove(at)),
+            _ => {}
         }
     }
 }

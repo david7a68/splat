@@ -22,7 +22,7 @@ thread_local! {
 }
 
 /// How many results keys were dropped so far: a change means a result may be dead.
-pub(super) fn dead_keys() -> u64 {
+pub fn dead_keys() -> u64 {
     DEAD_KEYS.get()
 }
 
@@ -56,11 +56,12 @@ impl ResultsKey {
 }
 
 /// A store entry's watch on its draft's key.
-pub(super) struct KeyWatch(Weak<Key>);
+#[derive(Default)]
+pub struct KeyWatch(Weak<Key>);
 
 impl KeyWatch {
     /// Whether some copy of the draft still exists.
-    pub(super) fn alive(&self) -> bool {
+    pub fn alive(&self) -> bool {
         #[cfg(any(test, feature = "test-support"))]
         super::KEY_CHECKS.with(|count| count.set(count.get() + 1));
         self.0.strong_count() > 0

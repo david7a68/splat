@@ -531,8 +531,8 @@ pub struct Run {
     ask_menu: bool,
     /// The last d20 rolled for a player, which their inspiration can reroll.
     pub reroll: Option<rolling::Reroll>,
-    /// The DM edited Amount since the run last put a save's damage there.
-    pub amount_typed: bool,
+    /// What put the current words in Amount.
+    pub amount_source: rolling::AmountSource,
     /// An attack's damage that Amount did not take because the total was below the target's
     /// AC (`rolling::HitOffer`): the dock offers it, `If it hits: 10`. Only
     /// `Run::move_offer` changes it.
@@ -664,8 +664,6 @@ pub struct Run {
     /// Words typed in the dock's effect field, by the key of the row they are for. They wait
     /// for that row when the field closes without Enter.
     pub effect_fields: BTreeMap<String, crate::design::AddField>,
-    /// The dock had room for `Effect` beside the selected name, so `E` opens its field.
-    pub effect_in_dock: bool,
     /// The Conditions tab's `Other effect…` field takes focus on its next frame.
     pub focus_other_effect: bool,
     /// Setup's `Heal` amounts in Correct, by the key of the row they are for (`heal_in_setup`).
@@ -1340,7 +1338,7 @@ impl Run {
             asking: None,
             ask_menu: false,
             reroll: None,
-            amount_typed: false,
+            amount_source: rolling::AmountSource::Action,
             amount_refused: None,
             hit_offer: None,
             keyboard_row: None,
@@ -1402,7 +1400,6 @@ impl Run {
             focus_amount: false,
             effect_open: None,
             effect_fields: BTreeMap::new(),
-            effect_in_dock: false,
             focus_other_effect: false,
             heal_fields: BTreeMap::new(),
             focus_heal: false,
@@ -2856,6 +2853,7 @@ impl Run {
         // X4: a recharge roll's result, which this act owns; the dice field's last total gives
         // its place to it.
         if let Some(roll) = recharged {
+            self.forget_copy();
             self.dock_roll = None;
             self.recharged = Some(Recharged {
                 die: i64::from(roll.die),

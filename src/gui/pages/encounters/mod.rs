@@ -8,7 +8,7 @@ use crate::gui::SplatRoot;
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
 };
-use splat_encounters_ui::encounters::model::PageShown;
+use splat_encounters_ui::encounters::model::{PageShown, dead_keys};
 
 mod changes;
 mod common;
@@ -19,22 +19,23 @@ mod filter;
 mod group;
 mod list;
 mod loot;
+pub(super) use loot::items::reward;
 #[cfg(test)]
 pub(crate) mod tests;
 
 /// This area's GPUI-only state, kept in `root.pages.encounters`.
 #[derive(Default)]
 pub struct State {
-    /// The list's Groups section is open (it starts closed).
-    pub groups_open: bool,
+    /// The ledger's one visible section, below In progress.
+    section: list::Section,
+    ledger_room: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
+    detail_owner: Option<gpui::SharedString>,
+    detail_scroll: gpui::ScrollHandle,
     /// The words in the list's search: it keeps the rows whose names hold them
     /// (`Encounters::ledger_search`).
     pub search: String,
     /// The list's content issues are open (they start closed).
     pub issues_open: bool,
-    /// The list's History section is open (it starts closed; an ended run read there opens
-    /// it).
-    pub history_open: bool,
     /// The side choice whose `Other…` field is open, by its id.
     pub other_side: Option<String>,
     /// The words typed in the open `Other…` field: the side, once Enter or leaving the field
@@ -44,6 +45,7 @@ pub struct State {
     pub other_focus: std::cell::Cell<bool>,
     /// Each loot list's kept state, by its key (`loot::list`).
     pub loot: std::collections::HashMap<String, loot::LootState>,
+    loot_dead_keys: u64,
     /// Each Changes form's Other effect being typed, by the form's key.
     pub other_effects: std::collections::HashMap<String, String>,
     /// The width the open editor is laid out at (`common::room_probe`).
@@ -78,9 +80,17 @@ pub struct State {
 /// Once per frame, before anything draws: the roster pane's scroll place ends when its draft
 /// closes (no encounter or group is open), so the same file opened again starts at the top.
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
+    // Undo discard holds a copy of the draft. Only the last copy's drop can
+    // end its loot searches, previews and Undo, so a quiet frame skips the map.
+    let state = &mut root.pages.encounters;
+    let dropped = dead_keys();
+    if state.loot_dead_keys != dropped {
+        state.loot_dead_keys = dropped;
+        state.loot.retain(|_, list| list.draft.alive());
+    }
     let open = root.app.encounters.editor_open() || root.app.encounters.group_open().is_some();
     if !open {
-        root.pages.encounters.roster_owner = None;
+        state.roster_owner = None;
     }
 }
 

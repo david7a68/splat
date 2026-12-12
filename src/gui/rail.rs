@@ -1,12 +1,9 @@
-//! The rail (`Splat::rail`): the app's name, the campaign switcher, the DM screen, the Run slot,
-//! the pages, then at the bottom edge the status slot (it grows upward), Lookup, Notes, Settings
-//! and the account line. `Keys` sits at the end of the app's name. No rail target moves when a state comes or goes: the Run slot keeps one height in every
-//! state, and the bottom group keeps its place whatever the statuses say
-//! (`docs/design-system.md`, Space, shape and density).
+//! The rail keeps one place per section. Encounters owns the list, builder and fight.
+//! The status slot grows up from the bottom group so its controls stay in place.
 use super::{SplatRoot, icons, kit, theme};
 use crate::gui::kit::{h_flex, v_flex};
 use crate::gui::theme::TypeFace;
-use crate::{NO_FIGHT_OPEN, Page, SettingsTab, draft_page, encounters, world};
+use crate::{Page, SettingsTab, draft_page, encounters, world};
 use gpui::{
     Context, Div, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px,
 };
@@ -52,7 +49,10 @@ pub fn render(
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<Div> {
     let c = colors();
-    let page = root.app.visible_page();
+    let page = match root.app.visible_page() {
+        Some(Page::Run) => Some(Page::Encounters),
+        other => other,
+    };
     let mut top = v_flex()
         .gap(RAIL_ITEM_GAP)
         // The app's name, and at its end `Keys`: the Keys panel opens from here on every page
@@ -78,8 +78,7 @@ pub fn render(
             kit::NavItem::new("nav-screen", icons::SCREEN, Page::Screen.name())
                 .selected(page == Some(Page::Screen))
                 .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Screen, cx))),
-        )
-        .child(run_slot(root, page, window, cx));
+        );
     let review = root.app.campaign_content.review_detail();
     for (item, icon) in [
         (Page::Encounters, icons::ENCOUNTERS),
@@ -195,75 +194,6 @@ fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
         .h(px(SELECTOR_HEIGHT))
         .flex_none()
         .child(dropdown.density(theme::Density::Read))
-}
-
-/// The Run slot: the open run, the paused run, or a quiet `Run` with `No fight open`.
-fn run_slot(
-    root: &mut SplatRoot,
-    page: Option<Page>,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> Div {
-    let app = &root.app;
-    let item = if app.encounters.has_run() {
-        let detail = app
-            .encounters
-            .run()
-            .map(|run| run.state_words(false))
-            .unwrap_or_else(|| "Setup".to_owned());
-        let copy = app.encounters.run_copy_label();
-        let hint = format!(
-            "{detail}{}",
-            copy.map_or(String::new(), |copy| format!(" · {copy}"))
-        );
-        // The rail's room less its sides: a long state shortens to the word that matters.
-        let shown =
-            kit::nav::fit_run_detail(window, &detail, root.rail_width(window, cx) - S * 2.0);
-        kit::NavItem::new("nav-run", icons::RUN, "Run")
-            .detail(Some(shown))
-            .name(format!("Run · {detail}"))
-            .selected(page == Some(Page::Run))
-            .hint(hint)
-            .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Run, cx)))
-    } else if let Some(paused) = app.encounters.paused_run() {
-        let fights = app.encounters.paused_run_count();
-        let (path, name) = (paused.path.clone(), paused.encounter.clone());
-        let state = encounters::run_state_word(paused, false);
-        let label = if fights == 1 {
-            "Paused run"
-        } else {
-            "Paused runs"
-        };
-        let detail = if fights == 1 {
-            name.clone()
-        } else {
-            crate::design::count(fights, "fight", "fights")
-        };
-        let full = if fights == 1 {
-            format!("{name} · {state}")
-        } else {
-            detail.clone()
-        };
-        kit::NavItem::new("nav-run", icons::RUN, label)
-            .detail(Some(detail))
-            .name(format!("{label} · {full}"))
-            .hint(full)
-            .on_click(cx.listener(move |root, _, _, cx| {
-                if fights > 1 {
-                    root.show_page(Page::Encounters, cx);
-                } else if let Some(active) = root.app.campaigns.active_campaign() {
-                    root.app.encounters.open_saved_run(&path, &active);
-                    cx.notify();
-                }
-            }))
-    } else {
-        kit::NavItem::new("nav-run", icons::RUN, "Run")
-            .detail(Some(NO_FIGHT_OPEN))
-            .name(crate::no_run_name())
-            .hint(format!("{NO_FIGHT_OPEN}. Encounters lists the fights."))
-            .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Encounters, cx)))
-    };
-    div().child(item)
 }
 
 /// The status slot above Lookup: a recording, the rail's statuses, the trackers' sign, and words

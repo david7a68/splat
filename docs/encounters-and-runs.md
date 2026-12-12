@@ -2,12 +2,23 @@
 
 ## Build an encounter
 
-1. Open **Encounters**, select **New encounter**, and enter a name.
-2. Select **Add party** or search for creatures. Search also finds NPCs with
-   a stat block. Select a name to read its stat block in Lookup.
+Select a row in **Encounters** to see its roster, notes and loot. **Resume**
+opens a saved fight at its current turn. **Edit** opens the prepared encounter.
+
+1. Select **New encounter** and enter a name.
+2. Under **Add participants**, use **Party** to add one or all party members.
+   **Creatures** lets you search and filter creatures and NPCs with a stat block.
+   Select a name to see its stat block in Lookup. **Recent** puts the last
+   twelve creatures you added in this window and campaign first. Hover over
+   **Add** to see how the creature would change the starting XP and difficulty.
+   In **Groups**, **Add** puts available members in the starting roster.
+   **For later** copies the complete group into this encounter as reinforcements.
+   You can edit the copy without changing the original or the starting XP.
 3. Add participants and choose their sides. **Party** and **Enemies** are
    hostile to each other. Choose **Other…** to name your own side.
-4. Select **Save encounter**. This writes a Markdown template in the
+4. Adjust the counts in the roster. Check the XP and difficulty as you go.
+   Expand **Party** to see individual party members.
+5. Select **Save encounter**. This writes a Markdown template in the
    [encounter folder](#combat-folders), which defaults to `Encounters/`.
 
 Use a roster row's **⋯** menu to move, duplicate or remove it. **Make it yours** copies a package creature into the campaign so you can change it; for a creature the campaign already owns, the menu says **Edit creature** and opens it in place.
@@ -15,13 +26,31 @@ Open **Edit** to set a display name, stats, starting HP, temporary HP,
 conditions or a note for that participant. These changes stay with the roster
 entry. [Roster change fields](design/campaign-schema.md#overrides)
 
-After refreshing a linked **Party**, use **Reload** in Encounters to pick up
+After refreshing a linked **Party**, use **Reload from disk** in Encounters to pick up
 new local copies. If a roster entry cannot be read, follow its repair link or
 remove the entry before starting.
 
+### Prepare loot
+
+Under **Loot**, type a reward and press Enter, or choose one of these actions.
+
+- **Add item** searches the campaign and its packages. Filter by rarity,
+  set the quantity and use **+** to add a link. Select the item name to open
+  its source in Lookup.
+- **Generate** lets you choose a campaign roll table. Set the number of rolls.
+  Use **Roll now** to preview the results and reroll any you want to change.
+  Select **Add to loot** to keep the results. To roll during the fight instead,
+  select **Save rolls for play**.
+
+When the picker opens beside the roster, **Participants** brings back the
+creature search. To give a creature its own loot, select **Edit** on its roster row.
+
 ## Prepare an encounter group
 
-An encounter group is a set of creatures you can add together during a fight.
+An encounter group is a set of creatures you can add together. Use **Groups**
+in the builder to find a shared group. **Add** uses all members who can join
+now. **For later** copies a group for this fight only. If a member cannot
+join, repair the group before copying it.
 
 - Select **New group** in Encounters, or select **Group** in the Session plan
   and then **New group**. Add creatures and set their counts and changes.
@@ -38,11 +67,12 @@ An encounter group is a set of creatures you can add together during a fight.
 
 ### Set initiative and begin combat
 
-1. Close any other open run. Select **Start fight** or **Resume** beside the
-   encounter. **Start fight** copies the roster and its values into the run.
+1. Pause or close any other open fight. In **Encounters**, select a fight
+   and choose **Start fight** or **Resume**. **Start fight** copies the roster and its values into the run.
    Saving the encounter later updates its open run’s **Prep** text. Combat
    values stay as they were.
-2. Enter or roll initiative. Use **Tie** and the arrows to order tied
+2. In setup, select a name to inspect a sheet or stat block. **Log** and **Prep**
+   apply to the whole fight. Enter or roll initiative. Use **Tie** and the arrows to order tied
    participants. A shared roll needs no tie ruling.
 3. Use **Correct…** in the row menu to fill in missing HP. An absent
    participant needs neither HP nor initiative to begin. Before they arrive,
@@ -140,7 +170,7 @@ words typed with nothing focused go to the note.
 | Shift+A | Mark absent or present |
 | E | Effect |
 | I | Put the offered damage (**If it hits**) in the amount |
-| Ctrl+1 to 9 | Arm an action |
+| Ctrl+1 to 9 | Arm an action. On a linked sheet, Tab to any attack and press Enter or Space. |
 | Ctrl+G | Add to fight |
 | Ctrl+R | Before combat: roll NPC initiative |
 | Ctrl+K | Open Lookup, or move into it; from inside, close it |
@@ -167,13 +197,17 @@ member who is in the fight as absent has **Mark present**.
 A tied arrival offers **Move before**. The current turn stays active.
 Undo removes a group as one step.
 
-### Close, end or continue a fight
+### Leave, pause or end a fight
 
-- **Close run** returns to the page where you opened the fight. If a save is
-  pending or a change is unsent, review the choice in the dialog. Continue
-  an unfinished fight with **Resume**, in the sidebar or in **In progress**.
-- **End encounter…** records your outcome. Open **History** to read an ended
-  run, or follow **Whole run** from the Session plan.
+- Choose **Encounters** to leave the fight open. The strip on other pages
+  keeps the current turn in view. Choose **Back to fight** to return.
+- To put the fight aside, choose **Run options** then **Pause fight**.
+  To resume it, open **Encounters** and choose **Resume** under **In progress**.
+  If a save is pending or a change is unsent, review the choice in the dialog.
+- Choose **Run options** then **End encounter…** to record the outcome.
+  In the results, select a linked reward to open the item in Lookup.
+  **Close run** closes the results. Open **History** to read an ended run,
+  or follow **Whole run** from the Session plan.
 - Use **Undo: end encounter** while the ending is the latest step. Use
   **Continue fight** on the ended view or in History to return to the last
   turn and keep recorded loot. **Undo: continue fight** restores the ending.
@@ -239,8 +273,8 @@ in Splat.
 
 For a test or flashback, turn the encounter option off. The run then starts
 from local copies and starting overrides. In a run, select **Sync party**
-to start sync for linked players or **Stop sync** to stop it. The **Correct**
-tab has controls for each player. An ended run can finish pending sync
+to start sync for linked players or **Stop sync** to stop it. Choose **More** then **Correct**
+for an individual player. An ended run can finish pending sync
 work. If you continue the fight, sync resumes if it was on.
 
 ### Review conflicts and unsent changes

@@ -184,6 +184,7 @@ pub(super) struct RowPlan {
     name_wraps: bool,
     height: f32,
     line_y: f32,
+    beside: bool,
 }
 
 /// The whole roster's fit for one frame: its scale, columns, each row's layout (in order), and
@@ -347,6 +348,7 @@ fn plan_key(run: &Run, order: &[usize], width: f32, room: f32, spare: Spare) -> 
             .map(|changes| changes.overrides.table_bonuses(&changes.base))
             .hash(&mut hash);
         run.row_sync_word(index).hash(&mut hash);
+        run.save_on_row(index).hash(&mut hash);
         run.row_badge(index).hash(&mut hash);
         run.conc_save_dc(index).hash(&mut hash);
     }
@@ -368,20 +370,10 @@ pub(super) fn plan(
     #[cfg(test)]
     PLANS_MADE.with(|made| made.set(made.get() + 1));
     let count = order.len();
-    // R6 (FK1): room for a message of up to two lines (and its margins) stays free under the rows
-    // while every row keeps its scale's height, so such a message comes into kept room: no row
-    // moves and none hides. The scale comes from the room less that while the rows still fit there
-    // at their smallest scale, else from the whole room.
-    let (lent, kept) = match spare {
-        Spare::ToRows { lent } => (lent, kept_for_message()),
-        Spare::Keep => (0.0, 0.0),
-    };
-    let kept_fits = count as f32 * theme::RUN_COMPACT.row <= room + lent - kept;
-    let mut scale = RunScale::fit(
-        room + lent - if kept_fits { kept } else { 0.0 },
-        width,
-        count,
-    );
+    if let Spare::ToRows { lent } = spare {
+        return live_plan(run, order, width, room, lent, window);
+    }
+    let scale = RunScale::fit(room, width, count);
     let total = |rows: &[RowPlan]| -> f32 { rows.iter().map(|row| row.height).sum() };
     let laid = |scale: RunScale, fit: Fit, width: f32, even: f32| {
         let columns = columns(run, scale, fit, width, window);
@@ -394,15 +386,7 @@ pub(super) fn plan(
     let (_, rows) = laid(scale, Fit::Natural, width, 0.0);
     let natural = total(&rows);
     let (mut fit, mut even) = (Fit::Natural, 0.0);
-    if natural <= room {
-        // Spare room goes to the rows, so a short list leaves no gap under it.
-        if let Spare::ToRows { .. } = spare {
-            // Never more than the list has now, or the rows overflow it and compress.
-            let left = (room + lent - kept).min(room) - natural - 2.0;
-            let share = left.max(0.0) / count.max(1) as f32;
-            scale.row += share.min(scale.row * 0.4);
-        }
-    } else {
+    if natural > room {
         fit = Fit::Compressed;
         // What is left goes back to the rows, shortest first, so the pitch evens out.
         let (_, rows) = laid(scale, fit, width, 0.0);
@@ -430,6 +414,207 @@ pub(super) fn plan(
         room,
         overflow,
     }
+}
+
+/// The roster and its labels share one set of edges. Use the last column for
+/// short states. Longer notices and clickable counters get a full line.
+fn live_plan(
+    run: &Run,
+    order: &[usize],
+    width: f32,
+    room: f32,
+    lent: f32,
+    window: &Window,
+) -> Plan {
+    let count = order.len().max(1) as f32;
+    let wide = width >= 760.0;
+    let floor = if wide { 32.0 } else { 28.0 };
+    let available = room + lent;
+    let pitch = ((available - 2.0) / count).clamp(floor, if wide { 68.0 } else { 46.0 });
+    let scale = if wide && pitch >= 42.0 {
+        theme::RUN_REGULAR
+    } else {
+        theme::RUN_COMPACT
+    };
+    let initiative_right = 58.0;
+    let gap = 6.0;
+    let picture = if wide { 24.0 } else { 14.0 };
+    let name_left = initiative_right + gap + scale.name * 0.7 + picture + view::PICTURE_GAP;
+    let ac_width = if wide { 54.0 } else { 38.0 };
+    let temp_width = if wide { 52.0 } else { 36.0 };
+    let hp_width = if wide {
+        164.0
+    } else if width < 530.0 {
+        108.0
+    } else {
+        130.0
+    };
+    let free = width - name_left - ac_width - temp_width - hp_width;
+    let name_width = if width < 530.0 { free } else { free * 0.55 };
+    let ac_right = name_left + name_width + ac_width;
+    let temp_right = ac_right + temp_width;
+    let hp_right = temp_right + hp_width;
+    let state_width = (width - hp_right).max(0.);
+    let columns = RowColumns {
+        initiative_right,
+        gap,
+        picture,
+        name_left,
+        name_width,
+        ac_width,
+        temp_width,
+        hp_width,
+        state_width,
+        inline_state: true,
+        ac_right,
+        temp_right,
+        hp_right,
+        bar_inset: width - temp_right,
+    };
+    let fit = Fit::Compressed;
+    let mut rows: Vec<_> = order
+        .iter()
+        .map(|&index| {
+            let line = fit_line(run, index, scale, &columns, fit, window);
+            let beside = (line.parts.is_empty() || line.used + 4.0 <= state_width && !line.wraps)
+                && run.row_badge(index).is_none();
+            let extra = if beside {
+                0.0
+            } else {
+                let lines = usize::from(!line.parts.is_empty())
+                    + usize::from(line.wraps)
+                    + usize::from(line.badge_below || line.parts.is_empty());
+                lines as f32 * 24.0
+            };
+            RowPlan {
+                line,
+                name_wraps: false,
+                beside,
+                height: floor + extra,
+                line_y: floor / 2.0,
+            }
+        })
+        .collect();
+    let minimum = rows.iter().map(|row| row.height).sum::<f32>();
+    let reserve = if minimum + kept_for_message() <= available {
+        kept_for_message()
+    } else {
+        0.0
+    };
+    let even = view::even_height(
+        &rows.iter().map(|row| row.height).collect::<Vec<_>>(),
+        (available - reserve).min(room) - 2.0,
+        pitch,
+    );
+    for row in &mut rows {
+        let old = row.height;
+        row.height = old.max(even);
+        row.line_y += (row.height - old) / 2.0;
+    }
+    let overflow = rows.iter().map(|row| row.height).sum::<f32>() > room;
+    Plan {
+        scale,
+        columns,
+        fit,
+        rows,
+        room,
+        overflow,
+    }
+}
+
+pub(super) fn labels(plan: &Plan, count: usize) -> gpui::Div {
+    let c = &plan.columns;
+    let label = |width, words: String| {
+        div()
+            .w(px(width))
+            .flex_none()
+            .overflow_hidden()
+            .child(kit::text::one_line(Type::Label, colors().muted, words))
+    };
+    kit::h_flex()
+        .flex_none()
+        .h(px(26.0))
+        .border_b(theme::HAIRLINE_WIDTH)
+        .border_color(colors().hairline)
+        .child(div().w(px(26.0)))
+        .child(label(c.name_left - 26.0, "INIT".into()))
+        .child(label(c.name_width, format!("PARTICIPANTS · {count}")))
+        .child(label(c.ac_width, "AC".into()))
+        .child(
+            label(c.temp_width, "PP".into())
+                .id("run-pp")
+                .with_tooltip("Passive Perception"),
+        )
+        .child(label(c.hp_width, "HP".into()))
+        .when(c.state_width > 0., |row| {
+            row.child(label(c.state_width, "CONDITIONS".into()))
+        })
+}
+
+pub(super) fn perception(p: &Participant) -> Option<i64> {
+    use crate::library::creature::{field, stat};
+    stat(&p.definition, "passive_perception").or_else(|| {
+        let senses = field(&p.definition, "senses_text")?;
+        let (_, value) = senses.split_once("Passive Perception ")?;
+        value.split([',', ';', ' ']).next()?.parse().ok()
+    })
+}
+
+/// A shared readout for the roster and the selected participant.
+pub(super) fn life(p: &Participant, scale: RunScale) -> gpui::Div {
+    let c = colors();
+    let state = hp_state(p.hp(), p.max_hp);
+    let words = |value: Option<i64>| value.map_or_else(|| "?".to_owned(), |n| n.to_string());
+    let max = p.max_hp.filter(|n| *n > 0);
+    let share = |n: i64| max.map_or(0.0, |max| (n as f32 / max as f32).clamp(0.0, 1.0));
+    let base = px(scale.hp * 3.1);
+    let bar = kit::h_flex()
+        .w(base)
+        .h(px(3.0))
+        .bg(c.hp.track)
+        .child(
+            div()
+                .h_full()
+                .flex_none()
+                .w(base * share(p.hp().unwrap_or_default()))
+                .bg(kit::hp::hp_color(state)),
+        )
+        .when(p.temporary_hp > 0 && max.is_some(), |bar| {
+            bar.child(
+                div()
+                    .h_full()
+                    .flex_none()
+                    .ml(theme::HAIRLINE_WIDTH)
+                    .w((base * share(p.temporary_hp)).clamp(px(3.0), base / 2.0))
+                    .bg(c.hp.temp),
+            )
+        });
+    kit::v_flex()
+        .flex_none()
+        .child(
+            kit::flex_row()
+                .items_baseline()
+                .child(
+                    div()
+                        .ty(Type::NumeralLarge)
+                        .text_size(px(scale.hp))
+                        .line_height(px(scale.hp))
+                        .text_color(kit::hp::current_color(state))
+                        .child(words(p.hp())),
+                )
+                .child(
+                    div()
+                        .ty(Type::Numeral)
+                        .text_size(px(scale.hp_max))
+                        .line_height(px(scale.hp))
+                        .text_color(c.muted)
+                        .child(crate::design::fraction("", words(p.max_hp))),
+                )
+                .when(p.temporary_hp > 0, |line| {
+                    line.child(kit::hp::temp(p.temporary_hp, Type::Small).ml(theme::XS))
+                }),
+        )
+        .child(bar)
 }
 
 /// The columns every row of the list shares.
@@ -542,6 +727,7 @@ fn row_plan(
         name_wraps,
         height,
         line_y,
+        beside: false,
     }
 }
 
@@ -673,6 +859,9 @@ fn parts(
             Act::None,
         ));
     }
+    if inline && let Some((ability, total)) = run.save_on_row(index) {
+        parts.push(part(format!("{ability} {total}"), c.accent, Act::None));
+    }
     if inline && let Some(sync) = run.row_sync_word(index) {
         let status = sync_status(sync);
         parts.push(Part {
@@ -711,6 +900,7 @@ fn condition_order(run: &Run, index: usize) -> Vec<usize> {
     let turn = run.current() == Some(index);
     let mut effects: Vec<usize> = (0..conditions.len())
         .filter(|&at| conditions[at].is_effect())
+        .filter(|&at| !matches!(&conditions[at],Condition::Effect(e) if run.state.phase==Phase::Running && e.from.is_some() && matches!(e.time,Time::Uses{left,uses} if left==uses)))
         .collect();
     if turn {
         effects.sort_by_key(|&at| !conditions[at].due());
@@ -839,7 +1029,7 @@ fn fit_line(
     } else {
         Bonuses::All
     };
-    let mut shown = p.conditions.len();
+    let mut shown = condition_order(run, index).len();
     let mut short: Option<String> = None;
     let mut parts = parts(run, index, columns.inline_state, shown, bonuses, None);
     let first_effect = condition_order(run, index)
@@ -1043,79 +1233,93 @@ fn second_line(
             .when(part.underline || (live && part.act != Act::None), |words| {
                 words.underline()
             })
-            .child(part.words.clone());
+            .map(|el| {
+                if part.mark
+                    && let Some((icon, word)) = part.words.split_once(' ')
+                {
+                    el.flex().gap(theme::XS).child(icon.to_owned()).child(
+                        kit::text(Type::Small, part.color, word.to_owned())
+                            .text_size(px(scale.mark)),
+                    )
+                } else {
+                    el.child(part.words.clone())
+                }
+            });
         if live && part.act != Act::None {
             let (act, key) = (part.act.clone(), p.key.clone());
-            element = element.cursor_pointer().on_click(cx.listener(
-                move |root: &mut SplatRoot, _: &ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    cx.notify();
-                    let Some(run) = root.app.encounters.run_mut() else {
-                        return;
-                    };
-                    let Some(index) = run.state.participants.iter().position(|p| p.key == key)
-                    else {
-                        return;
-                    };
-                    match act.clone() {
-                        Act::Conditions => {
-                            run.select(index);
-                            run.open_conditions_tab();
-                        }
-                        Act::Changes => {
-                            run.select(index);
-                            run.panel = crate::encounter_run::Panel::Reference;
-                        }
-                        Act::Initiative => {
-                            run.live_initiative = Some(index);
-                            run.focus_field = Some(index);
-                            run.setup_inputs.insert(index, String::new());
-                        }
-                        // Whoever the DM asks about is the one they are about to change.
-                        Act::Rule(name) => {
-                            run.select(index);
-                            let rule = run
-                                .content
-                                .as_deref()
-                                .and_then(|content| content.condition_rule(&name));
-                            match rule {
-                                Some(rule) => run.lookup_request = Some(rule),
-                                None => run.open_conditions_tab(),
+            element = element
+                .min_h(px(24.0))
+                .cursor_pointer()
+                .on_click(
+                    cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        cx.notify();
+                        let Some(run) = root.app.encounters.run_mut() else {
+                            return;
+                        };
+                        let Some(index) = run.state.participants.iter().position(|p| p.key == key)
+                        else {
+                            return;
+                        };
+                        match act.clone() {
+                            Act::Conditions => {
+                                run.select(index);
+                                run.open_conditions_tab();
                             }
-                        }
-                        // A press on a counter or a concentration mark acts on its own row
-                        // and keeps the selection, its targets and the rolled damage.
-                        Act::Effect(act, at, name) => {
-                            let condition = run.state.participants[index]
-                                .conditions
-                                .get(at)
-                                .filter(|condition| condition.name() == name);
-                            let empty = matches!(
-                                condition.and_then(Condition::time),
-                                Some(Time::Uses { left: 0, .. })
-                            );
-                            if empty {
-                                // None left: the row menu has Refill; a press gives none back.
-                                kit::menu::open_popup(row_menu_id(&key), window, cx);
-                            } else if condition.is_some() {
-                                run.run_command(match act {
-                                    EffectAct::Spend => Command::Spend(index, at),
-                                    EffectAct::Recharge => Command::Recharge(index, at),
-                                    EffectAct::Remove => Command::RemoveCondition(index, at),
-                                });
+                            Act::Changes => {
+                                run.select(index);
+                                run.panel = crate::encounter_run::Panel::Reference;
                             }
-                        }
-                        Act::ConcSave(bonus) => {
-                            if bonus.is_some() {
-                                run.roll_conc_save(index);
-                            } else {
-                                kit::menu::open_popup(row_menu_id(&key), window, cx);
+                            Act::Initiative => {
+                                run.live_initiative = Some(index);
+                                run.focus_field = Some(index);
+                                run.setup_inputs.insert(index, String::new());
                             }
+                            // Whoever the DM asks about is the one they are about to change.
+                            Act::Rule(name) => {
+                                run.select(index);
+                                let rule = run
+                                    .content
+                                    .as_deref()
+                                    .and_then(|content| content.condition_rule(&name));
+                                match rule {
+                                    Some(rule) => run.lookup_request = Some(rule),
+                                    None => run.open_conditions_tab(),
+                                }
+                            }
+                            // A press on a counter or a concentration mark acts on its own row
+                            // and keeps the selection, its targets and the rolled damage.
+                            Act::Effect(act, at, name) => {
+                                let condition = run.state.participants[index]
+                                    .conditions
+                                    .get(at)
+                                    .filter(|condition| condition.name() == name);
+                                let empty = matches!(
+                                    condition.and_then(Condition::time),
+                                    Some(Time::Uses { left: 0, .. })
+                                );
+                                if empty {
+                                    // None left: the row menu has Refill; a press gives none back.
+                                    kit::menu::open_popup(row_menu_id(&key), window, cx);
+                                } else if condition.is_some() {
+                                    run.run_command(match act {
+                                        EffectAct::Spend => Command::Spend(index, at),
+                                        EffectAct::Recharge => Command::Recharge(index, at),
+                                        EffectAct::Remove => Command::RemoveCondition(index, at),
+                                    });
+                                }
+                            }
+                            Act::ConcSave(bonus) => {
+                                if bonus.is_some() {
+                                    run.roll_conc_save(index);
+                                } else {
+                                    kit::menu::open_popup(row_menu_id(&key), window, cx);
+                                }
+                            }
+                            Act::None => {}
                         }
-                        Act::None => {}
-                    }
-                },
-            ));
+                    }),
+                );
             let name = act_name(p, &part.act, &part.words);
             let element = if matches!(part.act, Act::Rule(_) | Act::Effect(..) | Act::ConcSave(_)) {
                 element.with_tooltip(name.clone())
@@ -1245,7 +1449,11 @@ pub(super) fn row(
         c.participant.absent
     };
     let height = px(layout.height);
-    let name_line = px(name_line(scale, plan.fit));
+    let name_line = if live {
+        px(26.0)
+    } else {
+        px(name_line(scale, plan.fit))
+    };
     let line_top = px(layout.line_y) - name_line / 2.0;
     let initiative_words = p
         .initiative
@@ -1327,11 +1535,24 @@ pub(super) fn row(
             .text_color(if current { c.turn.current } else { c.muted })
             .child(initiative_words);
         let word = mark.map(|(word, color)| {
+            if live {
+                return kit::icon(
+                    if current {
+                        icons::MAJOR_EVENT
+                    } else {
+                        icons::NEXT
+                    },
+                    Type::Strong,
+                    color,
+                )
+                .into_any_element();
+            }
             div()
                 .ty(Type::Label)
                 .text_size(px(scale.mark))
                 .text_color(color)
                 .child(word)
+                .into_any_element()
         });
         let mut column = div()
             .id(ElementId::Name(
@@ -1394,6 +1615,18 @@ pub(super) fn row(
     let art = run.row_art(&root.ctx, p);
     // The name with its tag (`shown_name`), as the plan measured it.
     let shown = p.shown_name();
+    let visible = if live {
+        crate::design::turn_heading::whole_words_name_by(&shown, columns.name_width - 8., |words| {
+            f32::from(measure::width_at(
+                window,
+                Type::Name,
+                Some(px(scale.name)),
+                words,
+            ))
+        })
+    } else {
+        shown.clone()
+    };
     let name = div()
         .w(px(columns.name_width))
         .flex_none()
@@ -1406,10 +1639,16 @@ pub(super) fn row(
                 .ty(Type::Name)
                 .text_size(px(scale.name))
                 .line_height(px(scale.name * 1.25))
-                .text_color(text)
+                .text_color(if live && current {
+                    c.turn.current
+                } else if selected {
+                    c.accent
+                } else {
+                    text
+                })
                 .when(layout.name_wraps, |name| name.line_clamp(2))
                 .when(!layout.name_wraps, |name| name.truncate())
-                .child(shown.clone()),
+                .child(visible),
             format!("Name of {shown}"),
         ));
     let display = |value: Option<i64>| value.map_or_else(|| "—".to_owned(), |n| n.to_string());
@@ -1536,25 +1775,55 @@ pub(super) fn row(
         .child(identity)
         .child(div().w(px(view::PICTURE_GAP)).flex_none())
         .child(name)
-        .child(ac)
-        .child(temp)
-        .child(hp_block(p, scale, px(columns.hp_width), name_line))
-        .children(state);
+        .when(!live, |line| {
+            line.child(ac)
+                .child(temp)
+                .child(hp_block(p, scale, px(columns.hp_width), name_line))
+                .children(state)
+        })
+        .when(live, |line| {
+            let cell = |width, words: String| {
+                kit::h_flex()
+                    .flex_none()
+                    .w(px(width))
+                    .h(name_line)
+                    .child(kit::text(Type::Numeral, c.muted, words))
+            };
+            line.child(cell(columns.ac_width, display(p.armor_class)))
+                .child(cell(columns.temp_width, display(perception(p))))
+                .child(
+                    kit::h_flex()
+                        .h(name_line)
+                        .w(px(columns.hp_width))
+                        .flex_none()
+                        .child(life(p, scale)),
+                )
+        });
     let name_extra = if layout.name_wraps {
         px(scale.name * 1.25)
     } else {
         px(0.0)
     };
-    let condition_line = px(scale.condition + 2.0);
+    let condition_line = if live {
+        px(24.0)
+    } else {
+        px(scale.condition + 2.0)
+    };
     let second_room = px(columns.temp_right + columns.bar_inset - columns.name_left);
     let second_top = line_top + name_line + name_extra;
     let has_line = !layout.line.parts.is_empty();
     let second = has_line.then(|| {
         div()
             .absolute()
-            .left(px(columns.name_left))
-            .top(second_top)
-            .w(if layout.line.wraps {
+            .left(px(if layout.beside {
+                columns.hp_right
+            } else {
+                columns.name_left
+            }))
+            .top(if layout.beside { line_top } else { second_top })
+            .w(if layout.beside {
+                px(columns.state_width)
+            } else if layout.line.wraps && !live {
                 px(columns.hp_right - columns.name_left)
             } else {
                 second_room
@@ -1614,10 +1883,11 @@ pub(super) fn row(
         .border_color(c.hairline)
         .when(selected && !current, kit::selected_look)
         .when(current, |row| {
-            row.bg(c.current_row)
-                .border(theme::FOCUS_WIDTH)
-                .border_color(c.turn.current)
-                .rounded(px(2.0))
+            row.bg(c.current_row).when(!live, |row| {
+                row.border(theme::FOCUS_WIDTH)
+                    .border_color(c.turn.current)
+                    .rounded(px(2.0))
+            })
         })
         .when(live && !selected && !current, |row| {
             row.hover(|s| s.bg(c.hover))
@@ -1682,7 +1952,7 @@ pub(super) fn row(
     if live {
         let key = p.key.clone();
         let row = row.cursor_pointer().on_click(cx.listener(
-            move |root: &mut SplatRoot, event: &ClickEvent, _, cx| {
+            move |root: &mut SplatRoot, event: &ClickEvent, window, cx| {
                 let Some(run) = root.app.encounters.run_mut() else {
                     return;
                 };
@@ -1705,6 +1975,12 @@ pub(super) fn row(
                         view::RowClick::Plain
                     },
                 );
+                if run.panel == crate::encounter_run::Panel::Conditions {
+                    run.focus_amount = false;
+                    if let Some(focus) = &root.pages.run.roster_focus {
+                        window.focus(focus, cx);
+                    }
+                }
                 cx.notify();
             },
         ));

@@ -13,8 +13,7 @@ const ICON_LEFT: f32 = 10.0;
 const WORDS_LEFT: f32 = 28.0;
 
 /// One page in the rail: an icon and a word, the accent bar and selected fill when it is the
-/// page shown, and an optional muted second line (`Run` / `No fight open`). With a second line it
-/// is a `Glance` control and `XS` tall, so the Run slot keeps one height in every state.
+/// page shown, and an optional muted second line for the campaign review.
 #[derive(IntoElement)]
 pub struct NavItem {
     id: ElementId,
@@ -22,8 +21,6 @@ pub struct NavItem {
     label: SharedString,
     detail: Option<SharedString>,
     selected: bool,
-    hint: Option<SharedString>,
-    name: Option<SharedString>,
     on_click: Option<OnClick>,
 }
 
@@ -39,8 +36,6 @@ impl NavItem {
             label: label.into(),
             detail: None,
             selected: false,
-            hint: None,
-            name: None,
             on_click: None,
         }
     }
@@ -54,29 +49,9 @@ impl NavItem {
     properties! {
         /// The page shown.
         selected(bool),
-        /// Hover words.
-        hint(text),
-        /// The accessible name, when it differs from `label · detail`.
-        name(text),
     }
 
     event_handler!(on_click(&gpui::ClickEvent));
-}
-
-/// The run slot's detail as it fits a nav item `item_width` wide: the whole state when it fits;
-/// else `Ended` or `Paused` alone, the word that matters at a glance; else the words, cut at the
-/// item's edge.
-pub fn fit_run_detail(window: &Window, detail: &str, item_width: gpui::Pixels) -> String {
-    let room = item_width - px(WORDS_LEFT) - S;
-    if super::measure::width(window, Type::Small, detail) <= room {
-        detail.to_owned()
-    } else if detail.starts_with("Ended ·") {
-        "Ended".to_owned()
-    } else if detail.ends_with("· Paused") {
-        "Paused".to_owned()
-    } else {
-        detail.to_owned()
-    }
 }
 
 impl RenderOnce for NavItem {
@@ -89,10 +64,10 @@ impl RenderOnce for NavItem {
             Density::Scan.control()
         };
         let color = if self.selected { c.text } else { c.muted };
-        let name = self.name.clone().unwrap_or_else(|| match &self.detail {
+        let name = match &self.detail {
             Some(detail) => format!("{} · {detail}", self.label).into(),
             None => self.label.clone(),
-        });
+        };
         let words = v_flex()
             .min_w_0()
             .flex_1()
@@ -155,9 +130,6 @@ impl RenderOnce for NavItem {
             });
         let keyboard = super::focus::own_handle(&self.id, window, cx).tab_stop(true);
         item = super::focus::tab_stop(item, &keyboard, super::focus::Ring::Border, window, cx);
-        if let Some(hint) = self.hint {
-            item = item.tooltip(tip(hint));
-        }
         if let Some(on_click) = self.on_click {
             item = item.on_click(move |event, window, cx| on_click(event, window, cx));
         }

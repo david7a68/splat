@@ -539,6 +539,16 @@ impl Encounters {
 }
 
 impl Encounters {
+    /// An encounter and its roster share a draft. A group member belongs to the
+    /// group's own draft, including while Undo holds a removed group.
+    pub fn loot_watch(&self, changes: Option<&ChangesOf>) -> super::super::results_key::KeyWatch {
+        match changes {
+            Some(ChangesOf::Member(at, _)) => self.group_at(*at).map(GroupDraft::results_watch),
+            Some(ChangesOf::Row(_)) | None => self.draft.as_ref().map(|d| d.results_key.watch()),
+        }
+        .unwrap_or_default()
+    }
+
     fn group_at(&self, at: GroupAt) -> Option<&GroupDraft> {
         match at {
             GroupAt::Open => self.group_draft.as_ref(),
@@ -727,7 +737,7 @@ impl Encounters {
                     .map(str::to_owned)
                     .collect();
                 Some(changes_form(
-                    &format!("{}:{}", draft.id, slot.key),
+                    &format!("{}:{}", draft.results_key.id(), slot.key),
                     &slot.overrides,
                     entry,
                     &slot.side,
@@ -1107,10 +1117,41 @@ impl Encounters {
     /// `New group for this encounter`: a group that takes what the search adds, and whose name
     /// takes the keyboard.
     pub fn new_owned_group(&mut self) {
+        self.start_owned_group(None);
+    }
+
+    pub(in crate::encounters) fn start_owned_group(&mut self, source: Option<&RunGroup>) {
         let Some(draft) = self.draft.as_mut() else {
             return;
         };
-        let group = GroupDraft::for_encounter(draft.id);
+        let mut group = GroupDraft::for_encounter(draft.id);
+        if let Some(source) = source {
+            let names: std::collections::HashSet<_> = draft
+                .groups
+                .iter()
+                .map(|other| splat::content::links::fold(other.name.trim()))
+                .collect();
+            group.name.clone_from(&source.name);
+            let mut number = 1;
+            while names.contains(&splat::content::links::fold(&group.name)) {
+                number += 1;
+                group.name = format!("{} {number}", source.name);
+            }
+            group.notes = source.notes.clone().into();
+            group.setup.side.clone_from(&source.side);
+            group.setup.members = source
+                .members
+                .iter()
+                .map(|member| MemberDraft {
+                    id: MemberId::default(),
+                    creature: EntryRef::id(member.entry.id),
+                    count: member.count,
+                    overrides: member.overrides.to_mapping(),
+                    extra: Mapping::new(),
+                })
+                .collect();
+        }
+        self.editor_pane = EditorPane::Roster;
         draft.add_to = Some(group.path.clone());
         draft.focus_group = Some(group.path.clone());
         draft.groups.push(group);

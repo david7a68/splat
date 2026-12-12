@@ -151,8 +151,17 @@ impl RunGroup {
         }
         .facts()
     }
-    /// How many, on which side, and what they are worth, in one line.
+    /// The group above a separate list of its members.
+    pub fn heading(&self) -> String {
+        self.description(false)
+    }
+
+    /// A group and its members in one line.
     pub fn summary(&self) -> String {
+        self.description(true)
+    }
+
+    fn description(&self, include_members: bool) -> String {
         // When nobody can join, the count says it all: no XP, no `Will add: none`.
         if self.joinable_count() == 0 && self.unavailable > 0 {
             return self.facts(false);
@@ -177,9 +186,11 @@ impl RunGroup {
         {
             summary.push_str(" · Loot");
         }
-        let members = self.member_summary();
-        if !members.is_empty() {
-            summary.push_str(&format!(" · {members}"));
+        if include_members {
+            let members = self.member_summary();
+            if !members.is_empty() {
+                summary.push_str(&format!(" · {members}"));
+            }
         }
         summary
     }
