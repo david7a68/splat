@@ -5895,9 +5895,7 @@ fn plan_fight_picker_search() {
         first,
         "Undo of Fight 8 keeps the prior pick"
     );
-    // Two fights of one name are two rows, told apart by their folders. The plan links by name,
-    // so a pick of either is refused with its reason, and the note keeps its words. A sync copy
-    // that keeps the fight's id under a new name (Old Bridge) is refused too.
+    // Only the original shares its ID with Old Bridge. The other file can be chosen by path.
     shell.update(|root, _, _| {
         let active = root.app.campaigns.active_campaign().unwrap().clone();
         let folder = active.path.join("Encounters");
@@ -5932,21 +5930,23 @@ fn plan_fight_picker_search() {
         shell.expect_bounds(name, &format!("{name} is a row"));
     }
     shell.capture("session-plan__03-two-fights-of-one-name__1200x800");
+    shell.click("Bridge Ambush · Encounters/North");
+    assert!(
+        note_words(&mut shell).contains("[[Encounters/North/Bridge Ambush|Bridge Ambush]]"),
+        "the pick names the file in North even with two equal display names"
+    );
+    shell.type_in("id:plan-add-fight-button", "bridge ambush");
     let before = note_words(&mut shell);
     // The words laid out in view (`Shell::texts`): the menu's reason, or a message.
     let says =
         |shell: &mut Shell, why: &str| shell.texts().iter().any(|(words, _)| words.contains(why));
     shell.press("down enter");
-    assert_eq!(
-        note_words(&mut shell),
-        before,
-        "a shared name plans nothing"
-    );
+    assert_eq!(note_words(&mut shell), before, "a shared ID plans nothing");
     // A refusal keeps the menu: its words, its rows and the keyboard, and it says why there.
     assert!(
         says(
             &mut shell,
-            "More than one fight or group is named Bridge Ambush"
+            "Another file has the id of Encounters/Bridge Ambush.md"
         ),
         "the pick says why: {:?}",
         shell.texts()
@@ -5966,7 +5966,7 @@ fn plan_fight_picker_search() {
         crate::gui::kit::probe::names()
     );
     assert!(
-        !says(&mut shell, "More than one fight or group is named"),
+        !says(&mut shell, "Another file has the id of"),
         "new words end the reason"
     );
     for _ in 0.."bridge".len() {

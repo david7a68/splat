@@ -443,7 +443,7 @@ fn row(
         None => kit::text::one_line(Type::Body, c.text, name.clone()).into_any_element(),
     };
     // The act: muted; in the text colour on the row with the keyboard, which Enter presses;
-    // held, in the disabled colour with no icon. Narrow, its icon alone.
+    // held, in the disabled colour. Narrow, its icon alone, even when held.
     let act_color = match (held, chosen) {
         (Some(_), _) => c.disabled,
         (None, true) => c.text,
@@ -451,9 +451,9 @@ fn row(
     };
     let act_part = word.map(|word| {
         let icon = match (&act, held) {
-            (_, Some(_)) => None,
-            (Act::Join(_), None) => Some(icons::ADD),
-            (_, None) => Some(icons::RUN),
+            (_, Some(_)) if !narrow => None,
+            (Act::Join(_), _) => Some(icons::ADD),
+            _ => Some(icons::RUN),
         };
         kit::flex_row()
             .flex_none()
@@ -461,7 +461,7 @@ fn row(
             .gap(XS)
             .children(icon.map(|icon| kit::icon(icon, Type::Small, act_color)))
             .when(
-                (!narrow && (!result_first || chosen)) || icon.is_none(),
+                !narrow && (!result_first || chosen || held.is_some()),
                 |part| part.child(kit::text::one_line(Type::Small, act_color, word)),
             )
     });

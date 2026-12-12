@@ -239,6 +239,7 @@ pub(crate) fn with_plan<R>(
     let plan = Plan {
         party: &party,
         tables: sources.as_ref().map_or(&[], |sources| &sources.tables),
+        targets: kept.names.clone(),
         fights,
         fight_of_run,
         fights_revision,
@@ -253,7 +254,12 @@ pub(crate) fn with_plan<R>(
         run_directory,
         open_run: app.run_fact.as_ref().map(|fact| fact.id),
         open_state,
-        open_encounter: app.run_fact.as_ref().map(|fact| fact.name.as_str()),
+        open_encounter: app.run_fact.as_ref().and_then(|fact| {
+            let source = encounters.run().and_then(crate::encounter_run::Run::source);
+            kept.names
+                .run_fight(source, &fact.name)
+                .map(|at| fights[at].id)
+        }),
     };
     Some(act(
         &mut app.sessions,

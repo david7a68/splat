@@ -4354,6 +4354,10 @@ event's result), then a long rest's ruling as a status. Its actions stand at the
 A planned fight's row (`FightRow::second`, the encounter tile's too) keeps that order: the day it is played on
 (`Day 2 of Road to the ford`) first, then its roster and difficulty; a paused run's state takes the whole line.
 
+Fight and Group write the file path and use the name as the link label. The plan accepts a campaign path
+with or without `.md`, an ID or a unique name. The row shows the current name. A repeated fight link
+adds another occurrence. A group appears once. A duplicate ID stays ambiguous even with a path.
+
 A task line in the `Plan for tonight` section (`sessions::section`) that links no encounter and no group is a **scene**: a plan row in the
 note's order among the fights still to come, also a line that the DM typed before scenes existed. A nested or
 plain list line gets no row. Every plan row has one leading slot, `Type::Body` wide: a fight's caret, a group's
