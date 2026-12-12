@@ -338,8 +338,30 @@ fn on_command(cx: &mut Context<SplatRoot>, command: Command) -> OnClick {
     on_run(cx, move |run| run.run_command(command.clone()))
 }
 
+/// Pause fight and Close run must also protect inputs the run file cannot store.
+fn loses_draft(root: &SplatRoot) -> bool {
+    root.app.encounters.run().is_some_and(Run::has_inputs)
+        && root
+            .app
+            .recovery
+            .campaign
+            .as_ref()
+            .is_none_or(|file| file.drafts.changed() || file.drafts.invalid())
+}
+
 /// The DM closed the run: it goes, and the page goes back to where the run was opened.
-fn closed(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+fn closed(root: &mut SplatRoot, discard: bool, cx: &mut Context<SplatRoot>) {
+    // The next poll can no longer see these fields. This also takes the new
+    // id when Save as a new run and close made a recovery copy.
+    root.checkpoint();
+    if !discard
+        && loses_draft(root)
+        && let Some(run) = root.app.encounters.run_mut()
+    {
+        run.closing.open();
+        cx.notify();
+        return;
+    }
     if let Some(campaign) = root.app.campaigns.active_campaign() {
         root.app.encounters.close_shown_run(&campaign);
     }

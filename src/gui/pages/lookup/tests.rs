@@ -9,20 +9,12 @@ use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
 use crate::gui::harness::pointer;
 
-fn wait_for_index(shell: &mut Shell) {
-    assert!(
-        shell.poll_until(200, |shell| shell
-            .read_app(|app| app.lookup.index().is_some())),
-        "Lookup's index was not read"
-    );
-}
-
 #[test]
 fn search_open_and_back() {
     let mut shell = Shell::new("run-lookup", Seed::Campaign);
     shell.press("ctrl-k");
     assert!(shell.lookup_open());
-    wait_for_index(&mut shell);
+    shell.expect_index();
     shell.capture("run-lookup__00-empty-search__1200x800");
     shell.type_text("fire");
     assert_eq!(
@@ -36,7 +28,7 @@ fn search_open_and_back() {
         crate::lookup::panel_view::Showing::Entry(_)
     )));
     assert!(shell.read_app(|app| app.lookup.results_shown()));
-    shell.capture("run-lookup__02-reading-spell-beside-run__1200x800");
+    shell.capture("run-lookup__00b-best-match-and-results__1200x800");
     // A scroll over the entry closes the list: the DM is reading it.
     let entry = shell
         .texts()
@@ -104,7 +96,7 @@ fn search_open_and_back() {
     shell.press("shift-f10");
     shell.expect_bounds("Copy link", "the result's menu is open");
     shell.press("enter");
-    let clipboard = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    let clipboard = shell.clipboard_text();
     assert_eq!(clipboard, Some(link), "Copy link copied the result's link");
     // A press on a row reads it and closes the list.
     shell.click("id:lookup-result-0");
@@ -123,7 +115,6 @@ fn search_open_and_back() {
     // The results again: the press chose row 0 for the key list too, so Enter reads it, not
     // the row the arrows left.
     shell.update_and_notify(|root| root.app.lookup.open_results());
-    shell.settle();
     shell.press("enter");
     assert_eq!(
         shell.read(entry_name),
@@ -330,7 +321,6 @@ fn search_open_and_back() {
     );
     // A read of the content that fails says so, with Retry, and Retry reads it again.
     shell.update_app(|app| app.lookup.stop_reading());
-    shell.settle();
     assert!(shell.read_app(|app| app.lookup.error().is_some()));
     assert!(
         !shell.shows_text("Reading content…"),
@@ -338,7 +328,7 @@ fn search_open_and_back() {
     );
     shell.capture("run-lookup__05-read-failed__1200x800");
     shell.click("Retry");
-    wait_for_index(&mut shell);
+    shell.expect_index();
     assert!(shell.read_app(|app| app.lookup.error().is_none()));
     // A Discard's Undo ends at Lookup's one transition (`Lookup::transition`): another view
     // (Trackers) ...
@@ -357,7 +347,6 @@ fn search_open_and_back() {
     let undo_discard = discard(&mut shell);
     shell.update_app(|app| app.lookup.toggle_trackers());
     shell.update_app(|app| app.lookup.toggle_trackers());
-    shell.settle();
     shell.expect_no_target(&undo_discard, "another view ends the Discard's Undo");
     // ... and another campaign: the NPC never comes back into a campaign it was not let go in.
     shell.update_app(|app| app.lookup.generate());
@@ -375,7 +364,6 @@ fn search_open_and_back() {
     });
     for campaign in [other, home] {
         shell.update_and_notify(|root| root.app.campaigns.choose(Some(campaign)));
-        shell.settle();
     }
     assert!(
         shell.read_app(|app| app.lookup.discarded_name().is_none())
@@ -406,25 +394,17 @@ fn escape_in_the_field_closes() {
     shell.focus_window_again();
     shell.update(|_, _, cx| crate::gui::kit::edge::set_column_width("lookup", Some(0.0), cx));
     shell.press("ctrl-k");
-    wait_for_index(&mut shell);
+    shell.expect_index();
     shell.type_text("firelit");
-    // The window's focus reads the campaign again on a thread: wait for the new notes' rows.
-    for _ in 0..200 {
-        let found = shell.read_app(|app| {
-            app.lookup
-                .result_rows()
-                .iter()
-                .filter(|row| row.title.starts_with("Firelit"))
-                .count()
-        });
-        if found == 4 {
-            break;
-        }
-        shell.update_app(|app| app.lookup.wait_for_load());
-        shell.wait(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    shell.settle();
+    assert_eq!(
+        shell.read_app(|app| app
+            .lookup
+            .result_rows()
+            .iter()
+            .filter(|row| row.title.starts_with("Firelit"))
+            .count()),
+        4
+    );
     let details: Vec<String> = shell.read_app(|app| {
         app.lookup
             .result_rows()
@@ -482,7 +462,6 @@ fn escape_in_the_field_closes() {
     );
     for _ in 0..3 {
         shell.update(|_, window, _| window.refresh());
-        shell.settle();
     }
     assert_eq!(
         measured(&mut shell),
@@ -542,7 +521,7 @@ fn escape_in_the_field_closes() {
 fn nothing_found_offers_new_entries() {
     let mut shell = Shell::new("lookup-new", Seed::Campaign);
     shell.press("ctrl-k");
-    wait_for_index(&mut shell);
+    shell.expect_index();
     shell.type_text("Zzyzx Qwerty");
     assert_eq!(shell.read_app(|app| app.lookup.match_count()), 0);
     assert!(shell.has_target("New NPC “Zzyzx Qwerty”"));
@@ -570,7 +549,7 @@ fn nothing_found_offers_new_entries() {
         gpui::size(gpui::px(960.0), gpui::px(1080.0)),
     );
     shell.press("ctrl-k");
-    wait_for_index(&mut shell);
+    shell.expect_index();
     let name = "Zzyzx Qwerty of the Long Grey Marches";
     shell.type_text(name);
     let npc = shell
@@ -599,7 +578,6 @@ fn nothing_found_offers_new_entries() {
         window.dispatch_event(pointer::hover(npc.center()), cx);
     });
     shell.wait(std::time::Duration::from_secs(1));
-    shell.settle();
     assert!(tipped(&mut shell), "the hover shows the whole words");
     shell.capture("lookup-new__02-line-wraps__960x1080");
 }
@@ -630,23 +608,6 @@ pub(crate) fn world_entry(
     id
 }
 
-/// Read the content again and wait until the index holds `id`.
-pub(crate) fn reload(shell: &mut Shell, id: uuid::Uuid) {
-    shell.update_app(|app| app.lookup.refresh());
-    for _ in 0..1500 {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        shell.wait(std::time::Duration::from_millis(50));
-        if shell.read_app(|app| {
-            app.lookup
-                .index()
-                .is_some_and(|index| index.position(id).is_some())
-        }) {
-            return;
-        }
-    }
-    panic!("the content did not load again");
-}
-
 /// The fixture's run in progress, opened as Resume opens it.
 fn open_run(shell: &mut Shell) {
     shell.update(|root, _, cx| {
@@ -675,7 +636,7 @@ fn open_run(shell: &mut Shell) {
 #[test]
 fn npc_in_lookup() {
     let mut shell = Shell::new("npc-in-lookup", Seed::Campaign);
-    wait_for_index(&mut shell);
+    shell.expect_index();
     let guard = shell.read_app(|app| {
         let index = app.lookup.index().unwrap();
         index
@@ -699,7 +660,7 @@ fn npc_in_lookup() {
         "npc",
         &format!("  creature: {{id: {guard}}}\n  in: {{id: {place}}}\n"),
     );
-    reload(&mut shell, rook);
+    shell.reload_index(Some(rook));
     open_run(&mut shell);
     shell.press("ctrl-k");
     shell.type_text("Rook Ambry");
@@ -719,7 +680,6 @@ fn npc_in_lookup() {
     shell.capture("npc-in-lookup__01-npc-with-stat-block-and-place__1200x800");
     // Add to fight: one press, and Rook joins the run under his own name.
     shell.click("Add Rook Ambry to the fight");
-    shell.settle();
     assert!(
         shell.read_app(|app| app.encounters.run().is_some_and(|run| run
             .state
@@ -758,7 +718,7 @@ fn npc_in_lookup() {
         "location",
         "",
     );
-    reload(&mut shell, north);
+    shell.reload_index(Some(north));
     shell.click("id:lookup-back");
     assert_eq!(shell.read(entry_name).as_deref(), Some("Rook Ambry"));
     // The edit form in Lookup: a new Place, and a new line written in the text where it is
@@ -796,8 +756,7 @@ fn npc_in_lookup() {
             && !saved.contains("Watch House"),
         "Save changes writes the new place and line: {saved}"
     );
-    reload(&mut shell, rook);
-    shell.settle();
+    shell.reload_index(Some(rook));
     shell.expect_bounds(
         "Undo change to Rook Ambry",
         "the result has its Undo in Lookup's footer",
@@ -808,20 +767,7 @@ fn npc_in_lookup() {
     let twin = shell.read_app(|app| app.campaigns.modules()[0].path.join("NPCs/Rook Ambry.md"));
     std::fs::create_dir_all(twin.parent().unwrap()).unwrap();
     std::fs::write(&twin, crate::library::note_text("Pack Rook", "rule", None)).unwrap();
-    shell.update_app(|app| app.lookup.refresh());
-    for _ in 0..1500 {
-        shell.wait(std::time::Duration::from_millis(50));
-        if shell.read(|root| {
-            root.app.lookup.index().is_some_and(|index| {
-                index
-                    .items
-                    .iter()
-                    .any(|item| item.entry.name == "Pack Rook")
-            })
-        }) {
-            break;
-        }
-    }
+    shell.reload_index(None);
     shell.click(crate::lookup::SEARCH_NAME);
     shell.press("ctrl-a");
     shell.type_text("Pack Rook");

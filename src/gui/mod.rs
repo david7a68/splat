@@ -36,6 +36,9 @@ mod links;
 pub mod pages;
 mod places;
 mod rail;
+mod recovery;
+#[cfg(test)]
+mod recovery_tests;
 #[cfg(test)]
 mod tests;
 #[allow(
@@ -290,6 +293,11 @@ impl SplatRoot {
             // key's time before anything the key starts reads it (a timed result's birth).
             if window.window_handle() == this_window {
                 clock.tick_clock();
+                if matches!(event.keystroke.key.as_str(), "enter" | "escape")
+                    || event.keystroke.modifiers.control
+                {
+                    clock.set(recovery::SUBMITTED, ());
+                }
             }
             let keystroke = &event.keystroke;
             if keystroke.key != "escape"
@@ -337,6 +345,9 @@ impl SplatRoot {
         let activation = cx.observe_window_activation(window, |root, window, cx| {
             // A Ctrl+Z held as the window lost the keyboard ends.
             kit::undo_key::activation(window, cx);
+            if !window.is_window_active() {
+                kit::markdown::select::cancel(window, cx);
+            }
             if window.is_window_active() {
                 root.ctx
                     .set(splat_content_ui::requests::WINDOW_ACTIVATED, true);
@@ -398,6 +409,8 @@ impl SplatRoot {
         crate::timeline::checks::settle_length(&mut app.timeline, None);
         app.timeline.run_open = app.encounters.has_run();
         app.timeline.save();
+        self.checkpoint();
+        let app = &mut self.app;
         if !app.discard_on_close && !app.unsaved_items().is_empty() {
             app.confirm_close = true;
             // The prompt is the one layer: an open menu or the Keys panel (drawn above dialogs)
@@ -513,6 +526,7 @@ impl SplatRoot {
                 return;
             }
         }
+        self.poll_drafts();
         self.follow_window(window);
         self.remember(cx);
     }
@@ -680,10 +694,24 @@ impl SplatRoot {
         self.notes_key(window, cx);
     }
 
-    fn notes_key(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn notes_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.modal_open(window, cx) {
+            let was = self.app.sessions.notes_open;
             self.app.toggle_notes();
+            if self.app.page == Page::Screen && was != self.app.sessions.notes_open {
+                if was {
+                    self.return_from_notes(window, cx);
+                } else {
+                    self.pages.sessions.planner.notes_origin = window.focused(cx);
+                }
+            }
             cx.notify();
+        }
+    }
+
+    fn return_from_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(origin) = self.pages.sessions.planner.notes_origin.take() {
+            window.focus(&origin, cx);
         }
     }
 
@@ -787,6 +815,7 @@ impl SplatRoot {
                     .is_some_and(|run| run.footer_step_open()))
         {
             app.sessions.notes_open = false;
+            self.return_from_notes(window, cx);
             cx.notify();
             return true;
         }
@@ -1072,10 +1101,12 @@ impl Render for SplatRoot {
         #[cfg(test)]
         kit::probe::clear(self.probe_window);
         kit::layer::begin_frame(window, cx);
+        kit::markdown::select::begin_frame(window, cx);
         kit::tabs::begin_frame(window, cx);
         kit::menu::begin_frame(window, cx);
         kit::link_card::begin_frame(&self.cards, window, cx);
         self.frame_logic(window, cx);
+        kit::spelling::poll(self, window, cx);
         self.place_lookup(window, cx);
         // The one observer of the window's focus: a key that moved it brings the control with
         // the keyboard into view in this frame (`kit::focus`).
@@ -1140,11 +1171,13 @@ impl Render for SplatRoot {
                 ))
                 // The session banner sits at the bottom, so it never moves `Next turn` under a
                 // pointer parked on it (`Sessions::banner`).
+                .children(pages::screen::pin_footer(self, window, cx))
                 .children(self.file_notice(cx))
                 .children(banner);
         // After the page drew: its list answered its search, so the place is what was shown.
         places::observe(self);
         let dialogs = [
+            pages::screen::placement::dialog(self, cx),
             self.app
                 .copy_dialog
                 .is_some()
@@ -1188,7 +1221,16 @@ impl Render for SplatRoot {
             // `clock_on_press` for the pointer).
             .capture_key_up({
                 let ctx = self.ctx.clone();
-                move |_, _, _| ctx.tick_clock()
+                move |event, window, _| {
+                    ctx.tick_clock();
+                    // Typing a space is ordinary input. Only a button press
+                    // needs to retire a draft before the next timer tick.
+                    if matches!(event.keystroke.key.as_str(), "space" | "enter")
+                        && !kit::field::typing(window)
+                    {
+                        ctx.set(recovery::SUBMITTED, ());
+                    }
+                }
             })
             .on_action(
                 cx.listener(|root, action: &kit::OpenFile, _, cx| root.open_file(action, cx)),
@@ -1203,6 +1245,7 @@ impl Render for SplatRoot {
             .on_action(cx.listener(keys::toggle_keys))
             .on_action(cx.listener(keys::quit))
             .on_action(cx.listener(keys::open_settings))
+            .on_action(kit::markdown::select::copy)
             .on_action(cx.listener(keys::full_screen))
             .on_action(cx.listener(keys::next_pane))
             .on_action(cx.listener(keys::previous_pane))
@@ -1267,6 +1310,7 @@ impl Render for SplatRoot {
             .children(keys::layer(self, window, cx))
             .children(dialogs.into_iter().flatten())
             .child(kit::undo_key::end_frame(self.focus.clone()))
+            .child(kit::markdown::select::end_frame(self.focus.clone()))
     }
 }
 
@@ -1288,6 +1332,7 @@ fn clock_on_press(ctx: StateContext) -> impl IntoElement {
             window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, _, _| {
                 if phase == gpui::DispatchPhase::Capture {
                     up.tick_clock();
+                    up.set(recovery::SUBMITTED, ());
                 }
             });
         },

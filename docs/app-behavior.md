@@ -23,7 +23,7 @@ This reference describes how Splat behaves across pages. The
   paste; Splat sends nothing itself).
 - **Keys** (F1, or the key icon after the app's name in the rail) lists
   the shown page's keys and the keys of every page; Escape closes it. On every
-  page Ctrl+Q quits (unsaved work asks first, as the close button does),
+  page Ctrl+Q keeps drafts and quits (both close paths ask before losing work),
   Ctrl+, opens Settings and F11 switches full screen. F6 and Shift+F6 move
   the keyboard to the next and the previous pane (a column, a side panel, a
   tile, the run strip, the rail), and back to the control it had there; they

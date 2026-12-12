@@ -70,6 +70,7 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 serde_yaml_ng = "0.10"
 sha2 = "0.10"
 pulldown-cmark = "0.13"
+htmd = "0.7"
 tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
 base64 = "0.22"
 rfd = "0.15"
@@ -79,8 +80,6 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 url = "2.5"
 # Graphemes: a fact line breaks a long word only between whole characters (design::fact).
 unicode-segmentation = "1.13"
-# Match GPUI Kit's word boundaries for combining marks in the note editor.
-unicode-bidi = "0.3"
 # Find (Ctrl+F) in a note: a linear-time search for any text and query (`gui::kit::find::matches`).
 memchr = "2"
 # The GPUI UI (`src/gui/`, docs/development.md). gpui-component wraps the hard widgets; pages use
@@ -94,6 +93,7 @@ gpui-component = { path = ".devenv/gpui-kit/crates/component" }
 gpui-base = { path = ".devenv/gpui-kit/crates/base" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 tikv-jemallocator = "0.7.0"
 
 [dev-dependencies]

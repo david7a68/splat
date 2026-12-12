@@ -23,37 +23,20 @@ const LABEL_COLUMN: f32 = 104.0;
 /// The widest value column.
 const VALUE_COLUMN: gpui::Pixels = px(240.0);
 
-/// What an act on a note reaches: the host's reader, and where the act goes next.
-struct ReaderAct<'a> {
-    reader: &'a mut crate::world::Reader,
-    nav: Option<Nav>,
-}
-
-impl ReaderAct<'_> {
-    /// Go to `nav` after the act (the host takes it: World's page, or Lookup).
-    fn take_nav(&mut self, nav: Nav, _: &ContentIndex) {
-        self.nav = Some(nav);
-    }
-}
-
 /// A handler that acts on the note `id` with the host's reader, its item, the notes and the
 /// campaign; the `Nav` an act returns goes to the host.
 fn on_item<E: ?Sized + 'static>(
     cx: &mut Context<SplatRoot>,
     host: Host,
     id: Uuid,
-    f: impl Fn(&mut ReaderAct<'_>, &Item, &ContentIndex, &Campaign) -> Option<Nav> + 'static,
+    f: impl Fn(&mut crate::world::Reader, &Item, &ContentIndex, &Campaign) -> Option<Nav> + 'static,
 ) -> super::Handler<E> {
     act(cx, move |root, campaign, index, _, _| {
         let Some(at) = index.position(id) else {
             return;
         };
-        let mut page = ReaderAct {
-            reader: host.reader(root),
-            nav: None,
-        };
-        let nav = f(&mut page, &index.items[at], index, campaign);
-        if let Some(nav) = nav.or(page.nav) {
+        let nav = f(host.reader(root), &index.items[at], index, campaign);
+        if let Some(nav) = nav {
             host.take_nav(root, nav, index);
         }
     })
@@ -61,8 +44,10 @@ fn on_item<E: ?Sized + 'static>(
 
 /// Open the note `to`. A press carries the note's identity, not its place in the index: a
 /// reload between the draw and the press moves places, and the note may be gone.
-fn go(to: Uuid) -> impl Fn(&mut ReaderAct<'_>, &Item, &ContentIndex, &Campaign) -> Option<Nav> {
-    move |page, _, index, _| page.reader.go_to(index.position(to)?)
+fn go(
+    to: Uuid,
+) -> impl Fn(&mut crate::world::Reader, &Item, &ContentIndex, &Campaign) -> Option<Nav> {
+    move |reader, _, index, _| reader.go_to(index.position(to)?)
 }
 
 /// The open note's pane: the reader as the pane's body, its messages in the footer.
@@ -75,13 +60,15 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let item = &index.items[at];
-    let page = &mut root.app.world_page;
-    page.reader.open_item(item);
-    page.reader.check_disk(index, Some(campaign));
+    let reader = &mut root.app.world_page.reader;
+    reader.open_item(item);
+    reader.check_disk(index, Some(campaign));
     let app = &mut root.app;
     let lines = app
         .world_page
         .footer_plain(Some(item), index, campaign, |frame, messages| {
+            app.sessions
+                .thread_messages(index, item.entry.id, frame, messages);
             crate::world::TrackerUi::history_footer(
                 &crate::trackers::Reader(&mut app.trackers),
                 item.entry.id,
@@ -169,6 +156,7 @@ impl Host {
 /// A reader's scroll columns and the heading a link asked it to show (`asked`).
 #[derive(Default)]
 pub(crate) struct Jump {
+    connections: Option<Connections>,
     /// One scroll column for each note read lately, the last read at the end: a note opens at
     /// its top the first time and where the DM left it after that, whatever other notes did.
     scrolls: Vec<(Uuid, gpui::ScrollHandle)>,
@@ -387,7 +375,13 @@ pub(crate) fn render_reader(
     let mut column = kit::v_flex().w_full().pb(theme::L);
     // A link to several notes waits for the DM's choice, above the text.
     column = column.children(link_choices(root, host, index, cx));
-    column = column.child(title_line(root, host, item, index, campaign, cx));
+    column = column
+        .relative()
+        .child(kit::markdown::select::entry(
+            host.id(("world-entry", id.as_u128() as u64)),
+            Some(crate::lookup::NoteFile::of(&item.entry)),
+        ))
+        .child(title_line(root, host, item, index, campaign, cx));
     let log = log_field(root, host, item, index, campaign, cx);
     let editing = host.reader(root).editing(id, campaign);
     // While a field of the reader has the keyboard, Escape is the field's, not Lookup's. A
@@ -399,6 +393,12 @@ pub(crate) fn render_reader(
     );
     if let Some(log) = log {
         column = column.child(log);
+    } else if !editing
+        && let Some(shared) = root.app.lookup.index()
+        && shared.generation() == index.generation()
+        && !index.duplicate_world.contains_key(&item.entry.path)
+    {
+        column = column.children(super::stories::for_note(&shared, at, host, cx));
     }
     let facts = host.reader(root).body_facts(item, index, Some(campaign));
     // A value block that draws no row adds no gap: in World, the prose then starts where a
@@ -434,21 +434,25 @@ pub(crate) fn render_reader(
         .index()
         .filter(|shared| shared.generation() == index.generation())
         .map(|shared| (shared, at));
+    let inline = host != Host::World
+        || (!root.pages.world.separate_connections && !root.pages.world.hide_connections);
     if facts.plain_note {
         column = column.children(properties(host, item));
         column =
             column.children(shared.map(|shown| {
                 note_text(host, shown, &facts, compact, (&scroll, &landing, &find), cx)
             }));
-        column = column.child(related(host, item, index, cx));
+        column = column.when(inline, |col| {
+            col.child(related(root, host, item, index, cx))
+        });
         if facts.make_type {
             column = column.child(make_type(root, host, item, cx));
         }
     } else {
         let history = super::super::trackers::history::render(root, host, &item.entry, window, cx);
-        let related = kit::v_flex()
-            .children(history)
-            .child(related(host, item, index, cx));
+        let related = kit::v_flex().children(history).when(inline, |col| {
+            col.child(related(root, host, item, index, cx))
+        });
         let fault = host.reader(root).fault_entry(item);
         let links = match root.app.lookup.index() {
             Some(index) => crate::gui::pages::reader::entry::index_links(index),
@@ -478,7 +482,9 @@ pub(crate) fn render_reader(
             )
         }));
     }
-    column.into_any_element()
+    column
+        .child(kit::markdown::select::end())
+        .into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -648,7 +654,7 @@ fn text_editor(
     let editor = kit::NoteEditor::new(
         host.id(("world-text", id.as_u128() as u64)),
         view.snapshot.clone(),
-        crate::gui::links::note_links(root, cx),
+        crate::gui::links::note_links(root, cx, crate::gui::links::Host::World(id)),
     )
     .handle(&handle)
     .name("Text")
@@ -795,6 +801,7 @@ fn title_line(
 ) -> AnyElement {
     let id = item.entry.id;
     let unsaved = root.app.world_note_unsaved(id);
+    let pin = crate::gui::pages::screen::placement::pin_button(root, id, host.id("world-pin"), cx);
     let reader = &host.reader(root);
     let facts = reader.title_facts(item, index, Some(campaign));
     let mut actions = Vec::new();
@@ -803,11 +810,14 @@ fn title_line(
         actions.push(kit::unsaved_mark(host.id("world-title-unsaved")).into_any_element());
     }
     let action = |cx: &mut Context<SplatRoot>, act: TitleAct| {
-        on_item::<gpui::ClickEvent>(cx, host, id, move |page, item, index, campaign| {
-            page.reader.press_title(act, item, index, Some(campaign));
+        on_item::<gpui::ClickEvent>(cx, host, id, move |reader, item, index, campaign| {
+            reader.press_title(act, item, index, Some(campaign));
             None
         })
     };
+    if let Some(pin) = pin {
+        actions.push(pin);
+    }
     if facts.edit {
         actions.push(
             kit::Button::quiet(host.id("world-edit"), "Edit")
@@ -902,7 +912,11 @@ fn log_field(
         window.focus(&root.focus, cx);
     });
     let field = kit::TextField::new(host.id(("world-log", id.as_u128() as u64)), view.words)
-        .placeholder("What happened?")
+        .placeholder(if view.reminder.is_some() {
+            "What happened?"
+        } else {
+            "Who heard what, and from whom?"
+        })
         .name(view.name)
         .focus_selected(view.select)
         .focus(view.focus && !view.select)
@@ -911,11 +925,18 @@ fn log_field(
         }))
         .on_enter(enter)
         .on_escape(escape);
-    let add = kit::Button::secondary(host.id("world-log-add"), "Add")
-        .density(theme::Density::Read)
-        .on_click(on_item(cx, host, id, |page, item, _, campaign| {
-            page.reader.log_enter(item, campaign)
-        }));
+    let add = kit::Button::secondary(
+        host.id("world-log-add"),
+        if view.reminder.is_some() {
+            "Log and clear"
+        } else {
+            "Add"
+        },
+    )
+    .density(theme::Density::Read)
+    .on_click(on_item(cx, host, id, |reader, item, _, campaign| {
+        reader.log_enter(item, campaign)
+    }));
     let cancel = kit::Button::quiet(host.id("world-log-cancel"), "Cancel")
         .density(theme::Density::Read)
         .on_click(kit::clicked(cx, move |root| {
@@ -926,6 +947,9 @@ fn log_field(
             .gap(theme::S)
             .pt(theme::S)
             .max_w(theme::READER_MEASURE)
+            .when_some(view.reminder, |line, words| {
+                line.child(kit::secondary_text(format!("DM only · {words}")).w_full())
+            })
             .when_some(view.stamp, |line, stamp| {
                 line.child(kit::secondary_text(stamp))
             })
@@ -1007,9 +1031,14 @@ fn faults(
                 format!("Rename the note to {stem}"),
             )
             .density(theme::Density::Read)
-            .on_click(on_item(cx, host, id, move |page, item, index, campaign| {
-                page.reader.rename_note(campaign, item, index, &to_note)
-            })),
+            .on_click(on_item(
+                cx,
+                host,
+                id,
+                move |reader, item, index, campaign| {
+                    reader.rename_note(campaign, item, index, &to_note)
+                },
+            )),
         );
         if let Some(to) = file {
             let name = to.rsplit('/').next().unwrap_or(to).to_owned();
@@ -1137,11 +1166,13 @@ fn values(
         .min(VALUE_COLUMN)
         + px(1.0);
     let mut column = kit::v_flex().pt(theme::L);
+    let missing_place = !rows.iter().any(|row| row.key == "in");
+    let missing_home = !rows.iter().any(|row| row.key == "home");
     for row in rows {
         let key = row.key;
         let value: AnyElement = match row.value {
             ValueShown::Link(at, name) => kit::Link::object(
-                host.id(("world-value", at)),
+                host.id((key, at)),
                 name,
                 index.destination_of(index.items[at].entry.id),
             )
@@ -1182,12 +1213,50 @@ fn values(
                 }))
                 .into_any_element(),
         };
+        if key == "status" && crate::world::stories::is_story(item) && row.blocked.is_none() {
+            let mut menu = kit::MenuButton::new(
+                host.id("story-status"),
+                kit::Button::quiet(change_id(host, key, false), "Change")
+                    .name("Change status")
+                    .icon(icons::DOWN),
+            );
+            for stage in crate::world::stories::STAGES {
+                menu = menu.item(
+                    kit::MenuItem::new(stage)
+                        .checked(crate::world::status(&item.entry).eq_ignore_ascii_case(stage))
+                        .on_click(on_item(cx, host, id, move |page, item, index, campaign| {
+                            if crate::world::status(&item.entry).eq_ignore_ascii_case(stage) {
+                                return None;
+                            }
+                            page.press_change("status", item);
+                            page.set_status_text(&stage.to_lowercase());
+                            page.save_status(item, index, campaign)
+                        })),
+                );
+            }
+            menu = menu.item(kit::MenuItem::new("Other…").on_click(on_item(
+                cx,
+                host,
+                id,
+                |page, item, _, _| {
+                    page.press_change("status", item);
+                    None
+                },
+            )));
+            column = column.child(value_row(
+                "Party status",
+                value,
+                column_width,
+                Some(menu.into_any_element()),
+            ));
+            continue;
+        }
         let act = crate::world::model::ValueAct::Now;
         let change = kit::Button::quiet(change_id(host, key, false), act.word())
             .name(act.name(row.label))
             .blocked(row.blocked)
-            .on_click(on_item(cx, host, id, move |page, item, _, _| {
-                page.reader.press_change(key, item);
+            .on_click(on_item(cx, host, id, move |reader, item, _, _| {
+                reader.press_change(key, item);
                 None
             }));
         column = column.child(value_row(
@@ -1199,6 +1268,25 @@ fn values(
         if key == "in" && host.reader(root).place_chooser_open(item, index) {
             column = column.child(place_chooser(host, item, index, column_width, cx));
         }
+    }
+    if (missing_place || missing_home) && !crate::world::stories::is_story(item) {
+        let mut line = kit::wrapping_row().gap(theme::S);
+        for (key, word, show) in [
+            ("in", "Set place", missing_place),
+            ("home", "Set home base", missing_home),
+        ] {
+            if show {
+                line = line.child(
+                    kit::Button::quiet(change_id(host, key, false), word)
+                        .line_start()
+                        .on_click(on_item(cx, host, id, move |reader, item, _, _| {
+                            reader.press_change(key, item);
+                            None
+                        })),
+                );
+            }
+        }
+        column = column.child(line);
     }
     let reader = &mut host.reader(root);
     if reader.picker_view().is_some() {
@@ -1249,7 +1337,7 @@ fn value_row(
     width: gpui::Pixels,
     change: Option<AnyElement>,
 ) -> impl IntoElement {
-    kit::h_flex()
+    kit::wrapping_row()
         .min_h(theme::Density::Scan.row())
         .child(
             div()
@@ -1259,7 +1347,7 @@ fn value_row(
         )
         .child(div().flex_none().w(width).child(value))
         .when_some(change, |row, change| {
-            row.child(div().pl(theme::L).child(change))
+            row.child(div().flex_none().pl(theme::L).child(change))
         })
 }
 
@@ -1312,9 +1400,9 @@ fn place_chooser(
                             cx,
                             host,
                             id,
-                            move |page, item, index, campaign| {
+                            move |reader, item, index, campaign| {
                                 let at = index.position(to)?;
-                                page.reader.choose_place(campaign, item, index, at)
+                                reader.choose_place(campaign, item, index, at)
                             },
                         )),
                     ),
@@ -1363,18 +1451,18 @@ pub(super) fn picker(
     let removes = reader.picker_removes(item, draft);
     let id = item.entry.id;
     let pick = move |cx: &mut Context<SplatRoot>, pick: PickAct| {
-        on_item::<gpui::ClickEvent>(cx, host, id, move |page, item, index, campaign| {
+        on_item::<gpui::ClickEvent>(cx, host, id, move |reader, item, index, campaign| {
             if in_form {
-                page.reader.pick_into_draft(pick.clone(), item, index);
+                reader.pick_into_draft(pick.clone(), item, index);
                 None
             } else {
-                page.reader
-                    .pick_and_change(pick.clone(), item, index, campaign)
+                reader.pick_and_change(pick.clone(), item, index, campaign)
             }
         })
     };
     let (trigger, placeholder) = match key {
         "in" => ("Place", "Choose a place"),
+        "home" => ("Home base", "Choose a home base"),
         "part_of" => ("Add to a group", "Add to a group"),
         _ => ("Stat block", "Choose a stat block"),
     };
@@ -1414,7 +1502,7 @@ pub(super) fn picker(
         part = part.chosen(words, Some(index.items[at].entry.id));
     }
     part = match key {
-        "in" => part.create("Create location"),
+        "in" | "home" => part.create("Create location"),
         "part_of" => part.create("Create faction"),
         _ => part,
     };
@@ -1431,21 +1519,20 @@ pub(super) fn picker(
                 None => return kit::Answer::Took,
             },
             kit::Pick::Clear => PickAct::Clear,
-            kit::Pick::Create(words) if key == "in" => PickAct::CreateLocation(words.to_string()),
+            kit::Pick::Create(words) if matches!(key, "in" | "home") => {
+                PickAct::CreateLocation(words.to_string())
+            }
             kit::Pick::Create(words) => PickAct::CreateFaction(words.to_string()),
         };
         let item = &index.items[at];
-        let page = ReaderAct {
-            reader: host.reader(root),
-            nav: None,
-        };
+        let reader = host.reader(root);
         let nav = if in_form {
-            page.reader.pick_into_draft(act, item, &index);
+            reader.pick_into_draft(act, item, &index);
             None
         } else {
-            page.reader.pick_and_change(act, item, &index, &campaign)
+            reader.pick_and_change(act, item, &index, &campaign)
         };
-        if let Some(nav) = nav.or(page.nav) {
+        if let Some(nav) = nav {
             host.take_nav(root, nav, &index);
         }
         cx.notify();
@@ -1492,7 +1579,7 @@ impl ValueChoices {
     fn list<'a>(&self, index: &'a ContentIndex) -> &'a ChoiceList<Uuid> {
         let choices = index.world_lists();
         match self.key {
-            "in" => &choices.places,
+            "in" | "home" => &choices.places,
             "part_of" => &choices.notes,
             _ => &choices.creatures,
         }
@@ -1605,8 +1692,8 @@ fn status_field(
     let unsaved = reader.status_unsaved(item);
     let id = item.entry.id;
     let save = move |cx: &mut Context<SplatRoot>| {
-        on_item::<gpui::ClickEvent>(cx, host, id, |page, item, index, campaign| {
-            page.reader.save_status(item, index, campaign)
+        on_item::<gpui::ClickEvent>(cx, host, id, |reader, item, index, campaign| {
+            reader.save_status(item, index, campaign)
         })
     };
     let enter = save(cx);
@@ -1650,9 +1737,8 @@ fn join_form(
     let view = host.reader(root).join_view(item, index, Some(campaign))?;
     let id = item.entry.id;
     let join = move |cx: &mut Context<SplatRoot>, act: JoinAct| {
-        on_item::<gpui::ClickEvent>(cx, host, id, move |page, item, index, campaign| {
-            page.reader
-                .join_act(act.clone(), item, index, Some(campaign))
+        on_item::<gpui::ClickEvent>(cx, host, id, move |reader, item, index, campaign| {
+            reader.join_act(act.clone(), item, index, Some(campaign))
         })
     };
     let words = move |cx: &mut Context<SplatRoot>, make: fn(String) -> JoinAct| {
@@ -1970,6 +2056,48 @@ fn note_words(item: &Item) -> SharedString {
     words.into()
 }
 
+/// Plain notes have no editable draft. Keep a snapshot of exactly the
+/// reader's Markdown for this reader and item revision. Its byte positions
+/// include the rewritten links and section titles.
+struct ReadNote {
+    words: SharedString,
+    snapshot: splat_content_ui::note_editor::history::Snapshot,
+    hidden: Option<(u64, kit::markdown::HiddenSections)>,
+}
+
+impl ReadNote {
+    fn new(item: &Item) -> Self {
+        let words = note_words(item);
+        let snapshot = splat_content_ui::note_editor::history::Versions::new().snapshot(&words);
+        snapshot.folds.update(|folds| folds.follow(&snapshot));
+        Self {
+            words,
+            snapshot,
+            hidden: None,
+        }
+    }
+
+    fn folds(&mut self) -> kit::markdown::HeadingFolds {
+        let hidden = self.snapshot.folds.read(|folds| {
+            let revision = folds.revision();
+            if let Some((seen, hidden)) = &self.hidden
+                && *seen == revision
+            {
+                return hidden.clone();
+            }
+            let ranges: Vec<_> = folds
+                .hidden(&(0..self.words.len()))
+                .into_iter()
+                .map(|fold| (fold.line.start, fold.body.clone()))
+                .collect();
+            let hidden = std::rc::Rc::new(crate::design::memo::Revised::new(ranges));
+            self.hidden = Some((revision, hidden.clone()));
+            hidden
+        });
+        kit::markdown::ReadSections::new(self.snapshot.clone()).part(hidden, false, |byte| byte)
+    }
+}
+
 impl RenderOnce for NoteSections {
     fn render(self, window: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
         let Self {
@@ -1994,17 +2122,24 @@ impl RenderOnce for NoteSections {
         let kept = window.use_keyed_state(
             crate::gui::pages::reader::entry::parts::child(&id, "words"),
             cx,
-            |_, _| crate::design::memo::Memo::<crate::design::memo::Revision, SharedString>::new(),
+            |_, _| None::<(crate::design::memo::Revision, ReadNote)>,
         );
-        let words = kept.update(cx, |kept, _| {
-            kept.get_or(item.revision(), || note_words(item)).clone()
+        let (words, folds) = kept.update(cx, |kept, _| {
+            let revision = item.revision();
+            if kept.as_ref().is_none_or(|(seen, _)| *seen != revision) {
+                *kept = Some((revision, ReadNote::new(item)));
+            }
+            let (_, note) = kept.as_mut().expect("just prepared");
+            (note.words.clone(), note.folds())
         });
         // A note with no sections (only its title) draws no document: no reader of it is painted.
         if words.is_empty() {
             return div().into_any_element();
         }
         let mut markdown = kit::markdown::Markdown::new(id, words)
+            .spelling(Default::default())
             .sections(kit::markdown::SectionLook::Note, at_top)
+            .heading_folds(folds)
             .document(crate::lookup::NoteFile::of(&item.entry))
             .jump_in(&scroll)
             .when_some(landing.as_ref(), |markdown, landing| {
@@ -2025,7 +2160,6 @@ impl RenderOnce for NoteSections {
     }
 }
 
-/// What is here, its members, its history, and the lines other notes hold about it.
 /// A plain note's properties, above its text as Obsidian shows them: a closed `Properties`
 /// section, each property a fact line. Its open state is the note's (its id is in the section's).
 fn properties(host: Host, item: &Item) -> Option<AnyElement> {
@@ -2051,22 +2185,154 @@ fn properties(host: Host, item: &Item) -> Option<AnyElement> {
     )
 }
 
+/// A window of source notes, rebuilt on a change of selection, index or page only.
+/// One page bounds each section separately so a large town never hides recent play.
+struct Connections {
+    id: Uuid,
+    generation: u64,
+    all: crate::world::related::RelatedFacts,
+    visible: crate::world::related::RelatedFacts,
+    page: usize,
+    count: usize,
+}
+
+impl Connections {
+    const SIZE: usize = 24;
+
+    fn new(item: &Item, index: &ContentIndex) -> Self {
+        let all = crate::world::related::related_facts(item, index);
+        let count = [
+            all.linked.len(),
+            all.here.len(),
+            all.residents.len(),
+            all.history.len(),
+            all.also.len(),
+            all.members.iter().map(|(_, pages)| pages.len()).sum(),
+            all.from.iter().map(|group| group.pages.len()).sum(),
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or_default()
+        .div_ceil(Self::SIZE);
+        let mut view = Self {
+            id: item.entry.id,
+            generation: index.generation(),
+            all,
+            visible: Default::default(),
+            page: 0,
+            count,
+        };
+        view.show(0);
+        view
+    }
+
+    fn show(&mut self, page: usize) {
+        self.page = page;
+        let start = page * Self::SIZE;
+        let slice = |offset: usize, len: usize| {
+            start.saturating_sub(offset).min(len)
+                ..(start + Self::SIZE).saturating_sub(offset).min(len)
+        };
+        let all = &self.all;
+        let mut visible = crate::world::related::RelatedFacts {
+            linked: all.linked[slice(0, all.linked.len())].to_vec(),
+            here: all.here[slice(0, all.here.len())].to_vec(),
+            residents: all.residents[slice(0, all.residents.len())].to_vec(),
+            history: all.history[slice(0, all.history.len())].to_vec(),
+            also: all.also[slice(0, all.also.len())].to_vec(),
+            recent: all.recent.clone(),
+            ..Default::default()
+        };
+        let mut offset = 0;
+        for (title, pages) in &all.members {
+            let part = &pages[slice(offset, pages.len())];
+            if !part.is_empty() {
+                visible.members.push((title.clone(), part.to_vec()));
+            }
+            offset += pages.len();
+        }
+        offset = 0;
+        for group in &all.from {
+            let part = &group.pages[slice(offset, group.pages.len())];
+            if !part.is_empty() {
+                visible.from.push(crate::world::related::FromGroup {
+                    title: group.title.clone(),
+                    count: group.count,
+                    open: group.open,
+                    pages: part.to_vec(),
+                });
+            }
+            offset += group.pages.len();
+        }
+        self.visible = visible;
+    }
+}
+
+pub(super) fn connections(
+    root: &mut SplatRoot,
+    item: &Item,
+    index: &ContentIndex,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    kit::v_flex()
+        .w_full()
+        .child(kit::heading(kit::Heading::Panel("Connections"), true))
+        .child(kit::rule())
+        .child(related(root, Host::World, item, index, cx))
+        .into_any_element()
+}
+
 fn related(
+    root: &mut SplatRoot,
     host: Host,
     item: &Item,
     index: &ContentIndex,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = theme::colors();
     let id = item.entry.id;
-    let facts = crate::world::related::related_facts(item, index);
+    let cache = &mut host.jump(root).connections;
+    let view = match cache {
+        Some(view) if view.id == id && view.generation == index.generation() => view,
+        _ => cache.insert(Connections::new(item, index)),
+    };
+    let facts = view.visible.clone();
+    let mut empty = view.count == 0 && facts.recent.is_empty();
     let mut column = kit::v_flex().max_w(theme::READER_MEASURE);
-    let page_row = |cx: &mut Context<SplatRoot>, page: crate::world::related::PageFacts| {
+    if view.count > 1 {
+        let page = view.page;
+        let count = view.count;
+        let mut bar = kit::wrapping_row()
+            .gap(theme::S)
+            .child(kit::secondary_text(format!("{} of {count}", page + 1)));
+        for (name, next) in [
+            ("Previous", page.checked_sub(1)),
+            ("Next", (page + 1 < count).then_some(page + 1)),
+        ] {
+            if let Some(next) = next {
+                bar = bar.child(
+                    kit::Button::quiet(host.id(("world-connections-page", next)), name).on_click(
+                        kit::clicked(cx, move |root| {
+                            if let Some(view) = &mut host.jump(root).connections
+                                && view.id == id
+                                && next < view.count
+                            {
+                                view.show(next);
+                            }
+                        }),
+                    ),
+                );
+            }
+        }
+        column = column.child(bar);
+    }
+    let page_row = |cx: &mut Context<SplatRoot>,
+                    group: &'static str,
+                    page: crate::world::related::PageFacts| {
         let at = page.position;
         kit::v_flex()
             .child(
                 kit::Link::object(
-                    host.id(("world-related", at)),
+                    host.id((group, at)),
                     page.name,
                     index.destination_of(index.items[at].entry.id),
                 )
@@ -2077,10 +2343,16 @@ fn related(
                 row.child(kit::secondary_text(page.detail))
             })
     };
-    if !facts.here.is_empty() {
-        column = column.child(kit::heading(kit::Heading::Section("Here"), false));
-        for page in facts.here {
-            column = column.child(page_row(cx, page));
+    for (heading, group, pages) in [
+        ("Linked notes", "world-linked", facts.linked),
+        ("Here", "world-here", facts.here),
+        ("Residents", "world-resident", facts.residents),
+    ] {
+        if !pages.is_empty() {
+            column = column.child(kit::heading(kit::Heading::Section(heading), false));
+            for page in pages {
+                column = column.child(page_row(cx, group, page));
+            }
         }
     }
     if !facts.members.is_empty() {
@@ -2090,8 +2362,76 @@ fn related(
                 column = column.child(kit::group_heading(&title, pages.len(), false));
             }
             for page in pages {
-                column = column.child(page_row(cx, page));
+                column = column.child(page_row(cx, "world-member", page));
             }
+        }
+    }
+    if host == Host::World && (item.entry.kind == "world" || item.is_world_note()) {
+        let page = &root.app.world_page;
+        if let Some(at) = index.position(id)
+            && let Some(checks) = page.checks()
+        {
+            let questions = checks.questions.on(at);
+            if !questions.is_empty() {
+                empty = false;
+                column = column.child(kit::heading(kit::Heading::Section("Open questions"), false));
+                for (at, question) in questions.iter().take(8).enumerate() {
+                    column = column.child(kit::body_text(question.words.clone()));
+                    if page.answer().is_none()
+                        && let Some(tick) = page.question(index, question)
+                    {
+                        column = column.child(
+                            super::panes::answer_button(tick, at, &question.words, cx).line_start(),
+                        );
+                    }
+                }
+                if questions.len() > 8 || page.answer().is_some() {
+                    column = column.child(
+                        kit::Button::quiet("world-see-questions", "All questions")
+                            .line_start()
+                            .on_click(kit::clicked(cx, |root| {
+                                root.app
+                                    .world_page
+                                    .press_check_row(crate::world::page::View::Questions)
+                            })),
+                    );
+                }
+            }
+        }
+        if let Some(threads) = super::threads::render(root, item, index, cx) {
+            empty = false;
+            column = column.child(threads);
+        }
+    }
+    if empty && host == Host::World && root.pages.world.separate_connections {
+        return kit::secondary_text("No connections yet.")
+            .pt(theme::S)
+            .into_any_element();
+    }
+    if !facts.recent.is_empty() {
+        column = column.child(kit::heading(kit::Heading::Section("Recent play"), false));
+        for (at, line) in facts.recent.into_iter().enumerate() {
+            let to = index.items[line.source].entry.id;
+            column = column
+                .child(
+                    kit::Link::object(
+                        host.id(("world-play", at)),
+                        line.name,
+                        index.destination_of(to),
+                    )
+                    .wrap()
+                    .on_click(on_item(
+                        cx,
+                        host,
+                        id,
+                        move |reader, _, index, _| {
+                            let source = index.position(to)?;
+                            reader.show_heading(line.heading.clone());
+                            Some(Nav::Item(source))
+                        },
+                    )),
+                )
+                .child(kit::body_text(line.words).pb(theme::S));
         }
     }
     if !facts.history.is_empty() {
@@ -2108,7 +2448,7 @@ fn related(
                             .pt(theme::XS)
                             .child(kit::secondary_text(date.unwrap_or_default())),
                     )
-                    .child(page_row(cx, page)),
+                    .child(page_row(cx, "world-history", page)),
             );
         }
     }
@@ -2138,23 +2478,23 @@ fn related(
             for (line_at, line) in lines.into_iter().enumerate() {
                 let heading = line.heading.clone();
                 section = section.child(
-                    div()
-                        .id(host.id(("world-from-line", source * 8 + line_at)))
-                        .cursor_pointer()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap(theme::XS)
-                        .when(!line.label.is_empty(), |words| {
-                            words.child(kit::text(theme::Type::Small, c.text, line.label.clone()))
-                        })
-                        .child(kit::text(theme::Type::Small, c.text, line.text))
-                        .on_click(on_item(cx, host, id, move |page, _, index, _| {
+                    kit::Link::object(
+                        host.id(("world-from-line", source * 8 + line_at)),
+                        format!("{}{}", line.label, line.text),
+                        index.destination_of(to),
+                    )
+                    .small()
+                    .wrap()
+                    .on_click(on_item(
+                        cx,
+                        host,
+                        id,
+                        move |reader, _, index, _| {
                             let source = index.position(to)?;
-                            page.reader.show_heading(heading.clone());
-                            page.take_nav(Nav::Item(source), index);
-                            None
-                        })),
+                            reader.show_heading(heading.clone());
+                            Some(Nav::Item(source))
+                        },
+                    )),
                 );
             }
             if more > 0 {
@@ -2197,8 +2537,8 @@ fn make_type(
     let id = item.entry.id;
     let other = crate::world::WorldType::from_words(host.reader(root).other_type());
     let make = move |cx: &mut Context<SplatRoot>, kind: crate::world::WorldType| {
-        on_item::<gpui::ClickEvent>(cx, host, id, move |page, item, _, campaign| {
-            page.reader.make_type(campaign, item, &kind)
+        on_item::<gpui::ClickEvent>(cx, host, id, move |reader, item, _, campaign| {
+            reader.make_type(campaign, item, &kind)
         })
     };
     let mut section = kit::QuietSection::new(
@@ -2267,7 +2607,7 @@ mod both_readers {
     use crate::fixtures::Seed;
     use crate::gui::harness::Shell;
     use crate::gui::kit::probe;
-    use crate::gui::pages::lookup::tests::{reload, world_entry};
+    use crate::gui::pages::lookup::tests::world_entry;
 
     /// The `id:` targets drawn both left of Lookup's column (World's reader) and in it.
     fn in_both(shell: &mut Shell) -> Vec<String> {
@@ -2293,11 +2633,9 @@ mod both_readers {
     #[test]
     fn no_id_is_in_both_readers() {
         let mut shell = Shell::new("world-lookup-ids", Seed::Campaign);
-        shell.poll_until(300, |shell| {
-            shell.read_app(|app| app.lookup.index().is_some())
-        });
+        shell.expect_index();
         let rook = world_entry(&mut shell, "NPCs/Rook Ambry.md", "Rook Ambry", "npc", "");
-        reload(&mut shell, rook);
+        shell.reload_index(Some(rook));
         shell.update(|root, _, cx| root.show_page(crate::Page::World, cx));
         shell.click(&format!("id:world-note-{}", rook.as_u128() as u64));
         shell.press("ctrl-k");

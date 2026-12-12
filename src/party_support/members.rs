@@ -137,7 +137,7 @@ pub fn facts(entry: &Entry) -> Option<Facts> {
 }
 
 /// A by-hand member as the DM types it on the Party page: each value as typed.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Form {
     pub name: String,
     pub level: String,
@@ -408,7 +408,7 @@ fn sheet(level: u64, classes: Vec<Value>) -> Value {
 /// A new member's note: its path in the campaign and its text.
 pub fn new_note(form: &Form) -> Result<(String, String), String> {
     let fields = form.fields()?;
-    let path = format!("{FOLDER}/{}", file_name(form.name.trim()));
+    let path = character_path(form.name.trim());
     let mut mapping = Mapping::new();
     mapping.insert("splat_id".into(), Uuid::new_v4().to_string().into());
     mapping.insert("splat_kind".into(), "creature".into());
@@ -903,14 +903,17 @@ mod in_place {
     }
 }
 
-/// A file name for a member's name: the characters a file name cannot hold go.
-fn file_name(name: &str) -> String {
+/// The new member's path. Drop characters a file name cannot hold.
+fn character_path(name: &str) -> String {
     let safe: String = name
         .chars()
         .filter(|c| !c.is_control() && !"/\\:*?\"<>|#^[]".contains(*c))
         .collect();
     let safe = safe.trim().trim_matches('.');
-    format!("{}.md", if safe.is_empty() { "Character" } else { safe })
+    format!(
+        "{FOLDER}/{}.md",
+        if safe.is_empty() { "Character" } else { safe }
+    )
 }
 
 /// A note's text as Splat reads it: `\n` line ends and no byte-order mark.
@@ -1154,13 +1157,14 @@ impl Draft {
 }
 
 /// The form open on the Party page.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Draft {
     /// The member it edits, with the bytes it was opened from; `None` for a new member.
     pub of: Option<(Uuid, String, String)>,
     pub saved: Form,
     pub form: Form,
     /// Why the last Save did not write. It ends at the next change or Save.
+    #[serde(skip)]
     pub error: Option<String>,
     /// Why the class and level are shown but cannot change here ([`locked`]).
     pub locked: Option<String>,
@@ -1173,6 +1177,44 @@ impl Draft {
 }
 
 impl ByHand {
+    /// Save can reach disk just before the draft checkpoint, including when
+    /// a new member first receives its id. Reopen a matching note clean.
+    fn saved_member(&self, draft: &Draft) -> Option<Uuid> {
+        let values = draft.form.check().ok()?;
+        let member = match &draft.of {
+            Some((id, ..)) => self.member(*id)?,
+            None => {
+                let path = character_path(&values.name);
+                self.members().iter().find(|m| m.path == path)?
+            }
+        };
+        (member.guest == values.guest && member.facts == Facts::from(&values)).then_some(member.id)
+    }
+
+    /// Keep the original bytes with the draft. Saving a recovered form uses the
+    /// same outside-change check as saving one that never left the screen.
+    pub(crate) fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
+        const KEY: &str = splat_content::recovery::key::PARTY_CHARACTER;
+        if self
+            .root
+            .as_ref()
+            .is_none_or(|(id, _)| Some(*id) != drafts.campaign())
+        {
+            return;
+        }
+        if !self.dirty()
+            && let Some(draft) = drafts.restore::<Draft>(KEY)
+        {
+            if let Some(id) = self.saved_member(&draft) {
+                self.select(id);
+            } else {
+                self.selected = draft.of.as_ref().map(|(id, ..)| *id);
+                self.form = Some(draft);
+            }
+        }
+        drafts.keep(KEY, self.form.as_ref().filter(|draft| draft.dirty()));
+    }
+
     /// Follow the active campaign: its id and folder.
     pub fn sync(&mut self, campaign: Option<(Uuid, PathBuf)>) {
         if campaign != self.root {
@@ -1926,7 +1968,10 @@ mod tests {
     fn a_save_keeps_an_outside_change() {
         let root = tempfile::tempdir().unwrap();
         let mut party = ByHand::default();
-        party.sync(Some((Uuid::new_v4(), root.path().to_path_buf())));
+        let campaign = Uuid::new_v4();
+        let open = || Some((campaign, root.path().to_path_buf()));
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
+        party.sync(open());
         party.add();
         for (field, words) in [
             (Field::Name, "Ana"),
@@ -1936,17 +1981,38 @@ mod tests {
         ] {
             party.edit(field, words);
         }
+        party.edit(Field::Level, "2x");
+        party.recover(&mut drafts);
+        drafts.restart();
+        party = ByHand::default();
+        party.sync(open());
+        party.recover(&mut drafts);
+        assert!(party.members().is_empty(), "no character created");
+        assert_eq!(party.form.as_ref().unwrap().form.level, "2x");
+        party.edit(Field::Level, "2");
+        party.recover(&mut drafts);
         party.save();
         assert_eq!(party.form.as_ref().and_then(|d| d.error.clone()), None);
         let id = party.members()[0].id;
+        drafts.restart();
+        party = ByHand::default();
+        party.sync(open());
+        party.recover(&mut drafts);
+        assert!(!party.dirty(), "a completed Save retired the older draft");
         assert_eq!(party.selected, Some(id));
         party.edit(Field::Level, "3");
+        party.recover(&mut drafts);
         let file = root.path().join("Characters/Ana.md");
         let outside = format!(
             "{}\nWords from another program.\n",
             std::fs::read_to_string(&file).unwrap()
         );
         std::fs::write(&file, &outside).unwrap();
+        drafts.restart();
+        party = ByHand::default();
+        party.sync(open());
+        party.recover(&mut drafts);
+        assert_eq!(party.selected, Some(id));
         party.save();
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
@@ -1963,6 +2029,10 @@ mod tests {
         let windows = format!("\u{feff}{}", outside.replace('\n', "\r\n"));
         std::fs::write(&file, &windows).unwrap();
         party.discard();
+        party.recover(&mut drafts);
+        drafts.restart();
+        party.recover(&mut drafts);
+        assert!(!party.dirty(), "discard removed the recovered form");
         assert_eq!(party.members().len(), 1, "the note reads");
         party.edit(Field::Level, "3");
         party.save();

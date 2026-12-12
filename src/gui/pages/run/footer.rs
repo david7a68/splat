@@ -47,7 +47,7 @@ fn close_action(cx: &mut Context<SplatRoot>) -> super::OnClick {
             .run_mut()
             .is_some_and(|run| run.request_close());
         if closed {
-            super::closed(root, cx);
+            super::closed(root, false, cx);
         }
         cx.notify();
     }))
@@ -211,6 +211,7 @@ pub(super) fn close_dialog(
         return None;
     }
     let cannot_save = run.strip().not_saved;
+    let loses_draft = super::loses_draft(root);
     let stranded = run.stranded_names();
     let lost = run.unsent_only_here_names();
     let block = run.close_reason();
@@ -259,6 +260,11 @@ pub(super) fn close_dialog(
             "Changes for {} were not sent to D&D Beyond. The saved run keeps HP, death saves and conditions for the next sync.",
             stranded.join(", ")
         ));
+    }
+    if loses_draft {
+        words.push(
+            "Splat could not save this run’s draft. Closing loses the unfinished changes.".into(),
+        );
     }
     if !lost.is_empty() {
         words.push(format!(
@@ -312,7 +318,7 @@ pub(super) fn close_dialog(
             dialog.child(kit::gap(theme::S)).child(recovery)
         })
         .children(block.clone().map(kit::secondary_text));
-    if cannot_save || !lost.is_empty() {
+    if cannot_save || !lost.is_empty() || loses_draft {
         dialog = dialog.destructive(
             kit::Button::destructive("run-close-lose", "Close and lose changes")
                 .blocked(block.clone())
@@ -324,7 +330,7 @@ pub(super) fn close_dialog(
                             .run_mut()
                             .is_some_and(|run| cannot_save || run.close_run());
                         if closed {
-                            super::closed(root, cx);
+                            super::closed(root, true, cx);
                         }
                         cx.notify();
                     }),
@@ -356,12 +362,12 @@ pub(super) fn close_dialog(
                         }
                     });
                     if closed {
-                        super::closed(root, cx);
+                        super::closed(root, false, cx);
                     }
                     cx.notify();
                 })),
         );
-    } else if lost.is_empty() {
+    } else if lost.is_empty() && !loses_draft {
         dialog = dialog.action(
             kit::Button::secondary("run-close-now", "Close now")
                 .blocked(block.clone())
@@ -372,7 +378,7 @@ pub(super) fn close_dialog(
                         .run_mut()
                         .is_some_and(|run| run.close_run());
                     if closed {
-                        super::closed(root, cx);
+                        super::closed(root, false, cx);
                     }
                     cx.notify();
                 })),

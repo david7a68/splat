@@ -98,7 +98,7 @@ pub(super) fn split_world<'a>(text: &'a str, name: &str) -> Option<(&'a str, &'a
 
 /// Which reader an editor of the text is in. Each keeps its own text history: a write from the
 /// other place ends it (`Text::load`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Place {
     World,
     Lookup,
@@ -154,30 +154,42 @@ struct Text {
 impl Text {
     fn open(campaign: &Campaign, item: &Item) -> Result<Self, String> {
         let text = super::file_fault::read_note(&campaign.path, &item.entry.path)?;
-        let file = WorldFile {
-            name: item.entry.name.clone(),
-        };
-        // The draft is for the note the DM opened (`item`): bytes of another note at its path
-        // make no draft of it.
-        let mut draft = FileDraft::of_text(
+        let draft = FileDraft::of_text(
             &campaign.path.join(&item.entry.path),
-            file,
+            WorldFile {
+                name: item.entry.name.clone(),
+            },
             Some(item.entry.id),
             text,
         )?;
-        // The campaign folder's read-only state refuses a save, as `write_note`'s does.
+        Ok(Self::with_draft(
+            campaign,
+            item.entry.id,
+            item.entry.path.clone(),
+            Place::World,
+            draft,
+        ))
+    }
+
+    fn with_draft(
+        campaign: &Campaign,
+        id: Uuid,
+        relative: String,
+        place: Place,
+        mut draft: FileDraft<WorldFile>,
+    ) -> Self {
         draft.root = Some(campaign.path.clone());
-        Ok(Self {
+        Self {
             draft,
             campaign: campaign.id,
-            id: item.entry.id,
-            relative: item.entry.path.clone(),
+            id,
+            relative,
             dropped: None,
             drawn_in: 0,
             writing_in: 0,
             stale: false,
-            place: Place::World,
-        })
+            place,
+        }
     }
 
     fn state(&self) -> TextState {
@@ -313,7 +325,68 @@ pub struct Texts {
     number: u64,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedText {
+    relative: String,
+    name: String,
+    place: Place,
+    backup: crate::note_draft::Backup,
+}
+
 impl Texts {
+    /// A failed save or a conflict can leave authored words in memory indefinitely.
+    /// Recover the original baseline so a newer file still needs an explicit choice.
+    pub fn recover(&self, drafts: &mut splat_content::recovery::Drafts, campaign: &Campaign) {
+        use std::collections::BTreeMap;
+        let mut store = self.store.borrow_mut();
+        if let Some(mut saved) =
+            drafts.restore::<BTreeMap<Uuid, SavedText>>(splat_content::recovery::key::WORLD_TEXT)
+        {
+            store.texts.retain(|text| {
+                if text.campaign != campaign.id {
+                    return true;
+                }
+                if text.draft.unsaved() {
+                    saved.remove(&text.id);
+                }
+                !saved.contains_key(&text.id)
+            });
+            for (id, item) in saved {
+                let path = campaign.path.join(&item.relative);
+                let file = WorldFile { name: item.name };
+                if let Ok(draft) = FileDraft::recover(&path, file, Some(id), item.backup) {
+                    store.texts.push(Text::with_draft(
+                        campaign,
+                        id,
+                        item.relative,
+                        item.place,
+                        draft,
+                    ));
+                }
+            }
+        }
+        let work: BTreeMap<_, _> = store
+            .texts
+            .iter()
+            .filter(|text| text.campaign == campaign.id && text.draft.unsaved())
+            .map(|text| {
+                (
+                    text.id,
+                    SavedText {
+                        relative: text.relative.clone(),
+                        name: text.draft.file.name.clone(),
+                        place: text.place,
+                        backup: text.draft.backup(),
+                    },
+                )
+            })
+            .collect();
+        drafts.keep(
+            splat_content::recovery::key::WORLD_TEXT,
+            (!work.is_empty()).then_some(work),
+        );
+    }
+
     /// A new, empty store: the readers' own (`Held`), never a page's.
     pub(crate) fn new() -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -812,8 +885,7 @@ impl Texts {
     ///
     /// `note` is the note the act is for: the write is bound to it, whatever path it is at now.
     /// A file at the path that holds another note is not this note, and nothing is written.
-    /// `None` only for an act that gives the file its first identity or repairs a file that
-    /// cannot be read.
+    /// `None` for a plain note with a path for identity, or a file that needs repair.
     pub fn write(
         &self,
         campaign: &Campaign,

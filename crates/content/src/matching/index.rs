@@ -171,6 +171,10 @@ impl<const RANKED: bool> Index<RANKED> {
         // Keys can occur out of order. A spelling can also outlive its
         // last occurrence, so only whole words can supply corrections.
         let matches = |&i: &u32| {
+            #[cfg(any(test, feature = "test-support"))]
+            if !RANKED && !checks.is_empty() {
+                super::NAMES_TESTED.with(|n| n.set(n.get() + 1));
+            }
             checks.iter().all(|(word, corrections)| {
                 let text = self.text(i as usize);
                 text.contains(word) || corrections.iter().any(|w| super::names_lower_word(text, w))
@@ -215,6 +219,13 @@ impl<const RANKED: bool> Index<RANKED> {
 }
 
 impl SearchIndex {
+    /// Rank matching prose with the same tiers as the persisted body index.
+    pub fn text_matches(&self, typed: &Typed) -> impl Iterator<Item = (usize, super::Rank)> {
+        self.candidates(typed)
+            .into_iter()
+            .filter_map(move |at| Some((at, typed.with_text(None, self.text(at), 7)?)))
+    }
+
     /// Every match contains each significant word or one of its possible
     /// corrections. A field can only narrow that set when it checks the rank.
     pub fn matching(&self, typed: &Typed, facts: bool, limit: usize) -> Option<Vec<u32>> {

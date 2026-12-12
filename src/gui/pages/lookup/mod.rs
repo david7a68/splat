@@ -28,6 +28,7 @@ actions!(
 /// This area's GPUI-only state, kept in `root.pages.lookup`.
 #[derive(Default)]
 pub struct State {
+    pub(crate) keep_open: bool,
     /// The reader's scroll and its heading jump.
     pub(crate) jump: crate::gui::pages::world::reader::Jump,
     /// The panel's keyboard place: a press in Lookup gives it the keyboard, so its keys
@@ -182,9 +183,11 @@ pub(crate) fn has_keyboard(root: &SplatRoot, window: &Window, cx: &gpui::App) ->
 }
 
 /// A step of Lookup's own history, by key inside it or by a side button over it.
-fn press_step(root: &mut SplatRoot, step: Step, window: &Window, cx: &mut Context<SplatRoot>) {
+fn press_step(root: &mut SplatRoot, step: Step, window: &mut Window, cx: &mut Context<SplatRoot>) {
     if !root.modal_open(window, cx) {
-        root.app.lookup.go(step);
+        if !matches!(step, Step::Back) || !super::screen::return_to_tab(root, window, cx) {
+            root.app.lookup.go(step);
+        }
         cx.stop_propagation();
         cx.notify();
     }
@@ -196,6 +199,9 @@ pub(crate) fn poll(root: &mut SplatRoot, _: &mut Window, _: &mut Context<SplatRo
     // A press on a result row, or Lookup closing under its field, leaves nothing with the
     // keyboard: the root takes it back in that draw (`SplatRoot::watch_keys`).
     let app = &mut root.app;
+    if !app.lookup.open {
+        root.pages.lookup.keep_open = false;
+    }
     if app.lookup.wants_written() {
         let written = app.sessions.written(&app.timeline);
         app.lookup.set_written(written);

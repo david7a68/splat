@@ -712,6 +712,9 @@ fn strong_and_emphasis_toggle_around_the_words() {
         (Emphasis, "***«word»***", Some("**«word»**")),
         (Strong, "***«word»***", Some("*«word»*")),
         (Strong, "*«word»*", Some("***«word»***")),
+        // Ctrl+I can restore the outer marks even when there is emphasis inside.
+        (Emphasis, "«-*x*b»", Some("*«-*x*b»*")),
+        (Emphasis, "«one _two_ three»", Some("*«one _two_ three»*")),
         // B2: no selection: a pair, the caret between; an empty pair goes.
         (Strong, "a ‸b", Some("a **‸**b")),
         // A pair at an autolink’s end would change its target: only the link tells.

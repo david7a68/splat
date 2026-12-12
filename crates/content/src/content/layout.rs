@@ -123,6 +123,9 @@ pub enum FlagKind {
     /// (`list_formats::former`).
     #[serde(skip)]
     FormerRoster,
+    /// Custom sides written before the DM could choose hostility.
+    #[serde(skip)]
+    FormerSides,
 }
 
 /// The value of an [`FlagKind::Unread`] flag, where a screen looks for that one value.

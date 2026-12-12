@@ -5,9 +5,8 @@
 //! which writes only while the tile is as held, so the result and its Undo are the page's. When
 //! the tile changed since (a sync), the dialog stays open and says so, with `Keep editing` (the
 //! hold now holds the tile as it is, so a second Save replaces those settings) and `Discard`;
-//! when the tile is gone, only `Discard`. `Cancel` and Escape write nothing. The form is small,
-//! so its words stay unsaved until its own `Save` (AGENTS.md, Saved work stays saved). The
-//! mode holds one dialog. Section settings can open from Play with a list of headings.
+//! when the tile is gone, only `Discard`. `Cancel` and Escape discard the local edit. An
+//! interruption keeps it for the next time this same form opens. Only Save changes the file.
 use super::{Form, arrange, tabs, tile, tiles};
 use crate::design::memo::{Revised, Revision};
 use crate::gui::theme::{Density, Type, colors};
@@ -19,6 +18,9 @@ use crate::screen::{
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FocusHandle, IntoElement, ParentElement, Styled, Window, div};
 
+mod recovery;
+pub(super) use recovery::{Edits, Field};
+
 /// The settings dialog open, as the mode holds it now (for drawing).
 fn shown(root: &SplatRoot) -> Option<&Open> {
     match root.pages.screen.mode.last().form()? {
@@ -27,7 +29,7 @@ fn shown(root: &SplatRoot) -> Option<&Open> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialOrd, Ord, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) enum SettingsKind {
     Section,
     QuickActions,
@@ -154,6 +156,9 @@ fn draft_mut<'r>(
     cx: &gpui::App,
 ) -> Option<DraftMut<'r>> {
     let open = current(root, owner, window, cx)?;
+    if matches!(open.refused, Some(Reason::Changed | Reason::Gone)) {
+        return None;
+    }
     open.refused = None;
     Some(match &mut open.draft {
         Draft::Section(draft, _) => DraftMut::Section(draft.settings_mut()),
@@ -188,6 +193,7 @@ pub(super) fn on_draft<E: ?Sized + 'static>(
     cx.listener(move |root, event: &E, window, cx| {
         if let Some(draft) = draft_mut(root, owner, window, cx) {
             change(draft, event);
+            root.pages.screen.edited();
         }
         cx.notify();
     })
@@ -197,7 +203,7 @@ pub(super) fn on_draft<E: ?Sized + 'static>(
 /// while that is said.
 pub(crate) struct Open {
     title: String,
-    grid: GridId,
+    field: Field,
     owner: Revision,
     draft: Draft,
     refused: Option<Reason>,
@@ -205,16 +211,14 @@ pub(crate) struct Open {
 
 impl Open {
     pub(super) fn grid(&self) -> &GridId {
-        &self.grid
+        self.field.grid()
     }
 
     pub(super) fn opens_in_play(&self) -> bool {
         matches!(
             self.draft,
-            Draft::Section(
-                SectionDraft::Add { .. } | SectionDraft::Change(_),
-                SectionForm::Headings(_)
-            ) | Draft::QuickActions(_)
+            Draft::Section(SectionDraft::Add { .. } | SectionDraft::Change(_), _)
+                | Draft::QuickActions(_)
         )
     }
 
@@ -254,7 +258,7 @@ pub(super) fn open(
     let Some(draft) = draft else {
         return false;
     };
-    show(root, key.grid(), title, draft, window, cx)
+    show(root, Field::tab(key, kind), title, draft, window, cx)
 }
 
 /// The settings loop starts from the tile or tab held at the moment the chooser opens.
@@ -270,19 +274,21 @@ pub(super) fn choose_section(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let grid = match target {
-        SectionFor::NewTile(grid) if arrange::acts_on(root, window, cx, grid.grid()) => grid.grid(),
+    let field = match target {
+        SectionFor::NewTile(grid) if arrange::acts_on(root, window, cx, grid.grid()) => {
+            Field::NewSection(grid.grid().clone())
+        }
         SectionFor::Add(tile)
             if tile::plays_on(root, window, cx, tile.grid())
                 && tabs::can_leave(root, tile, window, cx) =>
         {
-            tile.grid()
+            Field::AddSection(tile.grid().clone(), tile.tile().clone())
         }
         SectionFor::Change(tab)
             if tile::plays_on(root, window, cx, tab.grid())
                 && tabs::can_leave(root, tab.tile_key(), window, cx) =>
         {
-            tab.grid()
+            Field::tab(tab, SettingsKind::Section)
         }
         _ => return,
     };
@@ -328,7 +334,7 @@ pub(super) fn choose_section(
     };
     show(
         root,
-        grid,
+        field,
         title,
         Draft::Section(draft, SectionForm::Headings(kit::KeyList::default())),
         window,
@@ -386,7 +392,7 @@ pub(super) fn quick_settings(
         {
             show(
                 root,
-                target.grid(),
+                Field::tab(&target, SettingsKind::QuickActions),
                 "Quick actions".to_owned(),
                 Draft::QuickActions(pending),
                 window,
@@ -399,19 +405,21 @@ pub(super) fn quick_settings(
 
 fn show(
     root: &mut SplatRoot,
-    grid: &GridId,
+    field: Field,
     title: String,
     draft: Draft,
     window: &Window,
     cx: &gpui::App,
 ) -> bool {
-    super::mode(root, window, cx).open(Form::Settings(Open {
+    let mut form = Form::Settings(Open {
         title,
-        grid: grid.clone(),
+        field,
         owner: Revised::new(()).revision(),
         draft,
         refused: None,
-    }))
+    });
+    root.pages.screen.resume(&mut form);
+    super::mode(root, window, cx).open(form)
 }
 
 /// Why a dialog's commit was refused, in its words; `thing` names its target (`tile`, `grid`).
@@ -702,7 +710,7 @@ fn save(
     };
     match result {
         Ok(result) => {
-            mode.close();
+            root.pages.screen.finish_edit(&ground, &root.app.screen);
             if matches!(result, crate::screen::Committed::Written) {
                 root.pages.screen.arrange.reveal = added;
             }

@@ -131,6 +131,11 @@ fn encounter_run_live() {
     assert_eq!(also.len(), 1, "Ctrl+click adds {other} as a target");
     // The mark has its own place in the row: it covers neither the initiative nor the name.
     let mark = shell.bounds("Half damage for Ember Cultist").unwrap();
+    shell.screen_reader();
+    let half = |shell: &mut Shell| {
+        shell.accessible("CheckBox", "Half damage for Ember Cultist")["toggled"].clone()
+    };
+    assert_eq!(half(&mut shell), "False");
     let number = shell.bounds("Initiative of Ember Cultist").unwrap();
     let name = shell.bounds("Name of Ember Cultist").unwrap();
     for (covered, under) in [("the initiative", number), ("the name", name)] {
@@ -145,7 +150,9 @@ fn encounter_run_live() {
         (also.clone(), [selected].into(), selected),
         "the mark halves its row and keeps the targets"
     );
+    assert_eq!(half(&mut shell), "True");
     shell.click("Half damage for Ember Cultist");
+    assert_eq!(half(&mut shell), "False");
     assert_eq!(targets(&mut shell), (also, Default::default(), selected));
     shell.press("escape");
     shell.click("Ember Cultist");
@@ -404,7 +411,6 @@ fn encounter_run_live() {
     // new number are one step, one Log line and one Undo step, on Enter.
     shell.click("Ember Cultist");
     shell.update_app(|app| app.encounters.run_mut().unwrap().panel = Panel::Record);
-    shell.settle();
     let counts = |shell: &mut Shell| shell.read_run(|run| (run.step_count(), run.state.log.len()));
     let (steps, lines) = counts(&mut shell);
     shell.click("Current HP");
@@ -474,7 +480,7 @@ fn encounter_run_live() {
 /// The live run at the smallest window.
 #[test]
 fn encounter_run_small() {
-    let mut shell = Shell::sized("encounter-run", Seed::Campaign, 960.0, 640.0);
+    let mut shell = Shell::small("encounter-run", Seed::Campaign);
     open_saved(&mut shell, RUN);
     shell.update_app(|app| {
         if let Some(run) = app.encounters.run_mut() {
@@ -490,7 +496,6 @@ fn encounter_run_small() {
     shell.update_app(|app| {
         app.encounters.run_mut().unwrap().offer_for_test(10);
     });
-    shell.settle();
     assert!(shell.has_target("If it hits: put 10 damage in Amount"));
     shell.capture("encounter-run__05c-hit-offer__960x640");
     shell.press("e");
@@ -511,7 +516,6 @@ fn encounter_run_small() {
     // Redo beside Undo at the smallest window: after one Undo, a whole target clear of Next turn.
     shell.press("enter");
     shell.update_app(|app| app.encounters.run_mut().unwrap().undo());
-    shell.settle();
     let redo = shell.read_app(|app| app.encounters.run().unwrap().redo_label());
     let redo = shell
         .bounds(&redo.expect("a step to redo"))
@@ -565,7 +569,6 @@ fn encounter_run_small() {
         run.state.participants[row].definition = std::sync::Arc::new(entry);
         cx.notify();
     });
-    shell.settle();
     let hidden = crate::gui::kit::probe::find_in_view("Cast Ashfall").is_none_or(|(cast, view)| {
         view.size.height < cast.size.height || cast.top() >= view.bottom()
     });
@@ -592,7 +595,6 @@ fn encounter_run_small() {
     shell.press("enter");
     assert_eq!(ember(&mut shell).as_deref(), Some("Ashfall"), "Enter casts");
     shell.update_and_notify(|root| root.app.encounters.run_mut().unwrap().undo());
-    shell.settle();
     assert_eq!(ember(&mut shell), None);
     let blank = crate::gui::pages::sessions::tests::run_blank(&mut shell);
     shell.click_at(blank);
@@ -659,7 +661,6 @@ fn encounter_run_setup() {
         run.select(at);
         run.panel = Panel::Record;
     });
-    shell.settle();
     if participant(&mut shell, &players[0])
         .initiative_bonus
         .is_none()
@@ -768,7 +769,6 @@ fn encounter_run_setup() {
     // to the tagged row nor ends with the tag's step.
     shell.click(&a);
     shell.update_app(|app| app.encounters.run_mut().unwrap().panel = Panel::Record);
-    shell.settle();
     shell.type_in("DM note", "Watch the door");
     let first = a.clone();
     let a = b.clone();
@@ -845,7 +845,7 @@ fn encounter_run_setup() {
         format!("Rolled HP ({dice})"),
         "Change NPC and roll mode".to_owned(),
     ] {
-        let at = small.bounds(&item).unwrap();
+        let at = small.expect_unclipped(&item);
         assert!(
             at.right() <= px(960.0) && splitter.is_none_or(|bar| !at.intersects(&bar)),
             "{item} is whole and clear of the splitter: {at:?} {splitter:?}"
@@ -853,15 +853,12 @@ fn encounter_run_setup() {
     }
     small.press("escape");
     small.press("ctrl-k");
-    small.settle();
     assert!(small.lookup_open() && small.read_run(|run| run.hide_panel));
     small.click("Prep");
-    small.settle();
     assert!(!small.lookup_open());
     assert_eq!(small.read_run(|run| run.panel), Panel::Encounter);
     small.expect_bounds("id:run-back-to-creature", "the requested panel is visible");
     small.click("Brannoch Vale");
-    small.settle();
     assert_eq!(small.read_run(|run| run.panel), Panel::Reference);
     small.capture("encounter-run__12e-setup-card__960x1080");
     let skill = small
@@ -1019,7 +1016,6 @@ fn encounter_run_setup() {
     // On arrival, Correct's two fields take the values one at a time, then Shift+A.
     shell.click(&late);
     shell.update_app(|app| app.encounters.run_mut().unwrap().panel = Panel::Record);
-    shell.settle();
     shell.click_through(&["Enter Current HP", "Current HP"]);
     shell.press("ctrl-a backspace");
     shell.type_text("9");
@@ -1108,6 +1104,25 @@ fn run_end_undo_and_close() {
         "Pause fight saves the fight in one step"
     );
     assert_ne!(shell.page(), Page::Run);
+
+    // The fight itself can save even when the local draft cannot.
+    drop(shell);
+    let mut blocked = Shell::new("run-pause-draft", Seed::Campaign);
+    open_saved(&mut blocked, RUN);
+    blocked.block_campaign_drafts();
+    blocked.update_and_notify(|root| {
+        let run = root.app.encounters.run_mut().unwrap();
+        run.note_fields
+            .insert(run.state.participants[0].key.clone(), "Hold here".into());
+    });
+    blocked.click_through(&["Run options", "Pause fight"]);
+    assert!(closing(&mut blocked));
+    assert!(blocked.has_text(|text| text.contains("could not save this run’s draft")));
+    blocked.capture("run-pause-draft__01-draft-not-saved__1200x800");
+    blocked.click("Keep running");
+    assert!(blocked.read_run(|run| run.note_fields.values().any(|words| words == "Hold here")));
+    blocked.click_through(&["Run options", "Pause fight", "Close and lose changes"]);
+    assert!(!blocked.read_app(|app| app.encounters.has_run()));
 }
 
 /// On another page the strip keeps the turn; Next turn there moves it, and Back to fight returns.
@@ -1121,11 +1136,9 @@ fn run_strip_on_another_page() {
     let round = shell.read_run(|run| run.state.round);
     for back in ["Back to Encounters", "id:nav-Encounters"] {
         shell.click(back);
-        shell.settle();
         assert_eq!(shell.page(), Page::Encounters);
         shell.expect_no_target("id:nav-run", "Run belongs to Encounters");
         shell.click("id:run-strip-back");
-        shell.settle();
         assert_eq!(shell.page(), Page::Run);
         assert_eq!(current_name(&mut shell), turn);
         assert_eq!(shell.read_run(|run| run.state.round), round);
@@ -1207,7 +1220,6 @@ fn run_loot() {
     );
     shell.capture("run-loot__03-loot-rolled__1200x800");
     shell.click("Veilglass Lantern");
-    shell.settle();
     assert!(shell.lookup_open(), "a reward opens beside the result");
     assert_eq!(
         shell.lookup_entry_name().as_deref(),
@@ -1372,7 +1384,6 @@ fn run_sync_conflict() {
     );
     assert!(!shell.shows_text(&notice));
     shell.update_app(|app| app.encounters.simulate_read("Brannoch Vale", 3));
-    shell.settle();
     assert!(
         shell.shows_text(&notice),
         "the notice says {notice:?}: {:?}",
@@ -1447,7 +1458,6 @@ fn run_sync_conflict() {
             .simulate_sync_conflict("Oren Thistlewick");
         cx.notify();
     });
-    wide.settle();
     let (reminders, words) = reminders_shown(&current).unwrap_or_else(|| {
         panic!(
             "the reminders show at 1920: {:?}",
@@ -1486,7 +1496,7 @@ fn run_sync_conflict() {
          conflict {conflict:?} and Undo {undo:?}"
     );
     // The same panel at 960x640.
-    let mut small = Shell::sized("run-sync-conflict", Seed::Campaign, 960.0, 640.0);
+    let mut small = Shell::small("run-sync-conflict", Seed::Campaign);
     signed_in_run(&mut small);
     small.update(|root, _, _| {
         root.app.encounters.simulate_sync_conflict("Brannoch Vale");
@@ -1782,10 +1792,10 @@ fn run_arrivals_add_tie_and_drag() {
         .center();
     let list = shell.bounds(&row).expect("the initiative row").center();
     shell.hold_and_move(grip, list);
-    assert!(shell.update(|_, _, cx| cx.has_active_drag()), "a drag held");
+    assert!(shell.inspect(|cx| cx.has_active_drag()), "a drag held");
     shell.press("escape");
     assert!(
-        !shell.update(|_, _, cx| cx.has_active_drag()),
+        !shell.inspect(|cx| cx.has_active_drag()),
         "Escape ends a held group drag"
     );
     shell.release(list);
@@ -1820,6 +1830,13 @@ fn run_arrivals_add_tie_and_drag() {
             .expect("a total that is not a number waits")
     });
     let blocked = format!("{first} cannot join now {waits}");
+    shell.screen_reader();
+    assert!(
+        shell.accessible("Label", &blocked)["description"]
+            .as_str()
+            .is_some_and(|words| words.contains("Fight after: ")),
+        "the handle names the reason and describes the fight after the group joins"
+    );
     shell.expect_no_target(
         &format!("Drag {first} to the initiative list"),
         "a waiting group offers no drag",
@@ -2016,7 +2033,7 @@ fn run_effects_on_rows() {
     shell.click("Copy log");
     let (name, log) = shell.read_run(|run| (run.name.clone(), run.state.log.clone()));
     assert!(log.len() > 1, "a Log of several lines");
-    let copied = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    let copied = shell.clipboard_text();
     assert_eq!(
         copied.as_deref(),
         Some(format!("{name}\n\n{}", log.join("\n")).as_str()),
@@ -2040,12 +2057,7 @@ fn run_effects_on_rows() {
     assert!(!said(&mut shell), "the next step ends it");
     // An official condition on a row opens its rule in Lookup, beside the run.
     shell.press("ctrl-k");
-    for _ in 0..200 {
-        if shell.read_app(|app| app.lookup.index().is_some()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-    }
+    shell.expect_index();
     shell.press("escape");
     add(&mut shell, "Blinded");
     shell.click("Rule: Blinded");
@@ -2078,7 +2090,6 @@ fn run_effects_on_rows() {
     };
     // The page has the keyboard (in Amount, Ctrl+Z and Ctrl+Shift+Z are the field's own).
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
-    shell.settle();
     shell.press("u");
     assert!(!shield(names()), "U takes the effect off the row");
     // The run's history keys leave the keyboard where it was, so they work in a row: U again
@@ -2185,6 +2196,8 @@ fn run_effects_on_rows() {
     );
     // A row's initiative field closes on Escape and on a click away, leaving the total.
     let open_total = |shell: &mut Shell| shell.read_run(|run| run.live_initiative);
+    shell.screen_reader();
+    shell.accessible("Button", "Change initiative for Ember Cultist");
     shell.click("Change initiative for Ember Cultist");
     assert!(
         open_total(&mut shell).is_some(),
@@ -2233,7 +2246,6 @@ fn run_effects_on_rows() {
     // its caster concentrates on it, as one step with a Log line and Undo. An unrelated step
     // after it is its own.
     shell.update_and_notify(|root| root.app.encounters.run_mut().unwrap().panel = Panel::Reference);
-    shell.settle();
     let on = |shell: &mut Shell| {
         let p = participant(shell, "Ember Cultist");
         (p.concentrates(), p.conc_spell().map(str::to_owned))

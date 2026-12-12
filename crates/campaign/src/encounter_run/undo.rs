@@ -4,7 +4,7 @@
 //! log for each step, so the file keeps each state as its differences from the state after the
 //! step: the rows that differ and the log lines that differ. The rest of a state is small, and
 //! is kept whole.
-use super::{Found, Participant, Phase, State};
+use super::{Found, Participant, Phase, Sides, State};
 use crate::content::{Entry, Fields};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -73,6 +73,8 @@ struct Step {
     random: Random,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     loot: BTreeMap<String, Vec<Found>>,
+    #[serde(default, skip_serializing_if = "Sides::is_empty")]
+    sides: Sides,
 }
 
 /// A log as its difference from the log after the step: the same first `keep` lines, then
@@ -231,6 +233,7 @@ impl Step {
             last_change,
             random,
             loot,
+            sides,
             roll_results: _,
             cast: _,
         } = before;
@@ -261,6 +264,7 @@ impl Step {
             last_change: last_change.clone(),
             random: random.clone(),
             loot: loot.clone(),
+            sides: sides.clone(),
         }
     }
 
@@ -305,6 +309,7 @@ impl Step {
                 owned(&self.last_change),
                 owned(&self.random),
                 owned(&self.loot),
+                owned(&self.sides),
             ])
             .fold(0, usize::saturating_add)
     }
@@ -335,8 +340,9 @@ impl Step {
                 None => kept.clone(),
             })
             .collect();
-        let state = State {
+        let mut state = State {
             participants,
+            sides: self.sides,
             order: self.order,
             cursor: self.cursor,
             round: self.round,
@@ -348,6 +354,7 @@ impl Step {
             roll_results: BTreeMap::new(),
             cast: None,
         };
+        state.keep_sides();
         super::valid_state(&state).then_some(state)
     }
 }

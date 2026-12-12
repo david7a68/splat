@@ -52,6 +52,9 @@ pub(super) fn list(
             .hint("Reload campaign settings from disk")
             .blocked(blocked)
             .on_click(kit::clicked(cx, |root| {
+                if !root.can_leave_campaign() {
+                    return;
+                }
                 root.app.campaigns.reload_from_disk();
                 root.pages.settings.scan = None;
             }))
@@ -140,7 +143,9 @@ pub(super) fn list(
                     .name(format!("Make {} the active campaign", campaign.name))
                     .blocked(unwritable)
                     .on_click(kit::clicked(cx, move |root| {
-                        root.app.campaigns.open_campaign(campaign_id);
+                        if root.can_leave_campaign() {
+                            root.app.campaigns.open_campaign(campaign_id);
+                        }
                     })),
             );
         }
@@ -415,17 +420,22 @@ pub(crate) fn save_details_key(root: &mut SplatRoot) -> bool {
 
 /// Editing this campaign in place keeps its drafts. An add, another campaign or a
 /// new location can change the folder those drafts belong to.
-fn form_lock(root: &SplatRoot) -> Option<&'static str> {
+fn editing_in_place(root: &SplatRoot) -> bool {
     let campaigns = &root.app.campaigns;
-    if root.app.page == crate::Page::Campaign
+    root.app.page == crate::Page::Campaign
         && campaigns.active_campaign().is_some_and(|active| {
             campaigns.editing() == Some(active.id)
                 && active.path == std::path::Path::new(campaigns.form_words().1.trim())
         })
-    {
-        campaigns.list_lock(crate::campaigns::Campaigns::link_lock(
-            root.app.blocked_campaign_edit(),
-        ))
+}
+
+fn form_lock(root: &SplatRoot) -> Option<&'static str> {
+    if editing_in_place(root) {
+        root.app
+            .campaigns
+            .list_lock(crate::campaigns::Campaigns::link_lock(
+                root.app.blocked_campaign_edit(),
+            ))
     } else {
         list_lock(root)
     }
@@ -436,7 +446,7 @@ fn commit(root: &mut SplatRoot) {
     if root.app.campaigns.form_reason_words().is_some() || form_lock(root).is_some() {
         return;
     }
-    if root.app.campaigns.commit_form() {
+    if (editing_in_place(root) || root.can_leave_campaign()) && root.app.campaigns.commit_form() {
         root.pages.settings.add_open = false;
     }
 }
@@ -536,7 +546,7 @@ pub(crate) fn form_error_inline(
             Button::secondary("campaign-register-new", "Register as a new campaign")
                 .blocked(list_lock(root).or(name.trim().is_empty().then_some("Type a name first.")))
                 .on_click(kit::clicked(cx, |root| {
-                    if list_lock(root).is_none() {
+                    if list_lock(root).is_none() && root.can_leave_campaign() {
                         root.app.campaigns.register_copy_now();
                     }
                 })),
@@ -557,7 +567,7 @@ pub(crate) fn remove_dialog(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Op
             .destructive(
                 Button::destructive("remove-campaign-confirm", "Remove from Splat").on_click(
                     kit::clicked(cx, |root| {
-                        root.app.campaigns.remove_confirmed();
+                        if root.can_leave_campaign() { root.app.campaigns.remove_confirmed(); }
                     }),
                 ),
             )

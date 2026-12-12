@@ -37,6 +37,7 @@ use splat_party::combat_sync;
 mod commands;
 #[cfg(test)]
 mod content_integration_tests;
+mod recovery;
 use splat_content_ui::content_workspace;
 use splat_content_ui::copy_dialog;
 use splat_sessions_ui::credentials;
@@ -199,6 +200,7 @@ struct Splat {
     old_session: bool,
     art: art::Loader,
     ui_store: ui_state::Store,
+    recovery: recovery::Recovery,
     /// The active campaign's DM screen, as read from its file.
     screen: screen::DmScreen,
     /// What the UI state keeps for the DM screen: the row height and the grid shown.
@@ -244,6 +246,7 @@ impl Default for Splat {
             old_session: false,
             art: Default::default(),
             ui_store: ui_state::Store::user(),
+            recovery: Default::default(),
             screen: Default::default(),
             screen_kept: Default::default(),
             plan_asker: None,
@@ -295,6 +298,8 @@ enum CloseWork {
     Page(Page),
     Run,
     Sync,
+    PartySync,
+    Recovery,
     Background,
 }
 
@@ -569,12 +574,13 @@ impl Splat {
     fn restore(&mut self) -> ui_state::UiState {
         self.started = true;
         let saved = self.ui_store.load();
+        let active = self.campaigns.active_campaign();
+        self.recovery.open(&self.ui_store, active.as_ref());
         self.touchpad_speed = saved.touchpad_speed;
         self.sessions.restored_session = saved.playing;
         self.sessions.party_bar = saved.party_bar;
         self.sessions.list_hidden = saved.session_list_hidden;
         self.screen_kept = saved.dm_screen.clone();
-        let active = self.campaigns.active_campaign();
         // With no page kept (a first launch), the app opens on Encounters, which with no
         // campaign is the no-campaign state and its Add campaign.
         self.page = saved
@@ -629,6 +635,15 @@ impl Splat {
         }
     }
 
+    fn road_fight(&mut self, fact: &timeline::RunFact) -> sessions::page::RoadFight {
+        sessions::page::RoadFight {
+            source: self.encounters.run().and_then(encounter_run::Run::source),
+            name: fact.name.clone(),
+            targets: self.encounters.plan_kept().names,
+            runs: self.encounters.saved_runs(),
+        }
+    }
+
     /// F9, W5-D1: a fight that enters the Timeline now, from a plan line that a journey's check
     /// wrote, is played at that check (`Sessions::road_at_begin`). Else it goes after the
     /// session's last event as any fight does, and the run's notice line says why.
@@ -645,8 +660,9 @@ impl Splat {
             return None;
         }
         let session = self.sessions.current();
+        let fight = self.road_fight(fact);
         self.sessions
-            .road_at_begin(&self.timeline, session, &fact.name)?
+            .road_at_begin(&self.timeline, session, &fight)?
             .inspect_err(|why| self.tell_run(why.words()))
             .ok()
     }
@@ -655,9 +671,10 @@ impl Splat {
     /// (`Sessions::confirm_road`).
     fn confirm_road(&mut self, fact: &timeline::RunFact, mark: &timeline::checks::RoadMark) {
         let session = self.sessions.current();
+        let fight = self.road_fight(fact);
         if let Some(why) =
             self.sessions
-                .confirm_road(&mut self.timeline, session, fact.id, &fact.name, mark)
+                .confirm_road(&mut self.timeline, session, fact.id, &fight, mark)
         {
             self.tell_run(why.words());
         }
@@ -759,6 +776,9 @@ impl Splat {
     }
 
     fn blocked_switch(&self) -> Option<&'static str> {
+        if self.recovery.would_lose_campaign() {
+            return Some("Save your drafts before changing campaigns.");
+        }
         self.campaign_lock(
             self.encounters.dirty() || self.sessions.holds_campaign() || self.timeline.unsaved(),
         )
@@ -887,7 +907,7 @@ impl Splat {
         if self.party.unconfirmed() {
             items.push((
                 "D&D Beyond has not confirmed a change made on the Party page.".to_owned(),
-                CloseWork::Page(Page::Party),
+                CloseWork::PartySync,
             ));
         }
         if let Some(name) = self.encounters.run_not_saved() {
@@ -917,6 +937,7 @@ impl Splat {
                 CloseWork::Background,
             ));
         }
+        self.check_recovery(&mut items);
         items
     }
 
@@ -946,11 +967,13 @@ impl Splat {
         if items
             .iter()
             .any(|(_, work)| matches!(work, CloseWork::Session(_)))
-            && !self.sessions.save_for_close()
+            && !self.sessions.save_for_close(items.iter().any(|(_, work)| {
+                matches!(work, CloseWork::Session(sessions::page::CloseWork::Form))
+            }))
         {
             return false;
         }
-        self.unsaved_items().is_empty()
+        true
     }
 
     /// Go to `page`, on `tab` when it has one: where a draft is kept.
@@ -1307,6 +1330,7 @@ impl Splat {
         let c = colors();
         let _ = connection;
         let mut statuses = vec![self.settings.rail_status()];
+        statuses.extend(self.recovery.status());
         for (dirty, word) in [
             (self.library.dirty(), LIBRARY_DRAFT),
             (
@@ -1386,7 +1410,12 @@ impl Splat {
         if !self.encounters.has_run() {
             return false;
         }
-        self.encounters.run_reads();
+        let planned = self
+            .sessions
+            .tonight_groups(self.encounters.plan_fights_revision(), || {
+                self.encounters.plan_kept().names
+            });
+        self.encounters.run_reads(planned);
         let party = &self.party;
         let copy = self.encounters.run_copy_label();
         if let Some(run) = self.encounters.run_mut() {
@@ -1481,7 +1510,7 @@ impl Splat {
             self.page = Page::Library;
         }
         if let Some(id) = dialog.add_to_draft.take() {
-            self.encounters.add_to_draft(id);
+            self.encounters.add_copy_to_draft(id, dialog.name().trim());
         }
         if let Some((made, name)) = dialog.made.take() {
             self.library
@@ -1652,8 +1681,8 @@ impl Splat {
             self.campaign_content.refresh_destination(&campaign.path);
             self.lookup.refresh();
         }
-        if let Some(name) = self.encounters.saved_for_plan.take() {
-            self.sessions.add_to_plan(&name);
+        if let Some(link) = self.encounters.saved_for_plan.take() {
+            self.sessions.add_saved_to_plan(link);
         }
         if let Some((old, new)) = self.encounters.renamed_group.take() {
             self.sessions.rename_links(&old, &new);
@@ -1699,7 +1728,6 @@ impl Splat {
             Some(_) => {}
             None => self.encounters.forget_plan_refusal(),
         }
-        self.encounters.planned_groups = self.sessions.tonight_links();
         // The editor's way back belongs to its route: leaving the editor another way ends it.
         if self.page != Page::Encounters {
             self.encounters.end_session_route();
@@ -2033,6 +2061,14 @@ impl Splat {
         self.old_session = self.sessions.current_dated().is_some();
         let fact = self.encounters.run().map(encounter_run::Run::timeline_fact);
         if fact != self.run_fact {
+            // A failed first write may be the only record of this run’s event.
+            // Restore it before record_change decides whether to add a new one.
+            if self.run_fact.is_none()
+                && let Some(drafts) = self.recovery.drafts_mut()
+                && drafts.campaign() == self.campaigns.active_id()
+            {
+                self.timeline.recover(drafts);
+            }
             match &fact {
                 Some(fact) => {
                     let road = self.road_of_entering_fight(fact);

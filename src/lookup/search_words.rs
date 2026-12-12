@@ -76,6 +76,11 @@ impl Lookup {
                 self.show_typed(Landing::Entry(position));
                 self.reader.show_heading(heading);
             }
+            Some(Hit::Heading(at, n)) => {
+                let heading = self.index.as_ref().unwrap().items[at].headings[n].clone();
+                self.show_typed(Landing::Entry(at));
+                self.reader.show_heading(Some(heading));
+            }
             Some(Hit::Written(top)) => self.show_typed(Landing::Written(top)),
             None => self.show_nothing_typed(),
         }

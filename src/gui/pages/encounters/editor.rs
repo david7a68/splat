@@ -22,7 +22,7 @@ use splat_encounters_ui::encounters::ResultSort;
 use splat_encounters_ui::encounters::model::DuplicateRepair;
 use splat_encounters_ui::encounters::model::{
     AddView, ChangesOf, EditorView, GroupAt, HeadAct, OwnedAct, PartyButton, ResultRow, Roster,
-    RosterAct, RosterRow, RosterView, UnusedCreature,
+    RosterAct, RosterRow, RosterView, UnusedCreature, encounter_loot_key,
 };
 
 /// What the search offers besides its results: creatures of unused packages (`Use it`) and the
@@ -119,7 +119,7 @@ pub(super) fn render(
         (Some(roster), Some(add), false) => {
             super::common::scroll_owner(root, false, view.draft.as_u128());
             let roster_scroll = root.pages.encounters.roster_scroll.clone();
-            let key = format!("encounter:{}", roster.loot.owner);
+            let key = encounter_loot_key(roster.loot.owner);
             let new_group = owned
                 .as_ref()
                 .is_some_and(|groups| groups.cards.iter().any(|card| card.focus));
@@ -1207,6 +1207,13 @@ fn row_form(
         .gap(XS)
         .pb(S)
         .child(side_row)
+        .children(super::common::hostility(
+            root,
+            format!("roster-side:{key}"),
+            None,
+            &form.side,
+            cx,
+        ))
         .child(values)
         .child(kit::help(form.help))
 }
@@ -1511,23 +1518,20 @@ pub(super) fn roster_drop(
 ) -> AnyElement {
     let page = cx.entity().downgrade();
     let place = kit::target(div().id(id).size_full().child(pane), format!("id:{id}"));
-    kit::drag::target(
+    kit::drag::target_with_feedback(
         place,
         move |entry: &kit::drag::Entry, cx: &gpui::App| {
-            page.upgrade().is_some_and(|page| {
-                page.read(cx)
-                    .app
-                    .encounters
-                    .drop_adds(roster, entry)
-                    .is_some()
-            })
+            page.upgrade()?
+                .read(cx)
+                .app
+                .encounters
+                .drop_adds(roster, entry)?;
+            Some(kit::drag::Mark::Into)
         },
-        |_| kit::drag::Mark::Into,
         cx.listener(
             move |root: &mut SplatRoot, entry: &kit::drag::Entry, _, cx| {
-                if root.app.encounters.add_dropped(roster, entry) {
-                    cx.notify();
-                }
+                root.app.encounters.add_dropped(roster, entry);
+                cx.notify();
             },
         ),
     )

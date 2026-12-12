@@ -22,6 +22,7 @@ use splat::content::{
     list_formats::Column,
     overrides::{Overrides, Resolved},
     row_count::{self, RowCount},
+    sides::{self, Role, Sides},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -342,6 +343,8 @@ mod history;
 pub mod model;
 #[path = "encounters/reading.rs"]
 mod reading;
+#[path = "encounters/recovery.rs"]
+mod recovery;
 #[path = "encounters/results_key.rs"]
 mod results_key;
 #[path = "encounters/run_settings_view.rs"]
@@ -383,6 +386,10 @@ struct Slot {
 }
 
 impl Slot {
+    fn uses_side(&self, side: &str) -> bool {
+        self.side.trim() == side || self.side_now().trim() == side
+    }
+
     fn definition<'a>(&self, catalogue: &'a Catalogue) -> Option<&'a Entry> {
         let id = catalogue.resolve_ref(self.creature.as_ref()?).ok()?;
         Some(&catalogue.entries.get(&id)?.entry)
@@ -846,12 +853,15 @@ fn roster_fault_reason(path: &str, faults: &[RosterFault]) -> Option<String> {
     })
 }
 
+#[derive(Serialize, Deserialize)]
 struct Draft {
+    #[serde(skip)]
     recovery: disk::Recovery,
     id: Uuid,
     path: String,
     /// Whether this encounter was ever saved (R37): `New` from `Draft::new`, `Saved` from
     /// `Draft::open` and the first successful save. Its own fact, not `baseline`.
+    #[serde(with = "recovery::Origin")]
     origin: design::save_row::DraftOrigin,
     baseline: Option<String>,
     source: String,
@@ -859,13 +869,22 @@ struct Draft {
     setup: Setup,
     /// What the DM reads to the table, and their notes: the note's own text, a document of its
     /// own (layout PR 9b).
+    #[serde(
+        serialize_with = "recovery::words",
+        deserialize_with = "recovery::document"
+    )]
     body: TextDraft,
     saved_name: String,
     saved_setup: Setup,
     /// The saved text, with its revision (layout PR 9b-C): `dirty` compares two revisions on a
     /// quiet frame.
+    #[serde(
+        serialize_with = "recovery::words",
+        deserialize_with = "recovery::saved"
+    )]
     saved_body: Revised<String>,
     /// The last answer of the body's compare with the saved one.
+    #[serde(skip)]
     same_body: KeptCompare,
     /// The note's `## Loot` list, one line each, kept apart from `body` while this owns it.
     loot: Vec<String>,
@@ -875,6 +894,7 @@ struct Draft {
     loot_owned: bool,
     /// The heading after the note's Loot section, so a save puts the list back in its place.
     loot_before: Option<String>,
+    #[serde(skip)]
     flags: Vec<splat::content::layout::Flag>,
     /// The groups that belong to this encounter. They are built here and saved with it.
     groups: Vec<GroupDraft>,
@@ -884,18 +904,29 @@ struct Draft {
     /// The group that takes what the search adds, by its path. With none, the roster does.
     add_to: Option<String>,
     /// A group just made, whose name takes the keyboard.
+    #[serde(skip)]
     focus_group: Option<String>,
     /// A creature just went to the group the DM chose, so that group comes into view.
+    #[serde(skip)]
     reveal_group: bool,
     /// The last save wrote a group, even if it then stopped, so the campaign needs a new read.
+    #[serde(skip)]
     groups_written: bool,
     /// Results just made (a group detached from this draft, a replacement of missing roster
     /// rows), each with what its Undo gives back. The draft keeps none: the page moves each into
     /// its store (`Encounters::record_editor_results`), which issues its order and holds it with
     /// its ticket, so an Undo applies only its own data.
+    #[serde(skip)]
     new_results: Vec<DraftUndo>,
+    // A side introduced by Add can be shared by later Adds. Its default belongs
+    // to this draft until Save or the last row that uses it goes away on Undo.
+    #[serde(skip)]
+    added_sides: Mapping,
+    #[serde(skip)]
+    drop_refusal: Option<model::RefusedDrop>,
     /// A Save ended this draft's results (FC3: after a Save a replacement's Undo would make a
     /// draft that differs from the file while it looks like it; a removed group is written).
+    #[serde(skip)]
     results_ended: bool,
     /// This draft's content, as the owner of its results: a fresh one at each open, kept by a
     /// clone, so a discarded draft and the clean draft that replaces it (same note, same `id`)
@@ -936,6 +967,8 @@ impl Draft {
             reveal_group: false,
             groups_written: false,
             new_results: Vec::new(),
+            added_sides: Mapping::new(),
+            drop_refusal: None,
             results_ended: false,
             results_key: results_key::ResultsKey::new(),
         }
@@ -985,6 +1018,8 @@ impl Draft {
             reveal_group: false,
             groups_written: false,
             new_results: Vec::new(),
+            added_sides: Mapping::new(),
+            drop_refusal: None,
             results_ended: false,
             results_key: results_key::ResultsKey::new(),
         })
@@ -1015,14 +1050,39 @@ impl Draft {
     /// roster, or the removed group.
     fn undo_result(&mut self, undo: &DraftUndo) {
         match undo {
+            DraftUndo::Added { rows, .. } => {
+                let keys: std::collections::HashSet<_> = rows.iter().map(|row| &row.key).collect();
+                self.setup.roster.retain(|slot| !keys.contains(&slot.key));
+                self.added_sides.retain(|key, value| {
+                    if self.setup.sides.get(key) != Some(value) {
+                        return false;
+                    }
+                    let uses = |row: &Slot| key.as_str().is_some_and(|side| row.uses_side(side));
+                    if self.setup.roster.iter().any(uses)
+                        || (!rows.iter().any(uses) && key.as_str().is_some_and(sides::custom))
+                    {
+                        return true;
+                    }
+                    self.setup.sides.remove(key);
+                    false
+                });
+            }
             DraftUndo::Replacement { before, .. } => self.setup.roster = before.clone(),
             DraftUndo::RemovedRow {
                 index,
                 before,
                 after,
                 slot,
+                sides,
                 ..
             } => {
+                // Undo of the Add that introduced a side may have removed it.
+                for (key, value) in sides {
+                    self.setup
+                        .sides
+                        .entry(key.clone())
+                        .or_insert_with(|| value.clone());
+                }
                 let roster = &mut self.setup.roster;
                 let at_key = |key: &Option<String>| {
                     key.as_ref()
@@ -1091,7 +1151,7 @@ impl Draft {
         let path = self.add_to.as_deref()?;
         self.groups.iter_mut().find(|group| group.path() == path)
     }
-    /// Add what the search found, to the group the DM chose or to the roster.
+    /// A newly made creature has its own Undo, which removes both the file and its row.
     fn add_chosen(&mut self, id: Uuid, party: bool) {
         match self.target_group() {
             Some(group) => {
@@ -1101,24 +1161,47 @@ impl Draft {
             None => self.add(id, party),
         }
     }
-    fn add_selected(&mut self, id: Uuid, party: bool, snapshot: &Snapshot) {
-        let npc = snapshot.npc_stat_block(id);
-        match npc {
-            Some((stat, name)) => {
-                if let Some(group) = self.target_group() {
-                    group.add_named(stat, name);
-                    self.reveal_group = true;
-                } else {
-                    self.add(stat, false);
-                    self.setup
+
+    fn add_participant(&mut self, id: Uuid, name: &str, party: bool, npc_stat: Option<Uuid>) {
+        self.drop_refusal = None;
+        if let Some(group) = self.target_group() {
+            group.add_result(id, name, npc_stat);
+            self.reveal_group = true;
+        } else {
+            self.add_rows(name.to_owned(), |draft| {
+                draft.add(npc_stat.unwrap_or(id), party);
+                if npc_stat.is_some() {
+                    draft
+                        .setup
                         .roster
                         .last_mut()
                         .expect("added slot")
                         .overrides
                         .insert("name".into(), name.into());
                 }
+                draft.keep_sides();
+            });
+        }
+    }
+
+    /// One press can append several slots. Keep their final values, after names, counts
+    /// and sides are set. Automatic starting rows never go through this path.
+    fn add_rows(&mut self, name: String, add: impl FnOnce(&mut Self)) {
+        let first = self.setup.roster.len();
+        let before = self.setup.sides.clone();
+        add(self);
+        let rows = &self.setup.roster[first..];
+        if !rows.is_empty() {
+            self.drop_refusal = None;
+            for (key, value) in &self.setup.sides {
+                if !before.contains_key(key) {
+                    self.added_sides.insert(key.clone(), value.clone());
+                }
             }
-            None => self.add_chosen(id, party),
+            self.new_results.push(DraftUndo::Added {
+                name,
+                rows: rows.to_vec(),
+            });
         }
     }
     fn text(&self) -> Result<String, String> {
@@ -1256,14 +1339,7 @@ impl Draft {
         // On disk (`done`): the baseline moves below, then a folder the system did not confirm
         // shows.
         let unsynced = crate::file_batch::apply(&changes).done()?;
-        self.source = text.clone();
-        self.baseline = Some(text);
-        self.origin = design::save_row::DraftOrigin::Saved;
-        self.saved_name = self.name.clone();
-        self.saved_setup = self.setup.clone();
-        self.saved_body = Revised::new(self.body.as_str().to_owned());
-        self.saved_loot = self.loot.clone();
-        self.recovery = Default::default();
+        self.saved_text(text);
         for (index, text) in group_texts {
             let group = &mut self.groups[index];
             group.saved_text(&text);
@@ -1276,9 +1352,21 @@ impl Draft {
         // A group the DM gave to another encounter is no longer this one's.
         let id = self.id;
         self.groups.retain(|group| group.belongs_to(id));
+        self.drop_refusal = None;
+        self.added_sides.clear();
         self.new_results.clear();
         self.results_ended = true;
         unsynced.map_or(Ok(()), |words| Err(words.into()))
+    }
+    fn saved_text(&mut self, text: String) {
+        self.source = text.clone();
+        self.baseline = Some(text);
+        self.origin = design::save_row::DraftOrigin::Saved;
+        self.saved_name = self.name.clone();
+        self.saved_setup = self.setup.clone();
+        self.saved_body = Revised::new(self.body.as_str().to_owned());
+        self.saved_loot = self.loot.clone();
+        self.recovery = Default::default();
     }
     /// Save's and Start's check: read the campaign now and check this draft against that read.
     /// A refusal carries the read, so the page shows what the check saw (`take_refused_read`).
@@ -1544,7 +1632,7 @@ enum CreatureStep {
 }
 
 /// What the DM can change on a creature, as they typed it.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct CreatureFields {
     name: String,
     hp: String,
@@ -1554,15 +1642,22 @@ struct CreatureFields {
     /// Its challenge rating (`splat_creature.cr_text`), as typed: `2`, `1/4`. Its XP follows it.
     cr: String,
     /// The creature's text, a document of its own (layout PR 9b).
+    #[serde(
+        serialize_with = "recovery::words",
+        deserialize_with = "recovery::document"
+    )]
     body: TextDraft,
 }
 
 /// A creature the DM made their own, open beside the roster.
+#[derive(Serialize, Deserialize)]
 struct CreatureEditor {
+    #[serde(skip)]
     recovery: disk::Recovery,
     /// `New` for a creature the DM makes up beside the roster: it has no file until its first
     /// Save, which writes it in `MADE_UP_FOLDER` and adds it to the roster; `path` is empty
     /// until then.
+    #[serde(with = "recovery::Origin")]
     origin: design::save_row::DraftOrigin,
     path: String,
     baseline: String,
@@ -1570,10 +1665,13 @@ struct CreatureEditor {
     saved: CreatureFields,
     /// The last answer of the text's compare with the saved text (layout PR 9b-C): by the two
     /// drafts' revisions, so a quiet frame compares two numbers.
+    #[serde(skip)]
     same_body: KeptCompare,
+    #[serde(skip)]
     error: Option<String>,
     /// The field that takes the keyboard in the next frame (the pane just opened, or a
     /// roster row asked to set its CR); asking ends it.
+    #[serde(skip)]
     focus: Option<forms::CreatureField>,
     /// A draft of a campaign copy of a package creature (`Make it yours`, `Set CR`): nothing is
     /// written until its Save, which writes the copy and puts it in its roster row. Closing
@@ -1583,6 +1681,7 @@ struct CreatureEditor {
 
 /// The copy a creature draft makes at its Save: the reviewed copy (`CopyPlan`), the roster row
 /// it goes to (its place, and the creature the row named), the copy's id and its source's name.
+#[derive(Serialize, Deserialize)]
 struct CreatureCopy {
     plan: crate::content_workspace::CopyPlan,
     slot: usize,
@@ -1892,6 +1991,8 @@ impl CreatureEditor {
 }
 
 struct Creature {
+    /// The eligible creature behind this NPC. The search row keeps the NPC's own id.
+    npc_stat: Option<Uuid>,
     unavailable: Option<String>,
     id: Uuid,
     name: String,
@@ -1918,6 +2019,31 @@ struct Creature {
 }
 
 impl Creature {
+    fn on_roster(&self, draft: &Draft) -> bool {
+        if !self.party && self.npc_stat.is_none() {
+            return false;
+        }
+        draft.roster_entries().any(|(id, name)| {
+            self.party && id == self.id
+                || self.npc_stat == Some(id) && name == Some(self.name.as_str())
+        })
+    }
+
+    fn run_creature(&self, catalogue: &Catalogue) -> Arc<crate::encounter_run::RunCreature> {
+        let entry = |id| catalogue.entries[&id].entry.clone();
+        Arc::new(crate::encounter_run::RunCreature {
+            entry: Arc::new(entry(self.id)),
+            npc_stat: self.npc_stat.map(entry),
+            source: catalogue.run_source(self.npc_stat.unwrap_or(self.id)),
+            lower: self.lower.clone(),
+            detail: crate::library::presentation::list_subtitle(
+                &self.detail,
+                self.source.as_deref(),
+            ),
+            hp_missing: self.hp_missing,
+        })
+    }
+
     /// A copy of a D&D Beyond sheet: in a fight with combat sync on, the sheet decides its HP.
     /// The one test of Begin combat (`start_run`) and the roster editor.
     pub(crate) fn synced_sheet(&self) -> bool {
@@ -2034,7 +2160,8 @@ fn roster_difficulty(
         let side = slot.side_now();
         let entry = slot.definition(catalogue);
         let count = usize::try_from(slot.count()).unwrap_or(1);
-        if row_count::is_party(side) {
+        let role = sides::encounter(&setup.sides, side);
+        if role == Role::Party {
             match entry {
                 Some(entry) => {
                     if let Some(level) = crate::difficulty::character_level(entry) {
@@ -2056,7 +2183,7 @@ fn roster_difficulty(
                     party_names.extend(std::iter::repeat_n(name, count));
                 }
             }
-        } else {
+        } else if role == Role::Foe {
             let xp = entry.and_then(crate::difficulty::creature_xp);
             foes.extend(std::iter::repeat_n(xp, count));
             foe_names.extend(std::iter::repeat_n(roster_name(slot, entry, known), count));
@@ -2104,7 +2231,8 @@ fn roster_summary(
             let entry = slot.definition(catalogue);
             // R31: from the source `roster_difficulty` weighs, so the member knows itself
             // whether its XP is missing; no name decides it.
-            let no_xp = entry.and_then(crate::difficulty::creature_xp).is_none();
+            let no_xp = sides::encounter(&setup.sides, side) == Role::Foe
+                && entry.and_then(crate::difficulty::creature_xp).is_none();
             // FC3: a creature whose entry is gone keeps the name its row shows.
             let name = roster_base_name(slot, entry, known);
             // FL2: a renamed creature names its base, as a group's member summary does.
@@ -2488,11 +2616,17 @@ fn replace_roster(
 }
 
 impl Draft {
+    fn roster_entries(&self) -> impl Iterator<Item = (Uuid, Option<&str>)> {
+        self.setup.roster.iter().filter_map(|slot| {
+            Some((
+                slot.creature.as_ref()?.id?,
+                slot.overrides.get("name").and_then(Value::as_str),
+            ))
+        })
+    }
+
     fn roster_ids(&self) -> impl Iterator<Item = Uuid> + '_ {
-        self.setup
-            .roster
-            .iter()
-            .filter_map(|slot| slot.creature.as_ref()?.id)
+        self.roster_entries().map(|(id, _)| id)
     }
 
     fn party_button(&self, party: &[Arc<crate::encounter_run::RunCreature>]) -> model::PartyButton {
@@ -2551,29 +2685,23 @@ pub enum ResultSort {
 /// found, in the one order, and how many match as typed (no typo).
 struct SearchRanked {
     key: SearchKey,
-    /// The roster ids this ranking read, compared in place on a repaint.
-    on_roster: Vec<Uuid>,
+    /// NPCs can share a stat block. A rename changes which one is on the roster.
+    on_roster: Vec<(Uuid, Option<String>)>,
     rows: Arc<Vec<model::ResultRow>>,
     has_unavailable: bool,
     as_typed: usize,
 }
 
 impl SearchRanked {
-    fn rank(
-        key: SearchKey,
-        list: SearchList<'_>,
-        snapshot: &Snapshot,
-        roster: Option<&Draft>,
-        recent: &[Uuid],
-    ) -> Self {
-        let listed = |stat: Uuid| snapshot.creature_by_id(stat).is_some();
-        let already = |c: &Creature| {
-            roster.is_some_and(|draft| snapshot.already_on_roster_by(draft, c, &listed))
-        };
+    fn rank(key: SearchKey, list: SearchList<'_>, roster: Option<&Draft>, recent: &[Uuid]) -> Self {
+        let already = |c: &Creature| roster.is_some_and(|draft| c.on_roster(draft));
         let on_roster = roster.map_or_else(Vec::new, |draft| {
             #[cfg(any(test, feature = "test-support"))]
             ROSTER_COPIES.with(|copies| copies.set(copies.get() + 1));
-            draft.roster_ids().collect()
+            draft
+                .roster_entries()
+                .map(|(id, name)| (id, name.map(str::to_owned)))
+                .collect()
         });
         let filter = &key.filter;
         let parsed = Query::parse(&key.query);
@@ -2652,14 +2780,35 @@ thread_local! {
     pub static FILTER_CHOICES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Roster and group rows store a stat block and name. A sync copy still
+/// identifies an existing row, even while neither copy can be added again.
+#[derive(Default)]
+struct NpcNames(BTreeMap<Uuid, BTreeSet<String>>);
+
+impl NpcNames {
+    fn find(&self, id: Uuid, name: Option<&str>) -> Option<&str> {
+        Some(self.0.get(&id)?.get(name?)?.as_str())
+    }
+
+    fn run_entry(&self, catalogue: &Catalogue, id: Uuid, name: Option<&str>) -> Entry {
+        let entry = catalogue.run_entry(id);
+        match self.find(id, name) {
+            Some(npc) => crate::world::npc_definition(entry, npc),
+            None => entry,
+        }
+    }
+}
+
 struct Snapshot {
     revision: Uuid,
     catalogue: Arc<Catalogue>,
     known_creature_names: BTreeMap<String, String>,
+    claimed_paths: std::collections::HashSet<String>,
     /// The name of every entry the campaign can use, in lower case: a new entry's name is
     /// checked against it (`copy_dialog::name_taken_warning`) in O(1).
     entry_names: std::collections::HashSet<String>,
     creatures: Vec<Creature>,
+    npc_names: NpcNames,
     templates: Templates,
     /// Saved encounters and groups by file. The list reads only the selected note.
     previews: std::collections::HashMap<String, model::Preview>,
@@ -2727,7 +2876,7 @@ impl Snapshot {
     }
     /// Asked only on hover. Use the same party, counts and missing XP rules as the saved fight.
     fn after_add(&self, setup: &Setup, id: Uuid) -> String {
-        let stat = self.npc_stat_block(id).map_or(id, |(stat, _)| stat);
+        let stat = self.stat_id(id);
         let extra = self.catalogue.entries.get(&stat).map(|item| &item.entry);
         let after = roster_difficulty(
             setup,
@@ -2745,19 +2894,10 @@ impl Snapshot {
         }
     }
 
-    fn npc_stat_block(&self, id: Uuid) -> Option<(Uuid, String)> {
-        self.npc_stat_block_of(id, |stat| self.creature_by_id(stat).is_some())
-    }
-    /// `npc_stat_block`, with `listed` saying whether a stat block is one of `creatures`.
-    fn npc_stat_block_of(&self, id: Uuid, listed: impl Fn(Uuid) -> bool) -> Option<(Uuid, String)> {
-        let npc = &self.catalogue.entries.get(&id)?.entry;
-        if npc.kind != "world" || !crate::world::fights(npc) {
-            return None;
-        }
-        let value = npc.fields.get("splat_world")?.get("creature")?;
-        let reference: EntryRef = serde_yaml_ng::from_value(value.clone()).ok()?;
-        let stat = self.catalogue.resolve_ref(&reference).ok()?;
-        listed(stat).then(|| (stat, npc.name.clone()))
+    fn stat_id(&self, id: Uuid) -> Uuid {
+        self.creature_by_id(id)
+            .and_then(|row| row.npc_stat)
+            .unwrap_or(id)
     }
     /// The creature of id `id`, by the map of this read's creatures by id: made at its first
     /// ask (the first drag over a roster), in O(n), then O(1).
@@ -2774,12 +2914,20 @@ impl Snapshot {
     /// The creature an entry a row handed on is (`kit::drag::Entry`): the creature of its id
     /// whose file is that file, in that folder (two packages can each hold one path under one
     /// id). A heading is no creature.
-    fn creature_of_file(&self, file: &splat_content_ui::lookup::EntryFile) -> Option<&Creature> {
+    fn creature_of_file(
+        &self,
+        file: &splat_content_ui::lookup::EntryFile,
+    ) -> Result<&Creature, &'static str> {
         use splat_content_ui::lookup::Folder;
         if file.heading.is_some() {
-            return None;
+            return Err("A heading cannot join the roster.");
         }
-        let indexed = self.catalogue.entries.get(&file.id)?;
+        const COPY: &str = "Another file has this entry’s id. Repair the copy first.";
+        const OTHER: &str = "Only creatures can join the roster.";
+        if file.folder == Folder::Campaign && self.claimed_paths.contains(&file.path) {
+            return Err(COPY);
+        }
+        let indexed = self.catalogue.entries.get(&file.id).ok_or(OTHER)?;
         let folder = if indexed.private {
             Folder::Campaign
         } else if self.catalogue.modules.first().map(|module| module.id) == Some(indexed.owner) {
@@ -2788,9 +2936,14 @@ impl Snapshot {
             Folder::Package(indexed.owner)
         };
         if indexed.entry.path != file.path || folder != file.folder {
-            return None;
+            return Err(COPY);
         }
         self.creature_by_id(file.id)
+            .ok_or(if indexed.entry.kind == "creature" {
+                "This campaign does not use that creature."
+            } else {
+                OTHER
+            })
     }
     /// The creatures a search offers from this read: all, or only those no NPC links.
     fn search_list(&self, unlinked: bool) -> SearchList<'_> {
@@ -2800,49 +2953,9 @@ impl Snapshot {
             revision: self.revision,
         }
     }
-    /// The creature is on `draft`'s roster: a party member by its id, an NPC by its stat block
-    /// and name. `listed`: whether a stat block is one of this read's creatures.
-    fn already_on_roster_by(
-        &self,
-        draft: &Draft,
-        creature: &Creature,
-        listed: &dyn Fn(Uuid) -> bool,
-    ) -> bool {
-        creature.party
-            && draft.setup.roster.iter().any(|slot| {
-                slot.creature.as_ref().and_then(|reference| reference.id) == Some(creature.id)
-            })
-            || self
-                .npc_stat_block_of(creature.id, listed)
-                .is_some_and(|(stat, name)| {
-                    draft.setup.roster.iter().any(|slot| {
-                        slot.creature.as_ref().and_then(|reference| reference.id) == Some(stat)
-                            && slot.overrides.get("name").and_then(Value::as_str)
-                                == Some(name.as_str())
-                    })
-                })
-    }
-    fn npc_name_for(&self, entry: &Entry, overrides: &Mapping) -> Option<String> {
-        let name = overrides.get("name")?.as_str()?;
-        self.catalogue
-            .entries
-            .values()
-            .chain(self.catalogue.duplicate_world())
-            .find_map(|candidate| {
-                let npc = &candidate.entry;
-                if npc.kind != "world" || npc.name != name {
-                    return None;
-                }
-                let world = npc.fields.get("splat_world")?;
-                if crate::world::WorldType::from_words(world.get("type")?.as_str()?)
-                    != crate::world::WorldType::NPC
-                {
-                    return None;
-                }
-                let reference: EntryRef =
-                    serde_yaml_ng::from_value(world.get("creature")?.clone()).ok()?;
-                (self.catalogue.resolve_ref(&reference).ok()? == entry.id).then(|| npc.name.clone())
-            })
+    fn npc_name_for(&self, entry: &Entry, overrides: &Mapping) -> Option<&str> {
+        self.npc_names
+            .find(entry.id, overrides.get("name").and_then(Value::as_str))
     }
     /// The live run's creature menu. It shares each entry's fields until a creature joins.
     fn run_creatures(
@@ -2853,18 +2966,7 @@ impl Snapshot {
                 self.creatures
                     .iter()
                     .filter(|creature| !creature.linked && creature.unavailable.is_none())
-                    .map(|creature| {
-                        Arc::new(crate::encounter_run::RunCreature {
-                            entry: Arc::new(self.catalogue.entries[&creature.id].entry.clone()),
-                            source: self.catalogue.run_source(creature.id),
-                            lower: creature.lower.clone(),
-                            detail: crate::library::presentation::list_subtitle(
-                                &creature.detail,
-                                creature.source.as_deref(),
-                            ),
-                            hp_missing: creature.hp_missing,
-                        })
-                    })
+                    .map(|creature| creature.run_creature(&self.catalogue))
                     .collect(),
             ))
         })
@@ -2876,15 +2978,7 @@ impl Snapshot {
                 self.creatures
                     .iter()
                     .filter(|creature| creature.member.is_some())
-                    .map(|creature| {
-                        Arc::new(crate::encounter_run::RunCreature {
-                            entry: Arc::new(self.catalogue.entries[&creature.id].entry.clone()),
-                            source: self.catalogue.run_source(creature.id),
-                            lower: creature.lower.clone(),
-                            detail: creature.detail.clone(),
-                            hp_missing: creature.hp_missing,
-                        })
-                    })
+                    .map(|creature| creature.run_creature(&self.catalogue))
                     .collect(),
             )
         })
@@ -2916,6 +3010,7 @@ impl Snapshot {
                     .flatten();
                 let party = member.is_some();
                 Creature {
+                    npc_stat: None,
                     unavailable: None,
                     id: *id,
                     name: e.entry.name.clone(),
@@ -2945,34 +3040,34 @@ impl Snapshot {
                 }
             })
             .collect();
-        let npcs: Vec<_> = catalogue
-            .entries
-            .values()
-            .filter_map(|entry| {
+        let stats: std::collections::HashMap<_, _> = creatures
+            .iter()
+            .filter(|c| !c.linked)
+            .map(|c| (c.id, c))
+            .collect();
+        let mut npc_names = NpcNames::default();
+        let npcs: Vec<_> = crate::lookup::world_stat_blocks(&catalogue)
+            .filter_map(|(entry, value, id)| {
                 let npc = &entry.entry;
-                if (npc.kind != "world" || !crate::world::fights(npc))
+                if let Some(id) = id
+                    && crate::world::world_type(npc) == crate::world::WorldType::NPC
+                {
+                    npc_names.0.entry(id).or_default().insert(npc.name.clone());
+                }
+                if !catalogue.entries.contains_key(&npc.id)
                     || !(entry.private && entry.owner == campaign.id
                         || closure.direct.contains(&npc.id)
                         || closure.required.contains_key(&npc.id))
                 {
                     return None;
                 }
-                let value = npc.fields.get("splat_world")?.get("creature")?;
-                let reference: EntryRef = serde_yaml_ng::from_value(value.clone()).ok()?;
-                let stat = catalogue
-                    .resolve_ref(&reference)
-                    .ok()
-                    .and_then(|id| creatures.iter().find(|c| c.id == id && !c.linked));
-                let missing_name = reference
-                    .link
-                    .as_deref()
-                    .map(crate::sessions::plain_links)
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| "This NPC’s".into());
-                let unavailable = stat
-                    .is_none()
-                    .then(|| format!("{missing_name} stat block not found"));
+                let stat = id.and_then(|id| stats.get(&id).copied());
+                let unavailable = stat.is_none().then(|| {
+                    let name = crate::world::link_name(value, "This NPC’s");
+                    format!("{name} stat block not found")
+                });
                 Some(Creature {
+                    npc_stat: stat.map(|stat| stat.id),
                     unavailable: unavailable.clone(),
                     id: npc.id,
                     name: npc.name.clone(),
@@ -3083,7 +3178,7 @@ impl Snapshot {
                     text.lines()
                         .any(|line| line.trim_start().starts_with("run:"))
                 });
-        let groups = groups::load(&catalogue, &creatures, campaign.id);
+        let groups = groups::load(&catalogue, &creatures, &npc_names, campaign.id);
         let plan_groups = groups::plan_offer(&groups, &groups::claimed(&catalogue, campaign.id));
         previews.extend(
             groups
@@ -3101,7 +3196,12 @@ impl Snapshot {
             groups,
             plan_groups,
             known_creature_names,
+            claimed_paths: catalogue
+                .duplicate_world()
+                .map(|e| e.entry.path.clone())
+                .collect(),
             entry_names,
+            npc_names,
             run_creatures: OnceLock::new(),
             run_party: OnceLock::new(),
             by_id: OnceLock::new(),
@@ -3172,6 +3272,7 @@ thread_local! {
 /// One of a draft's own results in the editor's footer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DraftResult {
+    Added,
     RemovedGroup,
     Replacement,
     RemovedRow,
@@ -3203,6 +3304,10 @@ struct EditorMark {
 /// What an encounter draft's result's Undo gives back, held in the page's store with its ticket.
 #[derive(Clone)]
 enum DraftUndo {
+    Added {
+        name: String,
+        rows: Vec<Slot>,
+    },
     /// A group detached from this draft (FB7), until the next save: its place, the group, and
     /// whether it is deleted (a move keeps it in the draft, owned by no encounter).
     RemovedGroup {
@@ -3226,6 +3331,7 @@ enum DraftUndo {
         before: Option<String>,
         after: Option<String>,
         slot: Box<Slot>,
+        sides: Mapping,
         name: String,
     },
 }
@@ -3233,14 +3339,16 @@ enum DraftUndo {
 impl DraftUndo {
     fn kind(&self) -> DraftResult {
         match self {
+            Self::Added { .. } => DraftResult::Added,
             Self::RemovedGroup { .. } => DraftResult::RemovedGroup,
             Self::Replacement { .. } => DraftResult::Replacement,
             Self::RemovedRow { .. } => DraftResult::RemovedRow,
         }
     }
-    /// The removed row's own key, which owns its result with the draft.
+    /// A row owns its result by key. The first row identifies a batch.
     fn slot(&self) -> Option<String> {
         match self {
+            Self::Added { rows, .. } => Some(rows[0].key.clone()),
             Self::RemovedRow { slot, .. } => Some(slot.key.clone()),
             Self::RemovedGroup { .. } | Self::Replacement { .. } => None,
         }
@@ -3248,6 +3356,7 @@ impl DraftUndo {
     /// Whether it still holds: a replacement ends at an edit of the replaced rows.
     fn holds(&self, draft: &Draft) -> bool {
         match self {
+            Self::Added { rows, .. } => rows.iter().all(|row| draft.setup.roster.contains(row)),
             Self::Replacement { after, .. } => *after == draft.setup.roster,
             Self::RemovedGroup { .. } | Self::RemovedRow { .. } => true,
         }
@@ -3287,6 +3396,9 @@ impl DraftUndo {
                     UndoStep::of(Verb::Replace, replaced.clone())
                         .pressed_as(FooterPress::UndoEditor),
                 )
+                .into(),
+            Self::Added { name, .. } => Said::new(crate::sentence!("Added {}.", name))
+                .undo(UndoStep::of(Verb::Add, name.clone()).pressed_as(FooterPress::UndoEditor))
                 .into(),
             // As a removed group member says it: nothing is on disk until Save.
             Self::RemovedRow { name, .. } => Said::new(crate::sentence!("Removed {}.", name))
@@ -3621,9 +3733,10 @@ pub enum FooterPress {
 }
 
 /// Whose member result it is: the campaign and the group draft's content (`results_key`). A
-/// draft has one member result at a time (a newer one replaces it).
+/// draft keeps one removal or replacement, and an Add per member.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MemberOwner {
+    added: Option<Uuid>,
     root: std::path::PathBuf,
     draft: Uuid,
 }
@@ -3746,6 +3859,9 @@ pub struct Encounters {
     /// The background read of the campaign: idle, asked for, or in flight (`reading`).
     reading: reading::Reading,
     draft: Option<Draft>,
+    /// A pending roll, effect or field can be the editor’s only work. It holds Back and
+    /// offers Discard, without making Save accept it. A new editor has another key.
+    staged: Option<Uuid>,
     search: String,
     group_finder: model::GroupFinder,
     /// The order of Add participants' results.
@@ -3867,11 +3983,9 @@ pub struct Encounters {
     pub from_session: Option<Uuid>,
     /// A new encounter joins the session's plan when it is first saved.
     plan_on_save: bool,
-    pub saved_for_plan: Option<String>,
+    pub saved_for_plan: Option<Result<String, String>>,
     /// A group's old and new name, for the notes that link it.
     pub renamed_group: Option<(String, String)>,
-    /// The names linked in tonight's plan, for an open run.
-    pub planned_groups: Vec<String>,
     /// The open group draft goes back to the session's plan when it is saved.
     group_in_plan: bool,
     pub wants_session: Option<Uuid>,
@@ -4038,8 +4152,14 @@ impl design::DraftOwner for Encounters {
         #[cfg(any(test, feature = "test-support"))]
         PLAN_BLOCK_CHECKS.with(|checks| checks.set(checks.get() + 1));
         match draft {
-            design::Unsaved::Group => self.group_draft.as_ref().is_some_and(GroupDraft::dirty),
-            design::Unsaved::Encounter => self.draft.as_ref().is_some_and(Draft::dirty),
+            design::Unsaved::Group => self
+                .group_draft
+                .as_ref()
+                .is_some_and(|g| g.dirty() || self.staged == Some(g.results_key())),
+            design::Unsaved::Encounter => self
+                .draft
+                .as_ref()
+                .is_some_and(|d| d.dirty() || self.staged == Some(d.results_key.id())),
             design::Unsaved::Creature => self.creature_dirty(),
         }
     }
@@ -4452,6 +4572,7 @@ impl Encounters {
             .as_ref()
             .is_some_and(crate::encounter_run::Run::needs_save)
             || self.draft_dirty()
+            || self.has_staged()
             || self.settings_unsaved()
             || self.edited_folder().is_some()
     }
@@ -4512,26 +4633,6 @@ impl Encounters {
     /// once for each.
     pub fn plan_revision(&self) -> Option<Uuid> {
         self.snapshot.as_ref().map(|snapshot| snapshot.revision)
-    }
-    /// Row 123: the names of the fights and the groups the plan can hold (`plan_fights`,
-    /// `plan_groups`), with no look at the runs.
-    pub fn plan_names(&self) -> (Vec<String>, Vec<String>) {
-        self.snapshot
-            .as_ref()
-            .map_or_else(Default::default, |snapshot| {
-                (
-                    snapshot
-                        .templates
-                        .iter()
-                        .map(|template| template.name.clone())
-                        .collect(),
-                    snapshot
-                        .plan_groups
-                        .iter()
-                        .map(|group| group.name.clone())
-                        .collect(),
-                )
-            })
     }
     /// The revision of the fights `plan_fights` lists: it changes with each new read of the
     /// encounters and each save of one, never on a quiet frame.
@@ -4758,11 +4859,23 @@ impl Encounters {
             run.show_arrivals();
         }
     }
+    /// Save cannot accept a roll or add an effect for the DM.
+    fn held_reason(&self, draft: design::Unsaved) -> (&'static str, &'static str) {
+        if self.has_staged() && !self.encounter_dirty() {
+            (
+                "Finish or discard the pending choice first.",
+                "Finish or discard it first.",
+            )
+        } else {
+            (draft.reason(), draft.short_reason())
+        }
+    }
+
     /// B4, E1: an unsaved draft (encounter, group or creature) holds the open drafts: a plan or
     /// run route that would replace one is refused with that draft's reason, and every draft is
     /// kept. The reason when refused.
     fn replacement_held(&mut self) -> Option<&'static str> {
-        let reason = design::first_unsaved(self)?.reason();
+        let reason = self.held_reason(design::first_unsaved(self)?).0;
         self.fail(reason.to_owned());
         Some(reason)
     }
@@ -4926,7 +5039,7 @@ impl Encounters {
         #[cfg(any(test, feature = "test-support"))]
         PLAN_BLOCK_CHECKS.with(|checks| checks.set(checks.get() + 1));
         design::first_unsaved(self)
-            .map(design::Unsaved::reason)
+            .map(|draft| self.held_reason(draft).0)
             .or(self
                 .snapshot
                 .is_none()
@@ -5213,7 +5326,15 @@ impl Encounters {
         }
     }
     /// Add a freshly copied creature to the open draft.
-    pub fn add_to_draft(&mut self, id: Uuid) {
+    pub fn add_copy_to_draft(&mut self, id: Uuid, name: &str) {
+        if let Some(draft) = self.draft.as_mut() {
+            draft.add_participant(id, name, false, None);
+        } else if let Some(group) = self.group_draft.as_mut() {
+            group.add_result(id, name, None);
+        }
+    }
+
+    fn add_made_creature(&mut self, id: Uuid) {
         if let Some(draft) = self.draft.as_mut() {
             draft.add_chosen(id, false);
         } else if let Some(draft) = self.group_draft.as_mut() {
@@ -5474,7 +5595,10 @@ impl Encounters {
                 }
 
                 if std::mem::take(&mut self.plan_on_save) {
-                    self.saved_for_plan = Some(draft.name.clone());
+                    self.saved_for_plan = Some(splat_session_records::encounters::file_link(
+                        &draft.path,
+                        &draft.name,
+                    ));
                 }
                 if let (Some(s), Ok(entry)) =
                     (&mut self.snapshot, Entry::parse(&draft.path, &draft.source))
@@ -5771,7 +5895,7 @@ impl Encounters {
                 // A creature made up beside the roster joins it at its first Save, with a
                 // result whose Undo takes it back.
                 if let Some(id) = made_up {
-                    self.add_to_draft(id);
+                    self.add_made_creature(id);
                     let id = Removal(id);
                     self.made_creatures.insert(id, made);
                     Self::record_kept(
@@ -5856,12 +5980,6 @@ impl Encounters {
             let row = || roster_row(index, slot, &snapshot);
             let reference = slot.creature.as_ref().ok_or(PARTY_FROM_CAMPAIGN)?;
             let id = snapshot.catalogue.resolve_ref(reference)?;
-            let mut entry = snapshot.catalogue.run_entry(id);
-            if let Some(name) = snapshot.npc_name_for(&entry, &slot.overrides) {
-                entry
-                    .fields
-                    .insert("splat_run_npc_name".into(), name.into());
-            }
             // A synced player's sheet decides these, so the run starts from its copy of the sheet.
             let synced = fresh.setup.combat_sync
                 && snapshot
@@ -5884,6 +6002,10 @@ impl Encounters {
             };
             let overrides =
                 Overrides::parse(&slot.overrides).map_err(|error| format!("{}: {error}", row()))?;
+            let entry =
+                snapshot
+                    .npc_names
+                    .run_entry(&snapshot.catalogue, id, overrides.name.as_deref());
             let mut participant = crate::encounter_run::Participant::with_overrides(
                 slot.key.clone(),
                 slot.side.clone(),
@@ -5931,6 +6053,7 @@ impl Encounters {
                 crate::encounter_run::SETUP_HEADING,
             ),
         )?;
+        run.state.sides = Sides::from_encounter(&fresh.setup.sides);
         run.came_from(entry.id);
         run.set_inspiration(snapshot.saved_options.rules.inspiration());
         run.configure_storage(
@@ -5985,7 +6108,7 @@ impl Encounters {
     }
     /// What the run reads from this page before the Run page draws: the
     /// campaign's creature names, groups, scale and creatures, and tonight's planned groups.
-    pub fn run_reads(&mut self) {
+    pub fn run_reads(&mut self, planned: crate::encounter_run::PlannedGroups) {
         let Some(run) = &mut self.run else {
             return;
         };
@@ -5995,7 +6118,7 @@ impl Encounters {
             run.creatures = Some(snapshot.run_creatures().clone());
             run.party = Some(Arc::clone(snapshot.run_party()));
         }
-        run.planned.clone_from(&self.planned_groups);
+        run.planned = planned;
     }
     /// The DM closed the run on the Run page: it goes, and the list reads its
     /// runs again.
@@ -6503,15 +6626,8 @@ impl Encounters {
                 undo,
             });
         }
-        // A replacement ends at an edit of its rows (made by the body or by another Undo).
-        let owner = owner(DraftResult::Replacement, None);
-        if self
-            .editor_results
-            .get(&owner)
-            .is_some_and(|shown| !shown.value().undo.holds(draft))
-        {
-            self.editor_results.owner_changed(&owner);
-        }
+        self.editor_results
+            .end_unreachable(|mark| mark.owner.draft != key || mark.undo.holds(draft));
     }
 
     /// The encounter draft's results in the store, as footer lines for this frame.
@@ -6522,7 +6638,7 @@ impl Encounters {
         let (Some(root), Some(draft)) = (self.active.as_ref(), self.draft.as_ref()) else {
             return Vec::new();
         };
-        // One pass over the store: a draft has one result of each kind, and one per removed row.
+        // Added batches and removed rows each keep their own result.
         let key = draft.results_key.id();
         self.editor_results
             .newest_first(root.path.as_path())
@@ -6544,6 +6660,7 @@ impl Encounters {
         use design::outcome::FaultMessage;
         self.record_member_results();
         self.record_editor_results();
+        self.drop_line(model::Roster::Encounter, messages);
         for line in self.editor_result_lines(frame) {
             messages.kept(line);
         }
@@ -6574,20 +6691,12 @@ impl Encounters {
         for line in self.separation_lines(frame, root) {
             messages.kept(line);
         }
-        let members: Vec<MemberOwner> = self
-            .draft
-            .iter()
-            .flat_map(|draft| draft.groups.iter())
-            .map(|group| MemberOwner {
-                root: root.to_owned(),
-                draft: group.results_key(),
-            })
-            .collect();
-        for owner in members {
-            if let Some(shown) = self.member_results.get(&owner) {
-                messages.kept(shown.outcome(frame, MemberMark::outcome));
-            }
-        }
+        self.member_lines(
+            messages,
+            frame,
+            root,
+            self.draft.iter().flat_map(|d| &d.groups),
+        );
         if let Some(error) = self.separation_failure() {
             messages.outcome(FaultMessage::new(&EncounterFault::SeparationFailed(error)));
         }
@@ -6689,23 +6798,38 @@ impl Encounters {
                 .flat_map(|draft| draft.groups.iter_mut()),
         );
         for draft in drafts {
-            let owner = MemberOwner {
-                root: root.clone(),
-                draft: draft.results_key(),
-            };
-            if let Some(undo) = draft.take_member_new() {
+            let key = draft.results_key();
+            if std::mem::take(&mut draft.results_ended) {
+                self.member_results
+                    .end_unreachable(|mark| mark.owner.draft != key);
+            }
+            for undo in draft.take_member_new() {
                 self.member_results.record(MemberMark {
-                    owner: owner.clone(),
+                    owner: MemberOwner {
+                        root: root.clone(),
+                        draft: key,
+                        added: undo.added_id(),
+                    },
                     draft: draft.results_watch(),
                     undo,
                 });
             }
-            if self
-                .member_results
-                .get(&owner)
-                .is_some_and(|shown| !shown.value().undo.holds(draft))
-            {
-                self.member_results.owner_changed(&owner);
+            self.member_results
+                .end_unreachable(|mark| mark.owner.draft != key || mark.undo.holds(draft));
+        }
+    }
+
+    fn member_lines<'f, 'd>(
+        &self,
+        messages: &mut design::outcome::Messages<'f, FooterPress>,
+        frame: &'f design::outcome::PaneFrame,
+        root: &std::path::Path,
+        groups: impl Iterator<Item = &'d GroupDraft>,
+    ) {
+        let keys: std::collections::HashSet<_> = groups.map(GroupDraft::results_key).collect();
+        for shown in self.member_results.newest_first(root) {
+            if keys.contains(&shown.value().owner.draft) {
+                messages.kept(shown.outcome(frame, MemberMark::outcome));
             }
         }
     }
@@ -7865,12 +7989,25 @@ mod tests {
         assert!(held.page.saved, "the draft saved");
         held.release();
         assert_eq!(
-            held.page.plan_names().0,
+            held.page
+                .plan_kept()
+                .fights
+                .iter()
+                .map(|fight| fight.name.as_str())
+                .collect::<Vec<_>>(),
             ["Ambush at Dawn"],
             "the read begun before the save does not put the old name back"
         );
         held.settle();
-        assert_eq!(held.page.plan_names().0, ["Ambush at Dawn"]);
+        assert_eq!(
+            held.page
+                .plan_kept()
+                .fights
+                .iter()
+                .map(|fight| fight.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Ambush at Dawn"]
+        );
 
         // 2. A fight ended and closed before the first read lands is not offered to Resume.
         let (_dir, active) = temp_campaign(campaign);
@@ -9206,6 +9343,122 @@ mod tests {
             splat_content_ui::test_support::write_note_fixture(dir.path(), "Rook.md", None, &text)
                 .unwrap()
                 .id;
+        // The World picker writes a path for a creature without a key. Another Guard
+        // makes the path necessary. Keep the original id-based case below too.
+        let other = stat_creature(dir.path(), "Other Guard", 23);
+        let folder = dir.path().join("City");
+        fs::create_dir_all(&folder).unwrap();
+        fs::rename(dir.path().join("Other Guard.md"), folder.join("Guard.md")).unwrap();
+        let index = crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(npc).unwrap()];
+        let mut reader = crate::world::Reader::default();
+        reader.press_change("creature", item);
+        reader.pick_and_change(
+            crate::world::model::PickAct::Match(index.position(other).unwrap()),
+            item,
+            &index,
+            &campaign,
+        );
+        let file = dir.path().join("Rook.md");
+        assert!(
+            fs::read_to_string(&file)
+                .unwrap()
+                .contains("[[City/Guard|Other Guard]]")
+        );
+        let picked = Snapshot::load(&campaign, &[]).unwrap();
+        let row = picked
+            .search_list(false)
+            .creatures()
+            .find(|c| c.id == npc)
+            .expect("a path-linked NPC is offered");
+        assert!(row.detail.starts_with("NPC · as Other Guard"));
+        assert_eq!(picked.stat_id(npc), other);
+        let mut draft = Draft::new();
+        draft.add_participant(npc, &row.name, false, row.npc_stat);
+        let slot = &draft.setup.roster[0];
+        assert_eq!(slot.creature.as_ref().unwrap().id, Some(other));
+        assert_eq!(
+            picked.npc_name_for(&picked.catalogue.entries[&other].entry, &slot.overrides),
+            Some("Rook Ambry")
+        );
+        let arrivals = picked.run_creatures();
+        let form = crate::encounter_run::ad_hoc::AdHoc {
+            query: "Rook Ambry".into(),
+            ..Default::default()
+        };
+        let group = form.group(form.check(arrivals).expect("the NPC has HP"));
+        let member = &group.members[0];
+        assert_eq!(member.entry.id, other);
+        assert_eq!(member.entry.stat("max_hp"), Some(23));
+        assert_eq!(member.overrides.name.as_deref(), Some("Rook Ambry"));
+        assert_eq!(
+            member.entry.fields["splat_run_npc_name"].as_str(),
+            Some("Rook Ambry")
+        );
+
+        let key = slot.key.clone();
+        let mut page = Encounters {
+            draft: Some(draft),
+            snapshot: Some(picked),
+            group_draft: Some(GroupDraft::new()),
+            ..Default::default()
+        };
+        page.set_search("Rook");
+        let in_roster = |page: &mut Encounters| {
+            page.add_view(Roster::Encounter, Filter::default())
+                .unwrap()
+                .results
+                .iter()
+                .find(|row| row.id == npc)
+                .unwrap()
+                .in_roster
+        };
+        assert!(in_roster(&mut page));
+        use groups::view::{ChangeEdit, ChangesOf};
+        page.edit_changes(
+            &ChangesOf::Row(key),
+            ChangeEdit::Name("Someone else".into()),
+        );
+        assert!(
+            !in_roster(&mut page),
+            "a rename frees the NPC in the same search"
+        );
+        page.add_result(Roster::Group, npc, false);
+        assert_eq!(page.group_members().unwrap(), [(other.to_string(), 1)]);
+        page.edit_group(|group| group.name("City watch"));
+        page.save_group_draft(&StateContext::new(), &campaign, &[]);
+        let reopened = Snapshot::load(&campaign, &[]).unwrap();
+        let saved = &reopened.groups[0].members[0];
+        assert_eq!(saved.entry.id, other);
+        assert_eq!(saved.overrides.name.as_deref(), Some("Rook Ambry"));
+        assert_eq!(
+            saved.entry.fields["splat_run_npc_name"].as_str(),
+            Some("Rook Ambry")
+        );
+
+        // A file name shared by two campaign creatures is ambiguous. Removing one
+        // leaves the campaign Guard, even when a book also has a Guard.
+        let path_link = fs::read_to_string(&file).unwrap();
+        let short = path_link.replace("[[City/Guard|Other Guard]]", "[[Guard]]");
+        fs::write(&file, &short).unwrap();
+        let missing = || {
+            let read = Snapshot::load(&campaign, &[]).unwrap();
+            assert!(read.creature_by_id(npc).unwrap().unavailable.is_some());
+            assert!(
+                read.creature_by_id(npc)
+                    .and_then(|row| row.npc_stat)
+                    .is_none()
+            );
+        };
+        missing();
+        fs::rename(folder.join("Guard.md"), folder.join("Other.md")).unwrap();
+        assert_eq!(Snapshot::load(&campaign, &[]).unwrap().stat_id(npc), stat);
+        fs::write(folder.join("Guard.md"), "# A plain note\n").unwrap();
+        missing();
+        // Neither the old label nor the creature's display name is its file.
+        fs::write(&file, short.replace("[[Guard]]", "[[Other Guard]]")).unwrap();
+        missing();
+        fs::write(&file, &text).unwrap();
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
         assert!(
             snapshot
@@ -9214,15 +9467,14 @@ mod tests {
                 .any(|c| c.id == npc && c.detail.starts_with("NPC · as Guard · CR "))
         );
         let mut draft = Draft::new();
-        draft.add_selected(npc, false, &snapshot);
         let result = snapshot
             .creatures
             .iter()
             .find(|creature| creature.id == npc)
             .unwrap();
-        let listed = |stat: Uuid| snapshot.creatures.iter().any(|c| c.id == stat);
-        assert!(snapshot.already_on_roster_by(&draft, result, &listed));
-        assert!(!snapshot.already_on_roster_by(&Draft::new(), result, &listed));
+        draft.add_participant(npc, &result.name, false, result.npc_stat);
+        assert!(result.on_roster(&draft));
+        assert!(!result.on_roster(&Draft::new()));
         assert_eq!(
             draft.setup.roster[0].creature.as_ref().unwrap().id,
             Some(stat)
@@ -9341,7 +9593,7 @@ mod tests {
             let snapshot = Snapshot::load(&active, &[]).unwrap();
             let guard = &snapshot.catalogue.entries[&stat].entry;
             assert_eq!(
-                snapshot.npc_name_for(guard, &overrides).as_deref(),
+                snapshot.npc_name_for(guard, &overrides),
                 Some("Rook Ambry"),
                 "copy count: {copies}"
             );
@@ -9389,6 +9641,7 @@ mod tests {
         d.setup.roster[2]
             .initial
             .insert("temporary_hp".into(), 3.into());
+        let before_first_save = serde_json::to_value(&d).unwrap();
         d.save(&campaign, &[]).unwrap();
         assert!(!d.dirty());
         let reopened = Draft::open(dir.path(), &d.path).unwrap();
@@ -9396,6 +9649,11 @@ mod tests {
         assert_eq!(reopened.setup, d.setup);
         assert_ne!(reopened.setup.roster[1].key, reopened.setup.roster[2].key);
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
+        // A crash between the first Save and the next checkpoint must not recreate it.
+        let mut interrupted: Draft = serde_json::from_value(before_first_save).unwrap();
+        interrupted.resume(&snapshot);
+        assert_eq!(interrupted.path, d.path);
+        assert!(!interrupted.dirty());
         assert!(snapshot.creatures.iter().any(|c| c.id == pc && c.party));
         assert!(snapshot.templates.iter().any(|t| t.path == d.path));
         assert!(dir.path().join("Campaign.md").exists());
@@ -9854,6 +10112,51 @@ mod tests {
         d.setup.roster[0].initial.clear();
         d.setup.roster[0].side = "missing".into();
         assert!(d.save(&campaign, &[]).is_err());
+        // A restart keeps raw and invalid input in each editor without saving an object.
+        d.body = "Open with the owl".into();
+        d.setup.roster[0]
+            .overrides
+            .insert("note".into(), "Limp".into());
+        d.groups.push(GroupDraft::for_encounter(d.id));
+        let mut page = Encounters {
+            active: Some(campaign.clone()),
+            snapshot: Some(Snapshot::load(&campaign, &[]).unwrap()),
+            draft: Some(d),
+            ..Default::default()
+        };
+        page.edit_group_at(model::GroupAt::Owned(0), |group| {
+            group.notes("Arrive on turn two")
+        });
+        page.new_creature();
+        page.edit_creature(forms::CreatureField::Hp, "2d");
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
+        page.recover(&mut drafts, |_, _| false);
+        let mut page = Encounters {
+            active: Some(campaign.clone()),
+            snapshot: page.snapshot.take(),
+            ..Default::default()
+        };
+        drafts.restart();
+        page.recover(&mut drafts, |_, _| false);
+        assert_eq!(page.creature_view().unwrap().hp, "2d");
+        assert_eq!(
+            page.owned_groups(&StateContext::new()).unwrap().cards[0]
+                .fields
+                .notes,
+            "Arrive on turn two"
+        );
+        let mut d = page.draft.unwrap();
+        assert_eq!(d.body.as_str(), "Open with the owl");
+        assert_eq!(
+            d.setup.roster[0]
+                .overrides
+                .get("note")
+                .and_then(Value::as_str),
+            Some("Limp")
+        );
+        assert_eq!(d.setup.roster[0].side, "missing");
+        assert_eq!(fs::read_to_string(dir.path().join(&d.path)).unwrap(), saved);
+        d.groups.clear();
         d.setup.roster[0].side = "enemies".into();
         fs::remove_file(dir.path().join("Monster.md")).unwrap();
         assert!(d.save(&campaign, &[]).is_err());
@@ -9891,8 +10194,11 @@ mod tests {
         let external = fs::read_to_string(&path)
             .unwrap()
             .replace("splat_schema:", "tags: [DM]\nsplat_schema:");
-        fs::write(&path, &external).unwrap();
         draft.body = "My words".into();
+        let draft = serde_json::to_value(draft).unwrap();
+        fs::write(&path, &external).unwrap();
+        let mut draft: Draft = serde_json::from_value(draft).unwrap();
+        draft.resume(&Snapshot::load(&campaign, &[]).unwrap());
         assert!(draft.save(&campaign, &[]).is_err());
         assert_eq!(
             draft.recovery.change.as_ref().unwrap().text.as_deref(),
@@ -11115,7 +11421,37 @@ mod tests {
         // Keep in Ready, so the played encounter is in both lists.
         d.setup.repeatable = true;
         d.keep_sides();
+        assert_eq!(d.setup.sides["rivals"]["hostile_to"], yaml("[party]"));
+        d.setup
+            .sides
+            .insert("rivals".into(), yaml("{hostile_to: [enemies]}"));
         d.save(&campaign, &[]).unwrap();
+        let file = dir.path().join(&d.path);
+        let neutral = fs::read_to_string(&file).unwrap();
+        let old = neutral.replace(">   side_rules: 1\n", "");
+        assert_ne!(old, neutral, "the saved declaration has a version");
+        fs::write(&file, &old).unwrap();
+        Snapshot::load(&campaign, &[]).unwrap();
+        let converted = fs::read_to_string(&file).unwrap();
+        assert_ne!(converted, old, "campaign load converts the former sides");
+        let mut d = Draft::open(dir.path(), &d.path).unwrap();
+        assert_eq!(
+            d.setup.sides["rivals"]["hostile_to"],
+            yaml("[enemies, party]")
+        );
+        Snapshot::load(&campaign, &[]).unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            converted,
+            "convert once"
+        );
+        sides::set(&mut d.setup.sides, "rivals", false);
+        d.save(&campaign, &[]).unwrap();
+        Snapshot::load(&campaign, &[]).unwrap();
+        assert_eq!(
+            Draft::open(dir.path(), &d.path).unwrap().setup.sides["rivals"]["hostile_to"],
+            yaml("[enemies]")
+        );
         let mut page = Encounters {
             active: Some(campaign.clone()),
             draft: Some(Draft::open(&campaign.path, &d.path).unwrap()),
@@ -11125,9 +11461,25 @@ mod tests {
         run.apply(crate::encounter_run::Command::Initiative(0, Some(10)))
             .unwrap();
         run.apply(crate::encounter_run::Command::Begin).unwrap();
+        assert!(
+            run.rewards().standing.is_empty(),
+            "no neutral survivor on the XP line"
+        );
+        run.apply(crate::encounter_run::Command::Damage(0, 20))
+            .unwrap();
         run.apply(crate::encounter_run::Command::End("Won".into()))
             .unwrap();
         run.save().unwrap();
+        let saved =
+            splat_session_records::rewards::rewards(run.path().unwrap(), campaign.id).unwrap();
+        assert!(
+            saved.downed.is_empty() && saved.standing.is_empty(),
+            "no neutral award or unknown XP in session rewards"
+        );
+        assert_eq!(run.state.participants[0].hp(), Some(0));
+        let line = "XP 0 · no foe at 0 HP";
+        assert_eq!(run.rewards().xp_words(), line);
+        assert_eq!(saved.xp_line(), (line.to_owned(), 0, 0));
         drop(run);
         page.draft = None;
         page.snapshot = Some(Snapshot::load(&campaign, &[]).unwrap());
@@ -11177,10 +11529,7 @@ mod tests {
             .setup
             .roster
             .iter()
-            .filter(|slot| {
-                let side = slot.overrides.get("side").and_then(Value::as_str);
-                side.unwrap_or(&slot.side).trim() != "party"
-            })
+            .filter(|slot| sides::encounter(&d.setup.sides, slot.side_now()) == Role::Foe)
             .map(|slot| {
                 let entry = slot
                     .creature

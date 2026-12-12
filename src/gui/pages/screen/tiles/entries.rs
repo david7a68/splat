@@ -16,9 +16,9 @@ use std::sync::Arc;
 /// The most results the `+` search lists.
 const RESULTS: usize = 8;
 /// The search field's hint.
-const SEARCH_HINT: &str = "Search entries to pin";
+pub(in crate::gui::pages::screen) const SEARCH_HINT: &str = "Search entries to pin";
 
-enum Purpose {
+pub(in crate::gui::pages::screen) enum Purpose {
     Pin,
     Replace(Box<Pending<TabKey, ()>>),
 }
@@ -36,15 +36,15 @@ impl Picker {
 }
 
 /// The `+` search: its own words, the chosen result by its entry, and the results for the words.
-struct Search {
+pub(in crate::gui::pages::screen) struct Search {
     purpose: Purpose,
     refused: Option<Reason>,
-    words: String,
+    pub(in crate::gui::pages::screen) words: String,
     /// The chosen result's entry: the first result while it is none or not among them.
-    chosen: Option<uuid::Uuid>,
+    pub(in crate::gui::pages::screen) chosen: Option<uuid::Uuid>,
     found: Option<Results>,
     /// The field takes the keyboard at its next draw.
-    focus: bool,
+    pub(in crate::gui::pages::screen) focus: bool,
 }
 
 /// The results for `words` in the index of `generation`: entries, each once, best first.
@@ -61,7 +61,7 @@ thread_local! {
 }
 
 impl Search {
-    fn new(purpose: Purpose) -> Self {
+    pub(in crate::gui::pages::screen) fn new(purpose: Purpose) -> Self {
         Self {
             purpose,
             refused: None,
@@ -74,7 +74,7 @@ impl Search {
 
     /// The results for the words now, read from the index once for each change of the words or
     /// the index.
-    fn rows(&mut self, index: &ContentIndex) -> &[usize] {
+    pub(in crate::gui::pages::screen) fn rows(&mut self, index: &ContentIndex) -> &[usize] {
         let generation = index.generation();
         let stale = self
             .found
@@ -108,7 +108,10 @@ impl Search {
 
     /// The chosen result's row among the results for the words now: the row of its entry, else
     /// the first.
-    fn chosen_row(&mut self, index: &ContentIndex) -> Option<usize> {
+    pub(in crate::gui::pages::screen) fn chosen_row(
+        &mut self,
+        index: &ContentIndex,
+    ) -> Option<usize> {
         let chosen = self.chosen;
         let rows = self.rows(index);
         let row = chosen.and_then(|id| rows.iter().position(|at| index.items[*at].entry.id == id));
@@ -116,7 +119,7 @@ impl Search {
     }
 
     /// Choose the result at `row` of the results now, by its entry.
-    fn choose(&mut self, index: &ContentIndex, row: usize) {
+    pub(in crate::gui::pages::screen) fn choose(&mut self, index: &ContentIndex, row: usize) {
         self.chosen = self
             .rows(index)
             .get(row)
@@ -450,7 +453,7 @@ enum Row {
 }
 
 /// The reason at the end of a result that more than one file has.
-const MORE_THAN_ONE: &str = "In more than one file";
+pub(in crate::gui::pages::screen) const MORE_THAN_ONE: &str = "In more than one file";
 
 /// The files' names, for a message: `A.md and B.md`, `A.md, B.md and C.md`.
 fn files_named(index: &ContentIndex, files: &[Found]) -> String {
@@ -638,6 +641,7 @@ fn follow_named(
         }
         Named::Bold(words) => root.app.lookup.open_words(&words),
     }
+    super::super::lookup_for_link(root, tile, window, cx);
 }
 
 /// The shown entry, read only: the Reader with its live parts. A plain press on a link opens it

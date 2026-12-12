@@ -40,8 +40,6 @@ fn first_day(shell: &mut Shell) {
 fn session_notes_timeline_steps() {
     let mut shell = Shell::new("session-notes", Seed::Campaign);
     shell.click("Session");
-    shell.update_app(|app| app.encounters.wait_for_load());
-    shell.settle();
     crate::gui::pages::sessions::tests::new_session(&mut shell, "Ash on the Road");
     // Step 06: the session's processing has finished before the Timeline steps, so the rail says
     // `Processed` on every page.
@@ -144,11 +142,9 @@ fn session_notes_timeline_steps() {
         root.app.timeline_page.select(Some(remaining[1].id.clone()));
         cx.notify();
     });
-    shell.settle();
     shell.click("How long");
     shell.press("ctrl-a");
     shell.type_text("1 day");
-    shell.settle();
     let label = shell.read(|root| super::pickers::event_words(root, &remaining[2].id));
     assert!(
         label
@@ -294,13 +290,11 @@ fn a_disk_conflict_compares_the_draft_and_the_file() {
 fn add_name_rule_remove_and_save() {
     let mut shell = Shell::new("timeline-events", Seed::Campaign);
     shell.click("Timeline");
-    shell.settle();
     assert_eq!(shell.page(), crate::Page::Timeline);
     shell.capture("timeline__01-empty__1200x800");
     first_day(&mut shell);
     let before = events(&mut shell).len();
     shell.click("Add Long rest");
-    shell.settle();
     let now = events(&mut shell);
     assert_eq!(now.len(), before + 1);
     let rest = now.last().unwrap().clone();
@@ -313,7 +307,6 @@ fn add_name_rule_remove_and_save() {
     shell.expect_bounds("Undo add Long rest", "its result has its Undo");
     // The Title has the keyboard.
     shell.type_text("Rest at the mill");
-    shell.settle();
     let title = |shell: &mut Shell| {
         shell.read_app(|app| {
             app.timeline
@@ -337,7 +330,6 @@ fn add_name_rule_remove_and_save() {
     };
     assert!(restores(&mut shell));
     shell.click("Mark not at full");
-    shell.settle();
     assert!(!restores(&mut shell));
     // Its result is the list's, in the list's footer; the keyboard is in the open event's
     // column, a scope of its own: Ctrl+Z there presses no Undo of the list (`kit::undo_key`).
@@ -345,18 +337,14 @@ fn add_name_rule_remove_and_save() {
     assert!(!restores(&mut shell), "no Undo of the other pane");
     shell.capture("session-plan__33-timeline-rest-ruling-off__1200x800");
     shell.click("Undo change to ruling");
-    shell.settle();
     assert!(restores(&mut shell), "Undo puts the ruling back");
 
     // Remove and its Undo.
     shell.click("More actions for Rest at the mill");
-    shell.settle();
     shell.click("Remove");
-    shell.settle();
     assert!(title(&mut shell).is_none(), "the event is gone");
     assert_eq!(selected(&mut shell), None);
     shell.click("Undo remove Rest at the mill");
-    shell.settle();
     assert_eq!(title(&mut shell).as_deref(), Some("Rest at the mill"));
 
     // The list's keys (`kit::Keys`): Down, Down and Enter open the second row's event, known by
@@ -385,7 +373,6 @@ fn add_name_rule_remove_and_save() {
         window.focus(&list, cx);
         cx.notify();
     });
-    shell.settle();
     shell.press("down down enter");
     assert_eq!(
         selected(&mut shell),
@@ -395,7 +382,7 @@ fn add_name_rule_remove_and_save() {
     shell.press("shift-f10");
     shell.expect_bounds("Remove", "the row’s menu is open");
     shell.press("enter");
-    let clipboard = shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    let clipboard = shell.clipboard_text();
     assert_eq!(
         clipboard,
         Some(rows[1].1.clone()),
@@ -423,16 +410,13 @@ fn add_name_rule_remove_and_save() {
         "the open event stays open"
     );
     shell.click(&format!("Undo remove {}", rows[0].2));
-    shell.settle();
     assert!(!gone(&mut shell), "its Undo puts it back");
 
     // A filter: the header says how many show.
     shell.click("Days");
-    shell.settle();
     let shown = shell.update_app(|app| app.timeline_page.header_context(&app.timeline));
     assert!(shown.contains(" of "), "{shown}");
     shell.click("All");
-    shell.settle();
 
     // Issue #513: under a modal (an open menu), Ctrl+S saves nothing.
     let path = shell.read_app(|app| app.timeline.path().map(|p| p.to_path_buf()));
@@ -445,22 +429,18 @@ fn add_name_rule_remove_and_save() {
         root.app.timeline.touch();
         root.app.timeline_page.select(Some(rest_id.clone()));
     });
-    shell.settle();
     shell.click("More actions for Rest at the old mill");
-    shell.settle();
     assert!(
         shell.update(|root, window, cx| root.modal_open(window, cx)),
         "the menu is open"
     );
     shell.press("ctrl-s");
-    shell.settle();
     let saved = fs::read_to_string(&path).unwrap_or_default();
     assert!(
         !saved.contains("Rest at the old mill"),
         "under a modal, Ctrl+S saves nothing: {saved}"
     );
     shell.press("escape");
-    shell.settle();
     // Issue #1155: while its words wait for the save, the event's row and its title show the
     // mark, from one answer (`Book::event_unsaved`); no other event's row has it. Ctrl+S
     // clears both.
@@ -487,7 +467,6 @@ fn add_name_rule_remove_and_save() {
 
     // Ctrl+S saves now.
     shell.press("ctrl-s");
-    shell.settle();
     let saved = fs::read_to_string(&path).unwrap_or_default();
     assert!(saved.contains("Rest at the old mill"), "{saved}");
     assert!(
@@ -517,7 +496,6 @@ fn add_name_rule_remove_and_save() {
     );
     shell.click("Timeline");
     shell.update_and_notify(|root| root.app.timeline_page.select(Some(rest_id.clone())));
-    shell.settle();
     let edge = shell.expect_bounds(splitter, "the open event’s splitter");
     assert!(
         (f32::from(natural - edge.center().x) - 60.0).abs() <= 1.0,
@@ -538,12 +516,10 @@ fn add_name_rule_remove_and_save() {
 /// The open event at the smallest window: two columns still fit beside the rail.
 #[test]
 fn an_open_event_at_the_smallest_window() {
-    let mut shell = Shell::sized("timeline-small", Seed::Campaign, 960.0, 640.0);
+    let mut shell = Shell::small("timeline-small", Seed::Campaign);
     shell.click("Timeline");
-    shell.settle();
     first_day(&mut shell);
     shell.click("Add Long rest");
-    shell.settle();
     shell.capture("session-notes__18-timeline-event__960x640");
     // A row's menu at the narrowest window: under its row, inside the list's column.
     let open = shell
@@ -564,7 +540,6 @@ fn a_journeys_checks() {
         fs::write(campaign.path.join("Road.md"), ROAD).unwrap();
         app.lookup.refresh();
     });
-    crate::gui::pages::trackers::tests::read_content_again(&mut shell);
     assert!(
         shell.read_app(|app| app
             .lookup
@@ -576,13 +551,36 @@ fn a_journeys_checks() {
     crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "The Crossing");
     crate::gui::pages::sessions::tests::plan_travel_on_new_day(&mut shell);
     let journey = events(&mut shell).last().unwrap().id.clone();
+    // Type continuously in each editor. Read the file before leaving the
+    // field, closing, or taking a capture (which flushes pending writes).
+    let check_notes = |shell: &mut Shell, letter: &str| {
+        let path = shell.update_app(|app| {
+            app.timeline.save();
+            app.timeline.path().unwrap().to_owned()
+        });
+        shell.click("Notes on this event");
+        shell.press("ctrl-a");
+        for interval in 1..=7 {
+            for _ in 0..20 {
+                shell.type_text(letter);
+                shell.advance_clock(std::time::Duration::from_millis(500));
+            }
+            shell.settle();
+            let saved = crate::timeline::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(
+                saved.iter().find(|e| e.id == journey).unwrap().notes,
+                letter.repeat(interval * 20)
+            );
+        }
+    };
+    shell.click("Travel");
+    check_notes(&mut shell, "x");
+    shell.click("Travel");
     shell.click("Timeline");
     shell.update_and_notify(|root| root.app.timeline_page.select(Some(journey.clone())));
-    shell.settle();
+    check_notes(&mut shell, "y");
     shell.click("More actions for Travel");
-    shell.settle();
     shell.click("Roll for encounters");
-    shell.settle();
     let event = |shell: &mut Shell| {
         shell.read_app(|app| {
             app.timeline
@@ -597,30 +595,24 @@ fn a_journeys_checks() {
     // Several tables: the DM chooses one.
     if event(&mut shell).checks_table.as_deref() == Some("") {
         shell.click(&format!("id:timeline-checks-{journey}-table-button"));
-        shell.settle();
         shell.click("On the road");
-        shell.settle();
     }
     assert_eq!(event(&mut shell).checks_table.as_deref(), Some("road"));
     // How long has the keyboard; the journey takes it on Enter.
     shell.type_text("1 day");
     shell.press("enter");
-    shell.settle();
     assert_eq!(event(&mut shell).duration, "1 day");
     shell.click(&format!("id:timeline-checks-{journey}-roll-0"));
-    shell.settle();
     assert_eq!(event(&mut shell).checks.len(), 1, "one check rolled");
     assert!(shell.has_target("Undo roll 1 travel check"));
     // The block is its Undo's scope: Ctrl+Z with the keyboard on Roll presses it.
     shell.press("ctrl-z");
     assert!(event(&mut shell).checks.is_empty(), "Ctrl+Z: Undo roll");
     shell.click(&format!("id:timeline-checks-{journey}-roll-0"));
-    shell.settle();
     assert_eq!(event(&mut shell).checks.len(), 1, "one check rolled");
     shell.capture("travel-checks__07-travel-checks-timeline__1200x800");
     let label = event(&mut shell).checks[0].label.clone();
     shell.click(&format!("id:timeline-checks-{journey}-clear-{label}"));
-    shell.settle();
     assert!(
         event(&mut shell).checks.is_empty(),
         "Clear takes the result"
@@ -635,7 +627,7 @@ fn the_add_strip_shares_more_when_short() {
     wide.click("Timeline");
     assert!(wide.bounds("Add Day").is_some(), "every kind fits at 1200");
     assert!(wide.bounds("More Add actions").is_none());
-    let mut shell = Shell::sized("timeline-add-strip", Seed::Campaign, 960.0, 640.0);
+    let mut shell = Shell::small("timeline-add-strip", Seed::Campaign);
     shell.click("Timeline");
     shell.press("ctrl-k");
     assert!(shell.lookup_open(), "Lookup beside the page");
@@ -661,7 +653,6 @@ fn a_rolled_checks_result_comes_into_view() {
         fs::write(campaign.path.join("Road.md"), ROAD).unwrap();
         app.lookup.refresh();
     });
-    crate::gui::pages::trackers::tests::read_content_again(&mut shell);
     shell.click("Timeline");
     first_day(&mut shell);
     shell.click("Add Travel");
@@ -787,7 +778,6 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
             .collect()
     });
     shell.click("Timeline");
-    shell.settle();
     let window = shell.size();
     let row = |shell: &mut Shell, at: usize| shell.bounds(&format!("id:timeline-row-{}", ids[at]));
     let last = row(&mut shell, 59).expect("the last event is drawn");
@@ -803,7 +793,6 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
     // The form of Stop 57, scrolled; then Stop 56; then Stop 57 again opens at its top.
     let open = |shell: &mut Shell, at: usize| {
         shell.click(&format!("id:timeline-row-{}", ids[at]));
-        shell.settle();
         assert_eq!(selected(shell).as_deref(), Some(ids[at].as_str()));
     };
     let form = |shell: &mut Shell| shell.read(|root| root.pages.timeline.form.offset().y);
@@ -814,7 +803,6 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
             .form
             .set_offset(gpui::point(px(0.0), px(-40.0)))
     });
-    shell.settle();
     assert!(form(&mut shell) < px(0.0), "the form scrolled");
     open(&mut shell, 56);
     open(&mut shell, 57);
@@ -993,8 +981,6 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
     };
     // A journey with one fight played in it, and a recorded fight of the session being played.
     shell.click("Session");
-    shell.update_app(|app| app.encounters.wait_for_load());
-    shell.settle();
     shell.type_in("New session", "Scale Night");
     shell.click_through(&["Create session", "Timeline"]);
     let (road, in_road, recorded) = shell.update(|root, _, _| {
@@ -1025,7 +1011,6 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
             root.app.timeline_page.select(Some(id));
             root.app.timeline_page.focus_title = title;
         });
-        shell.settle();
     };
     let mut costs = Vec::new();
     for size in [5_000, 10_000] {
@@ -1053,7 +1038,6 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         shell.press("escape");
         // The list's search in force: the next letter in the notes re-tests the one event.
         shell.update_and_notify(|root| root.app.timeline_page.search = "stop".to_owned());
-        shell.settle();
         shell.click("Notes on this event");
         let searching = cost(&mut shell, &|shell| shell.type_text("s"));
         let quiet = cost(&mut shell, &|shell| {
@@ -1061,7 +1045,6 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         });
         // A search that holds every added event (their kind's word).
         shell.update_and_notify(|root| root.app.timeline_page.search = "event".to_owned());
-        shell.settle();
         shell.click("Notes on this event");
         let broad = cost(&mut shell, &|shell| shell.type_text("s"));
         shell.update_and_notify(|root| root.app.timeline_page.search.clear());
@@ -1159,9 +1142,7 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         app.sessions.gv_start_new_session();
         app.sessions.gv_form_create();
     });
-    shell.settle();
     shell.click("Timeline");
-    shell.settle();
     let (given_before, names_before) = (given(), names_made());
     shell.press("ctrl-j");
     assert!(
@@ -1223,7 +1204,6 @@ fn long_timeline_of(
             .collect()
     });
     shell.click("Timeline");
-    shell.settle();
     (shell, ids)
 }
 
@@ -1255,7 +1235,6 @@ fn a_key_in_a_long_list_costs_the_rows_on_screen() {
         });
         let first = ids[0].clone();
         shell.update_app(move |app| app.timeline.remove_linked(&first, 0));
-        shell.settle();
         crate::gui::kit::key_list::take_visits();
         shell.press("ctrl-c");
         let found = crate::gui::kit::key_list::take_visits();
@@ -1268,8 +1247,7 @@ fn a_key_in_a_long_list_costs_the_rows_on_screen() {
                 .expect("the last event");
             crate::timeline::reference(&events[at], days[at])
         });
-        let clipboard =
-            shell.update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        let clipboard = shell.clipboard_text();
         assert_eq!(clipboard, Some(link), "Ctrl+C reached the moved event");
         (keys, found)
     };
@@ -1360,10 +1338,10 @@ fn narrow_back_keeps_the_list_and_a_short_form_reaches_its_kind() {
 /// place of the row's Enter.
 #[test]
 fn an_open_fights_result_links_back_to_its_run() {
-    let mut shell = Shell::new("timeline-open-fight", Seed::Campaign);
+    const NAME: &str = "timeline-open-fight";
+    let mut shell = Shell::new(NAME, Seed::Campaign);
     crate::gui::pages::run::test_open::open_saved(&mut shell, crate::fixtures::RUN);
     shell.update(|root, _, cx| root.show_page(crate::Page::Timeline, cx));
-    shell.settle();
     let event = shell.read_app(|app| {
         let run = app.timeline_page.open_run.expect("the open run");
         app.timeline
@@ -1382,6 +1360,32 @@ fn an_open_fights_result_links_back_to_its_run() {
         crate::Page::Run,
         "the link's Enter went back to the run"
     );
+
+    // The run file advanced a round, but the first write of its Timeline event
+    // failed. The restored run must find that event before it reports its round.
+    let (run, round) = shell.read_run(|run| (run.id(), run.state.round));
+    shell.update(|root, _, _| {
+        let book = &mut root.app.timeline;
+        let path = book.path().unwrap().to_owned();
+        fs::create_dir(&path).unwrap();
+        assert!(book.edit_event(&event, |e| {
+            e.notes = "The ogre fled.".into();
+            e.result = format!("Round {}", round.saturating_sub(1));
+        }));
+        book.save();
+        fs::remove_dir(&path).unwrap();
+        assert!(book.not_saved());
+        root.checkpoint();
+    });
+    let mut shell = shell.restart(NAME, crate::gui::harness::Exit::Crash);
+    shell.read_app(|app| {
+        let mut fights = app.timeline.events().iter().filter(|e| e.run == Some(run));
+        let restored = fights.next().expect("the fight returns");
+        assert!(fights.next().is_none(), "one event for the open fight");
+        assert_eq!(restored.id, event);
+        assert_eq!(restored.notes, "The ogre fled.");
+        assert_eq!(restored.result, format!("Round {round}"));
+    });
 }
 
 #[test]

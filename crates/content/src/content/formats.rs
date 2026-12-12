@@ -6,11 +6,16 @@ use super::{
     patch_fields,
 };
 
+/// The single note references of a World entry. The reader, writer and copy path
+/// must resolve exactly the same fields.
+pub const WORLD_REFERENCES: [&str; 3] = ["creature", "in", "home"];
+
 pub const WORLD_FIELDS: &[(&str, &str)] = &[
     ("type", "splat_type"),
     ("status", "splat_status"),
     ("creature", "splat_stat_block"),
     ("in", "splat_in"),
+    ("home", "splat_home"),
     ("part_of", "splat_part_of"),
     ("when", "splat_when"),
     ("until", "splat_until"),
@@ -90,7 +95,7 @@ pub(super) fn model_references(fields: &mut Mapping) {
         .get_mut("splat_world")
         .and_then(Value::as_mapping_mut)
     {
-        for key in ["in", "creature"] {
+        for key in WORLD_REFERENCES {
             if let Some(value) = world.get_mut(key) {
                 *value = model_reference(std::mem::take(value));
             }
@@ -304,7 +309,7 @@ pub fn read(text: &str, fields: &mut Mapping) -> Vec<Flag> {
                     if valid {
                         world.insert(
                             old.into(),
-                            if ["creature", "in"].contains(&old) {
+                            if WORLD_REFERENCES.contains(&old) {
                                 model_reference(value)
                             } else if old == "type" {
                                 value.as_str().unwrap().to_lowercase().into()
@@ -317,6 +322,7 @@ pub fn read(text: &str, fields: &mut Mapping) -> Vec<Flag> {
                             "type" => ("Type", "Use one short word, such as npc or faction."),
                             "status" => ("Status", "Use a short word, such as alive."),
                             "creature" => ("Stat block", "Use one creature name or link."),
+                            "home" => ("Home base", "Use one place name or link."),
                             "in" => ("In", "Use one place name or link."),
                             "part_of" => (
                                 "Part of",

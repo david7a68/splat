@@ -317,27 +317,25 @@ thread_local! {
     static EVENTS_TESTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Row 123: the campaign's fights and groups by name, which a check result on Timeline can offer
-/// to the plan of its journey's session. The app gives them each frame, as it gives the Session
-/// page its `Plan`.
-/// One copy for each read of the encounters (`revision`); a clone shares it.
-#[derive(Clone, Debug, Default)]
+/// The same indexed plan targets as Sessions, and the runs that connect events to them.
+#[derive(Default)]
 pub struct PlanNames {
-    /// The read of the campaign's encounters these names come from (`Encounters::plan_revision`).
     pub revision: Option<Uuid>,
-    pub fights: std::sync::Arc<[String]>,
-    pub groups: std::sync::Arc<[String]>,
+    pub targets: std::sync::Arc<splat_session_records::encounters::PlanNames>,
+    pub saved_runs: crate::saved_runs::SavedRuns,
+    pub saved_runs_revision: Option<design::memo::Revision>,
 }
 
 impl PlanNames {
-    pub fn new(revision: Option<Uuid>, fights: Vec<String>, groups: Vec<String>) -> Self {
+    pub fn set_targets(
+        &mut self,
+        revision: Option<Uuid>,
+        targets: std::sync::Arc<splat_session_records::encounters::PlanNames>,
+    ) {
         #[cfg(any(test, feature = "test-support"))]
         PLAN_NAMES_MADE.with(|made| made.set(made.get() + 1));
-        Self {
-            revision,
-            fights: fights.into(),
-            groups: groups.into(),
-        }
+        self.revision = revision;
+        self.targets = targets;
     }
 }
 
@@ -384,10 +382,6 @@ pub struct TimelinePage {
     pub narrow: bool,
     /// The run open now, whose event must stay while it runs.
     pub open_run: Option<Uuid>,
-    /// Saved runs from the same campaign snapshot used by the Session plan, and the revision of
-    /// their facts (`Encounters::saved_runs_revision`): `set_saved_runs`.
-    pub saved_runs: crate::saved_runs::SavedRuns,
-    pub saved_runs_revision: Option<design::memo::Revision>,
     /// The DM followed an open fight's status back to the run.
     pub wants_back_to_run: bool,
     /// Filters and the selection belong to one campaign.
@@ -761,9 +755,9 @@ impl TimelinePage {
         revision: design::memo::Revision,
         runs: impl FnOnce() -> crate::saved_runs::SavedRuns,
     ) {
-        if self.saved_runs_revision != Some(revision) {
-            self.saved_runs = runs();
-            self.saved_runs_revision = Some(revision);
+        if self.plan_names.saved_runs_revision != Some(revision) {
+            self.plan_names.saved_runs = runs();
+            self.plan_names.saved_runs_revision = Some(revision);
         }
     }
 
@@ -1170,9 +1164,11 @@ impl TimelinePage {
         // saved-run facts changed.
         let inputs = (
             book.revision(),
-            self.saved_runs_revision.unwrap_or_else(|| book.revision()),
+            self.plan_names
+                .saved_runs_revision
+                .unwrap_or_else(|| book.revision()),
         );
-        let saved_runs = &self.saved_runs;
+        let saved_runs = &self.plan_names.saved_runs;
         let added = book.added_shown(|_| true);
         let projection = added.as_ref().map(|owner| {
             self.added_view

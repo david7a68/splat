@@ -6,7 +6,7 @@
 //!   writes the link in place of `[[` and the words, and `Create “words”` makes the note and
 //!   links it.
 //! - `/` typed where a word starts opens the commands: `Link a note` turns the `/` into `[[`,
-//!   `Generate NPC` rolls one, saves it to the World on `Save to World` and links it.
+//!   `Generate NPC` resumes this note’s draft or rolls one, and `Image from a file…` embeds the chosen files.
 //! - Ctrl+K with words selected on one line opens the picker with a search field: the search
 //!   words start as the selected words and the DM may change them; the link shows the selected
 //!   words exactly (white space stays outside it). Over part of a link, the link is taken whole.
@@ -32,17 +32,20 @@ use gpui::{
 use gpui_component::FocusTrapElement as _;
 use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
 use splat_content_ui::note_editor::table::Size;
-use splat_content_ui::note_editor::{LinkContext, NoteByte, NoteModel, Stamped, Toward, slice};
+use splat_content_ui::note_editor::{
+    InsertPlace, LinkContext, NoteByte, NoteModel, Stamped, Toward, slice,
+};
 use splat_content_ui::npc_generator::Generated;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
+use std::rc::Rc;
 
 /// The layer's width.
 const WIDTH: gpui::Pixels = px(320.0);
 /// More letters after `[[` than a name needs: the DM is writing, not choosing.
 const LONGEST_TYPED: usize = 64;
 /// More letters after `/` than any command has: the `/` was not a command.
-const LONGEST_COMMAND: usize = 16;
+const LONGEST_COMMAND: usize = 18;
 
 /// Selected words as a link takes them (Ctrl+K, `insert_link`).
 struct Chosen {
@@ -91,16 +94,18 @@ fn chosen(model: &NoteModel) -> Option<Chosen> {
 pub(crate) enum Command {
     Link,
     GenerateNpc,
+    Image,
     Table(Result<Size, &'static str>),
 }
 
-const COMMANDS: [Command; 2] = [Command::Link, Command::GenerateNpc];
+const COMMANDS: [Command; 3] = [Command::Link, Command::GenerateNpc, Command::Image];
 
 impl Command {
     fn word(self) -> &'static str {
         match self {
             Self::Link => "Link a note",
             Self::GenerateNpc => "Generate NPC",
+            Self::Image => "Image from a file…",
             Self::Table(_) => "Insert table",
         }
     }
@@ -109,6 +114,7 @@ impl Command {
         match self {
             Self::Link => "Find a note and link it",
             Self::GenerateNpc => "Roll a new NPC and link it",
+            Self::Image => "PNG, JPEG or WebP",
             Self::Table(Err(reason)) => reason,
             Self::Table(Ok(size)) => {
                 return format!("{} × {} · First row is the header", size.rows, size.columns)
@@ -186,6 +192,7 @@ fn link_words(typed: &str) -> Option<&str> {
 /// What the picker lists now: notes, or commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
+    Storyline,
     Notes,
     Commands(bool),
 }
@@ -196,6 +203,12 @@ pub(crate) struct LinkView {
     links: Option<NoteLinks>,
     mode: Mode,
     found: Cell<(usize, usize)>,
+}
+
+impl LinkView {
+    fn held_npc(&self) -> Option<Rc<RefCell<Generated>>> {
+        self.links.as_ref()?.held_npc()
+    }
 }
 
 /// A row: a note by its file, or a command.
@@ -234,6 +247,10 @@ impl PickerSource<LinkView> for Rows {
 
     fn find(&self, view: &LinkView, words: &str) -> Found {
         match view.mode {
+            Mode::Storyline => {
+                view.found.set((0, 0));
+                Found::Notes(Vec::new())
+            }
             Mode::Commands(block) => Found::Commands(commands(words, block)),
             Mode::Notes => {
                 let (found, all) = match &view.links {
@@ -262,7 +279,9 @@ impl PickerSource<LinkView> for Rows {
                     key: LinkKey::Command(command),
                     words: command.word().into(),
                     detail: Some(Detail::Words(
-                        if matches!(command, Command::Table(_)) && found.len() > 1 {
+                        if command == Command::GenerateNpc && view.held_npc().is_some() {
+                            "Continue the NPC draft".into()
+                        } else if matches!(command, Command::Table(_)) && found.len() > 1 {
                             "3 × 3 · Set size with /4x3".into()
                         } else {
                             command.hint()
@@ -307,6 +326,7 @@ impl PickerSource<LinkView> for Rows {
 
 /// Where the picker is.
 enum Stage {
+    Storyline,
     /// `[[` and the words typed after it (`Open::range`): they find notes.
     Link,
     /// `/` and the letters typed after it: they find commands.
@@ -319,7 +339,7 @@ enum Stage {
         selected: Range<usize>,
     },
     /// `Generate NPC`: the NPC rolled (or why none was), to save and link at the range's start.
-    Npc(Result<Generated, String>),
+    Npc(Result<Rc<RefCell<Generated>>, String>),
 }
 
 /// An open picker.
@@ -441,16 +461,44 @@ impl NoteState {
         self.links_open(stage, range, context, cx);
     }
 
+    /// Promote exactly the task words the planner saw. The editor keeps the range
+    /// stamped while the title field is open, just like a new note made via Ctrl+K.
+    pub(super) fn story_title(
+        &mut self,
+        words: &str,
+        task: Range<usize>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let model = self.note.read();
+        if model.source() != words || model.link_context(task.start) != Some(LinkContext::Prose) {
+            return false;
+        }
+        let range = model.stamp(model.byte(task.start)..model.byte(task.end));
+        self.links_open(Stage::Storyline, range, LinkContext::Prose, cx);
+        true
+    }
+
     /// Ctrl+K: with words selected on one line, the picker opens for them. False (Ctrl+K opens
     /// Lookup) with no selection, one over lines, words a link cannot show, or a place no link
     /// can go.
-    pub(super) fn links_selection(&mut self, cx: &mut Context<Self>) -> bool {
+    /// The explicit Link button also accepts a caret. Its field holds the query
+    /// until a choice, so cancelling leaves the draft and its history intact.
+    pub(super) fn links_selection(&mut self, at_caret: bool, cx: &mut Context<Self>) -> bool {
         let model = self.note.read();
         let Some(Chosen {
             range,
             shown,
             selected,
-        }) = chosen(model)
+        }) = chosen(model).or_else(|| {
+            let range = model.selection()?.range();
+            (at_caret && range.is_empty() && model.link_around(range.clone()).is_none()).then(
+                || Chosen {
+                    selected: range.clone(),
+                    range,
+                    shown: String::new(),
+                },
+            )
+        })
         else {
             return false;
         };
@@ -479,7 +527,7 @@ impl NoteState {
         cx: &mut Context<Self>,
     ) {
         let list = self.links_list(&stage, cx);
-        let focus_field = matches!(stage, Stage::Selection { .. });
+        let focus_field = matches!(stage, Stage::Selection { .. } | Stage::Storyline);
         self.links_state.open = Some(Open {
             stage,
             range,
@@ -502,6 +550,7 @@ impl NoteState {
     ) -> Option<Hosted<LinkView, Rows>> {
         let mode = match stage {
             Stage::Link | Stage::Selection { .. } => Mode::Notes,
+            Stage::Storyline => Mode::Storyline,
             Stage::Command(block) => Mode::Commands(*block),
             Stage::Npc(_) => return None,
         };
@@ -510,13 +559,18 @@ impl NoteState {
         let state = cx.weak_entity();
         let (id, name) = match mode {
             Mode::Notes => ("note-links", "Notes to link"),
+            Mode::Storyline => ("note-story", "Storyline title"),
             Mode::Commands(_) => ("note-commands", "Commands"),
         };
-        Some(Hosted::new(
+        let list = Hosted::new(
             id,
             name,
             (Rows, view),
-            (mode == Mode::Notes).then(|| "Create".into()),
+            match mode {
+                Mode::Notes => Some("Create".into()),
+                Mode::Storyline => Some("Create storyline".into()),
+                Mode::Commands(_) => None,
+            },
             // The pick acts once the list's own update ends: it reads the list's view.
             move |_, pick, window, cx| {
                 let state = state.clone();
@@ -526,7 +580,11 @@ impl NoteState {
                 super::super::super::picker::Answer::Took
             },
             cx,
-        ))
+        );
+        Some(match mode {
+            Mode::Commands(_) => list.compact(),
+            Mode::Notes | Mode::Storyline => list,
+        })
     }
 
     pub(super) fn links_close(&mut self, cx: &mut Context<Self>) {
@@ -547,7 +605,7 @@ impl NoteState {
         };
         let model = self.note.read();
         let words = model.source();
-        let kept = match &open.stage {
+        let kept = match &mut open.stage {
             Stage::Selection { selected, .. } => model
                 .read(&open.range)
                 .filter(|_| {
@@ -556,7 +614,18 @@ impl NoteState {
                         .is_some_and(|selection| selection.range() == *selected)
                 })
                 .cloned(),
-            Stage::Npc(_) => model.read(&open.range).cloned(),
+            // The same note can have another editor. A saved or discarded card there can no
+            // longer be edited, submitted or discarded here.
+            Stage::Npc(Ok(card)) => self
+                .links_state
+                .view
+                .as_ref()
+                .and_then(|view| view.read(cx).held_npc())
+                .and_then(|current| {
+                    *card = current;
+                    model.read(&open.range).cloned()
+                }),
+            Stage::Storyline | Stage::Npc(Err(_)) => model.read(&open.range).cloned(),
             Stage::Link | Stage::Command(_) => model.typed_range(&open.range).filter(|range| {
                 model.selection().is_some_and(|selection| {
                     selection.range() == (range.end.get()..range.end.get())
@@ -573,7 +642,7 @@ impl NoteState {
             Stage::Command(block) => held
                 .strip_prefix('/')
                 .filter(|typed| !commands(typed, *block).is_empty()),
-            Stage::Selection { .. } | Stage::Npc(_) => Some(""),
+            Stage::Storyline | Stage::Selection { .. } | Stage::Npc(_) => Some(""),
         }
         .map(str::to_owned);
         let Some(typed) = typed else {
@@ -602,16 +671,16 @@ impl NoteState {
         let Some(links) = self.links_source(cx) else {
             return;
         };
-        if self.links_range().is_none() {
+        let Some(range) = self.links_range() else {
             self.links_close(cx);
             return;
-        }
+        };
         let Some(open) = &self.links_state.open else {
             return;
         };
         let context = open.context;
         let shown = match &open.stage {
-            Stage::Selection { shown, .. } => Some(shown.clone()),
+            Stage::Selection { shown, .. } if !shown.is_empty() => Some(shown.clone()),
             _ => None,
         };
         match pick {
@@ -621,6 +690,10 @@ impl NoteState {
                 }
                 Err(why) => self.links_error(why, cx),
             },
+            Pick::Create(name) if matches!(open.stage, Stage::Storyline) => {
+                let summary = slice(self.note.read().source(), range).to_owned();
+                self.links_make(Made::Storyline { name, summary }, window, cx);
+            }
             Pick::Create(name) => {
                 let name = shown.unwrap_or(name);
                 self.links_make(Made::Note(name), window, cx);
@@ -633,8 +706,42 @@ impl NoteState {
             }
             Pick::Row(LinkKey::Command(Command::GenerateNpc)) => {
                 if let Some((start, _)) = self.links_write_keep("", window, cx) {
-                    self.links_restage(Stage::Npc(links.roll_npc()), start..start, cx);
+                    let card = match links.held_npc() {
+                        Some(card) => Ok(card),
+                        None => links.roll_npc().map(|npc| {
+                            let card = Rc::new(RefCell::new(npc));
+                            links.keep_npc(Some(card.clone()));
+                            card
+                        }),
+                    };
+                    self.links_restage(Stage::Npc(card), start..start, cx);
                 }
+            }
+            Pick::Row(LinkKey::Command(Command::Image)) => {
+                self.dm(window, cx, |_, _, _| ());
+                let range = self.links_range();
+                self.links_close(cx);
+                if let Some(range) = range
+                    && self.note.read().source()[range.clone()]
+                        .strip_prefix('/')
+                        .is_some_and(|typed| Command::Image.matches(typed))
+                    && let Some(files) = crate::hermetic::pick_images()
+                {
+                    // Replace the command in the same edit as the embeds. Cancel or a
+                    // refusal leaves the typed words intact.
+                    let place = InsertPlace {
+                        range,
+                        before: "",
+                        then: "",
+                    };
+                    self.attach_at(
+                        place,
+                        files.into_iter().map(NewImage::File).collect(),
+                        window,
+                        cx,
+                    );
+                }
+                self.keyboard_to_note(window, cx);
             }
             Pick::Row(LinkKey::Command(Command::Table(size))) => {
                 let Ok(size) = size else { return };
@@ -695,6 +802,9 @@ impl NoteState {
         };
         match links.make(&new, cx) {
             Ok(made) => {
+                if matches!(new.made, Made::Npc(_)) {
+                    links.keep_npc(None);
+                }
                 // The result keeps its one edit: where the link went, and the words it replaced.
                 let model = self.note.read();
                 let at = model.stamp(model.byte(written)..model.byte(written + new.link.len()));
@@ -704,7 +814,13 @@ impl NoteState {
             Err(error) => {
                 self.links_step_back(window, cx);
                 let model = self.note.read();
-                let back = model.stamp(model.byte(written)..model.byte(written));
+                // A retry replaces the same words, including a promoted task's whole text.
+                let end = written + replaced.len();
+                if model.source().get(written..end) != Some(replaced.as_str()) {
+                    self.links_close(cx);
+                    return;
+                }
+                let back = model.stamp(model.byte(written)..model.byte(end));
                 if let Some(open) = &mut self.links_state.open {
                     open.range = back;
                 }
@@ -964,18 +1080,26 @@ impl NoteState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.links_state.refused = None;
         // The model takes the text area before the place is read.
         self.dm(window, cx, |_, _, _| ());
-        if let Err(why) = self.attach_all(images, window, cx) {
-            self.links_state.refused = Some(why);
-        }
+        self.attach_at(self.note.read().insert_place(), images, window, cx);
+    }
+
+    fn attach_at(
+        &mut self,
+        place: InsertPlace,
+        images: Vec<NewImage>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.links_state.refused = self.attach_all(place, images, window, cx).err();
         cx.notify();
     }
 
     /// `attach`'s work: why the last image that went in as nothing did.
     fn attach_all(
         &mut self,
+        place: InsertPlace,
         images: Vec<NewImage>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -988,7 +1112,6 @@ impl NoteState {
             .clone()
             .ok_or_else(|| "Images go into a note’s file, and this text has none.".to_owned())?;
         let model = self.note.read();
-        let place = model.insert_place();
         model.link_context(place.range.start).ok_or_else(|| {
             "No image can go here: it is code, a comment or the front matter.".to_owned()
         })?;
@@ -1070,17 +1193,20 @@ impl NoteState {
         cx.notify();
     }
 
+    /// Save and Discard both require the card that is still open in this note.
+    fn links_card(&mut self, cx: &mut Context<Self>) -> Option<Rc<RefCell<Generated>>> {
+        self.links_check(cx);
+        match &self.links_state.open.as_ref()?.stage {
+            Stage::Npc(Ok(card)) => Some(card.clone()),
+            _ => None,
+        }
+    }
+
     /// `Save to World`: the rolled NPC becomes a World note, and its link goes in.
     fn links_save_npc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Open {
-            stage: Stage::Npc(Ok(npc)),
-            ..
-        }) = &self.links_state.open
-        else {
-            return;
-        };
-        let npc = npc.clone();
-        self.links_make(Made::Npc(npc), window, cx);
+        if let Some(card) = self.links_card(cx) {
+            self.links_make(Made::Npc(card.borrow().clone()), window, cx);
+        }
     }
 
     /// `Reroll all`: a new NPC, and `Undo reroll all` for the one it replaced.
@@ -1089,20 +1215,15 @@ impl NoteState {
             return;
         };
         if let Some(open) = &mut self.links_state.open
-            && let Stage::Npc(npc) = &mut open.stage
+            && let Stage::Npc(Ok(npc)) = &open.stage
         {
-            match std::mem::replace(npc, links.roll_npc()) {
-                Ok(before) if npc.is_ok() => open.rerolled.rerolled(before),
-                Ok(before) => {
-                    // No new NPC: the card keeps the one it had, and says why.
-                    open.error = npc.as_ref().err().cloned();
-                    *npc = Ok(before);
-                    cx.notify();
-                    return;
+            open.error = match links.roll_npc() {
+                Ok(next) => {
+                    open.rerolled.rerolled(npc.replace(next));
+                    None
                 }
-                Err(_) => open.rerolled.end(),
-            }
-            open.error = None;
+                Err(why) => Some(why),
+            };
             cx.notify();
         }
     }
@@ -1120,7 +1241,7 @@ impl NoteState {
             && let Stage::Npc(Ok(npc)) = &mut open.stage
         {
             open.rerolled.end();
-            open.error = links.reroll_npc_part(npc, part).err();
+            open.error = links.reroll_npc_part(&mut npc.borrow_mut(), part).err();
             cx.notify();
         }
     }
@@ -1130,7 +1251,7 @@ impl NoteState {
         if let Some(open) = &mut self.links_state.open
             && let Stage::Npc(Ok(npc)) = &mut open.stage
         {
-            npc.rename(words);
+            npc.borrow_mut().rename(words);
             open.rerolled.end();
             cx.notify();
         }
@@ -1141,10 +1262,10 @@ impl NoteState {
     /// keyboard out of the note, and that closes the card. Enter there then saves.
     fn links_undo_reroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(open) = &mut self.links_state.open
-            && let Stage::Npc(npc) = &mut open.stage
+            && let Stage::Npc(Ok(npc)) = &open.stage
             && let Some(before) = open.rerolled.take()
         {
-            *npc = Ok(before);
+            npc.replace(before);
             open.error = None;
             self.keyboard_to_note(window, cx);
             cx.notify();
@@ -1274,12 +1395,24 @@ pub(super) fn made_lines(
     use crate::gui::kit;
     let links = &state.read(cx).links_state;
     let lines = &links.made;
-    if lines.is_empty() && links.refused.is_none() {
+    let resume = !links.is_open()
+        && links
+            .view
+            .as_ref()
+            .is_some_and(|view| view.read(cx).held_npc().is_some());
+    if lines.is_empty() && links.refused.is_none() && !resume {
         return None;
     }
     let scope = kit::UndoScope::new(id.clone());
     let child = |part: String| ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.into());
     let mut column = crate::gui::kit::v_flex().gap(XS).pt(XS);
+    if resume {
+        column = column.child(kit::text(
+            Type::Small,
+            colors().muted,
+            "Type /gen to resume the NPC draft.",
+        ));
+    }
     if let Some(refused) = &links.refused {
         let dismisses = state.clone();
         column = column.child(
@@ -1346,7 +1479,7 @@ pub(super) fn layer(
 ) -> Option<AnyElement> {
     let _ = window;
     let c = colors();
-    let (anchor, shown) = {
+    let (anchor, shown, commands) = {
         let state_ref = state.read(cx);
         let open = state_ref.links_state.open.as_ref()?;
         let model = state_ref.note.read();
@@ -1369,16 +1502,17 @@ pub(super) fn layer(
             list: open.list.clone(),
             error: open.error.clone(),
             npc: match &open.stage {
-                Stage::Npc(npc) => Some(npc.clone()),
+                Stage::Npc(npc) => Some(npc.clone().map(|npc| npc.borrow().clone())),
                 _ => None,
             },
             can_undo_reroll: open.rerolled.can_undo(),
             focus: open.focus.clone(),
-            field: matches!(open.stage, Stage::Selection { .. }).then_some(open.focus_field),
+            field: matches!(open.stage, Stage::Selection { .. } | Stage::Storyline)
+                .then_some(open.focus_field),
             loading,
             empty: false,
         };
-        (anchor, shown)
+        (anchor, shown, matches!(open.stage, Stage::Command(_)))
     };
     if shown.field == Some(true) {
         state.update(cx, |state, _| {
@@ -1390,7 +1524,21 @@ pub(super) fn layer(
     let child = |part: &str| ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.into());
     let mut column = crate::gui::kit::v_flex().gap(XS);
     if let (Some(focus), Some(list)) = (shown.field, &shown.list) {
-        column = column.child(list.field("Find a note", focus, cx));
+        let story = state
+            .read(cx)
+            .links_state
+            .open
+            .as_ref()
+            .is_some_and(|o| matches!(o.stage, Stage::Storyline));
+        column = column.child(list.field(
+            if story {
+                "Storyline title"
+            } else {
+                "Find a note"
+            },
+            focus,
+            cx,
+        ));
     }
     let words_empty = shown
         .list
@@ -1523,6 +1671,11 @@ pub(super) fn layer(
                                     .density(theme::Density::Read)
                                     .on_click(move |_, window, cx| {
                                         discards.update(cx, |state, cx| {
+                                            if state.links_card(cx).is_some()
+                                                && let Some(links) = state.links_source(cx)
+                                            {
+                                                links.keep_npc(None);
+                                            }
                                             state.links_dismiss(window, cx);
                                         });
                                     }),
@@ -1566,7 +1719,8 @@ pub(super) fn layer(
             window.prevent_default();
         })
         .w(WIDTH)
-        .p(S)
+        .px(S)
+        .py(if commands { theme::FOCUS_WIDTH } else { S })
         // Escape anywhere in the layer (its search field, its list, a button of the NPC card)
         // closes it and gives the note the keyboard back.
         .capture_key_down(move |event, window, cx| {

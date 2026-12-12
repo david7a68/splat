@@ -176,15 +176,38 @@ impl Repair {
         let file = crate::library::note_path(&campaign.path, path).map_err(OpenError::Words)?;
         let text = std::fs::read_to_string(file)
             .map_err(|error| OpenError::Unread(FileFault::read(path, &error)))?;
-        Ok(Self {
-            path: path.into(),
+        Ok(Self::from_draft(
+            campaign,
+            path.into(),
+            (text.clone(), text),
+        ))
+    }
+
+    /// Reopen against the original bytes. The ordinary comparison shows an outside change,
+    /// even if that change repaired the file and removed it from the broken notes list.
+    pub fn from_draft(
+        campaign: &Campaign,
+        path: String,
+        (baseline, words): (String, String),
+    ) -> Self {
+        Self {
+            path,
             campaign: campaign.id,
-            baseline: Revised::new(text.clone()),
-            draft: TextDraft::new(text),
+            baseline: Revised::new(baseline),
+            draft: TextDraft::new(words),
             same: KeptCompare::default(),
             undos: design::Results::new(),
             disk: None,
             failed: None,
+        }
+    }
+
+    pub fn snapshot(&self) -> Option<(&str, (&str, &str))> {
+        self.dirty().then(|| {
+            (
+                self.path.as_str(),
+                (self.baseline.as_str(), self.draft.as_str()),
+            )
         })
     }
 

@@ -87,11 +87,15 @@ impl Place {
 }
 
 /// A grid's id in the file: the grid shown is kept by it (UI state).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct GridId(pub String);
 
 /// A tile's id in the file: its keyboard focus and scroll place are kept by it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct TileId(pub String);
 
 /// One tile: its id, its place, what it shows, and the fields of it that this Splat does not
@@ -133,6 +137,10 @@ impl Tile {
         }
     }
 
+    pub fn fits(&self, place: Place) -> bool {
+        Grid::check_least(self.tabs.least(), place).is_ok()
+    }
+
     pub fn tabs(&self) -> &Tabs {
         &self.tabs
     }
@@ -154,8 +162,12 @@ impl Tile {
 pub enum Change {
     /// A new tile at its place.
     Add(Tile),
+    Swap(TileId, TileId),
     /// A tile to another place: a move, or a new span (a resize).
-    Place { tile: TileId, to: Place },
+    Place {
+        tile: TileId,
+        to: Place,
+    },
     /// A tile taken away.
     Remove(TileId),
 }
@@ -362,6 +374,22 @@ impl Grid {
     /// grid holds at most one Lookup tile.
     pub fn apply(&mut self, change: Change) -> Result<(), Refused> {
         match change {
+            Change::Swap(a, b) => {
+                let index = |id: &TileId| {
+                    self.tiles
+                        .iter()
+                        .position(|tile| &tile.id == id)
+                        .ok_or(Refused::NoSuchTile)
+                };
+                let (a, b) = (index(&a)?, index(&b)?);
+                let (left, right) = (&self.tiles[a], &self.tiles[b]);
+                if !left.fits(right.place) || !right.fits(left.place) {
+                    return Err(Refused::UnderLeast);
+                }
+                let (first, second) = (left.place, right.place);
+                self.tiles[a].place = second;
+                self.tiles[b].place = first;
+            }
             Change::Add(tile) => {
                 if self.tile(&tile.id).is_some() {
                     return Err(Refused::SameId);

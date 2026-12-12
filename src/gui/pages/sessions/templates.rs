@@ -211,37 +211,45 @@ fn editor(
             let path = Rc::<std::path::Path>::from(path);
             let edited = path.clone();
             let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
-            kit::NoteEditor::new(id, now, crate::gui::links::note_links(root, cx))
-                .handle(&handle)
-                .name("Template text")
-                .file(path.clone())
-                .fill()
-                .on_note_link(super::note::follow_link(cx))
-                .on_edit(move |edit, base, _, cx| {
-                    on_edit
-                        .update(cx, |root, cx| {
-                            let (applied, now) =
-                                root.app.sessions.gv_template_edit(&edited, base, edit)?;
-                            cx.notify();
-                            Some(kit::EditAnswer {
-                                applied: Some(applied),
-                                now,
-                            })
+            kit::NoteEditor::new(
+                id,
+                now,
+                crate::gui::links::note_links(
+                    root,
+                    cx,
+                    crate::gui::links::Host::Template(path.clone()),
+                ),
+            )
+            .handle(&handle)
+            .name("Template text")
+            .file(path.clone())
+            .fill()
+            .on_note_link(super::note::follow_link(cx))
+            .on_edit(move |edit, base, _, cx| {
+                on_edit
+                    .update(cx, |root, cx| {
+                        let (applied, now) =
+                            root.app.sessions.gv_template_edit(&edited, base, edit)?;
+                        cx.notify();
+                        Some(kit::EditAnswer {
+                            applied: Some(applied),
+                            now,
                         })
-                        .ok()
-                        .flatten()
-                })
-                .on_step(move |back, _, cx| {
-                    on_step
-                        .update(cx, |root, cx| {
-                            let now = root.app.sessions.gv_template_step(&path, back)?;
-                            cx.notify();
-                            Some(now)
-                        })
-                        .ok()
-                        .flatten()
-                })
-                .into_any_element()
+                    })
+                    .ok()
+                    .flatten()
+            })
+            .on_step(move |back, _, cx| {
+                on_step
+                    .update(cx, |root, cx| {
+                        let now = root.app.sessions.gv_template_step(&path, back)?;
+                        cx.notify();
+                        Some(now)
+                    })
+                    .ok()
+                    .flatten()
+            })
+            .into_any_element()
         } else {
             let read_only = kit::Status::new(icons::READ_ONLY, "Read-only", c.document.read_only);
             line = line.child(kit::status(&read_only)).child(

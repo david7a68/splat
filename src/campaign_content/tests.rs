@@ -255,6 +255,7 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
     let (temp, active) = temp_campaign(campaign);
     let campaigns = Campaigns::at(temp.path().join("settings.json"));
     let mut content = CampaignContent::default();
+    content.set_check_owner(Some(active.id));
     assert_eq!(content.review_detail(), None);
     let proposal = |key: &str, blocked: Option<&str>| {
         Proposal::for_tests(
@@ -324,6 +325,108 @@ fn a_check_reaches_the_sidebar_and_the_review_list_and_changes_nothing() {
     let _ = content.package_rows(&campaigns);
     let _ = content.footer_lines(&campaigns, &active, &|_| false);
     assert!(content.reconcile.pending.is_none());
+
+    let mut drafts = splat_content::recovery::Drafts::new(Some(active.id));
+    content.choose_change("a", false);
+    content.recover(&mut drafts);
+    drafts.restart();
+    let mut reopened = CampaignContent::default();
+    reopened.set_check_owner(Some(Uuid::new_v4()));
+    reopened.recover(&mut drafts);
+    assert!(reopened.reconcile.declined.is_empty());
+    reopened.set_check_owner(Some(active.id));
+    reopened.recover(&mut drafts);
+    finished(
+        &mut reopened,
+        Checked::review(Ok(vec![proposal("b", None), proposal("a", None)])),
+    );
+    let Some(view::Review::List { rows, .. }) = reopened.review() else {
+        panic!("the check is ready");
+    };
+    assert!(rows.rows[0].chosen && !rows.rows[1].chosen);
+    reopened.choose_change("a", true);
+    reopened.recover(&mut drafts);
+    assert!(drafts.is_empty());
+}
+
+#[cfg(test)]
+fn loaded_page(active: &Campaign) -> CampaignContent {
+    let (repairs, snapshot) = load_snapshot(active, &[]);
+    let snapshot = snapshot.unwrap();
+    CampaignContent {
+        active: Some(active.clone()),
+        saved_selections: snapshot.document.selections.clone(),
+        snapshot: Some(snapshot),
+        repairs,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn recovered_choices_and_repairs_keep_their_own_files() {
+    let (temp, active) = temp_campaign(campaign);
+    let mut drafts = splat_content::recovery::Drafts::new(Some(active.id));
+    fs::create_dir_all(temp.path().join("Notes")).unwrap();
+    let broken = "---\nsplat_schema: 2\nsplat_id: [\n---\n";
+    let first = "Notes/First.md";
+    let second = "Notes/Second.md";
+    for path in [first, second] {
+        fs::write(temp.path().join(path), broken).unwrap();
+    }
+    let mut content = loaded_page(&active);
+    let module = content.saved_selections[0].package.id.unwrap();
+    content.toggle_package(active.id, module, false);
+    let repair = crate::library::note_text("First", "rule", None);
+    content.edit_repair(&active, first, &repair);
+    content.edit_repair(&active, second, "unfinished");
+    content.recover(&mut drafts);
+    drafts.restart();
+
+    let outside = crate::library::note_text("Outside", "rule", None);
+    fs::write(temp.path().join(first), &outside).unwrap();
+    let mut manifest = CampaignDocument::load(&active).unwrap();
+    manifest
+        .selections
+        .push(PackageSelection::all(Some("Extra".into()), Uuid::new_v4()));
+    manifest.save().unwrap();
+    let mut reopened = loaded_page(&active);
+    reopened.recover(&mut drafts);
+    assert!(reopened.selections_changed());
+    assert_eq!(
+        reopened.save_bar().unwrap().repair.as_deref(),
+        Some(recovery::CHANGED)
+    );
+    drafts.finish();
+    reopened.recover(&mut drafts);
+    drafts.finish();
+    let row = reopened
+        .repairs
+        .iter_mut()
+        .find(|r| r.path == first)
+        .unwrap();
+    assert_eq!(row.draft.as_str(), repair);
+    assert!(!row.save(&active));
+    assert_eq!(
+        fs::read_to_string(temp.path().join(first)).unwrap(),
+        outside
+    );
+    reopened.discard_repair(&active, first);
+    reopened.discard_choices();
+    reopened.recover(&mut drafts);
+    assert!(
+        !reopened.selections_changed(),
+        "an idle poll did not rearm the old draft"
+    );
+    drafts.restart();
+    let mut again = loaded_page(&active);
+    again.recover(&mut drafts);
+    assert!(!again.selections_changed());
+    assert_eq!(again.repairs.len(), 1);
+    assert_eq!(again.repairs[0].path, second);
+    assert_eq!(again.repairs[0].draft.as_str(), "unfinished");
+    again.discard_repair(&active, second);
+    again.recover(&mut drafts);
+    assert!(drafts.is_empty());
 }
 
 /// #973: a broken note blocks only what it can affect. A note that fails a check after its fields
@@ -336,15 +439,7 @@ fn a_broken_note_blocks_only_what_it_requires() {
     let (temp, active) = temp_campaign(campaign);
     fs::create_dir_all(temp.path().join("Notes")).unwrap();
     let page = || {
-        let (repairs, snapshot) = load_snapshot(&active, &[]);
-        let snapshot = snapshot.unwrap();
-        let mut content = CampaignContent {
-            active: Some(active.clone()),
-            saved_selections: snapshot.document.selections.clone(),
-            snapshot: Some(snapshot),
-            repairs,
-            ..Default::default()
-        };
+        let mut content = loaded_page(&active);
         // The DM unticks every package.
         content
             .snapshot
@@ -563,7 +658,7 @@ fn closure_follows_a_selection_change() {
         }
         edited.modules[0].entries = ids;
         // A reload: the snapshot, and its index of each package, made once in the load.
-        content.snapshot = Some(Snapshot::new(document, catalogue));
+        content.snapshot = Some(Snapshot::new(document.into_inner(), catalogue));
         content.module = Some(package);
         // Every entry of the package is needed by the campaign's entries: "Find a needed entry"
         // reads the needed names' index, made with the closure (`Snapshot::close`).
@@ -662,6 +757,7 @@ fn undo_discard_stays_in_its_campaign() {
         Payload::Discarded {
             selections: Vec::new(),
             baseline: None,
+            conflicting_choices: None,
         }
     );
     // Wave 2 d (C): each discard is a kept result with its own Undo, in the store's order.
@@ -717,6 +813,7 @@ fn undo_discard_stays_in_its_campaign() {
     let discarded = || Payload::Discarded {
         selections: Vec::new(),
         baseline: document.baseline.clone(),
+        conflicting_choices: None,
     };
     new_result!(content, discarded());
     content
@@ -770,7 +867,7 @@ fn a_recovery_undo_keeps_its_own_campaign_and_folder() {
         fn frame(&mut self) {
             self.content.tick(&self.ctx, &self.campaigns);
             if !self.hidden {
-                let _ = self.content.prepare(&self.ctx, &self.campaigns);
+                let _ = self.content.prepare(&self.ctx, &self.campaigns, None);
                 let _ = self.content.save_bar();
             }
             if let Some(module) = self.content.found_package.take() {

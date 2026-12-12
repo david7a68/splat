@@ -3,7 +3,7 @@ use crate::content::ROLLS_MARKER;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use splat_content::dice::{Dice, Random};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RollRow {
     pub min: i64,
     pub max: i64,
@@ -57,7 +57,7 @@ impl TableRoll {
 
 /// How often a table rolls on a journey: the marker's optional `per` word. A day is the value
 /// when there is none.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Per {
     #[default]
     Day,
@@ -159,7 +159,7 @@ pub fn marked_tables(body: &str) -> Vec<MarkedTable> {
 /// One marked table, as a place outside its own note names it: its source note, its heading,
 /// its key, its dice and its interval, and its rows checked against the dice. A table's
 /// identity is its key; its heading is for reading.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Table {
     pub key: String,
     pub dice: String,

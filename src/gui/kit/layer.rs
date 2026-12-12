@@ -39,6 +39,8 @@ thread_local! {
 /// What is raised in one window. Only [`of`] and [`get`] reach it, through the window.
 #[derive(Default)]
 pub(super) struct Layers {
+    pub(super) spelling: super::spelling::State,
+    pub(super) selection: super::markdown::select::State,
     /// Its open menu, drop-down, popover or picker, and that layer's keys (`kit::menu`).
     pub(super) popup: super::menu::OpenPopup,
     /// The Escape of the dialog or full-window layer drawn in this frame (`kit::dialog`).
@@ -343,6 +345,15 @@ impl Element for Placed {
         });
         self.shown = true;
         if !self.passive {
+            #[cfg(test)]
+            super::probe::layout::menu(
+                &self.id,
+                Bounds::new(
+                    bounds.origin + point(offset.x.round(), offset.y.round()),
+                    size,
+                ),
+                room,
+            );
             super::menu::mark_drawn(&self.id, window, cx);
         }
     }

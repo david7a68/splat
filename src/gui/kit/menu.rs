@@ -945,7 +945,7 @@ impl MenuItem {
                 enabled,
             ));
         // Tests: the checked value the mark and the accessible state are made from, by the
-        // item's words. The accessibility tree itself cannot be read in the headless window.
+        // item's words.
         let item = match checked {
             Some(true) => target(item, format!("{} (checked)", self.label)),
             _ => item,

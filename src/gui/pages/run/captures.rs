@@ -17,10 +17,6 @@ use gpui::{point, px};
 
 const SHRINE: &str = "Encounters/Shrine of Cinders.md";
 
-fn small(name: &str, seed: Seed) -> Shell {
-    Shell::sized(name, seed, 960.0, 640.0)
-}
-
 /// Change the open run, then settle.
 fn on_run<R>(shell: &mut Shell, change: impl FnOnce(&mut Run) -> R) -> R {
     shell.update(|root, _, cx| {
@@ -77,19 +73,10 @@ fn bounds_starting(shell: &mut Shell, prefix: &str) -> gpui::Bounds<gpui::Pixels
     shell.bounds(&name).unwrap_or_else(|| panic!("{name}"))
 }
 
-fn has_target(shell: &mut Shell, name: &str) -> bool {
-    shell.settle();
-    shell.has_target(name)
-}
-
 fn open_lookup(shell: &mut Shell) {
     shell.press("ctrl-k");
     assert!(shell.lookup_open(), "Lookup opens");
-    assert!(
-        shell.poll_until(200, |shell| shell
-            .read_app(|app| app.lookup.index().is_some())),
-        "Lookup’s index was not read"
-    );
+    shell.expect_index();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -326,7 +313,13 @@ fn run_rolls() {
         ),
     ] {
         let chip = bounds_starting(&mut shell, "id:run-compact-");
-        shell.click_at_with(chip.center(), keys);
+        let at = chip.center();
+        shell.drag_with(at, point(at.x + px(7.), at.y), keys);
+        assert!(
+            shell.read_run(|run| run.armed.is_none()),
+            "drag on compact Bite"
+        );
+        shell.click_at_with(at, keys);
         assert_eq!(
             shell.read_run(|run| run.armed.as_ref().map(|armed| (armed.actor, armed.mode))),
             Some((index(&mut shell, ATTACKER), mode)),
@@ -338,6 +331,8 @@ fn run_rolls() {
     if shell.lookup_open() {
         shell.press("escape");
     }
+
+    reader_drags(&mut shell);
 
     // 11: outside a run, a tile previews its attack and damage.
     library_entry(&mut shell, "Cinder Wolf");
@@ -368,7 +363,7 @@ fn run_rolls() {
     );
     shell.capture("run-rolls__12-library-two-tiles__1200x800");
 
-    let mut shell = small("run-rolls", Seed::Campaign);
+    let mut shell = Shell::small("run-rolls", Seed::Campaign);
     rolls_tiles(&mut shell);
     shell.capture("run-rolls__01-tiles-in-the-stat-block__960x640");
     shell.click_starting("Bite");
@@ -382,6 +377,87 @@ fn run_rolls() {
         hint.right() <= shell.size().width - crate::gui::theme::S,
         "the full attack hint fits inside the card: {hint:?}"
     );
+}
+
+fn reader_drags(shell: &mut Shell) {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    use gpui::MouseButton::{Left, Right};
+    // Add a skill to the snapshot and advance the revision that keys the stat block.
+    on_run(shell, |run| {
+        let actor = index_in(run, ATTACKER);
+        let entry = std::sync::Arc::make_mut(&mut run.state.participants[actor].definition);
+        entry.fields.get_mut("splat_creature").unwrap()["skills_text"] = "Perception +11".into();
+        run.count_step();
+    });
+    shell.click("Saves, skills and details");
+    for label in ["Bite", "Strength +1", "Init +2", "Perception", "Dagger"] {
+        if label == "Dagger" {
+            select(shell, PLAYER);
+            shell.click("id:run-sheet-pages-Actions");
+        }
+        let name = shell.target_starting(label);
+        let center = shell.scroll_into_view(&name);
+        let at = if label == "Perception" {
+            point(shell.bounds(&name).unwrap().left() + px(8.), center.y)
+        } else {
+            center
+        };
+        let log = shell.read_run(Run::log_len);
+        shell.drag(at, point(at.x + px(7.), at.y));
+        let away = point(at.x + px(40.), at.y);
+        shell.pointer_batch(
+            [
+                (Down, at, Left),
+                (Move, away, Left),
+                (Move, at, Left),
+                (Up, at, Left),
+                (Down, at, Right),
+                (Up, at, Right),
+            ]
+            .into_iter()
+            .map(|(what, pos, button)| what.event(pos, gpui::Modifiers::default(), button))
+            .collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            shell.read_run(|run| (run.armed.is_some(), run.log_len())),
+            (false, log),
+            "drag on {label}"
+        );
+        if label == "Init +2" {
+            let button = shell.bounds(&name).unwrap();
+            shell.drag(
+                point(button.left() + crate::gui::theme::S, center.y),
+                point(button.right() - crate::gui::theme::S, center.y),
+            );
+            assert_eq!(super::super::reader::tests::copy(shell), label);
+            assert_eq!(shell.read_run(Run::log_len), log);
+        }
+        if label == "Perception" {
+            shell.drag(at, point(at.x + px(55.), at.y));
+            let copied = super::super::reader::tests::copy(shell);
+            assert!(
+                copied.starts_with("erc") || copied.starts_with("Perc"),
+                "{copied:?}"
+            );
+            assert_eq!(shell.read_run(Run::log_len), log);
+            for (shift, control, dice) in [(true, false, "2d20kh1"), (false, true, "2d20kl1")] {
+                let before = shell.read_run(Run::log_len);
+                shell.click_at_with(
+                    at,
+                    gpui::Modifiers {
+                        shift,
+                        control,
+                        ..Default::default()
+                    },
+                );
+                let lines = shell.read_run(|run| run.state.log[before..].to_vec());
+                assert!(
+                    lines.len() == 1 && lines[0].contains(ATTACKER) && lines[0].contains(dice),
+                    "{lines:?}"
+                );
+            }
+        }
+    }
 }
 
 fn index_in(run: &Run, name: &str) -> usize {
@@ -444,7 +520,7 @@ fn run_sync_states() {
     assert!(matches!(phase(&mut shell), Phase::Ended { .. }));
     // The ended view keeps the sync's choices and a way to stop it, or the run cannot close.
     assert!(
-        has_target(&mut shell, "Stop sync for Iselle Marrowind"),
+        shell.has_target("Stop sync for Iselle Marrowind"),
         "the ended view shows the unsettled sync: {:?}",
         kit::probe::names()
     );
@@ -455,7 +531,7 @@ fn run_sync_states() {
     shell.click("Keep Splat values and retry");
     for (name, _) in SYNC_STATES {
         let stop = format!("Stop sync for {name}");
-        if has_target(&mut shell, &stop) {
+        if shell.has_target(&stop) {
             shell.click(&stop);
         }
     }
@@ -480,7 +556,7 @@ fn run_sync_states() {
     );
     shell.capture("run-sync-states__04-conflict-on-strip__1200x800");
 
-    let mut shell = small("run-sync-states", Seed::Campaign);
+    let mut shell = Shell::small("run-sync-states", Seed::Campaign);
     every_sync_state(&mut shell);
     shell.capture("run-sync-states__01-every-sync-state__960x640");
 }
@@ -502,7 +578,7 @@ fn choose_group(shell: &mut Shell, name: &str) {
     shell.type_text(name);
     shell.press("enter");
     assert!(
-        has_target(shell, &format!("Initiative total for {name}")),
+        shell.has_target(&format!("Initiative total for {name}")),
         "{name} is chosen: {:?}",
         kit::probe::names()
     );
@@ -566,7 +642,6 @@ fn run_add_creature() {
 
     select(&mut shell, "Ghost of the Mill");
     on_run(&mut shell, |run| run.panel = Panel::Reference);
-    shell.settle();
     // Nine rows fit the roster: nothing scrolls and no line says what is out of view.
     let end = shell.read(|root| f32::from(root.pages.run.roster_scroll.max_offset().y));
     assert!(end < 1.0, "the roster of nine scrolls by {end}");
@@ -697,7 +772,7 @@ fn run_add_creature() {
     // The chosen Wolf's HP shows in the field (a field keeps its first placeholder, so the
     // new one is a new field).
     assert!(
-        has_target(&mut shell, "id:run-creature-hp-11"),
+        shell.has_target("id:run-creature-hp-11"),
         "HP shows the Wolf’s 11: {:?}",
         kit::probe::names()
     );
@@ -750,10 +825,10 @@ fn run_add_creature() {
     arrivals_made_up(&mut shell);
     choose_group(&mut shell, RIDERS);
     let add = format!("Add {RIDERS} to the initiative list");
-    assert!(has_target(&mut shell, &add), "Arrivals lists {RIDERS}");
+    assert!(shell.has_target(&add), "Arrivals lists {RIDERS}");
     shell.capture("run-add-creature__11-arrivals-add-waits-for-a-total__1200x800");
 
-    let mut shell = small("run-add-creature", Seed::Groups);
+    let mut shell = Shell::small("run-add-creature", Seed::Groups);
     arrivals_made_up(&mut shell);
     choose_group(&mut shell, "Goblin Wave");
     shell.click(FIELD);
@@ -808,7 +883,7 @@ fn run_edge_states() {
     shell.capture("run-edge-states__03-stop-concentration-undo__1200x800");
 
     on_run(&mut shell, |run| run.panel = Panel::Reference);
-    if has_target(&mut shell, "Read all conditions") {
+    if shell.has_target("Read all conditions") {
         shell.click("Read all conditions");
     } else {
         on_run(&mut shell, Run::open_conditions_tab);
@@ -851,16 +926,13 @@ fn run_edge_states() {
     shell.capture("run-edge-states__06-changed-on-disk__1200x800");
 
     shell.click_through(&["Run options", "Pause fight"]);
-    assert!(has_target(&mut shell, "Save as a new run and close"));
+    assert!(shell.has_target("Save as a new run and close"));
     shell.capture("run-edge-states__07-close-while-not-saved__1200x800");
 
     // Escape keeps the run, Replace saves over the changed file; a second change on disk is saved
     // as a new run beside it; a third, to the new file, opens the same close choices for it.
     shell.press("escape");
-    assert!(
-        !has_target(&mut shell, "Keep running"),
-        "Escape keeps the run"
-    );
+    assert!(!shell.has_target("Keep running"), "Escape keeps the run");
     shell.click("Replace the file with this run");
     assert!(!shell.read_run(Run::has_disk_conflict));
     change_on_disk(&mut shell, &path, "1");
@@ -875,7 +947,7 @@ fn run_edge_states() {
     let before = std::fs::read_to_string(&new_path).expect("read the new run");
     change_on_disk(&mut shell, &new_path, "1");
     shell.click_through(&["Run options", "Pause fight"]);
-    assert!(has_target(&mut shell, "Save as a new run and close"));
+    assert!(shell.has_target("Save as a new run and close"));
     shell.capture("run-edge-states__08-save-new-run-before-close__1200x800");
 
     // 09: Save as a new run and close keeps the other file as it was and closes the run; the
@@ -943,12 +1015,12 @@ fn run_edge_states() {
     );
     shell.click("Run options");
     assert!(
-        has_target(&mut shell, "End encounter…") && has_target(&mut shell, "Pause fight"),
+        shell.has_target("End encounter…") && shell.has_target("Pause fight"),
         "End stays beside Pause fight"
     );
     shell.capture("run-edge-states__10-resumed-last-closed-copy__1200x800");
 
-    let mut shell = small("run-edge-states", Seed::Campaign);
+    let mut shell = Shell::small("run-edge-states", Seed::Campaign);
     long_effect(&mut shell);
     shell.capture("run-edge-states__01-long-effect-text__960x640");
 }
@@ -1021,7 +1093,7 @@ fn run_effects() {
     on_run(&mut shell, |run| run.panel = Panel::Log);
     shell.capture("run-effects__05-log__1200x800");
 
-    let mut shell = small("run-effects", Seed::Campaign);
+    let mut shell = Shell::small("run-effects", Seed::Campaign);
     effects_on_its_turn(&mut shell);
     // The sync state notice stays whole on its line, clear of the roster: beside the
     // reminders it once gave way, wrapped and ran over the first row.
@@ -1094,7 +1166,6 @@ fn run_overrides() {
     shell.click(&target);
     // Its damage asks whether the cultist moved first.
     shell.click_starting("No · ");
-    shell.settle();
     let detail = kit::probe::first_name(|name| name.contains("to hit:"))
         .unwrap_or_else(|| panic!("the roll’s detail: {:?}", kit::probe::names()));
     assert!(
@@ -1241,7 +1312,6 @@ fn run_lookup() {
     open_lookup(&mut shell);
     shell.press("ctrl-a");
     shell.type_text("wolf");
-    shell.settle();
     let mut wolves: Vec<(gpui::Pixels, &str)> = kit::probe::names()
         .into_iter()
         .filter_map(|name| {
@@ -1258,7 +1328,7 @@ fn run_lookup() {
     assert_eq!(wolves, WOLF_ORDER, "Lookup’s wolves, top to bottom");
     shell.capture("run-lookup__10-lookup-creature-order__1200x800");
 
-    let mut shell = small("run-lookup", Seed::Campaign);
+    let mut shell = Shell::small("run-lookup", Seed::Campaign);
     in_the_run(&mut shell);
     open_lookup(&mut shell);
     shell.type_text("fireball");
@@ -1309,7 +1379,7 @@ fn column_resize() {
     open_lookup(&mut shell);
     shell.capture("column-resize__07-lookup-beside-run-rail__1200x800");
 
-    let mut shell = small("column-resize", Seed::Campaign);
+    let mut shell = Shell::small("column-resize", Seed::Campaign);
     open_saved(&mut shell, RUN);
     shell.update(|_, _, cx| {
         kit::edge::set_column_width("run_panel", Some(0.0), cx);
@@ -1371,12 +1441,6 @@ fn first_ink(
     })
 }
 
-/// Wait while the Encounters page reads its campaign (on a thread of its own): `settle` waits
-/// for the read on its own result.
-fn encounters_read(shell: &mut Shell) {
-    shell.settle();
-}
-
 /// Scenario `npc-in-encounter`: a named NPC added to a new encounter, then the encounter's setup.
 #[test]
 fn npc_in_encounter() {
@@ -1397,7 +1461,6 @@ fn npc_in_encounter() {
     // 04: Prep has no notes yet, and its Edit encounter (at its title's words, right of the
     // panel's splitter) opens the encounter, with the way back to the run.
     on_run(&mut shell, |run| run.panel = Panel::Encounter);
-    shell.settle();
     let title = shell
         .text_bounds(|words| words == "No prep notes yet")
         .expect("Prep says it has no notes");
@@ -1423,11 +1486,10 @@ fn npc_in_encounter() {
         "Edit encounter’s words start at its title’s: ink at {action_ink:?} and {title_ink:?}"
     );
     shell.click("Edit encounter");
-    encounters_read(&mut shell);
     assert_eq!(shell.page(), Page::Encounters);
     assert!(shell.encounter_editor_open());
     assert!(
-        has_target(&mut shell, "Back to setup"),
+        shell.has_target("Back to setup"),
         "the editor leads back to setup"
     );
     shell.capture("npc-in-encounter__04-edit-encounter-from-prep__1200x800");
@@ -1438,14 +1500,12 @@ fn npc_in_encounter() {
     shell.click("Read-aloud and notes");
     shell.type_text(NOTES);
     shell.click_through(&["Back to setup", "id:nav-Encounters"]);
-    shell.settle();
     assert!(shell.encounter_editor_open() && shell.encounter_dirty());
     shell.click("Save encounter");
     assert!(!shell.encounter_dirty());
     shell.click("Back to setup");
     assert_eq!(shell.page(), Page::Run);
     shell.click("Back to Encounters");
-    shell.settle();
     assert_eq!(shell.page(), Page::Encounters);
     assert!(
         !shell.encounter_editor_open(),
@@ -1453,7 +1513,6 @@ fn npc_in_encounter() {
     );
     shell.click("Back to setup");
     on_run(&mut shell, |run| run.panel = Panel::Encounter);
-    shell.settle();
     let shown = shell.texts();
     assert!(
         shown.iter().any(|(words, _)| words.contains(NOTES))
@@ -1462,7 +1521,7 @@ fn npc_in_encounter() {
         shown.iter().map(|(words, _)| words).collect::<Vec<_>>()
     );
     assert!(
-        has_target(&mut shell, "Initiative for Rook Ambry"),
+        shell.has_target("Initiative for Rook Ambry"),
         "the fight keeps its setup"
     );
     shell.capture("npc-in-encounter__05-prep-after-encounter-save__1200x800");
@@ -1488,7 +1547,7 @@ fn run_large_roster() {
     }
     shell.capture("run-large-roster__03-mid-round__1200x800");
 
-    let mut shell = small("run-large-roster", Seed::LargeRosters);
+    let mut shell = Shell::small("run-large-roster", Seed::LargeRosters);
     open_saved(&mut shell, RUN_20);
     assert_eq!(count(&mut shell), 20);
     shell.capture("run-large-roster__02-roster-of-20__960x640");
@@ -1522,7 +1581,6 @@ fn run_large_roster() {
     on_run(&mut shell, |run| {
         run.run_command(Command::Condition(first, "Prone".into()))
     });
-    shell.settle();
     assert!(made() > before, "a change fits the rows again");
     on_run(&mut shell, Run::undo);
     eprintln!(
@@ -1536,13 +1594,12 @@ fn run_large_roster() {
     );
     shell.capture("run-large-roster__04-roster-of-300__1200x800");
     assert!(
-        !has_target(&mut shell, "Copy 279"),
+        !shell.has_target("Copy 279"),
         "a row far out of view is not built"
     );
     let last = index(&mut shell, "Copy 279");
     // A selection (a click on a row, the panel's, a step) brings its row into view.
     on_run(&mut shell, |run| run.select(last));
-    shell.settle();
     // The last row is in view: the roster is scrolled to its end.
     let (offset, end) = shell.read(|root| {
         let handle = &root.pages.run.roster_scroll;
@@ -1556,7 +1613,7 @@ fn run_large_roster() {
         "{offset} of {end}"
     );
     assert!(
-        has_target(&mut shell, "Copy 279"),
+        shell.has_target("Copy 279"),
         "the selected row is built once it is in view"
     );
     assert!(
@@ -1568,13 +1625,13 @@ fn run_large_roster() {
     // The keys step the selection through rows that were never built; each comes into view.
     let first = shell.read_run(|run| run.state.order[0]);
     on_run(&mut shell, |run| run.select(first));
-    assert!(!has_target(&mut shell, "Copy 50"));
+    assert!(!shell.has_target("Copy 50"));
     for _ in 0..70 {
         shell.press("down");
     }
     assert_eq!(selected(&mut shell), "Copy 50");
     assert!(
-        has_target(&mut shell, "Copy 50"),
+        shell.has_target("Copy 50"),
         "the row the keys reached is built"
     );
     // The ended view's final state is a virtual list too, and keeps its plan while nothing it
@@ -1689,7 +1746,7 @@ fn run_absent_player() {
     );
     shell.capture("run-absent-player__05-initiative-set-in-combat__1200x800");
 
-    let mut shell = small("run-absent-player", Seed::Campaign);
+    let mut shell = Shell::small("run-absent-player", Seed::Campaign);
     ready_with_one_absent(&mut shell);
     // In a narrow roster the detail line runs under the row's controls, so Roll and the initiative
     // field never cover it.
@@ -1786,7 +1843,7 @@ fn run_roster_conflict() {
             true,
         ),
     ] {
-        let mut shell = small("run-roster-conflict", Seed::LargeRosters);
+        let mut shell = Shell::small("run-roster-conflict", Seed::LargeRosters);
         open_saved(&mut shell, RUN_12);
         let at = index(&mut shell, "Brannoch Vale");
         on_run(&mut shell, |run| {
@@ -1801,7 +1858,6 @@ fn run_roster_conflict() {
             app.settings.simulate(crate::settings::Account::Connected);
             app.encounters.simulate_sync_state(name, state);
         });
-        shell.settle();
         let shown = kit::probe::first_name(|words| words.starts_with(prefix))
             .unwrap_or_else(|| panic!("the sync notice: {:?}", kit::probe::names()));
         assert!(shown.contains('…'), "{name} is cut: {shown}");
@@ -1859,7 +1915,7 @@ fn run_roster_conflict() {
     shell.capture("run-roster-conflict__01-roster-of-12-with-conflict__1200x800");
 
     shell.update_app(|app| app.encounters.simulate_connection());
-    if has_target(&mut shell, "Sync party") {
+    if shell.has_target("Sync party") {
         shell.click("Sync party");
     } else {
         on_run(&mut shell, Run::toggle_party_sync);
@@ -1895,7 +1951,7 @@ fn run_roster_conflict() {
 
     select(&mut shell, LOADED_ROW);
     on_run(&mut shell, |run| run.panel = Panel::Reference);
-    if has_target(&mut shell, "Read all conditions") {
+    if shell.has_target("Read all conditions") {
         shell.click("Read all conditions");
     } else {
         on_run(&mut shell, Run::open_conditions_tab);
@@ -1925,24 +1981,13 @@ fn run_roster_conflict() {
 // ---------------------------------------------------------------------------------------------
 // run-resume, run-no-groups, run-folder-defect, roll-table-author
 
-/// The Encounters page with its campaign read: `settle` waits for each read in flight on its
-/// own result, never a clock.
-fn encounters_ready(shell: &mut Shell) {
-    shell.show_page(Page::Encounters);
-    shell.settle();
-    assert!(
-        shell.read_app(|app| app.encounters.loaded() && !app.encounters.busy()),
-        "the campaign’s encounters are read"
-    );
-}
-
 /// Scenario `run-resume`: from a cold start, Resume on Encounters opens the paused run at the
 /// turn it stopped on, with that participant selected.
 #[test]
 fn run_resume() {
     const INTERRUPTED: &str = "Cinder Wolf 2";
     let mut shell = Shell::new("run-resume", Seed::Campaign);
-    encounters_ready(&mut shell);
+    crate::gui::pages::encounters::tests::ready(&mut shell);
     shell.click("Resume");
     assert_eq!(shell.page(), Page::Run);
     assert_eq!(current_name(&mut shell).as_deref(), Some(INTERRUPTED));
@@ -1957,7 +2002,7 @@ fn run_no_groups() {
     open_saved(&mut shell, RUN);
     on_run(&mut shell, Run::show_arrivals);
     assert!(
-        has_target(&mut shell, "New group"),
+        shell.has_target("New group"),
         "Arrivals says how to make a group: {:?}",
         kit::probe::names()
     );
@@ -1991,13 +2036,13 @@ fn run_folder_defect() {
     );
     // The runs the old folder keeps are read after the edit: wait on the choices they bring.
     for _ in 0..200 {
-        if has_target(&mut shell, "Move runs and save") {
+        if shell.has_target("Move runs and save") {
             break;
         }
         shell.wait(std::time::Duration::from_millis(50));
     }
     assert!(
-        has_target(&mut shell, "Move runs and save"),
+        shell.has_target("Move runs and save"),
         "the folder move offers its choices: {:?}",
         kit::probe::names()
     );
@@ -2038,28 +2083,21 @@ fn roll_table_author() {
     let folder = shell.campaign().path;
     splat_campaign::file_batch::outside::write(folder.join("Table Workshop.md"), body)
         .expect("write the note");
-    shell.update_app(|app| app.lookup.refresh());
-    let mut note = None;
-    for _ in 0..600 {
-        note = shell.read_app(|app| {
-            app.lookup.index().and_then(|index| {
-                index
-                    .items
-                    .iter()
-                    .find(|item| item.entry.name == "Table Workshop")
-                    .map(|item| item.entry.id)
-            })
-        });
-        if note.is_some() {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-    }
+    shell.reload_index(None);
+    let note = shell.read_app(|app| {
+        app.lookup.index().and_then(|index| {
+            index
+                .items
+                .iter()
+                .find(|item| item.entry.name == "Table Workshop")
+                .map(|item| item.entry.id)
+        })
+    });
     assert!(note.is_some(), "the note is read");
     shell.show_page(Page::World);
     shell.click_starting("Table Workshop · ");
     assert!(
-        has_target(&mut shell, "Roll 1d6"),
+        shell.has_target("Roll 1d6"),
         "the valid table rolls: {:?}",
         kit::probe::names()
     );
@@ -2068,7 +2106,7 @@ fn roll_table_author() {
     shell.type_in("Your roll for Valid", "4");
     shell.press("enter");
     assert!(
-        has_target(&mut shell, kit::markdown::ROLL_RESULT),
+        shell.has_target(kit::markdown::ROLL_RESULT),
         "a typed roll shows its row"
     );
     shell.capture("roll-table-author__02-authored-table-typed-roll__1200x800");
@@ -2084,10 +2122,7 @@ fn roll_table_author() {
     open_lookup(&mut shell);
     shell.type_text("Table Workshop");
     shell.press("enter");
-    assert!(
-        has_target(&mut shell, "Roll 1d6"),
-        "Lookup’s table rolls too"
-    );
+    assert!(shell.has_target("Roll 1d6"), "Lookup’s table rolls too");
     // A typed roll belongs to the reader that asked: World's result stays in World, and
     // Lookup shows the table with no result.
     let fields = kit::probe::find_all("Your roll for Valid");
@@ -2102,10 +2137,10 @@ fn roll_table_author() {
     let results = kit::probe::find_all(kit::markdown::ROLL_RESULT);
     assert_eq!(results.len(), 1, "one result, World’s: {results:?}");
     assert!(!in_lookup(&results[0]), "the result is World’s");
-    assert!(has_target(
-        &mut shell,
-        &format!("{}: Typed 4 on 1d6: Fog", kit::markdown::ROLL_RESULT)
-    ));
+    assert!(shell.has_target(&format!(
+        "{}: Typed 4 on 1d6: Fog",
+        kit::markdown::ROLL_RESULT
+    )));
     shell.capture("roll-table-author__04-authored-table-in-lookup__1200x800");
 
     // Lookup's own typed roll shows in Lookup only, and World's stays as it was.
@@ -2303,7 +2338,6 @@ fn live_spellbook() {
         assert_eq!(left(&mut shell, lich, "Legendary actions"), 2);
         capture(&mut shell, "09-legendary");
         on_run(&mut shell, |run| run.select(dragon));
-        shell.settle();
         capture(&mut shell, "10-dragon");
         shell.click_starting("Spend Legendary Resistance");
         assert_eq!(left(&mut shell, dragon, "Legendary Resistance"), 2);

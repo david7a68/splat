@@ -34,11 +34,7 @@ impl Campaigns {
     /// `Edit details` of `campaign`: its details form opens with its saved name and folder; the
     /// add form's words wait for it. `focus`: the name field takes the keyboard (Link and folder).
     pub fn start_edit(&mut self, campaign: &Campaign, focus: bool) {
-        if self.editing.is_none() {
-            self.add_name = self.name.clone();
-            self.add_path = self.path.clone();
-        }
-        self.remote = None;
+        self.hold_add();
         self.editing = Some(campaign.id);
         self.end_discard();
         if focus {

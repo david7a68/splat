@@ -22,12 +22,16 @@ pub mod model;
 mod owned;
 #[path = "world/properties.rs"]
 pub mod properties;
+#[path = "world/recovery.rs"]
+mod recovery;
 #[path = "world/related.rs"]
 pub mod related;
 #[path = "world/rename_file.rs"]
 mod rename_file;
 #[path = "world/repair.rs"]
 pub mod repair;
+#[path = "world/stories.rs"]
+pub mod stories;
 #[path = "world/texts.rs"]
 pub mod texts;
 
@@ -101,6 +105,8 @@ pub struct Scan {
 /// The images under a campaign, read once per scan, so each embed is found by one look-up.
 #[derive(Clone, Debug, Default)]
 pub struct Images {
+    /// A nested campaign's path from the vault root, with slashes on both ends.
+    vault_prefix: Option<String>,
     /// Each image by its path from the campaign's folder, as the file system spells it
     /// (`Maps/Cellar/map.png`). Two paths that differ only in case are two images.
     exact: HashMap<String, PathBuf>,
@@ -129,28 +135,44 @@ impl Images {
     /// `path` is the image's place under the campaign's folder, `file` the file itself.
     pub fn add(&mut self, path: &str, file: PathBuf) {
         let path = path.replace('\\', "/");
+        self.add_tails(&path, &file);
+        self.exact.insert(path, file);
+    }
+
+    /// An external sessions folder can supply a short link, but can never take the
+    /// place of a campaign image with the same path.
+    fn add_tails(&mut self, path: &str, file: &Path) {
         let lower = path.to_lowercase();
         let starts = std::iter::once(0).chain(lower.match_indices('/').map(|(at, _)| at + 1));
         for start in starts {
             self.tails
                 .entry(lower[start..].to_owned())
                 .or_default()
-                .push(file.clone());
+                .push(file.to_path_buf());
         }
-        self.exact.insert(path, file);
     }
 
-    /// The image an embed's target names, as Obsidian finds it: the path as written from the
-    /// campaign's folder, else the one image whose path ends with the written words in any
+    /// A rooted vault link in a nested campaign names just that file, never a suffix.
+    /// Otherwise take the path as written from the campaign's folder, else the one
+    /// image whose path ends with the written words in any
     /// case. Two or more such images are a named state, never a silent pick.
     pub fn find(&self, target: &str) -> ImageFound<'_> {
-        let wanted = target.trim().trim_start_matches('/').replace('\\', "/");
-        if let Some(file) = self.exact.get(&wanted) {
+        let target = target.trim().replace('\\', "/");
+        if target.starts_with('/')
+            && let Some(prefix) = &self.vault_prefix
+        {
+            return target
+                .strip_prefix(prefix)
+                .and_then(|path| self.exact.get(path))
+                .map_or(ImageFound::Missing, |path| ImageFound::Found(path));
+        }
+        let wanted = target.trim_start_matches('/');
+        if let Some(file) = self.exact.get(wanted) {
             return ImageFound::Found(file);
         }
         match self.tails.get(&wanted.to_lowercase()).map(Vec::as_slice) {
             None | Some([]) => {
-                let name = wanted.rsplit('/').next().unwrap_or(&wanted);
+                let name = wanted.rsplit('/').next().unwrap_or(wanted);
                 if self.outside.contains(&name.to_lowercase()) {
                     ImageFound::Outside(name.to_owned())
                 } else {
@@ -159,7 +181,7 @@ impl Images {
             }
             Some([file]) => ImageFound::Found(file),
             Some(many) => {
-                let name = wanted.rsplit('/').next().unwrap_or(&wanted).to_owned();
+                let name = wanted.rsplit('/').next().unwrap_or(wanted).to_owned();
                 ImageFound::Several(name, many.len())
             }
         }
@@ -313,11 +335,13 @@ fn transcript_name(path: &Path) -> Option<String> {
 /// The plain note at `path` as a scan reads it: None for a file that is not one (an image, a
 /// Splat file, a recording's other files). The one reading of a plain note, for the scan of the
 /// campaign and for one changed file (`ContentIndex::followed`).
+/// A scan skips non-notes before opening a file. A patch parses the bytes it already stamped.
 pub(crate) fn plain_note(
     root: &Path,
     sessions_folder: &Path,
     path: &Path,
     before: Option<&ContentIndex>,
+    read: impl FnOnce() -> Option<String>,
 ) -> Option<PlainNote> {
     let file_name = path
         .file_name()
@@ -336,9 +360,7 @@ pub(crate) fn plain_note(
     } else {
         None
     };
-    let Ok(text) = fs::read_to_string(path) else {
-        return None;
-    };
+    let text = read()?;
     let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
     let (front, body) =
         sessions::split_note(&text).map_or((None, text.as_str()), |(f, b)| (Some(f), b));
@@ -360,11 +382,7 @@ pub(crate) fn plain_note(
             (stem, role)
         }
     };
-    let path = path
-        .strip_prefix(root)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .replace('\\', "/");
+    let path = indexed_path(root, path);
     let properties = front.filter(|_| role == Role::World).map(|front| {
         let previous = before.and_then(|index| index.plain_properties(&path));
         properties::Cached::read(front, previous)
@@ -378,6 +396,15 @@ pub(crate) fn plain_note(
     })
 }
 
+/// The key a World reader or index uses for a note. Sessions outside the
+/// campaign folder keep their absolute path.
+pub fn indexed_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
 pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
     scan_after(root, sessions_folder, None)
 }
@@ -388,6 +415,7 @@ pub(crate) fn scan_after(
     before: Option<&ContentIndex>,
 ) -> Scan {
     let mut scan = Scan::default();
+    scan.images.vault_prefix = attach::vault_prefix(root);
     let mut files = Vec::new();
     walk(root, &mut files);
     // A session folder can be an absolute path outside the campaign.
@@ -415,17 +443,18 @@ pub(crate) fn scan_after(
             .map(|e| e.to_string_lossy().to_lowercase())
             .unwrap_or_default();
         if FORMATS.contains(&extension.as_str()) {
-            let place = path
-                .strip_prefix(root)
-                .or_else(|_| path.strip_prefix(sessions_folder))
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .into_owned();
-            scan.images.add(&place, path.clone());
+            if let Ok(place) = path.strip_prefix(root) {
+                scan.images.add(&place.to_string_lossy(), path.clone());
+            } else if let Ok(place) = path.strip_prefix(sessions_folder) {
+                scan.images
+                    .add_tails(&place.to_string_lossy().replace('\\', "/"), &path);
+            }
             continue;
         }
         scan.notes
-            .extend(plain_note(root, sessions_folder, &path, before));
+            .extend(plain_note(root, sessions_folder, &path, before, || {
+                fs::read_to_string(&path).ok()
+            }));
     }
     scan
 }
@@ -540,6 +569,34 @@ fn outside_code_at(body: &str, mut plain: impl FnMut(&str, usize, &mut String)) 
         }
     }
     output
+}
+
+/// Wiki links as the reader sees them, with their byte offset and embed flag.
+/// Code examples and comments must never create a connection or a prompt.
+pub fn visible_links(text: &str) -> impl Iterator<Item = (usize, bool, String)> + '_ {
+    let comments = crate::note_editor::comments::Commented::of(text);
+    text.contains("[[")
+        .then(|| crate::note_editor::parse(text))
+        .into_iter()
+        .flatten()
+        .filter_map(move |(event, range)| {
+            let embed = match event {
+                Event::Start(Tag::Link {
+                    link_type: LinkType::WikiLink { .. },
+                    ..
+                }) => false,
+                Event::Start(Tag::Image {
+                    link_type: LinkType::WikiLink { .. },
+                    ..
+                }) => true,
+                _ => return None,
+            };
+            if comments.holds(range.start) {
+                return None;
+            }
+            let (_, _, target, _) = each_link(&text[range.clone()]).into_iter().next()?;
+            Some((range.start, embed, target))
+        })
 }
 
 /// Every `[[link]]` in a text, as (is an embed, target, words).
@@ -1229,12 +1286,31 @@ fn creature(entry: &Entry) -> Option<Reference> {
 /// The type a new or changed World note is written with. Only `from_words` and the named types
 /// make one, so the words the DM types (`NPC`, ` Faction `) become the stored form (`npc`,
 /// `faction`) on every path that writes a type.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(from = "String")]
 pub struct WorldType(std::borrow::Cow<'static, str>);
+
+impl From<String> for WorldType {
+    fn from(words: String) -> Self {
+        Self::from_words(&words)
+    }
+}
 
 impl WorldType {
     /// A note with no type: it keeps no front matter.
     pub const NONE: Self = Self(std::borrow::Cow::Borrowed(""));
+    pub const STORYLINE: Self = Self(std::borrow::Cow::Borrowed("storyline"));
     pub const NPC: Self = Self(std::borrow::Cow::Borrowed("npc"));
     pub const LOCATION: Self = Self(std::borrow::Cow::Borrowed("location"));
 
@@ -1303,6 +1379,8 @@ fn entry_fields(id: Uuid, name: &str, kind: &WorldType) -> Vec<(&'static str, Va
     ];
     if *kind == WorldType::NPC {
         fields.push(("splat_status", "alive".into()));
+    } else if *kind == WorldType::STORYLINE {
+        fields.push(("splat_status", "lead".into()));
     }
     fields
 }
@@ -1325,7 +1403,11 @@ fn typed_text(
         return Ok(format!(
             "{}\n{}",
             frontmatter(id, name, kind)?,
-            new_body(name)
+            if *kind == WorldType::STORYLINE {
+                format!("{}{}", new_body(name), stories::TEMPLATE)
+            } else {
+                new_body(name)
+            }
         ));
     };
     let stamp = crate::hermetic::local_stamp();
@@ -1366,6 +1448,7 @@ pub fn create_entry(campaign: &Campaign, name: &str, kind: &WorldType) -> Result
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LinkProblem {
     PlaceNotFound,
+    HomeNotFound,
     /// The place link matches this many notes, and waits for the DM to choose one.
     PlaceMatches(usize),
     StatBlockNotFound,
@@ -1377,6 +1460,7 @@ pub enum LinkProblem {
 impl std::fmt::Display for LinkProblem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::HomeNotFound => f.write_str("Home base not found"),
             Self::PlaceNotFound => f.write_str("Place not found"),
             Self::PlaceMatches(count) => write!(f, "Place has {count} matches"),
             Self::StatBlockNotFound => f.write_str("Stat block not found"),
@@ -1491,9 +1575,9 @@ impl NoteFault {
 /// these records, so they never disagree and nothing that grows with the notes runs each frame.
 #[derive(Clone, Debug, Default)]
 pub struct NoteFaults {
-    by_position: HashMap<usize, NoteFault>,
+    by_position: imbl::HashMap<usize, NoteFault>,
     /// The notes with a fault, in the World list's order: the count's menu.
-    listed: Vec<usize>,
+    listed: imbl::OrdMap<usize, usize>,
     /// Every World note in the list, for the header's note count.
     notes: usize,
     /// Each listed note's row in the World list, so one note's changed fault goes to its place
@@ -1511,7 +1595,7 @@ impl NoteFaults {
             faults.notes += 1;
             if let Some(fault) = NoteFault::of(at, index) {
                 faults.by_position.insert(at, fault);
-                faults.listed.push(at);
+                faults.listed.insert(faults.notes - 1, at);
             }
         }
         faults.rows = std::sync::Arc::new(rows);
@@ -1524,16 +1608,13 @@ impl NoteFaults {
         let Some(&row) = self.rows.get(&at) else {
             return;
         };
-        self.listed.retain(|&listed| listed != at);
         match NoteFault::of(at, index) {
             Some(fault) => {
                 self.by_position.insert(at, fault);
-                let place = self
-                    .listed
-                    .partition_point(|listed| self.rows[listed] < row);
-                self.listed.insert(place, at);
+                self.listed.insert(row, at);
             }
             None => {
+                self.listed.remove(&row);
                 self.by_position.remove(&at);
             }
         }
@@ -1545,8 +1626,8 @@ impl NoteFaults {
     }
 
     /// The notes with a fault, in list order.
-    pub fn listed(&self) -> &[usize] {
-        &self.listed
+    pub fn listed(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
+        self.listed.values().copied()
     }
 
     /// How many World notes the list holds.
@@ -1569,6 +1650,11 @@ pub fn broken_links(item: &Item, index: &ContentIndex) -> Vec<LinkProblem> {
             0 => LinkProblem::PlaceNotFound,
             count => LinkProblem::PlaceMatches(count),
         });
+    }
+    if reader_field(&item.entry, "home").is_some()
+        && index.world_target(&item.entry, "home").is_none()
+    {
+        problems.push(LinkProblem::HomeNotFound);
     }
     if index.in_place_loop(item.entry.id) {
         problems.push(LinkProblem::PlaceLoop);
@@ -1783,9 +1869,46 @@ pub fn planned_entry(campaign: &Campaign, name: &str, kind: &WorldType) -> Resul
     Ok(relative)
 }
 
-/// The new entry's identity, its path in the campaign and the bytes written.
+/// The proposed parent belongs to the creation form (or the held card), never to the selection.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct SuggestedPlace {
+    pub name: String,
+    link: Value,
+}
+
+impl SuggestedPlace {
+    pub fn of(index: &ContentIndex, id: Uuid) -> Option<Self> {
+        let at = index.position(id)?;
+        let entry = &index.items[at].entry;
+        let place = if world_type(entry) == WorldType::LOCATION {
+            at
+        } else {
+            index.place_of(id)?
+        };
+        let item = &index.items[place];
+        if !edit::editable(item, index) || index.in_place_loop(item.entry.id) {
+            return None;
+        }
+        let link = stored_link(&item.entry);
+        (index.world_value_target(&link) == Some(place)).then(|| Self {
+            name: index.shown_name(place),
+            link,
+        })
+    }
+}
+
 fn create_at(
     campaign: &Campaign,
+    name: &str,
+    kind: &WorldType,
+    details: &str,
+) -> Result<MadeNote, String> {
+    create_placed(campaign, None, name, kind, details)
+}
+
+pub fn create_placed(
+    campaign: &Campaign,
+    place: Option<&SuggestedPlace>,
     name: &str,
     kind: &WorldType,
     details: &str,
@@ -1798,9 +1921,19 @@ fn create_at(
     let mut text = if kind.is_none() {
         new_body(name)
     } else {
-        typed_text(campaign, id, name, kind)?
+        let text = typed_text(campaign, id, name, kind)?;
+        match place {
+            Some(place) => fields::patch(&text, "in", place.link.clone())?,
+            None => text,
+        }
     };
-    if !details.is_empty() {
+    if !details.is_empty() && *kind == WorldType::STORYLINE {
+        // The source task becomes the summary, ahead of the campaign's own sections.
+        let (_, body) = sessions::split_note(&text).ok_or("Cannot find the storyline’s text.")?;
+        let titled = body.trim_start_matches(['\r', '\n']);
+        let end = titled.find('\n').unwrap_or(titled.len());
+        text.insert_str(text.len() - titled.len() + end, &format!("\n\n{details}"));
+    } else if !details.is_empty() {
         text.push('\n');
         text.push_str(details);
     }
@@ -1903,7 +2036,7 @@ fn new_note_link(index: &ContentIndex, name: &str, relative: &str) -> Result<Str
 /// A note a create row makes (`Create location “words”`, `Create faction “words”`): nothing is
 /// on disk until `make`, which the act that sets the field calls, so an edit form that is
 /// discarded makes no file.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct NewNote {
     pub name: String,
     pub kind: WorldType,
@@ -1992,6 +2125,7 @@ fn set_world_field(
 fn log_words(index: &ContentIndex, key: &str, before: Option<&Value>, after: &Value) -> String {
     let label = match key {
         "in" => "Place",
+        "home" => "Home base",
         "part_of" => "Part of",
         _ => "Status",
     };
@@ -2055,9 +2189,9 @@ fn set_value(
         });
     }
     let mut after = fields::patch(text, key, stored)?;
-    if let Some(stamp) = stamp.filter(|_| matches!(key, "in" | "part_of" | "status")) {
+    if let Some(stamp) = stamp.filter(|_| matches!(key, "in" | "home" | "part_of" | "status")) {
         let words = log_words(index, key, before.as_ref(), shown);
-        after = lines::add_log(&after, &format!("{stamp}: {words}"));
+        after = lines::add_log(&after, &format!("{stamp}: {words}"))?;
     }
     Ok(ValueSet {
         before,
@@ -2119,6 +2253,12 @@ fn change_words(label: &str, before: Option<&str>, after: Option<&str>) -> Strin
     }
 }
 
+/// Keep the NPC's name with the stat block when the creature joins a run.
+pub fn npc_definition(mut stat: Entry, name: &str) -> Entry {
+    stat.fields.insert("splat_run_npc_name".into(), name.into());
+    stat
+}
+
 /// One NPC, as an encounter group of one, so a run adds them the way it adds any group.
 pub fn npc_group(npc: &Entry, stat_block: &Entry, side: &str) -> Arc<RunGroup> {
     let overrides = Overrides {
@@ -2133,10 +2273,7 @@ pub fn npc_group(npc: &Entry, stat_block: &Entry, side: &str) -> Arc<RunGroup> {
         )),
         Ok(_) => None,
     };
-    let mut frozen = stat_block.clone();
-    frozen
-        .fields
-        .insert("splat_run_npc_name".into(), npc.name.clone().into());
+    let frozen = npc_definition(stat_block.clone(), &npc.name);
     let group = RunGroup::empty(npc.id, npc.path.clone(), npc.name.clone());
     Arc::new(RunGroup {
         side: side.to_owned(),
@@ -2196,6 +2333,7 @@ pub struct Change {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ChangeKind {
     Place,
+    Home,
     PartOf,
     StatBlock,
     Status,
@@ -2214,6 +2352,7 @@ impl ChangeKind {
     fn of_key(key: &str) -> Self {
         match key {
             "in" => Self::Place,
+            "home" => Self::Home,
             "part_of" => Self::PartOf,
             "status" => Self::Status,
             _ => Self::StatBlock,
@@ -2227,6 +2366,7 @@ impl ChangeKind {
     /// (`Undo separate Rook copy.md`, FG5). `note` is the note's name, `file` its file's.
     fn undo_step(self, note: &str, file: &str) -> UndoStep {
         match self {
+            Self::Home => UndoStep::of(Verb::Change, "Home base"),
             Self::Place => UndoStep::of(Verb::Change, "Place"),
             Self::PartOf => UndoStep::of(Verb::Change, "Part of"),
             Self::Status => UndoStep::of(Verb::Change, "Status"),
@@ -3002,9 +3142,13 @@ pub enum Nav {
     Reload(Uuid),
 }
 
-#[derive(Default)]
+/// Pending join choices belong to a note in one run. A reloaded index can move a creature.
+type JoinOwner = (Option<(Uuid, Uuid)>, Uuid);
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Adding {
-    stat_block: Option<usize>,
+    stat_block: Option<Uuid>,
+    #[serde(skip)]
     search: String,
     save: bool,
     side: String,
@@ -3017,7 +3161,9 @@ impl Adding {
     fn new(item: &Item, index: &ContentIndex, sides: Option<&[String]>) -> Self {
         let sides = sides.unwrap_or_default();
         Self {
-            stat_block: index.world_target(&item.entry, "creature"),
+            stat_block: index
+                .world_target(&item.entry, "creature")
+                .map(|at| index.items[at].entry.id),
             save: true,
             side: if sides.is_empty() || sides.iter().any(|side| side == "enemies") {
                 "enemies".to_owned()
@@ -3071,7 +3217,7 @@ impl ReaderStatus {
             // A duplicate note's read-only values have their own Status line.
             set
         } else {
-            set || status_unread(entry) || editing
+            set || status_unread(entry) || editing || stories::is_story(item)
         };
         if row { Self::Row } else { Self::KindLine }
     }
@@ -3216,7 +3362,7 @@ thread_local! {
 /// Each result shows only in its own campaign, so it can outlive a campaign change.
 pub struct Held {
     /// Each open `Add to Log` field, by its entry and the session it was opened in. Its words
-    /// wait while the reader shows another entry; a restart loses them, as every held form.
+    /// wait while the reader shows another entry. Recovery keeps the stamp of a done scene.
     log_fields: LogFields,
     /// The Log lines whose entry is gone, for the footer, until the DM copies or dismisses each.
     gone_log_lines: Vec<GoneLog>,
@@ -3253,7 +3399,9 @@ impl Default for Held {
 }
 
 /// A note's Status words that the DM left unsaved, with the note's name for the leave question.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct StatusDraft {
+    start: String,
     words: String,
     name: String,
 }
@@ -3280,8 +3428,8 @@ pub struct Reader {
     /// the keyboard when the reader last drew (`set_fields_focused`).
     form_focused: bool,
     pub compact: bool,
-    other_type: String,
-    adding: Option<Adding>,
+    other_types: HashMap<Uuid, String>,
+    adding: std::collections::BTreeMap<JoinOwner, Adding>,
     picker: Option<Picker>,
     /// The form closed with nothing to write: the note's path and its text, while it reads so.
     kept: Option<(String, String)>,
@@ -3415,10 +3563,17 @@ pub(crate) fn discarded_outcome(name: &str, act: FooterAct) -> KeptOutcome<Foote
 /// played at Enter, so a renamed, closed or changed session cannot hide typed words.
 pub(crate) type LogKey = (Uuid, Uuid);
 
-/// The typed words of a Log line whose entry is gone: the footer says them, with `Copy text`,
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+enum GoneField {
+    Status,
+    Log,
+}
+
+/// The typed words of a field whose entry is gone: the footer says them, with `Copy text`,
 /// until the DM copies or dismisses them.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GoneLog {
+    field: GoneField,
     /// This notice's own number, so two drafts lost from one entry stay two notices.
     id: u64,
     /// The campaign of the entry: the notice shows only there.
@@ -3432,18 +3587,28 @@ pub(crate) struct GoneLog {
 #[derive(Default)]
 struct LogField {
     field: design::AddField,
+    check: Option<recovery::LogCheck>,
     /// The entry's name, for the warnings that list unsaved work.
     name: String,
     /// The words came from a done scene, so typing replaces them and Enter keeps them.
     select: bool,
-    /// The done scene's own session, which the Log line names: it came with the words, and
-    /// it stays with them.
-    scene_session: Option<SceneSession>,
+    source: LogSource,
+}
+
+/// A draft keeps its source until the DM clears the words or closes the composer.
+// Keep the existing draft values for a manual line (null) and a scene (id and link).
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum LogSource {
+    #[default]
+    Manual,
+    Scene(SceneSession),
+    Reminder(stories::Reminder),
 }
 
 /// The session a done scene's Log line names: the session's id, and the link to its note as
 /// the note is named now (`Reader::relink_log_sessions` follows a rename).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SceneSession {
     pub id: Uuid,
     pub link: String,
@@ -3497,6 +3662,7 @@ pub enum FooterAct {
     TextDiscard(Uuid),
     /// `Undo tick` of an open question: the World page's ticks.
     Untick,
+    UndoThread,
     /// `Edit in Obsidian` of the file the error names.
     OpenEditor(std::path::PathBuf),
 }
@@ -3807,13 +3973,10 @@ impl Reader {
     /// writes. A field a scene of another session opened names that session alone: today's
     /// day is not that session's day.
     pub(crate) fn line_stamp_of(&self, key: LogKey) -> Option<String> {
-        let scene = self
-            .held
-            .log_fields
-            .get(&key)
-            .and_then(|field| field.scene_session.as_ref());
-        match scene {
-            Some(scene) if self.played.as_ref() != Some(&scene.link) => Some(scene.link.clone()),
+        match self.held.log_fields.get(&key).map(|field| &field.source) {
+            Some(LogSource::Scene(scene)) if self.played.as_ref() != Some(&scene.link) => {
+                Some(scene.link.clone())
+            }
             _ => self.line_stamp(),
         }
     }
@@ -3828,15 +3991,12 @@ impl Reader {
         words: &str,
         session: Option<SceneSession>,
     ) {
-        let fresh = self
-            .held
-            .log_fields
-            .get(&(campaign, id))
-            .is_none_or(|field| field.field.words.trim().is_empty());
-        self.open_log(campaign, id, name, words);
-        if fresh && let Some(field) = self.held.log_fields.get_mut(&(campaign, id)) {
-            field.scene_session = session;
-        }
+        self.start_log(
+            (campaign, id),
+            name,
+            words,
+            session.map_or(LogSource::Manual, LogSource::Scene),
+        );
     }
 
     /// The session notes were listed again (a rename, say): each open field's scene session
@@ -3844,11 +4004,11 @@ impl Reader {
     pub fn relink_log_sessions(&mut self, link: impl Fn(Uuid) -> Option<String>) {
         let keys: Vec<LogKey> = self.held.log_fields.keys().copied().collect();
         for key in keys {
-            if let Some(scene) = self
+            if let Some(LogSource::Scene(scene)) = self
                 .held
                 .log_fields
                 .get_mut(&key)
-                .and_then(|field| field.scene_session.as_mut())
+                .map(|field| &mut field.source)
                 && let Some(now) = link(scene.id)
             {
                 scene.link = now;
@@ -3860,13 +4020,35 @@ impl Reader {
     /// header's do. The field starts with `words`, selected, unless the DM already typed words
     /// there.
     pub fn open_log(&mut self, campaign: Uuid, id: Uuid, name: &str, words: &str) {
-        let open = self.held.log_fields.open((campaign, id));
+        self.start_log((campaign, id), name, words, LogSource::Manual);
+    }
+
+    fn start_log(&mut self, key: LogKey, name: &str, words: &str, source: LogSource) {
+        let open = self.held.log_fields.open(key);
         open.field.focus = true;
         name.clone_into(&mut open.name);
         if open.field.words.trim().is_empty() {
+            open.source = source;
             words.clone_into(&mut open.field.words);
             open.select = !words.is_empty();
         }
+    }
+
+    /// Reuse the Log composer, including its draft, session stamp, protected write and Undo.
+    pub fn open_reminder(&mut self, campaign: Uuid, item: &Item, reminder: stories::Reminder) {
+        self.open_item(item);
+        let key = (campaign, item.entry.id);
+        if self
+            .held
+            .log_fields
+            .get(&key)
+            .is_some_and(|open| !open.field.words.trim().is_empty())
+        {
+            self.error =
+                Some("Finish or cancel the open Log line before recording a reminder.".into());
+            return;
+        }
+        self.start_log(key, &item.entry.name, "", LogSource::Reminder(reminder));
     }
 
     /// Offer the same short chooser to links opened outside the World page.
@@ -3922,33 +4104,17 @@ impl Reader {
     pub fn open_item(&mut self, item: &Item) {
         if self.showing != Some(item.entry.id) {
             self.kept = None;
-            if let Some(previous) = self.showing
-                && self.status_unsaved_now()
-            {
-                self.status_drafts.insert(
-                    previous,
-                    StatusDraft {
-                        words: self.status.clone(),
-                        name: std::mem::take(&mut self.showing_name),
-                    },
-                );
-            }
+            self.keep_status();
             self.showing = Some(item.entry.id);
             self.showing_name = item.entry.name.clone();
             status(&item.entry).clone_into(&mut self.status_start);
             self.group_fault = None;
             self.group_error = false;
             self.group_error_unread_file = false;
-            self.status = self
-                .status_drafts
-                .remove(&item.entry.id)
-                .map_or_else(|| status(&item.entry).to_owned(), |draft| draft.words);
-            self.status_editing = self.status != status(&item.entry);
+            self.resume_status(item.entry.id);
             self.status_select = false;
             // Only a form with changes is worth keeping. It opens again where it was left.
             self.edits.retain(|_, draft| draft.dirty());
-            self.other_type.clear();
-            self.adding = None;
             self.picker = None;
             self.place_choices_open = None;
             self.error = None;
@@ -4080,6 +4246,7 @@ impl Reader {
         };
         let label = match key {
             "in" => "Place",
+            "home" => "Home base",
             "part_of" => "Part of",
             "status" => "Status",
             _ => "Stat block",
@@ -4107,6 +4274,7 @@ impl Reader {
         let stamp = self.log_as();
         let stored = edit::stored_value(index, value.clone());
         let mut prior = None;
+        let mut conflict = None;
         let result = (|| {
             let written =
                 self.held
@@ -4120,6 +4288,28 @@ impl Reader {
                             return Err(crate::library::NOTE_CHANGED.as_str().into());
                         }
                         let set = set_value(index, now, key, &value, stored, stamp.as_deref())?;
+                        // The inline field hides the note's value. Compare the very bytes
+                        // being patched, even if the index has not seen an outside edit yet.
+                        if key == "status"
+                            && self.status_editing
+                            && set.after.is_some()
+                            && set
+                                .before
+                                .as_ref()
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .trim()
+                                != self.status_start.trim()
+                        {
+                            conflict = Some(edit::EditDraft::status_conflict(
+                                campaign,
+                                &item.entry,
+                                now,
+                                &self.status_start,
+                                &self.status,
+                            )?);
+                            return Ok(now.to_owned());
+                        }
                         prior = Some(set.before);
                         Ok(set.after.unwrap_or_else(|| now.to_owned()))
                     })?;
@@ -4146,6 +4336,11 @@ impl Reader {
             Ok(None) => {
                 self.picker = None;
                 self.place_choices_open = None;
+                if let Some(draft) = conflict {
+                    self.edits.insert(item.entry.id, draft);
+                    self.error = None;
+                    return Some(Go::Reload(item.entry.id));
+                }
                 if made.is_some() {
                     self.error = Some(kept(format!(
                         "{} already held that value.",
@@ -4165,21 +4360,33 @@ impl Reader {
         go
     }
 
+    fn stamped_line(&self, key: LogKey, words: &str) -> String {
+        match self.line_stamp_of(key) {
+            Some(stamp) => format!("{stamp}: {words}"),
+            None => words.to_owned(),
+        }
+    }
+
     /// `Add to Log`: one line in the entry's own note, at the end of its Log, stamped as a
     /// change is at this moment. It reads the file now, so an edit made a moment before stays,
     /// and writes only when the file still holds what it read. A failed write keeps the field
     /// and its words, and names the file.
     fn add_log_line(&mut self, campaign: &Campaign, item: &Item, words: &str) -> Option<Go> {
-        let line = match self.line_stamp_of((campaign.id, item.entry.id)) {
-            Some(stamp) => format!("{stamp}: {words}"),
-            None => words.to_owned(),
-        };
+        let line = self.stamped_line((campaign.id, item.entry.id), words);
         let result = (|| {
             let written = self.held.texts.write(
                 campaign,
                 &item.entry.path,
                 Some(item.entry.id),
-                |before| Ok(lines::add_log(before, &line)),
+                |before| match self
+                    .held
+                    .log_fields
+                    .get(&(campaign.id, item.entry.id))
+                    .map(|field| &field.source)
+                {
+                    Some(LogSource::Reminder(reminder)) => reminder.record(before, &line),
+                    _ => lines::add_log(before, &line),
+                },
             )?;
             written.change(
                 campaign.id,
@@ -5074,16 +5281,17 @@ mod tests {
         ] {
             for (key, warning) in [
                 ("in", LinkProblem::PlaceNotFound),
+                ("home", LinkProblem::HomeNotFound),
                 ("creature", LinkProblem::StatBlockNotFound),
             ] {
                 let dir = tempfile::tempdir().unwrap();
                 let campaign = sample_campaign(dir.path());
                 let id = create_entry(&campaign, "Rook", &WorldType::NPC).unwrap();
                 let path = dir.path().join("NPCs/Rook.md");
-                let field = if key == "creature" {
-                    "splat_stat_block"
-                } else {
-                    "splat_in"
+                let field = match key {
+                    "creature" => "splat_stat_block",
+                    "home" => "splat_home",
+                    _ => "splat_in",
                 };
                 let file = fs::read_to_string(&path).unwrap().replacen(
                     "---\n",
@@ -5192,7 +5400,7 @@ mod tests {
         );
         assert_eq!(fault_of(plain), None);
         // The menu lists exactly the notes with a record, so the count is their number.
-        let listed: Vec<_> = faults.listed().to_vec();
+        let listed: Vec<_> = faults.listed().collect();
         assert!(listed.iter().all(|&at| faults.of_note(at).is_some()));
         for at in index.world_groups("").values().flatten().map(|(at, _)| *at) {
             assert_eq!(faults.of_note(at).is_some(), listed.contains(&at), "{at}");
@@ -5367,7 +5575,7 @@ mod tests {
     fn iter8_d2_compact_reader_warns_only_for_nonempty_unresolved_links() {
         let mut actual = Vec::new();
         let mut expected = Vec::new();
-        for key in ["splat_in", "splat_stat_block"] {
+        for key in ["splat_in", "splat_home", "splat_stat_block"] {
             for (value, warning) in [("''", false), ("'  '", false), ("'[[Nowhere]]'", true)] {
                 let dir = tempfile::tempdir().unwrap();
                 let campaign = sample_campaign(dir.path());
@@ -5673,13 +5881,28 @@ mod tests {
         fs::write(vault.join("Pasted.png"), b"x").unwrap();
         fs::write(vault.join("Notes.txt"), b"x").unwrap();
         fs::write(campaign.join("Own.png"), b"x").unwrap();
-        let scan = super::scan(&campaign, &campaign.join("Sessions"));
+        fs::create_dir_all(campaign.join("Campaign")).unwrap();
+        fs::write(campaign.join("Map.png"), b"map").unwrap();
+        let other = campaign.join("Campaign/Map.png");
+        fs::write(&other, b"other").unwrap();
+        let sessions = vault.join("Other sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(sessions.join("Map.png"), b"external").unwrap();
+        let scan = super::scan(&campaign, &sessions);
         assert_eq!(
             scan.images.find("pasted.png"),
             ImageFound::Outside("pasted.png".to_owned())
         );
         assert_eq!(scan.images.find("Notes.txt"), ImageFound::Missing);
         assert!(matches!(scan.images.find("own.png"), ImageFound::Found(_)));
+        let mut images = scan.images;
+        let map = campaign.join("Map.png");
+        assert_eq!(images.find("/Campaign/Map.png"), ImageFound::Found(&map));
+        assert_eq!(images.find("Campaign/Map.png"), ImageFound::Found(&other));
+        images.remove("Map.png");
+        assert_eq!(images.find("/Campaign/Map.png"), ImageFound::Missing);
+        images.add("Map.png", map.clone());
+        assert_eq!(images.find("/Campaign/Map.png"), ImageFound::Found(&map));
     }
 
     #[test]
@@ -7497,6 +7720,28 @@ mod tests {
         assert_eq!(group.word, "Part of set to Harvest Cart.");
         assert_eq!(group.kind, ChangeKind::PartOf);
 
+        // A home base stays separate from the place and memberships, and has one checked Undo.
+        let home = change(
+            "home",
+            serde_yaml_ng::to_value(EntryRef::id(arena)).unwrap(),
+        );
+        assert_eq!(home.word, "Home base set to The Arena.");
+        assert!(
+            home.after()
+                .ends_with("- [[Session 1]], Day 2: Home base not set → [[The Arena]].\n")
+        );
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        assert_eq!(index.residents(arena), &[index.position(hob).unwrap()]);
+        assert_eq!(index.place_of(hob), index.position(arena));
+        assert_eq!(index.members(cart), &[index.position(hob).unwrap()]);
+        home.undo(&crate::world::texts::Texts::new(), &campaign)
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            text,
+            "Undo restores the original fields and Log"
+        );
+
         // The session, the place and the group each show the line. The entry holds it.
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let changes = index.world_changes(&dir.path().join("Sessions/Session 1.md"));
@@ -7627,6 +7872,10 @@ mod tests {
             ("status", Value::from("missing")),
             ("creature", Value::from("Guard")),
             ("in", serde_yaml_ng::to_value(EntryRef::id(guild)).unwrap()),
+            (
+                "home",
+                serde_yaml_ng::to_value(EntryRef::id(arena)).unwrap(),
+            ),
             ("part_of", groups),
         ] {
             let outside = fields::patch(
@@ -7779,6 +8028,14 @@ mod tests {
             played: Some("[[Session 1]]".into()),
             ..Default::default()
         };
+        // The same draft must still target the original reminder after a restart.
+        let story = create_at(&campaign, "The fire", &WorldType::STORYLINE, "").unwrap();
+        let story_path = dir.path().join(&story.relative);
+        let before = story.text.replace(
+            "## Reminders",
+            "## Reminders\n\n- [[Hob]]: Ask about the fire. ^fire",
+        );
+        fs::write(&story_path, &before).unwrap();
         let mut lookup = reader();
         let key = (campaign.id, hob);
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
@@ -7790,7 +8047,39 @@ mod tests {
         // An edit in Obsidian a moment before, while the field holds typed words: the line
         // goes after it, in the entry's new Log heading.
         let edited = format!("{}Seen at the ford.\n", fs::read_to_string(&path).unwrap());
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
+        let other = &index.items[index.position(oren).unwrap()];
+        lookup.open_item(other);
+        lookup.press_change("status", other);
+        lookup.set_status_text("on the run");
+        lookup.clear();
+        lookup.played = reader().played;
+        let fire = &index.items[index.position(story.id).unwrap()];
+        lookup.open_reminder(campaign.id, fire, fire.reminders[0].clone());
+        lookup.set_log_words(campaign.id, story.id, "Hob saw smoke.");
+        lookup.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
         fs::write(&path, &edited).unwrap();
+        drafts.restart();
+        lookup = reader();
+        lookup.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        let prompt = lookup.log_view(fire, &index, &campaign).unwrap();
+        assert_eq!(
+            prompt.reminder.as_deref(),
+            Some("Hob · Ask about the fire.")
+        );
+        assert_eq!(prompt.words, "Hob saw smoke.");
+        assert_eq!(fs::read_to_string(&story_path).unwrap(), before);
+        let _ = lookup.log_enter(fire, &campaign);
+        let saved = fs::read_to_string(&story_path).unwrap();
+        assert!(
+            saved.contains("Hob saw smoke. · [[Hob]] ^fire")
+                && !saved.contains("Ask about the fire")
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+        assert_eq!(
+            lookup.log_view(item, &index, &campaign).unwrap().words,
+            "Told who burned the ropes."
+        );
         assert!(
             lookup
                 .add_log_line(&campaign, item, "Told who burned the ropes.")
@@ -7805,13 +8094,54 @@ mod tests {
             !lookup.held.log_fields.contains_key(&key),
             "Enter closes the field"
         );
+        // Crash between writing the note and retiring its local draft.
+        drafts.restart();
+        let mut after = reader();
+        after.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        assert!(
+            after.log_view(item, &index, &campaign).is_none(),
+            "the submitted line cannot return"
+        );
+        assert!(
+            after.log_view(fire, &index, &campaign).is_none(),
+            "a recorded outcome cannot return as a draft"
+        );
+        after.open_item(other);
+        assert_eq!(after.status_field(), Some("on the run"));
+        // A deliberate repeat starts from the new file and remains a draft.
+        after.open_log(campaign.id, hob, "Hob", "Told who burned the ropes.");
+        after.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        drafts.restart();
+        let oren_path = dir.path().join("NPCs/Oren.md");
+        let outside = fs::read_to_string(&oren_path)
+            .unwrap()
+            .replace("alive", "Captured");
+        fs::write(&oren_path, &outside).unwrap();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let other = &index.items[index.position(oren).unwrap()];
+        let mut repeat = reader();
+        repeat.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        assert_eq!(
+            repeat.log_view(item, &index, &campaign).unwrap().words,
+            "Told who burned the ropes."
+        );
+        // The newly loaded index already holds the outside status. Save must still
+        // compare against the value the inline edit began with before restart.
+        repeat.open_item(other);
+        let _ = repeat.save_status(other, &index, &campaign);
+        assert_eq!(fs::read_to_string(&oren_path).unwrap(), outside);
+        let conflict = repeat
+            .draft_view(other, &index, &campaign)
+            .unwrap()
+            .conflict
+            .unwrap();
+        assert!(conflict.effects.iter().any(|(label, words)| {
+            label == "Status" && words.contains("Captured") && words.contains("on the run")
+        }));
 
         // Act A in Lookup, an unrelated act B in the World page's reader, then Undo of A: A's
         // line goes, B's stays.
         let mut world = reader();
-        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-        let other = &index.items[index.position(oren).unwrap()];
-        let oren_path = dir.path().join("NPCs/Oren.md");
         let oren_before = fs::read_to_string(&oren_path).unwrap();
         world
             .add_log_line(&campaign, other, "Paid the toll.")
@@ -8105,6 +8435,19 @@ mod tests {
             !lookup.held.dismissed.is_empty(),
             "R3: the dismissed words keep an Undo"
         );
+
+        // Oren's saved status is still available for Copy without keeping a lock on
+        // the campaign when the note itself is gone on restart.
+        fs::remove_file(dir.path().join("NPCs/Oren.md")).unwrap();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        drafts.restart();
+        let mut reopened = reader();
+        reopened.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        reopened.forget_gone_log_lines(&index);
+        assert!(!reopened.has_unsaved_edits());
+        assert!(reopened.gone_logs(campaign.id).any(|gone| {
+            gone.field == GoneField::Status && gone.name == "Oren" && gone.words == "on the run"
+        }));
     }
 
     #[test]

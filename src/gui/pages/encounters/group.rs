@@ -259,6 +259,13 @@ pub(super) fn fields(
         .gap(XS)
         .w_full()
         .child(side)
+        .children(super::common::hostility(
+            root,
+            format!("group-side:{key}"),
+            Some(at),
+            &view.side,
+            cx,
+        ))
         .child(belongs)
         .children(view.belongs_help.map(kit::help))
         .children(

@@ -1014,7 +1014,9 @@ pub(super) fn view(
             let scroll = scroll_for(root, &room.key, NoteId::Read(id), &section.heading, cx);
             // In a tile the tile's title rule is the only rule across it, and a table runs to the
             // text width (docs/design-system.md, The tile).
+            let origin = room.key.clone();
             let text = kit::markdown::Markdown::new(element(&room.key, "text"), text)
+                .spelling(Default::default())
                 .wide_tables()
                 .unruled_headings()
                 .document(file)
@@ -1025,8 +1027,12 @@ pub(super) fn view(
                     root,
                     &room.key,
                     cx,
-                    move |root: &mut SplatRoot, to: &crate::lookup::card::Destination, _, cx| {
+                    move |root: &mut SplatRoot,
+                          to: &crate::lookup::card::Destination,
+                          window,
+                          cx| {
                         root.app.lookup.open_destination(to);
+                        super::super::lookup_for_link(root, &origin, window, cx);
                         root.ctx.request_repaint();
                         cx.notify();
                     },
@@ -1084,10 +1090,18 @@ fn editing(
         NoteDraft::Session(_) => None,
     };
     let from = note_file.clone();
+    let origin = room.key.clone();
     let mut editor = kit::NoteEditor::new(
         element(&room.key, "note"),
         snapshot,
-        crate::gui::links::note_links(root, cx),
+        crate::gui::links::note_links(
+            root,
+            cx,
+            match draft {
+                NoteDraft::World { id, .. } => crate::gui::links::Host::World(id),
+                NoteDraft::Session(id) => crate::gui::links::Host::Session(Some(id)),
+            },
+        ),
     )
     .handle(&handle)
     .name(heading.clone())
@@ -1098,10 +1112,11 @@ fn editing(
         root,
         &room.key,
         cx,
-        move |root: &mut SplatRoot, note: &str, _, cx| {
+        move |root: &mut SplatRoot, note: &str, window, cx| {
             root.app
                 .lookup
                 .open_note_link(note, from.as_ref(), &root.ctx);
+            super::super::lookup_for_link(root, &origin, window, cx);
             cx.notify();
         },
     ))
@@ -1409,7 +1424,7 @@ pub(super) fn key(
 }
 
 /// Where a section tile's heading is, as the settings form chooses it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum On {
     ThisSession,
     Note,
@@ -1418,7 +1433,7 @@ enum On {
 /// A section tile's settings in progress (`tiles::Draft::Section`): this session's note or a
 /// note by its path, and the heading, chosen from the note's headings or typed. The form edits
 /// only this; `Save` writes the kind it makes (`Settings::kind`).
-#[derive(Clone)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Settings {
     on: On,
     /// The note's path, kept while `This session` is chosen, so a change of mind keeps it.

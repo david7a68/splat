@@ -18,6 +18,7 @@ pub struct RunGroup {
     pub path: String,
     pub name: String,
     pub side: String,
+    pub sides: splat::content::sides::Sides,
     /// The one encounter this group is for. With none, it is for any encounter.
     pub encounter: Option<Uuid>,
     /// That encounter's name, while this campaign still has it.
@@ -102,6 +103,7 @@ impl RunGroup {
             path,
             name,
             side: String::new(),
+            sides: Default::default(),
             encounter: None,
             encounter_name: None,
             members: Vec::new(),

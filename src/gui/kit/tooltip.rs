@@ -36,6 +36,20 @@ pub fn tip_box(words: SharedString) -> gpui::Div {
     tip.child(words)
 }
 
+/// Only one control per window has the keyboard. Its reason wraps even inside a single-line
+/// button and opens above it when there is no room below.
+pub(super) fn blocked_reason(words: SharedString) -> gpui::Div {
+    super::layer::passive(
+        &gpui::ElementId::Name("blocked-reason".into()),
+        move |width, _| {
+            tip_box(words)
+                .max_w(width.min(TOOLTIP_WIDTH))
+                .whitespace_normal()
+                .into_any_element()
+        },
+    )
+}
+
 /// Build a tooltip view of `words` (for `StatefulInteractiveElement::tooltip`).
 pub fn tip(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| cx.new(|_| Tip(words.clone())).into()
@@ -46,7 +60,7 @@ pub fn tip(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + '
 /// under `id`) as a Tab stop with `ring`
 /// (`kit::focus::tab_stop`), `words` as its accessible name and hover, and while focused draws
 /// the box (named `box_name`) under it, opening from its `anchor` corner so it stays in the
-/// window. The one way to give hover words a key path.
+/// window. For a control with its own name and a blocked reason, see `button::action`.
 #[allow(
     clippy::too_many_arguments,
     reason = "one call gives each part of the stop"
@@ -70,6 +84,7 @@ pub fn on_focus(
     let focused = focus.is_focused(window);
     let shown = words.clone();
     super::focus::tab_stop(element, focus, ring, window, cx)
+        .role(gpui::Role::Label)
         .aria_label(words.clone())
         .with_tooltip(words)
         .when(focused, move |element| {

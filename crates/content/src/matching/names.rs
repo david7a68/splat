@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// Names read to build a list. A search should read only the index.
+    /// Names indexed at load or checked to verify a substring longer than four bytes.
     pub static NAMES_TESTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -252,11 +252,14 @@ mod tests {
             NAMES_TESTED.set(0);
             super::super::POSTINGS_READ.set(0);
             let found = list.holding(words);
-            assert_eq!(NAMES_TESTED.get(), 0, "a search reads no name");
-            (found.len(), super::super::POSTINGS_READ.get())
+            (
+                found.len(),
+                NAMES_TESTED.get(),
+                super::super::POSTINGS_READ.get(),
+            )
         };
-        assert_eq!(tests(&list, "s"), (4, 4));
-        assert_eq!(tests(&list, "the mill"), (2, 2));
+        assert_eq!(tests(&list, "s"), (4, 0, 4));
+        assert_eq!(tests(&list, "the mill"), (2, 2, 2));
         let mut list = NameList::new(names);
         list.rename(1, "The Old Bridge");
         let found = |list: &NameList, words: &str| {
@@ -269,7 +272,7 @@ mod tests {
         assert_eq!(found(&list, "bridge"), [1]);
         assert_eq!(found(&list, "old b"), [1]);
         assert_eq!(found(&list, "the"), [0, 1]);
-        assert_eq!(tests(&list, "mill"), (1, 1));
+        assert_eq!(tests(&list, "mill"), (1, 0, 1));
         // Many edits still touch only the rows that change.
         let many: Vec<String> = (0..300).map(|at| format!("Stop {at}")).collect();
         let mut list = NameList::new(many.iter().map(String::as_str));

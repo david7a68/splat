@@ -17,6 +17,16 @@ fn pressed(root: &mut SplatRoot, press: Press<FooterAct>, cx: &mut Context<Splat
         return;
     };
     let app = &mut root.app;
+    if press.id == FooterAct::UndoThread {
+        if let (Some(id), Some(ticket)) = (app.world_page.selected(), press.ticket) {
+            app.sessions.undo_thread(id, ticket);
+            app.world_page
+                .reload
+                .add(crate::lookup::Changed::Everything);
+            cx.notify();
+        }
+        return;
+    }
     let effect = app.world_page.footer_press_plain(
         press,
         &index,

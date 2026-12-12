@@ -26,7 +26,7 @@ pub(super) fn render(
     let pane = match root.app.world_page.pane(index) {
         Pane::Repair => repair(root, campaign, cx),
         Pane::Unread => unread(root, campaign, index, cx),
-        Pane::Creation => creation(root, campaign, index, cx),
+        Pane::Creation => creation(root, index, cx),
         Pane::Checks(view) => checks(root, campaign, index, view, cx),
         Pane::Note(at) => super::reader::render(root, campaign, index, at, window, cx),
         Pane::Empty => empty(root, campaign, index, cx),
@@ -85,28 +85,45 @@ fn empty(
         .world_page
         .footer_plain(None, index, campaign, |_, _| {});
     let footer = footer::render(lines, cx);
+    use crate::world::page::Layout;
+    let (title, help) = match root.app.world_page.layout() {
+        Layout::Storylines => (
+            "Storylines",
+            "Choose New, then Storyline, or use Make storyline on a session task.",
+        ),
+        Layout::Reminders => (
+            "No reminders here",
+            "In a storyline, start a bullet under Reminders with a link to a place or person.",
+        ),
+        _ => (
+            "No note open",
+            "Choose one from the list, or make a new one.",
+        ),
+    };
     pane(
         "world-empty",
         footer,
-        kit::empty_state(
-            icons::WORLD,
-            "No note open",
-            "Choose one from the list, or make a new one.",
-            None::<AnyElement>,
-        ),
+        kit::empty_state(icons::WORLD, title, help, None::<AnyElement>),
     )
 }
 
 /// A creation form, the held NPC's card, or the page's error with its Cancel.
-fn creation(
-    root: &mut SplatRoot,
-    campaign: &Campaign,
-    index: &ContentIndex,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+fn creation(root: &mut SplatRoot, index: &ContentIndex, cx: &mut Context<SplatRoot>) -> AnyElement {
     let lines = root.app.world_page.creation_footer();
     let footer = footer::render(lines, cx);
     let mut column = kit::v_flex().max_w(theme::FORM_WIDTH + px(160.0));
+    if let Some(place) = root.app.world_page.proposed_place() {
+        column = column.child(
+            kit::wrapping_row()
+                .gap(theme::S)
+                .child(kit::secondary_text(format!("Place · {place}")))
+                .child(
+                    kit::Button::quiet("world-clear-proposed", "Clear place").on_click(
+                        kit::clicked(cx, |root| root.app.world_page.clear_proposed_place()),
+                    ),
+                ),
+        );
+    }
     if let Some(kind) = root.app.world_page.new_kind() {
         column = column.child(new_form(root, kind, index, cx));
     }
@@ -127,7 +144,6 @@ fn creation(
             ),
         );
     }
-    let _ = campaign;
     pane("world-creation", footer, column)
 }
 
@@ -142,23 +158,14 @@ fn new_form(
     let page = &root.app.world_page;
     let (name, note_type) = page.new_fields();
     let (name, note_type) = (name.to_owned(), note_type.to_owned());
-    let title = match kind {
-        "npc" => "New NPC",
-        "location" => "New location",
-        _ => "New note",
-    };
-    let label = match kind {
-        "npc" => "Create NPC",
-        "location" => "Create location",
-        _ => "Create note",
+    let (title, label) = match kind {
+        "npc" => ("New NPC", "Create NPC"),
+        "location" => ("New location", "Create location"),
+        "storyline" => ("New storyline", "Create storyline"),
+        _ => ("New note", "Create note"),
     };
     let reason = name.trim().is_empty().then_some("Type a name first.");
-    let create = if root.app.world_page.run_open() {
-        kit::Button::secondary("world-create", label)
-    } else {
-        kit::Button::primary("world-create", label)
-    };
-    let create = create
+    let create = kit::Button::primary_when(!page.run_open(), "world-create", label)
         .blocked(reason)
         .on_click(act(cx, |root, campaign, _, _, _| {
             root.app.world_page.create(campaign);
@@ -368,6 +375,20 @@ pub(crate) fn open_note(root: &mut SplatRoot, path: &str) {
     crate::markdown_view::send_note_link(&root.ctx, path.to_owned(), None);
 }
 
+pub(super) fn answer_button(
+    tick: crate::world::page::Tick,
+    at: usize,
+    question: &str,
+    cx: &mut Context<SplatRoot>,
+) -> kit::Button {
+    kit::Button::quiet(("world-answer", at), "Answer…")
+        .name(format!("Answer {question}"))
+        .on_click(kit::clicked(cx, move |root| {
+            root.pages.world.focus_answer = true;
+            root.app.world_page.start_answer(tick.clone())
+        }))
+}
+
 /// The checks views: Open questions (with a box to tick each) and Things to check.
 fn checks(
     root: &mut SplatRoot,
@@ -388,43 +409,55 @@ fn checks(
     const ROWS: usize = crate::world::page::CHECK_ROWS;
     let note = |words: String| kit::secondary_text(words);
     let open = |cx: &mut Context<SplatRoot>, page: usize, heading: Option<String>| {
+        let id = index.items[page].entry.id;
         act::<gpui::ClickEvent>(cx, move |root, _, index, _, _| {
-            root.app.world_page.press_open(index, page, heading.clone());
+            if let Some(page) = index.position(id) {
+                root.app.world_page.press_open(index, page, heading.clone());
+            }
         })
     };
     let mut column = kit::v_flex().gap(theme::XS).max_w(theme::READER_MEASURE);
     // One page's lines, then its name.
     let by_page = |column: gpui::Div,
-                   found: &[crate::world::checks::Found],
+                   found: &crate::world::checks::Findings,
+                   current: usize,
                    questions: bool,
                    cx: &mut Context<SplatRoot>| {
         let mut column = column;
-        let mut place = 0;
-        let groups: Vec<_> = found.chunk_by(|a, b| a.page == b.page).collect();
-        for group in groups.iter().take(ROWS) {
-            for line in *group {
+        let mut place = 0usize;
+        for group in found.groups_from(current).take(ROWS) {
+            for line in group {
                 let link = kit::Link::new(("world-check-line", place), line.words.clone())
                     .wrap()
                     .on_click(open(cx, line.page, line.heading.clone()));
                 let row = if questions {
-                    let editable = line.open_box.is_some()
-                        && crate::world::edit::editable(&index.items[line.page], index);
+                    let tick = root.app.world_page.question(index, line);
                     let at = place;
                     kit::flex_row()
                         .items_start()
-                        .child(div().w(theme::XXL).flex_none().when(editable, |slot| {
-                            slot.child(kit::target(
-                                div().child(
-                                    kit::Checkbox::new(("world-tick", at), "", false).on_click(
-                                        act(cx, move |root, campaign, index, _, _| {
-                                            root.app.world_page.press_tick(index, campaign, at);
-                                        }),
+                        .child(div().w(theme::XXL).flex_none().when_some(
+                            tick.clone(),
+                            |slot, tick| {
+                                slot.child(kit::target(
+                                    div().child(
+                                        kit::Checkbox::new(("world-tick", at), "", false).on_click(
+                                            act(cx, move |root, campaign, index, _, _| {
+                                                root.app.world_page.decide(
+                                                    index,
+                                                    campaign,
+                                                    tick.clone(),
+                                                );
+                                            }),
+                                        ),
                                     ),
-                                ),
-                                format!("Open: {}", line.words),
-                            ))
-                        }))
-                        .child(link)
+                                    format!("Open: {}", line.words),
+                                ))
+                            },
+                        ))
+                        .child(div().flex_1().min_w_0().child(link))
+                        .when_some(tick, |row, tick| {
+                            row.child(answer_button(tick, at, &line.words, cx))
+                        })
                         .into_any_element()
                 } else {
                     link.into_any_element()
@@ -449,9 +482,9 @@ fn checks(
                     .pb(theme::S),
             );
         }
-        if groups.len() > ROWS {
+        if view != View::Questions && found.groups().len() > ROWS {
             column = column.child(note(crate::design::count(
-                groups.len() - ROWS,
+                found.groups().len() - ROWS,
                 "more",
                 "more",
             )));
@@ -459,17 +492,98 @@ fn checks(
         column
     };
     if view == View::Questions {
+        let page = &root.app.world_page;
+        let resolved = page.show_resolved;
+        let found = if resolved {
+            &checks.resolved
+        } else {
+            &checks.questions
+        };
+        if let Some((owner, question, words)) = page.answer() {
+            column = column
+                .child(kit::text(theme::Type::Display, c.text, "Answer"))
+                .child(kit::secondary_text(owner.to_owned()))
+                .child(kit::body_text(question.to_owned()))
+                .child(
+                    kit::TextField::new("world-decision", words.to_owned())
+                        .name("Your answer")
+                        .placeholder("What did you decide?")
+                        .focus(std::mem::take(&mut root.pages.world.focus_answer))
+                        .on_change(on_words(cx, |root, words| {
+                            root.app.world_page.answer_words(words)
+                        }))
+                        .on_enter(on_key(cx, |root, campaign, index, _, _| {
+                            root.app.world_page.save_answer(index, campaign)
+                        }))
+                        .on_escape(on_key(cx, |root, _, _, _, _| {
+                            root.app.world_page.cancel_answer()
+                        })),
+                )
+                .child(
+                    kit::h_flex()
+                        .gap(theme::S)
+                        .child(
+                            kit::Button::quiet("world-answer-cancel", "Cancel")
+                                .line_start()
+                                .on_click(kit::clicked(cx, |root| {
+                                    root.app.world_page.cancel_answer()
+                                })),
+                        )
+                        .child(
+                            kit::Button::secondary("world-answer-save", "Save answer")
+                                .blocked(words.trim().is_empty().then_some("Type an answer first."))
+                                .on_click(act(cx, |root, campaign, index, _, _| {
+                                    root.app.world_page.save_answer(index, campaign)
+                                })),
+                        ),
+                );
+            return pane("world-answer", footer, column);
+        }
         column = column
             .child(kit::text(theme::Type::Display, c.text, "Open questions"))
-            .child(note(
-                "Each unticked task line in the world’s notes. Tick a question when you decide."
-                    .to_owned(),
-            ))
+            .child(
+                kit::Segmented::new(
+                    "world-question-status",
+                    [
+                        format!("Open {}", checks.questions.len()),
+                        format!("Resolved {}", checks.resolved.len()),
+                    ],
+                    usize::from(resolved),
+                )
+                .on_select(kit::on_edit(cx, |root, at: &usize| {
+                    root.app.world_page.show_resolved = *at == 1;
+                    root.app.world_page.question_page = 0;
+                })),
+            )
             .child(kit::gap(theme::S));
-        if checks.questions.is_empty() {
-            column = column.child(note("No open questions.".to_owned()));
+        if found.is_empty() {
+            column = column.child(note(
+                if resolved {
+                    "No resolved questions."
+                } else {
+                    "No open questions."
+                }
+                .to_owned(),
+            ));
         }
-        column = by_page(column, &checks.questions, true, cx);
+        let (previous, current, next) = found.page_starts(page.question_page, ROWS);
+        if previous.is_some() || next.is_some() {
+            let actions = [
+                ("world-previous", "Previous", previous),
+                ("world-next", "Next", next),
+            ]
+            .into_iter()
+            .filter_map(|(id, label, target)| {
+                let target = target?;
+                Some(
+                    kit::Button::quiet(id, label).on_click(kit::clicked(cx, move |root| {
+                        root.app.world_page.question_page = target;
+                    })),
+                )
+            });
+            column = column.child(kit::button::line(actions));
+        }
+        column = by_page(column, found, current, !resolved, cx);
         return pane("world-questions", footer, column);
     }
     column = column
@@ -496,27 +610,27 @@ fn checks(
         column = column
             .child(kit::heading(kit::Heading::Section("Dates outside events"), false))
             .child(note("A date in words belongs on an event’s note. An event has a date that Splat can put in order.".to_owned()));
-        column = by_page(column, &checks.loose_dates, false, cx);
+        column = by_page(column, &checks.loose_dates, 0, false, cx);
     }
-    if !checks.wanted.is_empty() {
+    if checks.wanted().len() > 0 {
         column = column
             .child(kit::heading(kit::Heading::Section("Pages to write"), false))
             .child(note("A link names each of these, and no note has the name. The note that most lines want is first.".to_owned()));
-        for (name, lines, from) in checks.wanted.iter().take(ROWS) {
+        for (name, lines, from) in checks.wanted().take(ROWS) {
             column = column.child(
                 kit::wrapping_row()
                     .gap_x(theme::S)
-                    .child(kit::body_text(name.clone()))
+                    .child(kit::body_text(name.to_owned()))
                     .child(note(format!(
                         "{} in",
-                        crate::design::count(*lines, "line", "lines")
+                        crate::design::count(lines, "line", "lines")
                     )))
                     .child(pages(cx, from)),
             );
         }
-        if checks.wanted.len() > ROWS {
+        if checks.wanted().len() > ROWS {
             column = column.child(note(crate::design::count(
-                checks.wanted.len() - ROWS,
+                checks.wanted().len() - ROWS,
                 "more",
                 "more",
             )));
@@ -538,7 +652,10 @@ fn checks(
             column = column
                 .child(kit::heading(kit::Heading::Section(title), false))
                 .child(note(words.to_owned()))
-                .child(pages(cx, &found[..found.len().min(ROWS)]));
+                .child(pages(
+                    cx,
+                    &found.iter().take(ROWS).copied().collect::<Vec<_>>(),
+                ));
             if found.len() > ROWS {
                 column = column.child(note(crate::design::count(
                     found.len() - ROWS,
@@ -940,6 +1057,7 @@ pub(super) fn edit_form(
         rows.push(("creature", "Stat block", creature, None));
     }
     rows.push(("in", "Place", &view.place, None));
+    rows.push(("home", "Home base", &view.home, None));
     rows.push((
         "part_of",
         "Part of",

@@ -276,8 +276,10 @@ impl Sessions {
         self.notes.get(at)
     }
 
+    /// A file that needs a decision takes the pane first. A locally saved
+    /// form behind it comes back when the DM resolves the file.
     pub fn gv_form_open(&self) -> bool {
-        self.form.is_some()
+        self.form.is_some() && !self.gv_locked()
     }
 
     pub fn gv_new_template_open(&self) -> bool {
@@ -311,7 +313,9 @@ impl Sessions {
     /// The header's `New template`.
     pub fn gv_new_template(&mut self) {
         self.templates_list_only = false;
-        self.new_template = Some(String::new());
+        if self.new_template.is_none() {
+            self.new_template = Some(self.other_template.take().unwrap_or_default());
+        }
         self.template_error = None;
     }
 
@@ -389,7 +393,9 @@ impl Sessions {
 
     /// `Details`: the same fields for this session.
     pub fn gv_edit_details(&mut self) {
-        if let Some(note) = self.gv_selected_note() {
+        if !self.resume_form(self.selected)
+            && let Some(note) = self.gv_selected_note()
+        {
             self.form = Some(
                 Form {
                     editing: Some(note.clone()),
@@ -492,7 +498,7 @@ impl Sessions {
 
     /// A press on a row of the list.
     pub fn gv_choose(&mut self, id: Uuid) {
-        self.form = None;
+        self.leave_form();
         self.list_only = false;
         self.select(Some(id));
     }
@@ -671,6 +677,15 @@ pub struct LastTimeView {
 }
 
 impl Sessions {
+    /// The previous note, read at the same time as the carry-over offer.
+    pub fn gv_previous_body(&self) -> Option<std::sync::Arc<str>> {
+        let (owner, last) = self.last_time.as_ref()?;
+        if Some(*owner) != self.selected {
+            return None;
+        }
+        Some(last.as_ref()?.body.clone())
+    }
+
     /// The record control's state now (`record_control`).
     pub fn gv_record_control(&self, settings: &ProcessingSettings) -> RecordControl {
         use crate::recording::Health;
@@ -1346,7 +1361,7 @@ impl Sessions {
         if let Some(session) = open {
             self.wants_sessions_page = true;
             self.view = View::Notes;
-            self.form = None;
+            self.leave_form();
             self.tab = Tab::Recordings;
             if Some(session) != self.selected {
                 self.select(Some(session));
@@ -1364,6 +1379,8 @@ pub enum ReadPart {
     },
     /// An embedded note, or a note's heading, under `From <note>`.
     Embed {
+        /// Start of the embed line in the draft.
+        note: usize,
         from: EmbedFrom,
         /// The file the words are from: their links resolve from it (a sync copy has its id).
         file: crate::lookup::NoteFile,
@@ -1371,7 +1388,7 @@ pub enum ReadPart {
         words: String,
     },
     /// An embed whose source is gone: what Read says in its place.
-    Gone(String),
+    Gone(usize, String),
 }
 
 /// Where an embed's `From` link goes.
@@ -1402,10 +1419,12 @@ pub struct ReadPlace {
 
 /// The note's Read view.
 pub struct ReadView {
+    pub revision: crate::design::memo::Revision,
+    pub snapshot: Snapshot,
     pub written: bool,
     pub before: Vec<ReadPart>,
-    /// The plan's count line in the tab layout, and what follows it.
-    pub summary: Option<String>,
+    /// The plan’s count line in the tab layout and its byte in the draft.
+    pub summary: Option<(usize, String)>,
     pub after: Vec<ReadPart>,
 }
 
@@ -1418,7 +1437,7 @@ impl ReadView {
             .enumerate()
             .map(|(part, words)| match words {
                 ReadPart::Words { lines, .. } => (part, &lines[..]),
-                ReadPart::Embed { .. } | ReadPart::Gone(_) => (part, &[][..]),
+                ReadPart::Embed { .. } | ReadPart::Gone(..) => (part, &[][..]),
             })
     }
 
@@ -1483,6 +1502,33 @@ fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
 }
 
 impl Sessions {
+    /// Explicit play lasts for this window. Do not change the date of the note.
+    pub fn gv_start_play(&mut self, id: Uuid) -> bool {
+        if self.selected != Some(id)
+            || self.gv_conflict()
+            || self.draft.is_none()
+            || ((self.run_open || self.live.is_some()) && self.current() != Some(id))
+        {
+            return false;
+        }
+        self.set_current(Some(id));
+        self.explicit_play = Some(id);
+        true
+    }
+
+    pub fn gv_end_play(&mut self) {
+        self.explicit_play = None;
+    }
+
+    pub fn gv_explicit_play(&mut self) -> Option<Uuid> {
+        if let Some(id) = self.explicit_play
+            && !self.note_places().contains_key(&id)
+        {
+            self.explicit_play = None;
+        }
+        self.explicit_play
+    }
+
     /// What a view of the note follows: the draft's snapshot (its words, revision and log).
     pub fn gv_note_snapshot(&self) -> Option<Snapshot> {
         Some(self.draft.as_ref()?.body.snapshot())
@@ -1767,6 +1813,8 @@ impl Sessions {
         let model = self.plan_model(index, plan);
         let prepared = self.prepared_read(index, &model, plan, beside, book)?;
         Some(ReadView {
+            revision: prepared.version.revision(),
+            snapshot: self.gv_note_snapshot()?,
             written: prepared.written,
             before: Self::read_parts(&prepared, false),
             summary: prepared.summary.clone(),
@@ -2241,8 +2289,6 @@ pub enum PlanAct {
     SceneLinkFailed(String),
     SceneAdd,
     SceneCancel,
-    /// A fight or group from the Add menus, by name.
-    PlanName(String),
     NewFight,
     NewGroup,
     ToggleEvent(String),
@@ -2537,7 +2583,7 @@ impl Sessions {
         day: Option<String>,
         session: Option<Uuid>,
     ) -> FightRow {
-        let running = plan.open_run.is_some() && plan.open_encounter == Some(fight.name.as_str());
+        let running = plan.open_run.is_some() && plan.open_encounter == Some(fight.id);
         let saved = super::plan::planned_saved_run(fight).cloned();
         FightRow {
             position,
@@ -2612,26 +2658,9 @@ impl Sessions {
         }
     }
 
-    /// The fights and groups of `played`'s plan that are still to come, in the plan's order (the
-    /// DM screen's encounter tile): first the fight played last while it may continue
-    /// (`PlanProjection::continues`), then the planned fights still to come
-    /// (`PlanProjection::planned`), then the planned groups (`planned_groups`), each row made
-    /// by the plan's own builder. The plan is the selected session's draft while `played` is
-    /// selected, else its file (`PlayedPlan`): the selection does not change. A file that
-    /// cannot be read, or that two files claim, gives no rows and its fault, which the tile
-    /// names. Worked out once for each change of what it reads (the session, the played note's
-    /// read, the plan's projection, the saved runs, the open run, Arrivals, the plan's open row
-    /// and its group refusal), so a frame with no change copies nothing, searches no list and
-    /// reads no note.
-    pub fn gv_coming(
-        &mut self,
-        played: Uuid,
-        book: &mut Book,
-        plan: &Plan<'_>,
-        index: Option<&crate::lookup::ContentIndex>,
-    ) -> crate::design::memo::Revised<std::sync::Arc<Coming>> {
-        let session = Some(played);
-        let selected = self.selected == session && self.draft.is_some();
+    /// The DM screen and Arrivals use the open draft or the same checked read of tonight's file.
+    pub(super) fn use_played_draft(&mut self, played: Uuid) -> bool {
+        let selected = self.selected == Some(played) && self.draft.is_some();
         if !selected {
             // The played note's files are found, and the note read, only when the played
             // session or the notes list changed.
@@ -2656,6 +2685,29 @@ impl Sessions {
                 });
             }
         }
+        selected
+    }
+
+    /// The fights and groups of `played`'s plan that are still to come, in the plan's order (the
+    /// DM screen's encounter tile): first the fight played last while it may continue
+    /// (`PlanProjection::continues`), then the planned fights still to come
+    /// (`PlanProjection::planned`), then the planned groups (`planned_groups`), each row made
+    /// by the plan's own builder. The plan is the selected session's draft while `played` is
+    /// selected, else its file (`PlayedPlan`): the selection does not change. A file that
+    /// cannot be read, or that two files claim, gives no rows and its fault, which the tile
+    /// names. Worked out once for each change of what it reads (the session, the played note's
+    /// read, the plan's projection, the saved runs, the open run, Arrivals, the plan's open row
+    /// and its group refusal), so a frame with no change copies nothing, searches no list and
+    /// reads no note.
+    pub fn gv_coming(
+        &mut self,
+        played: Uuid,
+        book: &mut Book,
+        plan: &Plan<'_>,
+        index: Option<&crate::lookup::ContentIndex>,
+    ) -> crate::design::memo::Revised<std::sync::Arc<Coming>> {
+        let session = Some(played);
+        let selected = self.use_played_draft(played);
         let (source, revision) = if selected {
             let projection = self.plan_projection(book, session, plan, index);
             (Ok(Some(projection)), self.plan_projection.revision())
@@ -2914,17 +2966,11 @@ impl Sessions {
                 .then(|| crate::timeline::LENGTH_HELP.to_owned())
         });
         let projection = self.plan_projection(book, self.selected, plan, index);
-        let known = plan
-            .fights
-            .iter()
-            .map(|fight| fight.name.clone())
-            .chain(plan.groups.iter().map(|group| group.name.clone()))
-            .collect();
         let coming = projection
             .planned
             .iter()
             .chain(&projection.planned_groups)
-            .map(|planned| planned.name.clone())
+            .filter_map(|planned| planned.found.one().copied())
             .collect();
         Some(TravelView {
             id: open,
@@ -2933,7 +2979,10 @@ impl Sessions {
             length,
             help,
             focus_length: std::mem::take(&mut self.travel.focus_length),
-            plan: super::plan::JourneyPlan::of(known, coming),
+            plan: super::plan::JourneyPlan {
+                targets: plan.targets.clone(),
+                coming,
+            },
         })
     }
 
@@ -3015,7 +3064,6 @@ impl Sessions {
                 self.scenes.field = None;
                 self.scenes.link_error = None;
             }
-            PlanAct::PlanName(name) => self.add_to_plan(&name),
             PlanAct::NewFight => self.wants_new_fight = true,
             PlanAct::NewGroup => {
                 self.wants_new_group = true;
@@ -3045,7 +3093,12 @@ impl Sessions {
                 self.remove_planned_fight((position, name), book, &projection.planned);
             }
             PlanAct::EditEncounter(id) => self.wants_edit_encounter = Some(id),
-            PlanAct::RemoveGroup(_, name) => self.remove_planned_group(name, book),
+            PlanAct::RemoveGroup(position, name) => {
+                let projection = self.plan_projection(book, session, plan, index);
+                if let Some(row) = projection.planned_groups.get(position) {
+                    self.remove_planned_group(name, row, &plan.targets, book);
+                }
+            }
             PlanAct::EditGroup(path) => {
                 self.wants_group = Some(path);
                 self.group_session = self.selected;
@@ -3954,8 +4007,10 @@ impl Sessions {
     /// A press on a template's row.
     pub fn gv_choose_template(&mut self, name: &str) {
         self.templates_list_only = false;
-        self.new_template = None;
         self.select_template(name);
+        if let Some(name) = self.new_template.take().filter(|name| !name.is_empty()) {
+            self.other_template = Some(name);
+        }
     }
 
     /// The shown template, choosing the first when none is.
@@ -3965,34 +4020,29 @@ impl Sessions {
         {
             self.select_template(&first);
         }
-        let index = self
-            .template
-            .as_ref()
-            .and_then(|name| self.templates.iter().position(|t| &t.name == name))?;
-        let template = &self.templates[index];
+        let name = self.template.as_ref()?;
         let built_in = crate::sessions::BUILT_IN_TEMPLATES
             .iter()
-            .find(|(other, _)| *other == template.name)
+            .find(|(other, _)| *other == name)
             .map(|(_, words)| *words);
+        // A missing file leaves a draft even when the template list no
+        // longer contains its row. Keep the words and choices in the pane.
+        let file = self.template_draft.as_ref().map(|draft| {
+            (
+                draft.path.clone(),
+                draft.body.snapshot(),
+                draft.state.clone(),
+                if built_in.is_some() {
+                    "Go back to built-in"
+                } else {
+                    "Delete"
+                },
+            )
+        });
         Some(TemplateView {
-            name: template.name.clone(),
-            file: template
-                .path
-                .clone()
-                .zip(self.template_draft.as_ref())
-                .map(|(path, draft)| {
-                    (
-                        path,
-                        draft.body.snapshot(),
-                        draft.state.clone(),
-                        if built_in.is_some() {
-                            "Go back to built-in"
-                        } else {
-                            "Delete"
-                        },
-                    )
-                }),
-            built_in: built_in.filter(|_| template.path.is_none()),
+            name: name.clone(),
+            built_in: built_in.filter(|_| file.is_none()),
+            file,
         })
     }
 
@@ -4105,7 +4155,12 @@ impl Sessions {
 
     /// The New template form's name, while it is open.
     pub fn gv_new_template_name(&self) -> Option<&str> {
-        self.new_template.as_deref()
+        self.new_template.as_deref().filter(|_| {
+            !self
+                .template_draft
+                .as_ref()
+                .is_some_and(super::Draft::needs_attention)
+        })
     }
 
     pub fn gv_set_new_template_name(&mut self, name: &str) {

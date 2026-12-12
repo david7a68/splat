@@ -517,6 +517,13 @@ impl Out<'_> {
         let id = self.next_id("sections");
         let markdown = self.document_of(
             kit::Markdown::new(id, text.clone())
+                .when(
+                    self.text
+                        .entry
+                        .as_ref()
+                        .is_some_and(|entry| entry.kind == "world"),
+                    |reader| reader.spelling(Default::default()),
+                )
                 .sections(kit::markdown::SectionLook::Entry, at_top),
         );
         self.push_prose(markdown);
@@ -776,7 +783,10 @@ impl EntryView {
         kit::v_flex()
             .w_full()
             .when(!self.wide, |column| column.max_w(READER_MEASURE))
+            .relative()
+            .child(kit::markdown::select::body(self.id, out.document.clone()))
             .children(out.items)
+            .child(kit::markdown::select::end())
     }
 }
 
@@ -1055,7 +1065,6 @@ fn frame_work(shell: &mut crate::gui::harness::Shell) -> Option<(Vec<usize>, usi
     };
     let before = counts();
     shell.update(|_, _, cx| cx.notify());
-    shell.settle();
     let after = counts();
     let work: Vec<_> = before
         .0

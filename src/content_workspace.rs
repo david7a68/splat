@@ -992,7 +992,7 @@ pub struct IndexedEntry {
 }
 
 /// The original file of an entry copied into a fight.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct RunSource {
     path: String,
     owner: String,
@@ -2097,7 +2097,7 @@ pub struct Closure {
 }
 
 /// The campaign's folder as a load reads it. Saved formats advance once: the load converts each
-/// encounter note whose Roster has the former header (`splat_campaign::roster_former`), then
+/// encounter with a former roster or side declaration (`splat_campaign::roster_former`), then
 /// reads the folder again when one changed. A note that does not convert stays as it is, a
 /// wrong file that its own flag names.
 pub fn read_campaign_folder(root: &Path) -> Result<Arc<content::Folder>, String> {
@@ -2685,7 +2685,7 @@ pub fn redirect_reference(text: &str, old: &Entry, new_id: Uuid) -> Result<Strin
                 }
             }
         } else if key.as_str() == Some("splat_world") {
-            for field in ["creature", "in"] {
+            for field in content::formats::WORLD_REFERENCES {
                 if let Some(value) = updated.get_mut(field) {
                     redirect(value);
                 }
@@ -2713,6 +2713,7 @@ pub struct CopySource {
     pub root: Option<PathBuf>,
     pub campaign: Option<Campaign>,
 }
+#[derive(Serialize, Deserialize)]
 pub struct CopyPlan {
     pub root: PathBuf,
     pub relative: String,

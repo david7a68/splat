@@ -16,9 +16,9 @@ use pulldown_cmark::{Event, Tag, TagEnd};
 use rusqlite::{Connection, OptionalExtension, Result};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock, Mutex, OnceLock, Weak},
+    sync::{Arc, LazyLock, Mutex, Weak},
 };
 
 /// Keep the words of the reader, including custom tables, without indexing
@@ -143,7 +143,7 @@ struct Store {
     vocab: fts::Vocabulary,
 }
 
-type Positions = BTreeSet<(i64, usize)>;
+type Positions = Vec<(i64, usize)>;
 
 impl Store {
     fn open(path: Option<&Path>, docs: &[(usize, &Entry)]) -> Result<(Self, Positions)> {
@@ -199,12 +199,13 @@ impl Store {
 
     fn attach(&mut self, docs: &[(usize, &Entry)], first: bool) -> Result<Positions> {
         let tx = self.db.transaction()?;
-        let mut positions = Positions::new();
+        let mut positions = Positions::with_capacity(docs.len());
         let mut added = BTreeSet::new();
+        let mut lookup = tx.prepare("SELECT id FROM docs WHERE digest=?")?;
+        let mut insert = tx.prepare("INSERT INTO docs(digest) VALUES(?)")?;
         for &(at, entry) in docs {
             let key = digest(entry);
-            let existing = tx
-                .prepare_cached("SELECT id FROM docs WHERE digest=?")?
+            let existing = lookup
                 .query_row([key.as_slice()], |row| row.get(0))
                 .optional()?;
             let id = if let Some(id) = existing {
@@ -214,20 +215,25 @@ impl Store {
                 if text.trim().is_empty() {
                     continue;
                 }
-                tx.prepare_cached("INSERT INTO docs(digest) VALUES(?)")?
-                    .execute([key.as_slice()])?;
+                insert.execute([key.as_slice()])?;
                 let id = tx.last_insert_rowid();
                 fts::insert(&tx, id, &text, (!first).then_some(&mut added))?;
                 id
             };
-            positions.insert((id, at));
+            positions.push((id, at));
         }
+        drop((lookup, insert));
+        positions.sort_unstable();
         // Only the first snapshot after close can discard old versions safely.
         if first {
-            let mut all = tx.prepare("SELECT id FROM docs")?;
+            let mut all = tx.prepare("SELECT id FROM docs ORDER BY id")?;
+            let mut live = positions.iter().map(|&(id, _)| id).peekable();
             for row in all.query_map([], |row| row.get::<_, i64>(0))? {
                 let id = row?;
-                if positions.range((id, 0)..=(id, usize::MAX)).next().is_none() {
+                while live.peek().is_some_and(|&row| row < id) {
+                    live.next();
+                }
+                if live.peek() != Some(&id) {
                     fts::remove(&tx, id)?;
                     tx.prepare_cached("DELETE FROM docs WHERE id=?")?
                         .execute([id])?;
@@ -264,51 +270,15 @@ impl Source {
     }
 }
 
-// FTS5 can append a batch in one segment when rows arrive in rowid order.
-// A deletion still hides the original text at that position.
-type Pending = BTreeMap<usize, Option<String>>;
-
-#[derive(Default)]
+// A save must not trigger a merge in the shared SQLite index. Keep a
+// compact, searchable list of just the changed positions until the next
+// load. An older reader shares the base and keeps its own changes.
+#[derive(Clone, Default)]
 pub(crate) struct Bodies {
-    sources: Vec<Source>,
-    pending: OnceLock<Mutex<Pending>>,
-    edits: Mutex<Edits>,
-}
-
-// Library saves run on the UI thread. Writing even one row to the shared
-// FTS5 tables can force a large merge. Index only the edited rows here,
-// by Library position. The next load updates the shared cache on a worker.
-#[derive(Default)]
-struct Edits {
-    replaced: HashSet<usize>,
-    index: Option<Store>,
-}
-
-impl Edits {
-    fn apply(&mut self, pending: Pending) -> Result<()> {
-        if pending.is_empty() {
-            return Ok(());
-        }
-        let store = match &mut self.index {
-            Some(store) => store,
-            None => self.index.insert(Store::build(None, &[])?.0),
-        };
-        let tx = store.db.transaction()?;
-        for &at in pending.keys() {
-            if !self.replaced.insert(at) {
-                fts::remove(&tx, at as i64 + 1)?;
-            }
-        }
-        let mut added = BTreeSet::new();
-        for (at, text) in pending {
-            if let Some(text) = text {
-                fts::insert(&tx, at as i64 + 1, &text, Some(&mut added))?;
-            }
-        }
-        tx.commit()?;
-        store.vocab.add(added.iter().map(String::as_str));
-        Ok(())
-    }
+    sources: Arc<[Source]>,
+    changed: imbl::HashMap<usize, usize>,
+    positions: imbl::Vector<usize>,
+    edits: crate::matching::SearchIndex,
 }
 
 fn searchable(entry: &Entry) -> bool {
@@ -337,20 +307,21 @@ impl Bodies {
         }
     }
 
-    pub fn change(&self, at: usize, entry: Option<&Entry>) {
-        let text = entry
-            .filter(|e| searchable(e))
-            .map(|e| prose(e).to_lowercase());
-        // Keep only the last change at each position, including a deletion.
-        self.pending
-            .get_or_init(Default::default)
-            .lock()
-            .unwrap()
-            .insert(at, text);
+    pub fn change(&mut self, at: usize, entry: Option<&Entry>) {
+        // An empty replacement hides an old hit, including after a deletion.
+        let row = *self.changed.entry(at).or_insert_with(|| {
+            self.positions.push_back(at);
+            self.positions.len() - 1
+        });
+        self.edits.replace(row, |add| {
+            if let Some(entry) = entry.filter(|e| searchable(e)) {
+                add(&prose(entry).to_lowercase());
+            }
+        });
     }
 
     pub fn has_edits(&self) -> bool {
-        self.pending.get().is_some()
+        !self.changed.is_empty()
     }
 
     pub fn search(&self, typed: &Typed) -> HashMap<usize, Rank> {
@@ -362,23 +333,18 @@ impl Bodies {
             let guard = source.store.lock().unwrap();
             if let Some(store) = guard.as_ref() {
                 let _ = store.vocab.search(&store.db, typed, |id, rank| {
-                    for &(_, at) in source.positions.range((id, 0)..=(id, usize::MAX)) {
+                    let rows = &source.positions;
+                    let first = rows.partition_point(|&(row, _)| row < id);
+                    for &(_, at) in rows[first..].iter().take_while(|&&(row, _)| row == id) {
                         hits.entry(at).or_insert(rank);
                     }
                 });
             }
         }
-        if let Some(pending) = self.pending.get() {
-            // Only searches take the index lock. Release the queue before
-            // touching SQLite so the next save never waits for a merge.
-            let mut edits = self.edits.lock().unwrap();
-            let batch = std::mem::take(&mut *pending.lock().unwrap());
-            let _ = edits.apply(batch);
-            hits.retain(|at, _| !edits.replaced.contains(at));
-            if let Some(store) = &edits.index {
-                let _ = store.vocab.search(&store.db, typed, |id, rank| {
-                    hits.entry((id - 1) as usize).or_insert(rank);
-                });
+        if self.has_edits() {
+            hits.retain(|at, _| !self.changed.contains_key(at));
+            for (row, rank) in self.edits.text_matches(typed) {
+                hits.insert(self.positions[row], rank);
             }
         }
         hits
@@ -437,7 +403,7 @@ mod tests {
             "# Reader\n\nA **silver** ink cloud! [Grapple](invisible). O’Brien. Côté.\n\n<!-- splat:yaml path=test -->\n\n```yaml\nsecret: hidden\n```\n\nAfterword.\n\n## Splat data\n\nPrivate.",
         );
         let dir = tempfile::tempdir().unwrap();
-        let bodies = Bodies::new(std::iter::once((3, Some(dir.path()), &note)));
+        let mut bodies = Bodies::new(std::iter::once((3, Some(dir.path()), &note)));
         let text = prose(&note).to_lowercase();
         for q in [
             "ink cloud",

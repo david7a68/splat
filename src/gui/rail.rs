@@ -177,6 +177,7 @@ fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
                 .campaigns
                 .switcher_lock(root.app.blocked_switch())
                 .is_none()
+            && root.can_leave_campaign()
         {
             root.app.campaigns.choose(id);
         }

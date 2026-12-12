@@ -45,7 +45,7 @@ impl Section {
     }
 
     properties! {
-        /// The title cannot open or close now, with the reason on hover.
+        /// The title cannot open or close now, with the reason on hover and keyboard focus.
         blocked(reason),
         /// A collapsing content issue count (`issue_count_title`): the warning icon and colour
         /// before the title, so the count reads as a status on every page.
@@ -76,13 +76,12 @@ impl RenderOnce for Section {
             )
         });
         let open = kept.as_ref().map_or(self.open, |kept| *kept.read(cx));
-        let enabled = self.blocked.is_none();
         let (ty, color) = if self.warning {
             (Type::Strong, c.result.warning)
         } else {
             (Type::Strong, c.text)
         };
-        let keyboard = super::focus::own_handle(&self.id, window, cx).tab_stop(enabled);
+        let keyboard = super::focus::own_handle(&self.id, window, cx);
         let header = div()
             .id(self.id.clone())
             .flex()
@@ -108,15 +107,9 @@ impl RenderOnce for Section {
                 )
             })
             .child(div().ty(ty).child(self.title.clone()));
-        let mut header =
-            super::focus::tab_stop(header, &keyboard, super::focus::Ring::Border, window, cx);
-        if let Some(reason) = self.blocked.clone() {
-            header = header
-                .opacity(super::button::DISABLED_OPACITY)
-                .tooltip(super::tooltip::tip(reason));
-        } else {
+        let header = super::button::action(header, keyboard, self.blocked, window, cx, |header| {
             let on_toggle = self.on_toggle;
-            header = header
+            header
                 .cursor_pointer()
                 .hover(|s| s.text_color(c.text))
                 .on_click(move |_, window, cx| match (&kept, &on_toggle) {
@@ -126,11 +119,10 @@ impl RenderOnce for Section {
                     }
                     (None, Some(on_toggle)) => on_toggle(&!open, window, cx),
                     (None, None) => {}
-                });
-        }
+                })
+        });
         let header = target(header, self.title.clone());
         let header = target(header, element_name(&self.id));
-        let _ = enabled;
         v_flex().child(header).when(open, |section| {
             section.child(v_flex().gap(XS).pl(ICON_SLOT).children(self.body))
         })

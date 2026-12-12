@@ -115,7 +115,7 @@ pub(super) fn new_entry(
                 "library-new-place",
                 "Destination",
                 view.places.clone(),
-                Some(view.place),
+                view.place,
             )
             .on_select(kit::on_edit(cx, |root, at: &usize| {
                 let app = &mut root.app;

@@ -218,6 +218,29 @@ pub(super) fn measure() -> Pixels {
     theme::LIST_MEASURE
 }
 
+/// The side owns the choice, including when a row overrides its default side.
+pub(super) fn hostility(
+    root: &SplatRoot,
+    id: String,
+    group: Option<GroupAt>,
+    side: &str,
+    cx: &mut Context<SplatRoot>,
+) -> Option<kit::Checkbox> {
+    let hostile = root.app.encounters.hostility(group, side)?;
+    let side = side.to_owned();
+    Some(
+        kit::Checkbox::new(
+            ElementId::Name(format!("{id}:hostile").into()),
+            "Hostile to the party",
+            hostile,
+        )
+        .name(format!("Hostile to the party: {side}"))
+        .on_click(kit::clicked(cx, move |root| {
+            root.app.encounters.set_hostility(group, &side, !hostile);
+        })),
+    )
+}
+
 /// A side choice: Party, Enemies, the encounter's other sides and
 /// `Other…`, which opens a field for a new side's name. `id` keys it; `name` names it. The field
 /// keeps the DM's words while they type and takes the keyboard only as it opens; Enter or
@@ -239,8 +262,13 @@ pub(super) fn side_choice(
     if !named.iter().any(|known| known == side) && !side.trim().is_empty() {
         named.push(side.to_owned());
     }
-    let other_open = root.pages.encounters.other_side.as_deref() == Some(id.as_str());
-    let chosen = if other_open {
+    let other = root
+        .pages
+        .encounters
+        .other_side
+        .as_ref()
+        .filter(|(owner, _)| owner == &id);
+    let chosen = if other.is_some() {
         Some(named.len())
     } else {
         named.iter().position(|known| known == side)
@@ -262,21 +290,24 @@ pub(super) fn side_choice(
                         pick(root, side);
                     }
                     None => {
-                        root.pages.encounters.other_side = Some(open_id.clone());
-                        root.pages.encounters.other_words.clear();
+                        root.pages.encounters.other_side = Some((open_id.clone(), String::new()));
                         root.pages.encounters.other_focus.set(true);
                     }
                 }
             })),
     );
-    if other_open {
-        // The typed words, as one side, once; an empty field changes nothing.
+    if let Some((_, text)) = other {
+        // A late blur must never accept another row's words.
+        let owner = id.clone();
         let send = move |root: &mut SplatRoot| {
-            if root.pages.encounters.other_side.is_none() {
+            let Some((_, words)) = root
+                .pages
+                .encounters
+                .other_side
+                .take_if(|(key, _)| *key == owner)
+            else {
                 return;
-            }
-            root.pages.encounters.other_side = None;
-            let words = std::mem::take(&mut root.pages.encounters.other_words);
+            };
             let words = words.trim();
             if !words.is_empty() {
                 on_pick(root, words);
@@ -284,23 +315,23 @@ pub(super) fn side_choice(
         };
         let blur = send.clone();
         row = row.child(
-            kit::TextField::new(
-                ElementId::Name(format!("{id}:other").into()),
-                root.pages.encounters.other_words.clone(),
-            )
-            .name(format!("Other side for {name}"))
-            .placeholder("Side name")
-            .width(px(96.0))
-            .focus(root.pages.encounters.other_focus.take())
-            .on_change(cx.listener(move |root: &mut SplatRoot, words: &str, _, _| {
-                words.clone_into(&mut root.pages.encounters.other_words);
-            }))
-            .on_enter(super::editor::on_key(cx, send))
-            .on_blur(super::editor::on_key(cx, blur))
-            .on_escape(super::editor::on_key(cx, |root| {
-                root.pages.encounters.other_side = None;
-                root.pages.encounters.other_words.clear();
-            })),
+            kit::TextField::new(ElementId::Name(format!("{id}:other").into()), text.clone())
+                .name(format!("Other side for {name}"))
+                .placeholder("Side name")
+                .width(px(96.0))
+                .focus(root.pages.encounters.other_focus.take())
+                .on_change(cx.listener(move |root: &mut SplatRoot, words: &str, _, _| {
+                    if let Some((owner, text)) = &mut root.pages.encounters.other_side
+                        && *owner == id
+                    {
+                        words.clone_into(text);
+                    }
+                }))
+                .on_enter(super::editor::on_key(cx, send))
+                .on_blur(super::editor::on_key(cx, blur))
+                .on_escape(super::editor::on_key(cx, |root| {
+                    root.pages.encounters.other_side = None;
+                })),
         );
     }
     row

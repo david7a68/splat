@@ -59,10 +59,11 @@ pub struct InspirationRule {
 }
 /// Keep even a mistyped field for comparison with the next read. The editor
 /// shows a blank for it, but a different mistyped value is still a conflict.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FolderValue {
     raw: Value,
     // Check the path on read and on Save, never on a frame.
+    #[serde(skip)]
     problem: Option<String>,
 }
 

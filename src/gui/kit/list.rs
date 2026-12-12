@@ -215,11 +215,10 @@ pub fn unsaved_mark(id: impl Into<ElementId>) -> gpui::Stateful<gpui::Div> {
         .flex_none()
         .ty(Type::Body)
         .text_color(colors().document.unsaved)
-        .aria_label(word)
         .child(crate::gui::icons::DRAFT)
         .with_tooltip(word);
     // Found by its words, and by its id: a test tells the title's mark from a row's.
-    target(target(mark, word), name)
+    target(super::named_target(mark, gpui::Role::Label, word), name)
 }
 
 /// The selected state's mark: a bar at the start of a selected row, over its fill. The fill alone

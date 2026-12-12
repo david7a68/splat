@@ -27,9 +27,27 @@ use std::{
 use uuid::Uuid;
 
 /// How long after the DM's last key the words are saved.
-pub const SAVE_AFTER: Duration = Duration::from_secs(2);
+const SAVE_AFTER: Duration = Duration::from_secs(2);
 /// The longest unsaved words wait, however the DM keeps typing (AGENTS.md: a minute at most).
-pub const SAVE_WITHIN: Duration = Duration::from_secs(30);
+const SAVE_WITHIN: Duration = Duration::from_secs(10);
+
+/// One deadline for notes and Timeline. An edit moves the idle time but keeps
+/// the first edit's limit. The clocks are an Instant and the frame's Duration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SaveDeadline<T> {
+    limit: T,
+    pub due: T,
+}
+
+impl<T: Copy + Ord + std::ops::Add<Duration, Output = T>> SaveDeadline<T> {
+    pub fn edited(previous: Option<Self>, now: T) -> Self {
+        let limit = previous.map_or(now + SAVE_WITHIN, |pending| pending.limit);
+        Self {
+            limit,
+            due: limit.min(now + SAVE_AFTER),
+        }
+    }
+}
 
 /// Where a draft stands against its file. A state's data is in its variant, so it lives exactly
 /// as long as the state: the bytes a conflict met go when the conflict ends, and a gone file's
@@ -230,10 +248,7 @@ pub struct FileDraft<F: NoteFile> {
     /// another note (`displaced`): no bytes of the file are this note's then.
     baseline: Option<Own>,
     pub state: DraftState,
-    pub last_edit: Option<Instant>,
-    /// The first edit not saved yet: a save is due within `SAVE_WITHIN` of it, however the DM
-    /// keeps typing (`deadline`).
-    pub first_edit: Option<Instant>,
+    timer: Option<SaveDeadline<Instant>>,
     /// The note this draft is for, given when it was made: a read that finds another note's
     /// bytes at the path is "this note is gone from this path" (`read_own`). `None` only for a
     /// file with no identity of its own (a session template).
@@ -271,7 +286,48 @@ pub fn next_revision() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// A draft keeps its original file, even when the DM edits over a conflict.
+/// A displaced note retains only the header that proves its identity.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct Backup {
+    source: String,
+    displaced: bool,
+    words: String,
+}
+
 impl<F: NoteFile> FileDraft<F> {
+    pub fn backup(&self) -> Backup {
+        Backup {
+            source: self.file_text().unwrap_or(&self.prefix).to_owned(),
+            displaced: self.baseline.is_none(),
+            words: self.body.as_str().to_owned(),
+        }
+    }
+
+    /// Read the disk using the same identity and conflict checks as a live
+    /// edit. A crash just after the write can leave a completed backup.
+    pub fn recover(
+        path: &Path,
+        file: F,
+        owner: Option<Uuid>,
+        backup: Backup,
+    ) -> Result<Self, String> {
+        let mut draft = Self::of_text(path, file, owner, backup.source)?;
+        let baseline = draft.baseline.take().filter(|_| !backup.displaced);
+        draft.take_back(backup.words, baseline);
+        if let DraftState::Conflict { disk, .. } = &draft.state
+            && disk.as_str() == crate::note_editor::normalise_line_endings(&draft.text())
+        {
+            return Ok(Self::of_own(
+                path.to_owned(),
+                draft.file,
+                owner,
+                disk.clone(),
+            ));
+        }
+        Ok(draft)
+    }
+
     /// A draft for the note `owner` of the file at `path`, read now (`of_text`).
     pub fn open(path: &Path, file: F, owner: Option<Uuid>) -> Result<Self, String> {
         let text = fs::read_to_string(path).map_err(splat_content::file_fault::on_read(path))?;
@@ -304,8 +360,7 @@ impl<F: NoteFile> FileDraft<F> {
             body,
             baseline: Some(text),
             state: DraftState::Clean,
-            last_edit: None,
-            first_edit: None,
+            timer: None,
             owner,
             root: None,
             revision: next_revision(),
@@ -386,12 +441,14 @@ impl<F: NoteFile> FileDraft<F> {
     /// The words changed. A conflict or a failed save stays in view through more typing, until
     /// it is resolved.
     pub fn edited(&mut self) {
+        self.edited_at(Instant::now());
+    }
+
+    pub fn edited_at(&mut self, now: Instant) {
         if !self.needs_attention() {
             self.state = DraftState::Unsaved;
         }
-        let now = Instant::now();
-        self.first_edit.get_or_insert(now);
-        self.last_edit = Some(now);
+        self.timer = Some(SaveDeadline::edited(self.timer, now));
         self.revision = next_revision();
     }
 
@@ -428,22 +485,13 @@ impl<F: NoteFile> FileDraft<F> {
         )
     }
 
-    /// Whether the autosave timer saves this draft at `now`: words not yet tried, and the DM
-    /// stopped `SAVE_AFTER` ago. Test builds save only when a test asks (`save_pending`).
+    /// Only untried words autosave. A failed write needs an explicit retry.
     pub fn due_at(&self, now: Instant) -> bool {
-        self.state == DraftState::Unsaved && self.deadline().is_none_or(|due| now >= due)
+        self.autosaves() && self.deadline().is_none_or(|due| now >= due)
     }
 
-    /// When the unsaved words are due: `SAVE_AFTER` after the last edit, but never later than
-    /// `SAVE_WITHIN` after the first one, so typing with no pause still saves within the
-    /// minute. `None`: no edit is waiting.
     pub fn deadline(&self) -> Option<Instant> {
-        let after_last = self.last_edit.map(|at| at + SAVE_AFTER);
-        let within_first = self.first_edit.map(|at| at + SAVE_WITHIN);
-        match (after_last, within_first) {
-            (Some(last), Some(first)) => Some(last.min(first)),
-            (one, other) => one.or(other),
-        }
+        self.timer.map(|timer| timer.due)
     }
 
     /// A read of the file, against the note this draft is for. Another note's bytes are met
@@ -706,7 +754,7 @@ impl<F: NoteFile> FileDraft<F> {
                 self.wrote = Some(wrote);
                 self.writes += 1;
                 self.baseline = Some(Own(text));
-                self.first_edit = None;
+                self.timer = None;
                 self.waiting = None;
                 self.record = match writer {
                     Writer::Record(record) => Some(*record),
@@ -769,8 +817,7 @@ impl<F: NoteFile> FileDraft<F> {
         self.body.loaded(&words);
         self.baseline = Some(text);
         self.state = DraftState::Clean;
-        self.last_edit = None;
-        self.first_edit = None;
+        self.timer = None;
         // A read of the file ends a waiting act's write and the last write's record.
         self.waiting = None;
         self.record = None;

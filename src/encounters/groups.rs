@@ -1,7 +1,7 @@
 //! Encounter groups: their notes, their editor, and the overrides form they share with the
 //! roster. A group is prepared here and added to a run from the run's own panel.
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
-use super::{ActFault, Creature, EditorPane, Encounters, FreshRead, Snapshot};
+use super::{ActFault, Creature, EditorPane, Encounters, FreshRead, Snapshot, recovery};
 use crate::design::memo::Revised;
 use crate::design::text_draft::{KeptCompare, TextDraft};
 use crate::state_context::StateContext;
@@ -20,6 +20,7 @@ use splat::content::{
     encounter_group::{EncounterGroup, MAX_COUNT},
     links::same_name,
     overrides::{Base, Change, MAX_NAME, Overrides, Resolved, same_condition},
+    sides::{self, Role, Sides},
 };
 use std::{fs, sync::Arc};
 use uuid::Uuid;
@@ -98,6 +99,8 @@ pub(super) struct MemberDraft {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct GroupSetup {
     side: String,
+    #[serde(default, skip_serializing_if = "Sides::is_empty")]
+    sides: Sides,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     encounter: Option<EntryRef>,
     members: Vec<MemberDraft>,
@@ -105,11 +108,36 @@ struct GroupSetup {
     extra: Mapping,
 }
 
+/// The note format deliberately omits member keys. The local draft keeps them so
+/// pending effects and loot follow the same member after reopening.
+mod with_member_ids {
+    use super::*;
+
+    pub(super) fn serialize<S: serde::Serializer>(
+        setup: &GroupSetup,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let keys: Vec<_> = setup.members.iter().map(|member| member.id.0).collect();
+        (setup, keys).serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        de: D,
+    ) -> Result<GroupSetup, D::Error> {
+        let (mut setup, keys) = <(GroupSetup, Vec<Uuid>)>::deserialize(de)?;
+        for (member, key) in setup.members.iter_mut().zip(keys) {
+            member.id = MemberId(key);
+        }
+        Ok(setup)
+    }
+}
+
 /// Why Save group waits on an empty group.
 const EMPTY_REASON: &str = "Add a creature first.";
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct GroupDraft {
+    #[serde(skip)]
     recovery: super::disk::Recovery,
     /// The group's own id (`splat_id`), the same before and after its first save and after a
     /// recovery. Its fields take it as their key; the path changes at the first save.
@@ -120,38 +148,57 @@ pub(super) struct GroupDraft {
     /// (`saved_text`). A failed write, a lost file, an accepted recovery or an outside edit leave
     /// it as it is; Discard and Undo carry it with the draft; it ends with the draft. It is not
     /// `baseline`, which is only the text to compare with the disk.
+    #[serde(with = "recovery::Origin")]
     origin: design::save_row::DraftOrigin,
     baseline: Option<String>,
     source: String,
     /// The line of each readable member in `source`, read when `source` or `flags` change (never
     /// per frame). A fault names its line only while the members match the saved ones (FJ6).
+    #[serde(skip)]
     member_lines: Vec<usize>,
     name: String,
+    #[serde(with = "with_member_ids")]
     setup: GroupSetup,
     /// The group's notes, a document of its own (layout PR 9b).
+    #[serde(
+        serialize_with = "recovery::words",
+        deserialize_with = "recovery::document"
+    )]
     notes: TextDraft,
     saved_name: String,
     saved_setup: GroupSetup,
     /// The saved notes, with their revision (layout PR 9b-C): `dirty` compares two revisions on
     /// a quiet frame.
+    #[serde(
+        serialize_with = "recovery::words",
+        deserialize_with = "recovery::saved"
+    )]
     saved_notes: Revised<String>,
     /// The last answer of the notes' compare with the saved ones.
+    #[serde(skip)]
     same_notes: KeptCompare,
+    #[serde(skip)]
     flags: Vec<splat::content::layout::Flag>,
-    /// A member result just made, with what its Undo gives back. The draft keeps none: the page
-    /// moves it into its store (`Encounters::record_member_results`), which issues its order and
-    /// holds it with its ticket, so an Undo applies only its own data.
-    member_new: Option<MemberUndo>,
+    /// Member actions since the last footer. Each gets its own ticket when the
+    /// page records the results, even if several happened between frames.
+    #[serde(skip)]
+    member_new: Vec<MemberUndo>,
+    #[serde(skip)]
+    pub(super) drop_refusal: Option<super::model::RefusedDrop>,
+    #[serde(skip)]
+    pub(super) results_ended: bool,
     /// This draft's content, as the owner of its member result: a fresh one at each open, kept
     /// by a clone, so a discarded draft and the clean draft that replaces it (same note, same
     /// `id`) never share a result.
     results_key: super::results_key::ResultsKey,
     /// Changes at each edit of the draft (`touch`), and only then; a new draft has its own. Save's
     /// cached check is keyed by it (FN5, review of PR 299).
+    #[serde(skip, default = "next_revision")]
     revision: u64,
     /// Whether the members are the saved ones, worked out once after each change (FJ6); `None`
     /// until then. Editing input (this frame or the one before, as a click's change lands late)
     /// and the events that change the members or the saved ones clear it.
+    #[serde(skip)]
     members_saved: Option<bool>,
 }
 
@@ -408,6 +455,8 @@ pub(super) enum RefusalPlace {
 /// What a member result's Undo gives back, held in the page's store with the result's ticket.
 #[derive(Clone)]
 pub(super) enum MemberUndo {
+    /// A count above one means Add increased the last unchanged member.
+    Added { member: MemberDraft, name: String },
     /// `Use` on a member this campaign could not find: its creature before and after.
     Replaced(Replaced),
     /// A removed member, at its place.
@@ -419,9 +468,20 @@ pub(super) enum MemberUndo {
 }
 
 impl MemberUndo {
+    pub(super) fn added_id(&self) -> Option<Uuid> {
+        match self {
+            Self::Added { member, .. } => Some(member.id.0),
+            _ => None,
+        }
+    }
+
     /// The result's words.
     pub(super) fn words(&self) -> String {
         match self {
+            Self::Added { member, name } if member.count > 1 => {
+                format!("Added {name}. Count is now {}.", member.count)
+            }
+            Self::Added { name, .. } => format!("Added {name}."),
             Self::Replaced(result) => result.words.clone(),
             Self::Removed { name, .. } => format!("Removed {name}."),
         }
@@ -430,6 +490,7 @@ impl MemberUndo {
     pub(super) fn step(&self) -> design::outcome::UndoStep {
         use design::outcome::{UndoStep, Verb};
         match self {
+            Self::Added { name, .. } => UndoStep::of(Verb::Add, name.clone()),
             Self::Replaced(_) => UndoStep::of(Verb::Replace, "member"),
             Self::Removed { .. } => UndoStep::of(Verb::Remove, "member"),
         }
@@ -439,6 +500,7 @@ impl MemberUndo {
     /// holds.
     pub(super) fn holds(&self, draft: &GroupDraft) -> bool {
         match self {
+            Self::Added { member, .. } => draft.added_member(member).is_some(),
             Self::Replaced(result) => draft.replaced_member(result).is_some(),
             Self::Removed { .. } => true,
         }
@@ -457,12 +519,33 @@ pub(super) struct Replaced {
 }
 
 impl GroupDraft {
+    pub(super) fn resume(&mut self, snapshot: &Snapshot) {
+        if let Some((path, text)) = recovery::file(snapshot, self.id)
+            && self.baseline.as_ref() != Some(&text)
+        {
+            if self.write_text(snapshot).as_ref() == Ok(&text) {
+                self.path = path.into();
+                self.saved_text(&text);
+                return;
+            }
+            if self.baseline.is_none() {
+                self.path = path.into();
+                self.baseline = Some(self.source.clone());
+                self.origin = design::save_row::DraftOrigin::Saved;
+            }
+        }
+        if let Ok(entry) = Entry::parse(&self.path, &self.source) {
+            self.flags = entry.flags.clone();
+            self.reread_lines();
+        }
+    }
     pub(super) fn new() -> Self {
         let id = crate::hermetic::new_uuid();
         let name = "New group".to_owned();
         let setup = GroupSetup {
             extra: Mapping::new(),
             side: DEFAULT_SIDE.into(),
+            sides: Sides::default(),
             encounter: None,
             members: Vec::new(),
         };
@@ -484,7 +567,9 @@ impl GroupDraft {
             saved_notes: Revised::default(),
             same_notes: KeptCompare::default(),
             flags: Vec::new(),
-            member_new: None,
+            member_new: Vec::new(),
+            drop_refusal: None,
+            results_ended: false,
             results_key: super::results_key::ResultsKey::new(),
             revision: next_revision(),
             members_saved: None,
@@ -523,7 +608,9 @@ impl GroupDraft {
             member_lines: splat::content::list_formats::group_member_lines(&text, &entry.flags),
             source: text,
             flags: entry.flags.clone(),
-            member_new: None,
+            member_new: Vec::new(),
+            drop_refusal: None,
+            results_ended: false,
             results_key: super::results_key::ResultsKey::new(),
             revision: next_revision(),
             members_saved: None,
@@ -543,9 +630,9 @@ impl GroupDraft {
     pub(super) fn id(&self) -> Uuid {
         self.id
     }
-    /// The member result made since the page last looked, handed to the page's store.
-    pub(super) fn take_member_new(&mut self) -> Option<MemberUndo> {
-        self.member_new.take()
+    /// Hand the pending results to the page in the order of the actions.
+    pub(super) fn take_member_new(&mut self) -> Vec<MemberUndo> {
+        std::mem::take(&mut self.member_new)
     }
     /// The owner of this draft's member result in the page's store.
     pub(super) fn results_key(&self) -> Uuid {
@@ -576,6 +663,12 @@ impl GroupDraft {
             .iter()
             .position(|member| member.id.0 == result.member.0 && member.creature == result.after)
     }
+    fn added_member(&self, member: &MemberDraft) -> Option<usize> {
+        self.setup
+            .members
+            .iter()
+            .position(|row| row.id.0 == member.id.0 && row == member)
+    }
     /// Undo one member result, from the data its store holds with its ticket: the creature,
     /// the member or the unread row comes back, and other draft edits stay. A replacement whose
     /// member was removed or changed since (in this pass too) is refused, and nothing changes.
@@ -586,6 +679,14 @@ impl GroupDraft {
         self.members_saved = None;
         self.touch();
         match undo {
+            MemberUndo::Added { member, .. } => {
+                let at = self.added_member(member).ok_or(())?;
+                if member.count == 1 {
+                    self.setup.members.remove(at);
+                } else {
+                    self.setup.members[at].count -= 1;
+                }
+            }
             MemberUndo::Replaced(result) => {
                 if let Some(at) = self.replaced_member(result) {
                     self.setup.members[at].creature = result.before.clone();
@@ -654,6 +755,18 @@ impl GroupDraft {
     }
     fn write_text(&self, snapshot: &Snapshot) -> Result<String, String> {
         super::disk::write_text(self.text()?, snapshot)
+    }
+
+    pub(super) fn add_result(&mut self, id: Uuid, name: &str, npc_stat: Option<Uuid>) {
+        self.drop_refusal = None;
+        match npc_stat {
+            Some(stat) => self.add_named(stat, name.to_owned()),
+            None => self.add(id),
+        }
+        self.member_new.push(MemberUndo::Added {
+            member: self.setup.members.last().expect("added member").clone(),
+            name: name.to_owned(),
+        });
     }
 
     pub(super) fn add(&mut self, id: Uuid) {
@@ -1011,6 +1124,9 @@ impl GroupDraft {
     pub(super) fn saved_text(&mut self, text: &str) {
         self.touch();
         self.recovery = Default::default();
+        self.member_new.clear();
+        self.drop_refusal = None;
+        self.results_ended = true;
         self.source = text.to_owned();
         if let Ok(entry) = Entry::parse(&self.path, text) {
             self.flags = entry.flags.clone();
@@ -1083,6 +1199,7 @@ fn missing_member_name(changed: Option<&str>, link: Option<&str>) -> String {
 pub(super) fn load(
     catalogue: &Catalogue,
     creatures: &[Creature],
+    npc_names: &super::NpcNames,
     campaign: Uuid,
 ) -> Vec<Arc<RunGroup>> {
     let mut groups: Vec<_> = catalogue
@@ -1091,7 +1208,14 @@ pub(super) fn load(
         .filter(|e| e.private && e.owner == campaign && e.entry.kind == "encounter_group")
         .filter_map(|e| {
             let source = catalogue.text_of(e.entry.id);
-            resolve_group(&e.entry, source.as_deref(), catalogue, creatures, campaign)
+            resolve_group(
+                &e.entry,
+                source.as_deref(),
+                catalogue,
+                creatures,
+                npc_names,
+                campaign,
+            )
         })
         .collect();
     groups.sort_by_key(|group| group.name.to_lowercase());
@@ -1245,6 +1369,7 @@ fn resolve_group(
     source: Option<&str>,
     catalogue: &Catalogue,
     creatures: &[Creature],
+    npc_names: &super::NpcNames,
     campaign: Uuid,
 ) -> Option<Arc<RunGroup>> {
     let unread = splat::content::list_formats::unread_group_members(
@@ -1265,6 +1390,7 @@ fn resolve_group(
             }
             EncounterGroup {
                 side: setup.side.trim().to_owned(),
+                sides: setup.sides,
                 encounter: setup.encounter.and_then(|reference| reference.id),
                 members: Vec::new(),
             }
@@ -1295,7 +1421,11 @@ fn resolve_group(
                     None => xp_unknown.push(creature.name.clone()),
                 }
                 members.push(GroupMember {
-                    entry: Arc::new(catalogue.run_entry(creature.id)),
+                    entry: Arc::new(npc_names.run_entry(
+                        catalogue,
+                        creature.id,
+                        member.overrides.name.as_deref(),
+                    )),
                     count: member.count,
                     overrides: member.overrides.clone(),
                 });
@@ -1381,6 +1511,7 @@ fn resolve_group(
         path: entry.path.clone(),
         name: entry.name.clone(),
         side: group.side,
+        sides: group.sides,
         encounter: group.encounter,
         encounter_name: group
             .encounter
@@ -1738,13 +1869,19 @@ impl Encounters {
             Ok(()) => {
                 let name = draft.name.trim().to_owned();
                 let linkable = draft.setup.encounter.is_none();
+                let saved_path = draft.path.clone();
                 self.saved = true;
                 self.error = None;
                 self.message = Some("Group saved.".into());
                 self.stamp_kept(super::KeptResult::Saved);
 
                 match old_name {
-                    None if self.group_in_plan && linkable => self.saved_for_plan = Some(name),
+                    None if self.group_in_plan && linkable => {
+                        self.saved_for_plan = Some(splat_session_records::encounters::file_link(
+                            &saved_path,
+                            &name,
+                        ))
+                    }
                     Some(old)
                         if was_linkable
                             && old.trim() != name
@@ -1754,7 +1891,7 @@ impl Encounters {
                     }
                     _ => {}
                 }
-                if self.group_in_plan {
+                if self.group_in_plan && !self.has_staged() {
                     self.close_group_in_plan();
                 }
             }
@@ -1839,10 +1976,10 @@ fn draft_member_summary(draft: &GroupDraft, snapshot: &Snapshot) -> String {
         .join(", ")
 }
 
-/// The key of a member's open changes form and of its fields: its group and its identity in the
-/// draft, never its place among the members.
-fn member_key(path: &str, member: &MemberDraft) -> String {
-    format!("{path}:member_{}", member.id.0)
+/// A member keeps its fields through a move, a restart and the first Save, when
+/// the group gets its path.
+fn member_key(member: &MemberDraft) -> String {
+    format!("member_{}", member.id.0)
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1885,7 +2022,7 @@ fn remove_member(draft: &mut GroupDraft, index: usize, snapshot: &Snapshot) {
         .map(|entry| entry.entry.name.clone())
         .unwrap_or_else(|| missing_member_name(None, member.creature.link.as_deref()));
     let name = shown_name(&member.overrides, base);
-    draft.member_new = Some(MemberUndo::Removed {
+    draft.member_new.push(MemberUndo::Removed {
         index,
         member,
         name,
@@ -1907,6 +2044,7 @@ fn members_heading(draft: &GroupDraft, snapshot: &Snapshot) -> String {
         None,
         &snapshot.catalogue,
         &snapshot.creatures,
+        &snapshot.npc_names,
         Uuid::nil(),
     )
     .map_or_else(
@@ -2052,14 +2190,12 @@ impl Encounters {
             back: super::model::BackLine {
                 word,
                 name: back_name,
-                held: head
-                    .held_by()
-                    .map(|draft| (draft.reason(), draft.short_reason())),
+                held: head.held_by().map(|draft| self.held_reason(draft)),
             },
             save_primary: matches!(state.save_weight(), design::save_row::SaveWeight::Primary),
             save_blocked: state.save_blocked().map(str::to_owned),
             state: (status.icon.to_owned(), status.word.to_owned(), status.color),
-            discard: state.discard_shown(),
+            discard: state.discard_shown() || self.has_staged(),
             empty_reason: empty.then_some(EMPTY_REASON),
             lock_reason: state.lock_reason(),
             elsewhere,
@@ -2135,14 +2271,8 @@ impl Encounters {
     ) {
         self.record_member_results();
         let kinds = self.kept_results(false);
-        if let Some(draft) = self.group_draft.as_ref()
-            && let Some(shown) = self.member_results.get(&super::MemberOwner {
-                root: root.to_owned(),
-                draft: draft.results_key(),
-            })
-        {
-            messages.kept(shown.outcome(frame, super::MemberMark::outcome));
-        }
+        self.drop_line(super::model::Roster::Group, messages);
+        self.member_lines(messages, frame, root, self.group_draft.iter());
         for line in self.kept_lines(frame, &kinds) {
             messages.kept(line);
         }
@@ -2413,13 +2543,14 @@ mod tests {
         // Remove as the member list does: the member's data, then the mark.
         let draft = page.group_draft.as_mut().unwrap();
         let member = draft.setup.members.remove(0);
-        draft.member_new = Some(MemberUndo::Removed {
+        draft.member_new.push(MemberUndo::Removed {
             index: 0,
             member,
             name: "Goblin".into(),
         });
         draft.touch();
         let owner = super::super::MemberOwner {
+            added: None,
             root: active.path.clone(),
             draft: draft.results_key(),
         };
@@ -2450,11 +2581,12 @@ mod tests {
         for _ in 0..2 {
             let draft = page.group_draft.as_mut().unwrap();
             let owner = super::super::MemberOwner {
+                added: None,
                 root: active.path.clone(),
                 draft: draft.results_key(),
             };
             let member = draft.setup.members.remove(0);
-            draft.member_new = Some(MemberUndo::Removed {
+            draft.member_new.push(MemberUndo::Removed {
                 index: 0,
                 member,
                 name: "Wolf".into(),
@@ -2478,6 +2610,24 @@ mod tests {
             let reopened = GroupDraft::open(dir.path(), &saved.path).unwrap();
             page.group_draft = Some(reopened);
         }
+
+        // Two Adds can arrive before the next footer. Each member keeps its own Undo.
+        page.snapshot = Some(Snapshot::load(&active, &[]).unwrap());
+        let before = page.group_draft.as_ref().unwrap().setup.clone();
+        for id in [goblin, wolf] {
+            page.add_result(super::super::model::Roster::Group, id, false);
+        }
+        page.record_member_results();
+        let mut tickets: Vec<_> = page
+            .member_results
+            .newest_first(&active.path)
+            .map(|shown| shown.ticket_for_caller_test())
+            .collect();
+        assert_eq!(tickets.len(), 2);
+        page.undo_member(tickets.pop().unwrap());
+        assert_eq!(page.group_draft.as_ref().unwrap().setup.members.len(), 3);
+        page.undo_member(tickets.pop().unwrap());
+        assert_eq!(page.group_draft.as_ref().unwrap().setup, before);
     }
 
     /// Round 28 (K3 review): a member's key is its identity in the draft. A move keeps each key
@@ -2489,21 +2639,16 @@ mod tests {
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
         draft.add(a);
         draft.add(b);
-        let keys: Vec<String> = draft
-            .setup
-            .members
-            .iter()
-            .map(|member| member_key("g.md", member))
-            .collect();
+        let keys: Vec<String> = draft.setup.members.iter().map(member_key).collect();
         assert_ne!(keys[0], keys[1], "two members, two keys");
         draft.setup.members.swap(0, 1);
         assert_eq!(
-            member_key("g.md", &draft.setup.members[1]),
+            member_key(&draft.setup.members[1]),
             keys[0],
             "A keeps its key"
         );
         assert_eq!(
-            member_key("g.md", &draft.setup.members[0]),
+            member_key(&draft.setup.members[0]),
             keys[1],
             "B keeps its key"
         );
@@ -2512,7 +2657,7 @@ mod tests {
             serde_yaml_ng::from_value(serde_yaml_ng::to_value(&draft.setup).unwrap()).unwrap();
         assert_eq!(read, draft.setup);
         assert_ne!(
-            member_key("g.md", &read.members[0]),
+            member_key(&read.members[0]),
             keys[1],
             "a member read again is new"
         );
@@ -2623,11 +2768,31 @@ mod tests {
         let draft = encounters.group_draft.as_mut().unwrap();
         draft.name = "Ash Pack".into();
         draft.add(scout);
+        let key = member_key(&draft.setup.members[0]);
+        draft.notes = "They join at dawn.".into();
+        encounters.active = Some(campaign.clone());
+        encounters.snapshot = Some(Snapshot::load(&campaign, &[]).unwrap());
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
+        encounters.recover(&mut drafts, |_, _| false);
+        drafts.restart();
+        let mut encounters = Encounters {
+            active: Some(campaign.clone()),
+            snapshot: encounters.snapshot.take(),
+            ..Default::default()
+        };
+        encounters.recover(&mut drafts, |_, _| false);
+        let restored = encounters.group_draft.as_ref().unwrap();
+        assert_eq!(restored.notes.as_str(), "They join at dawn.");
+        assert_eq!(member_key(&restored.setup.members[0]), key);
+        assert!(encounters.group_open_in_plan());
+        assert!(encounters.saved_for_plan.is_none());
         encounters.save_group_draft(&ctx, &campaign, &[]);
+        encounters.recover(&mut drafts, |_, _| false);
+        assert!(drafts.is_empty());
         let path = "Encounter Groups/Ash Pack.md".to_owned();
         assert_eq!(
-            encounters.saved_for_plan.take().as_deref(),
-            Some("Ash Pack")
+            encounters.saved_for_plan.take(),
+            Some(Ok("[[Encounter Groups/Ash Pack|Ash Pack]]".into()))
         );
         assert!(encounters.group_draft.is_none());
 
@@ -3133,6 +3298,79 @@ mod tests {
         assert_eq!(group.xp, 150, "XP counts each creature, once for each");
         assert!(group.xp_unknown.is_empty());
         assert_eq!(group.side, "rivals");
+
+        // A group brings a side per member. The roster keeps its own decision when
+        // another group names that side. Neither copy changes the reusable group.
+        draft.setup.sides.set("rivals", false);
+        draft.setup.members[1]
+            .overrides
+            .insert("side".into(), "watch".into());
+        draft.save(&campaign, &[]).unwrap();
+        let mut page = Encounters {
+            active: Some(campaign.clone()),
+            draft: Some(Draft::new()),
+            snapshot: Some(Snapshot::load(&campaign, &[]).unwrap()),
+            ..Default::default()
+        };
+        let matches = page.find_groups("Rival team").unwrap();
+        page.add_saved_group(&matches, 0);
+        let xp = |page: &Encounters| {
+            let snapshot = page.snapshot.as_ref().unwrap();
+            super::super::roster_difficulty(
+                &page.draft.as_ref().unwrap().setup,
+                &snapshot.catalogue,
+                &snapshot.known_creature_names,
+                &snapshot.scale,
+                None,
+            )
+            .xp
+        };
+        assert_eq!(xp(&page), 50, "only the watch fights the party");
+        // A duplicate can be away in its own Remove result when Undo takes out
+        // the group that first declared its side.
+        use super::super::model::RosterAct;
+        let added = page
+            .draft
+            .as_mut()
+            .unwrap()
+            .take_new_results()
+            .pop()
+            .expect("the batch has Undo");
+        page.roster_act(RosterAct::Duplicate(0));
+        page.roster_act(RosterAct::Remove(1));
+        let encounter = page.draft.as_mut().unwrap();
+        let removed = encounter.take_new_results().pop().unwrap();
+        assert!(added.holds(encounter));
+        encounter.undo_result(&added);
+        assert!(encounter.setup.roster.is_empty());
+        assert!(!encounter.setup.sides.contains_key("rivals"));
+        encounter.undo_result(&removed);
+        assert_eq!(
+            page.hostility(None, "rivals"),
+            Some(false),
+            "the restored row kept its side"
+        );
+        page.draft = Some(Draft::new());
+        page.add_saved_group(&matches, 0);
+        page.add_saved_group(&matches, 0);
+        let encounter = page.draft.as_mut().unwrap();
+        for added in encounter.take_new_results() {
+            encounter.undo_result(&added);
+        }
+        assert_eq!(
+            encounter.setup.sides,
+            Draft::new().setup.sides,
+            "Undo both Adds in order"
+        );
+        page.add_saved_group(&matches, 0);
+        page.set_hostility(None, "rivals", true);
+        page.add_saved_group(&matches, 0);
+        assert_eq!(xp(&page), 300, "the encounter decides for both copies");
+        page.copy_group_for_later(&matches, 0);
+        assert_eq!(
+            page.hostility(Some(view::GroupAt::Owned(0)), "rivals"),
+            Some(false)
+        );
     }
 
     #[test]
@@ -4014,6 +4252,7 @@ mod tests {
         let ctx = StateContext::new();
         let campaigns = crate::campaigns::Campaigns::default();
         let owner = |draft| super::super::MemberOwner {
+            added: None,
             root: campaign.path.clone(),
             draft,
         };
@@ -4026,7 +4265,7 @@ mod tests {
                     group.add(scout);
                 }
                 let member = group.setup.members.remove(0);
-                group.member_new = Some(MemberUndo::Removed {
+                group.member_new.push(MemberUndo::Removed {
                     index: 0,
                     member,
                     name: "Scout".into(),

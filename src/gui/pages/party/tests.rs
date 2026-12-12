@@ -88,7 +88,9 @@ fn list_and_sheet() {
     );
     // Issue 1119: the compare headings' whole names are their names, and the row the keys reach
     // names each value with its whole name; no hover is needed.
+    shell.screen_reader();
     for whole in ["Passive Perception", "Passive Insight", "Spell save DC"] {
+        shell.accessible("Label", whole);
         assert!(
             crate::gui::kit::probe::names()
                 .iter()
@@ -219,8 +221,8 @@ fn a_party_made_by_hand() {
             let _ = app.campaigns.link(None);
         });
         shell.click("Party");
-        shell.settle();
         shell.capture(&format!("party__12-no-party-yet__{w}x{h}"));
+        shell.block_campaign_drafts();
         shell.click("id:party-empty-add");
         let type_in = |shell: &mut Shell, field: &str, words: &str| {
             shell.click(field);
@@ -607,7 +609,6 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     #[allow(clippy::disallowed_methods, reason = "the DM keeps one copy")]
     std::fs::remove_file(&copy).unwrap();
     shell.update_app(|app| app.check_files());
-    shell.settle();
     assert_eq!(names(shell), ["Ana Brightwater"]);
     // Then it comes after Delete: A is back in the party from the copy, and A's Undo, which
     // would make two notes with one id, waits with its reason.
@@ -631,7 +632,6 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     #[allow(clippy::disallowed_methods, reason = "the DM removes the copy")]
     std::fs::remove_file(&copy).unwrap();
     shell.update_app(|app| app.check_files());
-    shell.settle();
     shell.click("Undo delete Ana Brightwater");
     assert_eq!(
         std::fs::read(ana).unwrap(),
@@ -864,8 +864,7 @@ fn party_sync_editor() {
     assert_eq!(shell.read(|root| root.pages.party.page), 5);
     // The chosen page in the menu: the trigger's name (its accessible name) says it, and the
     // menu item's checked value, which kit::MenuItem makes both its painted mark and its
-    // accessible state from, is Background's alone. The accessibility tree itself is not
-    // tested: the headless window builds none.
+    // accessible state from, is Background's alone.
     let more = shell.expect_bounds(
         "More sheet pages, Background chosen",
         "the trigger names the chosen page",
@@ -909,7 +908,6 @@ fn party_sync_editor() {
     // A linked party that was read and has no member yet: connected, the page offers no
     // Connect, and the header's Refresh party reads it again.
     shell.update_and_notify(|root| root.app.party.reader.members.clear());
-    shell.settle();
     assert!(
         shell.read_app(|app| app.party.reader.members.is_empty()),
         "the party stays empty until a read"

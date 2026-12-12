@@ -191,18 +191,21 @@ impl RenderOnce for Link {
             // GPUI measures a text's smallest width as its whole line, so in a row a wrapped
             // link's words would never give way: the link and its words may shrink to the room
             // left beside the row's other parts, and the words wrap there.
-            Fit::Wrap => link
-                .min_w_0()
-                .flex_shrink_1()
-                .child(div().min_w_0().child(self.words.clone())),
-            Fit::Cut => link
-                .min_w_0()
-                .flex_shrink_1()
-                .child(div().min_w_0().truncate().child(self.words.clone())),
+            Fit::Wrap => link.min_w_0().flex_shrink_1().child(
+                div()
+                    .min_w_0()
+                    .child(super::markdown::select::label(self.words.clone())),
+            ),
+            Fit::Cut => link.min_w_0().flex_shrink_1().child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(super::markdown::select::label(self.words.clone())),
+            ),
             Fit::Whole => link
                 .flex_none()
                 .whitespace_nowrap()
-                .child(self.words.clone()),
+                .child(super::markdown::select::label(self.words.clone())),
         };
         let mut link = {
             let shown = link;

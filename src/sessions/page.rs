@@ -3,8 +3,8 @@
 use super::{
     Apply, DEFAULT_FOLDER, Draft, DraftState, Dropped, NewNote, Note, NoteUndo, Recording,
     Template, body_of, create_note, create_template, folder_setting, insert_in_note,
-    insert_in_plan, linked_names, list_recordings, list_templates, new_recording_path, parts_of,
-    plain_links, recording_title, rename_links, rename_links_in_file, save_folder, update_details,
+    insert_in_plan, list_recordings, list_templates, new_recording_path, parts_of, plain_links,
+    recording_title, rename_links, rename_links_in_file, save_folder, update_details,
     without_own_heading,
 };
 use crate::design::Color;
@@ -29,9 +29,13 @@ use crate::{
 };
 use splat::content::links::same_name;
 use splat_campaign::file_batch::owned::{self, Owned};
+use splat_content::recovery::key as draft_key;
+use splat_session_records::encounters::PlannedGroups;
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 use uuid::Uuid;
@@ -84,7 +88,9 @@ mod kept;
 mod plan;
 #[path = "plan_order.rs"]
 mod plan_order;
-pub use plan::FIGHT_SEARCH_FROM;
+#[path = "threads.rs"]
+pub mod threads;
+pub use plan::{FIGHT_SEARCH_FROM, RoadFight};
 pub use plan_order::{Mover, PlanMove, RowId, RowOrder};
 
 const MOVE_FILES: &str = "Move files and save";
@@ -316,6 +322,7 @@ pub type GroupDiscardLine<'a> = dyn for<'f> Fn(&'f design::outcome::PaneFrame) -
 
 /// What the rest of the app tells this page about fights.
 pub struct Plan<'a> {
+    pub targets: std::sync::Arc<plan::Targets>,
     pub fights: &'a [PlanFight],
     /// Each fight of `fights` by its saved run's id, as its position (the first fight with it):
     /// made once for each change of the fights (`Encounters::plan_kept`, issue #1041).
@@ -345,7 +352,7 @@ pub struct Plan<'a> {
     pub run_directory: Option<PathBuf>,
     pub open_run: Option<Uuid>,
     pub open_state: String,
-    pub open_encounter: Option<&'a str>,
+    pub open_encounter: Option<Uuid>,
     /// The party's identities in the party bar's order.
     pub party: &'a [Uuid],
     /// The campaign's marked tables, for a journey's encounter checks.
@@ -359,6 +366,7 @@ impl Plan<'_> {
         static NO_FIGHTS: std::sync::LazyLock<std::collections::HashMap<Uuid, usize>> =
             std::sync::LazyLock::new(std::collections::HashMap::new);
         Self {
+            targets: Default::default(),
             fights: &[],
             fight_of_run: &NO_FIGHTS,
             saved_runs: crate::saved_runs::SavedRuns::none(),
@@ -382,6 +390,7 @@ impl Plan<'_> {
 
 /// What the previous session left, for the top of this one.
 struct LastTime {
+    body: std::sync::Arc<str>,
     id: Uuid,
     label: String,
     what_happened: Option<String>,
@@ -406,11 +415,12 @@ pub enum CloseWork {
 /// A switch can flush the note editors, but these fields need the DM to act.
 struct UnsentForms<'a> {
     session: Option<&'a Form>,
-    template: bool,
+    template: Option<&'a str>,
     scene: bool,
 }
 
 /// The new-session form, or the same fields for a session that exists.
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Form {
     /// The file and details the DM saw, even if the folder is read again before Save.
     editing: Option<Note>,
@@ -418,6 +428,7 @@ struct Form {
     title: String,
     date: String,
     template: String,
+    #[serde(skip)]
     error: Option<String>,
     /// Its words as it opened (`words`): a close asks first when they changed.
     opened: [String; 4],
@@ -433,6 +444,10 @@ impl Form {
     fn opened(mut self) -> Self {
         self.opened = self.words().map(str::to_owned);
         self
+    }
+
+    fn changed(&self) -> bool {
+        self.words() != self.opened.each_ref().map(String::as_str)
     }
 
     fn close_line(&self) -> String {
@@ -681,6 +696,7 @@ struct Live {
 struct PlayedInputs {
     notes: crate::design::memo::Revision,
     events_to: Option<Option<Uuid>>,
+    explicit_play: Option<Uuid>,
     run_open: bool,
     live: bool,
 }
@@ -883,6 +899,18 @@ impl DeleteAsk {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum TonightRead {
+    Draft(Uuid, u64),
+    Disk(u64),
+}
+
+struct TonightLinks {
+    read: TonightRead,
+    files: design::memo::Revision,
+    groups: PlannedGroups,
+}
+
 #[derive(Default)]
 pub struct Sessions {
     /// `<file> is now a separate session.` and its Undo.
@@ -941,6 +969,8 @@ pub struct Sessions {
     removal_scans: usize,
     /// The plan's scenes: the Scene field and the results of scene acts.
     scenes: plan::Scenes,
+    /// Scene lines left in other sessions. Selecting one returns its words to the field.
+    other_scenes: BTreeMap<Uuid, String>,
     /// The rewards record (F7): each `Add rewards` result by its note and fight.
     rewards: plan::Rewards,
     /// The note's plan as rows, built when the note, the content or the encounters change.
@@ -967,6 +997,7 @@ pub struct Sessions {
     last_time: Option<(Uuid, Option<LastTime>)>,
     /// The results of carry-over acts, by the session each changed.
     carries: carry::Carries,
+    threads: threads::State,
     /// The listed notes. Every change gives a new revision, so what is worked out from them
     /// (the session being played) is kept until they change.
     notes: crate::design::memo::Revised<Vec<Note>>,
@@ -1008,12 +1039,17 @@ pub struct Sessions {
     templates_list_only: bool,
     /// Where new events and runs go, if the DM chose. Otherwise the newest session.
     events_to: Option<Option<Uuid>>,
+    explicit_play: Option<Uuid>,
     /// The session chosen when the app last closed, until its campaign opens.
     pub restored_session: Option<(Uuid, Option<Uuid>)>,
     /// The Add menus' lists, kept for the read of the fights they are (`plan::AddNames`).
     add_names: design::memo::Memo<design::memo::Revision, std::sync::Arc<plan::AddNames>>,
     draft: Option<Draft>,
     form: Option<Form>,
+    /// Changed forms hidden by navigation, keyed by the session being edited
+    /// (or None for New session). Only Cancel or a successful save ends one.
+    other_forms: Vec<Form>,
+    other_template: Option<String>,
     /// The template the last session made in this run of the app used, by campaign. The New
     /// session form starts at its campaign's while the folder still has it. Not saved: a new run
     /// starts at the standard one.
@@ -1167,7 +1203,8 @@ pub struct Sessions {
     /// The path of a group to edit in the plan.
     pub wants_group: Option<String>,
     /// What tonight's note links, kept while another session's note is open.
-    tonight_links: Option<(Uuid, u64, Vec<String>)>,
+    tonight_links: Option<TonightLinks>,
+    no_groups: PlannedGroups,
     pub wants_back_to_run: bool,
     /// A saved run to open, to read in full.
     pub wants_saved_run: Option<PathBuf>,
@@ -1535,6 +1572,7 @@ fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Opti
 
 /// Keep plan links in the file, but do not repeat fights, groups and scenes in Read. `scenes`
 /// are the scenes' whole lines, as the plan model found them.
+#[cfg(test)]
 pub(super) fn compact_plan_for_reading(
     body: &str,
     fights: &[PlanFight],
@@ -1542,7 +1580,7 @@ pub(super) fn compact_plan_for_reading(
     scenes: &[&str],
     beside: bool,
 ) -> String {
-    compact_plan(body, fights, groups, scenes, beside).0
+    compact_plan(body, &plan::targets(fights, groups), scenes, beside).0
 }
 
 /// The same, with the range of the summary it put in place of the plan's words (none beside
@@ -1550,8 +1588,7 @@ pub(super) fn compact_plan_for_reading(
 /// of `body` it replaced, with the length it became (`spliced::Splices`).
 pub(super) fn compact_plan(
     body: &str,
-    fights: &[PlanFight],
-    groups: &[std::sync::Arc<crate::encounter_run::RunGroup>],
+    targets: &plan::Targets,
     scenes: &[&str],
     beside: bool,
 ) -> (
@@ -1582,52 +1619,41 @@ pub(super) fn compact_plan(
         .filter(|line| !line.trim().is_empty())
         .map(|line| crate::timeline::checks::marked(line).words)
         .collect();
+    let mut fight_count = 0;
+    let mut group_rows = std::collections::HashSet::new();
     let only_planned_links = !own
         && !lines.is_empty()
         && lines.iter().all(|line| {
-            // A scene's line starts at the line's start; a nested copy of it is note text.
-            if scenes.iter().any(|scene| *scene == line.trim_end()) {
+            if scenes.contains(&line.trim_end()) {
                 return true;
             }
-            let link = line
+            let Some(link) = line
                 .trim()
                 .strip_prefix("- ")
-                .or_else(|| line.trim().strip_prefix("* "));
-            link.and_then(|link| {
-                link.strip_prefix("[[")
-                    .and_then(|link| link.strip_suffix("]]"))
-            })
-            .is_some_and(|name| {
-                let name = name.split('|').next().unwrap_or(name);
-                fights.iter().any(|fight| same_name(&fight.name, name))
-                    || groups.iter().any(|group| same_name(&group.name, name))
-            })
+                .or_else(|| line.trim().strip_prefix("* "))
+            else {
+                return false;
+            };
+            let links = super::each_link(link);
+            let [(target, span)] = links.as_slice() else {
+                return false;
+            };
+            if *span != (0..link.len()) {
+                return false;
+            }
+            match targets.resolve(target).one() {
+                Some(plan::Target::Fight(_)) => fight_count += 1,
+                Some(plan::Target::Group(at)) => {
+                    group_rows.insert(*at);
+                }
+                None => return false,
+            }
+            true
         });
     if !only_planned_links {
         return (body.to_owned(), None, Default::default());
     }
-    let fight_count = lines
-        .iter()
-        .filter(|line| {
-            let name = line
-                .trim()
-                .trim_start_matches(['-', '*', ' '])
-                .trim_start_matches("[[")
-                .trim_end_matches("]]")
-                .split('|')
-                .next()
-                .unwrap_or("");
-            fights.iter().any(|fight| same_name(&fight.name, name))
-        })
-        .count();
-    // The working plan lists a linked group once, even when its link is repeated.
-    let group_count = linked_names(plan)
-        .iter()
-        .filter(|name| {
-            groups.iter().any(|group| same_name(&group.name, name))
-                && !fights.iter().any(|fight| same_name(&fight.name, name))
-        })
-        .count();
+    let group_count = group_rows.len();
     let counts = [
         (fight_count, "fight", "fights"),
         (group_count, "group", "groups"),
@@ -2403,14 +2429,19 @@ impl Sessions {
         self.link_updates = design::Results::new();
         self.removed_fight = None;
         self.scenes = plan::Scenes::default();
+        self.other_scenes.clear();
+        self.other_forms.clear();
+        self.other_template = None;
         self.rewards = plan::Rewards::default();
         // Their marks are the old campaign's: they end with its results (review of PR 629, P2).
         self.plan_marks = design::Results::new();
         // Row 123: a journey's acts, results and plan line are the campaign's: the change ends
         // them here, as it happens.
         self.travel = plan::Travel::default();
+        self.threads = threads::State::default();
         // A saved recording's result is its campaign's: the change ends it, not only hides it.
         self.saved = design::Results::new();
+        self.explicit_play = None;
         self.campaign = active.cloned();
         self.folder_error = None;
         match active {
@@ -2704,12 +2735,17 @@ impl Sessions {
         }
         // The plan's scene results are the session's: another session ends them.
         if self.selected != session {
+            if let Some((id, words)) = self.scene_line() {
+                self.other_scenes.insert(id, words.to_owned());
+            }
             self.scenes = plan::Scenes::default();
+            self.resume_scene(session);
             self.end_plan_mark(kept::PlanKind::SceneAdded);
             self.end_plan_mark(kept::PlanKind::SceneRemoved);
         }
         // The draft that was open may have saved the played note: it is read again.
         self.played_plan = None;
+        self.tonight_links = None;
         self.selected = session;
         self.caret_to_show = None;
         self.note_scroll_to_top = true;
@@ -2788,6 +2824,7 @@ impl Sessions {
         let inputs = PlayedInputs {
             notes: self.notes.revision(),
             events_to: self.events_to,
+            explicit_play: self.explicit_play,
             run_open: self.run_open,
             live: self.live.is_some(),
         };
@@ -2803,7 +2840,8 @@ impl Sessions {
         let note = current.and_then(|current| self.notes.iter().find(|note| note.id == current));
         let tonight = note.is_some_and(|note| note.date.as_str() >= today.as_str());
         let dated = note.and_then(|note| dated_before_today(note, &today));
-        let played = if !(self.run_open || self.live.is_some() || tonight) {
+        let explicit = current.is_some() && self.explicit_play == current;
+        let played = if !(self.run_open || self.live.is_some() || tonight || explicit) {
             Played::No
         } else {
             current.map_or(Played::NoNote, Played::Session)
@@ -2963,6 +3001,9 @@ impl Sessions {
 
     /// The DM chose where new events and runs go.
     pub fn set_current(&mut self, session: Option<Uuid>) {
+        if self.explicit_play != session {
+            self.explicit_play = None;
+        }
         self.events_to = Some(session);
         if self.notes_open && session != self.selected {
             self.notes_open = false;
@@ -3074,7 +3115,7 @@ impl Sessions {
 
     pub fn open(&mut self, session: Uuid) {
         self.view = View::Notes;
-        self.form = None;
+        self.leave_form();
         self.select(Some(session));
     }
 
@@ -3761,27 +3802,203 @@ impl Sessions {
         self.draft.as_ref().is_some_and(|draft| draft.unsaved())
     }
 
+    fn leave_form(&mut self) {
+        if let Some(form) = self.form.take()
+            && form.changed()
+        {
+            self.other_forms.push(form);
+        }
+    }
+
+    fn resume_form(&mut self, session: Option<Uuid>) -> bool {
+        if self.form.is_none()
+            && let Some(at) = self
+                .other_forms
+                .iter()
+                .position(|form| form.editing.as_ref().map(|note| note.id) == session)
+        {
+            self.form = Some(self.other_forms.swap_remove(at));
+        }
+        self.form.is_some()
+    }
+
+    fn scene_line(&self) -> Option<(Uuid, &str)> {
+        let words = self.scenes.field.as_ref()?.words.as_str();
+        (!words.is_empty()).then_some((self.selected?, words))
+    }
+
+    fn resume_scene(&mut self, session: Option<Uuid>) {
+        if let Some(words) = session.and_then(|id| self.other_scenes.remove(&id)) {
+            self.scenes.field.get_or_insert_default().words = words;
+        }
+    }
+
+    /// Restore the form as it opened, including the details Save checks against
+    /// the file. Each explicit action clears only its own entry on the next pass.
+    pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
+        let Some(campaign) = self.campaign.as_ref() else {
+            return;
+        };
+        if drafts.campaign() != Some(campaign.id) {
+            return;
+        }
+
+        if let Some(folder) = drafts.restore::<String>(draft_key::SESSION_FOLDER) {
+            self.set_folder_text(&folder);
+        }
+        drafts.keep(
+            draft_key::SESSION_FOLDER,
+            self.folder_unsaved().then_some(&self.folder_text),
+        );
+
+        // A missing folder can only show its repair. Leave the other drafts
+        // pending until there is a place to show them.
+        let Some(folder) = self.folder.clone() else {
+            return;
+        };
+        type Lines = (Option<(Uuid, String)>, BTreeMap<Uuid, String>);
+        if let Some((active, mut others)) = drafts.restore::<Lines>(draft_key::SESSION_SCENES) {
+            if let Some((id, words)) = active {
+                others.insert(id, words);
+                if self.gv_note_of(id).is_some() {
+                    self.select(Some(id));
+                    self.tab = Tab::Plan;
+                }
+            }
+            self.other_scenes = others;
+            self.resume_scene(self.selected);
+        }
+        if let Some(name) = drafts.restore::<String>(draft_key::SESSION_TEMPLATE) {
+            self.new_template = Some(name);
+            self.keep_editing(CloseWork::NewTemplate);
+        }
+
+        if let Some((active, others)) =
+            drafts.restore::<(Option<Form>, Vec<Form>)>(draft_key::SESSION_FORM)
+        {
+            self.other_forms = others;
+            if let Some(form) = active {
+                if let Some(note) = &form.editing
+                    && self.gv_note_of(note.id).is_some()
+                {
+                    self.select(Some(note.id));
+                }
+                self.form = Some(form);
+                self.keep_editing(CloseWork::Form);
+            }
+        }
+        // Restore the files last so opening a form cannot flush either file.
+        self.recover_note(drafts, &folder);
+        self.recover_template(drafts, &folder.join(super::TEMPLATES));
+        let forms = self.unsent_forms();
+        drafts.keep(
+            draft_key::SESSION_FORM,
+            (forms.session.is_some() || !self.other_forms.is_empty())
+                .then_some((forms.session, &self.other_forms)),
+        );
+        drafts.keep(draft_key::SESSION_TEMPLATE, forms.template);
+        drafts.keep(
+            draft_key::SESSION_SCENES,
+            forms
+                .scene
+                .then_some((self.scene_line(), &self.other_scenes)),
+        );
+    }
+
+    /// Files can move while the app is closed. Look up a note by its ID.
+    /// For a duplicate or missing note, try only its last relative path.
+    fn recover_note(&mut self, drafts: &mut splat_content::recovery::Drafts, folder: &Path) {
+        use splat_content_ui::note_draft::{Backup, FileDraft};
+        if let Some((id, relative, backup)) =
+            drafts.restore::<(Uuid, PathBuf, Backup)>(draft_key::SESSION_NOTE)
+        {
+            let path = self
+                .gv_note_of(id)
+                .filter(|note| note.also.is_empty())
+                .map_or_else(|| folder.join(relative), |note| note.path.clone());
+            if !path.starts_with(folder) || self.has_unsaved_words() {
+                return;
+            }
+            let Ok(file) = FileDraft::recover(&path, super::SessionNote, Some(id), backup) else {
+                return;
+            };
+            self.select(Some(id));
+            let draft = Draft::from_core(file).in_campaign(self.campaign_root().as_deref());
+            if draft.needs_attention() {
+                self.write_in_note();
+            }
+            self.draft = Some(draft);
+        }
+        let note = self
+            .selected
+            .zip(self.draft.as_ref())
+            .filter(|(_, draft)| draft.unsaved());
+        drafts.keep(
+            draft_key::SESSION_NOTE,
+            note.map(|(id, draft)| {
+                (
+                    id,
+                    draft.path.strip_prefix(folder).unwrap_or(&draft.path),
+                    draft.backup(),
+                )
+            }),
+        );
+    }
+
+    fn recover_template(&mut self, drafts: &mut splat_content::recovery::Drafts, folder: &Path) {
+        use splat_content_ui::note_draft::{Backup, FileDraft};
+        if let Some((name, file_name, backup)) =
+            drafts.restore::<(String, PathBuf, Backup)>(draft_key::TEMPLATE_BODY)
+        {
+            let path = folder.join(file_name);
+            if path.parent() != Some(folder)
+                || self
+                    .template_draft
+                    .as_ref()
+                    .is_some_and(|draft| draft.unsaved())
+            {
+                return;
+            }
+            let Ok(file) = FileDraft::recover(&path, super::SessionNote, None, backup) else {
+                return;
+            };
+            self.template = Some(name);
+            self.template_draft = Some(Draft::from_core(file));
+        }
+        let template = self
+            .template
+            .as_ref()
+            .zip(self.template_draft.as_ref())
+            .filter(|(_, draft)| draft.unsaved());
+        drafts.keep(
+            draft_key::TEMPLATE_BODY,
+            template.map(|(name, draft)| {
+                (
+                    name,
+                    draft.path.strip_prefix(folder).unwrap_or(&draft.path),
+                    draft.backup(),
+                )
+            }),
+        );
+    }
+
     fn unsent_forms(&self) -> UnsentForms<'_> {
         UnsentForms {
-            session: self
-                .form
-                .as_ref()
-                .filter(|form| form.words() != form.opened.each_ref().map(String::as_str)),
+            session: self.form.as_ref().filter(|form| form.changed()),
             template: self
                 .new_template
-                .as_ref()
-                .is_some_and(|name| !name.is_empty()),
-            scene: self
-                .scenes
-                .field
-                .as_ref()
-                .is_some_and(|field| !field.words.is_empty()),
+                .as_deref()
+                .or(self.other_template.as_deref())
+                .filter(|name| !name.is_empty()),
+            scene: self.scene_line().is_some() || !self.other_scenes.is_empty(),
         }
     }
 
     fn has_unsent_forms(&self) -> bool {
         let forms = self.unsent_forms();
-        forms.session.is_some() || forms.template || forms.scene
+        // A scene parked for a session that left the folder cannot block
+        // a switch. It is local to that session until the file returns.
+        forms.session.is_some() || forms.template.is_some() || self.scene_line().is_some()
     }
 
     /// A switch releases both drafts. Wait for even the first autosave, since a
@@ -3804,7 +4021,12 @@ impl Sessions {
         if let Some(form) = forms.session {
             items.push((form.close_line(), CloseWork::Form));
         }
-        if forms.template {
+        items.extend(
+            self.other_forms
+                .iter()
+                .map(|form| (form.close_line(), CloseWork::Form)),
+        );
+        if forms.template.is_some() {
             items.push((
                 "The new template is not made yet.".to_owned(),
                 CloseWork::NewTemplate,
@@ -3839,9 +4061,12 @@ impl Sessions {
 
     pub fn can_save_on_close(&self, item: CloseWork) -> bool {
         match item {
-            CloseWork::Form => self.form.as_ref().is_some_and(|form| {
-                form.editing.is_some() && form_reason(form, &self.templates).is_none()
-            }),
+            CloseWork::Form => {
+                self.other_forms.is_empty()
+                    && self.form.as_ref().is_some_and(|form| {
+                        form.editing.is_some() && form_reason(form, &self.templates).is_none()
+                    })
+            }
             CloseWork::Note => self.draft.as_ref().is_some_and(|draft| draft.can_save()),
             CloseWork::Template => self
                 .template_draft
@@ -3851,24 +4076,21 @@ impl Sessions {
         }
     }
 
-    /// Only after every item passed its own checks. Retry the drafts first, so the
-    /// details form never replaces a draft that failed to save.
-    pub fn save_for_close(&mut self) -> bool {
-        let items = self.close_items();
-        if !items.iter().all(|(_, item)| self.can_save_on_close(*item)) {
-            return false;
-        }
+    /// Retry the failed files. Only submit details if the prompt included
+    /// that form. Other work may already be safe as a local draft.
+    pub fn save_for_close(&mut self, save_details: bool) -> bool {
         self.flush();
         if self.busy_with_edit() {
             return false;
         }
-        if items
-            .iter()
-            .any(|(_, item)| matches!(item, CloseWork::Form))
-        {
+        if save_details {
+            if !self.can_save_on_close(CloseWork::Form) {
+                return false;
+            }
             self.gv_form_create();
+            return self.form.is_none();
         }
-        self.close_items().is_empty()
+        true
     }
 
     /// Show the first session item in the close prompt, also at widths where the list
@@ -3878,7 +4100,9 @@ impl Sessions {
             CloseWork::NewTemplate | CloseWork::Template => {
                 self.view = View::Templates;
                 self.templates_list_only = false;
-                if matches!(item, CloseWork::Template) {
+                if matches!(item, CloseWork::NewTemplate) {
+                    self.gv_new_template();
+                } else if self.unsent_forms().template.is_none() {
                     self.new_template = None;
                 }
             }
@@ -3886,10 +4110,29 @@ impl Sessions {
                 self.view = View::Notes;
                 self.list_only = false;
                 if matches!(item, CloseWork::Form) {
+                    if self.unsent_forms().session.is_none()
+                        && let Some(form) = self.other_forms.pop()
+                    {
+                        if let Some(note) = &form.editing {
+                            self.select(Some(note.id));
+                        }
+                        self.form = Some(form);
+                    }
                     self.focus_form_title = true;
                 } else {
-                    self.form = None;
+                    if self.unsent_forms().session.is_none() {
+                        self.form = None;
+                    }
                     if matches!(item, CloseWork::Scene) {
+                        if self.scene_line().is_none()
+                            && let Some(id) = self
+                                .notes
+                                .iter()
+                                .map(|note| note.id)
+                                .find(|id| self.other_scenes.contains_key(id))
+                        {
+                            self.select(Some(id));
+                        }
                         self.tab = Tab::Plan;
                         self.scenes.focus_now = true;
                     } else {
@@ -4298,7 +4541,7 @@ impl Sessions {
     pub fn gv_open_form(&mut self) {
         self.list_only = false;
         self.focus_form_title = true;
-        if self.form.is_some() {
+        if self.resume_form(None) {
             return;
         }
         // A template edited a moment ago is the one a new session starts from.
@@ -4540,18 +4783,19 @@ impl Sessions {
             return Err(reason.words().to_owned());
         }
         if let Some(note) = &form.editing {
-            if !self
-                .notes
-                .iter()
-                .any(|current| current.id == note.id && current.path == note.path)
-            {
-                return Err("This session is gone from the folder.".to_owned());
-            }
+            // A parked form can outlive a folder move. Follow only an unambiguous
+            // id, retaining the original details for update_details to compare.
+            let current = self
+                .gv_note_of(note.id)
+                .filter(|current| current.also.is_empty() || current.path == note.path)
+                .ok_or_else(|| "This session is gone from the folder.".to_owned())?;
+            let mut note = note.clone();
+            note.path.clone_from(&current.path);
             self.flush();
             if self.draft.as_ref().is_some_and(Draft::needs_attention) {
                 return Err("Choose what to do with the unsaved notes first.".to_owned());
             }
-            update_details(note, &form.title, &form.date, number)?;
+            update_details(&note, &form.title, &form.date, number)?;
             // The file changed, so the draft reads it again.
             self.draft = None;
             return Ok(note.id);
@@ -4573,8 +4817,10 @@ impl Sessions {
                 template,
             },
         )?;
-        // Whatever was chosen before, a new session is the one being played now.
-        self.events_to = None;
+        // Starting a draft during explicit play must not redirect notes, runs or events.
+        if self.explicit_play.is_none() {
+            self.events_to = None;
+        }
         Ok(note.id)
     }
 
@@ -4764,10 +5010,14 @@ impl Sessions {
 
     /// Words at the end of the plan in this session's note, so that the file holds the plan.
     pub fn add_to_plan(&mut self, name: &str) {
+        self.add_saved_to_plan(Ok(format!("[[{name}]]")));
+    }
+
+    pub fn add_saved_to_plan(&mut self, link: Result<String, String>) {
         if self.draft.is_none() || self.selected.is_none() {
             return;
         }
-        if let Err(why) = self.add_link_to_plan(&format!("[[{name}]]")) {
+        if let Err(why) = link.and_then(|link| self.add_link_to_plan(&link)) {
             self.say(Tone::Warning, why, None);
         }
     }
@@ -4821,11 +5071,8 @@ impl Sessions {
                 draft.edited();
             }
         }
-        if let Some((.., names)) = &mut self.tonight_links {
-            for name in names.iter_mut().filter(|name| same_name(name, old)) {
-                new.clone_into(name);
-            }
-        }
+        // The rename can change the played session's file while another note is open.
+        self.played_plan = None;
         let kept: Vec<String> = self
             .notes
             .iter()
@@ -4841,26 +5088,51 @@ impl Sessions {
         });
     }
 
-    /// The names tonight's note links, for the run. The note on screen gives its words not yet
+    /// The groups tonight's note links, for the run. The note on screen gives its words not yet
     /// saved. Another session's note on screen does not change what tonight's plan holds.
-    pub fn tonight_links(&mut self) -> Vec<String> {
-        let tonight = self.current();
-        if self.selected == tonight
-            && let (Some(id), Some(draft)) = (tonight, &self.draft)
-            && self
-                .tonight_links
-                .as_ref()
-                .is_none_or(|(kept, seen, _)| (*kept, *seen) != (id, draft.revision()))
+    pub fn tonight_groups(
+        &mut self,
+        files: design::memo::Revision,
+        targets: impl FnOnce() -> Arc<plan::Targets>,
+    ) -> PlannedGroups {
+        let Some(id) = self.gv_list_playing() else {
+            return self.no_groups.clone();
+        };
+        let (read, body) = if self.use_played_draft(id) {
+            let draft = self.draft.as_ref().expect("the played draft is open");
+            (
+                TonightRead::Draft(id, draft.revision()),
+                draft.body.as_str(),
+            )
+        } else {
+            let Some(plan) = &self.played_plan else {
+                return self.no_groups.clone();
+            };
+            let Ok(body) = plan.body() else {
+                return self.no_groups.clone();
+            };
+            (TonightRead::Disk(plan.revision()), body)
+        };
+        if let Some(kept) = &self.tonight_links
+            && kept.read == read
+            && kept.files == files
         {
-            // Read once per change of the words, outside code blocks (`linked_names_in`): a
-            // fenced example plans no group.
-            let names = super::linked_names_in(draft.body.as_str(), &draft.body.headings());
-            self.tonight_links = Some((id, draft.revision(), names));
+            return kept.groups.clone();
         }
-        self.tonight_links
-            .as_ref()
-            .filter(|(id, ..)| Some(*id) == tonight)
-            .map_or_else(Vec::new, |(.., names)| names.clone())
+        let names = super::linked_names_in(body, &super::headings(body));
+        let targets = targets();
+        let groups = PlannedGroups::new(Arc::new(
+            names
+                .iter()
+                .filter_map(|link| targets.one_group(link))
+                .collect(),
+        ));
+        self.tonight_links = Some(TonightLinks {
+            read,
+            files,
+            groups: groups.clone(),
+        });
+        groups
     }
 
     /// Everything the DM wrote, for Lookup. The open note gives the words not yet saved.
@@ -4948,6 +5220,7 @@ impl Sessions {
                         _ => carry::processed_recap(self.folder.as_deref()?, note.id),
                     });
                 LastTime {
+                    body: body.into(),
                     id: note.id,
                     label,
                     what_happened,
@@ -5555,8 +5828,10 @@ impl Sessions {
                 trashed,
             });
         }
+        self.other_scenes.remove(&id);
         if self.selected == Some(id) {
             self.selected = None;
+            self.scenes = plan::Scenes::default();
         }
         self.refresh();
         self.select(next);
@@ -7557,6 +7832,160 @@ mod tests {
         (dirs, campaigns)
     }
 
+    #[test]
+    fn recovered_conflicts_leave_the_forms_behind_them_intact() {
+        let (_dirs, [a, _]) = two_campaigns_with_sessions("Mine");
+        let ctx = StateContext::new();
+        let mut book = Book::default();
+        let mut sessions = Sessions::default();
+        sessions.poll(&ctx, Some(&a), &mut book);
+        sessions.select_template("Mine");
+        sessions.gv_new_template();
+        sessions.gv_set_new_template_name("New template");
+        sessions.gv_open_form();
+        sessions.gv_form_set(gpui_facade::FormField::Title, "New session");
+        sessions.gv_note_set("At the inn");
+        let note = sessions.gv_selected_note().unwrap().path.clone();
+        let template = sessions.template_draft.as_mut().unwrap();
+        template.body.own_words("My template", None);
+        template.edited();
+        let path = template.path.clone();
+        fs::write(&path, "Their template").unwrap();
+        let outside = format!("{}Elsewhere", fs::read_to_string(&note).unwrap());
+        fs::write(&note, &outside).unwrap();
+        sessions.flush();
+        let mut drafts = splat_content::recovery::Drafts::new(Some(a.id));
+        sessions.recover(&mut drafts);
+        drafts.restart();
+
+        let mut sessions = Sessions::default();
+        sessions.poll(&ctx, Some(&a), &mut book);
+        sessions.recover(&mut drafts);
+        sessions.keep_editing(CloseWork::Note);
+        assert!(!sessions.gv_form_open());
+        let draft = sessions.draft.as_mut().unwrap();
+        assert!(draft.state.is_conflict());
+        assert_eq!(draft.body.as_str(), "At the inn");
+        draft.reload().unwrap();
+        sessions.keep_editing(CloseWork::Template);
+        assert_eq!(sessions.gv_new_template_name(), None);
+        let template = sessions.template_draft.as_mut().unwrap();
+        assert!(template.state.is_conflict());
+        assert_eq!(template.body.as_str(), "My template");
+        template.reload().unwrap();
+
+        assert!(sessions.save_for_close(false));
+        assert_eq!(sessions.gv_form().unwrap().title, "New session");
+        assert_eq!(sessions.gv_new_template_name(), Some("New template"));
+        assert_eq!(fs::read_to_string(note).unwrap(), outside);
+        assert_eq!(fs::read_to_string(path).unwrap(), "Their template");
+        sessions.recover(&mut drafts);
+        assert!(
+            !drafts.is_open(draft_key::SESSION_NOTE) && !drafts.is_open(draft_key::TEMPLATE_BODY)
+        );
+    }
+
+    #[test]
+    fn recovered_session_work_keeps_its_owner_and_the_details_it_opened_with() {
+        use gpui_facade::FormField;
+        let (_dirs, [a, b]) = two_campaigns_with_sessions("Mine");
+        let ctx = StateContext::new();
+        let mut book = Book::default();
+        let mut sessions = Sessions::default();
+        sessions.poll(&ctx, Some(&a), &mut book);
+        let first = sessions.gv_selected_note().unwrap().clone();
+        sessions.scenes.open_field();
+        sessions.scenes.field.as_mut().unwrap().words = "Meet the guide".into();
+        sessions.gv_open_form();
+        sessions.gv_form_set(FormField::Title, "Second");
+        sessions.gv_form_create();
+        let second = sessions.gv_selected_note().unwrap().clone();
+        assert_ne!(first.id, second.id);
+        sessions.scenes.open_field();
+        sessions.scenes.field.as_mut().unwrap().words = "Cross the pass".into();
+        sessions.gv_edit_details();
+        sessions.gv_form_set(FormField::Date, "2026-");
+        sessions.gv_choose(first.id);
+        sessions.gv_open_form();
+        sessions.gv_form_set(FormField::Title, "Third");
+        sessions.gv_choose(second.id);
+        sessions.gv_edit_details();
+        assert_eq!(sessions.gv_form().unwrap().date, "2026-");
+        sessions.gv_new_template();
+        sessions.gv_set_new_template_name("Riddles");
+        sessions.gv_choose_template("Mine");
+        assert_eq!(sessions.gv_new_template_name(), None);
+        sessions.set_folder_text("Elsewhere");
+        let mut drafts = splat_content::recovery::Drafts::new(Some(a.id));
+        sessions.recover(&mut drafts);
+
+        update_details(&second, "Changed elsewhere", &second.date, second.number).unwrap();
+        let outside = fs::read(&second.path).unwrap();
+        drafts.restart();
+        let mut sessions = Sessions::default();
+        sessions.poll(&ctx, Some(&b), &mut book);
+        sessions.recover(&mut drafts);
+        assert!(!sessions.has_unsent_forms());
+        sessions.poll(&ctx, Some(&a), &mut book);
+        sessions.recover(&mut drafts);
+        assert_eq!(sessions.folder_text(), "Elsewhere");
+        assert_eq!(sessions.gv_new_template_name(), Some("Riddles"));
+        assert_eq!(sessions.scene_line(), Some((second.id, "Cross the pass")));
+        assert_eq!(sessions.gv_form().unwrap().date, "2026-");
+        sessions.gv_form_set(FormField::Date, "2026-12-12");
+        sessions.gv_form_create();
+        assert!(sessions.gv_form().unwrap().error.is_some());
+        assert_eq!(fs::read(&second.path).unwrap(), outside);
+
+        sessions.gv_form_cancel();
+        sessions.discard_folder();
+        sessions.gv_cancel_new_template();
+        sessions.select(Some(first.id));
+        assert_eq!(sessions.scene_line(), Some((first.id, "Meet the guide")));
+        sessions.scenes.field = None;
+        sessions.recover(&mut drafts);
+        drafts.restart();
+        fs::remove_file(&second.path).unwrap();
+        let mut sessions = Sessions::default();
+        sessions.poll(&ctx, Some(&a), &mut book);
+        sessions.recover(&mut drafts);
+        assert!(!sessions.gv_form_open());
+        sessions.gv_open_form();
+        assert_eq!(sessions.gv_form().unwrap().title, "Third");
+        sessions.gv_form_cancel();
+        assert!(!sessions.gv_new_template_open() && !sessions.folder_unsaved());
+        assert!(
+            !sessions.holds_campaign(),
+            "the missing session blocks no switch"
+        );
+        fs::write(&second.path, outside).unwrap();
+        sessions.refresh();
+        sessions.select(Some(second.id));
+        assert_eq!(sessions.scene_line(), Some((second.id, "Cross the pass")));
+        sessions.scenes.field = None;
+        sessions.recover(&mut drafts);
+        assert!(drafts.is_empty());
+
+        sessions.gv_edit_details();
+        sessions.gv_form_set(FormField::Title, "After the move");
+        sessions.gv_choose(first.id);
+        sessions.recover(&mut drafts);
+        let moved = second.path.with_file_name("Moved.md");
+        fs::rename(&second.path, &moved).unwrap();
+        drafts.restart();
+        let mut sessions = Sessions::default();
+        sessions.poll(&ctx, Some(&a), &mut book);
+        sessions.recover(&mut drafts);
+        sessions.gv_choose(second.id);
+        sessions.gv_edit_details();
+        sessions.gv_form_create();
+        assert!(
+            fs::read_to_string(moved)
+                .unwrap()
+                .contains("After the move")
+        );
+    }
+
     /// Round 28 K4a, the New session form's facts: the chosen template is read from the folder
     /// at the press (changed or removed outside Splat since the form opened), a refused press
     /// keeps the form and its words, and the form belongs to its campaign (a switch ends it, and
@@ -7580,6 +8009,18 @@ mod tests {
         };
         // Changed outside before Create: the note holds the template as the folder has it.
         open(&mut sessions, "Unsent");
+        let mut drafts = splat_content::recovery::Drafts::new(Some(a.id));
+        sessions.recover(&mut drafts);
+        drafts.restart();
+        let mut sessions = Sessions::default();
+        sessions.poll(&ctx, Some(&a), &mut book);
+        sessions.recover(&mut drafts);
+        assert_eq!(sessions.gv_form().unwrap().title, "Unsent");
+        assert_eq!(
+            sessions.notes.len(),
+            1,
+            "recovery does not create the session"
+        );
         let folder = sessions.folder.clone();
         sessions.set_folder_text("Other");
         let files = sessions.folder_files();
@@ -7597,6 +8038,8 @@ mod tests {
         fs::write(&mine, "Changed outside").unwrap();
         sessions.gv_form_create();
         assert!(sessions.form.is_none(), "the session is made");
+        sessions.recover(&mut drafts);
+        assert!(drafts.is_empty(), "the submitted form is gone");
         let made = sessions
             .notes
             .iter()

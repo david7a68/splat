@@ -43,7 +43,9 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 
 - Open **Session**. The plan shows completed events and fights still to come.
 - Select **Fight** to add or create an encounter. Splat adds a link such as
-  `- [[Bridge Ambush]]` under `Plan for tonight` in the note.
+  `- [[Encounters/Bridge Ambush|Bridge Ambush]]` under `Plan for tonight`.
+  The link opens the file in Obsidian. You can also use a path with `.md`,
+  the encounter ID or a unique name. Each link plans one fight.
 - Select **Start fight** to enter setup or **Resume** to open a paused fight.
   **Pause fight** in **Run options** returns to the page where you opened it.
   In setup or after the fight ends, choose **Close run**.

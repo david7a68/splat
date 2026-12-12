@@ -6,7 +6,7 @@ use self::panel_view::Showing;
 use crate::state_context::StateContext;
 use crate::{
     campaigns::Campaigns,
-    content_workspace::Catalogue,
+    content_workspace::{Catalogue, IndexedEntry},
     design::{self, icons},
     history::{Step, Trail},
     library::{BuiltinName, presentation, view},
@@ -72,6 +72,8 @@ pub(crate) fn next_made() -> u64 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hit {
     Entry(usize),
+    /// A typed World note and a heading within its current revision.
+    Heading(usize, usize),
     Written(usize),
 }
 
@@ -126,7 +128,21 @@ impl WrittenNotes {
         }
         let entries = index.search_typos(query);
         let written = self.search.get_or_init(|| WrittenSearches::new(self));
-        let hits = merge_hits(&entries, &search_written(written, query));
+        let typed = Typed::new(query);
+        let mut hits = Vec::new();
+        for hit in merge_hits(&entries, &search_written(written, query)) {
+            if let Hit::Entry(at) = hit {
+                for (n, heading) in index.items[at].headings.iter().enumerate() {
+                    if typed
+                        .name(&heading.to_lowercase())
+                        .is_some_and(|rank| !rank.typo)
+                    {
+                        hits.push(Hit::Heading(at, n));
+                    }
+                }
+            }
+            hits.push(hit);
+        }
         (
             hits,
             !index.names_exactly(query) && !written.has_title(query),
@@ -318,11 +334,15 @@ pub struct Item {
     duplicate_identity: bool,
     /// For notes and world entries, whose words can also be searched.
     lower_body: String,
+    /// Typed notes can gain and lose headings in a one-file index update. Keep them
+    /// on the note so editing one does not renumber the other search results.
+    headings: Vec<String>,
     /// A note's or a world entry's text, one fact at a time.
     pub lines: Vec<Line>,
     /// A world entry's whole file text as the index read it: a hash, so a check can tell
     /// whether the file still holds the note on screen.
     source_text: Option<u64>,
+    pub reminders: Vec<world::stories::Reminder>,
     /// This item's version: new with each item made, so each load of the index. An item does
     /// not change once its index is shared (`Arc<ContentIndex>`), so what a reader makes of its
     /// words once is kept by this revision (`design::memo`).
@@ -616,31 +636,39 @@ pub struct EntryFile {
 /// Every entry the active campaign can see, including all registered packages.
 #[derive(Default)]
 pub struct ContentIndex {
+    pub spelling: crate::spelling::Vocabulary,
     pub campaign: Option<Campaign>,
     /// The Timeline belongs to the session folder, outside the searchable notes.
     pub(crate) timeline_folder: Option<PathBuf>,
     /// The packages it was loaded with, so an action can read the files again (`checked`).
     modules: Vec<Module>,
-    pub items: Vec<Arc<Item>>,
-    usable: Option<HashSet<Uuid>>,
-    package_owners: HashMap<Uuid, Uuid>,
-    by_id: HashMap<Uuid, usize>,
-    by_key: HashMap<String, usize>,
+    pub items: imbl::Vector<Arc<Item>>,
+    /// A heading is not a file. The same relative path may occur in several packages.
+    locations: Arc<HashMap<crate::library::FileId, usize>>,
+    /// Shared by successive snapshots as long as every link has the same possible targets.
+    link_generation: u64,
+    /// After a structural reload, only these link targets can have changed from missing
+    /// to present or back. Body patches keep this comparison available to late readers.
+    changed_links: Option<(u64, Arc<HashSet<String>>)>,
+    usable: Option<imbl::HashSet<Uuid>>,
+    package_owners: imbl::HashMap<Uuid, Uuid>,
+    by_id: imbl::HashMap<Uuid, usize>,
+    by_key: imbl::HashMap<String, usize>,
     /// The files that have each key and each id, one item for each file, in item order
     /// (headings are no files). A sync conflict's copy is a second file with one key and one
     /// id; `by_key` and `by_id` hold only the last, so only these say whether one file has it.
-    key_files: HashMap<String, Vec<usize>>,
-    id_files: HashMap<Uuid, Vec<usize>>,
-    spells: Vec<usize>,
-    creatures: Vec<usize>,
+    key_files: imbl::HashMap<String, Vec<usize>>,
+    id_files: imbl::HashMap<Uuid, Vec<usize>>,
+    spells: Arc<Vec<usize>>,
+    creatures: Arc<Vec<usize>>,
     /// Lower-case file stems and paths in the campaign, as Obsidian finds a link's target.
-    files: HashMap<String, Vec<usize>>,
+    files: imbl::HashMap<String, Vec<usize>>,
     /// Every name a note link can use for an item, in item order: its lower-case name, file
     /// stem and path, and its aliases. Headings are not link names.
-    link_names: HashMap<String, Vec<usize>>,
+    link_names: imbl::HashMap<String, Vec<usize>>,
     /// Every item by its lower-case name, in item order: a bold name opens the one item of its
     /// words (`card::Destination::bold_name`).
-    by_lower: HashMap<String, Vec<usize>>,
+    by_lower: imbl::HashMap<String, Vec<usize>>,
     /// Different for each index this process loads, so a cache of its answers can tell when
     /// the index changed.
     generation: u64,
@@ -649,32 +677,34 @@ pub struct ContentIndex {
     /// What the World notes still need (`world::checks`), made with the index on its own
     /// thread, so a page takes them with no work in proportion to the notes.
     world_checks: Arc<world::checks::Checks>,
+    pub stories: world::stories::Stories,
     /// Creatures' Spellcasting resolved through this index. The index never changes, so it
     /// keeps them until it is replaced.
     spell_cache: crate::library::spells::SpellCache,
     /// The campaign's images, for an embed in a note the live reader draws.
-    images: world::Images,
+    images: Arc<world::Images>,
     /// Plain world notes and world entries.
-    world: Vec<usize>,
-    mentions: HashMap<Uuid, Vec<Mention>>,
+    world: Arc<Vec<usize>>,
+    mentions: imbl::HashMap<Uuid, Vec<Mention>>,
     /// The targets' names and keys the mentions were found by, kept so that a changed note's
     /// mentions are found again from its own text (`world_note_changed`).
     mention_matcher: Arc<MentionMatcher>,
     /// What each world entry is part of: each group's name as written, and the group when
     /// found.
-    groups: HashMap<Uuid, Vec<(String, Option<usize>)>>,
+    groups: imbl::HashMap<Uuid, Vec<(String, Option<usize>)>>,
     /// The world entries that are part of each entry.
-    members: HashMap<Uuid, Vec<usize>>,
+    members: imbl::HashMap<Uuid, Vec<usize>>,
     /// The world entries whose place (`In`) is each entry, in World order.
-    inside: HashMap<Uuid, Vec<usize>>,
+    inside: imbl::HashMap<Uuid, Vec<usize>>,
+    residents: imbl::HashMap<Uuid, Vec<usize>>,
     /// The dated entries that concern each entry, oldest first.
-    history: HashMap<Uuid, Vec<usize>>,
+    history: imbl::HashMap<Uuid, Vec<usize>>,
     /// World entries whose `In` chain leads back to themselves, each with its loop (in
     /// `place_loops`) and its place in it. Each one's list row shows `Place loop`; its reader
     /// shows the loop's warning (`place_loop_words`), made only when asked.
-    place_loop: HashMap<Uuid, (usize, usize)>,
+    place_loop: imbl::HashMap<Uuid, (usize, usize)>,
     /// Each place loop's notes, in `In` order.
-    place_loops: Vec<Vec<usize>>,
+    place_loops: Arc<Vec<Vec<usize>>>,
     /// The stamp of each file this index read, taken with its read (`FilesSeen`).
     files_seen: FilesSeen,
     pub errors: Vec<String>,
@@ -682,7 +712,7 @@ pub struct ContentIndex {
     loot: std::sync::OnceLock<Arc<splat_campaign::loot::Sources>>,
     /// Each World note's link problems in its list row's words, found the first time a result
     /// row asks. Any file change makes a new index, so this starts empty again (round 26 AE2).
-    link_problems: std::sync::OnceLock<HashMap<usize, String>>,
+    link_problems: std::sync::OnceLock<imbl::HashMap<usize, String>>,
     /// Each World note's fault, the one record its list row, the header's count and the count's
     /// menu read. Found the first time a page asks; a file change makes a new index (FI2).
     note_faults: std::sync::OnceLock<world::NoteFaults>,
@@ -693,12 +723,12 @@ pub struct ContentIndex {
     pub duplicate_world: BTreeMap<String, Vec<String>>,
     /// World notes whose name another World note also has, found once when the index loads, so
     /// a result or a chooser names their folder without a search on each frame.
-    shared_world_names: HashSet<usize>,
+    shared_world_names: Arc<HashSet<usize>>,
     /// Each session note's name as the Sessions page shows it (`sessions::Note::label`:
     /// `Session 1: The Crossing`), by the lower-case link that opens it (`session_names`). Read
     /// when the index loads; a file change, or a session's new number or title
     /// (`Sessions::refresh`), makes a new index (round 28 FC8).
-    session_names: HashMap<String, String>,
+    session_names: Arc<HashMap<String, String>>,
     /// The items' words, for a search (`search`): made with the items, as the index is made
     /// again on each change of the content.
     words: matching::SearchIndex,
@@ -709,22 +739,22 @@ pub struct ContentIndex {
     bodies: Arc<crate::body_search::Bodies>,
     /// The items of each section, by its label in lower case: a search for a section's name
     /// finds its items (`search`).
-    sections: HashMap<String, Vec<usize>>,
+    sections: imbl::HashMap<String, Vec<usize>>,
     /// The world notes' words, made from the World list itself (`world`: a document is a place
     /// in it), so the World list's search reads only world notes (`world_groups`).
     world_words: matching::LiteralIndex,
     /// The World notes' facts (type, status, tags), by their place in `world`, and the index of
     /// them, made with `world_words`: the World filter's choices and its matches read these,
     /// not the notes (`world_groups_filtered`, `world_choices`).
-    world_facets: Vec<creature_filter::Facets>,
-    world_facts: creature_filter::FactIndex,
+    world_facets: imbl::Vector<creature_filter::Facets>,
+    world_facts: Arc<creature_filter::FactIndex>,
     /// How many World notes have each fact's value, kept so a changed note counts out and in.
-    world_counts: creature_filter::Counts,
+    world_counts: Arc<creature_filter::Counts>,
     /// The World filter's choices, sorted from the counts: the open menu reads them.
     world_choices: Arc<creature_filter::Choices>,
     /// Every item's exact names (`exact_names`), made with the search's index: whether a typed
     /// name is new is one look-up, not a walk of the items.
-    exact_names: HashSet<String>,
+    exact_names: Arc<HashSet<String>>,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -802,6 +832,16 @@ impl Item {
             typed.creature(&self.lower, words)
         } else {
             typed.name_with_words(&self.lower, words)
+        }
+    }
+
+    fn spelling(&self, words: &mut crate::spelling::Vocabulary, add: bool) {
+        if !self.is_builtin()
+            && (!self.private
+                || self.in_world()
+                || matches!(self.entry.kind.as_str(), "creature" | "character"))
+        {
+            words.change(&self.entry, !self.private, add);
         }
     }
 
@@ -896,10 +936,107 @@ impl Item {
     }
 
     fn file_keys(&self) -> [String; 2] {
-        let path = self.entry.path.trim_end_matches(".md").to_lowercase();
-        let stem = path.rsplit('/').next().unwrap_or(&path).to_owned();
-        [stem, path]
+        file_keys(&self.entry.path)
     }
+}
+
+fn file_keys(path: &str) -> [String; 2] {
+    let path = splat::content::links::fold(path.trim_end_matches(".md"));
+    let stem = path.rsplit('/').next().unwrap_or(&path).to_owned();
+    [stem, path]
+}
+
+/// The file part of a World field's wiki link. Its label is never a fallback name.
+fn world_file(raw: &str) -> Option<String> {
+    let link = raw.strip_prefix("[[")?.strip_suffix("]]")?;
+    Some(
+        link.split(['|', '#'])
+            .next()?
+            .trim()
+            .trim_end_matches(".md")
+            .to_lowercase(),
+    )
+}
+
+/// World fields look for campaign files and aliases before package files. A plain
+/// note or an ambiguous campaign link also hides a package file of that name.
+fn world_files(catalogue: &Catalogue) -> HashMap<String, Option<Uuid>> {
+    let mut campaign = HashMap::new();
+    let mut packages = HashMap::new();
+    if let Some(folder) = &catalogue.campaign_files {
+        for path in folder.other_paths() {
+            for key in file_keys(path) {
+                campaign.insert(key, None);
+            }
+        }
+    }
+    for item in catalogue
+        .entries
+        .values()
+        .chain(catalogue.duplicate_world())
+    {
+        let entry = &item.entry;
+        let map = if item.private {
+            &mut campaign
+        } else {
+            &mut packages
+        };
+        let aliases = world::aliases(entry)
+            .into_iter()
+            .filter(|_| item.private)
+            .map(splat::content::links::fold);
+        for key in file_keys(&entry.path).into_iter().chain(aliases) {
+            let found = map.entry(key).or_insert(Some(entry.id));
+            if *found != Some(entry.id) {
+                *found = None;
+            }
+        }
+    }
+    packages.extend(campaign);
+    packages
+}
+
+/// World entries with a Stat block, including broken links and copies. The value
+/// supplies the label to show when the selected creature cannot join the fight.
+pub fn world_stat_blocks(
+    catalogue: &Catalogue,
+) -> impl Iterator<Item = (&IndexedEntry, &serde_yaml_ng::Value, Option<Uuid>)> {
+    let files = std::cell::OnceCell::new();
+    catalogue
+        .entries
+        .values()
+        .chain(catalogue.duplicate_world())
+        .filter_map(move |item| {
+            let npc = &item.entry;
+            if npc.kind != "world" {
+                return None;
+            }
+            let value = npc.fields.get("splat_world")?.get("creature")?;
+            let id = if let Some(raw) = value.as_str() {
+                if raw.trim().is_empty() {
+                    return None;
+                }
+                if let Some(key) = world_file(raw) {
+                    files
+                        .get_or_init(|| world_files(catalogue))
+                        .get(&key)
+                        .copied()
+                        .flatten()
+                } else {
+                    let matches = catalogue
+                        .links()
+                        .named(raw, |entry| entry.name.eq_ignore_ascii_case(raw));
+                    match matches.as_slice() {
+                        [entry] => Some(entry.id),
+                        _ => None,
+                    }
+                }
+            } else {
+                let reference = serde_yaml_ng::from_value(value.clone()).ok()?;
+                catalogue.resolve_ref(&reference).ok()
+            };
+            Some((item, value, id))
+        })
 }
 
 /// Each session note's name as the Sessions page shows it (`sessions::Note::label`, round 28
@@ -943,36 +1080,32 @@ fn session_names<'a>(
 pub enum Changed {
     #[default]
     Nothing,
-    /// These files of this campaign (paths from its folder), written by Splat: notes, and
-    /// images it saved or removed (`ContentIndex::follow_image`).
-    Notes(Uuid, BTreeSet<String>),
-    /// Anything: the index is read again from every file.
+    /// Each written file, by its owner and path within that owner.
+    Notes(BTreeSet<crate::library::FileId>),
+    /// A folder or a change that can affect the whole catalogue.
     Everything,
 }
 
 impl Changed {
-    /// One file of one campaign.
     pub fn note(campaign: Uuid, path: &str) -> Self {
-        Self::Notes(campaign, BTreeSet::from([path.to_owned()]))
+        Self::file(crate::library::OwnerKey::Campaign(campaign), path)
     }
 
-    /// This change and `other`: the files of both, or everything when they are of two
-    /// campaigns or either is everything.
+    pub fn file(owner: crate::library::OwnerKey, path: &str) -> Self {
+        Self::Notes(BTreeSet::from([(owner, path.to_owned())]))
+    }
+
     pub fn add(&mut self, other: Changed) {
-        *self = match (std::mem::take(self), other) {
-            (Self::Everything, _) | (_, Self::Everything) => Self::Everything,
-            (Self::Nothing, other) | (other, Self::Nothing) => other,
-            (Self::Notes(campaign, mut paths), Self::Notes(other, more)) if campaign == other => {
-                paths.extend(more);
-                Self::Notes(campaign, paths)
-            }
-            (Self::Notes(..), Self::Notes(..)) => Self::Everything,
-        };
+        match (&mut *self, other) {
+            (_, Self::Nothing) | (Self::Everything, _) => {}
+            (Self::Notes(files), Self::Notes(more)) => files.extend(more),
+            (_, change) => *self = change,
+        }
     }
 }
 
 /// What changed from one index to the next, for a page that keeps what it made from the index:
-/// these World notes changed in the index of generation `since`, and nothing else; or anything.
+/// these World notes changed since the previous generation, or the list may have moved.
 /// A page whose index is not `since` takes everything (`ContentIndex::changed_since`).
 #[derive(Clone, Debug, Default, PartialEq)]
 enum IndexChange {
@@ -991,6 +1124,12 @@ enum IndexChange {
 fn note_words(item: &Item, add: &mut dyn FnMut(&str)) {
     add(&item.lower);
     add(item.lower_body.as_str());
+}
+
+/// Directory paths are searchable only in World. Keep Lookup ranking unchanged.
+fn world_words(item: &Item, add: &mut dyn FnMut(&str)) {
+    note_words(item, add);
+    add(&item.entry.path.to_lowercase());
 }
 
 /// The words a file's rename finds a linking note by (`linking_candidates`): a campaign file's
@@ -1067,7 +1206,7 @@ fn identity(
 ) -> (
     (Uuid, &str, &str, &str, Option<&String>, Vec<&str>),
     (
-        Option<&serde_yaml_ng::Value>,
+        [Option<&serde_yaml_ng::Value>; 2],
         Vec<&serde_yaml_ng::Value>,
         world::WorldType,
         &str,
@@ -1092,7 +1231,7 @@ fn identity(
             world::aliases(&item.entry),
         ),
         (
-            world("in"),
+            [world("in"), world("home")],
             world::part_of(&item.entry),
             world::world_type(&item.entry),
             item.lower.as_str(),
@@ -1150,6 +1289,7 @@ fn entry_item(entry: Entry, from: ItemSource) -> Item {
         reading: std::sync::OnceLock::new(),
         first_line: std::sync::OnceLock::new(),
         properties: None,
+        headings: Vec::new(),
         duplicate_identity: from.duplicate_identity,
         lower: entry.name.to_lowercase(),
         subtitle: if from.duplicate_identity {
@@ -1184,6 +1324,7 @@ fn entry_item(entry: Entry, from: ItemSource) -> Item {
             Vec::new()
         },
         source_text: None,
+        reminders: Vec::new(),
         entry,
     }
 }
@@ -1198,6 +1339,16 @@ fn finish_world_entry(
     session_names: &HashMap<String, String>,
 ) {
     item.source_text = text.map(text_hash);
+    if world::stories::is_story(item)
+        && let Some(text) = text
+    {
+        item.reminders = world::stories::read(text);
+    }
+    if item.private {
+        item.headings = world::headings(&item.entry.body);
+        item.headings
+            .retain(|heading| !heading.eq_ignore_ascii_case(&item.entry.name));
+    }
     item.entry.body =
         world::with_named_links_keeping_embeds(&item.entry.body, images, session_names).into();
 }
@@ -1229,10 +1380,12 @@ fn note_items(
         lower_body,
         lines: Vec::new(),
         source_text: None,
+        reminders: Vec::new(),
         revision: design::memo::Revised::new(()).revision(),
         reading: std::sync::OnceLock::new(),
         first_line: std::sync::OnceLock::new(),
         properties: None,
+        headings: Vec::new(),
         entry,
     };
     // The reader already shows the name as the title.
@@ -1336,7 +1489,7 @@ impl ContentIndex {
         let now = walk_stamps(&self.modules, self.campaign.as_ref());
         match self.files_changed(&self.files_seen.changed(&now)) {
             Changed::Nothing => Ok(Arc::clone(self)),
-            Changed::Notes(_, paths) => self.followed(&paths).map(Arc::new),
+            Changed::Notes(files) => self.follow_files(&files).map(Arc::new),
             Changed::Everything => {
                 Self::load_after(&self.modules, self.campaign.as_ref(), Some(self)).map(Arc::new)
             }
@@ -1540,6 +1693,7 @@ impl ContentIndex {
                 if item.entry.kind == "world" {
                     let text = read
                         .get(item.entry.path.as_str())
+                        .filter(|_| item.private)
                         .filter(|read| {
                             read.name == item.entry.name
                                 && (std::ptr::eq::<serde_yaml_ng::Mapping>(
@@ -1575,7 +1729,7 @@ impl ContentIndex {
             campaign: campaign.cloned(),
             timeline_folder,
             modules: modules.to_vec(),
-            usable,
+            usable: usable.map(|ids| ids.into_iter().collect()),
             package_owners: catalogue
                 .entries
                 .iter()
@@ -1597,10 +1751,26 @@ impl ContentIndex {
                 .chain(property_faults)
                 .collect(),
             generation: next_generation(),
-            images,
+            images: Arc::new(images),
             ..Default::default()
         };
+        // The catalogue includes reference pages that have no Lookup row.
+        index.spelling = crate::spelling::Vocabulary::builtin(
+            catalogue
+                .entries
+                .values()
+                .filter(|e| Some(e.owner) == builtin && !e.private)
+                .map(|e| &e.entry),
+        );
+        for record in catalogue
+            .entries
+            .values()
+            .filter(|e| !e.private && Some(e.owner) != builtin && e.entry.kind == "reference")
+        {
+            index.spelling.change(&record.entry, true, true);
+        }
         for (position, item) in items.iter().enumerate() {
+            item.spelling(&mut index.spelling, true);
             index.by_id.insert(item.entry.id, position);
             index
                 .by_lower
@@ -1626,10 +1796,10 @@ impl ContentIndex {
                 }
             }
             if item.entry.kind == "spell" {
-                index.spells.push(position);
+                Arc::make_mut(&mut index.spells).push(position);
             }
             if item.entry.kind == "creature" {
-                index.creatures.push(position);
+                Arc::make_mut(&mut index.creatures).push(position);
             }
             let heading = matches!(item.source, Source::Heading(..));
             if !heading {
@@ -1652,7 +1822,7 @@ impl ContentIndex {
                 }
             }
             if item.in_world() {
-                index.world.push(position);
+                Arc::make_mut(&mut index.world).push(position);
             }
         }
         if let Some(campaign) = campaign {
@@ -1663,6 +1833,27 @@ impl ContentIndex {
                 .collect();
         }
         index.items = items.into_iter().map(Arc::new).collect();
+        index.link_generation = index.generation;
+        index.locations = Arc::new(
+            index
+                .items
+                .iter()
+                .enumerate()
+                .filter_map(|(at, item)| {
+                    if item.is_heading() || item.is_builtin() {
+                        return None;
+                    }
+                    let owner = if item.private {
+                        crate::library::OwnerKey::Campaign(campaign?.id)
+                    } else {
+                        crate::library::OwnerKey::Package(
+                            *index.package_owners.get(&item.entry.id)?,
+                        )
+                    };
+                    Some(((owner, item.entry.path.clone()), at))
+                })
+                .collect(),
+        );
         index.index_words();
         let roots: HashMap<_, _> = modules.iter().map(|m| (m.id, m.path.as_path())).collect();
         index.bodies = Arc::new(crate::body_search::Bodies::new(
@@ -1678,10 +1869,10 @@ impl ContentIndex {
                 Some((at, root, &item.entry))
             }),
         ));
-        index.shared_world_names = index.find_shared_world_names();
-        index.session_names = session_names;
+        index.shared_world_names = Arc::new(index.find_shared_world_names());
+        index.session_names = Arc::new(session_names);
         let matcher = MentionMatcher::new(&index);
-        index.mentions = index.mentions_with(&matcher);
+        index.mentions = index.mentions_with(&matcher).into_iter().collect();
         index.mention_matcher = Arc::new(matcher);
         // Relations and history are read once, so a reader does no search on each frame.
         // Each World note's place, read once: the places inside each note and the place
@@ -1693,7 +1884,14 @@ impl ContentIndex {
                 index.inside.entry(id).or_default().push(at);
             }
         }
-        for at in index.world.clone() {
+        for &at in index.world.iter() {
+            if let Some(home) = index.world_target(&index.items[at].entry, "home") {
+                index
+                    .residents
+                    .entry(index.items[home].entry.id)
+                    .or_default()
+                    .push(at);
+            }
             let groups = index.find_groups(&index.items[at].entry);
             for group in groups.iter().filter_map(|(_, group)| *group) {
                 if group != at {
@@ -1705,7 +1903,7 @@ impl ContentIndex {
                 index.groups.insert(index.items[at].entry.id, groups);
             }
         }
-        for at in index.world.clone() {
+        for &at in index.world.iter() {
             let id = index.items[at].entry.id;
             let history = index.find_history(id);
             if !history.is_empty() {
@@ -1715,7 +1913,15 @@ impl ContentIndex {
         index.find_place_loops(&parents);
         index.world_lists = Arc::new(WorldLists::follow(before.map(Self::world_lists), &index));
         index.world_checks = Arc::new(world::checks::run(&index));
+        let mut stories = world::stories::Stories::default();
+        for &at in index.world_pages() {
+            stories.changed(&index, at);
+        }
+        index.stories = stories;
         index.files_seen = FilesSeen::around(stamps_before, &walk_stamps(modules, campaign));
+        if let Some(previous) = before {
+            previous.compare_link_targets(&mut index);
+        }
         Ok(index)
     }
 
@@ -1737,27 +1943,30 @@ impl ContentIndex {
             matching::LiteralIndex::new(items.len(), |at, add| link_texts(&items[at], add));
         let world = &self.world;
         self.world_words = matching::LiteralIndex::new(world.len(), |doc, add| {
-            note_words(&items[world[doc]], add)
+            world_words(&items[world[doc]], add)
         });
         self.world_facets = world
             .iter()
             .map(|&at| world::facets(&items[at].entry))
             .collect();
-        self.world_facts = creature_filter::FactIndex::new(
+        self.world_facts = Arc::new(creature_filter::FactIndex::new(
             self.world_facets
                 .iter()
                 .enumerate()
                 .map(|(doc, facets)| (doc as u32, facets)),
-        );
-        self.world_counts = creature_filter::Counts::default();
+        ));
+        let mut counts = creature_filter::Counts::default();
         for facets in &self.world_facets {
-            self.world_counts.add(facets, true);
+            counts.add(facets, true);
         }
+        self.world_counts = Arc::new(counts);
         self.world_choices = Arc::new(self.world_counts.choices());
-        self.exact_names = items
-            .iter()
-            .flat_map(|item| exact_names(&item.entry.name))
-            .collect();
+        self.exact_names = Arc::new(
+            items
+                .iter()
+                .flat_map(|item| exact_names(&item.entry.name))
+                .collect(),
+        );
         self.sections.clear();
         for (at, item) in items.iter().enumerate() {
             if item.searched() {
@@ -1778,57 +1987,96 @@ impl ContentIndex {
         }
     }
 
-    /// What the next index must take in for `files`, found changed on disk by the files check:
-    /// a campaign note is followed (`follow_step` decides how); any other file (a package's, a
-    /// run file, an image) loads every file again.
+    /// The same file identity for a change found on disk as for an edit in Splat.
     fn files_changed(&self, files: &[PathBuf]) -> Changed {
+        use crate::library::OwnerKey;
         let mut changed = Changed::Nothing;
         for file in files {
-            let note = self.campaign.as_ref().and_then(|campaign| {
-                let relative = file.strip_prefix(&campaign.path).ok()?;
-                let words: Vec<&str> = relative
-                    .components()
-                    .map(|part| part.as_os_str().to_str())
-                    .collect::<Option<_>>()?;
-                splat::content::is_note_file(file)
-                    .then(|| Changed::note(campaign.id, &words.join("/")))
-            });
-            match note {
-                Some(note) => changed.add(note),
-                None => return Changed::Everything,
+            let mut roots = self
+                .campaign
+                .iter()
+                .map(|c| (OwnerKey::Campaign(c.id), &c.path))
+                .chain(
+                    self.modules
+                        .iter()
+                        .map(|m| (OwnerKey::Package(m.id), &m.path)),
+                )
+                .filter_map(|(owner, root)| Some((owner, file.strip_prefix(root).ok()?)));
+            let Some((owner, relative)) = roots.next() else {
+                return Changed::Everything;
+            };
+            if roots.next().is_some() || !splat::content::is_note_file(file) {
+                return Changed::Everything;
             }
+            let Some(path) = relative.to_str() else {
+                return Changed::Everything;
+            };
+            changed.add(Changed::file(
+                owner,
+                &path.replace(std::path::MAIN_SEPARATOR, "/"),
+            ));
         }
         changed
     }
 
-    /// The next index after Splat wrote the campaign files at `paths`: this one with each
-    /// changed World note followed in its tables (`world_note_changed`), or a new load when one
-    /// change is of a kind the tables cannot follow (`follow_step`). Only the changed files are
-    /// read; the rest of the index is copied (`copy_for_change`).
     pub fn followed(&self, paths: &BTreeSet<String>) -> Result<Self, String> {
+        let campaign = self.campaign.as_ref().ok_or("No campaign is open.")?;
+        self.follow_files(
+            &paths
+                .iter()
+                .map(|path| {
+                    (
+                        crate::library::OwnerKey::Campaign(campaign.id),
+                        path.clone(),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    /// Follow a batch against the last snapshot. If any file affects other entries' identities
+    /// or the campaign's choices, rebuild once from disk for the whole batch.
+    fn follow_files(&self, files: &BTreeSet<crate::library::FileId>) -> Result<Self, String> {
+        use crate::library::OwnerKey;
         let mut next = self.copy_for_change();
         let mut changed = Vec::new();
-        for path in paths {
-            if world::is_image(path) {
+        for (owner, path) in files {
+            if let OwnerKey::Campaign(id) = owner
+                && self.campaign.as_ref().is_some_and(|c| c.id == *id)
+                && world::is_image(path)
+            {
                 next.follow_image(path);
                 continue;
             }
-            match next.follow_step(path) {
+            match next.follow_step(*owner, path) {
                 FollowStep::Patch {
                     at,
                     item,
                     errors,
                     seen: (file, stamp),
                 } => {
-                    next.world_note_changed(at, *item, errors);
-                    changed.push(at);
+                    next.items[at].spelling(&mut next.spelling, false);
+                    item.spelling(&mut next.spelling, true);
+                    if item.in_world() {
+                        next.world_note_changed(at, *item, errors);
+                        changed.push(at);
+                    } else {
+                        if item.is_campaign_file() {
+                            next.link_words.replace(at, |add| link_texts(&item, add));
+                        }
+                        Arc::make_mut(&mut next.bodies).change(at, Some(&item.entry));
+                        next.items[at] = Arc::new(*item);
+                    }
                     // Only the file read here gets a new stamp: another file that changed
                     // keeps its old one, so the next files check still follows it.
                     next.files_seen.read(file, stamp);
                 }
                 reload => {
-                    if let FollowStep::ReloadNote { at, item, .. } = reload {
-                        // Only the property cache and the picker lists are reused.
+                    if let FollowStep::ReloadNote { at, item, .. } = reload
+                        && item.properties.is_some()
+                    {
+                        // A plain note keeps its path and id. Carry its parsed properties
+                        // into the scan without changing which links the old index resolves.
                         next.items[at] = Arc::from(item);
                     }
                     return Self::load_after(&self.modules, self.campaign.as_ref(), Some(&next));
@@ -1841,7 +2089,6 @@ impl ContentIndex {
             since: self.generation,
             at: changed,
         };
-        next.world_checks = Arc::new(world::checks::run(&next));
         Ok(next)
     }
 
@@ -1853,23 +2100,26 @@ impl ContentIndex {
             return;
         };
         let file = campaign.path.join(path);
-        self.images.remove(path);
+        Arc::make_mut(&mut self.images).remove(path);
         if file.is_file() {
-            self.images.add(path, file);
+            Arc::make_mut(&mut self.images).add(path, file);
         }
     }
 
-    /// This index as the start of the next one: the items are shared, each table is copied, and
-    /// what was found for this index alone (its generation, its caches) starts again. Every
-    /// field is named, so a new table must say here how it follows a change.
+    /// Start a snapshot with shared items and persistent maps. Only the branches a patch
+    /// changes are copied. Name every field so a new table must say how it follows a change.
     fn copy_for_change(&self) -> Self {
         let Self {
             campaign,
             timeline_folder,
             modules,
             items,
+            locations,
+            link_generation: _,
+            changed_links: _,
             usable,
             package_owners,
+            spelling,
             by_id,
             by_key,
             key_files,
@@ -1881,7 +2131,8 @@ impl ContentIndex {
             by_lower,
             generation: _,
             change: _,
-            world_checks: _,
+            world_checks,
+            stories,
             world_lists,
             spell_cache: _,
             images,
@@ -1891,6 +2142,7 @@ impl ContentIndex {
             groups,
             members,
             inside,
+            residents,
             history,
             place_loop,
             place_loops,
@@ -1919,8 +2171,12 @@ impl ContentIndex {
             timeline_folder: timeline_folder.clone(),
             modules: modules.clone(),
             items: items.clone(),
+            locations: Arc::clone(locations),
+            link_generation: self.link_generation,
+            changed_links: self.changed_links.clone(),
             usable: usable.clone(),
             package_owners: package_owners.clone(),
+            spelling: spelling.clone(),
             by_id: by_id.clone(),
             by_key: by_key.clone(),
             key_files: key_files.clone(),
@@ -1931,14 +2187,14 @@ impl ContentIndex {
             link_names: link_names.clone(),
             by_lower: by_lower.clone(),
             generation: next_generation(),
-            // `followed` says what changed and makes the checks again once its notes are in.
+            // The batch records its changed World positions after applying every edit.
             change: IndexChange::Everything,
-            world_checks: Arc::default(),
+            world_checks: Arc::clone(world_checks),
+            stories: stories.clone(),
             // Made from the notes' names, paths and types and the creatures' owners, which a
             // patch keeps (`identity`).
             world_lists: Arc::clone(world_lists),
-            // Resolved through the creatures, which a World note's change does not touch; a
-            // new cache is the simple, safe start.
+            // A changed creature or spell may affect any cached resolution.
             spell_cache: crate::library::spells::SpellCache::default(),
             images: images.clone(),
             world: world.clone(),
@@ -1947,6 +2203,7 @@ impl ContentIndex {
             groups: groups.clone(),
             members: members.clone(),
             inside: inside.clone(),
+            residents: residents.clone(),
             history: history.clone(),
             place_loop: place_loop.clone(),
             place_loops: place_loops.clone(),
@@ -1973,34 +2230,55 @@ impl ContentIndex {
         }
     }
 
-    /// The one decision for a changed campaign file: follow it note by note, or load again.
-    /// It follows a campaign World note (a Splat note of kind `world`, or a plain World note)
-    /// whose identity, names, place, groups, type and headings stay (`identity`), read as the
-    /// load reads it. Anything else, and any case not named here, is a full load.
-    fn follow_step(&self, path: &str) -> FollowStep {
+    /// Reuse session storage resolved by the load. A manifest or registration change
+    /// always goes through a new load, which resolves the setting again.
+    fn follow_step(&self, owner: crate::library::OwnerKey, path: &str) -> FollowStep {
+        use crate::library::OwnerKey;
         use FollowStep::FullLoad;
-        let Some(campaign) = &self.campaign else {
-            return FullLoad("no campaign");
+        let root = match owner {
+            OwnerKey::Campaign(id) => self
+                .campaign
+                .as_ref()
+                .filter(|c| c.id == id)
+                .map(|c| &c.path),
+            OwnerKey::Package(id) => self.modules.iter().find(|m| m.id == id).map(|m| &m.path),
+            OwnerKey::Builtin => None,
         };
-        // A second copy of a note shares answers between two files.
-        if !self.duplicate_world.is_empty() || !self.mention_matcher.shared_ids.is_empty() {
-            return FullLoad("a second copy of a note");
+        let Some(root) = root else {
+            return FullLoad("the owner changed");
+        };
+        let Ok(file) = crate::library::note_path(root, path) else {
+            return FullLoad("the file is no longer inside its registered folder");
+        };
+        // A nested package or two registrations can put one file under two owners.
+        if self
+            .campaign
+            .iter()
+            .map(|c| &c.path)
+            .chain(self.modules.iter().map(|m| &m.path))
+            .filter(|folder| file.starts_with(folder))
+            .nth(1)
+            .is_some()
+        {
+            return FullLoad("the file belongs to more than one folder");
         }
-        let Some(at) = self
-            .at_path(path)
-            .filter(|&at| self.items[at].entry.path == path)
-        else {
+        let sessions = self
+            .timeline_folder
+            .clone()
+            .unwrap_or_else(|| root.join(crate::session_notes::DEFAULT_FOLDER));
+        if matches!(owner, OwnerKey::Campaign(_)) && file.starts_with(&sessions) {
+            return FullLoad("a note in the sessions folder");
+        }
+        let Some(&at) = self.locations.get(&(owner, path.to_owned())) else {
             return FullLoad("a file the index has no note for");
         };
         let old = &self.items[at];
-        if !old.in_world() || !old.private || old.is_heading() || old.duplicate_identity {
-            return FullLoad("not a campaign World note");
-        }
-        let sessions = crate::session_notes::folder(campaign)
-            .unwrap_or_else(|_| campaign.path.join(crate::session_notes::DEFAULT_FOLDER));
-        let file = campaign.path.join(path);
-        if file.starts_with(&sessions) {
-            return FullLoad("a note in the sessions folder");
+        if old.duplicate_identity
+            || (old.in_world()
+                && (!self.duplicate_world.is_empty()
+                    || !self.mention_matcher.shared_ids.is_empty()))
+        {
+            return FullLoad("a second copy of a note");
         }
         let before = world::Stamp::of(&file);
         let Ok(text) = std::fs::read_to_string(&file) else {
@@ -2017,14 +2295,23 @@ impl ContentIndex {
                 let Ok(mut entry) = Entry::parse(path, &text) else {
                     return FullLoad("the note does not read");
                 };
-                if entry.kind != "world"
+                // The campaign reader converts old Roster tables before it indexes their rows.
+                if old.private
+                    && entry
+                        .flags
+                        .iter()
+                        .any(|flag| flag.kind == splat::content::layout::FlagKind::FormerRoster)
+                {
+                    return FullLoad("the campaign reader must convert this roster");
+                }
+                if entry.kind != old.entry.kind
                     || entry.fields.values().any(has_link_mapping)
                     || !self
                         .files_with_id(entry.id)
                         .iter()
                         .all(|&other| other == at)
                 {
-                    return FullLoad("the note is no longer a plain World entry");
+                    return FullLoad("the entry changed kind or needs a catalogue resolution");
                 }
                 splat::content::list_formats::resolve(
                     &mut entry,
@@ -2034,19 +2321,27 @@ impl ContentIndex {
                 let mut item = entry_item(
                     entry,
                     ItemSource {
-                        owner: CAMPAIGN_OWNER.to_owned(),
-                        private: true,
+                        owner: old.owner.clone(),
+                        private: old.private,
                         builtin: false,
                         duplicate_identity: false,
                         session_names: &self.session_names,
                     },
                 );
-                finish_world_entry(&mut item, Some(&text), &self.images, &self.session_names);
+                if item.entry.kind == "world" && self.campaign.is_some() {
+                    finish_world_entry(
+                        &mut item,
+                        old.private.then_some(text.as_str()),
+                        &self.images,
+                        &self.session_names,
+                    );
+                }
                 (item, Vec::new())
             }
             Source::Note(Role::World) if !splat_note => {
-                let Some(note) = world::plain_note(&campaign.path, &sessions, &file, Some(self))
-                    .filter(|note| note.role == Role::World && note.path == path)
+                let Some(note) =
+                    world::plain_note(root, &sessions, &file, Some(self), || Some(text))
+                        .filter(|note| note.role == Role::World && note.path == path)
                 else {
                     return FullLoad("the file is no longer a plain World note");
                 };
@@ -2103,7 +2398,12 @@ impl ContentIndex {
                 "the date of an event changed, which moves rows in date order",
             );
         }
-        if identity(old) != identity(&item) {
+        if identity(old) != identity(&item)
+            || splat::content::links::names_of(&old.entry)
+                != splat::content::links::names_of(&item.entry)
+            || splat::content::links::copy_origin(&old.entry)
+                != splat::content::links::copy_origin(&item.entry)
+        {
             return reload(
                 item,
                 "its identity, names, place, groups, type or headings changed",
@@ -2133,7 +2433,7 @@ impl ContentIndex {
         if old.searched() {
             self.words.replace(at, |add| note_words(&item, add));
         }
-        self.world_words.replace(doc, |add| note_words(&item, add));
+        self.world_words.replace(doc, |add| world_words(&item, add));
         self.link_words.replace(at, |add| link_texts(&item, add));
         // Its facts, their postings and their counts.
         let facets = world::facets(&item.entry);
@@ -2142,22 +2442,32 @@ impl ContentIndex {
             reason = "the documents of the index are numbered in u32 (`FactIndex`)"
         )]
         let number = doc as u32;
-        self.world_facts
-            .apply(number, Some(&self.world_facets[doc]), Some(&facets));
-        self.world_counts.add(&self.world_facets[doc], false);
-        self.world_counts.add(&facets, true);
-        self.world_choices = Arc::new(self.world_counts.choices());
-        self.world_facets[doc] = facets;
+        if self.world_facets[doc] != facets {
+            Arc::make_mut(&mut self.world_facts).apply(
+                number,
+                Some(&self.world_facets[doc]),
+                Some(&facets),
+            );
+            Arc::make_mut(&mut self.world_counts).add(&self.world_facets[doc], false);
+            Arc::make_mut(&mut self.world_counts).add(&facets, true);
+            self.world_choices = Arc::new(self.world_counts.choices());
+            self.world_facets[doc] = facets;
+        }
         // Its mentions of other notes: what its old text made, out; what its new text makes, in.
         let matcher = Arc::clone(&self.mention_matcher);
         let before = matcher.of_source(at, &old, &mut HashMap::new());
         let after = matcher.of_source(at, &item, &mut HashMap::new());
-        let id_of = |target: usize| self.items[matcher.targets[target]].entry.id;
-        let mut named: Vec<Uuid> = before
+        let outgoing: Vec<_> = after
             .iter()
-            .chain(&after)
-            .map(|(target, _)| id_of(*target))
+            .map(|(target, _)| matcher.targets[*target])
             .collect();
+        let targets: Vec<_> = before
+            .iter()
+            .map(|(target, _)| matcher.targets[*target])
+            .chain(outgoing.iter().copied())
+            .collect();
+        let id_of = |target: usize| self.items[matcher.targets[target]].entry.id;
+        let mut named: Vec<Uuid> = targets.iter().map(|&at| self.items[at].entry.id).collect();
         named.sort_unstable();
         named.dedup();
         for id in &named {
@@ -2177,8 +2487,13 @@ impl ContentIndex {
         // note it names or named.
         let event = world::when(&item.entry).is_some();
         self.items[at] = Arc::new(item);
-        let histories = if event { named } else { Vec::new() };
-        for id in histories {
+        let mut checks = std::mem::take(&mut self.world_checks);
+        Arc::make_mut(&mut checks).changed(self, at, &targets, &outgoing);
+        self.world_checks = checks;
+        let mut stories = std::mem::take(&mut self.stories);
+        stories.changed(self, at);
+        self.stories = stories;
+        for id in named.into_iter().filter(|_| event) {
             if !self
                 .position(id)
                 .is_some_and(|place| self.items[place].in_world())
@@ -2192,11 +2507,13 @@ impl ContentIndex {
                 self.history.insert(id, history);
             }
         }
-        // The errors its file gives.
-        let path = self.items[at].entry.path.clone();
-        let prefix = format!("{path}: ");
-        self.errors.retain(|error| !error.starts_with(&prefix));
-        self.errors.extend(errors);
+        // Only plain notes report property errors. A package can have the same relative
+        // path as a campaign file with a read error.
+        if self.items[at].is_world_note() {
+            let prefix = format!("{}: ", self.items[at].entry.path);
+            self.errors.retain(|error| !error.starts_with(&prefix));
+            self.errors.extend(errors);
+        }
         // Its link problems and its fault, where they were found already.
         if self.link_problems.get().is_some() {
             let problems = world::broken_links(&self.items[at], self);
@@ -2384,6 +2701,10 @@ impl ContentIndex {
         self.world_value_target(entry.fields.get("splat_world")?.get(key)?)
     }
 
+    pub fn residents(&self, id: Uuid) -> &[usize] {
+        self.residents.get(&id).map_or(&[], Vec::as_slice)
+    }
+
     /// What this entry is part of: each group's name as written, and the group when found.
     pub(crate) fn groups_of(&self, entry: &Entry) -> &[(String, Option<usize>)] {
         self.groups.get(&entry.id).map_or(&[], Vec::as_slice)
@@ -2420,6 +2741,7 @@ impl ContentIndex {
             .mentions_of(id)
             .into_iter()
             .chain(self.members(id).iter().copied())
+            .chain(self.residents(id).iter().copied())
             .chain(self.inside(&self.items[here].entry))
             .filter(|&at| world::when(&self.items[at].entry).is_some())
             .collect();
@@ -2455,13 +2777,7 @@ impl ContentIndex {
             .as_str()
             .or_else(|| value.get("link").and_then(serde_yaml_ng::Value::as_str));
         if let Some(raw) = raw {
-            if let Some(link) = raw.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
-                let name = link
-                    .split(['|', '#'])
-                    .next()?
-                    .trim()
-                    .trim_end_matches(".md")
-                    .to_lowercase();
+            if let Some(name) = world_file(raw) {
                 // A campaign file first; else any file of that name or path, found among the
                 // items that a link opens by it (`link_names` holds each one's file keys).
                 let matches = self.files.get(&name).cloned().unwrap_or_else(|| {
@@ -2557,7 +2873,7 @@ impl ContentIndex {
                 .or_default() += 1;
         }
         let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
-        for &at in &self.world {
+        for &at in self.world.iter() {
             let item = &self.items[at];
             if item.is_private() {
                 by_name
@@ -2591,7 +2907,7 @@ impl ContentIndex {
         item.properties.as_ref()
     }
 
-    pub(crate) fn shown_name(&self, at: usize) -> String {
+    pub fn shown_name(&self, at: usize) -> String {
         #[cfg(any(test, feature = "test-support"))]
         SHOWN_NAMES.with(|count| count.set(count.get() + 1));
         let entry = &self.items[at].entry;
@@ -2610,7 +2926,7 @@ impl ContentIndex {
     }
 
     /// Whether this world entry's `In` chain leads back to it.
-    pub(crate) fn in_place_loop(&self, id: Uuid) -> bool {
+    pub fn in_place_loop(&self, id: Uuid) -> bool {
         self.place_loop.contains_key(&id)
     }
 
@@ -2667,7 +2983,7 @@ impl ContentIndex {
                             self.place_loop
                                 .insert(self.items[at].entry.id, (number, turn));
                         }
-                        self.place_loops.push(notes);
+                        Arc::make_mut(&mut self.place_loops).push(notes);
                         break;
                     }
                     Seen::Not => {
@@ -2741,8 +3057,12 @@ impl ContentIndex {
     /// headings with the same words, a link finds the first, in Obsidian too.
     pub fn link_to(&self, position: usize) -> String {
         let (at, heading) = self.target_of(position);
+        self.link_to_section(at, heading.as_deref())
+    }
+
+    /// A link to the note at `at`, optionally at one of its headings.
+    pub fn link_to_section(&self, at: usize, heading: Option<&str>) -> String {
         let linked = heading
-            .as_deref()
             .map(crate::note_draft::headings::link_heading_words)
             .filter(|words| !words.is_empty());
         let heading = heading.filter(|_| linked.is_some());
@@ -2767,7 +3087,6 @@ impl ContentIndex {
         }
         .map_or_else(|| item.entry.id.to_string(), str::to_owned);
         let shown = heading
-            .as_deref()
             .unwrap_or(name)
             .split(|c: char| c.is_whitespace() || matches!(c, '|' | '[' | ']'))
             .filter(|word| !word.is_empty())
@@ -2776,14 +3095,18 @@ impl ContentIndex {
         format!("[[{target}{section}|{shown}]]")
     }
 
-    /// Prepare wiki links in any reader, retaining exactly the note's display words.
-    pub fn broken_link_count(&self, body: &str, from: &NoteFile) -> usize {
+    /// The targets counted by the Library header and kept in its reverse index.
+    pub(crate) fn body_links(body: &str) -> Vec<String> {
         let visible = body
             .lines()
             .filter(|line| !presentation::hidden_provenance_line(line))
             .collect::<Vec<_>>()
             .join("\n");
         world::links_in(&visible)
+    }
+
+    pub fn broken_link_count(&self, body: &str, from: &NoteFile) -> usize {
+        Self::body_links(body)
             .into_iter()
             .filter(|target| self.link_is_missing(target, from))
             .count()
@@ -2874,6 +3197,44 @@ impl ContentIndex {
     /// What the World notes still need, made with this index (`world::checks::run`).
     pub fn world_checks(&self) -> &Arc<world::checks::Checks> {
         &self.world_checks
+    }
+
+    /// Compare the two link dictionaries on the loader thread. A link with several
+    /// matches is not broken. Only presence matters to the Library header.
+    fn compare_link_targets(&self, next: &mut Self) {
+        let mut changed = HashSet::new();
+        for (before, after) in [(self, &*next), (&*next, self)] {
+            for name in before.link_names.keys() {
+                if before.named(name).is_empty() != after.named(name).is_empty() {
+                    changed.insert(name.clone());
+                }
+            }
+            for key in before.by_key.keys() {
+                if !after.by_key.contains_key(key) {
+                    changed.insert(key.clone());
+                }
+            }
+            for id in before.by_id.keys() {
+                if !after.by_id.contains_key(id) {
+                    changed.insert(id.to_string());
+                }
+            }
+        }
+        if changed.is_empty() {
+            next.link_generation = self.link_generation;
+            next.changed_links = self.changed_links.clone();
+        } else {
+            next.changed_links = Some((self.link_generation, Arc::new(changed)));
+        }
+    }
+
+    pub(crate) fn changed_links(&self, since: u64) -> Option<&HashSet<String>> {
+        let (before, changed) = self.changed_links.as_ref()?;
+        (*before == since).then_some(changed)
+    }
+
+    pub(crate) fn link_generation(&self) -> u64 {
+        self.link_generation
     }
 
     pub fn generation(&self) -> u64 {
@@ -3089,11 +3450,7 @@ impl ContentIndex {
         let Some(campaign) = &self.campaign else {
             return Vec::new();
         };
-        let path = session_note
-            .strip_prefix(&campaign.path)
-            .unwrap_or(session_note)
-            .to_string_lossy()
-            .replace('\\', "/");
+        let path = world::indexed_path(&campaign.path, session_note);
         self.lines_about(world::note_id(&path))
             .iter()
             .filter_map(|mention| {
@@ -3189,6 +3546,27 @@ impl ContentIndex {
         }
     }
 
+    /// Why World found a note. A title needs no explanation and hidden markup stays hidden.
+    pub fn world_match(&self, position: usize, terms: &[String]) -> Option<String> {
+        let item = &self.items[position];
+        let matches = |words: &str| {
+            let lower = words.to_lowercase();
+            terms.iter().all(|term| lower.contains(term))
+        };
+        if !matches(&item.entry.name) {
+            if let Some(alias) = world::aliases(&item.entry)
+                .into_iter()
+                .find(|alias| matches(alias))
+            {
+                return Some(format!("Alias · {alias}"));
+            }
+            if matches(&item.entry.path) {
+                return Some(format!("File · {}", item.entry.path));
+            }
+        }
+        self.match_line(position, terms)
+    }
+
     /// The World filter's choices: each fact's values among the World notes, with how many
     /// have each, counted once for this index and shared with the open menu.
     pub fn world_choices(&self) -> Arc<creature_filter::Choices> {
@@ -3207,7 +3585,10 @@ impl ContentIndex {
         for doc in docs {
             let at = self.world[doc];
             let item = &self.items[at];
-            if !item.lower.contains(search) && !item.lower_body.as_str().contains(search) {
+            if !item.lower.contains(search)
+                && !item.lower_body.as_str().contains(search)
+                && !item.entry.path.to_lowercase().contains(search)
+            {
                 continue;
             }
             if !filter.matches(&self.world_facets[doc]) {
@@ -3262,39 +3643,51 @@ impl ContentIndex {
         self.world_facets.get(doc)
     }
 
-    fn location_tree(&self, locations: &[usize]) -> Vec<(usize, usize)> {
-        fn walk(
-            children: &BTreeMap<Option<usize>, Vec<usize>>,
-            parent: Option<usize>,
-            depth: usize,
-            rows: &mut Vec<(usize, usize)>,
-        ) {
-            for &at in children.get(&parent).into_iter().flatten() {
-                rows.push((at, depth));
-                walk(children, Some(at), depth + 1, rows);
-            }
-        }
+    /// Walk iteratively so a long chain cannot exhaust the stack. A cyclic place is a
+    /// root in the outline only. Its stored parent and its repair stay visible.
+    pub fn location_tree(&self, locations: &[usize]) -> Vec<(usize, usize)> {
         let present: HashSet<usize> = locations.iter().copied().collect();
-        let mut children: BTreeMap<Option<usize>, Vec<usize>> = BTreeMap::new();
+        let mut children = BTreeMap::<Option<usize>, Vec<usize>>::new();
         for &at in locations {
-            let parent = self.parent(at).filter(|parent| present.contains(parent));
+            let parent = self.parent(at).filter(|parent| {
+                present.contains(parent) && !self.in_place_loop(self.items[at].entry.id)
+            });
             children.entry(parent).or_default().push(at);
         }
-        let mut rows = Vec::new();
-        walk(&children, None, 0, &mut rows);
-        // A loop has no root. It still shows, flat, and the index reports it.
-        let seen: HashSet<usize> = rows.iter().map(|&(at, _)| at).collect();
-        rows.extend(
-            locations
-                .iter()
-                .filter(|at| !seen.contains(at))
-                .map(|&at| (at, 0)),
-        );
+        let mut rows = Vec::with_capacity(locations.len());
+        let mut stack = vec![(None, 0)];
+        while let Some((parent, depth)) = stack.pop() {
+            if let Some(at) = parent {
+                rows.push((at, depth - 1));
+            }
+            if let Some(group) = children.remove(&parent) {
+                stack.extend(group.into_iter().rev().map(|at| (Some(at), depth + 1)));
+            }
+        }
         rows
     }
 
+    pub fn has_contents(&self, id: Uuid) -> bool {
+        self.inside.contains_key(&id)
+    }
+
+    /// Direct contents or the subtree. Visit each entry once even for a loop.
+    pub fn contents(&self, place: Uuid, nested: bool) -> HashSet<usize> {
+        let mut found = HashSet::new();
+        let mut stack = vec![place];
+        while let Some(id) = stack.pop() {
+            for &at in self.inside.get(&id).into_iter().flatten() {
+                let child = self.items[at].entry.id;
+                if child != place && found.insert(at) && nested {
+                    stack.push(child);
+                }
+            }
+        }
+        found
+    }
+
     /// The note a result opens, and the heading to show, for a heading's result.
-    fn target_of(&self, position: usize) -> (usize, Option<String>) {
+    pub fn target_of(&self, position: usize) -> (usize, Option<String>) {
         if let Source::Heading(note, heading) = &self.items[position].source
             && let Some(note) = self.position(*note)
         {
@@ -3347,7 +3740,8 @@ impl ContentIndex {
         })
     }
 
-    /// The item of `file`: that file in that folder, and its heading's item when it names one.
+    /// The item of `file`: the file in that folder, or a plain note's own heading item.
+    /// For typed notes the caller passes the checked heading to `link_to_section`.
     /// The one way a handed-on entry becomes an item, for the Library's rows and Lookup's. O(the
     /// files of its id), or one look by path for a campaign file. Why there is none, in the DM's
     /// words: the id is another folder's file (two packages claim it, and Splat reads the other),
@@ -3382,6 +3776,10 @@ impl ContentIndex {
         let Some(heading) = &file.heading else {
             return Ok(at);
         };
+        // A typed note owns its headings. A plain note's heading has its own item.
+        if self.items[at].headings.contains(heading) {
+            return Ok(at);
+        }
         // A heading's item is known by its path in its note (`Note.md#Heading`).
         let path = format!("{}#{heading}", file.path);
         self.position(crate::world::note_id(&path))
@@ -3845,7 +4243,7 @@ fn walk_stamps(modules: &[Module], campaign: Option<&Campaign>) -> HashMap<PathB
 /// check (`changed`) follows each file whose stamp differs, so an outside change is never
 /// hidden by a stamp of other bytes. A patch replaces only the stamps of the files it read.
 #[derive(Clone, Debug, Default)]
-struct FilesSeen(HashMap<PathBuf, Option<world::Stamp>>);
+struct FilesSeen(imbl::HashMap<PathBuf, Option<world::Stamp>>);
 
 impl FilesSeen {
     /// The stamps of a load: a file keeps its stamp only when it is the same `before` and
@@ -3854,7 +4252,7 @@ impl FilesSeen {
         before: HashMap<PathBuf, world::Stamp>,
         after: &HashMap<PathBuf, world::Stamp>,
     ) -> Self {
-        let mut seen: HashMap<PathBuf, Option<world::Stamp>> = before
+        let mut seen: imbl::HashMap<PathBuf, Option<world::Stamp>> = before
             .into_iter()
             .map(|(path, stamp)| {
                 let same = after.get(&path) == Some(&stamp);
@@ -3892,10 +4290,15 @@ impl FilesSeen {
 }
 
 impl Lookup {
-    /// The check that starts when the window gets focus decides whether every page reloads
-    /// from disk, so it counts until its answer is in.
+    /// Routing can request another read after this frame's poll. A test must also wait
+    /// for that read and for the file check requested when the window gets focus.
     #[cfg(any(test, feature = "test-support"))]
     pub fn busy(&self) -> bool {
+        !self.files_checked || self.next != Changed::Nothing || self.read_in_flight()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn read_in_flight(&self) -> bool {
         self.pending.is_some() || self.checking.is_some() || self.query.pending.is_some()
     }
 
@@ -3914,7 +4317,7 @@ impl Lookup {
         if let Some(pending) = &mut self.pending {
             crate::state_context::wait_for_answer(pending);
         }
-        self.busy()
+        self.read_in_flight()
     }
 
     pub fn index(&self) -> Option<Arc<ContentIndex>> {
@@ -4004,9 +4407,9 @@ impl Lookup {
         match std::mem::take(&mut self.next) {
             Changed::Nothing => {}
             Changed::Everything => self.start_load(ctx, campaigns.modules().to_vec(), active),
-            Changed::Notes(campaign, paths) => match &self.index {
-                _ if self.pending.is_some() => self.next = Changed::Notes(campaign, paths),
-                Some(index) if index.campaign.as_ref().map(|c| c.id) == Some(campaign) => {
+            Changed::Notes(paths) => match &self.index {
+                _ if self.pending.is_some() => self.next = Changed::Notes(paths),
+                Some(index) if index.modules == campaigns.modules() && index.campaign == active => {
                     self.start_follow(ctx, Arc::clone(index), paths);
                 }
                 _ => self.start_load(ctx, campaigns.modules().to_vec(), active),
@@ -4036,9 +4439,9 @@ impl Lookup {
         &mut self,
         ctx: &StateContext,
         index: Arc<ContentIndex>,
-        paths: BTreeSet<String>,
+        paths: BTreeSet<crate::library::FileId>,
     ) {
-        self.pending = Some(ctx.background(move || index.followed(&paths)));
+        self.pending = Some(ctx.background(move || index.follow_files(&paths)));
     }
 
     fn start_load(&mut self, ctx: &StateContext, modules: Vec<Module>, campaign: Option<Campaign>) {
@@ -4073,7 +4476,6 @@ impl Lookup {
             .reading_written
             .and_then(|at| self.written.get(at))
             .map(|note| note.place.clone());
-        let pending = self.query.pending.take();
         self.written_at = written
             .iter()
             .enumerate()
@@ -4087,16 +4489,9 @@ impl Lookup {
         self.matches = None;
         self.reading_written =
             reading.and_then(|place| self.written.iter().position(|note| note.place == place));
-        // A pending answer contains positions in the previous reading.
-        if let Some(previous) = pending {
-            self.refresh_matches();
-            if let Some(job) = &mut self.query.pending {
-                job.open_best = previous.open_best;
-            } else if previous.open_best && self.matches.is_some() {
-                self.open_best();
-            }
-        }
+        self.restart_search();
     }
+
     /// Bold prose opens a unique name, or leaves the choice to the DM in Lookup
     /// (`card::Destination::bold_name`, which its card shows too).
     pub fn open_words(&mut self, words: &str) {
@@ -4205,7 +4600,12 @@ impl Lookup {
     fn transition(&mut self, to: Transition) {
         match to {
             Transition::View => self.held.card_closed(),
-            Transition::Campaign(campaign) => self.held.campaign_changed(campaign),
+            Transition::Campaign(campaign) => {
+                self.held.campaign_changed(campaign);
+                // A copied note in the new campaign can have the same id. Its reader must
+                // start without the previous campaign's forms.
+                self.reader = Reader::keep_log_lines(std::mem::take(&mut self.reader));
+            }
         }
     }
 
@@ -4257,6 +4657,39 @@ impl Lookup {
     /// Trackers just came into view: it shows from its top, once.
     pub fn take_trackers_from_top(&mut self) -> bool {
         std::mem::take(&mut self.trackers_from_top)
+    }
+
+    /// Recover the card without opening Lookup over the page the DM left.
+    pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
+        let Some(active) = self.campaign.as_ref() else {
+            return;
+        };
+        let campaign = active.id;
+        if drafts.campaign() != Some(campaign) {
+            return;
+        }
+        self.reader.recover(
+            drafts,
+            splat_content::recovery::key::LOOKUP_READER,
+            active,
+            self.index.as_deref(),
+        );
+        if let Some(card) =
+            drafts.restore::<GeneratedCard>(splat_content::recovery::key::LOOKUP_NPC)
+            && card.campaign == campaign
+            && !self.held.is_held()
+        {
+            self.keep_generated(card);
+        }
+        drafts.keep(
+            splat_content::recovery::key::LOOKUP_NPC,
+            self.held.get().map(|npc| GeneratedCard {
+                campaign,
+                npc: npc.clone(),
+                problems: self.generator_problems.clone(),
+                sources: self.generator_sources.clone(),
+            }),
+        );
     }
 
     /// The name of the NPC this panel rolled and has not saved.
@@ -4637,7 +5070,7 @@ impl Lookup {
 }
 
 /// A generated NPC with the table facts its card shows.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GeneratedCard {
     /// The campaign whose tables rolled it, and where it will be saved.
     pub campaign: Uuid,
@@ -5400,8 +5833,12 @@ mod tests {
             timeline_folder,
             modules,
             items,
+            locations,
+            link_generation: _,
+            changed_links: _,
             usable,
             package_owners,
+            spelling,
             by_id,
             by_key,
             key_files,
@@ -5429,6 +5866,7 @@ mod tests {
             groups,
             members,
             inside,
+            residents,
             history,
             place_loop,
             place_loops,
@@ -5451,6 +5889,7 @@ mod tests {
             world_choices,
             exact_names,
             world_checks,
+            stories,
         } = index;
         let link_problems: BTreeMap<usize, Option<&str>> = index
             .world
@@ -5462,6 +5901,7 @@ mod tests {
         // The order of the errors is the order the files were read in, which says nothing.
         errors.sort();
         vec![
+            ("spelling", one(format!("{:?}", spelling.sorted()))),
             (
                 "items",
                 items
@@ -5518,6 +5958,7 @@ mod tests {
                     usable.as_ref().map(|u| u.iter().collect::<BTreeSet<_>>())
                 )),
             ),
+            ("locations", sorted(locations.iter())),
             ("package_owners", sorted(package_owners.iter())),
             ("by_id", sorted(by_id.iter())),
             ("by_key", sorted(by_key.iter())),
@@ -5533,6 +5974,7 @@ mod tests {
             ("groups", sorted(groups.iter())),
             ("members", sorted(members.iter())),
             ("inside", sorted(inside.iter())),
+            ("residents", sorted(residents.iter())),
             ("history", sorted(history.iter())),
             (
                 "place_loop",
@@ -5552,7 +5994,7 @@ mod tests {
                         .iter()
                         .map(|&at| faults.of_note(at))
                         .collect::<Vec<_>>(),
-                    faults.listed(),
+                    faults.listed().collect::<Vec<_>>(),
                     faults.notes()
                 )),
             ),
@@ -5584,6 +6026,7 @@ mod tests {
             ("world_counts", one(format!("{:?}", world_counts.choices()))),
             ("world_choices", one(format!("{:?}", world_choices))),
             ("world_checks", one(format!("{world_checks:?}"))),
+            ("stories", one(format!("{stories:?}"))),
             (
                 "exact_names",
                 one(format!("{:?}", exact_names.iter().collect::<BTreeSet<_>>())),
@@ -5670,6 +6113,14 @@ mod tests {
             .expect("schema-2 fixture"),
         )
         .unwrap();
+        std::fs::write(
+            shelf.path().join("Gazette.md"),
+            splat::content::formats::fixture(
+                "Gazette.md",
+                &format!("splat_id: {}\nsplat_kind: reference\nsplat_name: Fen Gazette\nsplat_reference: {{source: Fen, category: Places, executable: false}}\n", Uuid::new_v4()),
+                "The **Vyrthfen** lies beyond [Kyrrath](zzurl). `zzcode` [[Rook#Brdgezz]] [[Rook|Vyrrax]]",
+            ).unwrap(),
+        ).unwrap();
         let creature_key = "fen_book:creatures/bog-beast";
         std::fs::create_dir(shelf.path().join("Creatures")).unwrap();
         std::fs::write(
@@ -5690,6 +6141,10 @@ mod tests {
             name: "Fen Book".into(),
             path: shelf.path().to_owned(),
         }];
+        let encounter = format!(
+            "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: encounter\nsplat_name: Ford\n---\n\n# Ford\n",
+            Uuid::new_v4()
+        );
         let harbour = |front: &str, body: &str| format!("---\n{front}---\n# Harbour\n\n{body}");
         let (_dir, campaign) = campaign_with(&[
             (
@@ -5711,6 +6166,7 @@ mod tests {
             ),
             ("Events/Raid.md", &raid_file("3 years ago")),
             ("Events/Storm.md", &storm),
+            ("Encounters/Ford.md", &encounter),
             ("NPCs/Vell.md", &vell_file("Vell sells maps.\n")),
             (
                 "Notes/Harbour.md",
@@ -5724,6 +6180,94 @@ mod tests {
         // campaign's notes require (`usable`), as a stat block does.
         crate::content_workspace::CampaignDocument::save_metadata(&campaign, None).unwrap();
         let mut index = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+        assert!(
+            index.spelling.contains("vyrthfen") && index.spelling.contains("kyrrath"),
+            "reference pages without a Lookup row"
+        );
+        assert!(index.spelling.contains("vyrrax") && !index.spelling.contains("brdgezz"));
+        assert!(!index.spelling.contains("zzurl") && !index.spelling.contains("zzcode"));
+        assert!(
+            index.spelling.contains("tremorsense"),
+            "built-in reference prose"
+        );
+        assert!(index.spelling.contains("rook") && index.spelling.contains("harbour"));
+        assert!(
+            !index.spelling.contains("smugglers"),
+            "note prose cannot teach itself"
+        );
+        // A package save, then an outside change of the same file. Each keeps unrelated
+        // entries, even when a campaign has notes with unresolved requirements.
+        let beast = "Creatures/Bog Beast.md";
+        let beast_file = modules[0].path.join(beast);
+        let mill_at = index.position(mill).unwrap();
+        for (saved, words) in [(true, "Swims. Zylvark."), (false, "Returns to shore.")] {
+            let mut source = std::fs::read_to_string(&beast_file).unwrap();
+            source = source.replace("Zylvark.", "");
+            source.push_str(words);
+            std::fs::write(&beast_file, source).unwrap();
+            let next = if saved {
+                index
+                    .follow_files(&BTreeSet::from([(
+                        crate::library::OwnerKey::Package(book),
+                        beast.into(),
+                    )]))
+                    .unwrap()
+            } else {
+                let previous = Arc::new(index);
+                let checked = previous.checked().unwrap();
+                index = Arc::try_unwrap(previous).ok().unwrap();
+                Arc::try_unwrap(checked).ok().unwrap()
+            };
+            assert!(
+                index.items[mill_at].revision() == next.items[mill_at].revision(),
+                "a package edit keeps the mill"
+            );
+            assert!(
+                next.items[next.by_key[creature_key]]
+                    .entry
+                    .body
+                    .contains(words)
+            );
+            assert_eq!(
+                next.spelling.contains("zylvark"),
+                saved,
+                "package words follow edits"
+            );
+            for (snapshot, expected) in [(&index, !saved), (&next, saved)] {
+                assert_eq!(
+                    snapshot
+                        .search("zylvark")
+                        .contains(&snapshot.by_key[creature_key]),
+                    expected,
+                    "each snapshot searches its own package prose"
+                );
+            }
+            let fresh = ContentIndex::load(&modules, Some(&campaign)).unwrap();
+            assert!(
+                tables(&next) == tables(&fresh),
+                "a package edit agrees with a load"
+            );
+            index = next;
+        }
+        // A sync can restore an old roster. Only the campaign reader converts the table.
+        let roster = "Encounters/Ford.md";
+        let former = format!(
+            "{encounter}\n## Roster\n\n| Side | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| enemies | [[Rook]] | Rook | | |\n"
+        );
+        std::fs::write(campaign.path.join(roster), former).unwrap();
+        index = index
+            .followed(&BTreeSet::from([roster.to_owned()]))
+            .unwrap();
+        assert!(
+            std::fs::read_to_string(campaign.path.join(roster))
+                .unwrap()
+                .contains("Count"),
+            "the campaign reader converted the roster"
+        );
+        assert!(
+            tables(&index) == tables(&ContentIndex::load(&modules, Some(&campaign)).unwrap()),
+            "the converted roster agrees with a load"
+        );
         let patch = true;
         let load = false;
         for (what, path, text, follows) in [
@@ -5876,7 +6420,7 @@ mod tests {
                 );
             }
             // The table above is the proof; the step says which way each case went.
-            let step = index.follow_step(path);
+            let step = index.follow_step(crate::library::OwnerKey::Campaign(campaign.id), path);
             assert_eq!(
                 matches!(step, FollowStep::Patch { .. }),
                 follows,
@@ -5887,6 +6431,23 @@ mod tests {
                 }
             );
             index = followed;
+        }
+        // A folder walk ignores symbolic links. A file replaced by one has left the
+        // package even if following the link would give the same words as before.
+        #[cfg(unix)]
+        {
+            let other = tempfile::tempdir().unwrap();
+            let moved = other.path().join("Beast.md");
+            std::fs::rename(&beast_file, &moved).unwrap();
+            std::os::unix::fs::symlink(moved, &beast_file).unwrap();
+            let checked = Arc::new(index).checked().unwrap();
+            assert!(
+                !checked.by_key.contains_key(creature_key),
+                "a symbolic link is not a package file"
+            );
+            assert!(
+                tables(&checked) == tables(&ContentIndex::load(&modules, Some(&campaign)).unwrap())
+            );
         }
     }
 
@@ -5923,9 +6484,42 @@ mod tests {
                     crate::matching::DOCUMENTS_TOKENISED.with(std::cell::Cell::get),
                 )
             };
+            #[cfg(target_os = "linux")]
+            let watched = {
+                let watch = inotify::Inotify::init().unwrap();
+                watch
+                    .watches()
+                    .add(campaign.path.join("Places"), inotify::WatchMask::ACCESS)
+                    .unwrap();
+                watch
+            };
+            let pages = world::checks::PAGES_CHECKED.get();
             let before = counts();
             let next = index.followed(&BTreeSet::from([path.to_owned()])).unwrap();
             let after = counts();
+            #[cfg(target_os = "linux")]
+            {
+                let mut watch = watched;
+                let mut buf = [0; 16384];
+                let files: BTreeSet<_> = watch
+                    .read_events(&mut buf)
+                    .unwrap()
+                    .filter_map(|event| {
+                        assert!(!event.mask.contains(inotify::EventMask::Q_OVERFLOW));
+                        event.name.map(ToOwned::to_owned)
+                    })
+                    .collect();
+                assert_eq!(
+                    files,
+                    BTreeSet::from([std::ffi::OsString::from("Place 7.md")]),
+                    "only the saved file was read"
+                );
+            }
+            assert_eq!(
+                world::checks::PAGES_CHECKED.get() - pages,
+                1,
+                "only the saved page was checked"
+            );
             read.push((after.0 - before.0, after.1 - before.1, after.2 - before.2));
             assert!(
                 next.world_words.holding_phrase("loud").contains(
@@ -6221,6 +6815,61 @@ mod tests {
             ),
             1
         );
+        // A Library save reaches the header before the new Lookup snapshot. When a
+        // different note acquires the missing name only its linking source needs a scan.
+        use crate::library::{LINKS_CHECKED, Loaded, Note, Owner};
+        let id = Uuid::new_v4();
+        let target = |name: &str| world_file(id, name, "  type: location\n", "A shop.\n");
+        let path = "Shop.md";
+        std::fs::write(campaign.path.join(path), target("Bakery")).unwrap();
+        let before = Arc::new(ContentIndex::load(&[], Some(&campaign)).unwrap());
+        let source = |name: &str| {
+            let text = world_file(Uuid::new_v4(), name, "  type: npc\n", "A trader.\n");
+            Note::from_entry(
+                Entry::parse(&format!("{name}.md"), &text).unwrap(),
+                text,
+                Owner::Campaign(campaign.clone()),
+            )
+        };
+        let mut library = Loaded::fixture(vec![source("Jane"), source("Sally")]);
+        library.refresh_diagnostics();
+        assert!(library.broken_link_notes(&before).is_empty());
+        library.edit(0, |note| {
+            note.entry.as_mut().unwrap().body = "[[MiLl.md#Door]]".into()
+        });
+        let stale = library
+            .issue_rows(Some(&before))
+            .links
+            .iter()
+            .next()
+            .unwrap()
+            .0;
+        let changed = |index: &ContentIndex, words: &str| {
+            std::fs::write(campaign.path.join(path), words).unwrap();
+            Arc::new(index.followed(&BTreeSet::from([path.to_owned()])).unwrap())
+        };
+        let body = changed(&before, &format!("{}More words.\n", target("Bakery")));
+        LINKS_CHECKED.set(0);
+        assert_eq!(library.broken_link_notes(&body), [(0, 1)]);
+        assert_eq!(
+            LINKS_CHECKED.replace(0),
+            0,
+            "a body edit keeps the link answers"
+        );
+        let renamed = changed(&body, &target("Mill"));
+        assert!(
+            library.broken_link_notes(&renamed).is_empty(),
+            "the new name fixed Jane’s link"
+        );
+        assert_eq!(
+            LINKS_CHECKED.replace(0),
+            1,
+            "only Jane links to the new name"
+        );
+        assert!(library.issue_note(stale, Some(&renamed)).is_none());
+        let back = changed(&renamed, &target("Bakery"));
+        assert_eq!(library.broken_link_notes(&back), [(0, 1)]);
+        assert_eq!(LINKS_CHECKED.get(), 1, "only Jane lost the link");
     }
 
     #[test]
@@ -6374,6 +7023,21 @@ mod tests {
             crate::npc_generator::generate(&tables, &mut splat::execution::dice::Random::seeded(1))
                 .unwrap();
         assert_eq!(npc.name, "World Name");
+        let lookup = || Lookup {
+            campaign: Some(campaign.clone()),
+            ..Lookup::default()
+        };
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
+        let mut first = lookup();
+        first.held.hold(npc.clone());
+        first.recover(&mut drafts);
+        drafts.restart();
+        let mut second = lookup();
+        second.recover(&mut drafts);
+        assert_eq!(second.generated(), Some(&npc));
+        second.discard_generated();
+        second.recover(&mut drafts);
+        assert!(drafts.is_empty());
 
         // Review of PR 355: a link's words and the note it opens agree. A session's name
         // (`Session 1: The Crossing`) shows only on a link that opens that session: by its path,
@@ -7109,10 +7773,12 @@ mod tests {
             lower_body,
             lines: Vec::new(),
             source_text: None,
+            reminders: Vec::new(),
             revision: design::memo::Revised::new(()).revision(),
             reading: std::sync::OnceLock::new(),
             first_line: std::sync::OnceLock::new(),
             properties: None,
+            headings: Vec::new(),
         }
     }
 
@@ -7131,9 +7797,11 @@ mod tests {
             items: items.into_iter().map(Arc::new).collect(),
             ..Default::default()
         };
-        index.world = (0..index.items.len())
-            .filter(|&at| index.items[at].in_world())
-            .collect();
+        index.world = Arc::new(
+            (0..index.items.len())
+                .filter(|&at| index.items[at].in_world())
+                .collect(),
+        );
         index.index_words();
         index
     }
@@ -7417,6 +8085,7 @@ mod tests {
                 let mut panel = Lookup {
                     index: Some(Arc::new(index)),
                     search_context: Some(StateContext::new()),
+                    files_checked: true,
                     ..Default::default()
                 };
                 list.last_mut().unwrap().text = "The old mill".into();
@@ -7444,6 +8113,16 @@ mod tests {
                 panel.finish_search();
                 assert_eq!(panel.current, Some(at + 1));
                 assert!(panel.match_count() > 0);
+                // A file refresh while a query is pending replaces the positions
+                // but must still open the best match in the new snapshot.
+                panel.set_query("old mill");
+                panel.index = Some(Arc::new(panel.index.as_ref().unwrap().copy_for_change()));
+                panel.matches = None;
+                panel.finish_search();
+                assert!(panel.busy(), "the pending query follows a file refresh");
+                panel.wait_for_load();
+                panel.finish_search();
+                assert_eq!(panel.current, Some(at));
                 panel.set_query("mill");
                 panel.clear_search();
                 assert!(!panel.busy());

@@ -28,7 +28,7 @@ use super::{KeyList, ListEffect};
 use super::{Row, TextField, target};
 use crate::gui::icons;
 use crate::gui::kit::{flex_row, v_flex};
-use crate::gui::theme::{Density, ICON_SLOT, S, Type, XS, colors};
+use crate::gui::theme::{Density, ICON_SLOT, MIN_TARGET, S, Type, XS, colors};
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, div, px,
@@ -939,6 +939,12 @@ impl<V: 'static, S: PickerSource<V>> Hosted<V, S> {
             name: name.into(),
             create,
         }
+    }
+
+    /// Short, single-line commands that must fit under the caret.
+    pub fn compact(mut self) -> Self {
+        self.part.row_height = MIN_TARGET;
+        self
     }
 
     /// The words the rows hold, as the host has them now. The matches follow at the next key or

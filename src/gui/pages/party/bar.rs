@@ -390,7 +390,6 @@ fn item(
         .rounded(crate::gui::theme::RADIUS_CONTROL)
         .cursor_pointer()
         .hover(|row| row.bg(c.hover))
-        .aria_label(label.clone())
         .children(line(parts));
     let id = glance.id.clone();
     let row = row
@@ -400,5 +399,5 @@ fn item(
             root.pages.party.sheet_open = true;
             root.show_page(crate::Page::Party, cx);
         }));
-    kit::target(row, label).into_any_element()
+    kit::named_target(row, gpui::Role::Button, label).into_any_element()
 }

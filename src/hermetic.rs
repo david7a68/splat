@@ -21,6 +21,13 @@ pub fn pick_folder() -> Option<PathBuf> {
     rfd::FileDialog::new().pick_folder()
 }
 
+#[cfg(not(any(test, feature = "test-support")))]
+pub fn pick_images() -> Option<Vec<PathBuf>> {
+    rfd::FileDialog::new()
+        .add_filter("Images", splat::content::art::FORMATS)
+        .pick_files()
+}
+
 /// The DM's Documents folder (else their home folder): where Splat proposes a first campaign's
 /// folder. Test builds get a folder name under the system's temporary folder, never made.
 pub fn documents() -> Option<PathBuf> {
@@ -165,7 +172,8 @@ pub fn device() -> (Uuid, String) {
 
 #[cfg(any(test, feature = "test-support"))]
 pub use closed::{
-    character_cache, device, file_time, image_stamp, local_stamp, new_uuid, now, pick_folder, today,
+    character_cache, device, file_time, image_stamp, local_stamp, new_uuid, now, pick_folder,
+    pick_images, today,
 };
 
 #[cfg(any(test, feature = "test-support"))]
@@ -181,6 +189,7 @@ pub mod closed {
     thread_local! {
         static NEXT_UUID: Cell<Option<u128>> = const { Cell::new(None) };
         static NEXT_FOLDER: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+        static NEXT_IMAGES: Cell<Option<Vec<PathBuf>>> = const { Cell::new(None) };
     }
 
     /// Open the character cache at a temporary folder for this test process.
@@ -205,6 +214,14 @@ pub mod closed {
 
     pub fn pick_folder() -> Option<PathBuf> {
         NEXT_FOLDER.with(|folder| folder.borrow_mut().take())
+    }
+
+    pub fn pick_images() -> Option<Vec<PathBuf>> {
+        NEXT_IMAGES.take()
+    }
+
+    pub fn next_images(paths: Vec<PathBuf>) {
+        NEXT_IMAGES.set(Some(paths));
     }
 
     /// Forget a folder that an earlier test on this thread did not pick.

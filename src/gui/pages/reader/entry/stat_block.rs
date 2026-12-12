@@ -331,7 +331,7 @@ fn cell(width: f32, text: &str, role: Type, color: gpui::Hsla) -> AnyElement {
         .text_color(color)
         .whitespace_nowrap()
         .child({
-            let shown = div().child(text.to_owned());
+            let shown = div().child(kit::markdown::select::label(text.to_owned()));
             #[cfg(test)]
             let shown = kit::shown_text(shown, text);
             shown
@@ -362,13 +362,14 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
         .text_color(c.accent)
         .hover(move |s| s.text_color(c.focus))
         .whitespace_nowrap()
+        .role(gpui::Role::Button)
         .aria_label(crate::rolls::hint(link))
         .child(
             div()
                 .border_b(HAIRLINE_WIDTH)
                 .border_color(c.accent.opacity(0.6))
                 .child({
-                    let shown = div().child(text.to_owned());
+                    let shown = div().child(kit::markdown::select::label(text.to_owned()));
                     #[cfg(test)]
                     let shown = kit::shown_text(shown, text);
                     shown

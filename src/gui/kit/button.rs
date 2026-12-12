@@ -3,7 +3,7 @@
 //! The rules (`docs/design-system.md`, Widgets, Buttons):
 //! - One primary action per view, filled with the accent. Secondary has a field-border edge, quiet
 //!   has no edge, destructive has a red edge and red words.
-//! - A blocked action is disabled and says why on hover (`.blocked(Some(reason))`); a page that
+//! - A blocked action says why on hover and keyboard focus (`.blocked(Some(reason))`). A page that
 //!   blocks one control also shows the reason beside it in `Small` words.
 //! - A quiet action that starts a line of text uses `.line_start()`: its words stay at the text
 //!   edge and its padding (and icon) hang in the gutter.
@@ -178,7 +178,7 @@ impl Button {
     properties! {
         /// The accessible name, when it says more than the words.
         name(text),
-        /// Disabled with a reason, said on hover. `None` leaves it enabled.
+        /// Disabled with a reason on hover and keyboard focus. `None` leaves it enabled.
         blocked(reason),
         /// Words on hover that say more than the label.
         hint(text),
@@ -344,6 +344,35 @@ fn look(kind: Kind, selected: bool, enabled: bool) -> Look {
     }
 }
 
+type Control = gpui::Stateful<gpui::Div>;
+
+/// A blocked action keeps its Tab stop and its name. Only an enabled action registers a press.
+pub(super) fn action(
+    element: Control,
+    focus: gpui::FocusHandle,
+    blocked: Option<SharedString>,
+    window: &Window,
+    cx: &App,
+    enabled: impl FnOnce(Control) -> Control,
+) -> Control {
+    let focus = focus.tab_stop(true);
+    let element = super::focus::tab_stop(element, &focus, Ring::Border, window, cx);
+    let Some(reason) = blocked else {
+        return enabled(element);
+    };
+    let element = element
+        .aria_description(reason.clone())
+        .tooltip(tip(reason.clone()));
+    if focus.is_focused(window) && window.last_input_was_keyboard() {
+        // Keep the focus ring and the reason at full contrast.
+        element
+            .relative()
+            .child(super::tooltip::blocked_reason(reason))
+    } else {
+        element.opacity(DISABLED_OPACITY)
+    }
+}
+
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
@@ -359,16 +388,14 @@ impl RenderOnce for Button {
         let look = look(self.kind, self.selected, enabled);
         let padding = self.padding();
         let name = self.name.clone().unwrap_or_else(|| self.label.clone());
-        let hover_words = self.blocked.clone().or(self.hint.clone());
         // A `line_start` action hangs its padding, and its icon, left of the text edge.
         let hang = self.hang();
         // The caller's handle, or the button's own, kept under its id (`focus::tab_stop`).
-        let keyboard = match self.focus.clone() {
-            Some(handle) => handle,
-            None => super::focus::own_handle(&self.id, window, cx),
-        }
-        .tab_stop(enabled);
-        let button = div()
+        let keyboard = self
+            .focus
+            .clone()
+            .unwrap_or_else(|| super::focus::own_handle(&self.id, window, cx));
+        let mut button = div()
             .id(self.id.clone())
             .flex()
             .flex_row()
@@ -390,11 +417,7 @@ impl RenderOnce for Button {
                 button.focus(|s| s.border(FOCUS_WIDTH).border_color(c.focus))
             })
             .role(gpui::Role::Button)
-            .aria_label(name.clone())
-            .when_some(hover_words.clone(), |button, words| {
-                button.aria_description(words)
-            });
-        let mut button = super::focus::tab_stop(button, &keyboard, Ring::Border, window, cx);
+            .aria_label(name);
         if self.full_width {
             button = button.w_full().ml(px(0.0));
         }
@@ -414,28 +437,24 @@ impl RenderOnce for Button {
             let ink = if shown { c.muted } else { c.faint };
             button = button.child(div().pr(S).ty(Type::Small).text_color(ink).child(key));
         }
+        let label = super::markdown::select::label(self.label.clone());
         button = match &cut {
             Some(cut) => {
                 // The words' own room: what they need is measured once here, and what they were
                 // given is read where they are painted; a change asks for one more frame.
                 let needs = super::measure::width(window, self.font(), &self.label);
                 let cut = cut.clone();
-                button.child(
-                    div()
-                        .relative()
-                        .min_w_0()
-                        .truncate()
-                        .child(self.label.clone())
-                        .child(super::on_paint(move |bounds, window, cx| {
-                            let now = bounds.size.width + px(0.5) < needs;
-                            if *cut.read(cx) != now {
-                                cut.update(cx, |cut, _| *cut = now);
-                                window.refresh();
-                            }
-                        })),
-                )
+                button.child(div().relative().min_w_0().truncate().child(label).child(
+                    super::on_paint(move |bounds, window, cx| {
+                        let now = bounds.size.width + px(0.5) < needs;
+                        if *cut.read(cx) != now {
+                            cut.update(cx, |cut, _| *cut = now);
+                            window.refresh();
+                        }
+                    }),
+                ))
             }
-            None => button.child(self.label.clone()),
+            None => button.child(label),
         };
         if let Some(icon) = self.icon_after {
             button = button.child(
@@ -459,14 +478,13 @@ impl RenderOnce for Button {
             let shown = super::shown_text(shown, &key);
             button = button.child(shown.child(key));
         }
-        let whole = cut
-            .as_ref()
-            .is_some_and(|cut| *cut.read(cx))
-            .then(|| self.label.clone());
-        if let Some(words) = hover_words.or(whole) {
-            button = button.tooltip(tip(words));
-        }
-        if enabled {
+        let truncated = cut.is_some_and(|cut| *cut.read(cx));
+        let mut button = action(button, keyboard, self.blocked, window, cx, |mut button| {
+            if let Some(words) = self.hint {
+                button = button.aria_description(words.clone()).tooltip(tip(words));
+            } else if truncated {
+                button = button.tooltip(tip(self.label.clone()));
+            }
             let (hover, pressed) = (look.hover, look.pressed);
             button = button
                 .cursor_pointer()
@@ -475,9 +493,8 @@ impl RenderOnce for Button {
             if let Some(on_click) = self.on_click {
                 button = button.on_click(move |event, window, cx| on_click(event, window, cx));
             }
-        } else {
-            button = button.opacity(DISABLED_OPACITY);
-        }
+            button
+        });
         if let Some(mark) = self.mark {
             button = button.relative().child(mark);
         }

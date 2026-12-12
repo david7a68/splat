@@ -329,9 +329,9 @@ pub fn iter14_e_changed_files_end_every_undo_result(
     let copied = copy_folder("copied");
     let scope = Some(campaign.id);
     let register = |library: &mut Library, campaigns: &mut Campaigns, folder: &Path, used: bool| {
-        library.copied_package = Some(local_module(folder).unwrap());
-        library.copy_name = "Reaches".into();
-        library.copy_not_used = !used;
+        library.package.copy = Some(local_module(folder).unwrap());
+        library.package.copy_name = "Reaches".into();
+        library.package.copy_not_used = !used;
         library.register_copy(campaigns).unwrap();
         library.shown_registration(campaigns).unwrap()
     };

@@ -538,7 +538,43 @@ impl Encounters {
     }
 }
 
+fn row_key(draft: Uuid, slot: &str) -> String {
+    format!("{draft}:{slot}")
+}
+
+pub fn change_loot_key(form: &str) -> String {
+    format!("changes:{form}")
+}
+
+pub fn encounter_loot_key(draft: Uuid) -> String {
+    format!("encounter:{draft}")
+}
+
 impl Encounters {
+    /// The lists that recovery may attach to this editor. A removed row, group or
+    /// member can still be alive for Undo, but is absent from the recovered draft.
+    pub fn loot_watches(
+        &self,
+    ) -> std::collections::HashMap<String, super::super::results_key::KeyWatch> {
+        let mut watches = std::collections::HashMap::new();
+        if let Some(draft) = &self.draft {
+            let id = draft.results_key.id();
+            watches.insert(encounter_loot_key(id), draft.results_key.watch());
+            for slot in &draft.setup.roster {
+                let key = row_key(id, &slot.key);
+                watches.insert(change_loot_key(&key), draft.results_key.watch());
+            }
+        }
+        let owned = self.draft.iter().flat_map(|draft| &draft.groups);
+        for group in self.group_draft.iter().chain(owned) {
+            for member in &group.setup.members {
+                let key = member_key(member);
+                watches.insert(change_loot_key(&key), group.results_watch());
+            }
+        }
+        watches
+    }
+
     /// An encounter and its roster share a draft. A group member belongs to the
     /// group's own draft, including while Undo holds a removed group.
     pub fn loot_watch(&self, changes: Option<&ChangesOf>) -> super::super::results_key::KeyWatch {
@@ -553,6 +589,34 @@ impl Encounters {
         match at {
             GroupAt::Open => self.group_draft.as_ref(),
             GroupAt::Owned(index) => self.draft.as_ref()?.groups.get(index),
+        }
+    }
+
+    /// All rows on a side share one choice. A group's choice is its default when
+    /// the encounter does not already have that side.
+    pub fn hostility(&self, group: Option<GroupAt>, side: &str) -> Option<bool> {
+        if !sides::custom(side) {
+            return None;
+        }
+        let role = match group {
+            Some(at) => self.group_at(at)?.setup.sides.role(side),
+            None => sides::encounter(&self.draft.as_ref()?.setup.sides, side),
+        };
+        Some(role == Role::Foe)
+    }
+
+    pub fn set_hostility(&mut self, group: Option<GroupAt>, side: &str, hostile: bool) {
+        match group {
+            Some(at) => self.edit_group_at(at, |group| {
+                group.0.setup.sides.set(side, hostile);
+                group.0.touch();
+            }),
+            None => {
+                if let Some(draft) = &mut self.draft {
+                    sides::set(&mut draft.setup.sides, side, hostile);
+                    self.difficulty = None;
+                }
+            }
         }
     }
 
@@ -684,7 +748,6 @@ impl Encounters {
             return;
         };
         let total = group.setup.members.len();
-        let path = group.path.clone();
         match act {
             MemberAct::Up(index) if index > 0 && index < total => {
                 group.setup.members.swap(index, index - 1);
@@ -694,9 +757,7 @@ impl Encounters {
             }
             MemberAct::Remove(index) if index < total => {
                 // Only the removed member's own form closes: a form is keyed by its member.
-                if expanded.as_deref()
-                    == Some(member_key(&path, &group.setup.members[index]).as_str())
-                {
+                if expanded.as_deref() == Some(member_key(&group.setup.members[index]).as_str()) {
                     *expanded = None;
                 }
                 remove_member(group, index, snapshot);
@@ -714,7 +775,8 @@ impl Encounters {
     pub fn toggle_member(&mut self, at: GroupAt, index: usize) {
         let Some(key) = self
             .group_at(at)
-            .and_then(|group| Some(member_key(&group.path, group.setup.members.get(index)?)))
+            .and_then(|group| group.setup.members.get(index))
+            .map(member_key)
         else {
             return;
         };
@@ -737,7 +799,7 @@ impl Encounters {
                     .map(str::to_owned)
                     .collect();
                 Some(changes_form(
-                    &format!("{}:{}", draft.results_key.id(), slot.key),
+                    &row_key(draft.results_key.id(), &slot.key),
                     &slot.overrides,
                     entry,
                     &slot.side,
@@ -749,7 +811,7 @@ impl Encounters {
                 let member = group.setup.members.get(*index)?;
                 let entry = entry_of(snapshot, &member.creature)?;
                 Some(changes_form(
-                    &member_key(&group.path, member),
+                    &member_key(member),
                     &member.overrides,
                     entry,
                     &group.setup.side,
@@ -825,7 +887,7 @@ impl Encounters {
         let Some(member) = group.setup.members.get_mut(index) else {
             return;
         };
-        let reference = EntryRef::id(creature);
+        let reference = EntryRef::id(snapshot.stat_id(creature));
         let name = missing_member_name(None, member.creature.link.as_deref());
         let name = Overrides::parse(&member.overrides)
             .ok()
@@ -839,7 +901,7 @@ impl Encounters {
             after: reference,
             words: format!("Replaced {name} with {chosen}."),
         };
-        group.member_new = Some(MemberUndo::Replaced(result));
+        group.member_new.push(MemberUndo::Replaced(result));
         group.members_saved = None;
         group.touch();
         *expanded = None;
@@ -903,7 +965,7 @@ fn member_row(
             (detail, hp_missing)
         })
         .unwrap_or_default();
-    let key = member_key(&draft.path, member);
+    let key = member_key(member);
     let open = expanded == Some(key.as_str());
     let change_word = entry
         .zip(overrides)
@@ -1139,6 +1201,7 @@ impl Encounters {
             }
             group.notes = source.notes.clone().into();
             group.setup.side.clone_from(&source.side);
+            group.setup.sides.clone_from(&source.sides);
             group.setup.members = source
                 .members
                 .iter()

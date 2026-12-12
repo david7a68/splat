@@ -43,6 +43,10 @@ impl NoteLink {
 pub enum Made {
     /// `Create “words”`: a plain World note of that name.
     Note(String),
+    Storyline {
+        name: String,
+        summary: String,
+    },
     /// `Save to World` on a rolled NPC.
     Npc(Generated),
 }
@@ -110,12 +114,12 @@ impl MadeKind {
     }
 }
 
-/// An image the DM gives a note: pasted, or a file dropped on it.
+/// An image the DM gives a note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NewImage {
     /// The clipboard's image: its bytes, which say what kind it is (`world::attach::Format`).
     Pasted { bytes: Vec<u8> },
-    /// A file dropped on the note.
+    /// A file chosen, pasted or dropped on the note.
     File(std::path::PathBuf),
 }
 
@@ -204,6 +208,13 @@ pub trait LinkSource: 'static {
         image: NewImage,
         cx: &mut App,
     ) -> Result<Attached, String>;
+
+    /// One card per host, shared by its editors. Closing the layer keeps the card.
+    fn held_npc(&self) -> Option<Rc<std::cell::RefCell<Generated>>> {
+        None
+    }
+
+    fn keep_npc(&self, _: Option<Rc<std::cell::RefCell<Generated>>>) {}
 
     /// A new NPC from the campaign's tables, or why none was made.
     fn roll_npc(&self) -> Result<Generated, String>;

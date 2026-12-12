@@ -254,7 +254,7 @@ pub enum Weighed {
 
 /// A party the DM states for weighing fights while the campaign has none yet: `count`
 /// characters at `level` (Campaign → Rules and runs, `splat_weigh_for_characters` and `splat_weigh_for_level`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Stated {
     pub count: u64,
     pub level: u64,
@@ -271,8 +271,8 @@ impl Scale {
     }
 
     /// The one computation. `party` is the level of each character on the party's side; with
-    /// none, the campaign's party stands in. `foes` is the XP of each creature that is not on
-    /// the party's side, `None` where it is not known.
+    /// none, the campaign's party stands in. `foes` is the XP of each creature hostile to
+    /// the party, `None` where it is not known.
     pub fn weigh(
         &self,
         party: &[Option<u64>],

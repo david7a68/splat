@@ -262,7 +262,7 @@ fn menu(
     }
     // The open facts, in the order they opened.
     let opened = open_facts(id, cx);
-    let mut rows = v_flex().w(MENU_WIDTH);
+    let mut rows = v_flex().w(MENU_WIDTH).max_w_full();
     for facet in Facet::ALL.into_iter().filter(|facet| facts.contains(facet)) {
         let Some(values) = choices.get(&facet) else {
             continue;
@@ -285,7 +285,6 @@ fn menu(
                 .rounded(RADIUS_CONTROL)
                 .when(here, |row| row.bg(c.selected))
                 .cursor_pointer()
-                .aria_label(word.clone())
                 .aria_expanded(here)
                 .child(
                     div()
@@ -306,7 +305,7 @@ fn menu(
                     }
                 });
         let row = super::focus::tab_stop(row, &keyboard, super::focus::Ring::Border, window, cx);
-        let row = target(row, word);
+        let row = super::named_target(row, gpui::Role::Button, word);
         let row = target(
             row,
             element_name(&child(id, format!("fact:{}", facet.label()))),

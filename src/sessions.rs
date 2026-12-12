@@ -1448,7 +1448,9 @@ pub fn without_own_heading(body: &str, note: &Note) -> String {
     {
         lines.next();
     }
-    lines.collect::<String>().trim_start().to_owned()
+    // Leading spaces on the first nonblank line are Markdown. Keep the
+    // line's start so Read and Write use the same byte for its heading.
+    lines.skip_while(|line| line.trim().is_empty()).collect()
 }
 
 /// A note's headings with something under them, for reading. A template leaves headings the
@@ -1643,6 +1645,28 @@ pub struct TaskLine {
     /// The words after the box, as readers show them: a travel check's mark is not among them.
     /// Acts that change the line use `line`.
     pub words: String,
+}
+
+/// The words of the unchecked task at the caret. Keep the task marker and all
+/// surrounding whitespace in the session, so carry-over and completion still work.
+pub fn thread_at(body: &str, found: &Headings, caret: usize) -> Option<std::ops::Range<usize>> {
+    let before = body.get(..caret)?;
+    let start = before.rfind('\n').map_or(0, |p| p + 1);
+    let line = body[start..].lines().next()?;
+    let (false, words) = task_parts(line)? else {
+        return None;
+    };
+    let block = found.blocks(body, start..start + line.len()).next()?;
+    if !matches!(block.kind, Kind::Words(_))
+        || line.contains("%%")
+        || splat_content_ui::note_editor::comments::Commented::of(body).holds(start)
+    {
+        return None;
+    }
+    let at = start + line.trim_end().len() - words.len();
+    let end = splat_content_ui::note_draft::headings::block_id_start(words).unwrap_or(words.len());
+    let len = words[..end].trim_end().len();
+    (len > 0).then_some(at..at + len)
 }
 
 /// A line's box and words, when it is a task line that starts at the line's start.
@@ -2015,8 +2039,12 @@ impl Draft {
     }
 
     fn open_for(path: &Path, note: Option<Uuid>) -> Result<Self, String> {
-        Ok(Self {
-            core: FileDraft::open(path, SessionNote, note)?,
+        Ok(Self::from_core(FileDraft::open(path, SessionNote, note)?))
+    }
+
+    fn from_core(core: FileDraft<SessionNote>) -> Self {
+        let path = &core.path;
+        Self {
             search_folder: path
                 .ancestors()
                 .skip(1)
@@ -2024,10 +2052,11 @@ impl Draft {
                 .or_else(|| path.parent())
                 .unwrap_or(path)
                 .to_owned(),
+            core,
             restored: None,
             dropped: None,
             dropped_baseline: None,
-        })
+        }
     }
 
     /// Changes whenever the words or the file change (`FileDraft::revision`).
@@ -4353,34 +4382,30 @@ mod tests {
         assert_eq!(draft.body.as_str(), "Start\n");
         assert_eq!(draft.state, DraftState::Clean);
         draft.body.own(|body| body.push_str("More\n"));
-        draft.edited();
+        use std::time::{Duration, Instant};
+        let first = Instant::now();
+        draft.edited_at(first);
         assert!(draft.unsaved());
-        let edit = draft.last_edit.unwrap();
-        assert!(!draft.due_at(edit));
-        assert!(draft.due_at(edit + splat_content_ui::note_draft::SAVE_AFTER));
-        // Y5: typing with no pause of `SAVE_AFTER` (a key each second) is still due
-        // `SAVE_WITHIN` after the first edit not saved, well within the minute.
-        let first = draft.first_edit.unwrap();
-        let mut now = first;
-        // A minute of typing at most: a draft never due fails here, and does not hang.
-        for _ in 0..60 {
+        assert!(!draft.due_at(first + Duration::from_millis(1999)));
+        assert!(draft.due_at(first + Duration::from_secs(2)));
+        let backup = draft.backup();
+        // Keep typing through the ten-second deadline, without a pause.
+        for tick in 1..=20 {
+            let now = first + Duration::from_millis(tick * 500);
+            draft.edited_at(now);
             if draft.due_at(now) {
-                break;
+                draft.save();
             }
-            now += std::time::Duration::from_secs(1);
-            draft.last_edit = Some(now);
+            assert_eq!(draft.unsaved(), tick < 20, "half-second {tick}");
         }
-        assert_eq!(
-            now,
-            first + splat_content_ui::note_draft::SAVE_WITHIN,
-            "Y5: the deadline"
-        );
-        draft.save();
         assert_eq!(draft.state, DraftState::Saved);
         assert_eq!(
-            draft.first_edit, None,
-            "Y5: the next edit starts a new deadline"
+            draft.deadline(),
+            None,
+            "the next edit starts a new deadline"
         );
+        let recovered = FileDraft::recover(&note.path, SessionNote, Some(note.id), backup).unwrap();
+        assert!(!recovered.unsaved(), "the write already reached disk");
         let text = fs::read_to_string(&note.path).unwrap();
         assert!(
             text.starts_with("---\nsession_id:") && text.ends_with("\nStart\nMore\n"),
@@ -5099,6 +5124,11 @@ mod tests {
         };
         let body = "# Session 2: Bridge\n\n2026-11-01, The Marches\n\n## What happened\n";
         assert_eq!(without_own_heading(body, &note), "## What happened\n");
+        let indented = body.replace("## What happened", "  ## What happened");
+        assert_eq!(
+            without_own_heading(&indented, &note),
+            "  ## What happened\n"
+        );
         // A heading the DM wrote stays, and so does a date line under it.
         let own = "# Our night\n\n2026-11-01\n";
         assert_eq!(without_own_heading(own, &note), own);

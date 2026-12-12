@@ -91,8 +91,9 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     // of the campaign's encounters.
     let revision = app.encounters.plan_revision();
     if app.timeline_page.plan_names.revision != revision {
-        let (fights, groups) = app.encounters.plan_names();
-        app.timeline_page.plan_names = timeline::page::PlanNames::new(revision, fights, groups);
+        app.timeline_page
+            .plan_names
+            .set_targets(revision, app.encounters.plan_kept().names);
     }
     app.timeline_page.places = app
         .lookup
@@ -143,8 +144,7 @@ pub(crate) fn render(
         if page.campaign.is_some_and(|old| old != campaign) {
             *page = timeline::page::TimelinePage {
                 open_run: page.open_run,
-                saved_runs: std::mem::take(&mut page.saved_runs),
-                saved_runs_revision: page.saved_runs_revision,
+                plan_names: std::mem::take(&mut page.plan_names),
                 modal: page.modal,
                 ..Default::default()
             };

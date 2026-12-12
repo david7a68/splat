@@ -1,5 +1,5 @@
 //! The campaign's notes and Timeline events as every note editor's link picker reads them
-//! (`kit::LinkSource`). Each host of `kit::NoteEditor` gives `note_links(root, cx)`: one source,
+//! (`kit::LinkSource`). Each host of `kit::NoteEditor` gives `note_links(root, cx, host)`: one source,
 //! so the session note, World and Lookup's notes and a DM screen tile find, link and make notes
 //! the same way.
 //!
@@ -17,17 +17,66 @@ use crate::world::WorldType;
 use gpui::{App, Context, WeakEntity};
 use kit::{Made, NewNote, NoteKey, NoteLink};
 use splat_content_ui::note_editor::LinkContext;
+use splat_content_ui::npc_generator::Generated;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
+use uuid::Uuid;
+
+/// A slash card belongs to the note, even when another view of it opens. Never remember an
+/// insertion point: the next /gen chooses one in the current words, also after an outside edit.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Host {
+    Session(Option<Uuid>),
+    World(Uuid),
+    Template(Rc<std::path::Path>),
+}
+
+type Card = Rc<RefCell<Generated>>;
+type Cards = Rc<RefCell<BTreeMap<Host, Card>>>;
+
+#[derive(Default)]
+pub(crate) struct NpcDrafts(BTreeMap<Uuid, Cards>);
+
+impl NpcDrafts {
+    pub(crate) fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
+        let Some(campaign) = drafts.campaign() else {
+            return;
+        };
+        let mut cards = self.0.entry(campaign).or_default().borrow_mut();
+        const KEY: &str = "slash-npcs";
+        if let Some(saved) = drafts.restore::<Vec<(Host, Card)>>(KEY) {
+            for (host, card) in saved {
+                cards.entry(host).or_insert(card);
+            }
+        }
+        drafts.keep(
+            KEY,
+            (!cards.is_empty()).then(|| cards.iter().collect::<Vec<_>>()),
+        );
+    }
+}
 
 /// The link source for a note editor drawn in this frame. It keeps the indexes weakly: an editor
 /// kept for a session that is not on screen holds no old index alive; the next frame that draws
 /// it gives the indexes then. A draw never makes the events' index: it gives the one made for
 /// the events now, if any, and an open picker asks for it (`LinkSource::prepare`).
-pub(crate) fn note_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> kit::NoteLinks {
+pub(crate) fn note_links(
+    root: &mut SplatRoot,
+    cx: &Context<SplatRoot>,
+    host: Host,
+) -> kit::NoteLinks {
     #[cfg(test)]
     SOURCES_GIVEN.with(|given| given.set(given.get() + 1));
-    Rc::new(campaign_links(root, cx))
+    let mut links = campaign_links(root, cx);
+    links.owner = root.app.campaigns.active_id().map(|campaign| {
+        (
+            host,
+            root.pages.slash_npcs.0.entry(campaign).or_default().clone(),
+        )
+    });
+    Rc::new(links)
 }
 
 #[cfg(test)]
@@ -40,6 +89,7 @@ fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLink
     let index = root.app.lookup.index();
     let events = root.app.timeline.event_names_made();
     CampaignLinks {
+        owner: None,
         generation: index.as_ref().map_or(0, |index| index.generation()),
         index: index.as_ref().map_or_else(Weak::new, Arc::downgrade),
         serial: events.as_ref().map_or(0, |events| events.serial()),
@@ -49,6 +99,7 @@ fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLink
 }
 
 struct CampaignLinks {
+    owner: Option<(Host, Cards)>,
     index: Weak<ContentIndex>,
     generation: u64,
     events: Weak<EventNames>,
@@ -169,6 +220,7 @@ fn plan(root: &SplatRoot, made: Made, context: LinkContext) -> Result<NewNote, S
     let (name, kind) = match &made {
         Made::Note(name) => (name.clone(), WorldType::from_words("")),
         Made::Npc(npc) => (npc.name.clone(), WorldType::NPC),
+        Made::Storyline { name, .. } => (name.clone(), WorldType::STORYLINE),
     };
     let relative = crate::world::planned_entry(&campaign, &name, &kind)?;
     let index = root.app.lookup.index();
@@ -188,6 +240,9 @@ fn make(root: &mut SplatRoot, new: &NewNote) -> Result<crate::world::MadeNote, S
     let made = match &new.made {
         Made::Note(name) => {
             crate::world::create_made(&campaign, name, &WorldType::from_words(""), "")?
+        }
+        Made::Storyline { name, summary } => {
+            crate::world::create_made(&campaign, name, &WorldType::STORYLINE, summary)?
         }
         Made::Npc(npc) => {
             crate::world::create_made(&campaign, &npc.name, &WorldType::NPC, &npc.details())?
@@ -228,7 +283,7 @@ fn attach(
             let read = |error: &std::io::Error| {
                 crate::world::file_fault::FileFault::read(&path, error).message()
             };
-            // The dropped file the DM gave: Splat reads it and never changes it.
+            // Splat reads the original file and never changes it.
             let mut head = Vec::new();
             std::fs::File::open(&path)
                 .and_then(|file| {
@@ -245,7 +300,7 @@ fn attach(
                 {
                     return Err(format!(
                         "“{name}” is in a folder Splat does not read (a hidden folder, or a link \
-                         to another folder), so it cannot show here. Move it, then drop it again."
+                         to another folder), so it cannot show here. Move it, then try again."
                     ));
                 }
                 return Ok(Attach::Embed(attach::embed_for(campaign, &path)?));
@@ -346,11 +401,12 @@ fn for_context(link: &str, context: LinkContext) -> String {
 
 /// Whether a link's target leads to the note at `at`, its file and no other, by the rule every
 /// link host follows (`ContentIndex::note_link`, the card's and the press's `Destination`).
-fn leads_to(index: &ContentIndex, target: &str, at: usize) -> bool {
+fn leads_to(index: &ContentIndex, target: &str, at: usize, section: Option<&str>) -> bool {
     let entry = &index.items[at].entry;
     matches!(
         index.note_link(target, None),
-        Destination::Object { id, path, .. } if id == entry.id && path == entry.path
+        Destination::Object { id, path, heading }
+            if id == entry.id && path == entry.path && heading.as_deref() == section
     )
 }
 
@@ -368,9 +424,36 @@ pub(crate) fn written_link(
     shown: Option<&str>,
     context: LinkContext,
 ) -> Result<NoteLink, String> {
-    let item = &index.items[at];
-    let note = index.entry_of(at);
-    let base = index.link_to(at);
+    let (note, heading) = index.target_of(at);
+    write_target(index, note, heading.as_deref(), shown, context)
+}
+
+/// A drag or Copy link rechecks the file and heading against the current index.
+pub(crate) fn written_entry_link(
+    index: &ContentIndex,
+    file: &crate::lookup::EntryFile,
+    shown: Option<&str>,
+    context: LinkContext,
+) -> Result<NoteLink, String> {
+    let at = index.at_entry_file(file)?;
+    write_target(
+        index,
+        index.entry_of(at),
+        file.heading.as_deref(),
+        shown,
+        context,
+    )
+}
+
+fn write_target(
+    index: &ContentIndex,
+    note: usize,
+    heading: Option<&str>,
+    shown: Option<&str>,
+    context: LinkContext,
+) -> Result<NoteLink, String> {
+    let item = &index.items[note];
+    let base = index.link_to_section(note, heading);
     let inner = base
         .strip_prefix("[[")
         .and_then(|link| link.strip_suffix("]]"))
@@ -382,17 +465,28 @@ pub(crate) fn written_link(
     } else {
         format!("[[{target}|{shown}]]")
     };
-    let reads_back =
-        parsed(&link).is_some_and(|(found, words)| words == shown && leads_to(index, &found, note));
-    let by_id = target.parse::<uuid::Uuid>().is_ok();
+    let section = heading
+        .map(splat_content_ui::note_draft::headings::link_heading_words)
+        .filter(|words| !words.is_empty());
+    let reads = |link: &str| {
+        parsed(link).is_some_and(|(found, words)| {
+            words == shown && leads_to(index, &found, note, section.as_deref())
+        })
+    };
+    let reads_back = reads(&link);
+    let by_id = target
+        .split('#')
+        .next()
+        .is_some_and(|name| name.parse::<uuid::Uuid>().is_ok());
     match (reads_back, item.is_campaign_note() && !by_id) {
         (true, true) => Ok(NoteLink::Vault(for_context(&link, context))),
         (true, false) => Ok(NoteLink::SplatOnly(for_context(&link, context))),
         (false, _) => {
-            let by_id = format!("[[{}|{shown}]]", item.entry.id);
-            let reads_back = parsed(&by_id)
-                .is_some_and(|(found, words)| words == shown && leads_to(index, &found, note));
-            if reads_back {
+            let suffix = section
+                .as_ref()
+                .map_or_else(String::new, |words| format!("#{words}"));
+            let by_id = format!("[[{}{suffix}|{shown}]]", item.entry.id);
+            if reads(&by_id) {
                 Ok(NoteLink::SplatOnly(for_context(&by_id, context)))
             } else {
                 Err(format!(
@@ -512,8 +606,7 @@ impl kit::LinkSource for CampaignLinks {
         let index = self
             .index()
             .ok_or_else(|| "The campaign’s notes are still loading.".to_owned())?;
-        let at = index.at_entry_file(entry)?;
-        written_link(&index, at, shown, context)
+        written_entry_link(&index, entry, shown, context)
     }
 
     fn plan(&self, made: Made, context: LinkContext, cx: &mut App) -> Result<NewNote, String> {
@@ -598,6 +691,24 @@ impl kit::LinkSource for CampaignLinks {
                 }),
             }),
         })
+    }
+
+    fn held_npc(&self) -> Option<Card> {
+        let (host, cards) = self.owner.as_ref()?;
+        cards.borrow().get(host).cloned()
+    }
+
+    fn keep_npc(&self, card: Option<Card>) {
+        if let Some((host, cards)) = &self.owner {
+            match card {
+                Some(card) => {
+                    cards.borrow_mut().insert(host.clone(), card);
+                }
+                None => {
+                    cards.borrow_mut().remove(host);
+                }
+            }
+        }
     }
 
     fn roll_npc(&self) -> Result<splat_content_ui::npc_generator::Generated, String> {
@@ -740,11 +851,7 @@ mod tests {
                 .unwrap();
             std::fs::write(&path, format!("# {name}\n\nWords.\n")).unwrap();
         }
-        shell.update(|root, _, _| {
-            root.app.lookup.refresh();
-            root.app.lookup.wait_for_load();
-        });
-        shell.settle();
+        shell.reload_index(None);
         shell.read(|root| {
             let index = root.app.lookup.index().expect("the index");
             let mut book = None;
@@ -767,7 +874,7 @@ mod tests {
                     NoteLink::Vault(link) => {
                         let (target, _) = parsed(link).expect("one wiki link");
                         assert!(
-                            leads_to(&index, &target, index.entry_of(at)),
+                            leads_to(&index, &target, index.entry_of(at), None),
                             "{link} reads back to {}",
                             item.entry.path
                         );
@@ -776,7 +883,7 @@ mod tests {
                     NoteLink::SplatOnly(link) => {
                         let (target, _) = parsed(link).expect("one wiki link");
                         assert!(
-                            leads_to(&index, &target, index.entry_of(at)),
+                            leads_to(&index, &target, index.entry_of(at), None),
                             "{link} reads back to {} in Splat",
                             item.entry.path
                         );
@@ -806,11 +913,7 @@ mod tests {
         // A source an editor keeps holds the index weakly: a new read frees the old one.
         let links = shell.update(|root, _, cx| campaign_links(root, cx));
         assert!(!links.loading(), "the source reads the index");
-        shell.update(|root, _, _| {
-            root.app.lookup.refresh();
-            root.app.lookup.wait_for_load();
-        });
-        shell.settle();
+        shell.reload_index(None);
         assert!(
             links.loading() && links.index().is_none(),
             "the old index is freed while the source lives"

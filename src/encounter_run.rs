@@ -173,6 +173,8 @@ impl Opening {
     }
 }
 
+pub use splat_session_records::encounters::PlannedGroups;
+
 pub use splat_content_ui::roster::{FaultKind, GroupMember, MemberFault, RunGroup, grouped_number};
 /// A campaign's groups, as one run sorts them.
 #[derive(Debug, Default)]
@@ -190,8 +192,12 @@ pub struct OfferedGroups {
 #[derive(Default)]
 pub struct ArrivalOffer {
     /// What the rows and the list were made from: the groups' read, the run's encounter and the
-    /// plan's names.
-    made: Option<(crate::design::memo::Revision, Option<Uuid>, Vec<String>)>,
+    /// plan's group IDs.
+    made: Option<(
+        crate::design::memo::Revision,
+        Option<Uuid>,
+        crate::design::memo::Revision,
+    )>,
     /// The groups for this encounter.
     own: Vec<Uuid>,
     /// The groups for any encounter that tonight's plan names.
@@ -227,28 +233,20 @@ impl ArrivalOffer {
         groups: Option<&Arc<Vec<Arc<RunGroup>>>>,
         revision: crate::design::memo::Revision,
         source: Option<Uuid>,
-        planned: &[String],
+        planned: &PlannedGroups,
     ) {
-        if self
-            .made
-            .as_ref()
-            .is_some_and(|(at, from, plan)| *at == revision && *from == source && plan == planned)
-        {
+        let inputs = (revision, source, planned.revision());
+        if self.made == Some(inputs) {
             return;
         }
-        self.made = Some((revision, source, planned.to_vec()));
+        self.made = Some(inputs);
         let offered = groups.map_or_else(OfferedGroups::default, |groups| {
             OfferedGroups::of(groups, source)
         });
-        let in_plan = |group: &Arc<RunGroup>| {
-            planned
-                .iter()
-                .any(|name| splat::content::links::same_name(name, &group.name))
-        };
         self.planned = offered
             .any
             .iter()
-            .filter(|group| in_plan(group))
+            .filter(|group| planned.contains(&group.id))
             .map(|group| group.id)
             .collect();
         self.own = offered.own.iter().map(|group| group.id).collect();
@@ -555,6 +553,9 @@ pub struct Run {
     pub sheet_inspiration: BTreeMap<usize, bool>,
     pub storage: Option<Storage>,
     pub recovery: Recovery,
+    /// Save as a new run changes the id. Carry the open fields to that copy
+    /// at the next checkpoint, leaving no drafts on the previous run.
+    draft_owner: Uuid,
     /// Each character's cached portrait, by D&D Beyond ID.
     pub portraits: BTreeMap<String, Option<PathBuf>>,
     pub portraits_read: Option<Instant>,
@@ -773,8 +774,8 @@ pub struct Run {
     pub scale: Option<Arc<crate::difficulty::Scale>>,
     /// The campaign's creatures that can join a fight, once they have been read.
     pub creatures: Option<crate::design::memo::Revised<Arc<Vec<Arc<RunCreature>>>>>,
-    /// The names linked in tonight's plan. Those groups come first in the panel.
-    pub planned: Vec<String>,
+    /// The groups linked in tonight’s plan. These come first in the panel.
+    pub planned: PlannedGroups,
     pub ad_hoc: ad_hoc::AdHoc,
     /// The total typed beside each group in the panel, until it is used.
     pub group_totals: BTreeMap<Uuid, String>,
@@ -1306,7 +1307,8 @@ impl Run {
                 .try_into()
                 .expect("UUID seed"),
         );
-        let state = State {
+        let mut state = State {
+            sides: Default::default(),
             order: (0..participants.len()).collect(),
             participants,
             cursor: 0,
@@ -1319,6 +1321,7 @@ impl Run {
             cast: None,
             random: Random::seeded(seed),
         };
+        state.keep_sides();
         Ok(Self::from_state(Uuid::new_v4(), name, state, setup_details))
     }
 
@@ -1348,6 +1351,7 @@ impl Run {
             sheet_inspiration: BTreeMap::new(),
             storage: None,
             recovery: Recovery::default(),
+            draft_owner: id,
             portraits: BTreeMap::new(),
             portraits_read: None,
             dirty: true,
@@ -1455,7 +1459,7 @@ impl Run {
             groups: None,
             scale: None,
             creatures: None,
-            planned: Vec::new(),
+            planned: Default::default(),
             ad_hoc: ad_hoc::AdHoc::default(),
             group_totals: BTreeMap::new(),
             party: None,
@@ -1470,6 +1474,23 @@ impl Run {
             && self.history.is_empty()
             && !self.reopened
             && !self.undo_stopped
+            && !self.has_inputs()
+    }
+
+    /// Even a setup with no commands can own work waiting for submission.
+    pub fn has_inputs(&self) -> bool {
+        self.ad_hoc.has_input()
+            || (!self.ended() && !self.outcome.is_empty())
+            || self.note_fields.values().any(|words| !words.is_empty())
+            || !self.tag_fields.is_empty()
+            || self
+                .effect_fields
+                .values()
+                .any(|field| !field.words.is_empty())
+            || self
+                .syncs
+                .values()
+                .any(crate::combat_sync::CombatSync::preparing_rest)
     }
     /// Removes the file of a setup nobody touched, only while it holds the bytes this run last
     /// read or saved (`file_batch::write`, the one conditional write). A file that changed
@@ -2114,6 +2135,9 @@ impl Run {
         }
         let names: Vec<_> = added.iter().map(|p| p.name.clone()).collect();
         let first = state.participants.len();
+        for p in &added {
+            state.sides.admit(&p.side, &group.sides);
+        }
         state.participants.extend(added);
         for index in first..state.participants.len() {
             state.order.push(index);
@@ -2434,6 +2458,100 @@ impl Run {
     pub fn id(&self) -> Uuid {
         self.id
     }
+
+    /// Unsubmitted words belong to the saved fight. Opening the fight can fill
+    /// a field but never plays a command, changes its history or sends a rest.
+    pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
+        if self
+            .storage
+            .as_ref()
+            .is_none_or(|file| Some(file.campaign) != drafts.campaign())
+        {
+            return;
+        }
+        let owner = format!("run/{}", self.id);
+        if self.draft_owner != self.id {
+            drafts.move_prefix(&format!("run/{}/", self.draft_owner), &format!("{owner}/"));
+            self.draft_owner = self.id;
+        }
+        for (index, p) in self.state.participants.iter().enumerate() {
+            let row = format!("{owner}/{}/{}", p.definition.id, p.key);
+            let key = format!("{row}/note");
+            if let Some((mut before, words)) = drafts.restore::<(String, String)>(&key) {
+                // A crash between Add note and the next checkpoint can leave
+                // the draft of a line that already reached the run.
+                Self::append_note(&mut before, &words);
+                if p.notes != before {
+                    self.note_fields.entry(p.key.clone()).or_insert(words);
+                }
+            }
+            let note = self
+                .note_fields
+                .get(&p.key)
+                .filter(|words| !words.is_empty());
+            // Keep a submitted line until the run has actually saved.
+            if note.is_some() || !self.dirty {
+                drafts.keep(&key, note.map(|words| (&p.notes, words)));
+            }
+            let tag = format!("{row}/tag");
+            if let Some(words) = drafts.restore::<String>(&tag)
+                && words.trim() != p.tag
+            {
+                self.tag_fields.entry(p.key.clone()).or_insert(words);
+            }
+            drafts.keep(
+                &tag,
+                self.tag_fields
+                    .get(&p.key)
+                    .filter(|words| words.trim() != p.tag),
+            );
+            let effect = format!("{row}/effect");
+            if let Some(words) = drafts.restore(&effect) {
+                let field = self.effect_fields.entry(p.key.clone()).or_default();
+                if field.words.is_empty() {
+                    field.words = words;
+                }
+            }
+            drafts.keep(
+                &effect,
+                self.effect_fields
+                    .get(&p.key)
+                    .map(|field| &field.words)
+                    .filter(|words| !words.is_empty()),
+            );
+            if let Some(sync) = self.syncs.get_mut(&index) {
+                sync.recover_rest(drafts, &row);
+            }
+        }
+        self.ad_hoc.recover(
+            drafts,
+            &format!("{owner}/arrival"),
+            &self.state,
+            !self.dirty,
+        );
+        let outcome = format!("{owner}/outcome");
+        if self.ended() && self.dirty {
+            return;
+        }
+        if !self.ended()
+            && self.outcome.is_empty()
+            && let Some(words) = drafts.restore(&outcome)
+        {
+            self.outcome = words;
+        }
+        drafts.keep(
+            &outcome,
+            (!self.ended() && !self.outcome.is_empty()).then_some(&self.outcome),
+        );
+    }
+
+    fn append_note(notes: &mut String, words: &str) {
+        if !notes.is_empty() {
+            notes.push('\n');
+        }
+        notes.push_str(words.trim());
+    }
+
     pub fn ended(&self) -> bool {
         matches!(self.state.phase, Phase::Ended { .. })
     }
@@ -3161,10 +3279,7 @@ impl Run {
                 if note.trim().is_empty() {
                     return Err("Enter a note.".into());
                 }
-                if !p.notes.is_empty() {
-                    p.notes.push('\n');
-                }
-                p.notes.push_str(note.trim());
+                Self::append_note(&mut p.notes, &note);
                 format!("DM note: {}", note.trim())
             }
             _ => return Err("Invalid participant command.".into()),
@@ -10498,6 +10613,13 @@ mod tests {
     fn a_setup_with_nothing_done_is_untouched_until_sync_changes_it() {
         let mut run = run();
         assert!(run.untouched_setup());
+        run.ad_hoc.hp = "12x".into();
+        assert!(
+            !run.untouched_setup(),
+            "an unsubmitted arrival needs this file"
+        );
+        run.ad_hoc.hp.clear();
+        assert!(run.untouched_setup());
         run.undo_stopped = true;
         assert!(!run.untouched_setup());
     }
@@ -10876,6 +10998,7 @@ mod tests {
         let goblin = late.state.participants[0].hp();
         late.play(Command::Damage(0, 2));
         late.party = Some(Arc::new(vec![Arc::new(RunCreature {
+            npc_stat: None,
             entry: definition,
             source: None,
             lower: "hero".into(),
@@ -11682,7 +11805,7 @@ mod tests {
             (
                 vec![],
                 vec![Some(200); 3],
-                ("XP 0 · no creature at 0 HP · 3 still stood (XP 600)", 0),
+                ("XP 0 · no foe at 0 HP · 3 still stood (XP 600)", 0),
             ),
         ] {
             let awards = loot::Rewards {
@@ -12248,6 +12371,7 @@ mod tests {
         let mut entry = creature();
         entry.name = "Wolf".into();
         Arc::new(RunCreature {
+            npc_stat: None,
             entry: Arc::new(entry),
             source: None,
             lower: "wolf".into(),
@@ -12305,6 +12429,71 @@ mod tests {
         reopened.undo();
         assert_eq!(reopened.state.participants.len(), before);
         assert_eq!(reopened.state.order.len(), before);
+    }
+
+    #[test]
+    fn recovering_run_inputs_never_plays_a_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut run = started();
+        let campaign = stored(&mut run, dir.path());
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign));
+        let first = run.state.participants[0].key.clone();
+        let second = run.state.participants[1].key.clone();
+        run.tag_fields.insert(first.clone(), "Blue".into());
+        run.effect_fields.entry(second.clone()).or_default().words = "Invisible".into();
+        run.note_fields.insert(first, "Watch the door".into());
+        run.note_fields.insert(second.clone(), "Wait here".into());
+        run.ad_hoc = form("wo", "12x");
+        let wolf = known_wolf();
+        run.ad_hoc.picked = Some(wolf.clone());
+        run.outcome = "A truce".into();
+        run.recover(&mut drafts);
+        // Add reached the run file but the new draft checkpoint never ran.
+        run.run_command(Command::Note(0, "Watch the door".into()));
+        let mut reopened = close_and_reopen(&mut run, campaign);
+        drafts.restart();
+        reopened.recover(&mut drafts);
+        assert_eq!(reopened.state.log.len(), run.state.log.len());
+        assert_eq!(reopened.state.participants[0].notes, "Watch the door");
+        assert!(reopened.state.participants[1].notes.is_empty());
+        assert_eq!(reopened.tag_fields, run.tag_fields);
+        assert_eq!(reopened.effect_fields[&second].words, "Invisible");
+        assert_eq!(reopened.note_fields, [(second, "Wait here".into())].into());
+        assert_eq!(
+            reopened.ad_hoc.picked.as_ref().unwrap().entry.id,
+            wolf.entry.id
+        );
+        assert_eq!(reopened.ad_hoc.hp, "12x");
+        assert_eq!(reopened.outcome, "A truce");
+        assert!(!reopened.ended());
+        assert_same_undo(&run, &reopened);
+
+        reopened.ad_hoc.hp = "12".into();
+        reopened.ad_hoc.total = "8".into();
+        reopened.recover(&mut drafts);
+        reopened.add_creature_from_form();
+        let mut after_add = close_and_reopen(&mut reopened, campaign);
+        drafts.restart();
+        after_add.recover(&mut drafts);
+        assert_eq!(after_add.state.participants.len(), 4);
+        assert!(
+            after_add.ad_hoc.picked.is_none(),
+            "the creature joined once"
+        );
+        assert_eq!(after_add.note_fields, reopened.note_fields);
+        let original = after_add.path().unwrap().to_owned();
+        after_add.save_as_new_run().unwrap();
+        after_add.recover(&mut drafts);
+        drafts.restart();
+        let mut old = Run::open(&original, campaign).unwrap();
+        old.recover(&mut drafts);
+        assert!(
+            old.note_fields.is_empty(),
+            "the original no longer owns the draft"
+        );
+        let mut copy = Run::open(after_add.path().unwrap(), campaign).unwrap();
+        copy.recover(&mut drafts);
+        assert_eq!(copy.note_fields, reopened.note_fields);
     }
 
     #[test]
@@ -12393,6 +12582,7 @@ mod tests {
     fn a_search_shows_the_whole_name_first_then_names_that_start_with_it() {
         let named = |name: &str| {
             Arc::new(RunCreature {
+                npc_stat: None,
                 entry: Arc::new(creature()),
                 source: None,
                 lower: name.into(),
@@ -12441,6 +12631,7 @@ mod tests {
         let mut blank = creature();
         blank.fields.clear();
         let unknown = [Arc::new(RunCreature {
+            npc_stat: None,
             entry: Arc::new(blank),
             source: None,
             lower: "blank".into(),
@@ -12738,11 +12929,11 @@ mod tests {
             Some(group.id),
             "a second pick moves the keyboard"
         );
-        run.planned = vec![name.clone()];
+        run.planned = PlannedGroups::new(Arc::new([group.id].into()));
         run.keep_arrival_offer();
         assert_eq!(rows(&run), ["In tonight’s plan 1".to_owned(), name.clone()]);
         assert_eq!(run.arrival_offer.picks().count(), 0);
-        run.planned.clear();
+        run.planned = Default::default();
         run.keep_arrival_offer();
         assert!(
             rows(&run).is_empty(),
@@ -12762,6 +12953,64 @@ mod tests {
             .as_ref()
             .unwrap();
         assert_eq!((rated.word, rated.xp), (crate::difficulty::Word::Low, 600));
+        // A neutral group's own XP is unchanged. Its member on another side
+        // adds XP. Preview, arrival, a reopened fight and Undo use the same roles.
+        let mut watch = group_of(
+            "Watch",
+            "watch",
+            vec![
+                (cr5.clone(), 1, Overrides::default()),
+                (cr1.clone(), 1, changed("{side: rivals}")),
+            ],
+        );
+        Arc::make_mut(&mut watch).sides.set("watch", false);
+        run.set_groups(Arc::new(vec![watch.clone(), allies.clone()]));
+        let preview = |run: &mut Run, group: &RunGroup| {
+            let (fight, adds) = &run.arrival_words().unwrap()[&group.id];
+            (fight.xp, *adds)
+        };
+        assert_eq!(
+            preview(&mut run, &watch),
+            (800, 200),
+            "only the rival adds XP"
+        );
+        run.play(Command::AddGroup(watch.clone(), Some(14)));
+        assert_eq!(
+            preview(&mut run, &allies),
+            (800, 0),
+            "the watch remains neutral"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = stored(&mut run, dir.path());
+        run.play(Command::AddGroup(allies.clone(), Some(12)));
+        let mut reopened = close_and_reopen(&mut run, campaign);
+        // Even a later edit to the reusable group cannot change the run's sides.
+        Arc::make_mut(&mut watch).sides.set("watch", true);
+        Arc::make_mut(&mut watch).sides.set("rivals", false);
+        reopened.set_reads(Uuid::new_v4(), &Arc::new(vec![watch.clone()]), &level_four);
+        assert_eq!(
+            preview(&mut reopened, &watch),
+            (1000, 200),
+            "the saved run keeps both sides"
+        );
+        reopened.undo();
+        assert_eq!(
+            preview(&mut reopened, &watch),
+            (1000, 200),
+            "Undo of the allies keeps the watch neutral"
+        );
+        reopened.undo();
+        assert!(
+            reopened.state.sides.is_empty(),
+            "Undo removes the joining sides"
+        );
+        assert_eq!(
+            preview(&mut reopened, &watch),
+            (2400, 1800),
+            "Undo lets the edited group bring its own choices"
+        );
+        run = reopened;
+        run.set_groups(Arc::new(vec![group.clone(), allies.clone()]));
         // FK3, SK3 (iter-29 G129): after a made-up creature joins, its XP is not known; every
         // joining group keeps its fight, with no word and whose XP it is.
         let made_up = with("splat_creature", "{type: undead}");
@@ -13208,11 +13457,23 @@ mod tests {
         let mut run = started();
         let campaign = stored(&mut run, dir.path());
         let path = run.path().unwrap().to_path_buf();
-        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         for p in saved["state"]["participants"].as_array().unwrap() {
             assert!(p.get("changes").is_none() && p.get("added_from").is_none());
         }
+        // A custom side in a former run stays hostile even if a neutral group joins it.
+        assert!(saved["state"].get("sides").is_none());
+        saved["state"]["participants"][1]["side"] = "watch".into();
+        fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
         let reopened = Run::open(&path, campaign).unwrap();
+        let mut group = splat::content::sides::Sides::default();
+        group.set("watch", false);
+        assert_eq!(
+            reopened.state.sides.joining("watch", &group),
+            splat::content::sides::Role::Foe,
+            "a former run keeps its existing foes"
+        );
         assert!(
             reopened
                 .state
