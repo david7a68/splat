@@ -176,6 +176,12 @@ impl Renames {
         matches!(self.0.borrow().state, RenameFile::Checking(_))
     }
 
+    /// Only the reader that started the check can take its answer on a frame.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn busy_for(&self, reader: u64) -> bool {
+        matches!(&self.0.borrow().state, RenameFile::Checking(checking) if checking.reader == reader)
+    }
+
     /// Why the last rename of `key` did not happen.
     pub(crate) fn refused(&self, key: &NoteOwner) -> Option<String> {
         self.0.borrow().refused.get(key).cloned()

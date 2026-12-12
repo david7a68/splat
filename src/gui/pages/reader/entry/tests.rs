@@ -416,7 +416,17 @@ fn the_end_sections_open_on_a_press() {
     let key = |shell: &mut Shell| shell.has_text(|words| words.contains("dnd2024:spells/fireball"));
     assert!(!shell.has_target("Technical details"));
     scroll_to(&mut shell, &scroll, "What Splat applies");
+    let header = shell.expect_bounds("What Splat applies", "closed header");
+    let label = shell.text_bounds(|s| s == "What Splat applies").unwrap();
+    let next = shell.expect_bounds("Source and identifiers", "next header");
+    assert_eq!(header.size.height, crate::gui::theme::MIN_TARGET);
+    assert_eq!(header.center().y, label.center().y);
+    assert_eq!(next.top(), header.bottom());
     shell.click("What Splat applies");
+    assert_eq!(
+        shell.bounds("What Splat applies").unwrap().size,
+        header.size
+    );
     assert!(
         support(&mut shell) && !key(&mut shell),
         "What Splat applies opens on its own, with Source and identifiers closed"
@@ -577,4 +587,92 @@ fn an_entry_link_finds_its_entry_by_id_and_file() {
         ..link
     };
     assert_eq!(moved.place_in(&now), None, "another file opens nothing");
+}
+
+/// Check the drawn glyphs against the actual hit areas, including the
+/// narrow layout that puts the value under its label.
+#[test]
+fn skill_names_and_bonuses_share_a_target() {
+    use crate::gui::kit::markdown::GLYPHS;
+    use crate::gui::theme::MIN_TARGET;
+    let mut shell = shell("reader-skills", Seed::Empty, at(DEFAULT));
+    for (width, file, a, b) in [
+        (500., "aboleth", "History +12", "Perception +10"),
+        (380., "ancient_red_dragon", "Perception +16", "Stealth +7"),
+        (300., "cultist", "Deception +2", "Religion +2"),
+        (220., "adult_black_dragon", "Perception +11", "Stealth +7"),
+    ] {
+        let [first, second] = [a, b].map(|name| name.replace(' ', "\u{a0}"));
+        let words = format!("{first}, {second}");
+        GLYPHS.set(Some((words.clone(), None)));
+        show_entry(
+            &mut shell,
+            width,
+            builtin(&format!("definitions/creatures/{file}.md")),
+            "Creature",
+            Rc::new(Cell::new(None)),
+        );
+        let layout = GLYPHS.take().unwrap().1.expect("the Skills paragraph, with one space after the comma and a no-break space before each bonus");
+        let glyph = |i| layout.position_for_index(i).unwrap();
+        for name in [first, second] {
+            let start = words.find(&name).unwrap();
+            let from = glyph(start);
+            let to = glyph(start + name.len());
+            let target = shell.expect_bounds(&name, "a skill is one roll");
+            assert_eq!(from.y, to.y, "{name} stays on one line");
+            assert!(target.size.width >= MIN_TARGET && target.size.height >= MIN_TARGET);
+            assert!(
+                (target.left() - from.x).abs() <= px(1.)
+                    && (target.right() - to.x).abs() <= px(1.)
+                    && (target.top() - from.y).abs() <= px(1.),
+                "{name}: {target:?}, glyphs {from:?} to {to:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn reader_heading_gaps() {
+    use crate::gui::theme::{HAIRLINE_WIDTH, LINE_GAP, S, XL, XS};
+    let mut shell = shell("reader-gaps", Seed::Campaign, at(DEFAULT));
+    let gap = |shell: &mut Shell, a: &str, b: &str| {
+        let bounds = |shell: &mut Shell, name: &str| {
+            shell
+                .text_bounds(|s| s.starts_with(name))
+                .unwrap_or_else(|| panic!("missing {name}"))
+        };
+        bounds(shell, b).top() - bounds(shell, a).bottom()
+    };
+    show_entry(
+        &mut shell,
+        380.,
+        builtin("definitions/creatures/ancient_red_dragon.md"),
+        "Creature",
+        Rc::new(Cell::new(None)),
+    );
+    assert_eq!(gap(&mut shell, "Habitat", "Traits"), px(2.) + S + XL);
+    assert_eq!(
+        gap(&mut shell, "Legendary Resistance", "Actions"),
+        px(2.) + XL
+    );
+    let under_rule = px(2.) + HAIRLINE_WIDTH + XS;
+    assert_eq!(
+        gap(&mut shell, "Traits", "Legendary Resistance"),
+        under_rule + px(18.)
+    );
+    show_entry(
+        &mut shell,
+        READER,
+        builtin("definitions/subclasses/wizard_wizard_subclass_evoker.md"),
+        "Subclass",
+        Rc::new(Cell::new(None)),
+    );
+    assert_eq!(
+        gap(&mut shell, "Wizard Spell List", "Subclass features"),
+        LINE_GAP + XL
+    );
+    assert_eq!(
+        gap(&mut shell, "Subclass features", "Evocation Savant"),
+        under_rule
+    );
 }

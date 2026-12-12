@@ -37,8 +37,14 @@ pub(crate) fn forward(
 }
 
 /// One step of the window's history, by key, side button or the Library's Back button. Nothing
-/// while a dialog or a menu is open.
-pub(crate) fn step(root: &mut SplatRoot, step: Step, window: &Window, cx: &mut Context<SplatRoot>) {
+/// while a dialog or a menu is open, except the Library reader’s own actions.
+pub(crate) fn step(
+    root: &mut SplatRoot,
+    step: Step,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    crate::gui::pages::library::dismiss_more(root, window, cx);
     if root.modal_open(window, cx) {
         return;
     }

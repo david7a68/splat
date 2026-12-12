@@ -428,8 +428,11 @@ pub(super) fn draw(
             Some((recorder, _)) => {
                 let recorder = recorder.clone();
                 cell.relative()
-                    .child(super::source::position(move |bounds| {
-                        recorder.cell(bounds, row, position);
+                    .child(kit::on_prepaint(move |bounds, window, _| {
+                        let visible = bounds.intersect(&window.content_mask().bounds);
+                        if !visible.is_empty() {
+                            recorder.cell(visible, row, position);
+                        }
                     }))
             }
             None => cell,
@@ -511,12 +514,13 @@ pub(super) fn draw(
                 let shown = kit::shown_text(shown, &words);
                 root = root
                     .child(shown)
-                    .child(super::source::position(move |bounds| {
+                    .child(kit::on_prepaint(move |bounds, window, _| {
                         let Some(line) = line else { return };
                         recorder.editable(
                             line,
                             super::source::Editable {
                                 start: super::source::SourceByte(start),
+                                visible: bounds.intersect(&window.content_mask().bounds),
                                 bounds,
                                 cell,
                                 layout: layout.clone(),
@@ -589,12 +593,14 @@ pub(super) fn draw(
                 let presses = presses.clone();
                 let range = block.range.clone();
                 line.relative()
-                    .child(super::source::position(move |bounds| {
+                    .child(kit::on_prepaint(move |bounds, window, _| {
                         presses.row(
                             bounds,
                             range.clone(),
                             start..end,
-                            super::source::Look::Whole,
+                            super::source::Look::Table(
+                                bounds.intersect(&window.content_mask().bounds),
+                            ),
                         );
                     }))
             })
@@ -660,6 +666,12 @@ pub(super) fn draw(
     } else {
         lane
     };
+    let columns = |range: std::ops::Range<usize>| Pinned {
+        header: row(0, range.clone()).into_any_element(),
+        rows: v_flex()
+            .children(rows.clone().skip(1).map(|at| row(at, range.clone())))
+            .into_any_element(),
+    };
     let body = flex_row()
         .w_full()
         .child(
@@ -668,7 +680,7 @@ pub(super) fn draw(
                 .pb(lane)
                 .border_r(HAIRLINE_WIDTH)
                 .border_color(c.hairline)
-                .children(rows.clone().map(|at| row(at, 0..1))),
+                .child(columns(0..1)),
         )
         .child(
             div()
@@ -677,7 +689,7 @@ pub(super) fn draw(
                 .pl(TABLE_GAP)
                 .child(super::super::scroll::sideways(
                     id,
-                    v_flex().pb(lane).children(rows.map(|at| row(at, 1..count))),
+                    v_flex().pb(lane).child(columns(1..count)),
                 )),
         );
     v_flex()
@@ -685,4 +697,79 @@ pub(super) fn draw(
         .child(kit::target(kit::secondary_text(MORE_COLUMNS), MORE_COLUMNS))
         .child(wrap(body))
         .into_any_element()
+}
+
+/// One half of a wide grid. Keep the header in the layout so it still sizes
+/// its columns. Move its one live copy and clip the rows below it, for both
+/// hit testing and drawing. The sideways offset is inherited by both.
+struct Pinned {
+    header: AnyElement,
+    rows: AnyElement,
+}
+
+impl gpui::Element for Pinned {
+    type RequestLayoutState = gpui::LayoutId;
+    type PrepaintState = gpui::ContentMask<Pixels>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::LayoutId, gpui::LayoutId) {
+        let header = self.header.request_layout(window, cx);
+        let rows = self.rows.request_layout(window, cx);
+        let style = gpui::Style {
+            display: gpui::Display::Flex,
+            flex_direction: gpui::FlexDirection::Column,
+            ..Default::default()
+        };
+        (window.request_layout(style, [header, rows], cx), header)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: gpui::Bounds<Pixels>,
+        header: &mut gpui::LayoutId,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let height = window.layout_bounds(*header).size.height;
+        let mut mask = window.content_mask();
+        let dy = (mask.bounds.top() - bounds.top())
+            .clamp(px(0.), (bounds.size.height - height).max(px(0.)));
+        window.with_element_offset(gpui::point(px(0.), dy), |window| {
+            self.header.prepaint(window, cx)
+        });
+        let skip = (bounds.top() + dy + height - mask.bounds.top())
+            .clamp(px(0.), mask.bounds.size.height.max(px(0.)));
+        mask.bounds.origin.y += skip;
+        mask.bounds.size.height -= skip;
+        window.with_content_mask(Some(mask), |window| self.rows.prepaint(window, cx));
+        mask
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: gpui::Bounds<Pixels>,
+        _: &mut gpui::LayoutId,
+        mask: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.header.paint(window, cx);
+        window.with_content_mask(Some(*mask), |window| self.rows.paint(window, cx));
+    }
 }

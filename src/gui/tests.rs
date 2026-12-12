@@ -12,6 +12,24 @@ use crate::gui::theme::TypeFace;
 use crate::{Page, SettingsTab};
 use gpui::{Pixels, point, px, size};
 
+#[test]
+fn a_display_signal_delivers_one_frame() {
+    let mut shell = Shell::new("display-frame", Seed::Empty);
+    let count = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = count.clone();
+    shell.update_unsettled(move |_, window, _| {
+        window.on_next_frame(move |window, _| {
+            seen.set(1);
+            window.on_next_frame(move |_, _| seen.set(2));
+        });
+    });
+    for expected in 1..=2 {
+        shell.display_frame(std::time::Duration::from_millis(16));
+        assert_eq!(count.get(), expected);
+    }
+    assert!(shell.close_window());
+}
+
 /// The shell over a campaign at the default size and at the smallest window.
 #[test]
 fn the_shell_at_its_sizes() {
@@ -465,7 +483,7 @@ fn escape_takes_the_menu_and_lookup_before_the_page() {
     assert!(form_open(&mut shell), "and not the form");
     // The typed title is work a close would lose: the close button asks first, and so does
     // Ctrl+Q from the title field. Escape (Keep editing) keeps it.
-    let close = |shell: &mut Shell| shell.update(|root, window, cx| root.should_close(window, cx));
+    let close = |shell: &mut Shell| shell.close_window();
     assert!(!close(&mut shell), "the typed title keeps the window open");
     shell.press("escape");
     assert!(form_open(&mut shell), "Keep editing keeps the form");
@@ -671,6 +689,20 @@ fn the_kit_parts_work() {
     shell.update_and_notify(|root| {
         root.gallery = Some(Gallery::default());
     });
+    shell.screen_reader();
+    let packages_selected = |shell: &mut Shell| {
+        let tree = shell.accessibility_tree();
+        tree["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|node| &node["aria"])
+            .find(|aria| aria["label"] == "Packages" && aria["role"] == "Tab")
+            .expect("the screen reader has the Packages tab")["selected"]
+            .as_bool()
+            .unwrap()
+    };
+    assert!(packages_selected(&mut shell));
     shell.capture("gpui-kit__01-gallery__1200x800");
     // A message's action stands `L` after its words when it fits on their line (FK3).
     let words = shell.expect_bounds("Saved “Bridge Ambush”.", "the message's words");
@@ -898,6 +930,7 @@ fn the_kit_parts_work() {
     assert_eq!(gallery(&mut shell, |g| g.remember.to_string()), "true");
     shell.click("Rules and runs");
     assert_eq!(gallery(&mut shell, |g| g.tab.to_string()), "1");
+    assert!(!packages_selected(&mut shell));
     // With the keyboard on a tab, Right and Left choose the next and the one before, and wrap.
     let tab = |shell: &mut Shell| gallery(shell, |g| g.tab.to_string());
     shell.press("right");
@@ -2262,7 +2295,7 @@ fn dialogs() {
     assert!(shell.library_dirty());
     // The last input is the mouse's, as when the DM presses the window's close button.
     shell.click("Markdown editor");
-    let close = |shell: &mut Shell| shell.update(|root, window, cx| root.should_close(window, cx));
+    let close = |shell: &mut Shell| shell.close_window();
     assert!(!close(&mut shell), "the draft keeps the window open");
     assert!(shell.read_app(|app| app.confirm_close));
     let path = shell.capture("dialogs__06-unsaved-changes-on-close__1200x800");
@@ -2410,7 +2443,7 @@ fn discard_and_close_leaves_the_file() {
     shell.click("Templates");
     shell.click("New template");
     shell.type_text("A winter night");
-    let closes = shell.update(|root, window, cx| root.should_close(window, cx));
+    let closes = shell.close_window();
     assert!(!closes, "the draft keeps the window open");
     assert!(
         shell.bounds("Save and close").is_none(),

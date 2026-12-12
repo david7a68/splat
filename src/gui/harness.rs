@@ -381,15 +381,36 @@ impl Shell {
     /// the campaigns are read again, as at a restart. The close is the window's close button's
     /// (`should_close`: an edit in its pause is saved), and nothing may be left to lose.
     pub(crate) fn reopen(mut self, name: &str) -> Self {
-        assert!(
-            self.update(|root, window, cx| root.should_close(window, cx)),
-            "the app closes with nothing to lose"
-        );
         let window = self.size();
+        assert!(self.close_window(), "the app closes with nothing to lose");
         let home = std::mem::replace(&mut self._home, tempfile::tempdir().expect("a test folder"));
         drop(self);
         let app = World::existing(&home.path().join(name)).app();
         Self::over(app, home, window)
+    }
+
+    /// Press the platform close button. A veto can open the save dialog.
+    pub(crate) fn close_window(&mut self) -> bool {
+        let closed = self.cx.simulate_close(self.window);
+        if closed {
+            self.cx.run_until_parked();
+            assert!(self.cx.update_window(self.window, |_, _, _| ()).is_err());
+        } else {
+            self.settle();
+        }
+        closed
+    }
+
+    pub(crate) fn screen_reader(&mut self) {
+        self.cx.activate_accessibility(self.window);
+        self.settle();
+    }
+
+    pub(crate) fn accessibility_tree(&mut self) -> serde_json::Value {
+        self.update_root(|_, window, _| {
+            serde_json::from_str(&window.debug_a11y_tree_json().expect("active screen reader"))
+                .unwrap()
+        })
     }
 
     /// Move the held frame clock on by `by` (`over`): the frame logic's timers that end in that
@@ -424,6 +445,12 @@ impl Shell {
                 .expect("the window");
             self.draw_frames();
         }
+        assert!(
+            BACKGROUND_READS
+                .iter()
+                .all(|read| !self.read(|root| (read.busy)(root))),
+            "background reads did not settle"
+        );
     }
 
     fn draw_frames(&mut self) {
@@ -462,7 +489,8 @@ impl Shell {
     /// drawn once (a frame an animation asked for).
     pub(crate) fn display_frame(&mut self, time: Duration) {
         self.cx.advance_clock(time);
-        self.closed_after_a_frame();
+        self.cx.simulate_frame(self.window);
+        self.cx.run_until_parked();
     }
 
     /// An outside change of the campaign's file `name` (a note edited in Obsidian, a sync), read
@@ -1632,4 +1660,16 @@ fn an_ended_test_process_leaves_no_cache() {
         [false, true, true],
         "the cache of an ended process goes; the folder of the running process and other folders stay"
     );
+}
+
+/// The hand-edited list scenarios run at every reader size.
+pub(crate) fn list_formats(name: &str, check: impl Fn(&mut Shell, &str)) {
+    for (w, h) in [(1200, 800), (960, 1080), (1920, 1080)] {
+        let mut shell = Shell::sized(name, Seed::ListFormats, w as f32, h as f32);
+        check(&mut shell, &format!("{w}x{h}"));
+    }
+}
+
+pub(crate) fn list_capture(shell: &mut Shell, size: &str, step: &str) {
+    shell.capture(&format!("list-formats__{step}__{size}"));
 }
