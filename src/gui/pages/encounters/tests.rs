@@ -353,9 +353,14 @@ fn encounter_list() {
     assert_eq!(
         (
             plans(&mut shell),
-            shell.bounds("Open Shrine of Cinders").is_some()
+            shell
+                .bounds("Open Shrine of Cinders · Encounters")
+                .is_some(),
+            shell
+                .bounds("Open Shrine of Cinders · Encounters/Shrine of Cinders again.md")
+                .is_some()
         ),
-        (Vec::<String>::new(), true),
+        (Vec::<String>::new(), true, true),
         "a name that two encounters share plans neither"
     );
     std::fs::remove_file(encounters.join("Shrine of Cinders again.md")).unwrap();

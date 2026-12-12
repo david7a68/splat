@@ -1,7 +1,7 @@
 //! Live controls in a creature's entry. The run owns combat values. Reading
 //! state belongs to this window and this participant's starting snapshot.
 use super::{Out, parts, stat_block};
-use crate::encounter_run::{Condition, Participant, effect::Time};
+use crate::encounter_run::{Condition, effect::Time};
 use crate::gui::{icons, kit, theme};
 use crate::library::{
     creature::{self, ABILITIES, DETAILS, stat},
@@ -21,13 +21,12 @@ use splat::content::{
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    sync::Arc,
 };
 use theme::{Density, S, Type, XS, colors};
 
 #[derive(Default)]
 pub(crate) struct Reading {
-    owner: Option<(uuid::Uuid, String, Arc<Entry>)>,
+    owner: Option<(uuid::Uuid, String)>,
     revision: Option<super::Revision>,
     state: Rc<Position>,
 }
@@ -55,15 +54,17 @@ pub(crate) struct Card {
 }
 
 impl Reading {
-    pub(crate) fn select(&mut self, id: uuid::Uuid, p: &Participant, revision: super::Revision) {
-        // A run step can change roll text. The headings belong to the snapshot.
-        // Hiding the shortcuts for one frame shifts the scroll limit under the DM.
-        if self.owner.as_ref().is_none_or(|(run, key, snapshot)| {
-            *run != id || key != &p.key || !Arc::ptr_eq(snapshot, &p.definition)
-        }) {
-            self.owner = Some((id, p.key.clone(), p.definition.clone()));
+    pub(crate) fn select(&mut self, id: uuid::Uuid, key: &str, revision: super::Revision) {
+        if self
+            .owner
+            .as_ref()
+            .is_none_or(|(run, row)| *run != id || row != key)
+        {
+            self.owner = Some((id, key.to_owned()));
             self.state = Rc::default();
         }
+        // Roll text can change on each step. The headings belong to this participant's
+        // starting snapshot. Hiding them for one frame changes the scroll limit.
         if self.revision.replace(revision) != Some(revision) {
             self.state.prose.borrow_mut().clear();
         }
