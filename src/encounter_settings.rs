@@ -886,10 +886,14 @@ fn house_rule_notes(
     catalogue: &Catalogue,
     closure: &Closure,
 ) -> Vec<(Uuid, String)> {
-    let mut notes: Vec<_> = rules_in_use(campaign, catalogue, closure)
-        .filter(|(_, _, entry)| splat_campaign::trackers::is_house_rule_note(entry))
-        .map(|(id, _, entry)| (id, entry.name.clone()))
-        .collect();
+    let mut notes: Vec<_> = rules_in_use(
+        campaign,
+        catalogue,
+        closure,
+        splat_campaign::trackers::is_house_rule_note,
+    )
+    .map(|(id, _, entry)| (id, entry.name.clone()))
+    .collect();
     notes.sort_by_key(|(_, name)| name.to_lowercase());
     notes
 }
@@ -900,8 +904,13 @@ fn rules_in_use<'a>(
     campaign: &'a Campaign,
     catalogue: &'a Catalogue,
     closure: &'a Closure,
+    matches: impl Fn(&Entry) -> bool + 'a,
 ) -> impl Iterator<Item = (Uuid, bool, &'a Entry)> {
     catalogue.entries.iter().filter_map(move |(id, e)| {
+        // Only a matching rule needs a lookup in the campaign's selections.
+        if !matches(&e.entry) {
+            return None;
+        }
         let own = e.private && e.owner == campaign.id;
         (own || closure.direct.contains(id) || closure.required.contains_key(id))
             .then_some((*id, own, &e.entry))
@@ -916,12 +925,13 @@ fn contract_rules<'a>(
     closure: &'a Closure,
     contracts: &'a [&str],
 ) -> impl Iterator<Item = (Uuid, bool, &'a Entry, &'a Value)> {
-    rules_in_use(campaign, catalogue, closure).filter_map(|(id, own, entry)| {
-        if !contracts.contains(&entry.fields.rule_implementation()?.trim()) {
-            return None;
-        }
-        Some((id, own, entry, entry.fields.get("splat_rule")?))
+    rules_in_use(campaign, catalogue, closure, move |entry| {
+        entry
+            .fields
+            .rule_implementation()
+            .is_some_and(|name| contracts.contains(&name.trim()))
     })
+    .filter_map(|(id, own, entry)| Some((id, own, entry, entry.fields.get("splat_rule")?)))
 }
 
 /// The XP budget per character from the rules the campaign uses: its only table or, of several,

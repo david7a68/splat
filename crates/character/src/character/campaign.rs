@@ -98,6 +98,18 @@ impl EntitySnapshot {
         self.current_campaign_path(campaign)
     }
 
+    /// A fixture needs the files but never uses the return path. Keep every save
+    /// check and write. Only the walk to locate the published copy is unnecessary.
+    #[cfg(feature = "test-support")]
+    pub fn seed_campaign_copy(
+        &self,
+        campaign: &Path,
+        destinations: &Destinations,
+    ) -> Result<(), CampaignCopyError> {
+        self.publish(campaign, destinations, OnEdits::Stop)
+            .map(drop)
+    }
+
     fn current_campaign_path(&self, campaign: &Path) -> Result<PathBuf, CampaignCopyError> {
         let (entries, errors) = crate::content::read_directory(campaign)?;
         let mut paths: Vec<_> = entries
