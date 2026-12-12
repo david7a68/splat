@@ -6,7 +6,7 @@ use self::panel_view::Showing;
 use crate::state_context::StateContext;
 use crate::{
     campaigns::Campaigns,
-    content_workspace::Catalogue,
+    content_workspace::{Catalogue, IndexedEntry},
     design::{self, icons},
     history::{Step, Trail},
     library::{BuiltinName, presentation, view},
@@ -875,10 +875,107 @@ impl Item {
     }
 
     fn file_keys(&self) -> [String; 2] {
-        let path = self.entry.path.trim_end_matches(".md").to_lowercase();
-        let stem = path.rsplit('/').next().unwrap_or(&path).to_owned();
-        [stem, path]
+        file_keys(&self.entry.path)
     }
+}
+
+fn file_keys(path: &str) -> [String; 2] {
+    let path = splat::content::links::fold(path.trim_end_matches(".md"));
+    let stem = path.rsplit('/').next().unwrap_or(&path).to_owned();
+    [stem, path]
+}
+
+/// The file part of a World field's wiki link. Its label is never a fallback name.
+fn world_file(raw: &str) -> Option<String> {
+    let link = raw.strip_prefix("[[")?.strip_suffix("]]")?;
+    Some(
+        link.split(['|', '#'])
+            .next()?
+            .trim()
+            .trim_end_matches(".md")
+            .to_lowercase(),
+    )
+}
+
+/// World fields look for campaign files and aliases before package files. A plain
+/// note or an ambiguous campaign link also hides a package file of that name.
+fn world_files(catalogue: &Catalogue) -> HashMap<String, Option<Uuid>> {
+    let mut campaign = HashMap::new();
+    let mut packages = HashMap::new();
+    if let Some(folder) = &catalogue.campaign_files {
+        for path in folder.other_paths() {
+            for key in file_keys(path) {
+                campaign.insert(key, None);
+            }
+        }
+    }
+    for item in catalogue
+        .entries
+        .values()
+        .chain(catalogue.duplicate_world())
+    {
+        let entry = &item.entry;
+        let map = if item.private {
+            &mut campaign
+        } else {
+            &mut packages
+        };
+        let aliases = world::aliases(entry)
+            .into_iter()
+            .filter(|_| item.private)
+            .map(splat::content::links::fold);
+        for key in file_keys(&entry.path).into_iter().chain(aliases) {
+            let found = map.entry(key).or_insert(Some(entry.id));
+            if *found != Some(entry.id) {
+                *found = None;
+            }
+        }
+    }
+    packages.extend(campaign);
+    packages
+}
+
+/// World entries with a Stat block, including broken links and copies. The value
+/// supplies the label to show when the selected creature cannot join the fight.
+pub fn world_stat_blocks(
+    catalogue: &Catalogue,
+) -> impl Iterator<Item = (&IndexedEntry, &serde_yaml_ng::Value, Option<Uuid>)> {
+    let files = std::cell::OnceCell::new();
+    catalogue
+        .entries
+        .values()
+        .chain(catalogue.duplicate_world())
+        .filter_map(move |item| {
+            let npc = &item.entry;
+            if npc.kind != "world" {
+                return None;
+            }
+            let value = npc.fields.get("splat_world")?.get("creature")?;
+            let id = if let Some(raw) = value.as_str() {
+                if raw.trim().is_empty() {
+                    return None;
+                }
+                if let Some(key) = world_file(raw) {
+                    files
+                        .get_or_init(|| world_files(catalogue))
+                        .get(&key)
+                        .copied()
+                        .flatten()
+                } else {
+                    let matches = catalogue
+                        .links()
+                        .named(raw, |entry| entry.name.eq_ignore_ascii_case(raw));
+                    match matches.as_slice() {
+                        [entry] => Some(entry.id),
+                        _ => None,
+                    }
+                }
+            } else {
+                let reference = serde_yaml_ng::from_value(value.clone()).ok()?;
+                catalogue.resolve_ref(&reference).ok()
+            };
+            Some((item, value, id))
+        })
 }
 
 /// Each session note's name as the Sessions page shows it (`sessions::Note::label`, round 28
@@ -2560,13 +2657,7 @@ impl ContentIndex {
             .as_str()
             .or_else(|| value.get("link").and_then(serde_yaml_ng::Value::as_str));
         if let Some(raw) = raw {
-            if let Some(link) = raw.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
-                let name = link
-                    .split(['|', '#'])
-                    .next()?
-                    .trim()
-                    .trim_end_matches(".md")
-                    .to_lowercase();
+            if let Some(name) = world_file(raw) {
                 // A campaign file first; else any file of that name or path, found among the
                 // items that a link opens by it (`link_names` holds each one's file keys).
                 let matches = self.files.get(&name).cloned().unwrap_or_else(|| {

@@ -1893,6 +1893,8 @@ impl CreatureEditor {
 }
 
 struct Creature {
+    /// The eligible creature behind this NPC. The search row keeps the NPC's own id.
+    npc_stat: Option<Uuid>,
     unavailable: Option<String>,
     id: Uuid,
     name: String,
@@ -1919,6 +1921,31 @@ struct Creature {
 }
 
 impl Creature {
+    fn on_roster(&self, draft: &Draft) -> bool {
+        if !self.party && self.npc_stat.is_none() {
+            return false;
+        }
+        draft.roster_entries().any(|(id, name)| {
+            self.party && id == self.id
+                || self.npc_stat == Some(id) && name == Some(self.name.as_str())
+        })
+    }
+
+    fn run_creature(&self, catalogue: &Catalogue) -> Arc<crate::encounter_run::RunCreature> {
+        let entry = |id| catalogue.entries[&id].entry.clone();
+        Arc::new(crate::encounter_run::RunCreature {
+            entry: Arc::new(entry(self.id)),
+            npc_stat: self.npc_stat.map(entry),
+            source: catalogue.run_source(self.npc_stat.unwrap_or(self.id)),
+            lower: self.lower.clone(),
+            detail: crate::library::presentation::list_subtitle(
+                &self.detail,
+                self.source.as_deref(),
+            ),
+            hp_missing: self.hp_missing,
+        })
+    }
+
     /// A copy of a D&D Beyond sheet: in a fight with combat sync on, the sheet decides its HP.
     /// The one test of Begin combat (`start_run`) and the roster editor.
     pub(crate) fn synced_sheet(&self) -> bool {
@@ -2491,11 +2518,17 @@ fn replace_roster(
 }
 
 impl Draft {
+    fn roster_entries(&self) -> impl Iterator<Item = (Uuid, Option<&str>)> {
+        self.setup.roster.iter().filter_map(|slot| {
+            Some((
+                slot.creature.as_ref()?.id?,
+                slot.overrides.get("name").and_then(Value::as_str),
+            ))
+        })
+    }
+
     fn roster_ids(&self) -> impl Iterator<Item = Uuid> + '_ {
-        self.setup
-            .roster
-            .iter()
-            .filter_map(|slot| slot.creature.as_ref()?.id)
+        self.roster_entries().map(|(id, _)| id)
     }
 
     fn party_button(&self, party: &[Arc<crate::encounter_run::RunCreature>]) -> model::PartyButton {
@@ -2554,29 +2587,23 @@ pub enum ResultSort {
 /// found, in the one order, and how many match as typed (no typo).
 struct SearchRanked {
     key: SearchKey,
-    /// The roster ids this ranking read, compared in place on a repaint.
-    on_roster: Vec<Uuid>,
+    /// NPCs can share a stat block. A rename changes which one is on the roster.
+    on_roster: Vec<(Uuid, Option<String>)>,
     rows: Arc<Vec<model::ResultRow>>,
     has_unavailable: bool,
     as_typed: usize,
 }
 
 impl SearchRanked {
-    fn rank(
-        key: SearchKey,
-        list: SearchList<'_>,
-        snapshot: &Snapshot,
-        roster: Option<&Draft>,
-        recent: &[Uuid],
-    ) -> Self {
-        let listed = |stat: Uuid| snapshot.creature_by_id(stat).is_some();
-        let already = |c: &Creature| {
-            roster.is_some_and(|draft| snapshot.already_on_roster_by(draft, c, &listed))
-        };
+    fn rank(key: SearchKey, list: SearchList<'_>, roster: Option<&Draft>, recent: &[Uuid]) -> Self {
+        let already = |c: &Creature| roster.is_some_and(|draft| c.on_roster(draft));
         let on_roster = roster.map_or_else(Vec::new, |draft| {
             #[cfg(any(test, feature = "test-support"))]
             ROSTER_COPIES.with(|copies| copies.set(copies.get() + 1));
-            draft.roster_ids().collect()
+            draft
+                .roster_entries()
+                .map(|(id, name)| (id, name.map(str::to_owned)))
+                .collect()
         });
         let filter = &key.filter;
         let parsed = Query::parse(&key.query);
@@ -2655,6 +2682,25 @@ thread_local! {
     pub static FILTER_CHOICES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Roster and group rows store a stat block and name. A sync copy still
+/// identifies an existing row, even while neither copy can be added again.
+#[derive(Default)]
+struct NpcNames(BTreeMap<Uuid, BTreeSet<String>>);
+
+impl NpcNames {
+    fn find(&self, id: Uuid, name: Option<&str>) -> Option<&str> {
+        Some(self.0.get(&id)?.get(name?)?.as_str())
+    }
+
+    fn run_entry(&self, catalogue: &Catalogue, id: Uuid, name: Option<&str>) -> Entry {
+        let entry = catalogue.run_entry(id);
+        match self.find(id, name) {
+            Some(npc) => crate::world::npc_definition(entry, npc),
+            None => entry,
+        }
+    }
+}
+
 struct Snapshot {
     revision: Uuid,
     catalogue: Arc<Catalogue>,
@@ -2663,6 +2709,7 @@ struct Snapshot {
     /// checked against it (`copy_dialog::name_taken_warning`) in O(1).
     entry_names: std::collections::HashSet<String>,
     creatures: Vec<Creature>,
+    npc_names: NpcNames,
     templates: Templates,
     /// Saved encounters and groups by file. The list reads only the selected note.
     previews: std::collections::HashMap<String, model::Preview>,
@@ -2730,7 +2777,7 @@ impl Snapshot {
     }
     /// Asked only on hover. Use the same party, counts and missing XP rules as the saved fight.
     fn after_add(&self, setup: &Setup, id: Uuid) -> String {
-        let stat = self.npc_stat_block(id).map_or(id, |(stat, _)| stat);
+        let stat = self.stat_id(id);
         let extra = self.catalogue.entries.get(&stat).map(|item| &item.entry);
         let after = roster_difficulty(
             setup,
@@ -2749,18 +2796,14 @@ impl Snapshot {
     }
 
     fn npc_stat_block(&self, id: Uuid) -> Option<(Uuid, String)> {
-        self.npc_stat_block_of(id, |stat| self.creature_by_id(stat).is_some())
+        let npc = self.creature_by_id(id)?;
+        Some((npc.npc_stat?, npc.name.clone()))
     }
-    /// `npc_stat_block`, with `listed` saying whether a stat block is one of `creatures`.
-    fn npc_stat_block_of(&self, id: Uuid, listed: impl Fn(Uuid) -> bool) -> Option<(Uuid, String)> {
-        let npc = &self.catalogue.entries.get(&id)?.entry;
-        if npc.kind != "world" || !crate::world::fights(npc) {
-            return None;
-        }
-        let value = npc.fields.get("splat_world")?.get("creature")?;
-        let reference: EntryRef = serde_yaml_ng::from_value(value.clone()).ok()?;
-        let stat = self.catalogue.resolve_ref(&reference).ok()?;
-        listed(stat).then(|| (stat, npc.name.clone()))
+
+    fn stat_id(&self, id: Uuid) -> Uuid {
+        self.creature_by_id(id)
+            .and_then(|row| row.npc_stat)
+            .unwrap_or(id)
     }
     /// The creature of id `id`, by the map of this read's creatures by id: made at its first
     /// ask (the first drag over a roster), in O(n), then O(1).
@@ -2803,49 +2846,9 @@ impl Snapshot {
             revision: self.revision,
         }
     }
-    /// The creature is on `draft`'s roster: a party member by its id, an NPC by its stat block
-    /// and name. `listed`: whether a stat block is one of this read's creatures.
-    fn already_on_roster_by(
-        &self,
-        draft: &Draft,
-        creature: &Creature,
-        listed: &dyn Fn(Uuid) -> bool,
-    ) -> bool {
-        creature.party
-            && draft.setup.roster.iter().any(|slot| {
-                slot.creature.as_ref().and_then(|reference| reference.id) == Some(creature.id)
-            })
-            || self
-                .npc_stat_block_of(creature.id, listed)
-                .is_some_and(|(stat, name)| {
-                    draft.setup.roster.iter().any(|slot| {
-                        slot.creature.as_ref().and_then(|reference| reference.id) == Some(stat)
-                            && slot.overrides.get("name").and_then(Value::as_str)
-                                == Some(name.as_str())
-                    })
-                })
-    }
-    fn npc_name_for(&self, entry: &Entry, overrides: &Mapping) -> Option<String> {
-        let name = overrides.get("name")?.as_str()?;
-        self.catalogue
-            .entries
-            .values()
-            .chain(self.catalogue.duplicate_world())
-            .find_map(|candidate| {
-                let npc = &candidate.entry;
-                if npc.kind != "world" || npc.name != name {
-                    return None;
-                }
-                let world = npc.fields.get("splat_world")?;
-                if crate::world::WorldType::from_words(world.get("type")?.as_str()?)
-                    != crate::world::WorldType::NPC
-                {
-                    return None;
-                }
-                let reference: EntryRef =
-                    serde_yaml_ng::from_value(world.get("creature")?.clone()).ok()?;
-                (self.catalogue.resolve_ref(&reference).ok()? == entry.id).then(|| npc.name.clone())
-            })
+    fn npc_name_for(&self, entry: &Entry, overrides: &Mapping) -> Option<&str> {
+        self.npc_names
+            .find(entry.id, overrides.get("name").and_then(Value::as_str))
     }
     /// The live run's creature menu. It shares each entry's fields until a creature joins.
     fn run_creatures(
@@ -2856,18 +2859,7 @@ impl Snapshot {
                 self.creatures
                     .iter()
                     .filter(|creature| !creature.linked && creature.unavailable.is_none())
-                    .map(|creature| {
-                        Arc::new(crate::encounter_run::RunCreature {
-                            entry: Arc::new(self.catalogue.entries[&creature.id].entry.clone()),
-                            source: self.catalogue.run_source(creature.id),
-                            lower: creature.lower.clone(),
-                            detail: crate::library::presentation::list_subtitle(
-                                &creature.detail,
-                                creature.source.as_deref(),
-                            ),
-                            hp_missing: creature.hp_missing,
-                        })
-                    })
+                    .map(|creature| creature.run_creature(&self.catalogue))
                     .collect(),
             ))
         })
@@ -2879,15 +2871,7 @@ impl Snapshot {
                 self.creatures
                     .iter()
                     .filter(|creature| creature.member.is_some())
-                    .map(|creature| {
-                        Arc::new(crate::encounter_run::RunCreature {
-                            entry: Arc::new(self.catalogue.entries[&creature.id].entry.clone()),
-                            source: self.catalogue.run_source(creature.id),
-                            lower: creature.lower.clone(),
-                            detail: creature.detail.clone(),
-                            hp_missing: creature.hp_missing,
-                        })
-                    })
+                    .map(|creature| creature.run_creature(&self.catalogue))
                     .collect(),
             )
         })
@@ -2919,6 +2903,7 @@ impl Snapshot {
                     .flatten();
                 let party = member.is_some();
                 Creature {
+                    npc_stat: None,
                     unavailable: None,
                     id: *id,
                     name: e.entry.name.clone(),
@@ -2948,34 +2933,34 @@ impl Snapshot {
                 }
             })
             .collect();
-        let npcs: Vec<_> = catalogue
-            .entries
-            .values()
-            .filter_map(|entry| {
+        let stats: std::collections::HashMap<_, _> = creatures
+            .iter()
+            .filter(|c| !c.linked)
+            .map(|c| (c.id, c))
+            .collect();
+        let mut npc_names = NpcNames::default();
+        let npcs: Vec<_> = crate::lookup::world_stat_blocks(&catalogue)
+            .filter_map(|(entry, value, id)| {
                 let npc = &entry.entry;
-                if (npc.kind != "world" || !crate::world::fights(npc))
+                if let Some(id) = id
+                    && crate::world::world_type(npc) == crate::world::WorldType::NPC
+                {
+                    npc_names.0.entry(id).or_default().insert(npc.name.clone());
+                }
+                if !catalogue.entries.contains_key(&npc.id)
                     || !(entry.private && entry.owner == campaign.id
                         || closure.direct.contains(&npc.id)
                         || closure.required.contains_key(&npc.id))
                 {
                     return None;
                 }
-                let value = npc.fields.get("splat_world")?.get("creature")?;
-                let reference: EntryRef = serde_yaml_ng::from_value(value.clone()).ok()?;
-                let stat = catalogue
-                    .resolve_ref(&reference)
-                    .ok()
-                    .and_then(|id| creatures.iter().find(|c| c.id == id && !c.linked));
-                let missing_name = reference
-                    .link
-                    .as_deref()
-                    .map(crate::sessions::plain_links)
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| "This NPC’s".into());
-                let unavailable = stat
-                    .is_none()
-                    .then(|| format!("{missing_name} stat block not found"));
+                let stat = id.and_then(|id| stats.get(&id).copied());
+                let unavailable = stat.is_none().then(|| {
+                    let name = crate::world::link_name(value, "This NPC’s");
+                    format!("{name} stat block not found")
+                });
                 Some(Creature {
+                    npc_stat: stat.map(|stat| stat.id),
                     unavailable: unavailable.clone(),
                     id: npc.id,
                     name: npc.name.clone(),
@@ -3086,7 +3071,7 @@ impl Snapshot {
                     text.lines()
                         .any(|line| line.trim_start().starts_with("run:"))
                 });
-        let groups = groups::load(&catalogue, &creatures, campaign.id);
+        let groups = groups::load(&catalogue, &creatures, &npc_names, campaign.id);
         let plan_groups = groups::plan_offer(&groups, &groups::claimed(&catalogue, campaign.id));
         previews.extend(
             groups
@@ -3105,6 +3090,7 @@ impl Snapshot {
             plan_groups,
             known_creature_names,
             entry_names,
+            npc_names,
             run_creatures: OnceLock::new(),
             run_party: OnceLock::new(),
             by_id: OnceLock::new(),
@@ -5859,12 +5845,6 @@ impl Encounters {
             let row = || roster_row(index, slot, &snapshot);
             let reference = slot.creature.as_ref().ok_or(PARTY_FROM_CAMPAIGN)?;
             let id = snapshot.catalogue.resolve_ref(reference)?;
-            let mut entry = snapshot.catalogue.run_entry(id);
-            if let Some(name) = snapshot.npc_name_for(&entry, &slot.overrides) {
-                entry
-                    .fields
-                    .insert("splat_run_npc_name".into(), name.into());
-            }
             // A synced player's sheet decides these, so the run starts from its copy of the sheet.
             let synced = fresh.setup.combat_sync
                 && snapshot
@@ -5887,6 +5867,10 @@ impl Encounters {
             };
             let overrides =
                 Overrides::parse(&slot.overrides).map_err(|error| format!("{}: {error}", row()))?;
+            let entry =
+                snapshot
+                    .npc_names
+                    .run_entry(&snapshot.catalogue, id, overrides.name.as_deref());
             let mut participant = crate::encounter_run::Participant::with_overrides(
                 slot.key.clone(),
                 slot.side.clone(),
@@ -9210,6 +9194,118 @@ mod tests {
             splat_content_ui::test_support::write_note_fixture(dir.path(), "Rook.md", None, &text)
                 .unwrap()
                 .id;
+        // The World picker writes a path for a creature without a key. Another Guard
+        // makes the path necessary. Keep the original id-based case below too.
+        let other = stat_creature(dir.path(), "Other Guard", 23);
+        let folder = dir.path().join("City");
+        fs::create_dir_all(&folder).unwrap();
+        fs::rename(dir.path().join("Other Guard.md"), folder.join("Guard.md")).unwrap();
+        let index = crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(npc).unwrap()];
+        let mut reader = crate::world::Reader::default();
+        reader.press_change("creature", item);
+        reader.pick_and_change(
+            crate::world::model::PickAct::Match(index.position(other).unwrap()),
+            item,
+            &index,
+            &campaign,
+        );
+        let file = dir.path().join("Rook.md");
+        assert!(
+            fs::read_to_string(&file)
+                .unwrap()
+                .contains("[[City/Guard|Other Guard]]")
+        );
+        let picked = Snapshot::load(&campaign, &[]).unwrap();
+        let row = picked
+            .search_list(false)
+            .creatures()
+            .find(|c| c.id == npc)
+            .expect("a path-linked NPC is offered");
+        assert!(row.detail.starts_with("NPC · as Other Guard"));
+        assert_eq!(picked.stat_id(npc), other);
+        let mut draft = Draft::new();
+        draft.add_selected(npc, false, &picked);
+        let slot = &draft.setup.roster[0];
+        assert_eq!(slot.creature.as_ref().unwrap().id, Some(other));
+        assert_eq!(
+            picked.npc_name_for(&picked.catalogue.entries[&other].entry, &slot.overrides),
+            Some("Rook Ambry")
+        );
+        let arrivals = picked.run_creatures();
+        let form = crate::encounter_run::ad_hoc::AdHoc {
+            query: "Rook Ambry".into(),
+            ..Default::default()
+        };
+        let group = form.group(form.check(arrivals).expect("the NPC has HP"));
+        let member = &group.members[0];
+        assert_eq!(member.entry.id, other);
+        assert_eq!(member.entry.stat("max_hp"), Some(23));
+        assert_eq!(member.overrides.name.as_deref(), Some("Rook Ambry"));
+        assert_eq!(
+            member.entry.fields["splat_run_npc_name"].as_str(),
+            Some("Rook Ambry")
+        );
+
+        let key = slot.key.clone();
+        let mut page = Encounters {
+            draft: Some(draft),
+            snapshot: Some(picked),
+            group_draft: Some(GroupDraft::new()),
+            ..Default::default()
+        };
+        page.set_search("Rook");
+        let in_roster = |page: &mut Encounters| {
+            page.add_view(Roster::Encounter, Filter::default())
+                .unwrap()
+                .results
+                .iter()
+                .find(|row| row.id == npc)
+                .unwrap()
+                .in_roster
+        };
+        assert!(in_roster(&mut page));
+        use groups::view::{ChangeEdit, ChangesOf};
+        page.edit_changes(
+            &ChangesOf::Row(key),
+            ChangeEdit::Name("Someone else".into()),
+        );
+        assert!(
+            !in_roster(&mut page),
+            "a rename frees the NPC in the same search"
+        );
+        page.add_result(Roster::Group, npc, false);
+        assert_eq!(page.group_members().unwrap(), [(other.to_string(), 1)]);
+        page.edit_group(|group| group.name("City watch"));
+        page.save_group_draft(&StateContext::new(), &campaign, &[]);
+        let reopened = Snapshot::load(&campaign, &[]).unwrap();
+        let saved = &reopened.groups[0].members[0];
+        assert_eq!(saved.entry.id, other);
+        assert_eq!(saved.overrides.name.as_deref(), Some("Rook Ambry"));
+        assert_eq!(
+            saved.entry.fields["splat_run_npc_name"].as_str(),
+            Some("Rook Ambry")
+        );
+
+        // A file name shared by two campaign creatures is ambiguous. Removing one
+        // leaves the campaign Guard, even when a book also has a Guard.
+        let path_link = fs::read_to_string(&file).unwrap();
+        let short = path_link.replace("[[City/Guard|Other Guard]]", "[[Guard]]");
+        fs::write(&file, &short).unwrap();
+        let missing = || {
+            let read = Snapshot::load(&campaign, &[]).unwrap();
+            assert!(read.creature_by_id(npc).unwrap().unavailable.is_some());
+            assert!(read.npc_stat_block(npc).is_none());
+        };
+        missing();
+        fs::rename(folder.join("Guard.md"), folder.join("Other.md")).unwrap();
+        assert_eq!(Snapshot::load(&campaign, &[]).unwrap().stat_id(npc), stat);
+        fs::write(folder.join("Guard.md"), "# A plain note\n").unwrap();
+        missing();
+        // Neither the old label nor the creature's display name is its file.
+        fs::write(&file, short.replace("[[Guard]]", "[[Other Guard]]")).unwrap();
+        missing();
+        fs::write(&file, &text).unwrap();
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
         assert!(
             snapshot
@@ -9224,9 +9320,8 @@ mod tests {
             .iter()
             .find(|creature| creature.id == npc)
             .unwrap();
-        let listed = |stat: Uuid| snapshot.creatures.iter().any(|c| c.id == stat);
-        assert!(snapshot.already_on_roster_by(&draft, result, &listed));
-        assert!(!snapshot.already_on_roster_by(&Draft::new(), result, &listed));
+        assert!(result.on_roster(&draft));
+        assert!(!result.on_roster(&Draft::new()));
         assert_eq!(
             draft.setup.roster[0].creature.as_ref().unwrap().id,
             Some(stat)
@@ -9345,7 +9440,7 @@ mod tests {
             let snapshot = Snapshot::load(&active, &[]).unwrap();
             let guard = &snapshot.catalogue.entries[&stat].entry;
             assert_eq!(
-                snapshot.npc_name_for(guard, &overrides).as_deref(),
+                snapshot.npc_name_for(guard, &overrides),
                 Some("Rook Ambry"),
                 "copy count: {copies}"
             );

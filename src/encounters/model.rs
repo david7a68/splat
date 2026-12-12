@@ -1789,13 +1789,16 @@ impl Encounters {
         };
         if self.search_ranked.as_ref().is_none_or(|kept| {
             kept.key != key
-                || on_roster
-                    .is_some_and(|draft| !draft.roster_ids().eq(kept.on_roster.iter().copied()))
+                || on_roster.is_some_and(|draft| {
+                    !draft.roster_entries().eq(kept
+                        .on_roster
+                        .iter()
+                        .map(|(id, name)| (*id, name.as_deref())))
+                })
         }) {
             self.search_ranked = Some(SearchRanked::rank(
                 key,
                 list,
-                snapshot,
                 on_roster,
                 &self.recent_creatures,
             ));
@@ -1913,9 +1916,7 @@ impl Encounters {
     ) -> Option<(Uuid, bool)> {
         let to = self.add_to(roster)?;
         let creature = to.snapshot.creature_of_file(file)?;
-        let listed = |stat: Uuid| to.snapshot.creature_by_id(stat).is_some();
-        to.adds(creature, &listed)
-            .then_some((creature.id, creature.party))
+        to.adds(creature).then_some((creature.id, creature.party))
     }
 
     /// An entry dropped on `roster`: the creature of that file, added by the Add list's own
@@ -1968,19 +1969,12 @@ struct AddTo<'a> {
 }
 
 impl AddTo<'_> {
-    /// The creature is on the roster already (its Add row says `In roster`). `listed`: whether
-    /// an NPC's stat block is one of the snapshot's creatures.
-    fn already(&self, creature: &Creature, listed: &dyn Fn(Uuid) -> bool) -> bool {
-        self.roster
-            .is_some_and(|draft| self.snapshot.already_on_roster_by(draft, creature, listed))
-    }
-
     /// The creature can be added here, as its Add row offers it: in the list, with no fault,
     /// not on the roster already.
-    fn adds(&self, creature: &Creature, listed: &dyn Fn(Uuid) -> bool) -> bool {
+    fn adds(&self, creature: &Creature) -> bool {
         (!self.unlinked || !creature.linked)
             && creature.unavailable.is_none()
-            && !self.already(creature, listed)
+            && !self.roster.is_some_and(|draft| creature.on_roster(draft))
     }
 }
 

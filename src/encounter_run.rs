@@ -10881,6 +10881,7 @@ mod tests {
         let goblin = late.state.participants[0].hp();
         late.play(Command::Damage(0, 2));
         late.party = Some(Arc::new(vec![Arc::new(RunCreature {
+            npc_stat: None,
             entry: definition,
             source: None,
             lower: "hero".into(),
@@ -12253,6 +12254,7 @@ mod tests {
         let mut entry = creature();
         entry.name = "Wolf".into();
         Arc::new(RunCreature {
+            npc_stat: None,
             entry: Arc::new(entry),
             source: None,
             lower: "wolf".into(),
@@ -12398,6 +12400,7 @@ mod tests {
     fn a_search_shows_the_whole_name_first_then_names_that_start_with_it() {
         let named = |name: &str| {
             Arc::new(RunCreature {
+                npc_stat: None,
                 entry: Arc::new(creature()),
                 source: None,
                 lower: name.into(),
@@ -12446,6 +12449,7 @@ mod tests {
         let mut blank = creature();
         blank.fields.clear();
         let unknown = [Arc::new(RunCreature {
+            npc_stat: None,
             entry: Arc::new(blank),
             source: None,
             lower: "blank".into(),

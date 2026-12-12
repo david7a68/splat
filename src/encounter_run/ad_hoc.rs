@@ -21,11 +21,32 @@ const MAX_AC: i64 = 1000;
 #[derive(Debug)]
 pub struct RunCreature {
     pub entry: Arc<Entry>,
+    /// For an NPC, the selected stat block. The picker keeps the NPC's file.
+    pub npc_stat: Option<Entry>,
+    /// The source of the stat block that joins the fight.
     pub source: Option<crate::content_workspace::RunSource>,
     pub lower: String,
     pub detail: String,
     /// The stat block has no hit points, so `detail` shows the `HP not set` fault.
     pub hp_missing: bool,
+}
+
+impl RunCreature {
+    fn base(&self, side: &str) -> Base {
+        Base::of(self.npc_stat.as_ref().unwrap_or(&self.entry), side)
+    }
+
+    fn definition(&self) -> Arc<Entry> {
+        let mut entry = match &self.npc_stat {
+            Some(stat) => crate::world::npc_definition(stat.clone(), &self.entry.name),
+            None if self.source.is_none() => return Arc::clone(&self.entry),
+            None => self.entry.as_ref().clone(),
+        };
+        if let Some(source) = &self.source {
+            entry = source.snapshot(entry);
+        }
+        Arc::new(entry)
+    }
 }
 
 /// The form in the run's Arrivals panel. Never saved.
@@ -164,24 +185,28 @@ impl AdHoc {
         let hp = hit_points(&self.hp)?;
         let ac = armor_class(&self.ac)?;
         if let Some(creature) = self.creature(known) {
-            let base = Base::of(&creature.entry, self.side());
+            let base = creature.base(self.side());
             if hp.is_none() && base.max_hp.is_none() {
                 return Err(format!(
                     "{} has no maximum HP. Type its HP here.",
-                    base.name
+                    creature.entry.name
                 ));
             }
             let change = |typed: Option<i64>, was: Option<i64>| {
                 typed.filter(|_| typed != was).map(Change::Set)
             };
             let overrides = Overrides {
+                name: creature
+                    .npc_stat
+                    .as_ref()
+                    .map(|_| creature.entry.name.clone()),
                 max_hp: change(hp, base.max_hp),
                 armor_class: change(ac, base.armor_class),
                 ..Overrides::default()
             };
             return Ok(Checked {
                 definition: Definition::Chosen(Arc::clone(creature)),
-                name: base.name,
+                name: creature.entry.name.clone(),
                 count,
                 hp,
                 ac,
@@ -210,10 +235,7 @@ impl AdHoc {
     /// The form as a group of one line, ready to add.
     pub fn group(&self, checked: Checked) -> Arc<RunGroup> {
         let entry = match checked.definition {
-            Definition::Chosen(creature) => match &creature.source {
-                Some(source) => Arc::new(source.snapshot(creature.entry.as_ref().clone())),
-                None => Arc::clone(&creature.entry),
-            },
+            Definition::Chosen(creature) => creature.definition(),
             Definition::Entry(entry) => entry,
             Definition::MadeUp => Arc::new(made_up_entry(
                 &checked.name,
@@ -372,7 +394,7 @@ impl Run {
         let creature = self.ad_hoc.creature(&known).cloned();
         let base = creature
             .as_ref()
-            .map(|creature| Base::of(&creature.entry, self.ad_hoc.side()));
+            .map(|creature| creature.base(self.ad_hoc.side()));
         let shown = |value: Option<Option<i64>>, none: &str| {
             value
                 .flatten()
