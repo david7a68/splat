@@ -985,8 +985,9 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   `drag::target` takes one kind of payload: `accepts` says whether this drag lands there, and while one
   that lands is held over it, its `Mark` shows where: `Into` outlines the target in accent, `Before` and
   `After` draw an accent line at its top or bottom edge. A mark takes no room, so no row moves while a drag
-  passes. A drag that does not land shows no mark, and its release does nothing. Escape during a drag
-  ends it, and nothing is dropped (`drag::escape`, the first step of the window's Escape order).
+  passes. A drag that does not land shows no mark. Its release does nothing unless the target gives
+  a reason (`drag::target_with_feedback`). Escape during a drag ends it, and nothing is dropped
+  (`drag::escape`, the first step of the window’s Escape order).
 - An entry of a list (a Library row, a Lookup result) drags as itself: `Row::drags` gives it a
   `drag::Entry` (`lookup::EntryFile`): its folder (the bundled rules, a package, or the campaign), its file
   there, its id and, for a heading's result, the heading; never its name. A ghost with the Library icon and
@@ -1001,8 +1002,10 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   roster offers, and adds it by that Add; the page hands the roster on screen (`Roster`) to its Add, its
   Enter, the drop's mark and the drop (`Encounters::drop_adds`, `add_dropped`). Any other entry, another
   file or folder of the id, a heading, a party member on a group, or a party member or NPC already in the
-  roster shows no mark and does not land. The key paths for the same acts are the link picker (`[[`) and
-  the Add search.
+  roster shows no mark and does not land. On release the editor footer says why in the warning tone.
+  The next drop, an Add, a change of target, Save or a new campaign read clears the warning. It also
+  ends as soon as the entry could join, for example after Undo. Escape leaves no new message.
+  The key paths for the same acts are the link picker (`[[`) and the Add search.
 - An image viewer shows an image in a modal over a rail-coloured backdrop, with Close (Esc) and its name.
   A click on the image closes it. A known size (from the file's header) sizes the modal before the image
   loads, fitted to the window and never grown.
@@ -1765,8 +1768,10 @@ keep the whole row. The kind and other parts before a fault go first, then parts
 duplicate rows apart, stays whole while the fault shortens to whole words and then to its warning mark; only then is
 the file cut. No cut is inside a word, and a cut ends with `…`, never on a separator. Results never scroll sideways.
 Clicking a result or scrolling into its reader closes the list. While the list is closed, the quiet `Show 1 result`
-or `Show N results` opens it again. One result that is the entry on screen has nothing more to show, so it has no
-such line. An action that shows hidden items starts with a verb; a bare count reads as a
+or `Show N results` opens it again. A sole entry keeps that action so the DM can drag its row or copy
+its link. A sole found note already on screen has no such action. A heading in a typed World note has its
+own row with the file path, so two copies with the same name stay distinct. Copy link and a drop both
+check the file and the heading before writing the link. An action that shows hidden items starts with a verb; a bare count reads as a
 label. Its accessible name stays `Show the results`. `Show all N` is quiet and lists every match in place,
 in Lookup and in Arrivals: a scroll list at most eight rows tall that follows Tab and the arrow keys. New words
 return to five. Lookup's `Show all` line is as tall as a row, so six matches show as six rows, with no `Show all`. Clear sits beside nonempty search only. Back, Open in Library (Open in World for every World note,
@@ -2715,6 +2720,14 @@ For later makes an editable copy of the complete group for this encounter. Repai
 copying. The copy keeps the group’s notes and changes and does not affect starting XP. Both actions
 leave the original group available to other fights. Party lets the DM add one missing member or the whole party. Remove uses the same Undo as the
 roster menu. The other tabs leave the creature query and filters intact. Group editors show only the creature finder.
+
+Add, Enter and a drop leave `Added <name>.` with `Undo add <name>` in the editor footer. An encounter
+row owns its result. Add party and a saved group’s Add each have one Undo for the rows they added
+together. A group member owns its Add. Adding one more to the last member also says `Count is now 2.`
+with the new count. Undo takes back only the increase or the added rows. Other rows and notes keep
+their edits. Changing or removing an added row ends that Add’s Undo. Save ends the draft’s results.
+Undo discard restores them with the draft. Adding a Library copy has its own Undo. It takes the row
+back and leaves the file for the Library’s Undo copy.
 
 Creature stats use CR, XP, HP, AC in search, rosters and groups; party rows use HP, AC. NPC search keeps fixed
 CR, XP, HP, AC columns, then `NPC · as Guard`. NPC roster rows put `as Guard` last. The main source has no suffix;

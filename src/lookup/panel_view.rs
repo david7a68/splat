@@ -97,10 +97,25 @@ impl Lookup {
             let hits = if query.is_empty() {
                 Vec::new()
             } else {
-                merge_hits(
+                let typed = super::Typed::new(&query);
+                let mut hits = Vec::new();
+                for hit in merge_hits(
                     &index.search_typos(&query),
                     &search_written(&self.written_search, &query),
-                )
+                ) {
+                    if let Hit::Entry(at) = hit {
+                        for (n, heading) in index.items[at].headings.iter().enumerate() {
+                            if typed
+                                .name(&heading.to_lowercase())
+                                .is_some_and(|rank| !rank.typo)
+                            {
+                                hits.push(Hit::Heading(at, n));
+                            }
+                        }
+                    }
+                    hits.push(hit);
+                }
+                hits
             };
             let new_name = !query.is_empty()
                 && !index.names_exactly(&query)
@@ -134,20 +149,13 @@ impl Lookup {
         self.results_open && !self.query.trim().is_empty()
     }
 
-    /// `Show N results` offers the hidden list: there are matches, the one on screen is not the
-    /// only one, and an entry or a note is open.
+    /// Even a sole entry can be dragged or copied from its row. A written result
+    /// already on screen has no further action on its row.
     pub fn offers_results(&self) -> bool {
-        let Some(index) = &self.index else {
-            return false;
-        };
-        let only_open = match self.hits() {
-            [Hit::Entry(only)] => {
-                self.reading_written.is_none() && self.current == Some(index.target_of(*only).0)
-            }
-            [Hit::Written(only)] => self.reading_written == Some(*only),
-            _ => false,
-        };
-        !self.query.trim().is_empty()
+        let only_open =
+            matches!(self.hits(), [Hit::Written(only)] if self.reading_written == Some(*only));
+        self.index.is_some()
+            && !self.query.trim().is_empty()
             && !self.hits().is_empty()
             && !only_open
             && !self.results_open
@@ -193,6 +201,7 @@ impl Lookup {
             .entry(row)
             .or_insert_with(|| match hit {
                 Hit::Entry(position) => index.match_line(position, &found.terms),
+                Hit::Heading(..) => None,
                 Hit::Written(at) => {
                     crate::matching::match_line(self.written[at].text.lines(), &found.terms)
                 }
@@ -224,6 +233,20 @@ impl Lookup {
                     terms,
                     selected,
                     to: Some(index.result_destination(position)),
+                    active: selected && self.arrowed,
+                }
+            }
+            Hit::Heading(at, n) => {
+                let note = &index.items[at];
+                let title = note.headings.get(n)?.clone();
+                let selected = self.reading_written.is_none() && row == self.highlight;
+                ResultRow {
+                    detail: format!("Heading in {}", note.entry.path),
+                    to: Some(index.object_at(at, Some(title.clone()))),
+                    title,
+                    line,
+                    terms,
+                    selected,
                     active: selected && self.arrowed,
                 }
             }
@@ -266,6 +289,11 @@ impl Lookup {
         self.arrowed = false;
         match hit {
             Hit::Entry(position) => self.open_result(&index, position),
+            Hit::Heading(at, n) => {
+                self.navigate(at);
+                self.reader
+                    .show_heading(Some(index.items[at].headings[n].clone()));
+            }
             Hit::Written(at) => {
                 self.show_now(Landing::Written(at));
             }
@@ -304,22 +332,16 @@ impl Lookup {
         (row < self.result_count()).then(|| format!("{hit:?}"))
     }
 
-    /// The item of the row whose id is `id` (`result_id`), when the row is an entry (not a note
-    /// the DM wrote): its own item, so two files of one id each give their own. Its Copy link
-    /// writes that item's link (`gui::links::written_link`).
-    pub fn result_position_of(&self, id: &str) -> Option<usize> {
-        let index = self.index.as_ref()?;
-        let position: usize = id.strip_prefix("Entry(")?.strip_suffix(')')?.parse().ok()?;
-        index.items.get(position)?;
-        Some(position)
-    }
-
     /// The entry row `row` hands on (a drag): its file, and a heading's file and heading
     /// (`ContentIndex::entry_file`). `None` for a note the DM wrote.
     pub fn result_file(&self, row: usize) -> Option<crate::lookup::EntryFile> {
         let index = self.index.as_ref()?;
         match self.hits().get(row)? {
             Hit::Entry(position) if row < self.result_count() => index.entry_file(*position),
+            Hit::Heading(at, n) if row < self.result_count() => Some(crate::lookup::EntryFile {
+                heading: Some(index.items[*at].headings.get(*n)?.clone()),
+                ..index.entry_file(*at)?
+            }),
             _ => None,
         }
     }

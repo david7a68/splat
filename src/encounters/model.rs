@@ -1275,6 +1275,13 @@ impl Draft {
                     index: i,
                     before: key(i.checked_sub(1)),
                     after: key(Some(i)),
+                    sides: self
+                        .setup
+                        .sides
+                        .iter()
+                        .filter(|(key, _)| key.as_str().is_some_and(|side| slot.uses_side(side)))
+                        .map(|(key, value)| (key.clone(), value.clone()))
+                        .collect(),
                     slot: Box::new(slot),
                     name,
                 });
@@ -1864,16 +1871,22 @@ impl Encounters {
             .map(|c| c.entry.id)
             .filter(|id| !draft.roster_ids().any(|present| present == *id))
             .collect();
-        for id in missing {
-            draft.add(id, true);
-        }
+        draft.add_rows("party".to_owned(), |draft| {
+            for id in missing {
+                draft.add(id, true);
+            }
+        });
         self.focus_search = true;
     }
 
     /// A result's `Add`, Enter on the best match, or a drop: to `roster` (in an encounter, to
     /// the group the DM chose or the roster).
     pub fn add_result(&mut self, roster: Roster, id: Uuid, party: bool) {
-        let Some(snapshot) = self.snapshot.as_ref() else {
+        let Some(creature) = self
+            .snapshot
+            .as_ref()
+            .and_then(|read| read.creature_by_id(id))
+        else {
             return;
         };
         match roster {
@@ -1881,17 +1894,13 @@ impl Encounters {
                 let Some(draft) = self.draft.as_mut() else {
                     return;
                 };
-                draft.add_selected(id, party, snapshot);
-                draft.keep_sides();
+                draft.add_participant(id, &creature.name, party, creature.npc_stat);
             }
             Roster::Group => {
                 let Some(group) = self.group_draft.as_mut() else {
                     return;
                 };
-                match snapshot.npc_stat_block(id) {
-                    Some((stat, name)) => group.add_named(stat, name),
-                    None => group.add(id),
-                }
+                group.add_result(id, &creature.name, creature.npc_stat);
             }
         }
         if !party && self.recent_creatures.first() != Some(&id) {
@@ -1914,9 +1923,18 @@ impl Encounters {
         roster: Roster,
         file: &splat_content_ui::lookup::EntryFile,
     ) -> Option<(Uuid, bool)> {
-        let to = self.add_to(roster)?;
+        self.drop_choice(roster, file).ok()
+    }
+
+    fn drop_choice(
+        &self,
+        roster: Roster,
+        file: &splat_content_ui::lookup::EntryFile,
+    ) -> Result<(Uuid, bool), &str> {
+        let to = self.add_to(roster).ok_or("Wait for the roster to load.")?;
         let creature = to.snapshot.creature_of_file(file)?;
-        to.adds(creature).then_some((creature.id, creature.party))
+        to.check(creature)?;
+        Ok((creature.id, creature.party))
     }
 
     /// An entry dropped on `roster`: the creature of that file, added by the Add list's own
@@ -1926,11 +1944,56 @@ impl Encounters {
         roster: Roster,
         file: &splat_content_ui::lookup::EntryFile,
     ) -> bool {
-        let Some((id, party)) = self.drop_adds(roster, file) else {
+        let Ok((id, party)) = self.drop_choice(roster, file) else {
+            let refused = RefusedDrop {
+                file: file.clone(),
+                group: self.drop_group(roster),
+                read: self.snapshot.as_ref().map(|s| s.revision),
+            };
+            if let Some(line) = self.drop_notice(roster) {
+                *line = Some(refused);
+            }
             return false;
         };
         self.add_result(roster, id, party);
         true
+    }
+
+    fn drop_notice(&mut self, roster: Roster) -> Option<&mut Option<RefusedDrop>> {
+        match roster {
+            Roster::Encounter => Some(&mut self.draft.as_mut()?.drop_refusal),
+            Roster::Group => Some(&mut self.group_draft.as_mut()?.drop_refusal),
+        }
+    }
+
+    fn drop_group(&self, roster: Roster) -> Option<String> {
+        match roster {
+            Roster::Encounter => self.draft.as_ref()?.add_to.clone(),
+            Roster::Group => None,
+        }
+    }
+
+    /// A refusal belongs to this draft and target. Stop showing it when the read
+    /// changes or the entry could now land (including after Undo).
+    pub(super) fn drop_line(
+        &mut self,
+        roster: Roster,
+        messages: &mut design::outcome::Messages<'_, FooterPress>,
+    ) {
+        let Some(refused) = self.drop_notice(roster).and_then(Option::take) else {
+            return;
+        };
+        if refused.read == self.snapshot.as_ref().map(|s| s.revision)
+            && refused.group == self.drop_group(roster)
+            && let Err(why) = self.drop_choice(roster, &refused.file)
+        {
+            messages.outcome(design::outcome::FaultMessage::new(
+                &EncounterFault::Invalid(why.to_owned()),
+            ));
+            if let Some(line) = self.drop_notice(roster) {
+                *line = Some(refused);
+            }
+        }
     }
 
     /// Enter in the search: the best match as typed, when it can be added (`creature_search`).
@@ -1945,6 +2008,13 @@ impl Encounters {
             self.add_result(roster, first.id, first.party);
         }
     }
+}
+
+#[derive(Clone)]
+pub(super) struct RefusedDrop {
+    file: splat_content_ui::lookup::EntryFile,
+    group: Option<String>,
+    read: Option<Uuid>,
 }
 
 /// The roster a page draws: the encounter's (or the group the DM adds to in it), or the open
@@ -1971,10 +2041,17 @@ struct AddTo<'a> {
 impl AddTo<'_> {
     /// The creature can be added here, as its Add row offers it: in the list, with no fault,
     /// not on the roster already.
-    fn adds(&self, creature: &Creature) -> bool {
-        (!self.unlinked || !creature.linked)
-            && creature.unavailable.is_none()
-            && !self.roster.is_some_and(|draft| creature.on_roster(draft))
+    fn check<'a>(&self, creature: &'a Creature) -> Result<(), &'a str> {
+        if self.unlinked && creature.linked {
+            return Err("A group cannot include a party member or a linked sheet.");
+        }
+        if let Some(why) = &creature.unavailable {
+            return Err(why);
+        }
+        if self.roster.is_some_and(|draft| creature.on_roster(draft)) {
+            return Err("Already in the roster.");
+        }
+        Ok(())
     }
 }
 
@@ -2388,22 +2465,24 @@ impl Encounters {
         let Some(group) = matches.group(at).filter(|group| group.problem.is_none()) else {
             return;
         };
-        for member in &group.members {
-            let side = member.overrides.side.as_deref().unwrap_or(&group.side);
-            let party = row_count::is_party(side);
-            for _ in 0..if party { member.count } else { 1 } {
-                draft.add(member.entry.id, false);
-                let slot = draft.setup.roster.last_mut().expect("added slot");
-                slot.side.clone_from(&group.side);
-                slot.count = if party {
-                    RowCount::ONE
-                } else {
-                    RowCount::new(member.count)
-                };
-                slot.overrides = member.overrides.to_mapping();
+        draft.add_rows(group.name.clone(), |draft| {
+            for member in &group.members {
+                let side = member.overrides.side.as_deref().unwrap_or(&group.side);
+                let party = row_count::is_party(side);
+                for _ in 0..if party { member.count } else { 1 } {
+                    draft.add(member.entry.id, false);
+                    let slot = draft.setup.roster.last_mut().expect("added slot");
+                    slot.side.clone_from(&group.side);
+                    slot.count = if party {
+                        RowCount::ONE
+                    } else {
+                        RowCount::new(member.count)
+                    };
+                    slot.overrides = member.overrides.to_mapping();
+                }
             }
-        }
-        draft.include_sides(&group.sides);
+            draft.include_sides(&group.sides);
+        });
     }
 
     /// Unlike the general search, the Party tab also lists members already in the fight.
@@ -2426,15 +2505,15 @@ impl Encounters {
         let (Some(snapshot), Some(draft)) = (&self.snapshot, &mut self.draft) else {
             return;
         };
-        if !snapshot.creature_by_id(id).is_some_and(|c| c.party) {
+        let Some(member) = snapshot.creature_by_id(id).filter(|c| c.party) else {
             return;
-        }
+        };
         let position =
             draft.setup.roster.iter().position(|slot| {
                 slot.creature.as_ref().and_then(|reference| reference.id) == Some(id)
             });
         match (include, position) {
-            (true, None) => draft.add(id, true),
+            (true, None) => draft.add_rows(member.name.clone(), |draft| draft.add(id, true)),
             (false, Some(at)) => self.roster_act(RosterAct::Remove(at)),
             _ => {}
         }

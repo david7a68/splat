@@ -1497,7 +1497,7 @@ impl Splat {
             self.page = Page::Library;
         }
         if let Some(id) = dialog.add_to_draft.take() {
-            self.encounters.add_to_draft(id);
+            self.encounters.add_copy_to_draft(id, dialog.name().trim());
         }
         if let Some((made, name)) = dialog.made.take() {
             self.library
