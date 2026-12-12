@@ -8,6 +8,7 @@ use crate::Page;
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
 use crate::gui::harness::pointer;
+use crate::library::model::ListHeading;
 use gpui::px;
 
 /// Open the Library and settle its load.
@@ -1321,13 +1322,8 @@ fn library_counts_group_thousands() {
     let mut shell = Shell::new("library-counts", Seed::Empty);
     library(&mut shell);
     shell.type_in("id:library-search", "e");
-    let heading = shell.update(|root, _, _| {
-        let app = &mut root.app;
-        app.library
-            .list_view(&app.campaigns, None, false, 900.0)
-            .and_then(|list| list.heading)
-    });
-    let (title, count) = heading.expect("the search results heading");
+    let (title, count) = list_heading(&mut shell);
+    let title = title.expect("the search results heading");
     assert!(
         count >= 1000,
         "the search matches over a thousand entries: {count}"
@@ -1422,7 +1418,11 @@ fn list_heading(shell: &mut Shell) -> (Option<&'static str>, usize) {
             .library
             .list_view(&app.campaigns, None, false, 1200.0)
             .expect("the Library is loaded");
-        (list.heading.map(|(title, _)| title), list.rows)
+        let title = list.heading.map(|heading| match heading {
+            ListHeading::Count(title) => title,
+            ListHeading::Searching => panic!("the search did not settle"),
+        });
+        (title, list.rows)
     })
 }
 

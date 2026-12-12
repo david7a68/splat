@@ -174,9 +174,14 @@ impl Lookup {
         self.hits().len()
     }
 
-    /// The result list shows (the words found something to choose from).
+    /// The text search has not yet returned, even if the previous result list was closed.
+    pub fn search_pending(&self) -> bool {
+        self.query.pending.is_some()
+    }
+
+    /// The result list shows, including a completed search with no matches.
     pub fn results_shown(&self) -> bool {
-        self.results_open && !self.query.trim().is_empty()
+        self.results_open && !self.query.trim().is_empty() && !self.search_pending()
     }
 
     /// Even a sole entry can be dragged or copied from its row. A written result

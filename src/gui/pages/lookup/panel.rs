@@ -196,7 +196,9 @@ pub(crate) fn view(
             })),
         );
     }
-    if lookup.results_shown() {
+    if lookup.search_pending() {
+        column = column.child(kit::searching());
+    } else if lookup.results_shown() {
         column = column.child(results(root, width, &keys, cx));
     } else if !has_words {
         column = column.children(recent(root, window, cx));

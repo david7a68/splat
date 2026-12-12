@@ -180,6 +180,13 @@ pub struct SectionGroup {
     pub rows: Vec<SectionRow>,
 }
 
+/// Initial name matches can appear before the text search has a final count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListHeading {
+    Searching,
+    Count(&'static str),
+}
+
 /// What the entry list shows above its rows when it has none.
 pub enum EmptyList {
     /// A package with no entries yet (`No entries in <name> yet`), and whether the New entry
@@ -199,8 +206,7 @@ pub struct ListView {
     /// label, and the chosen one.
     pub section_choices: Vec<(Section, &'static str)>,
     pub chosen_section: Option<Section>,
-    /// The heading over the rows (`Search results`, `Matches`, a section), with the count.
-    pub heading: Option<(&'static str, usize)>,
+    pub heading: Option<ListHeading>,
     pub close_names: bool,
     pub empty: Option<EmptyList>,
     pub rows: usize,
@@ -901,11 +907,12 @@ impl Library {
             .map(|section| (section, section.label()))
             .collect();
         let matches = &self.matches.as_ref().unwrap().1;
+        let pending = self.body_search.busy();
         // Keep the reader in sync with the visible list without dropping an unsaved draft.
         let whole_catalogue = self.section == Section::All && query.is_empty();
         let mut select = None;
         if !dirty
-            && !self.body_search.busy()
+            && !pending
             && self
                 .selected()
                 .is_none_or(|i| matches.row_of(i).is_none() && !loaded.notes[i].is_manifest())
@@ -920,20 +927,18 @@ impl Library {
             }
         }
         let list_hidden = self.disk_change.is_some() || (width < 480.0 && (dirty || self.source));
-        let headed = searching || filtering || (compact && self.section != Section::All);
-        let heading = headed.then(|| {
-            (
-                if searching {
-                    "Search results"
-                } else if filtering {
-                    "Matches"
-                } else {
-                    self.section.label()
-                },
-                matches.len(),
-            )
-        });
-        let empty = matches.is_empty().then(|| match scope {
+        let heading = if pending {
+            Some(ListHeading::Searching)
+        } else if searching {
+            Some(ListHeading::Count("Search results"))
+        } else if filtering {
+            Some(ListHeading::Count("Matches"))
+        } else if compact && self.section != Section::All {
+            Some(ListHeading::Count(self.section.label()))
+        } else {
+            None
+        };
+        let empty = (!pending && matches.is_empty()).then(|| match scope {
             Scope::Package(id) if !searching && !notes.has_entries(id) => EmptyList::Package {
                 name: campaigns
                     .modules()
@@ -955,7 +960,7 @@ impl Library {
             }
         });
         let rows = matches.len();
-        let close_names = searching && !matches.is_empty() && matches.typo_from() == 0;
+        let close_names = !pending && searching && !matches.is_empty() && matches.typo_from() == 0;
         let filter_bar = self.filter_facts();
         if let Some(i) = select {
             self.select(i);

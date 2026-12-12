@@ -2293,11 +2293,18 @@ impl Library {
             .is_none_or(|loaded| place.find(loaded).is_some())
     }
 
-    /// Whether the page is settled: the notes are loaded and no load runs. A reload clears the
-    /// open entry for a time; that time is no place. The window reads the place after the page
-    /// drew (`gui::places::observe`), so the list has answered its search by then.
+    /// During a text search the reader can still show an entry from the previous
+    /// search. Only record it with the new words if it has a row, including About.
     pub fn settled(&self) -> bool {
-        self.loaded.is_some() && self.pending.is_none()
+        let Some(loaded) = &self.loaded else {
+            return false;
+        };
+        self.pending.is_none()
+            && (!self.body_search.busy()
+                || self.selected_row.is_some()
+                || self
+                    .selected()
+                    .is_none_or(|at| loaded.notes[at].is_manifest()))
     }
 
     /// Whether the page shows `place` now, entry and list alike, compared without a copy.
@@ -4595,6 +4602,58 @@ mod tests {
         assert_eq!(library.selected(), Some(1));
         assert_eq!(library.scope, Scope::Package(owner));
         assert_eq!(library.search, "Second");
+
+        // A close name can appear before the edited text has been checked.
+        let campaigns = Campaigns::default();
+        library.search_context = Some(StateContext::new());
+        let list =
+            |library: &mut Library| library.list_view(&campaigns, None, false, 1200.0).unwrap();
+        assert_eq!(list(&mut library).rows, 1);
+        library.loaded.as_mut().unwrap().edit(1, |note| {
+            note.entry.as_mut().unwrap().body = "Paramnesia".into();
+        });
+        library.set_search("secodn");
+        let early = list(&mut library);
+        assert_eq!(early.heading, Some(model::ListHeading::Searching));
+        assert_eq!(early.rows, 1, "a name match remains available");
+        assert!(library.settled(), "a visible result is a place for Back");
+        assert!(!early.close_names, "the text might still match exactly");
+        library.wait_for_load();
+        assert!(list(&mut library).close_names);
+
+        // Only the edited text matches. Wait for it before reporting an empty result.
+        library.set_search("paramnesia");
+        let waiting = list(&mut library);
+        assert!(library.body_search.busy());
+        assert_eq!(waiting.rows, 0);
+        assert!(
+            waiting.empty.is_none(),
+            "wait before offering a wider scope"
+        );
+        assert_eq!(waiting.heading, Some(model::ListHeading::Searching));
+        library.wait_for_load();
+        let ready = list(&mut library);
+        assert_eq!(
+            ready.heading,
+            Some(model::ListHeading::Count("Search results"))
+        );
+        assert_eq!(ready.rows, 1);
+        assert_eq!(ready.selected_row, Some(0));
+        assert_eq!(library.selected(), Some(1));
+
+        // Back must not keep the previous entry with the words for the next one.
+        library.search_everything();
+        library.set_search("Destination");
+        let _ = list(&mut library);
+        assert_eq!(library.selected(), Some(1));
+        assert!(
+            !library.settled(),
+            "history would pair Second with Destination"
+        );
+        library.wait_for_load();
+        let _ = list(&mut library);
+        assert!(library.settled());
+        assert_eq!(library.selected(), Some(2));
     }
 
     #[test]
