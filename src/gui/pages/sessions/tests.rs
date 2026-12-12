@@ -863,7 +863,7 @@ fn session_recording_states() {
     let undo = crate::gui::kit::probe::first_name(|name| name.starts_with("Undo: 7 damage"))
         .unwrap_or_else(|| panic!("the damage's Undo: {:?}", crate::gui::kit::probe::names()));
     shell.click(&undo);
-    shell.click("Close run");
+    shell.click_through(&["Run options", "Close run"]);
     if shell.has_target("Close now") {
         shell.click("Close now");
     }

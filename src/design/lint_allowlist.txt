@@ -114,6 +114,8 @@ src/gui/pages/screen/tiles/section.rs hand-view-state 4
 # contract's focus rule), and the shared strip's unselected tabs (Tab stops).
 src/gui/pages/screen/band.rs page-focus 2
 src/gui/pages/screen/mod.rs page-focus 1
+# The live roster retains keyboard focus for F6 while Amount lives on the selected card.
+src/gui/pages/run/live.rs page-focus 3
 src/gui/pages/screen/tile.rs page-focus 10
 # Session page: the plan column beside the note (the Notes panel is
 # never beside the Session page, which has the note itself).
@@ -130,10 +132,8 @@ src/gui/pages/world/reader.rs page-focus 3
 # test with the system's words, and `splat check` prints to the terminal. Neither reaches the DM.
 src/commands.rs raw-io-error 1
 src/fixtures.rs raw-io-error 16
-# A selected fill by hand (`selected-fill`): Party's open sheet entry (its state is the chevron,
-# not a selection) and the run dock's panel under the selected participant are no list rows.
+# A selected fill by hand (`selected-fill`): Party's open sheet entry uses a chevron to show its state.
 src/gui/pages/party/sheet.rs selected-fill 1
-src/gui/pages/run/dock.rs selected-fill 1
 # Underlined words that are no link (`hand-link`): a run row's act (HP, a condition) acts in
 # place; a status word's underline marks its hover words.
 src/gui/kit/status.rs hand-link 1

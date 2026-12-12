@@ -33,9 +33,17 @@ impl Mode {
     }
 }
 
+/// A number rolls by itself. An action title starts targeting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Intent {
+    Number,
+    Action,
+}
+
 /// A press on a rollable number, waiting for whoever owns the dice.
 #[derive(Clone, Debug)]
 pub struct Ask {
+    pub intent: Intent,
     pub link: RollLink,
     pub occurrence: Option<SpellOccurrence>,
     pub mode: Mode,
@@ -108,7 +116,7 @@ pub fn ask_pressed(ctx: &StateContext, link: &RollLink, shift: bool, command: bo
         link.clone(),
         None,
         Mode::from_held(link, shift, command),
-        false,
+        Intent::Number,
     );
 }
 
@@ -124,7 +132,7 @@ fn ask(
     link: RollLink,
     occurrence: Option<SpellOccurrence>,
     mode: Mode,
-    inspired: bool,
+    intent: Intent,
 ) {
     #[cfg(any(test, feature = "test-support"))]
     ASKS.with(|asks| asks.set(asks.get() + 1));
@@ -138,7 +146,8 @@ fn ask(
             mode,
             roller,
             entry,
-            inspired,
+            inspired: false,
+            intent,
         },
     );
 }
@@ -181,9 +190,13 @@ pub fn hint(link: &RollLink) -> String {
     let keys = " Shift: advantage. Ctrl: disadvantage.";
     match link {
         RollLink::D20 {
-            what, bonus, label, ..
+            what,
+            bonus,
+            label,
+            damage,
         } => {
             let what = match what {
+                D20::Attack if damage.is_empty() => format!("{label} attack"),
                 D20::Attack => format!("{label} attack and damage"),
                 _ => d20_words(*what, label),
             };
@@ -1550,6 +1563,11 @@ mod tests {
 pub mod plain {
     use super::*;
 
+    /// The numbers an inline roll uses in this encounter, including overrides.
+    pub fn adjusted(ctx: &StateContext, link: &RollLink) -> RollLink {
+        with_changes(link, roller_changes(ctx))
+    }
+
     /// An entry's actions in printed order, each with its paragraph's place in `text`.
     pub fn actions_of(text: &str) -> Arc<Vec<(usize, Chip)>> {
         actions(text)
@@ -1669,7 +1687,7 @@ pub mod plain {
             link.clone(),
             occurrence,
             Mode::from_held(link, shift, command),
-            false,
+            Intent::Action,
         );
     }
 

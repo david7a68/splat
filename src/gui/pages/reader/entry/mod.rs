@@ -24,6 +24,7 @@
     reason = "the Library, Lookup and Run pages call the entry view when their ports merge; tests call it now"
 )]
 use crate::state_context::StateContext;
+pub(crate) mod combat;
 mod details;
 pub mod parts;
 mod stat_block;
@@ -156,6 +157,7 @@ pub struct EntryView {
     links: Rc<dyn Links>,
     empty_value_block: bool,
     values: Option<RunValues>,
+    combat: Option<combat::Card>,
     related: Option<AnyElement>,
     on_open: Option<OnOpen>,
     on_note: Option<OnNote>,
@@ -190,6 +192,7 @@ impl EntryView {
             links,
             empty_value_block: false,
             values: None,
+            combat: None,
             related: None,
             on_open: None,
             on_note: None,
@@ -265,6 +268,11 @@ impl EntryView {
 
     /// Values from an open run: the vitals show them, and the printed values
     /// under them where they differ. The saved entry stays unchanged.
+    pub(crate) fn combat(mut self, card: combat::Card) -> Self {
+        self.combat = Some(card);
+        self
+    }
+
     pub fn run(mut self, values: RunValues) -> Self {
         self.values = Some(values);
         self
@@ -365,6 +373,7 @@ fn host(cx: &App) -> Option<StateContext> {
 
 /// The column an entry's parts go into, in order, and what drawing them needs.
 pub(super) struct Out<'w> {
+    combat: Option<combat::Card>,
     pub id: ElementId,
     /// The entry's words, as the reader reads them (made once per version).
     pub text: &'w EntryText,
@@ -700,6 +709,7 @@ impl EntryView {
             .read(cx)
             .clone();
         let mut out = Out {
+            combat: self.combat,
             id: self.id.clone(),
             text: &text,
             window,

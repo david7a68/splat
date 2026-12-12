@@ -30,6 +30,12 @@ pub struct SpellTile {
     pub concentration: bool,
     /// The printed item, including any preceding items that could not be resolved.
     item: usize,
+    /// Where the creature printed this option, even for a spell with no roll.
+    pub occurrence: Option<SpellOccurrence>,
+    pub printed: String,
+    pub cast_level: Option<u32>,
+    pub base_level: Option<u32>,
+    pub details: String,
 }
 
 impl SpellTile {
@@ -246,6 +252,22 @@ fn tile(
         place: None,
         concentration,
         item,
+        occurrence: None,
+        printed: name.to_owned(),
+        cast_level: cast,
+        base_level: level,
+        details: spell
+            .fields
+            .get("splat_spell")
+            .map(|fields| {
+                reader::spell_facts(fields)
+                    .into_iter()
+                    .filter(|(k, _)| matches!(k.as_str(), "Duration" | "Components"))
+                    .map(|(_, v)| v)
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            })
+            .unwrap_or_default(),
     }
 }
 
@@ -291,6 +313,7 @@ fn item_tile(
         return Some(Err(name.to_owned()));
     };
     let mut spell = tile(name, open, spell, cast, caster, position);
+    spell.printed = item.to_owned();
     // The list may waive it: `Shapechange (... no Concentration ... required)`.
     if item.to_lowercase().contains("no concentration") {
         spell.facts = without_concentration(&spell.facts);
@@ -472,6 +495,18 @@ fn words(text: &str) -> String {
 }
 
 impl Resolved {
+    /// An action that explicitly reuses Spellcasting can open the very
+    /// same entry, with its cast level. Do not choose between duplicates.
+    pub fn listed(&self, printed: &str) -> Option<&SpellTile> {
+        let mut matches = self
+            .lines
+            .iter()
+            .flat_map(|(_, _, line)| &line.tiles)
+            .filter(|tile| tile.printed.trim() == printed);
+        let tile = matches.next()?;
+        matches.next().is_none().then_some(tile)
+    }
+
     /// The next occurrence of a list line. The reader presents the source in order and may
     /// omit sections. Identical lines in separate lists still have separate positions.
     pub fn line(&self, text: &str, caster: Caster, next: &mut usize) -> Option<&SpellLine> {
@@ -507,13 +542,14 @@ impl Resolved {
 
     fn number(&mut self, spells: &mut SpellLine, paragraph: usize, line: usize) {
         for tile in &mut spells.tiles {
+            tile.occurrence = Some(SpellOccurrence {
+                paragraph,
+                line,
+                item: tile.item,
+            });
             if let Some(chip) = &mut tile.chip {
                 tile.place = Some(self.rolls.len());
-                chip.spell_occurrence = Some(SpellOccurrence {
-                    paragraph,
-                    line,
-                    item: tile.item,
-                });
+                chip.spell_occurrence = tile.occurrence;
                 self.rolls.push(chip.clone());
             }
         }

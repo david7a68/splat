@@ -536,8 +536,8 @@ pub struct Run {
     ask_menu: bool,
     /// The last d20 rolled for a player, which their inspiration can reroll.
     pub reroll: Option<rolling::Reroll>,
-    /// The DM edited Amount since the run last put a save's damage there.
-    pub amount_typed: bool,
+    /// What put the current words in Amount.
+    pub amount_source: rolling::AmountSource,
     /// An attack's damage that Amount did not take because the total was below the target's
     /// AC (`rolling::HitOffer`): the dock offers it, `If it hits: 10`. Only
     /// `Run::move_offer` changes it.
@@ -1345,7 +1345,7 @@ impl Run {
             asking: None,
             ask_menu: false,
             reroll: None,
-            amount_typed: false,
+            amount_source: rolling::AmountSource::Action,
             amount_refused: None,
             hit_offer: None,
             keyboard_row: None,
@@ -2861,6 +2861,7 @@ impl Run {
         // X4: a recharge roll's result, which this act owns; the dice field's last total gives
         // its place to it.
         if let Some(roll) = recharged {
+            self.forget_copy();
             self.dock_roll = None;
             self.recharged = Some(Recharged {
                 die: i64::from(roll.die),

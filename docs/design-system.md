@@ -2954,38 +2954,25 @@ starts with this choice. You can change it there for one roll. Groups that arriv
 
 ### Roster and setup
 
-The roster is the screen. Fixed columns hold initiative, side mark, name, AC, temporary HP, HP and bar, then
-Bloodied, 0 HP and sync state. While several rows are targets, a target row's ½ mark (a check, or `½` once it saved)
-takes the side mark's and the picture's slot (`roster::half_mark`), so it covers neither the initiative nor the name
-at any width. While it shows, that row's side mark and picture do not; the name, the side in the row's hover and
-the colours stay. A lone sync state sits beside HP; a second state uses line two. Sheet loading
-says Reading sheet…. When every linked row has sync off by the DM, header line two says Sync off for the party and the rows omit it. When linked rows differ, disabled rows retain Sync off and its icon. Sync that restarts by itself never says Sync off. Unlinked creatures have no sync word. Header and row conflict words are underlined review links. The sheet colours only its connection
-icon and Connected; sheet and HP facts use muted Small.
+In live play, keep initiative, the side and portrait, name, AC, passive Perception (PP), HP and conditions
+in aligned columns. Use the printed perception value where available and an em dash for an unknown value.
+Keep the movement speeds on the creature's card. A blue row and a star at initiative mark the current turn.
+A chevron marks the next turn. The selection has its own inset mark and fill. When both coincide, keep
+the star and blue fill. Use the same columns at every row height. Keep a copy number or tag when shortening
+a name. Hover and accessibility give its full name.
 
-Names that need more than two lines use `RUN_COMPACT.name` and wrap in the shared name column. The numeric
-columns never move: AC and HP keep their x on every row, so a DM can scan down HP to find who is hurt. A name
-that still needs more than three lines ends its third line in `…`; hover and the row's accessible name keep
-the whole name. Pictures align with the first name line. The fight panel keeps an `L`
-left gutter, so a quiet action at its text edge never reaches a splitter. The Encounters page has no gutter of its
-own: its title and its first column (`IN PROGRESS`, each row's name) start at the shared page edge, as World,
-Library and Campaign do, and a quiet action at that edge uses `line_start`.
+Show current and maximum HP above a thin bar. Temporary HP has a shield, its own number and a distinct
+segment attached to the bar. Use the same HP display on the card. While several rows are targets, the check
+or ½ replaces the side and portrait. A save total belongs with the row's results. Keep AC in its column.
 
-Conditions start on the second line before HP. Measure without change bonuses, shorten bonuses, remeasure, then
-drop the bonus before more if needed. Measure sync before folding conditions into a count. Keep the first
-condition and whole multiword sync states. Hidden-condition counts always keep their word, such as `5 more`,
-including beside sync state. Move sync state first if the row needs more room. If the required words still
-cannot share one line, sync state continues on its own line; the row includes its full height.
-At minimum width, mandatory state words may use the empty left part of the HP bar slot; the bar stays below HP
-and at least `XL` long. Compact rows put sync last after an `XS` gap, apart from conditions. Alone on the second line, sync starts at
-the line's edge with no gap, like Bloodied on the rows below. If required state words still do not fit, use the run mark type size on the second line. If that still needs the whole row width, move the HP bar below the detail with an `S` allowance; keep every state word and the first condition. No initiative uses
-the same underline as other row links. When the state column cannot fit, such as 960×640 beside a panel, move
-its words to line two so the name stays whole.
-
-Current rows use current_row fill, a 2 px stroke, a 6 px bar and TURN under initiative in its own column.
-Compressed rows put TURN beside the number so turn state does not change row height. NEXT marks the next row.
-Name lines keep one height with or without detail. Scale sets type; spare room grows rows up to 1.4 times
-scale height. Name-only rows shrink to 25 px before scrolling. Natural rows keep at least scale height. Rows
-share columns and picture size; shortening bonuses changes none of these.
+Give long states and rolls a second line. At the smallest width, use that line for all states so names
+have room. Keep the first condition and count the rest in words. Keep conflict, absence, missing initiative,
+Bloodied and 0 HP visible. A row may grow to hold the words it needs. A disabled party has one sync control
+in the header. When linked rows differ, the disabled rows say Sync off. Keep sheet failures and conflicts
+visible until resolved. Fit a short fight to the available height and reduce the padding as the fight grows.
+When it no longer fits, scroll the roster independently of the card. Build only nearby rows.
+Give the live card the usual side panel width by default. On wide screens, leave the extra space for
+names, HP and conditions. The DM can still drag the splitter and keep that width.
 
 Setup reserves initiative, Absent and menu columns on the name line, centred on initiative. Only NPC rows
 reserve Roll, before initiative, so party names use that room and all initiative fields stay aligned. Reserve
@@ -3031,9 +3018,9 @@ side of its own keeps its word on live rows. Setup and live play share side, HP,
 Correct holds correction fields. Opening it does not change sync state. A row says `Sync off` only
 after the DM stops sync for that character; an untouched linked row has no sync word.
 
-### Header, dock and panels
+### Header and selected participant
 
-The header has two lines. Round and current turn use bold sans larger than row names, beside Next turn.
+The current turn starts the header. Keep Round beside Next turn on the right. The toolbar below has Run options, Add to fight, Log, Prep and the party sync control. Close and End are in Run options. End still asks first. Show a notice line when the run needs one. Keep Undo visible.
 When the turn heading does not fit, drop `’s turn` before shortening the name. When the name at its least size
 does not fit beside Next turn, Next turn gives up its `N` key letter and the letter's room before the name is cut
 (R22; the Keys list keeps N). A companion rule of R22: the letter shows only while every name of the roster (absent
@@ -3044,8 +3031,7 @@ may change once (the named overflow). A roster edit (a join, a rename, a copy, t
 the next draw. With Lookup open the letter and its room are gone. Below the run list's kept width (454 px), where
 not even the name's first letter and its copy mark fit, the heading paints that least form clipped.
 `design::TurnHeading` owns this line.
-Keep the final copy number, such as `Cinder… 1`. Hover and accessibility keep the full name. Line
-two keeps a result icon and notice at the left and Undo at the right. Measure notice first; Undo gets the
+Keep the final copy number, such as `Cinder… 1`. Hover and accessibility keep the full name. The notice line keeps a result icon and notice at the left and Undo at the right. Measure notice first; Undo gets the
 remainder less `L`. Undo always keeps the word `Undo`: shorten the target first, then drop the `Next:` notice
 (the roster still marks NEXT). A state notice stays whole. Beside one, Undo keeps a shortened target while
 one fits, such as `Undo: 3 damage to Brannoch…`: a sheet's step drops `D&D Beyond` before its name
@@ -3083,8 +3069,7 @@ name whose sheet changed; only sheet reads
 say sheet changed. Sync-panel choices stay in Log and Undo.
 
 Notice priority is conflict, recording silence, other sync notices, next name. Silence and short sync state
-stay together when space is tight. Connect to sync loses its link before either state loses its word. Keep the
-full `Sync off for the party` beside recording silence. A link after a notice's words (`Review`, `Connect to sync`)
+stay together when space is tight. Connect to sync loses its link before either state loses its word. Keep recording silence visible even with party sync off. A link after a notice's words (`Review`, `Connect to sync`)
 starts `S` after them, and the fit counts that gap. If the Undo target cannot fit, show `Undo` and keep
 its full target in hover and accessibility. An empty Undo can omit its adjacent reason when it cannot fit;
 the control keeps that reason in hover and accessibility. Keep the
@@ -3107,39 +3092,23 @@ on Cinder Wolf 2`), then the target shortens by the rule above, then the target 
 Every condition and effect step names its verb: `Undo: add Frightened on Oren`, `Undo: remove Prone from Oren`. Concentration Undo says start concentration or stop concentration before
 the target. Exhaustion Undo keeps both levels, such as `exhaustion 2 → 3 on Oren`. Exhaustion level uses the shared `stepper` at Scan height. One drag on the level is one Undo step, from the level where the drag started, committed when the drag ends; each − or + press is one step. At a limit the button says `Exhaustion stops at 6.` or `Exhaustion is already 0.` Hover and accessibility keep full text.
 
-The dock has a fixed place above the footer: Amount, Damage, Heal, Temp HP, selected name, Conditions, Conc,
-Absent, Effect. Off toggles use text colour; disabled controls stay muted. Enter applies damage. The dock's and footer's
-background uses roster width; panels never cover them. The dock's controls are one block at the left, no wider than
-`LIST_MEASURE`: the dice end at the block's edge, and Conditions, Conc and Absent follow the selected name's slot after
-an `L` gap, not at the roster's far edge. The slot has one width, `8 × L` (less only where the dock has no room for
-it), in every fight and for every row, so the toggles keep one x whichever row is selected and whatever names the
-roster has. The selected name starts the line: in `Heading` when that holds it on one line; else in `Small` on up to
-two lines that share one control's height, whole while they hold it; else two lines of whole words that end in `…`
-and keep a copy number or letter (`Ember Cultist of the… 12`). In a dock too narrow for the dice
-total beside the dice, the total (the dice icon and the number, named `Rolled 4`) has a reserved place at the end of the name's line, under
-the dice, never before the name. In a wider dock the total (`= 4`, named `Rolled 4`) has a fixed place after Roll at
-the block's edge, and a total of three digits gives up `=` there. Each place holds three digits whole; a longer total
-ends in `…`, and hover keeps the roll's whole line. No control of the dock moves when a total comes, changes or goes.
-Fit whole words, retain a distinguishing last word or copy number or
-letter, end shortened names with an ellipsis and drop trailing joining words: `Seraphina… Bell`, `Cinder… 2`.
-The dock's name wraps to its two lines before it ends in `…`. R15: the name wraps at whole words onto at most two
-lines; a word that stands alone on its line and still does not fit that line is cut by letters with `…`, on the first
-line or the second (`Seraphina` / `Thornwood-Ash…`), with as many letters as fit; no other cut falls inside a word.
-A second line that would hold no word of the name takes the next word that way. All within the slot, so no control
-moves. Hover and accessibility keep full names. A row at 0 HP with the panel hidden has `Death saves` first on the
-action tiles' line above the dock, so no control of the dock moves and the name keeps its slot.
+Pin the selected participant's name, identity and HP at the top of the card. Edit opens the corrections.
+More gives access to corrections and presence. Keep Amount, Damage, Heal and Temp HP together. Enter applies
+damage, Shift+Enter heals and T gives temporary HP. Condition opens the condition list. Concentrating and
+Effect act on this participant. Return from the list or corrections to the same participant. The stat block
+or sheet scrolls between these controls and the dice. Keep a changed or missing snapshot notice visible.
+When Lookup or Notes takes the side column, keep the controls and compact actions under the roster.
+
+Pin Dice, Roll and the most recent standalone roll below the reader. Only a damage roll offers to copy
+its total to an empty Amount. A new roll clears a copied total and keeps a typed amount. Copying a total
+never applies damage by itself. Keep the complete result in the Log and on hover.
 
 ### Effects and turn reminders
 
-An effect is words that the DM pins to one row, with or without a time. The dock's second line has a quiet
-`Effect` (`Action::quiet`, key `E`, icon `PIN`) `L` after Absent, in the room that is spare there, so no
-control of the line moves. That room alone decides: it shows with its word while the room holds it, also
-beside a name that its slot cut; else with its icon; and not at all otherwise. Where it has no room, the
-Conditions tab's field says `Other effect, such as Bless 10 rounds`. With several rows selected it is absent.
-`Effect` makes line two one `add_field`, `Effect on <name>, such as Bless 10 rounds`, that belongs to its row,
+An effect is words that the DM pins to one row, with or without a time. With a single row selected,
+`Effect` opens one field, `Effect on <name>, such as Bless 10 rounds`, that belongs to its row,
 with keys only, keyed by its participant, so the row keeps its height: Enter adds and Escape clears, and both put focus in Amount; another selection or Next turn closes it, and its
-words wait for that row. `E` opens that field, or the Conditions tab's `Other effect…` field with focus when
-`Effect` has no room. Both fields read one rule: `10 rounds`; `1 minute`, as 10 rounds; `on its turn`; `3 uses`;
+words wait for that row. `E` opens that field with focus. Both fields read one rule: `10 rounds`; `1 minute`, as 10 rounds; `on its turn`; `3 uses`;
 `recharge 6`, `recharge 5–6` or `recharge 5-6` at the end; after the time, the turn that moves it: `, start of
 turn`, `, end of Mara’s turn` (`until the` and `next` may stand in it; with no time it covers one turn); and
 `at 20`, a reminder when the turn passes that initiative count. Anything else stays words. An official condition's
@@ -3208,7 +3177,7 @@ from effects with a time, `Tone::Info` icon `PIN` and `text` words. They show wh
 notice, the summary and today's Undo label leave; else their count; else not at all, and the row has them.
 `Next:` gives way to them. No reminder makes Undo shorter or a state notice lose a word. A conflict's name
 wider than the line beside the bare Undo shortens by the header's rule for its names; the icon, `Conflict`
-and Review stay. The dock's selected name follows the dock's rule.
+and Review stay.
 
 Overflow clips above a separate page-filled band and hairline. Count rows above and below, including rows cut
 by the edge, and their Conflict, 0 HP and Bloodied states. Each turn scrolls current and next rows into view.
@@ -3221,13 +3190,13 @@ The strip's conflict
 follows the header's rule: one link, `Sync conflict: <name>` when it fits, else `Conflict: <name>`, which opens
 the conflict in the run.
 
-The panel has participant tabs Stat block or Sheet, Conditions, Correct, then `L`, then fight tabs Log and
-Prep. Arrivals has no tab: a secondary Add to fight button opens it, selected while Arrivals is open. In live
-play it is `S` left of Next turn, at the same height, as the strip pairs Back to run with Next turn. Below the
-dock's all-words width it keeps the plus icon and the word Add. The full accessible name stays Add to fight. In setup it has a fixed place at the roster's left edge, on the Undo line, at Undo's height; Undo and its
-reason take the rest of that line from the right, so no Undo label moves it. Ctrl+G also opens it. Fight-tab titles name only that tab in setup and live play. Titles stay on one line and retain copy
+Log and Prep open below the roster and keep the selected card visible. Each scrolls separately.
+Selecting the same view again or pressing its close button returns the space to the roster.
+Add to fight opens Arrivals in the side panel. A narrow roster keeps the plus icon and Add.
+The full accessible name stays Add to fight. In setup it has a fixed place at the roster's left edge, on the Undo line, at Undo's height; Undo and its
+reason take the rest of that line from the right, so no Undo label moves it. Ctrl+G also opens it. Setup keeps its participant and fight tabs. Titles stay on one line and retain copy
 numbers when shortened. When tight, fight tabs share a Fight caret menu with tab underline. Never wrap the tab
-row. At zero HP, party-side participants show death-save counts and actions on one line below the tabs.
+row. At zero HP, party-side participants show death-save counts and actions above the stat block or sheet.
 Other participants show them only if a success or failure is already recorded, so no existing count is hidden.
 Clicking a count edits it. Sheet
 shows live death saves once, with correct singular and plural words. A character's sheet panel starts with its sync status and facts on one line, one blank before each `·`
@@ -3245,7 +3214,7 @@ Changed creatures show Changed and the changes the printed stat block does not s
 40 ft, on line two, aligned under the name at every scale. Setup shows only Changed, after the side and the numbers
 (`Enemies · HP 43/43 · AC 15 · ✎ Changed`), as the encounter editor's row puts it last. If name-only shrinking is insufficient, keep the
 first table bonus and more; long conditions keep those that fit and a Conditions count link. The card puts
-changes at the top of its Stat block tab, except AC, maximum HP and initiative bonus, which already appear in
+changes at the top of its card, except AC, maximum HP and initiative bonus, which already appear in
 the value trio. Add by hand comes first, in larger type on one summary line, and holds only what the run
 cannot apply, such as speed. Splat's rolls include attack and damage changes: the card and the editors list them
 as `in Splat’s rolls`, the tiles show the numbers rolled, and nothing tells the DM to add them again. An arriving member says `Changed
@@ -3262,7 +3231,21 @@ current values.`
 
 ### Rolls
 
-A stat block's actions are tiles: each rules paragraph with an attack, a save DC or damage, in printed order, in a
+In the live card, read the stat block as a single document. The shortcuts jump within it, and the
+active section has an underline. Show AC, rollable initiative and movement together. Keep a movement
+label with its distance. Each ability has one target for its name, score and modifier. Separate the
+numbers by 6 px. Put saves, skills and printed details in a disclosure.
+
+Press an action title to arm it. Its printed attack and damage numbers roll separately. Use the same
+encounter changes for both paths. Keep the follow-up controls in view while choosing targets.
+Show the spellcasting ability and save DC when known. Group spells by their printed frequency, in two
+columns where they fit. Mark concentration. Open the printed description in place, with a link to Lookup.
+Distinguish the printed base level from the level the creature casts. Use that cast level for rolls.
+A roll spends no uses. Each counter belongs to the participant and the printed source of the allowance.
+Give alternatives that share an allowance a single control. Press the pips to spend one use. At zero show
+Spent. Only Restore returns uses by hand. Keep automatic turn resets and the run's normal Undo.
+
+In the other readers a stat block's actions are tiles: each rules paragraph with an attack, a save DC or damage, in printed order, in a
 wrapping row with `S` gaps. As many 208 px tiles as fit share a line; a tile alone on its line (the only tile, or the
 last of an odd row) takes the width of a full row, so every row of tiles has one right edge, in a run, the Library and
 Party. Where only one tile fits, a tile takes the line's width. The only tile is never wider than the reader measure.
@@ -3305,7 +3288,7 @@ name, after its conditions (and after its state word where the row has no state 
 They are the chance to hit it while an attack is armed, with the way it rolls (`51% to hit · advantage`), then the
 result against it, a plain comparison with no hit or miss verdict (`17 vs AC 13 · 10 damage`). A total at or
 above the AC puts the damage in Amount. A total below it, or a natural 1 that is not also a natural 20, leaves Amount
-empty, so the DM's habitual Enter deals nothing: the dock's second line offers `If it hits: 10`, a secondary button
+empty, so the DM's habitual Enter deals nothing: the card offers `If it hits: 10`, a secondary button
 that I also presses, which puts the damage in Amount. The offer is the attacked participant's, one state with one
 move function (`Run::move_offer`): a step, a roll, an Undo, a disarm, any change of target or half, another selection
 and the first edit of Amount end it, and it never comes back. It can be taken only while that participant is the one
@@ -3319,7 +3302,7 @@ take a line of its own under the conditions, at the name's edge, and that row gr
 never move a row's columns. A save's creature targets show their roll in the AC
 cell. After `Roll damage`, each target says its own result, from the amount Enter gives it (`Saved · 1 damage
 (half)`, `Failed · 3 damage`), and keeps it after Enter. Enter finishes the save: its tile disarms, the hint and `Roll
-damage` go, the rows show their AC again, and the panel and the dock go back to the caster. Undo of that step arms the
+damage` go, the save totals go and the card goes back to the caster. Undo of that step arms the
 save again as it stood, with its saves, its damage in Amount and its results. Outside a run a tile previews, and its
 totals show in Strong under the tiles, with a muted `·` between parts (`11 to hit · 5 damage: 4 piercing, 1 fire`), as
 in a run. A narrow line moves the `·` to the next line with the part after it.
@@ -3453,9 +3436,9 @@ Measure actions before assigning paused-row text width. Saved time follows turn 
 words come from one function: Setup, Setup · Paused, Round 2, Round 2 · Paused, Ended · Round 2. An open run
 with other unfinished copies names its copy beside Saved and in rail hover.
 
-A disconnected run has Connect to sync on its header only; blocked footer Sync party uses that cause on hover.
-End encounter… shortens to End… before it moves into a menu. Keep End… visible while it fits, including on recovery copies. Hover and accessibility keep End encounter…. The run's keys are in the Keys panel (F1), not in a fight panel. Saved and Undo
-align with the roster's right edge. The footer uses error status when saving stops. Ended runs put short
+A disconnected run has Connect to sync on its header. A blocked Sync party gives the cause on hover.
+Keep End encounter… in Run options, including on recovery copies. The Keys panel (F1) lists the run's keys.
+Align Undo with the roster's right edge. Show an error when saving stops. Ended runs put short
 conflict and pending-change counts below blocked Close after sync at the panel's right edge, with an `L` gap
 between character sync blocks. Each block's heading has one form whatever its state: the name in `Heading` and the text
 colour, ` · `, then the status icon and word in the status colour (`Brannoch Vale · ⚠ HP conflict`, `Kestrel Dunmoor ·

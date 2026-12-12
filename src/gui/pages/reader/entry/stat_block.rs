@@ -62,6 +62,9 @@ pub(super) fn show(
     out.push(kit::gap(S));
     for (heading, prose) in sections {
         if let Some(heading) = heading {
+            if out.combat.is_some() {
+                super::combat::section(out, heading);
+            }
             out.heading(heading.clone());
         }
         draw_prose(out, prose, values, Some(spells));
@@ -89,6 +92,8 @@ enum Step {
     List { words: String, paragraph: String },
     /// A paragraph that casts spells by name (`SpellLinks::casts`).
     Casts(String),
+    /// An action referring back to a printed Spellcasting option.
+    Reuse(String),
     /// The end of a Spellcasting paragraph and its lists (`SpellLinks::rest`).
     Rest(String),
 }
@@ -176,6 +181,16 @@ impl Prose {
                 spellcasting = Some(paragraph.to_owned());
             } else if spells && crate::library::spells::cast_names(paragraph).is_some() {
                 steps.push(Step::Casts(paragraph.to_owned()));
+            } else if spells
+                && let Some((_, rest)) = paragraph.split_once(" uses Spellcasting to cast ")
+            {
+                steps.push(Step::Reuse(
+                    rest.split(". ")
+                        .next()
+                        .unwrap_or(rest)
+                        .trim_end_matches('.')
+                        .to_owned(),
+                ));
             }
         }
         if let Some(group) = spellcasting
@@ -198,8 +213,12 @@ pub(super) fn draw_prose(
     let name = out.name.clone();
     for step in &prose.steps {
         match step {
+            Step::Tiles(tiles) if out.combat.is_some() => super::combat::actions(out, tiles),
             Step::Tiles(tiles) => draw_tiles(out, &name, tiles),
             Step::Paragraph { prose, speed } => {
+                if out.combat.is_some() && super::combat::paragraph(out, prose) {
+                    continue;
+                }
                 match (values.and_then(|values| values.speed.as_ref()), speed) {
                     (Some(run), Some(lines)) => {
                         for line in lines {
@@ -215,6 +234,24 @@ pub(super) fn draw_prose(
             Step::List { words, paragraph } => {
                 if let Some(spells) = spells.as_deref_mut() {
                     spells.list(out, words, paragraph);
+                }
+            }
+            Step::Reuse(printed) => {
+                if out.combat.is_some()
+                    && let Some(spells) = spells.as_deref_mut()
+                    && let Some(tile) = spells.resolved.listed(printed)
+                {
+                    let mut tile = tile.clone();
+                    // This is a reference, not another allotment.
+                    tile.occurrence = None;
+                    super::combat::spells(
+                        out,
+                        &crate::library::spells::SpellLine {
+                            label: String::new(),
+                            tiles: vec![tile],
+                            missing: Vec::new(),
+                        },
+                    );
                 }
             }
             Step::Casts(paragraph) => {
@@ -487,6 +524,12 @@ fn vitals(out: &mut Out<'_>, entry: &Entry, values: Option<&RunValues>) {
 
 /// Identity, vitals, abilities and details: what the entry has, and no empty cells.
 pub(super) fn stat_head(out: &mut Out<'_>, entry: &Entry, values: Option<&RunValues>) {
+    if let Some(values) = values
+        && out.combat.is_some()
+    {
+        super::combat::head(out, entry, values);
+        return;
+    }
     out.push(kit::gap(S));
     out.push(identity(creature::stat_identity(entry)));
     out.push(heavy_rule());
@@ -550,7 +593,7 @@ pub(super) fn stat_head(out: &mut Out<'_>, entry: &Entry, values: Option<&RunVal
 }
 
 /// The Skills row, each bonus a dice link whose target covers its skill's name.
-fn skills_detail(out: &mut Out<'_>, text: &str) -> AnyElement {
+pub(super) fn skills_detail(out: &mut Out<'_>, text: &str) -> AnyElement {
     // Made once with the entry's words (`text::EntryText::skills`).
     match out.text.skills.clone() {
         Some(markdown) => {
@@ -604,7 +647,9 @@ impl SpellLinks<'_> {
                     None => continue,
                 },
             };
-            out.push(parts::help(line.label.clone()));
+            if out.combat.is_none() {
+                out.push(parts::help(line.label.clone()));
+            }
             self.draw(out, line);
             if !line.missing.is_empty() {
                 out.push(parts::help(format!(
@@ -680,6 +725,11 @@ impl SpellLinks<'_> {
 
     /// A line's spells as a row of tiles: each that rolls, and each that opens its spell.
     fn draw(&mut self, out: &mut Out<'_>, line: &crate::library::spells::SpellLine) {
+        if out.combat.is_some() {
+            super::combat::spells(out, line);
+            self.shown.extend(line.tiles.iter().map(|tile| tile.open));
+            return;
+        }
         let mut tiles = Vec::new();
         let mut chips = Vec::new();
         for spell in &line.tiles {
