@@ -42,6 +42,10 @@ def captures(folder, *, require_manifest=False):
     return records
 
 
+def crop_key(crop):
+    return crop.mode, crop.size, sha256(crop.tobytes()).digest()
+
+
 def layout_report(folder, records, out):
     """A repeated issue with identical pixels needs only one close-up."""
     seen = {}
@@ -61,7 +65,7 @@ def layout_report(folder, records, out):
                     box = (max(0, x - 40), max(0, y - 40),
                            min(image.width, right + 40), min(image.height, bottom + 40))
                     crop = image.crop(box)
-                    key = (crop.mode, crop.size, sha256(crop.tobytes()).digest())
+                    key = crop_key(crop)
                     if key not in seen:
                         seen[key] = f"clip-{len(seen) + 1:04}.png"
                         crop.save(out / seen[key])
@@ -71,21 +75,34 @@ def layout_report(folder, records, out):
     print(out / "layout.tsv")
 
 
-def compare(before, after, output):
+def compare(before, after, out, pairs):
     with Image.open(before) as old, Image.open(after) as new:
         if old.size != new.size:
-            return "resized", f"{old.width}x{old.height} -> {new.width}x{new.height}"
+            return "resized", "", f"{old.width}x{old.height} -> {new.width}x{new.height}"
+        if before.stat().st_size == after.stat().st_size and before.read_bytes() == after.read_bytes():
+            # Decode once so identical truncated PNGs still fail review.
+            new.load()
+            return "unchanged", "", ""
         left, right = old.convert("RGBA"), new.convert("RGBA")
     delta = ImageChops.difference(left, right)
     # RGBA.getbbox() checks only alpha by default, even for opaque screenshots.
     box = reduce(ImageChops.lighter, delta.split()).getbbox()
     if box is None:
-        return "unchanged", ""
+        return "unchanged", "", ""
 
     x, y, end_x, end_y = box
     context = (max(0, x - 48), max(0, y - 48),
                min(left.width, end_x + 48), min(left.height, end_y + 48))
     crops = [left.crop(context), right.crop(context)]
+    # Group both RGBA crops before compositing them onto the opaque board.
+    key = tuple(crop_key(crop) for crop in crops)
+    if key not in pairs:
+        pairs[key] = f"pair-{len(pairs) + 1:04}.png"
+        save_pair(crops, out / pairs[key])
+    return "changed", pairs[key], f"x={x} y={y} w={end_x - x} h={end_y - y}"
+
+
+def save_pair(crops, output):
     width = max(64, crops[0].width)
     board = Image.new("RGB", (2 * width + 12, crops[0].height + 24), "#333333")
     draw = ImageDraw.Draw(board)
@@ -93,7 +110,6 @@ def compare(before, after, output):
         draw.text((offset, 4), title, fill="white")
         board.paste(crop, (offset, 20), crop)
     board.save(output)
-    return "changed", f"x={x} y={y} w={end_x - x} h={end_y - y}"
 
 
 def sheets(entries, out, columns):
@@ -136,16 +152,13 @@ def review(after, out, before=None, filters=(), layout_only=False, columns=6):
         layout_report(after, {n: current[n] for n in names if n in current}, out)
     if layout_only:
         return
-    rows, previews = [], []
+    rows, previews, pairs = [], [], {}
     for name in sorted(names):
         old = before / name if name in previous else None
         new = after / name if name in current else None
         view = details = ""
         if old and new:
-            pair = out / f"pair-{len(rows) + 1:04}.png"
-            status, details = compare(old, new, pair)
-            if status == "changed":
-                view = pair.name
+            status, view, details = compare(old, new, out, pairs)
         elif before is None:
             status = "capture"
         else:
@@ -170,6 +183,8 @@ def review(after, out, before=None, filters=(), layout_only=False, columns=6):
         writer.writerows(rows)
     counts = Counter(row["status"] for row in rows)
     print(", ".join(f"{n} {key}" for key, n in sorted(counts.items())))
+    if pairs:
+        print(f"{len(pairs)} distinct before/after pairs in {counts['changed']} changed captures")
     print(report)
 
 
