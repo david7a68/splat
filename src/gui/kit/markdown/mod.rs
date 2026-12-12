@@ -2005,6 +2005,16 @@ impl RenderOnce for Markdown {
                 let element = if let Some((at, table, laid, quotes)) = active {
                     quoted(draw.table(at, table, &laid, Some(area), window, cx), quotes)
                 } else {
+                    // A keystroke or reload can turn an ordinary table into a roll table.
+                    if draw.table_width.is_some()
+                        && let Some(editor) = &draw.table_editor
+                        && let Some(cell) = editor.active
+                    {
+                        let act = editor.act.clone();
+                        window.defer(cx, move |window, cx| {
+                            act(cell, table::Action::Fallback, window, cx)
+                        });
+                    }
                     area
                 };
                 (

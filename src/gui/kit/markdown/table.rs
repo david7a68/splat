@@ -24,6 +24,7 @@ use std::{cell::RefCell, rc::Rc};
 pub(crate) enum Action {
     Insert(Insert),
     Source,
+    Fallback,
 }
 type Act = Rc<dyn Fn(Cell, Action, &mut Window, &mut App)>;
 type Owner = (EntityId, splat_content_ui::note_editor::Revision);
@@ -431,8 +432,11 @@ pub(super) fn draw(
                 .group(CELL_GROUP)
                 .w(laid.widths[position])
                 .flex_none()
-                .h(laid.heights[row] - HAIRLINE_WIDTH)
-                .mt(-XS)
+                .when(laid.scrolls, |d| d.h(laid.heights[row] - HAIRLINE_WIDTH))
+                .when(!laid.scrolls, |d| {
+                    d.min_h(laid.heights[row] - HAIRLINE_WIDTH)
+                })
+                .my(-XS)
                 .items_center()
                 .ty(role)
                 .text_color(c.text)
@@ -557,7 +561,12 @@ pub(super) fn draw(
     let row = |row: usize, positions: std::ops::Range<usize>| -> Div {
         flex_row()
             .gap(TABLE_GAP)
-            .h(laid.heights[row])
+            .when(editing.is_none() || laid.scrolls, |d| {
+                d.h(laid.heights[row])
+            })
+            .when(editing.is_some() && !laid.scrolls, |d| {
+                d.min_h(laid.heights[row])
+            })
             .py(XS)
             .border_b(HAIRLINE_WIDTH)
             .border_color(c.hairline)

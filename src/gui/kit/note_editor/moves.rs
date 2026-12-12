@@ -1029,7 +1029,11 @@ impl NoteState {
                     act: std::rc::Rc::new(move |cell, action, window, cx| {
                         state.update(cx, |state, cx| {
                             state.table_action(stamp, cell, action, window, cx);
-                            state.flush(window, cx);
+                            if !state.flush(window, cx) {
+                                state.links_state.refused = Some(
+                                    "The table changed. Choose the row or column again.".into(),
+                                );
+                            }
                             cx.notify();
                         });
                     }),
@@ -2000,8 +2004,7 @@ impl NoteState {
         });
     }
 
-    /// One key of the note's table (`KEYS`), as the DM's move. True when it stops here; else
-    /// the text area acts on it natively, after the move (a widened seat, a ended composition).
+    /// Keys and controls act only on the draft that drew their target.
     fn table_action(
         &mut self,
         stamp: Stamped<()>,
@@ -2010,6 +2013,13 @@ impl NoteState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(action, TableAction::Fallback) {
+            let model = self.note.read();
+            if model.read(&stamp).is_some() && model.active_cell() == Some(cell) {
+                self.note.program(window, cx, NoteModel::table_source);
+            }
+            return;
+        }
         let mut stale = false;
         let edit = self.dm(window, cx, |model, _, _| {
             stale = model.read(&stamp).is_none();
@@ -2018,7 +2028,7 @@ impl NoteState {
             }
             match action {
                 TableAction::Insert(how) => model.insert_cell(cell, how),
-                TableAction::Source => {
+                TableAction::Source | TableAction::Fallback => {
                     if model.active_cell() != Some(cell) {
                         model.open_cell(cell, 0);
                     }
@@ -2037,6 +2047,8 @@ impl NoteState {
         self.keyboard_to_note(window, cx);
     }
 
+    /// One key of the note's table (`KEYS`), as the DM's move. True when it stops here; else
+    /// the text area acts on it natively, after the move (a widened seat, a ended composition).
     fn key(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match key {
             Key::Table(how) => {
