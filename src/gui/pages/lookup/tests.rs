@@ -325,6 +325,42 @@ fn search_open_and_back() {
     shell.settle();
     shell.expect_unclipped(&undo("Qorvax Wharf"));
     shell.capture("run-lookup__04c-location__1200x800");
+    // Both an unsaved link and a location named by Where protect the note.
+    let location = campaign.join("Locations/Qorvax Wharf.md");
+    let event = shell.update_app(|app| {
+        let event = app.timeline.add(crate::timeline::Kind::Travel, None);
+        app.timeline.edit_event(&event, |row| {
+            row.notes = "Meet at [[Qorvax Wharf]].".into();
+        });
+        event
+    });
+    shell.click(&undo("Qorvax Wharf"));
+    assert!(
+        location.exists(),
+        "the unsaved Timeline note needs the location"
+    );
+    shell.update_app(|app| {
+        app.timeline.edit_event(&event, |row| {
+            row.notes.clear();
+            row.place = "Qorvax Wharf".into();
+        });
+    });
+    shell.click(&undo("Qorvax Wharf"));
+    assert!(
+        location.exists(),
+        "the unsaved Where field needs the location"
+    );
+    shell.update_app(|app| app.timeline.save());
+    shell.click(&undo("Qorvax Wharf"));
+    assert!(
+        location.exists(),
+        "the saved Where field needs the location"
+    );
+    assert!(shell.has_text(|words| words.contains("Timeline.md links")));
+    shell.update_app(|app| {
+        app.timeline.undo_add(&event);
+        app.timeline.save();
+    });
     shell.click(&undo("Qorvax Wharf"));
     assert!(!campaign.join("Locations/Qorvax Wharf.md").exists());
     shell.update_app(|app| app.lookup.show_card());

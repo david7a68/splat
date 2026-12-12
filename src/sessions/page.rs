@@ -3941,7 +3941,27 @@ impl Sessions {
         self.draft.as_ref().is_some_and(|draft| draft.unsaved())
     }
 
-    pub fn draft_links_to(&self, root: &Path, target: &crate::world::creation::Target) -> bool {
+    pub fn draft_links_to(
+        &self,
+        root: &Path,
+        book: &Book,
+        target: &crate::world::creation::Target,
+    ) -> bool {
+        if book.unsaved() {
+            let path = book
+                .path()
+                .map(|path| crate::world::indexed_path(root, path));
+            let path = path.as_deref().unwrap_or(timeline::FILE);
+            if book.events().iter().any(|event| {
+                book.event_unsaved(&event.id)
+                    && (target.at_place(&event.place)
+                        || target.linked(path, &event.place)
+                        || target.linked(path, &event.title)
+                        || target.linked(path, &event.notes))
+            }) {
+                return true;
+            }
+        }
         self.draft.iter().chain(&self.template_draft).any(|draft| {
             draft.unsaved()
                 && target.linked(

@@ -1874,9 +1874,12 @@ impl WorldPage {
         other_draft: impl FnOnce(&crate::world::creation::Target) -> bool,
     ) {
         use crate::world::creation::SavedCard;
-        let undone = self
-            .creations
-            .poll(active, [&self.reader, &lookup.reader], |target| {
+        let index = lookup.index();
+        let undone = self.creations.poll(
+            active,
+            [&self.reader, &lookup.reader],
+            index.as_deref(),
+            |target| {
                 self.repair
                     .iter()
                     .chain(&self.kept_repairs)
@@ -1884,7 +1887,7 @@ impl WorldPage {
                     .any(|(path, (_, words))| target.source(path, words))
                     || self.answer.as_ref().is_some_and(|tick| {
                         !tick.answer.is_empty()
-                            && (tick.note == target.id || target.linked("", &tick.answer))
+                            && target.in_entry(index.as_deref(), tick.note, &tick.answer)
                     })
                     || self
                         .kept_forms
@@ -1895,7 +1898,8 @@ impl WorldPage {
                         .chain(self.held.held().and_then(|card| card.place.as_deref()))
                         .any(|place| place.uses(target))
                     || other_draft(target)
-            });
+            },
+        );
         let Some((id, card)) = undone else { return };
         let open = self.selected == Some(id);
         if open {

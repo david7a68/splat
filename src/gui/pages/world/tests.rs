@@ -355,6 +355,39 @@ fn world_list_and_new_npc() {
         let undo = undo_words(crate::design::outcome::Verb::Make, "The guild");
         shell.expect_unclipped(&undo);
         shell.capture(&format!("world-first__03-lookup-undo__{label}"));
+
+        // A group inside an encounter and its separate loot list can both
+        // have links that are absent from the encounter's notes on disk.
+        use splat_encounters_ui::encounters::model::GroupAt;
+        let file = shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            campaign
+                .path
+                .join(&index.items[index.position(custom).unwrap()].entry.path)
+        });
+        shell.update_app(|app| {
+            app.encounters.new_encounter();
+            app.encounters.new_owned_group();
+            app.encounters.edit_group_at(GroupAt::Owned(0), |group| {
+                group.notes("Wait for [[The guild]]")
+            });
+        });
+        shell.click(&undo);
+        shell.settle();
+        assert!(
+            file.exists(),
+            "the owned group's link still needs this note"
+        );
+        shell.update_app(|app| {
+            app.encounters
+                .edit_group_at(GroupAt::Owned(0), |group| group.notes("Wait here"));
+            app.encounters
+                .edit_draft(|draft| draft.loot(vec!["A token of [[The guild]]".into()]));
+        });
+        shell.click(&undo);
+        shell.settle();
+        assert!(file.exists(), "the loot link still needs this note");
+        shell.update_app(|app| app.encounters.edit_draft(|draft| draft.loot(Vec::new())));
         shell.click(&undo);
         shell.settle();
         shell.read_app(|app| {

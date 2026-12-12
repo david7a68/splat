@@ -71,10 +71,9 @@ pub fn of_file(text: &str, folder: &str, entry: Option<&Entry>) -> Vec<UseTarget
         .flat_map(|target| UseTarget::of_link(target))
         .collect();
     let mut destinations = markdown_destinations(text);
-    // Reference-style Markdown can put its destination on a different line.
-    // Read those files with the same parser as the reader, so a definition
-    // counts only where a visible link actually uses it.
-    if text.contains("]:") {
+    // The reader also accepts whitespace, balanced parentheses and
+    // reference-style links. A definition alone is not a use.
+    if text.contains("]:") || text.contains("](") {
         use pulldown_cmark::{Event, Parser, Tag};
         destinations.extend(
             Parser::new(&without_comments(text)).filter_map(|event| match event {

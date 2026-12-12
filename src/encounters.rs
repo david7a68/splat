@@ -5471,7 +5471,8 @@ impl Encounters {
         self.draft.as_ref().is_some_and(|draft| {
             draft.dirty()
                 && (draft.roster_ids().any(|id| id == target.id)
-                    || target.linked(&draft.path, draft.body.as_str()))
+                    || target.linked(&draft.path, &draft.prose())
+                    || draft.groups.iter().any(|group| group.links_to(target)))
         }) || self
             .group_draft
             .as_ref()

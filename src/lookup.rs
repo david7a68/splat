@@ -3517,7 +3517,7 @@ impl ContentIndex {
             .then_some(entry)
     }
 
-    fn location_names(entry: &Entry) -> impl Iterator<Item = &str> {
+    pub(crate) fn location_names(entry: &Entry) -> impl Iterator<Item = &str> {
         std::iter::once(entry.name.as_str()).chain(world::aliases(entry))
     }
 

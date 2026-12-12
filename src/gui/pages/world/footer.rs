@@ -64,8 +64,12 @@ impl SplatRoot {
         app.world_page
             .follow_creation_undo(open.as_ref(), &mut app.lookup, |target| {
                 open.as_ref().is_some_and(|campaign| {
-                    self.pages.world.thread_protects(campaign.id, target)
-                        || app.sessions.draft_links_to(&campaign.path, target)
+                    self.pages
+                        .world
+                        .thread_protects(campaign, &mut app.sessions, target)
+                        || app
+                            .sessions
+                            .draft_links_to(&campaign.path, &app.timeline, target)
                         || app.encounters.draft_links_to(target)
                         || (app.library.dirty()
                             && app.library.open_file().is_some_and(|file| {

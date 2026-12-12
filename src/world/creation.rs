@@ -54,6 +54,10 @@ impl results::Kept for Creation {
 }
 
 impl Creation {
+    fn belongs_to(&self, campaign: &Campaign) -> bool {
+        self.owner.campaign == campaign.id && self.root == campaign.path
+    }
+
     // An intervening write ends this action, even if a second write restored
     // exactly the same bytes (notably a plain note recreated at the same path).
     fn unchanged(&self) -> bool {
@@ -90,9 +94,16 @@ struct Checked {
 // press alone would miss a new link while the answer waits for the next frame.
 fn seen(root: &Path, sessions: Option<&Path>) -> HashMap<PathBuf, Stamp> {
     let mut files = HashMap::new();
-    super::stamps(root, &mut files);
-    if let Some(folder) = sessions {
-        super::stamps(folder, &mut files);
+    // Only Markdown can supply a reference or a second copy of this note.
+    for folder in std::iter::once(root).chain(sessions) {
+        let _ = content::walk_files(folder, &mut |file| {
+            if let Ok(path) = file
+                && content::is_note_file(&path)
+                && let Some(stamp) = Stamp::of(&path)
+            {
+                files.insert(path, stamp);
+            }
+        });
     }
     files
 }
@@ -103,15 +114,30 @@ pub struct Target {
     pub id: Uuid,
     pub path: String,
     targets: Vec<UseTarget>,
+    locations: std::collections::HashSet<String>,
 }
 
 impl Target {
-    fn of(entry: &content::Entry) -> Self {
+    fn of(entry: &content::Entry, index: &ContentIndex) -> Self {
+        // Where links a unique name or alias. A template can supply aliases.
+        let locations = ContentIndex::location_names(entry)
+            .map(str::to_lowercase)
+            .filter(|name| {
+                index
+                    .place_named(name)
+                    .is_some_and(|place| place.id == entry.id)
+            })
+            .collect();
         Self {
+            locations,
             id: entry.id,
             path: entry.path.clone(),
             targets: UseTarget::of_entry(entry),
         }
+    }
+
+    pub fn at_place(&self, words: &str) -> bool {
+        !self.locations.is_empty() && self.locations.contains(&words.trim().to_lowercase())
     }
 
     pub fn linked(&self, path: &str, words: &str) -> bool {
@@ -119,6 +145,16 @@ impl Target {
         uses::of_file(words, folder, None)
             .iter()
             .any(|target| self.targets.contains(target))
+    }
+
+    /// Status, Log and answer drafts keep the note ID. A relative link
+    /// starts in that note's folder, even after the DM leaves the editor.
+    pub fn in_entry(&self, index: Option<&ContentIndex>, id: Uuid, words: &str) -> bool {
+        let path = index.and_then(|index| {
+            let at = index.position(id)?;
+            Some(index.items[at].entry.path.as_str())
+        });
+        id == self.id || self.linked(path.unwrap_or_default(), words)
     }
 
     /// A source editor can change an id or a reference before the note parses.
@@ -218,13 +254,21 @@ impl Target {
 
     fn check(self, campaign: &Campaign) -> Result<Checked, String> {
         let root = &campaign.path;
-        let sessions = crate::session_notes::folder(campaign)
-            .ok()
-            .filter(|path| !path.starts_with(root));
+        let folder = crate::session_notes::folder(campaign)
+            .unwrap_or_else(|_| root.join(crate::session_notes::DEFAULT_FOLDER));
+        let sessions = (!folder.starts_with(root)).then(|| folder.clone());
         let seen = seen(root, sessions.as_deref());
         self.check_folder(root, true)?;
         if let Some(folder) = &sessions {
             self.check_folder(folder, false)?;
+        }
+        // Where is written as plain text, so it is absent from the Markdown link index.
+        if !self.locations.is_empty()
+            && let Ok(text) = std::fs::read_to_string(folder.join(super::timeline::FILE))
+            && let Ok(events) = super::timeline::parse(&text)
+            && events.iter().any(|event| self.at_place(&event.place))
+        {
+            return Err(linked_by(super::timeline::FILE));
         }
         Ok(Checked {
             target: self,
@@ -291,7 +335,7 @@ impl Creations {
             }
         }
         if let Some(shown) = slot.result.get(&owner)
-            && shown.value().root == campaign.path
+            && shown.value().belongs_to(campaign)
             && shown.value().made.relative == item.entry.path
         {
             messages.kept(shown.outcome(frame, |creation| {
@@ -328,13 +372,18 @@ impl Creations {
             return;
         };
         let creation = shown.value();
-        let Some(at) = index.at_file(note, &creation.made.relative) else {
-            return;
-        };
-        if creation.root != campaign.path || !index.items[at].is_campaign_file() {
+        if !creation.belongs_to(campaign) {
             return;
         }
-        let target = Target::of(&index.items[at].entry);
+        let Some(at) = index
+            .at_file(note, &creation.made.relative)
+            .filter(|&at| index.items[at].is_campaign_file())
+        else {
+            slot.error =
+                Some("Splat cannot find this note. Reload from disk and try again.".into());
+            return;
+        };
+        let target = Target::of(&index.items[at].entry, index);
         let campaign = campaign.clone();
         let made = creation.made.clone();
         slot.error = None;
@@ -354,6 +403,7 @@ impl Creations {
         &mut self,
         active: Option<&Campaign>,
         readers: [&Reader; 2],
+        index: Option<&ContentIndex>,
         other_draft: impl FnOnce(&Target) -> bool,
     ) -> Option<(Uuid, Option<SavedCard>)> {
         let checking = self.checking.as_ref()?;
@@ -369,9 +419,8 @@ impl Creations {
         match slot.result.undo_by(ticket, |creation| {
             let checked = checked?;
             let target = &checked.target;
-            if !active.is_some_and(|campaign| {
-                campaign.id == owner.campaign && campaign.path == creation.root
-            }) || !creation.unchanged()
+            if !active.is_some_and(|campaign| creation.belongs_to(campaign))
+                || !creation.unchanged()
             {
                 return Err(super::made_changed(&creation.made));
             }
@@ -379,7 +428,7 @@ impl Creations {
             if readers[0].texts().protects(target, owner.campaign)
                 || readers
                     .iter()
-                    .any(|reader| reader.protects(target, owner.campaign))
+                    .any(|reader| reader.protects(target, owner.campaign, index))
                 || other_draft(target)
             {
                 return Err(format!(
@@ -481,9 +530,12 @@ mod tests {
         }
 
         fn finish(&mut self) -> Option<Uuid> {
-            let result =
-                self.creations
-                    .poll(Some(&self.campaign), [&self.world, &self.lookup], |_| false);
+            let result = self.creations.poll(
+                Some(&self.campaign),
+                [&self.world, &self.lookup],
+                Some(&self.index),
+                |_| false,
+            );
             assert!(!self.creations.checking());
             result.map(|(id, _)| id)
         }
@@ -509,6 +561,7 @@ mod tests {
             "![[NPCs/Rook]]".into(),
             format!("[[{id}|someone]]"),
             "[Captain](../NPCs/Rook.md)".into(),
+            "[Captain]( ../NPCs/Rook.md )".into(),
             "[Captain](<splat-note:Rook>)".into(),
             "See [Captain][watch].\n\n[watch]: ../NPCs/Rook.md".into(),
             format!(
@@ -535,6 +588,7 @@ mod tests {
         }
         fs::write(&other, "Other words. `[[Rook]]`").unwrap();
         trial.start();
+        fs::write(trial.campaign.path.join("portrait.png"), b"new image").unwrap();
         assert_eq!(trial.finish(), Some(id));
         assert!(!trial.path().exists());
         assert_eq!(
@@ -599,7 +653,10 @@ mod tests {
         let mut trial = Trial::new(&WorldType::NPC);
         let campaign = trial.campaign.id;
         let id = trial.made.id;
-        let other = Uuid::new_v4();
+        let other = create_made(&trial.campaign, "Other", &WorldType::NPC, "")
+            .unwrap()
+            .id;
+        trial.index = ContentIndex::load(&[], Some(&trial.campaign)).unwrap();
         trial.start();
         trial.lookup.open_log(campaign, id, "Rook", "Keep this");
         trial.refused("unsaved");
@@ -609,6 +666,11 @@ mod tests {
         trial
             .world
             .open_log(campaign, other, "Other", "See [[Rook]]");
+        trial.refused("unsaved");
+        trial.start();
+        trial
+            .world
+            .set_log_words(campaign, other, "See [the captain](../NPCs/Rook.md)");
         trial.refused("unsaved");
         trial
             .world
