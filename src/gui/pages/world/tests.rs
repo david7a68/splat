@@ -722,6 +722,12 @@ fn world_places_change_and_undo() {
     );
     shell.click("Edit Rook Ambry");
     shell.capture("world-places__03-edit-values__1200x800");
+    shell.expect_no_target("Choose", "The whole row opens its picker");
+    let pencil = crate::gui::icons::EDIT;
+    assert!(!shell.shows_text(pencil), "The pencil is hidden at rest");
+    for prompt in ["Set stat block", "Set home base", "Add to group"] {
+        assert!(shell.shows_text(prompt), "An empty row offers {prompt}");
+    }
     let choices = [
         "Choose Stat block",
         "Choose Place",
@@ -733,9 +739,34 @@ fn world_places_change_and_undo() {
         assert_eq!(
             (below.left(), below.top() - above.top()),
             (above.left(), crate::gui::theme::Density::Scan.row()),
-            "Set and empty values share one compact Choose column"
+            "Set and empty values share one compact row layout"
         );
     }
+    let place = choices[1];
+    let label = shell.text_bounds(|text| text == "Place").expect("Place");
+    assert!(
+        place.contains(&label.center()),
+        "The label is part of the button"
+    );
+    let hover = crate::gui::harness::pointer::hover;
+    shell.pointer_batch(vec![hover(label.center())]);
+    shell.capture("world-places__04-hover-place__1200x800");
+    assert!(shell.shows_text(pencil), "Hover reveals the pencil");
+    shell.click_at(label.center());
+    shell.expect_unclipped("Find a location");
+    shell.pointer_batch(vec![hover(Default::default())]);
+    shell.press("escape");
+    let shot = shell.capture("world-places__05-focus-place__1200x800");
+    shell.expect_focus_ring(&shot, "Choose Place");
+    assert!(
+        shell.shows_text(pencil),
+        "Keyboard focus reveals the pencil"
+    );
+    shell.press("enter");
+    shell.expect_unclipped("Find a location");
+    shell.press("escape tab space");
+    shell.expect_unclipped("Find a home base");
+    shell.press("escape");
     shell.click("Cancel");
     let path = shell.campaign().path.join("NPCs/Rook Ambry.md");
     let original = std::fs::read(&path).unwrap();
@@ -3533,13 +3564,12 @@ fn the_world_draft_link_opens_its_reader() {
         shell.click("Edit Garrow Watch");
         shell.type_in("Status", "Waiting");
         shell.capture(&format!("world-rail__02-lookup-edit__{width}x{height}"));
-        let choose = shell.expect_unclipped("Choose Home base");
+        let row = shell.expect_unclipped("Choose Home base");
         let value = shell.text_bounds(|text| text == home).expect("Home base");
         assert!(
-            value.right() <= choose.left()
-                && choose.top() < value.bottom()
-                && choose.left() == shell.expect_unclipped("Choose Place").left(),
-            "Choose stays beside a long Home base in Lookup: {value:?}, {choose:?}"
+            row.intersect(&value) == value
+                && row.left() == shell.expect_unclipped("Choose Place").left(),
+            "A long Home base fits inside its button in Lookup: {value:?}, {row:?}"
         );
         shell.click_through(&["Close Lookup", "World draft"]);
         assert_eq!(shell.selected_world_note(), Some(ferry));
@@ -4565,6 +4595,18 @@ fn world_part_of_safety() {
     shell.click("Edit Safe Rook");
     assert!(shell.has_target("Edit in Obsidian"));
     shell.capture("world-part-of-safety__07-unread-groups-edit-repair-link__1200x800");
+    shell.click("Choose Part of");
+    shell.expect_no_target("Find a group", "An unread group list cannot be changed");
+    shell.press("enter");
+    shell.expect_no_target("Find a group", "Enter also respects the blocked row");
+    let warning = shell
+        .visible_words()
+        .filter(|text| text.contains("was not read"))
+        .count();
+    assert_eq!(
+        warning, 2,
+        "The focused row repeats the repair message in its tooltip"
+    );
     shell.click("Cancel");
 
     // Create faction makes the note, then sets Part of to it by its link, worked out before the

@@ -1024,16 +1024,6 @@ fn compare(mine: &str, theirs: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// Measure and draw the same words in the same type, including empty and unread values.
-fn draft_value(value: &DraftValue) -> (theme::Type, gpui::Hsla, &str) {
-    let c = theme::colors();
-    match value {
-        DraftValue::Set(words) => (theme::Type::Body, c.text, words),
-        DraftValue::NotSet => (theme::Type::Small, c.muted, "not set"),
-        DraftValue::NotRead => (theme::Type::Small, c.result.warning, "not read"),
-    }
-}
-
 /// The form replaces the reader's value rows. The note text stays below the save row.
 pub(super) fn edit_form(
     root: &mut SplatRoot,
@@ -1088,65 +1078,48 @@ pub(super) fn edit_form(
         }
         return form.into_any_element();
     }
-    let change =
-        |cx: &mut Context<SplatRoot>, key: &'static str, label: &str, blocked: Option<String>| {
-            // The form's value only: Save changes writes it (`ValueAct::Draft`).
-            let act = crate::world::model::ValueAct::Draft;
-            kit::Button::quiet(super::reader::change_id(host, key, true), act.word())
-                .density(theme::Density::Read)
-                .name(act.name(label))
-                .blocked(blocked)
-                .on_click(kit::clicked(cx, move |root| {
-                    host.reader(root).press_draft_change(key);
-                }))
-        };
+    use kit::button::EditValue;
     let picker_key = host.reader(root).picker_view().map(|view| view.key);
     let status_focus = host.jump(root).field(super::reader::Field::Status, cx);
-    let mut rows: Vec<(&'static str, &'static str, &DraftValue, Option<String>)> = Vec::new();
-    if let Some(creature) = &view.creature {
-        rows.push(("creature", "Stat block", creature, None));
-    }
-    rows.push(("in", "Place", &view.place, None));
-    rows.push(("home", "Home base", &view.home, None));
-    rows.push((
-        "part_of",
-        "Part of",
-        &view.groups,
-        view.groups_error.as_ref().map(|(reason, _)| reason.clone()),
-    ));
-    let width = super::reader::value_column(rows.iter().map(|(_, _, shown, _)| {
-        let (ty, _, words) = draft_value(shown);
-        kit::measure::width(window, ty, words)
-    }));
-    for (key, label, shown, blocked) in rows {
-        let (ty, color, words) = draft_value(shown);
-        let choose = change(cx, key, label, blocked);
-        // Wrap the pair below its label in a narrow pane. Only the words can shrink.
-        let pair = kit::h_flex()
-            .flex_basis(width + theme::L + choose.width(window))
-            .min_w_0()
-            .gap(theme::L)
-            .child(
-                kit::text(ty, color, words.to_owned())
-                    .flex_1()
-                    .min_w_0()
-                    .py(theme::XS),
-            )
-            .child(choose);
-        form = form.child(super::reader::labelled_row(label).pb(theme::XS).child(pair));
-        if key == "part_of"
-            && let Some((reason, whole)) = &view.groups_error
-        {
+    let rows = [
+        ("creature", "Stat block", "Set stat block", view.creature),
+        ("in", "Place", "Set place", Some(view.place)),
+        ("home", "Home base", "Set home base", Some(view.home)),
+        ("part_of", "Part of", "Add to group", Some(view.groups)),
+    ];
+    for (key, label, prompt, shown) in rows {
+        let Some(shown) = shown else { continue };
+        let (value, warning) = match shown {
+            DraftValue::Set(words) => (EditValue::Set(words), None),
+            DraftValue::NotSet => (EditValue::Empty(prompt), None),
+            DraftValue::NotRead { reason, whole } => (
+                EditValue::Blocked {
+                    words: "not read",
+                    reason: reason.clone(),
+                },
+                Some((reason, whole)),
+            ),
+        };
+        form = form.child(kit::button::edit_row(
+            super::reader::change_id(host, key, true),
+            crate::world::model::ValueAct::Draft.name(label),
+            super::reader::value_label(label),
+            value,
+            kit::clicked(cx, move |root| host.reader(root).press_draft_change(key)),
+            window,
+            cx,
+        ));
+        if let Some((reason, whole)) = warning {
             let path = campaign.path.join(&view.path);
             form = form.child(
                 div().pb(theme::S).child(
-                    kit::Message::new(kit::Tone::Warning, reason.clone()).action(
+                    kit::Message::new(kit::Tone::Warning, reason).action(
                         kit::Button::secondary(
                             host.id("world-draft-unread-edit"),
                             "Edit in Obsidian",
                         )
                         .density(theme::Density::Read)
-                        .hint(whole.clone())
+                        .hint(whole)
                         .on_click(super::reader::edit_in_obsidian(
                             cx,
                             host,
@@ -1185,7 +1158,9 @@ pub(super) fn edit_form(
             })),
         );
     form = form.child(
-        super::reader::labelled_row("Status")
+        kit::wrapping_row()
+            .pl(theme::XS)
+            .child(super::reader::value_label("Status"))
             .gap_y(theme::XS)
             .mt(theme::XS)
             .mb(theme::M)

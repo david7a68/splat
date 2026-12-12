@@ -509,6 +509,78 @@ impl RenderOnce for Button {
     }
 }
 
+/// A value that opens a picker, the action that supplies a missing value, or a warning.
+pub enum EditValue {
+    Set(String),
+    Empty(&'static str),
+    Blocked { words: &'static str, reason: String },
+}
+
+/// A single Tab stop across the label and value. Keep room for the pencil even at rest.
+pub fn edit_row(
+    id: ElementId,
+    name: String,
+    label: impl IntoElement,
+    value: EditValue,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    use crate::gui::icons;
+    const GROUP: &str = "edit-row";
+    let c = colors();
+    let focus = super::focus::own_handle(&id, window, cx);
+    let row = super::h_flex()
+        .id(id.clone())
+        .group(GROUP)
+        .w_full()
+        .min_h(Density::Scan.row())
+        .flex_none()
+        .rounded(RADIUS_CONTROL)
+        .border(FOCUS_WIDTH)
+        .border_color(gpui::transparent_black())
+        .p(XS - FOCUS_WIDTH)
+        .child(label);
+    let (row, blocked) = match value {
+        EditValue::Set(words) => {
+            let words = SharedString::from(words);
+            let focused = focus.is_focused(window) && window.last_input_was_keyboard();
+            let pencil = super::icon(icons::EDIT, Type::Body, c.muted)
+                .ml(S)
+                .when(!focused, |icon| {
+                    icon.invisible().group_hover(GROUP, |s| s.visible())
+                });
+            #[cfg(test)]
+            let pencil = super::shown_text(pencil, icons::EDIT);
+            (
+                row.aria_description(words.clone())
+                    .child(super::body_text(words).min_w_0())
+                    .child(pencil),
+                None,
+            )
+        }
+        EditValue::Empty(prompt) => (
+            row.aria_description(prompt)
+                .child(super::icon(icons::ADD, Type::Body, c.muted).mr(XS))
+                .child(super::secondary_text(prompt).min_w_0()),
+            None,
+        ),
+        EditValue::Blocked { words, reason } => (
+            row.child(super::text(Type::Small, c.result.warning, words)),
+            Some(reason.into()),
+        ),
+    };
+    let row = action(row, focus, blocked, window, cx, |row| {
+        row.cursor_pointer()
+            .hover(|s| s.bg(c.hover))
+            .on_click(on_click)
+    });
+    target(
+        super::named_target(row, gpui::Role::Button, name),
+        element_name(&id),
+    )
+}
+
 /// Actions on one line that wraps (Lookup's `New NPC “…”` and `New location “…”`, World's
 /// `Make NPC` and `Make location`). Every action that starts a line, the first line or one it
 /// wrapped to, stands at the text edge: a quiet one is `line_start` (its words at the edge, its

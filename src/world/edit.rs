@@ -2315,7 +2315,11 @@ mod tests {
 pub enum DraftValue {
     Set(String),
     NotSet,
-    NotRead,
+    /// Why the value cannot change, shortened for display and in full for the repair hint.
+    NotRead {
+        reason: String,
+        whole: String,
+    },
 }
 
 /// The values on disk changed under the draft: what Overwrite would do to each.
@@ -2339,13 +2343,11 @@ pub enum SaveOffer {
 
 pub struct DraftView {
     pub path: String,
-    /// Stat block, for an NPC; Place; Part of.
+    /// Stat block for an NPC, then Place, Home base and Part of.
     pub creature: Option<DraftValue>,
     pub place: DraftValue,
     pub home: DraftValue,
     pub groups: DraftValue,
-    /// Why Part of cannot change: its reason cut and whole.
-    pub groups_error: Option<(String, String)>,
     pub status: String,
     pub conflict: Option<ConflictView>,
     /// What the save row offers (`EditDraft::save_offer`): the one rule of its `Save changes`
@@ -2385,21 +2387,18 @@ impl Reader {
             }
             _ => DraftValue::NotSet,
         };
-        let groups_error = draft
-            .start
-            .groups_unread
-            .as_ref()
-            .map(|unread| (unread.reason.clone(), unread.whole.clone()));
-        if groups_error.is_some()
-            && self
+        let groups = if let Some(unread) = &draft.start.groups_unread {
+            if self
                 .picker
                 .as_ref()
                 .is_some_and(|picker| picker.key == "part_of")
-        {
-            self.picker = None;
-        }
-        let groups = if groups_error.is_some() {
-            DraftValue::NotRead
+            {
+                self.picker = None;
+            }
+            DraftValue::NotRead {
+                reason: unread.reason.clone(),
+                whole: unread.whole.clone(),
+            }
         } else if draft.now.groups.is_empty() {
             DraftValue::NotSet
         } else {
@@ -2435,7 +2434,6 @@ impl Reader {
             place: slot(&draft.now.place, "Place"),
             home: slot(&draft.now.home, "Home base"),
             groups,
-            groups_error,
             status: draft.now.status.clone(),
             conflict,
             save: draft.save_offer(),

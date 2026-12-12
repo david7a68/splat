@@ -23,11 +23,6 @@ const LABEL_COLUMN: f32 = 104.0;
 /// The widest value column.
 pub(super) const VALUE_COLUMN: gpui::Pixels = px(240.0);
 
-/// Leave a pixel for rounding so the widest value doesn't wrap at its measured width.
-pub(super) fn value_column(widths: impl Iterator<Item = gpui::Pixels>) -> gpui::Pixels {
-    widths.fold(px(0.0), gpui::Pixels::max).min(VALUE_COLUMN) + px(1.0)
-}
-
 /// A handler that acts on the note `id` with the host's reader, its item, the notes and the
 /// campaign; the `Nav` an act returns goes to the host.
 fn on_item<E: ?Sized + 'static>(
@@ -1184,28 +1179,32 @@ fn values(
     // wider than the reader's value room.
     let body = |words: &str| kit::measure::width(window, theme::Type::Body, words);
     let small = |words: &str| kit::measure::width(window, theme::Type::Small, words);
-    let widths = rows.iter().map(|row| match &row.value {
-        ValueShown::Link(_, name) | ValueShown::Words(name) => body(name),
-        // The warning icon in its own font, the gap, then the link (as drawn below).
-        ValueShown::PlaceChoices(words) => {
-            kit::measure::icon_width(window, theme::Type::Body, icons::WARN)
-                + theme::XS
-                + body(words)
-        }
-        ValueShown::Missing(name) => {
-            body(&missing_text(name)) + small(crate::world::model::NOT_FOUND_WORDS)
-        }
-        ValueShown::NotSet => small("not set"),
-        ValueShown::NotRead => small("not read"),
-        ValueShown::Groups(groups) => groups
-            .iter()
-            .map(|(name, target)| match target {
-                Some(_) => body(name),
-                None => body(&missing_text(name)) + small(crate::world::model::NOT_FOUND_WORDS),
-            })
-            .fold(px(0.0), |a, b| a.max(b)),
-    });
-    let column_width = value_column(widths);
+    let column_width = rows
+        .iter()
+        .map(|row| match &row.value {
+            ValueShown::Link(_, name) | ValueShown::Words(name) => body(name),
+            // The warning icon in its own font, the gap, then the link (as drawn below).
+            ValueShown::PlaceChoices(words) => {
+                kit::measure::icon_width(window, theme::Type::Body, icons::WARN)
+                    + theme::XS
+                    + body(words)
+            }
+            ValueShown::Missing(name) => {
+                body(&missing_text(name)) + small(crate::world::model::NOT_FOUND_WORDS)
+            }
+            ValueShown::NotSet => small("not set"),
+            ValueShown::NotRead => small("not read"),
+            ValueShown::Groups(groups) => groups
+                .iter()
+                .map(|(name, target)| match target {
+                    Some(_) => body(name),
+                    None => body(&missing_text(name)) + small(crate::world::model::NOT_FOUND_WORDS),
+                })
+                .fold(px(0.0), |a, b| a.max(b)),
+        })
+        .fold(px(0.0), |a, b| a.max(b))
+        .min(VALUE_COLUMN)
+        + px(1.0);
     let mut column = kit::v_flex().pt(theme::L);
     let missing_place = !rows.iter().any(|row| row.key == "in");
     let missing_home = !rows.iter().any(|row| row.key == "home");
@@ -1371,14 +1370,12 @@ fn missing(name: &str) -> impl IntoElement {
         ))
 }
 
-/// Read and Edit share the label column and the pitch of a single-line row.
-pub(super) fn labelled_row(label: &str) -> gpui::Div {
-    kit::wrapping_row().min_h(theme::Density::Scan.row()).child(
-        div()
-            .w(px(LABEL_COLUMN))
-            .flex_none()
-            .child(kit::secondary_text(label.to_owned())),
-    )
+/// Both readers and their edit forms use the same label column.
+pub(super) fn value_label(label: &str) -> gpui::Div {
+    div()
+        .w(px(LABEL_COLUMN))
+        .flex_none()
+        .child(kit::secondary_text(label.to_owned()))
 }
 
 /// A labelled value: the muted label column, the value, then its Change `L` after it.
@@ -1388,7 +1385,9 @@ fn value_row(
     width: gpui::Pixels,
     change: Option<AnyElement>,
 ) -> impl IntoElement {
-    labelled_row(label)
+    kit::wrapping_row()
+        .min_h(theme::Density::Scan.row())
+        .child(value_label(label))
         .child(div().flex_none().w(width).child(value))
         .when_some(change, |row, change| {
             row.child(div().flex_none().pl(theme::L).child(change))
@@ -1485,8 +1484,8 @@ pub(super) fn picker(
         kit::picker::open(picker_id.clone(), window, cx);
     } else if key != "part_of" && !kit::menu::is_open(&picker_id, window, cx) {
         // Its search closed with no choice (Escape, a press outside): so does the picker, and
-        // its trigger with it. The picker gives the keyboard back to the row's Change (or
-        // Choose), which opened it.
+        // its trigger with it. The picker gives the keyboard back to the Change button or edit row
+        // that opened it.
         reader.escape();
         window.refresh();
         return div().into_any_element();
