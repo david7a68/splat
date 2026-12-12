@@ -313,6 +313,8 @@ pub(crate) fn kept_for(id: gpui::WindowId, cx: &gpui::App) -> Vec<&'static str> 
 /// The harness's record of named targets and where they were last laid out.
 #[cfg(test)]
 pub(crate) mod probe {
+    pub(crate) mod layout;
+
     use gpui::{Bounds, IntoElement, Pixels, SharedString};
     use std::cell::RefCell;
 
@@ -465,6 +467,7 @@ pub(crate) mod probe {
     /// Forget the last frame's targets: `window` draws a frame now (the root does this as each
     /// frame starts).
     pub(crate) fn clear(window: u64) {
+        layout::clear();
         TARGETS.with(|targets| targets.borrow_mut().clear());
         PAINTED.with(|painted| painted.borrow_mut().clear());
         FOCUSED.with(|focused| focused.set(None));

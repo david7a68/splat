@@ -4706,28 +4706,9 @@ fn section_tile_states() {
         shell.click("Write here");
         assert_eq!(focused_tile(&mut shell).as_deref(), Some("plan"));
         shell.type_text("/");
-        let mut row = |words: &str| {
-            crate::gui::kit::probe::names()
-                .into_iter()
-                .find(|name| name.starts_with(words))
-                .and_then(|name| shell.bounds(&name))
-        };
-        let rows = [
-            row("Link a note"),
-            row("Generate NPC"),
-            row("Image from a file…"),
-        ];
-        assert!(
-            rows.iter().all(Option::is_some),
-            "the / list shows its commands in the tile"
-        );
-        for row in rows.into_iter().flatten() {
-            assert!(
-                row.left() >= px(0.0)
-                    && row.right() <= px(window.0)
-                    && row.bottom() <= px(window.1),
-                "the list stays inside the window: {row:?}"
-            );
+        for prefix in ["Link a note", "Generate NPC", "Image from a file…"] {
+            let name = shell.target_starting(prefix);
+            shell.expect_unclipped(&name);
         }
         shell.capture(&format!("screen-section-states__05-slash-menu__{suffix}"));
         shell.type_text("lin");

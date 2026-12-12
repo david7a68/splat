@@ -921,6 +921,21 @@ impl Shell {
         bounds
     }
 
+    /// Require the whole control in the current view. Never scroll to make it fit.
+    #[track_caller]
+    pub(crate) fn expect_unclipped(&mut self, name: &str) -> Bounds<Pixels> {
+        self.own_frame();
+        let (bounds, mask) =
+            kit::probe::find_in_view(name).unwrap_or_else(|| panic!("missing control {name:?}"));
+        let room = mask.intersect(&Bounds::new(Default::default(), self.size()));
+        let lost = kit::probe::layout::overflow(bounds, room);
+        assert!(
+            !bounds.is_empty() && lost == [0.; 4],
+            "{name:?} has bounds {bounds:?} in {room:?}, pixels outside [left, top, right, bottom] {lost:?}"
+        );
+        bounds
+    }
+
     /// The probe's records are of this shell's window: when another shell on this thread drew
     /// last, this window draws again first. Every read of the records goes through here.
     fn own_frame(&mut self) {
@@ -1370,6 +1385,7 @@ impl Shell {
     /// timer has run, never a held "Saving…". A failed write is not tried again: it waits for the
     /// DM's retry, as in the app.
     pub(crate) fn capture(&mut self, name: &str) -> PathBuf {
+        kit::probe::layout::begin();
         self.update(|root, _, cx| {
             root.app.sessions.save_pending();
             root.app.timeline.save_pending();
@@ -1399,6 +1415,7 @@ impl Shell {
                 FilterType::Up,
             ))
             .unwrap_or_else(|error| panic!("{name}: could not save {path:?}: {error}"));
+        kit::probe::layout::finish(&path);
         path
     }
 

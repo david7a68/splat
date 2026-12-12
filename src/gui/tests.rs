@@ -585,19 +585,14 @@ fn the_switcher_changes_the_campaign() {
         (0..3).all(|at| (i32::from(fill[at]) - want[at]).abs() <= 3),
         "the hovered row on the raised layer is raised_hover: {fill:?}, not {want:?}"
     );
-    let row = |shell: &mut Shell, name: &str| {
-        shell
-            .bounds(name)
-            .unwrap_or_else(|| panic!("the menu row {name}"))
-    };
     // One line of a menu row: the token's height, not another row's.
     let one_line = super::theme::Density::Read.control();
-    let none = row(&mut shell, "No campaign");
-    let add = row(&mut shell, "Add campaign");
+    let none = shell.expect_unclipped("No campaign");
+    let add = shell.expect_unclipped("Add campaign");
     assert!(none.bottom() <= add.top(), "Add campaign is the last item");
     for (name, bounds) in all
         .iter()
-        .map(|name| (name.as_str(), row(&mut shell, name)))
+        .map(|name| (name.as_str(), shell.expect_unclipped(name)))
         .chain([("No campaign", none), ("Add campaign", add)])
     {
         if name != "No campaign" && name != "Add campaign" {
@@ -1500,9 +1495,7 @@ fn a_menu_keeps_inside_its_pane() {
         "Move this creature to another encounter",
         "Remove",
     ] {
-        let bounds = shell
-            .bounds(item)
-            .unwrap_or_else(|| panic!("{item} is shown"));
+        let bounds = shell.expect_unclipped(item);
         assert!(
             bounds.bottom() <= trigger.top(),
             "{item} opens above its trigger"
@@ -1578,6 +1571,7 @@ fn a_click_scrolls_its_target_into_view() {
     use std::cell::Cell;
     use std::rc::Rc;
     let mut shell = Shell::new("gpui-click-in-view", Seed::Campaign);
+    super::kit::probe::layout::begin();
     let pressed = Rc::new(Cell::new(0));
     let seen = pressed.clone();
     shell.update(move |root, _, cx| {
@@ -1611,10 +1605,39 @@ fn a_click_scrolls_its_target_into_view() {
                             ),
                         ),
                 )
+                .child(
+                    gpui::div()
+                        .w(px(100.))
+                        .overflow_hidden()
+                        .child(super::kit::target(
+                            gpui::div().w(px(150.)).child(
+                                super::kit::body_text("A partially clipped label")
+                                    .whitespace_nowrap(),
+                            ),
+                            "clipped control",
+                        )),
+                )
                 .into_any_element()
         }));
         cx.notify();
     });
+    let findings = super::kit::probe::layout::take();
+    assert!(
+        findings
+            .iter()
+            .any(|item| item.name == "A partially clipped label"),
+        "the capture report flags the cut label"
+    );
+    // The centre alone would pass even though the rightmost 50 px are missing.
+    let (control, view) = super::kit::probe::find_in_view("clipped control").unwrap();
+    assert!(view.contains(&control.center()) && control.right() > view.right());
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            shell.expect_unclipped("clipped control");
+        }))
+        .is_err(),
+        "the whole control must fit"
+    );
     let before = shell.expect_bounds("Low button", "the low button is laid out");
     assert!(
         before.top() > shell.size().height,

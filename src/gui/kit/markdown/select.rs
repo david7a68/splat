@@ -603,6 +603,10 @@ impl Element for Label {
         cx: &mut App,
     ) {
         record(&self.0, layout, self.1, window, cx);
+        #[cfg(test)]
+        if self.1.is_none() {
+            kit::probe::layout::label(layout, window);
+        }
         if let Some(skip) = &self.2 {
             source::spell_layout(
                 layout,

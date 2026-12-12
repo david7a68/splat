@@ -845,7 +845,7 @@ fn encounter_run_setup() {
         format!("Rolled HP ({dice})"),
         "Change NPC and roll mode".to_owned(),
     ] {
-        let at = small.bounds(&item).unwrap();
+        let at = small.expect_unclipped(&item);
         assert!(
             at.right() <= px(960.0) && splitter.is_none_or(|bar| !at.intersects(&bar)),
             "{item} is whole and clear of the splitter: {at:?} {splitter:?}"
