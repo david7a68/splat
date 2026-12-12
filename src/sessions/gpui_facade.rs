@@ -1556,7 +1556,7 @@ impl Sessions {
     /// from the note's start (a tile's window is its section's, read in the tile); the Notes
     /// panel's from where its part starts (`notes_part_start`: what it shows while its caret is
     /// in the part).
-    pub fn gv_note_words<K>(&mut self, view: &crate::sessions::NoteView<K>) -> Option<String> {
+    pub fn gv_note_words<K>(&self, view: &crate::sessions::NoteView<K>) -> Option<String> {
         let words = self.gv_note_snapshot()?.words;
         let start = match view {
             crate::sessions::NoteView::Page | crate::sessions::NoteView::Tile(_) => 0,

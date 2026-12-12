@@ -2596,11 +2596,7 @@ fn run_keys_after_lookup_and_notes() {
         .read_app(|app| app.sessions.gv_selected_note().map(|n| n.path.clone()))
         .expect("the new session's note");
     let file = std::fs::read_to_string(&path).expect("the note's file");
-    let draft = shell.update_app(|app| {
-        app.sessions
-            .gv_note_words(&crate::gui::pages::sessions::NoteView::Page)
-            .unwrap_or_default()
-    });
+    let draft = crate::gui::pages::sessions::tests::note_words(&mut shell);
     // The panel's own fresh line under What happened is the only change to the file's words.
     let template = draft.replacen("## What happened\n\n\n\n", "## What happened\n\n", 1);
     assert!(
@@ -2620,7 +2616,7 @@ fn run_keys_after_lookup_and_notes() {
         current_name(&mut shell),
         "a letter beside Notes is the note's"
     );
-    let words = shell.update_app(|app| {
+    let words = shell.read_app(|app| {
         app.sessions
             .gv_note_words(&crate::gui::pages::sessions::NoteView::Panel)
     });
