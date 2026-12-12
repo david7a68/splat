@@ -3,6 +3,19 @@
   lib,
   ...
 }: let
+  patchedCrate = crate: version: sha256: patch:
+    pkgs.stdenvNoCC.mkDerivation {
+      name = "${crate}-${version}";
+      src = pkgs.fetchurl {
+        url = "https://static.crates.io/crates/${crate}/${crate}-${version}.crate";
+        inherit sha256;
+      };
+      unpackPhase = "tar xzf $src --strip-components=1";
+      patches = [patch];
+      installPhase = "mkdir -p $out && cp -r . $out/";
+    };
+  gpui = patchedCrate "gpui-pre" "0.3.14" "ab22c23c1304a0b3f34f64568f59a4ce2abbfab3727273a90c66b37924d31089" ./nix/gpui.patch;
+  gpuiBase = patchedCrate "gpui-base" "0.11.0" "604d277dd339c63d13a3016d22a84622cc7511fdfd8e88573c0709088ede3500" ./nix/gpui-base.patch;
   # GUI test captures (`gui::harness`) use an Intel or AMD GPU when there is one, otherwise
   # Mesa's software Vulkan driver.
   lavapipe = "${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.parsed.cpu.name}.json";
@@ -41,6 +54,8 @@ in {
   # its library. With no Intel or AMD GPU, the shell lists Mesa's software Vulkan driver (lavapipe)
   # in their place. The tests always list it (`withSoftwareVulkan`).
   enterShell = ''
+    ln -sfn ${gpui} "$DEVENV_ROOT/.devenv/gpui-pre"
+    ln -sfn ${gpuiBase} "$DEVENV_ROOT/.devenv/gpui-base"
     drivers=
     for vendor in $(cat /sys/class/drm/card*/device/vendor 2>/dev/null | sort -u); do
       case "$vendor" in

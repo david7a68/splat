@@ -9,7 +9,7 @@ use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, L, M, READER_MEASURE, S, Type, TypeExt, XS, colors,
 };
 use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::library::model::ReaderView;
+use crate::library::model::{ReaderView, ToolbarOwner};
 use crate::library::view::NoLinks;
 use crate::lookup::ContentIndex;
 use gpui::{
@@ -86,14 +86,25 @@ fn empty_reader(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
     pane.into_any_element()
 }
 
-/// The toolbar: the mode switch, Back (while the window's Back leads to another entry), the
-/// extras, and the draft's reason on its line.
-fn toolbar(
+fn more_id(owner: &ToolbarOwner) -> ElementId {
+    SharedString::from(format!("library-more-{owner:?}")).into()
+}
+
+pub(crate) fn dismiss_more(root: &SplatRoot, window: &mut Window, cx: &mut gpui::App) {
+    if root.app.page == crate::Page::Library
+        && let Some(owner) = root.app.library.toolbar_owner()
+        && kit::menu::is_open(&more_id(&owner), window, cx)
+    {
+        kit::menu::close_open_popup(window, cx);
+    }
+}
+
+/// Keep Back in the same place when the source label changes.
+fn toolbar_mode(
     view: &ReaderView,
-    back: bool,
-    unsaved: bool,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> (kit::Segmented, gpui::Pixels) {
     let bar = &view.toolbar;
     let mode = kit::Segmented::new(
         "library-mode",
@@ -103,56 +114,158 @@ fn toolbar(
     .on_select(kit::on_edit(cx, |root, at: &usize| {
         root.app.library.set_source(*at == 1);
     }));
-    let mode = match &bar.mode_blocked {
-        Some(reason) => div()
-            .id("library-mode-lock")
-            .opacity(0.6)
-            .with_tooltip(reason.clone())
-            .child(mode)
-            .into_any_element(),
-        None => mode.into_any_element(),
-    };
-    let mut line = kit::wrapping_row()
+    let reserved = mode
+        .width(window)
+        .max(kit::Segmented::new("library-mode", ["Read", "Markdown source"], 0).width(window));
+    (mode, reserved)
+}
+
+/// Keep the mode and as many leading actions as fit. Measure the actual
+/// column, including any change to a splitter or the panel beside it.
+fn toolbar(
+    root: &SplatRoot,
+    view: &ReaderView,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let bar = &view.toolbar;
+    let width = window.use_keyed_state("library-toolbar-width", cx, |_, _| px(0.));
+    let mut room = *width.read(cx);
+    let owner = root.app.library.toolbar_owner().expect("an open note");
+    let more = kit::Button::quiet("library-more", "More").density(Density::Read);
+    let reserve = more.width(window) + S;
+    let mut items = Vec::new();
+    let unsaved = root.app.library.unsaved_entry().is_some();
+    if unsaved {
+        room -= S + kit::measure::width(window, Type::Body, icons::DRAFT);
+    }
+    let (mode, reserved) = toolbar_mode(view, window, cx);
+    let mut line = kit::h_flex()
+        .relative()
+        .w_full()
         .gap(S)
         .min_h(Density::Read.control())
-        .child(mode);
+        .child(kit::on_prepaint(move |bounds, window, cx| {
+            if *width.read(cx) != bounds.size.width {
+                width.update(cx, |width, _| *width = bounds.size.width);
+                window.on_next_frame(|window, _| window.refresh());
+            }
+        }));
+    // With Lookup beside a narrow list even the mode may need the menu.
+    let back = root
+        .places
+        .destination(crate::history::Step::Back, &root.app)
+        .is_some_and(crate::places::Place::in_library);
+    let extras = !bar.actions.is_empty();
+    if room < reserved || ((back || extras) && room < reserved + reserve) {
+        mode.in_menu(window, cx);
+        for (source, label) in [(false, "Read"), (true, bar.source_label)] {
+            let owner = owner.clone();
+            items.push(
+                kit::MenuItem::new(label)
+                    .checked(source == bar.source)
+                    .blocked(bar.mode_blocked.clone())
+                    .on_click(kit::clicked(cx, move |root| {
+                        if root.app.page == crate::Page::Library
+                            && root.app.library.toolbar_owner().as_ref() == Some(&owner)
+                        {
+                            root.app.library.set_source(source);
+                        }
+                    })),
+            );
+        }
+        room = px(0.);
+    } else {
+        let mode = match &bar.mode_blocked {
+            Some(reason) => div()
+                .id("library-mode-lock")
+                .opacity(0.6)
+                .with_tooltip(reason.clone())
+                .child(mode)
+                .into_any_element(),
+            None => mode.into_any_element(),
+        };
+        room -= reserved;
+        line = line.child(div().w(reserved).child(mode));
+    }
     if back {
-        line = line.child(
+        let back = || {
             kit::Button::quiet("library-back", "Back")
                 .icon(icons::HISTORY_BACK)
-                .key("Alt+Left")
                 .density(Density::Read)
                 .hint("Return to the entry before this link. During a draft, read it in Lookup.")
-                .on_click(cx.listener(|root, _, window, cx| {
-                    crate::gui::places::step(root, crate::history::Step::Back, window, cx);
-                })),
-        );
+        };
+        let with_key = back().key("Alt+Left");
+        let button = if with_key.width(window) + S + reserve <= room {
+            with_key
+        } else {
+            back()
+        };
+        let go = cx.listener(|root, _, window, cx| {
+            crate::gui::places::step(root, crate::history::Step::Back, window, cx);
+        });
+        room -= S + button.width(window);
+        let remaining = if extras { reserve } else { px(0.) };
+        if room < remaining {
+            items.push(kit::MenuItem::new("Back").on_click(go));
+        } else {
+            line = line.child(button.on_click(go));
+        }
     }
-    for (at, (label, act, blocked)) in bar.actions.iter().enumerate() {
-        let act = *act;
-        line = line.child(
-            kit::Button::quiet(ElementId::Name(format!("library-act-{at}").into()), *label)
-                .density(Density::Read)
-                .blocked(blocked.clone())
-                .on_click(kit::clicked(cx, move |root| {
-                    let app = &mut root.app;
-                    app.library.reader_act(act, &app.campaigns);
-                })),
-        );
-    }
-    if let Some(reason) = &bar.draft_reason {
-        line = line.child(kit::secondary_text(reason.clone()));
-    }
-    // The entry's draft, marked as its list row is (`Library::unsaved_entry`).
     if unsaved {
         line = line.child(kit::unsaved_mark("library-reader-unsaved"));
+    }
+    let mut used = px(0.);
+    let buttons = bar
+        .actions
+        .iter()
+        .enumerate()
+        .map(|(at, (label, _, _))| {
+            let button =
+                kit::Button::quiet(ElementId::Name(format!("library-act-{at}").into()), *label)
+                    .density(Density::Read);
+            used += S + button.width(window);
+            (button, used)
+        })
+        .collect::<Vec<_>>();
+    if used > room {
+        room -= reserve;
+    }
+    for ((button, end), &(label, act, ref blocked)) in buttons.into_iter().zip(&bar.actions) {
+        let owner = owner.clone();
+        let press = kit::clicked(cx, move |root| {
+            if root.app.page == crate::Page::Library {
+                let index = super::link_index(root);
+                let app = &mut root.app;
+                app.library
+                    .reader_act(&owner, label, act, &app.campaigns, index.as_ref());
+            }
+        });
+        if end <= room {
+            line = line.child(button.blocked(blocked.clone()).on_click(press));
+        } else {
+            items.push(
+                kit::MenuItem::new(label)
+                    .blocked(blocked.clone())
+                    .on_click(press),
+            );
+        }
+    }
+    if !items.is_empty() {
+        let menu = items.into_iter().fold(
+            kit::MenuButton::new(more_id(&owner), more),
+            kit::MenuButton::item,
+        );
+        line = line.child(div().flex_1().min_w_0().flex().justify_end().child(menu));
     }
     kit::v_flex()
         .child(line)
         .children(
-            bar.reasons
+            bar.draft_reason
                 .iter()
-                .map(|reason| kit::secondary_text(reason.clone())),
+                .chain(&bar.reasons)
+                .cloned()
+                .map(kit::secondary_text),
         )
         .into_any_element()
 }
@@ -367,14 +480,7 @@ fn entry(
     let mut head = kit::v_flex()
         .w_full()
         .flex_none()
-        .child(toolbar(
-            &view,
-            root.places
-                .destination(crate::history::Step::Back, &root.app)
-                .is_some_and(crate::places::Place::in_library),
-            root.app.library.unsaved_entry().is_some(),
-            cx,
-        ))
+        .child(toolbar(root, &view, window, cx))
         .child(file_line(&view));
     if let Some(row) = save_row(&view, width, window, cx) {
         head = head.child(row);
@@ -498,7 +604,12 @@ fn entry(
         .flex_col()
         .size_full()
         .min_h_0()
+        .relative()
+        // The header is outside the pane body's menu room. Give it the
+        // full reader height and keep its menu clear of the scroll bar.
+        .child(kit::layer::room_start(theme::SCROLL_BAR_WIDTH))
         .child(pane)
+        .child(kit::layer::room_end())
         .into_any_element()
 }
 

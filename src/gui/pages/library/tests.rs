@@ -49,6 +49,21 @@ fn open_row(shell: &mut Shell, start: &str) {
     shell.click(&row);
 }
 
+/// An action can be on the bar or in More at this column width.
+fn show_action(shell: &mut Shell, name: &str) {
+    if !shell.has_target(name) && shell.has_target("id:library-more") {
+        shell.click("id:library-more");
+    }
+}
+
+fn reader_action(shell: &mut Shell, name: &str) {
+    show_action(shell, name);
+    shell.click(name);
+    if shell.update(|_, window, cx| crate::gui::kit::menu::any_open(window, cx)) {
+        shell.press("escape");
+    }
+}
+
 fn open_name(shell: &mut Shell) -> Option<String> {
     shell.read_app(|app| app.library.open_name().map(str::to_owned))
 }
@@ -372,10 +387,14 @@ fn library_author() {
     assert!(shell.library_source_open());
     shell.capture("library-author__11-new-entry-created__1200x800");
     // A package creature offers Make NPC note, waiting with the step that makes it possible.
+    show_action(&mut shell, "Make NPC note");
     shell.expect_bounds(
         "Make NPC note",
         "a creature the campaign does not own shows Make NPC note",
     );
+    if shell.has_target("id:library-more") {
+        shell.press("escape");
+    }
     // The new entry leaves its result, with Undo: Undo takes its file away.
     let made = package_folder(&mut shell).join("Creatures/Cinder Hound.md");
     assert!(made.is_file(), "Create entry wrote {}", made.display());
@@ -693,7 +712,7 @@ fn library_scope() {
     library(&mut shell);
     search(&mut shell, "Ash Wraith");
     open_row(&mut shell, "Ash Wraith · ");
-    shell.click("Compare in Lookup");
+    reader_action(&mut shell, "Compare in Lookup");
     assert!(
         says(&mut shell, crate::library::model::COMPARE_NEEDS_USE)
             && in_lookup(&mut shell).is_none(),
@@ -712,7 +731,7 @@ fn library_scope() {
     reload(&mut shell);
     search(&mut shell, "Cinder Wolf");
     open_row(&mut shell, "Cinder Wolf · ");
-    shell.click("Compare in Lookup");
+    reader_action(&mut shell, "Compare in Lookup");
     shell.wait_for_index();
     assert!(
         says(&mut shell, crate::library::model::OPEN_NEEDS_ONE_FILE)
@@ -723,7 +742,7 @@ fn library_scope() {
     reload(&mut shell);
     search(&mut shell, "Cinder Wolf");
     open_row(&mut shell, "Cinder Wolf · ");
-    shell.click("Compare in Lookup");
+    reader_action(&mut shell, "Compare in Lookup");
     shell.wait_for_index();
     assert_eq!(in_lookup(&mut shell).as_deref(), Some("Cinder Wolf"));
     search(&mut shell, "Ember Cultist");
@@ -2708,6 +2727,12 @@ fn package_duplicate_id() {
     assert_eq!(note_id(&original), original_id);
     assert_ne!(note_id(&copy), original_id);
     shell.capture("package-duplicate-id__05-duplicate-copy-new-identity__1200x800");
+    let more = shell.expect_bounds("id:library-more", "the actions that do not fit");
+    let read = shell.expect_bounds("Read", "the mode");
+    assert!((more.center().y - read.center().y).abs() < gpui::px(2.));
+    shell.click("id:library-more");
+    assert!(shell.has_target("Choose for this campaign"));
+    shell.press("escape");
     // Undo gives the copy the original's identity back, and both warnings.
     shell.click("Undo separate entry");
     loaded(&mut shell);
@@ -2725,9 +2750,13 @@ fn package_duplicate_id() {
             .expect("the campaign file")
     });
     let before_choice = std::fs::read(&campaign_file).unwrap();
-    shell.click("Choose for this campaign");
+    reader_action(&mut shell, "Choose for this campaign");
     loaded(&mut shell);
+    show_action(&mut shell, "Choose for this campaign");
     shell.expect_no_target("Choose for this campaign", "the copy is chosen");
+    if shell.has_target("id:library-more") {
+        shell.press("escape");
+    }
     shell.click("Undo package choice");
     loaded(&mut shell);
     assert_eq!(
@@ -2737,7 +2766,7 @@ fn package_duplicate_id() {
     );
     // Chosen again, then a sync edits the campaign file's body: Undo changes nothing, keeps the
     // sync's words, and says why.
-    shell.click("Choose for this campaign");
+    reader_action(&mut shell, "Choose for this campaign");
     loaded(&mut shell);
     let mut synced = std::fs::read(&campaign_file).unwrap();
     synced.extend_from_slice(b"\nA line a sync added.\n");
@@ -2751,11 +2780,15 @@ fn package_duplicate_id() {
         synced,
         "Undo keeps a sync's edit of the campaign file"
     );
+    show_action(&mut shell, "Choose for this campaign");
     assert!(
         !shell.has_target("Choose for this campaign") && !shell.has_target("Undo package choice"),
         "the copy stays chosen, and the Undo ends: {:?}",
         names_starting("Undo")
     );
+    if shell.has_target("id:library-more") {
+        shell.press("escape");
+    }
     // 07: the repaired encounter keeps the original's wolves (HP 22).
     open_paused_encounter(&mut shell);
     assert!(
@@ -4775,4 +4808,79 @@ fn a_link_to_a_missing_heading_ends_at_once() {
     open_row(&mut shell, "Fireball · ");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Fireball"));
     assert_eq!(wanted(&mut shell), None);
+}
+
+#[test]
+fn reader_more_follows_the_open_file() {
+    for (w, h) in [(960, 640), (960, 1080), (1200, 800), (1920, 1080)] {
+        let mut shell = Shell::sized("library-more", Seed::Campaign, w as f32, h as f32);
+        library(&mut shell);
+        let open = |shell: &mut Shell, name: &str, key: &str| {
+            shell.update_app(|app| {
+                assert!(app.library.open_link_to(
+                    crate::fixtures::module_entry_id(key),
+                    &format!("Creatures/{name}.md"),
+                    None
+                ));
+            });
+            assert_eq!(open_name(shell).as_deref(), Some(name));
+        };
+        open(&mut shell, "Cinder Wolf", "cinder_wolf");
+        open(&mut shell, "Ember Cultist", "ember_cultist");
+        if w == 1920 {
+            assert!(shell.has_target("Compare in Lookup"));
+            shell.expect_no_target("id:library-more", "the whole toolbar fits");
+            shell.capture("library-more__01-reader-actions__1920x1080");
+            continue;
+        }
+        shell.click("id:library-more");
+        shell.capture(&format!("library-more__01-reader-actions__{w}x{h}"));
+        shell.press("alt-left");
+        assert_eq!(open_name(&mut shell).as_deref(), Some("Cinder Wolf"));
+        shell.click("id:library-more");
+        shell.press("alt-right");
+        assert_eq!(open_name(&mut shell).as_deref(), Some("Ember Cultist"));
+        shell.click("id:library-more");
+        assert!(shell.has_target("Compare in Lookup"));
+        // Enter still reaches the last painted menu when the file changes
+        // between two frames. It must not compare the replacement.
+        shell.press("end");
+        shell.update_then_press(
+            |root, _, _| {
+                assert!(root.app.library.open_link_to(
+                    crate::fixtures::module_entry_id("cinder_wolf"),
+                    "Creatures/Cinder Wolf.md",
+                    None
+                ));
+            },
+            "enter",
+        );
+        assert_eq!(open_name(&mut shell).as_deref(), Some("Cinder Wolf"));
+        assert!(!shell.update(|_, window, cx| crate::gui::kit::menu::any_open(window, cx)));
+        assert!(!shell.lookup_open());
+        // The toolbar must adapt on the next display signal without another input.
+        shell.update_unsettled(|root, window, cx| root.lookup_key(window, cx));
+        shell.display_frame(std::time::Duration::from_millis(16));
+        assert!(shell.lookup_open());
+        let more = shell.expect_bounds("id:library-more", "More beside Lookup");
+        if w == 960 {
+            shell.expect_no_target(
+                "id:library-back",
+                "the new width already moved Back into More",
+            );
+        }
+        shell.click("id:library-more");
+        let compare = shell.expect_bounds("Compare in Lookup", "More stays usable beside Lookup");
+        assert!(
+            compare.right() <= more.right(),
+            "the menu stays in the reader: {compare:?}, {more:?}"
+        );
+        shell.capture(&format!("library-more__02-beside-lookup__{w}x{h}"));
+        if w == 960 {
+            shell.click("Edit Markdown");
+            assert!(shell.library_source_open());
+            shell.press("ctrl-tab");
+            assert!(!shell.library_source_open());
+        }
+    }
 }
