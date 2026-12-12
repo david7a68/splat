@@ -3955,7 +3955,7 @@ thread_local! {
     static KEY_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-const BLOCKED_BY_RUN: &str = "Close the open run first.";
+pub const BLOCKED_BY_RUN: &str = "Pause or close the open fight first.";
 /// Start fight's hint while the open run has ended: Start closes it first.
 const CLOSES_ENDED_RUN: &str =
     "Close the ended fight (History keeps it), save this encounter and start a run.";

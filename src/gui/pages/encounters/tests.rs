@@ -385,8 +385,8 @@ fn encounter_list() {
     let mut shell = small("encounter-build", Seed::Campaign);
     ready(&mut shell);
     shell.capture("encounter-build__01-encounter-list__960x640");
-    // Preview in both sizes. A selection changes the note and leaves the editor closed.
-    for (w, h) in [(960.0, 640.0), (1200.0, 800.0)] {
+    // Preview at each size. A selection changes the note and leaves the editor closed.
+    for (w, h) in [(960.0, 640.0), (1200.0, 800.0), (1920.0, 1080.0)] {
         let mut shell = Shell::sized("encounter-build", Seed::Campaign, w, h);
         ready(&mut shell);
         let note = shell
@@ -394,7 +394,11 @@ fn encounter_list() {
             .path
             .join("Encounters/Shrine of Cinders.md");
         let before = std::fs::read_to_string(&note).unwrap();
-        std::fs::write(&note, format!("{before}\n## Loot\n\n- A silver bell\n")).unwrap();
+        std::fs::write(
+            &note,
+            format!("{before}\n## Loot\n\n- A silver bell\n- [[Veilglass Lantern]]\n- 2× Veilglass Lantern\n"),
+        )
+        .unwrap();
         reload(&mut shell);
         let notes = "The cultists retreat once the signal fire goes out.";
         let paused_notes = "Wolves hold the far bank while the cultist burns the ropes.";
@@ -403,6 +407,10 @@ fn encounter_list() {
             "the first ready fight shows its notes"
         );
         assert!(shown(&mut shell, "A silver bell"));
+        shell.expect_bounds(
+            "Open Veilglass Lantern in Lookup",
+            "the ledger resolves loot links",
+        );
         assert!(shown(&mut shell, "2 × Ember Cultist"));
         shell.expect_bounds("Ready to run 1", "one ready encounter");
         shell.expect_bounds("Groups 0", "an empty tab still shows its count");
@@ -416,6 +424,13 @@ fn encounter_list() {
         shell.capture(&format!("encounter-build__01d-ready-loot__{w}x{h}"));
         shell.click_starting("id:details-menu:Encounters/Shrine of Cinders");
         shell.capture(&format!("encounter-build__01e-ready-actions__{w}x{h}"));
+        shell.press("escape");
+        shell.scroll_into_view("Open 2× Veilglass Lantern in Lookup");
+        shell.click("Open 2× Veilglass Lantern in Lookup");
+        assert_eq!(
+            shell.lookup_entry_name().as_deref(),
+            Some("Veilglass Lantern")
+        );
     }
 }
 
@@ -1032,11 +1047,11 @@ fn a_new_encounter_is_built_saved_and_removed() {
     );
     assert_eq!(shell.read(|root| root.app.encounters.saved_names()), saved);
     // The editor of the encounter whose run is open says what is true, and offers the next
-    // step: Go to the run, not `Close the open run first.`.
+    // step: Go to the run, not `Pause or close the open fight first.`.
     shell.click_starting("id:edit:");
     assert!(shell.encounter_editor_open());
     assert!(
-        !shown(&mut shell, "Close the open run first."),
+        !shown(&mut shell, splat_encounters_ui::encounters::BLOCKED_BY_RUN),
         "the editor of the open run's encounter offers Go to the run"
     );
     shell.expect_bounds("Go to the run", "a clean draft goes back");
@@ -1049,11 +1064,15 @@ fn a_new_encounter_is_built_saved_and_removed() {
     assert_eq!(shell.page(), crate::Page::Run);
     // T6: Remove stays in the menu of an encounter that a saved run keeps, blocked: a press
     // removes nothing.
-    ready(&mut shell);
-    // The editor stays open behind the run, saved.
     assert!(!shell.encounter_dirty());
-    shell.click("id:encounter-back");
-    ready(&mut shell);
+    shell.click("Back to Encounters");
+    shell.settle();
+    assert_eq!(shell.page(), Page::Encounters);
+    assert!(
+        !shell.encounter_editor_open(),
+        "a saved draft returns to the list"
+    );
+    assert!(shell.read_app(|app| app.encounters.run().is_some()));
     shell.click_starting("id:menu:Encounters/Bridge Ambush");
     shell.click("Remove");
     assert_eq!(
@@ -2530,12 +2549,30 @@ fn the_encounters_loot_list() {
 /// the list keeps, including when a quantity changes the displayed name.
 #[test]
 fn browse_loot_sources() {
-    for (width, height) in [(960, 1080), (1200, 1400)] {
+    for (width, height) in [(1920, 1080), (960, 1080), (1200, 1400)] {
         let mut shell = Shell::sized("loot-sources", Seed::Loot, width as f32, height as f32);
         ready(&mut shell);
         reads_done(&mut shell);
         open_encounter(&mut shell, crate::fixtures::RUN);
         shell.click("Generate loot for the encounter");
+        if width == 1920 {
+            let picker = shell.expect_bounds("Choose gems", "the loot picker");
+            let toggle = shell.expect_bounds("Generate loot for the encounter", "the roster");
+            assert!(
+                picker.left() > toggle.right(),
+                "the picker sits beside the roster"
+            );
+            shell.click("Back to participants");
+            shell.expect_no_target(
+                "Choose gems",
+                "closing the picker restores the participant pane",
+            );
+            shell.capture("encounter-build__09b-participants__1920x1080");
+            shell.click_through(&["Filter creatures", "Habitat"]);
+            shell.capture("encounter-build__09c-habitat__1920x1080");
+            shell.press("escape escape");
+            shell.click("Generate loot for the encounter");
+        }
         shell.click("Choose gems");
         shell.click("Roll now");
         shell.scroll_into_view("Add to loot");
@@ -2569,7 +2606,7 @@ fn browse_loot_sources() {
             .path
             .join(format!("Encounters/{}.md", crate::fixtures::RUN));
         assert_eq!(
-            splat_content::content::loot::items(&std::fs::read_to_string(note).unwrap()),
+            splat_content::content::loot::items(&std::fs::read_to_string(&note).unwrap()),
             lines,
             "the saved encounter keeps the displayed item's quantity and target"
         );
@@ -2579,6 +2616,24 @@ fn browse_loot_sources() {
             shell.lookup_entry_name().as_deref(),
             Some("Veilglass Lantern"),
             "the selected source opens in Lookup"
+        );
+        // The file can change outside Splat without changing any item text.
+        shell.click("Close Lookup");
+        shell.expect_bounds(
+            "Undo add loot",
+            "the open draft still owns its last addition",
+        );
+        shell.click("id:encounter-back");
+        let text = std::fs::read_to_string(&note).unwrap();
+        let edited = text.replace("## Loot", "A new clue.\n\n## Loot");
+        assert_ne!(edited, text);
+        std::fs::write(&note, edited).unwrap();
+        reload(&mut shell);
+        open_encounter(&mut shell, crate::fixtures::RUN);
+        assert_eq!(loot(&mut shell), lines);
+        shell.expect_no_target(
+            "Undo add loot",
+            "the old addition belongs to the previous draft",
         );
     }
 }

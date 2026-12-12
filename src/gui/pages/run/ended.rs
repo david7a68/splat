@@ -220,10 +220,7 @@ fn loot_line(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
-    let catalog = cx
-        .try_global::<kit::markdown::Host>()
-        .and_then(|host| splat_encounters_ui::loot_editor::catalogue(&host.0));
-    let item = crate::gui::pages::encounters::reward(id, line, catalog.as_deref(), cx);
+    let item = crate::gui::pages::encounters::reward(id, line, cx);
     kit::flex_row()
         .flex_wrap()
         .items_baseline()

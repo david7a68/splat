@@ -13,7 +13,14 @@ struct Suggestion {
 
 /// A prepared item, table result or live reward uses the same source resolution.
 /// Keep an explicit link even when its label also names another item.
-pub(in crate::gui::pages) fn reward(
+pub(in crate::gui::pages) fn reward(id: ElementId, line: &str, cx: &mut Context<SplatRoot>) -> Div {
+    let catalog = cx
+        .try_global::<kit::markdown::Host>()
+        .and_then(|host| loot_editor::catalogue(&host.0));
+    linked_reward(id, line, catalog.as_deref(), cx)
+}
+
+fn linked_reward(
     id: ElementId,
     line: &str,
     catalog: Option<&Catalogue>,
@@ -59,7 +66,7 @@ impl List {
         catalog: &Catalogue,
         cx: &mut Context<SplatRoot>,
     ) -> Div {
-        reward(self.id(id), line, Some(catalog), cx)
+        linked_reward(self.id(id), line, Some(catalog), cx)
     }
 
     fn suggestions(

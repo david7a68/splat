@@ -1185,6 +1185,8 @@ pub struct SyncView {
 }
 
 pub struct LootView {
+    /// A fresh read starts a new list, even when only the notes changed.
+    pub owner: Uuid,
     /// The note's Loot section holds more than a list: the field does not own it.
     pub owned: bool,
     pub lines: Vec<String>,
@@ -1679,6 +1681,7 @@ impl Encounters {
             sync,
             repeatable: draft.setup.repeatable,
             loot: LootView {
+                owner: draft.results_key.id(),
                 owned: draft.loot_owned,
                 lines: draft.loot.clone(),
             },

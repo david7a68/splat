@@ -174,17 +174,20 @@ pub(super) fn form(
         false,
         cx,
     ));
-    column = column
-        .child(kit::gap(S))
-        .child(kit::label("Loot", 0))
-        .child(div().max_w(FORM_WIDTH + px(160.0)).child(loot::list(
-            root,
-            format!("changes:{key}"),
-            form.loot_name.clone(),
-            form.loot.clone().into_iter().collect(),
-            LootOwner::Changes(of),
-            cx,
-        )));
+    column = column.child(kit::gap(S)).child(
+        div().max_w(FORM_WIDTH + px(160.0)).child(
+            loot::list(
+                root,
+                format!("changes:{key}"),
+                form.loot_name.clone(),
+                form.loot.clone().into_iter().collect(),
+                LootOwner::Changes(of),
+                false,
+                cx,
+            )
+            .0,
+        ),
+    );
     let _ = c;
     column
 }

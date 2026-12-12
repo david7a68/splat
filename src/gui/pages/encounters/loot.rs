@@ -47,6 +47,21 @@ pub struct LootState {
     reason: Option<String>,
     cell: Option<Vec<String>>,
 }
+impl LootState {
+    fn show(&mut self, mode: Mode) {
+        self.mode = mode;
+        if self.tables.replace.is_some() {
+            self.tables = tables::Tables::default();
+        }
+        self.reason = None;
+        self.highlight = None;
+    }
+
+    pub(super) fn close_picker(&mut self) {
+        self.show(Mode::Quick);
+    }
+}
+
 /// Whose loot a list edits.
 #[derive(Clone)]
 pub(super) enum LootOwner {
@@ -241,8 +256,9 @@ pub(super) fn list(
     name: String,
     stored: Vec<String>,
     owner: LootOwner,
+    beside: bool,
     cx: &mut Context<SplatRoot>,
-) -> Div {
+) -> (Div, Option<kit::Pane>) {
     let state = root
         .pages
         .encounters
@@ -258,7 +274,39 @@ pub(super) fn list(
         stored: Arc::new(stored),
     };
     let scope = kit::UndoScope::new(list.id("list"));
-    let mut body = scope.column().gap(XS);
+    let mut actions = kit::wrapping_row().gap(XS);
+    for (part, label, icon, mode) in [
+        ("generate", "Generate", icons::DICE, Mode::Tables),
+        ("items", "Add item", icons::ADD, Mode::Items),
+    ] {
+        let button = kit::Button::secondary(list.id(part), label)
+            .icon(icon)
+            .density(Density::Read)
+            .selected(state.mode == mode)
+            .name(if mode == Mode::Tables {
+                format!("Generate loot for {name}")
+            } else {
+                format!("Add item to {name}")
+            })
+            .on_click(kit::clicked(
+                cx,
+                list.update(move |s| {
+                    s.show(if s.mode == mode { Mode::Quick } else { mode });
+                }),
+            ));
+        actions = actions.child(button);
+    }
+    let heading = kit::wrapping_row()
+        .items_center()
+        .gap(S)
+        .child(kit::label("Loot", lines.len()))
+        .child(actions);
+    let mut body = scope.column().gap(XS).child(heading);
+    if !list.owner.one_cell() {
+        body = body.child(kit::help(
+            "For loot carried by one creature, edit its roster row.",
+        ));
+    }
     for (at, line) in lines.iter().enumerate() {
         body = body.child(list.row(&name, at, line, &state, catalog.as_deref(), cx));
     }
@@ -289,50 +337,45 @@ pub(super) fn list(
                 )),
         );
     }
-    let mut actions = kit::wrapping_row().gap(XS);
-    for (part, label, icon, mode) in [
-        ("generate", "Generate", icons::DICE, Mode::Tables),
-        ("items", "Add item", icons::ADD, Mode::Items),
-    ] {
-        let button = kit::Button::secondary(list.id(part), label)
-            .icon(icon)
-            .density(Density::Read)
-            .selected(state.mode == mode)
-            .name(if mode == Mode::Tables {
-                format!("Generate loot for {name}")
-            } else {
-                format!("Add item to {name}")
-            })
-            .on_click(kit::clicked(
-                cx,
-                list.update(move |s| {
-                    s.mode = if s.mode == mode { Mode::Quick } else { mode };
-                    if s.tables.replace.is_some() {
-                        s.tables = tables::Tables::default();
-                    }
-                    s.reason = None;
-                    s.highlight = None;
-                }),
-            ));
-        actions = actions.child(button);
-    }
-    body = body.child(actions);
-    body = match state.mode {
-        Mode::Tables => {
-            if let Some(catalog) = &catalog {
-                body.child(list.tables(&state, catalog, root, cx))
-            } else {
-                body.child(kit::help("Reading roll tables…"))
-            }
-        }
-        Mode::Quick | Mode::Items => {
-            body.child(list.items(&name, &state, catalog.as_deref(), root, cx))
-        }
+    let mut picker = match state.mode {
+        Mode::Tables => match &catalog {
+            Some(catalog) => list.tables(&state, catalog, root, cx),
+            None => div().child(kit::help("Reading roll tables…")),
+        },
+        Mode::Quick | Mode::Items => list.items(&name, &state, catalog.as_deref(), root, cx),
     };
     if let Some(words) = state.reason {
-        body = body.child(reason(words));
+        picker = picker.child(reason(words));
     }
-    body
+    if !beside || state.mode == Mode::Quick {
+        return (body.child(picker), None);
+    }
+    let title = if state.mode == Mode::Tables {
+        "Generate loot"
+    } else {
+        "Add item"
+    };
+    let header = kit::wrapping_row()
+        .items_center()
+        .justify_between()
+        .gap(S)
+        .child(kit::text(
+            crate::gui::theme::Type::Section,
+            colors().text,
+            title,
+        ))
+        .child(
+            kit::Button::quiet(list.id("close"), "Participants")
+                .icon(icons::HISTORY_BACK)
+                .name("Back to participants")
+                .on_click(kit::clicked(cx, list.update(LootState::close_picker))),
+        );
+    let pane = kit::Pane::new(list.id("picker"))
+        .scope(&scope)
+        .flush()
+        .header(header.pb(S))
+        .child(picker);
+    (body, Some(pane))
 }
 
 impl List {

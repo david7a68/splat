@@ -139,7 +139,7 @@ pub(super) fn pane(
         }
     };
     if let Some(preview) = preview {
-        body = body.child(preparation(preview));
+        body = body.child(preparation(preview, cx));
     }
     pane.child(body.child(kit::gap(L)))
 }
@@ -159,7 +159,17 @@ fn more(path: &str, name: &str, items: Vec<RowItem>, cx: &mut Context<SplatRoot>
 }
 
 /// Each side has its own heading. Adjacent copies with the same statistics share a line.
-fn preparation(preview: &Preview) -> Div {
+fn preparation(preview: &Preview, cx: &mut Context<SplatRoot>) -> Div {
+    use splat_content::content::loot::{Loot, parts};
+    let mut next = 0;
+    let mut reward = |line: &str| {
+        next += 1;
+        let id = ElementId::Name(format!("ledger-loot-{next}").into());
+        match Loot::parse(line) {
+            Loot::Roll { .. } => reason(splat_encounters_ui::loot_editor::plain(line)),
+            Loot::Text(text) => super::super::reward(id, &text, cx),
+        }
+    };
     let c = colors();
     let mut body = kit::v_flex().child(kit::rule());
     let stat = |ty, words: String| {
@@ -207,7 +217,14 @@ fn preparation(preview: &Preview) -> Div {
                 body = body.child(reason(note.clone()));
             }
             if let Some(loot) = &member.loot {
-                body = body.child(reason(format!("Loot · {loot}")));
+                for line in parts(loot) {
+                    body = body.child(
+                        kit::h_flex()
+                            .gap(S)
+                            .child(reason("Loot"))
+                            .child(reward(&line)),
+                    );
+                }
             }
         }
     }
@@ -227,7 +244,7 @@ fn preparation(preview: &Preview) -> Div {
                 preview
                     .loot
                     .iter()
-                    .map(|item| kit::text(Type::Body, c.text, item.clone())),
+                    .map(|item| kit::h_flex().child(reward(item))),
             );
     }
     body

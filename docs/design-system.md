@@ -2808,7 +2808,7 @@ also gives the open fight from that encounter its new read-aloud text and notes 
 state stay, and other changes wait for the next fight. An unfinished encounter
 offers Resume, moves Start another fight into its menu and keeps run state in the save row. When its fight is the
 open run (the same file and run id), Resume is `Go to the run`, or `Save and go to the run` while the draft has changes,
-which it saves first. Blocked Start fight says `Close the open run first.` beside it. Only a fight that goes on
+which it saves first. Blocked Start fight says `Pause or close the open fight first.` beside it. Only a fight that goes on
 blocks it (`Encounters::open_fight`): an open fight that has ended, with nothing to ask before it closes, does not,
 and Start fight (or Resume of another run) closes it first, History keeps it, and its hint says so. The actions are measured as they are drawn, in their widest
 weight, and the place is planned from the widths only, so nothing moves while the DM types. The roster and Add
@@ -2930,8 +2930,16 @@ above and `L` below. Changed Speed uses stat-table label and value columns.
 One editor holds the encounter’s loot and each creature’s loot in Changes. Each row starts with a quantity.
 Ordinary words edit in place. A unique item name opens its entry in Lookup. An explicit link keeps its own
 target, even when another item has the same name. The row menu edits a linked description or removes a row.
-The list keeps Undo for its last addition, replacement or removal until its lines change. A quantity above
+Each list keeps Undo for its last addition, replacement or removal until its lines change or the draft
+is read again. A fresh read starts with the picker closed, even if the item text stayed the same. A quantity above
 one is part of the words (`2× A pearl`) or the visible name of a wiki link. The target stays intact.
+
+The selected encounter and group show prepared loot in the detail pane. Item names open the same source
+in Lookup as they do in the editor and the fight. A pending roll shows the table and count.
+In a two-column editor, the encounter’s item and table pickers take the place of Add participants.
+The list and Undo stay beside the picker. Participants restores the search. If the panes stack or the
+creature editor occupies the second column, the picker opens below the list. A creature’s own loot
+stays in Changes.
 
 The quick field takes a description on Enter. Suggestions under it show roll tables, then items. Up and
 Down choose a suggestion, Enter or a click adds it, and Escape lets go of a choice before clearing the words.
@@ -3470,7 +3478,7 @@ line of their own below it, at the roster's right edge (beside the log panel, th
 the ended view; that line is as tall as the tallest reason at its room, so no reason is cut. So a loot roll moves nothing under the pointer, and the lone Undo names its
 target there too (`Undo: end encounter`). A target too long for Undo's room shortens by the rule of the run's Undo
 labels (`Undo: 2 loot rolls`), with the full action in hover and its accessible name. A closed, ended run read in History has the same
-secondary `Continue fight` on its own line under Read-only, blocked with `Close the open run first.` while another
+secondary `Continue fight` on its own line under Read-only, blocked with `Pause or close the open fight first.` while another
 run is open. Continue fight is offered only for the fight that was played last
 ([Running an encounter as DM](encounters-and-runs.md#running-an-encounter-as-dm)). For any other ended fight the
 control is absent, and one muted `Small` sentence stands in its place and says

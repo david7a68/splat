@@ -727,7 +727,7 @@ impl Encounters {
                     .map(str::to_owned)
                     .collect();
                 Some(changes_form(
-                    &format!("{}:{}", draft.id, slot.key),
+                    &format!("{}:{}", draft.results_key.id(), slot.key),
                     &slot.overrides,
                     entry,
                     &slot.side,

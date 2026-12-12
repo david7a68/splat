@@ -119,16 +119,23 @@ pub(super) fn render(
         (Some(roster), Some(add), false) => {
             super::common::scroll_owner(root, false, view.draft.as_u128());
             let roster_scroll = root.pages.encounters.roster_scroll.clone();
-            let roster_column = roster_column(root, &view, &roster, owned, !narrow, window, cx);
+            let key = format!("encounter:{}", roster.loot.owner);
+            if focus_search && let Some(state) = root.pages.encounters.loot.get_mut(&key) {
+                state.close_picker();
+            }
+            let (loot, picker) = loot_block(root, key, &roster, !narrow && creature.is_none(), cx);
+            let roster_column =
+                roster_column(root, &view, &roster, owned, (!narrow, loot), window, cx);
             let roster_pane = kit::Pane::new(("encounter-roster", view.draft.as_u128() as u64))
                 .flush()
                 .scroll(&roster_scroll)
                 .child(roster_column);
             let roster_pane =
                 roster_drop("encounter-roster-drop", Roster::Encounter, roster_pane, cx);
-            let side: AnyElement = match &creature {
-                Some(creature) => super::creature::pane(creature, cx),
-                None => {
+            let side: AnyElement = match (&creature, picker) {
+                (Some(creature), _) => super::creature::pane(creature, cx),
+                (_, Some(picker)) => picker.into_any_element(),
+                (None, None) => {
                     let room = if narrow { content } else { add_width - M };
                     let columns = results_columns(root, &add, room, window);
                     add_column_with(
@@ -328,7 +335,7 @@ fn head(
     let mut actions = kit::wrapping_row().items_center().gap(S).child(save);
     if view.run_open {
         actions = actions.child(
-            reason("Close the open run first.")
+            reason(splat_encounters_ui::encounters::BLOCKED_BY_RUN)
                 .whitespace_nowrap()
                 .mr(S),
         );
@@ -477,7 +484,7 @@ fn roster_column(
     view: &EditorView,
     roster: &RosterView,
     owned: Option<splat_encounters_ui::encounters::model::OwnedGroups>,
-    heading_shown: bool,
+    (heading_shown, loot): (bool, Div),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
@@ -605,7 +612,7 @@ fn roster_column(
         .child(kit::help(
             "Keep this encounter ready for another fight. History still keeps each run.",
         ))
-        .child(loot_block(root, view, roster, cx));
+        .child(loot);
     if let Some(owned) = owned {
         column = column.child(owned_groups(root, owned, cx));
     }
@@ -620,28 +627,27 @@ fn roster_column(
 /// Loot section stays in the notes.
 fn loot_block(
     root: &SplatRoot,
-    view: &EditorView,
+    key: String,
     roster: &RosterView,
+    beside: bool,
     cx: &mut Context<SplatRoot>,
-) -> Div {
-    let block = kit::v_flex().child(kit::group_heading("Loot", roster.loot.lines.len(), false));
+) -> (Div, Option<kit::Pane>) {
     if !roster.loot.owned {
-        return block.child(reason(
+        let block = kit::v_flex().child(kit::group_heading("Loot", roster.loot.lines.len(), false));
+        return (block.child(reason(
             "The Loot section of this note has more than a list. Edit it in Read-aloud and notes.",
-        ));
+        )), None);
     }
-    block
-        .child(kit::help(
-            "What the party finds when this fight ends. A creature’s own loot is in its Changes.",
-        ))
-        .child(loot::list(
-            root,
-            format!("encounter:{}", view.draft),
-            "the encounter".to_owned(),
-            roster.loot.lines.clone(),
-            LootOwner::Encounter,
-            cx,
-        ))
+    let (rows, picker) = loot::list(
+        root,
+        key,
+        "the encounter".to_owned(),
+        roster.loot.lines.clone(),
+        LootOwner::Encounter,
+        beside,
+        cx,
+    );
+    (rows.pt(L), picker)
 }
 
 /// Groups for this encounter (`groups::of_encounter`): each in a card of its own with its name,

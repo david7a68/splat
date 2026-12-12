@@ -126,8 +126,16 @@ impl Catalogue {
         self.sources.tables.get(*self.by_key.get(key)?)
     }
 
-    /// A link always wins over a matching display name, even if it no longer works.
+    /// A count changes the visible words only. An explicit link always wins over
+    /// a matching display name, even if the link no longer works.
     pub fn item(&self, line: &str) -> Option<&Item> {
+        let uncounted;
+        let line = if line.contains("× ") {
+            uncounted = quantity(line).1;
+            &uncounted
+        } else {
+            line
+        };
         let at = self.by_link.get(line).copied().or_else(|| {
             if shown(line).is_some() {
                 return None;

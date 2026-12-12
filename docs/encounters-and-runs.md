@@ -2,12 +2,18 @@
 
 ## Build an encounter
 
-1. Open **Encounters**, select **New encounter**, and enter a name.
-2. Select **Add party** or search for creatures. Search also finds NPCs with
-   a stat block. Select a name to read its stat block in Lookup.
+Select a row in **Encounters** to see its roster, notes and loot. **Resume**
+opens a saved fight at its current turn. **Edit** opens the prepared encounter.
+
+1. Select **New encounter** and enter a name.
+2. Under **Add participants**, use **Party** to add one or all party members.
+   **Creatures** lets you search and filter creatures and NPCs with a stat block.
+   Select a name to see its stat block in Lookup. **Groups** adds a saved group.
 3. Add participants and choose their sides. **Party** and **Enemies** are
    hostile to each other. Choose **Other…** to name your own side.
-4. Select **Save encounter**. This writes a Markdown template in the
+4. Adjust the counts in the roster. Check the XP and difficulty as you go.
+   Expand **Party** to see individual party members.
+5. Select **Save encounter**. This writes a Markdown template in the
    [encounter folder](#combat-folders), which defaults to `Encounters/`.
 
 Use a roster row's **⋯** menu to move, duplicate or remove it. **Make it yours** copies a package creature into the campaign so you can change it; for a creature the campaign already owns, the menu says **Edit creature** and opens it in place.
@@ -15,13 +21,30 @@ Open **Edit** to set a display name, stats, starting HP, temporary HP,
 conditions or a note for that participant. These changes stay with the roster
 entry. [Roster change fields](design/campaign-schema.md#overrides)
 
-After refreshing a linked **Party**, use **Reload** in Encounters to pick up
+After refreshing a linked **Party**, use **Reload from disk** in Encounters to pick up
 new local copies. If a roster entry cannot be read, follow its repair link or
 remove the entry before starting.
 
+### Prepare loot
+
+Under **Loot**, type a reward and press Enter, or choose one of these actions.
+
+- **Add item** searches the campaign and its packages. Filter by rarity,
+  set the quantity and use **+** to add a link. Select the item name to open
+  its source in Lookup.
+- **Generate** lets you choose a campaign roll table. Set the number of rolls.
+  Use **Roll now** to preview the results and reroll any you want to change.
+  Select **Add to loot** to keep the results. To roll during the fight instead,
+  select **Save rolls for play**.
+
+When the picker opens beside the roster, **Participants** brings back the
+creature search. To give a creature its own loot, select **Edit** on its roster row.
+
 ## Prepare an encounter group
 
-An encounter group is a set of creatures you can add together during a fight.
+An encounter group is a set of creatures you can add together. Use **Groups**
+in the builder to add a shared group to the starting roster. Keep a group
+with the encounter if you want it to arrive during the fight.
 
 - Select **New group** in Encounters, or select **Group** in the Session plan
   and then **New group**. Add creatures and set their counts and changes.
