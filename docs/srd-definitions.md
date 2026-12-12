@@ -161,6 +161,7 @@ The truncated Telekinesis example adds no guessed rule.
 From the repository root, with Python, PyYAML and Poppler available:
 
 ```sh
+devenv shell -- cargo build --locked --bin format-notes
 python scripts/convert_srd_definitions.py --check
 python -m unittest discover -s scripts -p 'test_*.py'
 devenv shell -- cargo run --locked --bin verify-content -- --definitions --require-converted

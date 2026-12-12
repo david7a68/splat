@@ -63,6 +63,7 @@ pub struct Segmented {
 struct Row {
     id: SharedString,
     focus: Vec<FocusHandle>,
+    count: usize,
     chosen: usize,
     on_select: Option<OnSelect>,
 }
@@ -161,17 +162,26 @@ pub fn step(forward: bool, window: &mut Window, cx: &mut App) -> bool {
     else {
         return false;
     };
-    let Some((focus, chosen, on_select)) = cx
+    let Some((focus, count, chosen, on_select)) = cx
         .try_global::<Windows>()
         .and_then(|windows| windows.0.get(&window.window_handle()))
         .and_then(|rows| rows.iter().find(|drawn| drawn.id == row))
-        .map(|row| (row.focus.clone(), row.chosen, row.on_select.clone()))
-        .filter(|(focus, ..)| !focus.is_empty())
+        .map(|row| {
+            (
+                row.focus.clone(),
+                row.count,
+                row.chosen,
+                row.on_select.clone(),
+            )
+        })
+        .filter(|(_, count, ..)| *count > 0)
     else {
         return false;
     };
-    let to = next(start(&focus, chosen, window), focus.len(), forward);
-    window.focus(&focus[to], cx);
+    let to = next(start(&focus, chosen, window), count, forward);
+    if let Some(tab) = focus.get(to) {
+        window.focus(tab, cx);
+    }
     if to != chosen
         && let Some(on_select) = on_select
     {
@@ -228,6 +238,42 @@ impl Segmented {
         self
     }
 
+    /// The options moved into a menu. Keep Ctrl+Tab in the scope without
+    /// giving the keyboard to a hidden segment.
+    pub fn in_menu(self, window: &Window, cx: &mut App) {
+        self.register(Vec::new(), window, cx);
+    }
+
+    fn register(&self, focus: Vec<FocusHandle>, window: &Window, cx: &mut App) {
+        cx.default_global::<Windows>()
+            .0
+            .entry(window.window_handle())
+            .or_default()
+            .push(Row {
+                id: self.id.to_string().into(),
+                focus,
+                count: self.options.len(),
+                chosen: self.chosen,
+                on_select: self.on_select.clone(),
+            });
+    }
+
+    fn faces(&self) -> (Type, Type) {
+        if self.small {
+            (Type::Small, Type::Small)
+        } else {
+            (Type::Body, Type::Strong)
+        }
+    }
+
+    /// Width before wrapping. Each segment reserves the chosen label's width.
+    pub fn width(&self, window: &Window) -> gpui::Pixels {
+        let (_, strong) = self.faces();
+        self.options.iter().fold(px(0.), |width, (_, label)| {
+            width + super::measure::width(window, strong, label) + S * 2.
+        })
+    }
+
     /// Called with the index of a segment the DM chose that was not already chosen. Its
     /// signature fits `cx.listener(|root, index: &usize, window, cx| …)`.
     pub fn on_select(mut self, handler: impl Fn(&usize, &mut Window, &mut App) + 'static) -> Self {
@@ -257,16 +303,7 @@ impl RenderOnce for Segmented {
                     .clone()
             })
             .collect();
-        cx.default_global::<Windows>()
-            .0
-            .entry(window.window_handle())
-            .or_default()
-            .push(Row {
-                id: self.id.to_string().into(),
-                focus: focus.clone(),
-                chosen: self.chosen,
-                on_select: self.on_select.clone(),
-            });
+        self.register(focus.clone(), window, cx);
         let keys = {
             let (focus, on_select, chosen) = (focus.clone(), self.on_select.clone(), self.chosen);
             move |event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App| {
@@ -300,11 +337,7 @@ impl RenderOnce for Segmented {
                 let id = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), key.clone());
                 // The widest state's words keep the room (`Strong`), drawn invisibly under the shown
                 // words, so a segment is as wide chosen or not.
-                let (plain, strong) = if self.small {
-                    (Type::Small, Type::Small)
-                } else {
-                    (Type::Body, Type::Strong)
-                };
+                let (plain, strong) = self.faces();
                 let room = div()
                     .ty(strong)
                     .text_color(gpui::transparent_black())

@@ -8,6 +8,7 @@ publish = false
 default-run = "splat"
 
 [workspace]
+exclude = [".devenv/gpui", ".devenv/gpui-kit"]
 members = [
     "crates/*",
     "src/campaign_packages",
@@ -38,6 +39,9 @@ default-members = [
     "src/world_page",
 ]
 resolver = "3"
+
+[patch.crates-io]
+gpui = { path = ".devenv/gpui" }
 
 [dependencies]
 splat-party = { path = "src/party_support" }
@@ -83,11 +87,11 @@ memchr = "2"
 # only `gui::kit`.
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["wayland", "x11"] }
-# Pin both Kit crates to the official GPUI migration until it ships on crates.io.
-gpui-component = { git = "https://github.com/longbridge/gpui-kit", rev = "8ee238fcef5ab071529a628fb5a506eb86111144" }
+# The shell pins and patches both Kit crates together (devenv.nix).
+gpui-component = { path = ".devenv/gpui-kit/crates/component" }
 # Its base layer owns the scroll bars' paint (`gui::theme::install` sets their width there) and the
 # window's text selection that the Reader's words join (`kit::markdown::select`).
-gpui-base = { git = "https://github.com/longbridge/gpui-kit", rev = "8ee238fcef5ab071529a628fb5a506eb86111144" }
+gpui-base = { path = ".devenv/gpui-kit/crates/base" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tikv-jemallocator = "0.7.0"

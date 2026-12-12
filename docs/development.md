@@ -11,6 +11,13 @@ Install Nix and devenv, then run `devenv shell`. If you use direnv, run
 fontconfig, FreeType, xkbcommon, Wayland, xcb and the Vulkan loader. It uses Nix Mesa for Vulkan and EGL,
 so the app can start on other Linux distributions.
 
+Enter the shell before running Cargo, including `cargo metadata`. Nix checks the official
+GPUI crate and the pinned GPUI Kit archive against their SHA-256 hashes and links the patched copies
+under `.devenv/`. The [GPUI patch](../nix/gpui.patch) lets a highlight set a font family and
+exposes the headless platform callbacks below. The [text area patch](../nix/gpui-base.patch)
+uses those same families when it measures line breaks. Remove each change when upgrading to
+a release that includes it.
+
 ## Check a change
 
 Use the [dependency trace in AGENTS.md](../AGENTS.md#choose-code-checks) to
@@ -137,7 +144,7 @@ The UI is GPUI:
 - GPUI Kit supplies `gpui-component` and `gpui-base`. The published 0.13.0 crates still use
   the preview runtime, so both dependencies point to the same
   [upstream migration](https://github.com/longbridge/gpui-kit/commit/8ee238fcef5ab071529a628fb5a506eb86111144).
-  Move them back to crates.io together when a release uses the same GPUI as the app.
+  Move both to a published release when it supports GPUI 0.3.0 and the required font handling.
   Splat's kit (`src/gui/kit/`) wraps the text inputs, editor, scroll bars, resizable panels,
   popovers, menus and virtual lists in Splat's tokens.
 
@@ -280,6 +287,11 @@ fn library_browse() {
   the party's sheets, Lookup's content index and its check of the files). A new read whose result changes
   what a page shows goes on that list. `wait(Duration)` moves the clock on (timers, the poll).
   `new_index_in_one_frame()` lands a new content index in exactly one frame, with no settle after it.
+- `display_frame(time)` advances the test clock and sends one platform display signal. A callback
+  queued by a callback waits for the next signal. `close_window()` presses the platform close button
+  and returns whether the window closed. A draft can veto the close.
+- `screen_reader()` starts accessibility for that window. `accessibility_tree()` reads GPUI's
+  AccessKit nodes, including their roles, labels and states.
 - `outside_change(bytes)` is the one way a test lands an outside change of the DM screen's file: the
   bytes go in, the page's follower is brought to the wake it asked for on its own clock (a page that
   forgot to ask fails there), and one pass of the frame logic takes it, with no sleep, no other part's

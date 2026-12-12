@@ -1,0 +1,106 @@
+--- a/crates/base/src/input/base/element.rs
++++ b/crates/base/src/input/base/element.rs
+@@ -253,7 +253,7 @@
+ }
+
+ impl<M: InputModeKind> InputBaseState<M> {
+-    /// Give soft wrap the ranges that decorations draw in another weight or style than the
++    /// Give soft wrap the ranges that decorations draw in another family, weight or style than the
+     /// font, so that a bold run wraps where it is drawn instead of running past the edge.
+     /// Worked out again only when the text or the decorations changed.
+     pub(super) fn sync_font_spans(&mut self, cx: &mut gpui::Context<Self>) {
+@@ -266,8 +266,9 @@
+             return;
+         }
+         self.font_spans_key = Some(key);
+-        let changes_font =
+-            |d: &&TextDecoration| d.style.font_weight.is_some() || d.style.font_style.is_some();
++        let changes_font = |d: &&TextDecoration| {
++            d.style.font_family.is_some() || d.style.font_weight.is_some() || d.style.font_style.is_some()
++        };
+         // A masked input draws no decorations.
+         let layers: Vec<Vec<TextDecoration>> = if self.masked {
+             Vec::new()
+@@ -287,12 +288,14 @@
+             );
+             for (range, style) in styles.unwrap_or_default() {
+                 let (weight, font_style) = (style.font_weight, style.font_style);
+-                if weight.is_none() && font_style.is_none() {
++                let family = style.font_family;
++                if family.is_none() && weight.is_none() && font_style.is_none() {
+                     continue;
+                 }
+                 match spans.last_mut() {
+                     Some(last)
+                         if last.range.end == range.start
++                            && last.family == family
+                             && last.weight == weight
+                             && last.style == font_style =>
+                     {
+@@ -300,6 +303,7 @@
+                     }
+                     _ => spans.push(FontSpan {
+                         range,
++                        family,
+                         weight,
+                         style: font_style,
+                     }),
+--- a/crates/base/src/input/editor/display_map/text_wrapper.rs
++++ b/crates/base/src/input/editor/display_map/text_wrapper.rs
+@@ -27,11 +27,12 @@
+     tab_stops::{expanded_width, tab_stop_width},
+ };
+
+-/// A byte range drawn in another weight or style than the wrapper's font, such as a bold
++/// A byte range drawn in another family, weight or style than the wrapper's font, such as a bold
+ /// text decoration. Wrapping measures it as drawn, so it does not run past the wrap width.
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ pub(crate) struct FontSpan {
+     pub(crate) range: Range<usize>,
++    pub(crate) family: Option<&'static str>,
+     pub(crate) weight: Option<FontWeight>,
+     pub(crate) style: Option<FontStyle>,
+ }
+@@ -39,6 +40,7 @@
+ impl FontSpan {
+     fn font(&self, base: &Font) -> Font {
+         Font {
++            family: self.family.map_or_else(|| base.family.clone(), gpui::SharedString::new_static),
+             weight: self.weight.unwrap_or(base.weight),
+             style: self.style.unwrap_or(base.style),
+             ..base.clone()
+@@ -536,7 +538,7 @@
+     pub(crate) lines: SumTree<LineItem>,
+
+     inline_metrics: Rc<[(Range<usize>, Pixels)]>,
+-    /// Sorted, disjoint ranges drawn in another weight or style than `font`.
++    /// Sorted, disjoint ranges drawn in another family, weight or style than `font`.
+     font_spans: Rc<[FontSpan]>,
+     /// Exact native widths avoid reshaping the same prefix when a drag crosses wrap thresholds.
+     width_measurements: Rc<std::cell::RefCell<WidthMeasurements>>,
+@@ -952,7 +954,7 @@
+                 offset = range.end;
+             }
+             if !has_elements {
+-                // A line drawn partly in another weight or style, or with inlays between its
++                // A line drawn partly in another family, weight or style, or with inlays between its
+                 // characters, is measured as drawn. The shortcuts below, and the cache, know
+                 // only the wrapper's font and the text.
+                 let line_end = line_start + line_str.len();
+@@ -1152,7 +1154,7 @@
+             .collect();
+     }
+
+-    /// Set the ranges drawn in another weight or style than the font, sorted and disjoint,
++    /// Set the ranges drawn in another family, weight or style than the font, sorted and disjoint,
+     /// and wrap again the lines whose spans changed.
+     pub(crate) fn set_font_spans(&mut self, spans: Rc<[FontSpan]>, cx: &mut App) {
+         if self.font_spans == spans {
+@@ -2358,6 +2360,7 @@
+     fn font_spans_follow_edits_like_decorations() {
+         let bold = |range: Range<usize>| FontSpan {
+             range,
++            family: None,
+             weight: Some(FontWeight::BOLD),
+             style: None,
+         };

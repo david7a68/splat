@@ -1383,3 +1383,43 @@ fn an_open_fights_result_links_back_to_its_run() {
         "the link's Enter went back to the run"
     );
 }
+
+#[test]
+fn list_formats_timeline() {
+    use crate::gui::harness::{list_capture, list_formats};
+    list_formats("list-timeline", |shell, size| {
+        let path = crate::sessions::folder(&shell.campaign())
+            .unwrap()
+            .join(crate::timeline::FILE);
+        let prose = "The toll keeper has a silver bell.";
+        let text = format!("{}\n{prose}\n", fs::read_to_string(&path).unwrap());
+        fs::write(&path, &text).unwrap();
+        shell.click_through(&["Timeline", "id:timeline-row-t-f3-road"]);
+        assert!(shell.has_target("More actions for Old bridge"));
+        list_capture(shell, size, "01-timeline-dm-prose");
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        let changed = text
+            .replace("## Day 1:", "## Day 5:")
+            .replace("Old bridge", "Stone bridge");
+        assert!(changed.contains("Day 5:"));
+        fs::write(&path, &changed).unwrap();
+        shell.update_app(|app| app.timeline.reload());
+        shell.click("id:timeline-row-t-f3-road");
+        assert!(shell.has_target("More actions for Stone bridge"));
+        list_capture(shell, size, "15-edited-day");
+        assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+        shell.type_in("Where", "North ford");
+        shell.press("ctrl-s");
+        let saved = fs::read_to_string(&path).unwrap();
+        for words in [
+            "## Day 1:",
+            "North ford",
+            prose,
+            "^t-f3-road",
+            "Stone bridge",
+        ] {
+            assert!(saved.contains(words), "{words} in {saved}");
+        }
+        list_capture(shell, size, "16-renumbered-day");
+    });
+}

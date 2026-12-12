@@ -41,7 +41,7 @@ pub(crate) mod found;
 pub(crate) use found::Match;
 mod words;
 #[cfg(test)]
-pub(crate) use words::{LAYOUTS, MEASURES, ROOTS};
+pub(crate) use words::{GLYPHS, LAYOUTS, MEASURES, ROOTS};
 mod source;
 pub(crate) mod table;
 mod viewer;

@@ -234,7 +234,7 @@ fn campaign(
     Ok(campaign)
 }
 
-fn module_entry_id(name: &str) -> uuid::Uuid {
+pub(crate) fn module_entry_id(name: &str) -> uuid::Uuid {
     stable_id(&format!("visual:module:{name}"))
 }
 

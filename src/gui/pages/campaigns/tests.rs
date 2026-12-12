@@ -1823,3 +1823,49 @@ fn data_integrity() {
     assert!(!shown(&mut shell, "1 session"));
     shell.capture("data-integrity__07-session-folder-gone__1200x800");
 }
+
+#[test]
+fn list_formats_campaign() {
+    use crate::gui::harness::{list_capture, list_formats};
+    use std::fs;
+    list_formats("list-campaign", |shell, size| {
+        let path = shell.campaign().path.join("Campaign.md");
+        let before = fs::read_to_string(&path).unwrap();
+        let module = shell.read_app(|app| app.campaigns.modules()[0].id);
+        let task = before
+            .lines()
+            .find(|l| l.ends_with(&format!(" ^{module}")))
+            .unwrap();
+        let after = before.replace(task, &task.replacen("[x]", "[ ]", 1));
+        assert_ne!(before, after);
+        fs::write(&path, &after).unwrap();
+        shell.click("Campaign");
+        shell.wait_for_campaign_content();
+        shell.click("Reload from disk");
+        shell.wait_for_campaign_content();
+        assert!(shell.has_target("Use Ashen Marches"));
+        list_capture(shell, size, "02-package-off");
+        assert_eq!(fs::read_to_string(&path).unwrap(), after);
+        let flagged = flagged_manifest(&after);
+        fs::write(&path, &flagged).unwrap();
+        shell.click("Reload from disk");
+        shell.wait_for_campaign_content();
+        assert!(shell.has_target("Choose in Rules and runs"));
+        list_capture(shell, size, "03-flagged-rule");
+        shell.focus_window_again();
+        shell.wait_for_campaign_content();
+        shell.click("Choose in Rules and runs");
+        assert!(shell.has_target("Roll NPC initiative"));
+        list_capture(shell, size, "04-flagged-choice");
+        assert_eq!(fs::read_to_string(&path).unwrap(), flagged);
+        shell.click_through(&["Roll NPC initiative", "Individually", "Save run settings"]);
+        let repaired = fs::read_to_string(&path).unwrap();
+        assert!(
+            !repaired.contains("Imaginary initiative"),
+            "{:?}",
+            shell.visible_words().collect::<Vec<_>>()
+        );
+        assert!(repaired.contains(&task.replacen("[x]", "[ ]", 1)));
+        list_capture(shell, size, "05-repaired-choice");
+    });
+}

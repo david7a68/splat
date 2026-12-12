@@ -1,0 +1,84 @@
+--- a/src/style.rs
++++ b/src/style.rs
+@@ -509,6 +509,9 @@
+     /// Create a new text style with the given highlighting applied.
+     pub fn highlight(mut self, style: impl Into<HighlightStyle>) -> Self {
+         let style = style.into();
++        if let Some(family) = style.font_family {
++            self.font_family = SharedString::new_static(family);
++        }
+         if let Some(weight) = style.font_weight {
+             self.font_weight = weight;
+         }
+@@ -575,9 +578,12 @@
+ }
+
+ /// A highlight style to apply, similar to a `TextStyle` except
+-/// for a single font, uniformly sized and spaced text.
++/// for uniformly sized and spaced text.
+ #[derive(Copy, Clone, Debug, Default, PartialEq)]
+ pub struct HighlightStyle {
++    /// A font family for this run, at the surrounding text size.
++    pub font_family: Option<&'static str>,
++
+     /// The color of the text
+     pub color: Option<Hsla>,
+
+@@ -604,6 +610,7 @@
+
+ impl Hash for HighlightStyle {
+     fn hash<H: Hasher>(&self, state: &mut H) {
++        self.font_family.hash(state);
+         self.color.hash(state);
+         self.font_weight.hash(state);
+         self.font_style.hash(state);
+@@ -899,6 +906,7 @@
+ impl From<&TextStyle> for HighlightStyle {
+     fn from(other: &TextStyle) -> Self {
+         Self {
++            font_family: None,
+             color: Some(other.color),
+             font_weight: Some(other.font_weight),
+             font_style: Some(other.font_style),
+@@ -933,6 +941,7 @@
+                     }
+                 })
+                 .or(self.color),
++            font_family: other.font_family.or(self.font_family),
+             font_weight: other.font_weight.or(self.font_weight),
+             font_style: other.font_style.or(self.font_style),
+             background_color: other.background_color.or(self.background_color),
+--- a/src/app/headless_app_context.rs
++++ b/src/app/headless_app_context.rs
+@@ -125,6 +125,31 @@
+         )
+     }
+
++    /// Deliver one display signal, including callbacks queued for this frame.
++    pub fn simulate_frame(&self, window: AnyWindowHandle) {
++        test_window(&self.app, window).simulate_frame_request(crate::RequestFrameOptions {
++            require_presentation: true,
++            ..Default::default()
++        });
++    }
++
++    /// Request a native close, respecting the app's veto before delivering on_close.
++    pub fn simulate_close(&self, window: AnyWindowHandle) -> bool {
++        let platform = test_window(&self.app, window);
++        let mut handler = platform.0.lock().should_close_handler.take();
++        if handler.as_mut().is_some_and(|should_close| !should_close()) {
++            platform.0.lock().should_close_handler = handler;
++            return false;
++        }
++        platform.simulate_close();
++        true
++    }
++
++    /// Connect a screen reader to this window. Other windows stay inactive.
++    pub fn activate_accessibility(&self, window: AnyWindowHandle) {
++        test_window(&self.app, window).simulate_accessibility_activation();
++    }
++
+     /// Runs all pending tasks until parked.
+     pub fn run_until_parked(&self) {
+         self.dispatcher.run_until_parked();
