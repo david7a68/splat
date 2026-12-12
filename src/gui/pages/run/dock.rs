@@ -1,6 +1,6 @@
 //! The selected participant’s pinned controls and the separate dice bar.
 use super::on_run;
-use crate::encounter_run::dock::Press;
+use crate::encounter_run::dock::{Act, Amount, Press};
 use crate::encounter_run::{Command, Panel, Run, view};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
@@ -45,15 +45,27 @@ pub(super) fn render(
                 }
             })),
         );
+    let parsed = Amount::read(&run.amount).ok();
+    let act = |press| parsed.and_then(|amount| amount.act(press).ok().map(|(act, _)| act));
+    let enter = act(Press::Enter);
     let damage = kit::Button::secondary("run-damage", "Damage")
         .density(Density::Glance)
         .hint("Apply damage. Temporary HP absorbs it first.")
         .blocked(empty)
         .on_click(on_run(cx, move |run| run.use_amount(Press::Damage)));
-    let damage = if narrow { damage } else { damage.key("Enter") };
+    let damage = damage.when(!narrow && enter == Some(Act::Damage), |button| {
+        button.key("Enter")
+    });
     let heal = kit::Button::secondary("run-heal", "Heal")
         .density(Density::Glance)
-        .hint("Heal (Shift+Enter)")
+        .when(!narrow && enter == Some(Act::Heal), |button| {
+            button.key("Enter")
+        })
+        .hint(if act(Press::ShiftEnter) == Some(Act::Heal) {
+            "Heal (Shift+Enter)"
+        } else {
+            "Heal"
+        })
         .blocked(empty)
         .on_click(on_run(cx, move |run| run.use_amount(Press::Heal)));
     let temp = kit::Button::secondary("run-temp-hp", "Temp HP")
@@ -93,6 +105,8 @@ pub(super) fn render(
                 reason.to_owned(),
             ))
             .into_any_element()
+    } else if enter == Some(Act::SetHp) {
+        kit::secondary_text("Enter sets current HP.").into_any_element()
     } else if let Some(damage) = run.hit_offer().map(|offer| offer.damage) {
         // An attack's total short of the AC left Amount empty: one press or I puts its damage
         // there. The page still gives no verdict.

@@ -23,13 +23,12 @@ pub fn prompt(
         crate::gui::kit::refresh_next_frame(window);
         return div().into_any_element();
     }
-    let only_sync = matches!(items.as_slice(), [(_, CloseWork::Sync)]);
+    let only_sync = matches!(items.as_slice(), [(_, CloseWork::Sync { .. })]);
     let conflict = app.encounters.run().and_then(|run| run.strip().conflict);
     let only_run_unsaved = matches!(items.as_slice(), [(_, CloseWork::Run)]);
-    let sync_loss = app
-        .encounters
-        .run()
-        .is_some_and(|run| !run.unsent_only_here_names().is_empty());
+    let sync_loss = items
+        .iter()
+        .any(|(_, work)| matches!(work, CloseWork::Sync { loses: true }));
     let background = items
         .iter()
         .all(|(_, work)| matches!(work, CloseWork::Background));
@@ -72,8 +71,19 @@ pub fn prompt(
             } else {
                 "Close now"
             },
-            if conflict.is_some() {
-                "Choose which HP to keep, or close and choose next time."
+            if sync_loss && conflict.is_some() {
+                "Review the conflict. Wait for D&D Beyond to confirm your changes before closing."
+            } else if sync_loss && signed_out {
+                "Connect and finish sync before closing to keep these changes."
+            } else if sync_loss {
+                "Keep running and finish sync before closing to keep these changes."
+            } else if conflict.is_some()
+                && let Some(advice) = app
+                    .encounters
+                    .run()
+                    .and_then(|run| run.conflict_advice(false))
+            {
+                advice
             } else if signed_out {
                 "Connect to send these changes. Closing keeps the saved run."
             } else {
@@ -85,7 +95,9 @@ pub fn prompt(
             "Unsaved changes",
             "Keep editing",
             "Discard and close",
-            if can_save {
+            if sync_loss {
+                "Finish sync before closing to keep your changes to the sheet."
+            } else if can_save {
                 "Save and close, keep editing, or close and lose these changes."
             } else {
                 "Keep editing, or close and lose these changes."
@@ -109,7 +121,7 @@ pub fn prompt(
     };
     let loses = !background && (!only_sync || sync_loss);
     let mut dialog = kit::Dialog::new("unsaved-on-close", title);
-    if !only_sync || conflict.is_none() {
+    if !only_sync || conflict.is_none() || sync_loss {
         for (item, ..) in &items {
             dialog = dialog.child(kit::body_text(item.clone()));
         }
@@ -129,7 +141,10 @@ pub fn prompt(
     }
     // The recovery actions above the line (`close_recovery_actions`): Connect to sync before
     // Review conflict.
-    let (review, connect) = (only_sync && conflict.is_some(), only_sync && signed_out);
+    let (review, connect) = (
+        (only_sync || sync_loss) && conflict.is_some(),
+        (only_sync || sync_loss) && signed_out,
+    );
     if review || connect {
         let mut recovery = flex_row().gap(S).pt(S);
         if connect {
@@ -150,9 +165,7 @@ pub fn prompt(
                 kit::Button::secondary("close-review", "Review conflict").on_click(kit::clicked(
                     cx,
                     |root| {
-                        if let Some(run) = root.app.encounters.run_mut() {
-                            run.review_conflict();
-                        }
+                        super::pages::run::review_conflict(root, None);
                         root.app.lookup.open = false;
                         root.app.sessions.notes_open = false;
                         root.app.page = Page::Run;
@@ -281,7 +294,7 @@ pub(super) fn resume(root: &mut SplatRoot, work: CloseWork) {
                 app.encounters.refocus_draft();
             }
         }
-        CloseWork::Run | CloseWork::Sync => app.page = Page::Run,
+        CloseWork::Run | CloseWork::Sync { .. } => app.page = Page::Run,
         CloseWork::PartySync => app.page = Page::Party,
         CloseWork::Background | CloseWork::Recovery => {}
     }

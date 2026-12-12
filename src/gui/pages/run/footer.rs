@@ -2,7 +2,7 @@
 //! the fight's Pause fight, End encounter…, Sync party and save state; the end
 //! step's outcome field; the close dialog; and the message footer under each body.
 use super::on_run;
-use crate::encounter_run::{Command, NO_OUTCOME, Panel, PartySync, Run, view};
+use crate::encounter_run::{Command, NO_OUTCOME, PartySync, Run};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, ClickEvent, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*,
@@ -53,30 +53,28 @@ fn close_action(cx: &mut Context<SplatRoot>) -> super::OnClick {
     }))
 }
 
-pub(super) fn options(run: &Run, cx: &mut Context<SplatRoot>) -> kit::MenuButton {
-    kit::MenuButton::new(
-        "run-options-menu",
-        kit::Button::quiet("run-options", "Run options")
-            .line_start()
-            .icon_after(icons::DOWN)
-            .density(Density::Read),
-    )
-    .item(
-        kit::MenuItem::new(close_word(run))
-            .blocked(run.close_block())
-            .on_click(close_action(cx)),
-    )
-    .item(
-        kit::MenuItem::new("End encounter…").on_click(on_run(cx, |run| {
-            if run.outcome.is_empty()
-                && let Some(outcome) = run.outcome_before_continue()
-            {
-                run.outcome = outcome.to_owned();
-            }
-            run.ending = true;
-            run.focus_outcome = true;
-        })),
-    )
+pub(super) fn options(
+    run: &Run,
+    trigger: kit::Button,
+    cx: &mut Context<SplatRoot>,
+) -> kit::MenuButton {
+    kit::MenuButton::new("run-options-menu", trigger)
+        .item(
+            kit::MenuItem::new(close_word(run))
+                .blocked(run.close_block())
+                .on_click(close_action(cx)),
+        )
+        .item(
+            kit::MenuItem::new("End encounter…").on_click(on_run(cx, |run| {
+                if run.outcome.is_empty()
+                    && let Some(outcome) = run.outcome_before_continue()
+                {
+                    run.outcome = outcome.to_owned();
+                }
+                run.ending = true;
+                run.focus_outcome = true;
+            })),
+        )
 }
 
 pub(super) fn live(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
@@ -213,10 +211,10 @@ pub(super) fn close_dialog(
     let cannot_save = run.strip().not_saved;
     let loses_draft = super::loses_draft(root);
     let stranded = run.stranded_names();
-    let lost = run.unsent_only_here_names();
+    let loss = run.sync_loss();
     let block = run.close_reason();
     let conflict = run.first_sync_in(SyncState::Conflict);
-    let signed_out = run.sync_needs_sign_in() && !stranded.is_empty();
+    let signed_out = run.sync_needs_sign_in() && (!stranded.is_empty() || loss.is_some());
     let title = if cannot_save {
         "This run is not saved".to_owned()
     } else if let Some(index) = conflict {
@@ -226,7 +224,7 @@ pub(super) fn close_dialog(
         )
     } else if signed_out {
         "Changes not sent to D&D Beyond".to_owned()
-    } else if !stranded.is_empty() || block.is_some() {
+    } else if !stranded.is_empty() || block.is_some() || loss.is_some() {
         "Sync has not finished".to_owned()
     } else {
         "Close this run?".to_owned()
@@ -252,7 +250,9 @@ pub(super) fn close_dialog(
             words.push(format!("and {} more", changes.len() - 3));
         }
     } else if conflict.is_some() {
-        words.extend(view::conflict_close_words(block.is_some()).map(str::to_owned));
+        if loss.is_none() {
+            words.extend(run.conflict_advice(block.is_some()).map(str::to_owned));
+        }
     } else if stranded.is_empty() {
         words.push(run.close_note());
     } else {
@@ -266,11 +266,11 @@ pub(super) fn close_dialog(
             "Splat could not save this run’s draft. Closing loses the unfinished changes.".into(),
         );
     }
-    if !lost.is_empty() {
-        words.push(format!(
-            "Spell slots and limited uses not sent for {} are lost.",
-            lost.join(", ")
-        ));
+    if let Some(warning) = &loss {
+        words.push(warning.clone());
+        if block.is_none() {
+            words.push("Finish sync before closing to keep these changes.".into());
+        }
     }
     let keep = |root: &mut SplatRoot| {
         if let Some(run) = root.app.encounters.run_mut() {
@@ -299,10 +299,7 @@ pub(super) fn close_dialog(
             kit::Button::secondary("run-close-review", "Review conflict").on_click(kit::clicked(
                 cx,
                 move |root| {
-                    if let Some(run) = root.app.encounters.run_mut() {
-                        run.review_conflict();
-                        run.panel = Panel::Reference;
-                    }
+                    super::review_conflict(root, None);
                     keep(root);
                 },
             )),
@@ -318,7 +315,7 @@ pub(super) fn close_dialog(
             dialog.child(kit::gap(theme::S)).child(recovery)
         })
         .children(block.clone().map(kit::secondary_text));
-    if cannot_save || !lost.is_empty() || loses_draft {
+    if cannot_save || loss.is_some() || loses_draft {
         dialog = dialog.destructive(
             kit::Button::destructive("run-close-lose", "Close and lose changes")
                 .blocked(block.clone())
@@ -348,26 +345,38 @@ pub(super) fn close_dialog(
     if cannot_save {
         // The safe choice before the commit.
         dialog = dialog.action(keep_running());
+        let keep_open = loss.is_some() || loses_draft;
+        let label = if keep_open {
+            "Save as a new run"
+        } else {
+            "Save as a new run and close"
+        };
         dialog = dialog.action(
-            kit::Button::primary("run-close-save-new", "Save as a new run and close")
+            kit::Button::primary("run-close-save-new", label)
                 .blocked(block.clone())
-                .on_click(cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                    let closed = root.app.encounters.run_mut().is_some_and(|run| {
-                        match run.save_as_new_run() {
-                            Ok(()) => run.close_run(),
-                            Err(error) => {
-                                run.error = Some(error);
-                                false
+                .on_click(
+                    cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+                        let closed = root.app.encounters.run_mut().is_some_and(|run| {
+                            match run.save_as_new_run() {
+                                Ok(()) if keep_open => {
+                                    run.closing.shut();
+                                    false
+                                }
+                                Ok(()) => run.close_run(),
+                                Err(error) => {
+                                    run.error = Some(error);
+                                    false
+                                }
                             }
+                        });
+                        if closed {
+                            super::closed(root, false, cx);
                         }
-                    });
-                    if closed {
-                        super::closed(root, false, cx);
-                    }
-                    cx.notify();
-                })),
+                        cx.notify();
+                    }),
+                ),
         );
-    } else if lost.is_empty() && !loses_draft {
+    } else if loss.is_none() && !loses_draft {
         dialog = dialog.action(
             kit::Button::secondary("run-close-now", "Close now")
                 .blocked(block.clone())

@@ -1268,22 +1268,33 @@ impl CombatSync {
     pub fn stopped_after_read(&self) -> bool {
         !self.enabled && self.remote.is_some()
     }
-    /// Sync is off, and values only this sync holds have not gone. A close loses them.
+    /// Closing loses these edits even while sync is on. Between a restart and the first
+    /// read they live in `unsent`, until the sheet confirms them or shows a conflict.
     pub fn unsent_only_here(&self) -> bool {
-        !self.enabled && !self.only_here().is_empty()
+        !self.unsent.is_empty() || self.only_here().next().is_some()
     }
-    fn only_here(&self) -> Groups {
-        self.desired
-            .iter()
-            .filter(|(key, value)| {
-                (self.keeps_all_unsent || !KEPT_BY_THE_RUN.contains(&key.as_str()))
-                    && self.remote.as_ref().and_then(|r| r.groups.get(*key)) != Some(*value)
-            })
-            .map(|(key, value)| (key.clone(), value.clone()))
+    pub fn unsent_group_names(&self) -> Vec<String> {
+        self.unsent
+            .keys()
+            .chain(self.only_here().map(|(key, _)| key))
+            .map(|key| self.group_name(key))
             .collect()
     }
+    pub fn hp_conflicts_only(&self) -> bool {
+        self.blocked.keys().all(|key| key == "hp")
+    }
+    fn only_here(&self) -> impl Iterator<Item = (&String, &Value)> {
+        self.desired.iter().filter(|(key, value)| {
+            (self.keeps_all_unsent || !KEPT_BY_THE_RUN.contains(&key.as_str()))
+                && self.remote.as_ref().and_then(|r| r.groups.get(*key)) != Some(*value)
+        })
+    }
     fn keep_unsent(&mut self) {
-        self.unsent.extend(self.only_here());
+        let edits: Groups = self
+            .only_here()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        self.unsent.extend(edits);
     }
     /// What D&D Beyond last confirmed.
     pub fn confirmed(&self) -> Option<&Groups> {

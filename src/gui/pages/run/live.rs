@@ -227,10 +227,10 @@ pub(super) fn render(
                     .child(kit::layer::room_end())
             })
             .when(matches!(run.panel, Panel::Log | Panel::Encounter), |page| {
-                let scroll = root.pages.run.panel_scroll(&format!(
-                    "run-panel-body-{:?}-{}",
-                    run.panel, run.state.participants[run.selected].key
-                ));
+                let scroll =
+                    root.pages
+                        .run
+                        .panel_scroll(&panel::body_id(run, run.panel, run.selected));
                 let (title, body) = if run.panel == Panel::Log {
                     ("Combat log", panel::log(run, cx))
                 } else {

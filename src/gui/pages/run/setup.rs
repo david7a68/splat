@@ -48,7 +48,7 @@ pub(super) fn render(
         .w(width)
         .flex_none()
         .child(kit::layer::room_start(theme::SCROLL_BAR_WIDTH))
-        .child(header(run, root.pages.run.begin_focus.as_ref(), cx))
+        .child(header(run, root.pages.run.begin_focus.as_ref(), window, cx))
         .child(kit::rule())
         .children(roster_faults(run))
         .child(
@@ -102,6 +102,7 @@ fn message_footer(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> 
 fn header(
     run: &Run,
     begin_focus: Option<&gpui::FocusHandle>,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
@@ -218,7 +219,7 @@ fn header(
                 run.return_focus = run.lookup_open;
             }),
         ))
-        .children(super::header::redo(run, cx));
+        .child(super::header::redo(run, window, cx));
     let add = kit::Button::secondary("run-add-to-fight", "Add to fight")
         .icon(icons::ADD)
         .name("Add to fight")

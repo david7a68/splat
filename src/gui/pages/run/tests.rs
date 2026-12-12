@@ -65,9 +65,30 @@ fn encounter_run_live() {
     shell.press("enter");
     assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 7));
     shell.capture("encounter-run__05-hp-changed__1200x800");
+    let undo = shell.expect_unclipped("id:run-undo");
+    shell.click("id:run-undo");
+    let redo = shell.read_run(|run| run.redo_label().expect("damage to redo"));
+    let button = shell.expect_unclipped(&redo);
+    assert!(
+        button.intersect(&undo).is_empty(),
+        "Redo {button:?} replaced Undo {undo:?}"
+    );
+    assert_eq!(shell.expect_unclipped("id:run-undo").right(), undo.right());
+    shell.capture("encounter-run__05a-redo__1200x800");
+    shell.click(&redo);
+    assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 7));
+    shell.click("Ember Cultist");
     // A leading sign is the verb, and a sum is its total: +3 heals, 1+2 deals 3. Words that
     // do not read stay in Amount, and the dock says why.
     shell.type_text("+3");
+    let heal = shell.expect_unclipped("Heal");
+    assert!(
+        shell
+            .texts()
+            .iter()
+            .any(|(text, rect)| text == "Enter" && heal.contains(&rect.center())),
+        "Enter follows the plus sign"
+    );
     shell.press("enter");
     assert_eq!(participant(&mut shell, "Ember Cultist").hp(), Some(hp - 4));
     shell.type_text("1+2");
@@ -88,6 +109,9 @@ fn encounter_run_live() {
     shell.capture("encounter-run__05b-amount-refused__1200x800");
     shell.press("backspace backspace");
     assert!(!refused(&mut shell), "the reason ends with its words");
+    shell.type_text("=20");
+    assert!(shell.shows_text("Enter sets current HP."));
+    shell.press("ctrl-a backspace");
     // Pasted words stay as they are, and Enter refuses what does not read: a point, a space
     // inside a number, a digit of another script. No HP and no step change.
     let steps = shell.read_app(|app| app.encounters.run().unwrap().step_count());
@@ -1218,9 +1242,15 @@ fn run_strip_on_another_page() {
     let before = current_name(&mut shell);
     shell.click("id:run-strip-next-turn");
     assert_ne!(before, current_name(&mut shell));
+    let reminders = shell.read_run(|run| run.turn_reminders().expect("Bless on this turn").2);
+    shell.expect_unclipped(&reminders);
+    shell.screen_reader();
+    shell.accessible("Label", &reminders);
+    shell.capture("run-long-names__03-reminder-on-strip__1200x800");
     // The strip is its Undo's scope: Ctrl+Z with the keyboard on Next turn presses it.
     shell.press("ctrl-z");
     assert_eq!(before, current_name(&mut shell), "Ctrl+Z in the strip");
+    shell.expect_no_target(&reminders, "Undo goes back to the previous turn");
     shell.click("id:run-strip-next-turn");
     assert_ne!(before, current_name(&mut shell));
     // The strip's Undo is the run's: it takes back that Next turn, and the Bless set before it
@@ -1243,6 +1273,41 @@ fn run_strip_on_another_page() {
     assert_ne!(before, current_name(&mut shell));
     shell.click("Back to fight");
     assert_eq!(shell.page(), Page::Run);
+    // A turn can tick down another participant’s effect, beside a long conflict and Undo.
+    let mut shell = Shell::sized("run-long-names", Seed::Campaign, 960., 1080.);
+    open_saved(&mut shell, RUN);
+    shell.update_app(|app| {
+        app.encounters.simulate_rename("Brannoch Vale", LONG_NAME);
+        app.encounters.simulate_sync_conflict(LONG_NAME);
+        let run = app.encounters.run_mut().unwrap();
+        let wolf = run.current().unwrap();
+        run.run_command(Command::Condition(
+            wolf,
+            "Hold Person 10 rounds, end of Iselle Marrowind’s turn".into(),
+        ));
+    });
+    shell.show_page(Page::Encounters);
+    shell.click("id:run-strip-next-turn");
+    let reminder = shell.read_run(|run| {
+        run.turn_reminders()
+            .expect("the target’s clock follows Iselle")
+            .2
+    });
+    assert!(
+        reminder.contains("Cinder Wolf 2: Hold Person"),
+        "{reminder}"
+    );
+    for name in [
+        &*reminder,
+        "id:run-strip-undo",
+        "id:run-strip-next-turn",
+        "id:run-strip-conflict",
+    ] {
+        shell.expect_unclipped(name);
+    }
+    shell.capture("run-long-names__04-reminder-and-conflict__960x1080");
+    shell.click("id:run-strip-undo");
+    shell.expect_no_target(&reminder, "Undo returns to the wolf");
 }
 
 /// The ended view with loot to roll; Roll all rolls it.
@@ -1359,6 +1424,8 @@ fn run_sync_conflict() {
         crate::gui::kit::probe::names()
     );
     shell.capture("run-sync-conflict__03-close-with-pending-sync__1200x800");
+    shell.expect_unclipped("Close now");
+    assert!(shell.shows_text("Choose which HP to keep, or close and choose next time."));
     // 04: Review conflict closes the prompt and selects the character.
     shell.click("Review conflict");
     shell.expect_no_target("Keep running", "the close prompt is gone");
@@ -1397,6 +1464,29 @@ fn run_sync_conflict() {
         Some(SyncState::Conflict)
     );
     shell.capture("run-sync-conflict__06-conflict-resolved__1200x800");
+    shell.click("Ember Cultist");
+    shell.click_starting("Ember Burst");
+    shell.click("Cinder Wolf 1");
+    shell.click("Roll damage");
+    shell.update_app(|app| {
+        app.encounters.simulate_sync_conflict("Brannoch Vale");
+        app.encounters.simulate_sync_conflict("Iselle Marrowind");
+    });
+    let lines = shell.read_run(|run| run.log_len());
+    shell.click("Review conflict for Iselle Marrowind");
+    shell.expect_unclipped("Use D&D Beyond values");
+    shell.read_run(|run| {
+        assert_eq!(run.log_len(), lines, "review does not roll");
+        assert!(run.armed.is_none() && run.amount.is_empty() && run.also.is_empty());
+        assert_eq!(run.key_row(), run.selected);
+        assert_eq!(
+            run.state.participants[run.panel_row()].name,
+            "Iselle Marrowind"
+        );
+    });
+    shell.click("Use D&D Beyond values");
+    shell.click("Review conflict for Brannoch Vale");
+    shell.click("Use D&D Beyond values");
 
     // 07: with a connection, Sync party turns sync on for the whole party, and every party row
     // says its state.
@@ -1560,6 +1650,52 @@ fn run_sync_conflict() {
     });
     small.click("Brannoch Vale");
     small.capture("run-sync-conflict__05-conflict-panel__960x640");
+    small.click("Use D&D Beyond values");
+    // A slot edit survives a stop and a reconnect in memory only. Review must reach the
+    // character even from Arrivals. Accepting the sheet's value ends the warning.
+    small.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
+        let row = run.selected;
+        let sync = run.syncs.get_mut(&row).unwrap();
+        let max = sync.max_hp().unwrap();
+        let sheet = serde_json::json!({
+            "id": 11, "canEdit": true, "removedHitPoints": 0, "temporaryHitPoints": 0,
+            "spellSlots": [{"level": 1, "used": 1}]
+        });
+        sync.simulate_sheet(11, max, &sheet);
+        let mut slots = sync.values()["slots"].clone();
+        slots["level1"] = 2.into();
+        sync.set_group("slots", slots);
+        sync.stop();
+        sync.start();
+        sync.simulate_sheet(11, max, &sheet);
+        run.panel = Panel::Groups;
+    });
+    assert_eq!(
+        sync_of(&mut small, "Brannoch Vale"),
+        Some(SyncState::Conflict)
+    );
+    assert!(!small.close_window());
+    let loss = "Closing loses unconfirmed changes for Brannoch Vale (Spell slots).";
+    assert!(
+        small.shows_text(loss),
+        "{:?}",
+        small.visible_words().collect::<Vec<_>>()
+    );
+    small.expect_unclipped("Close and lose changes");
+    small.expect_no_target("Close now", "the slot is not saved");
+    assert!(!small.has_text(|words| words.contains("choose next time")));
+    small.capture("run-sync-conflict__10-slot-loss__960x640");
+    small.click("Review conflict");
+    small.expect_unclipped("Use D&D Beyond values");
+    small.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
+        run.syncs.get_mut(&run.selected).unwrap().stop();
+    });
+    small.click_through(&["Run options", "Pause fight"]);
+    assert!(small.shows_text(loss));
+    small.click_through(&["Review conflict", "Use D&D Beyond values"]);
+    assert!(small.read_run(|run| run.unsent_only_here_names().is_empty()));
 }
 
 /// Correct holds the same sync editor as the Party page: a press on − changes the sheet's HP in

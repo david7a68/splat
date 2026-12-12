@@ -231,6 +231,27 @@ fn play_shows_the_party_and_the_fight() {
             );
         }
         shell.capture(&format!("screen-play__01-tiles__{}", dims(window)));
+        shell.update_app(|app| {
+            let run = app.encounters.run_mut().unwrap();
+            run.run_command(crate::encounter_run::Command::Condition(
+                run.current().unwrap(),
+                "Bless 10 rounds".into(),
+            ));
+        });
+        let reminders = shell.read_run(|run| run.turn_reminders().expect("a timed effect").2);
+        let labels = crate::gui::kit::probe::find_all(&reminders);
+        assert_eq!(
+            labels.len(),
+            2,
+            "one reminder each on the strip and Fight tile"
+        );
+        assert!(labels.iter().any(|bounds| fight.contains(&bounds.center())));
+        shell.expect_unclipped("id:run-strip-next-turn");
+        shell.capture(&format!(
+            "screen-play__01b-turn-reminders__{}",
+            dims(window)
+        ));
+        shell.update_app(|app| app.encounters.run_mut().unwrap().undo());
         if window == SIZES[1] {
             // A player's conditions show on the row, in the run's words, where the row has room.
             let conditions = shell.read_app(|app| {

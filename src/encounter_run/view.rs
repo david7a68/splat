@@ -108,7 +108,41 @@ fn other_effect_command(p: &Participant, index: usize, typed: String) -> Command
     }
 }
 
-/// Blank means roll; invalid text must never silently request a roll.
+/// What happens when this initiative field is empty.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BlankInitiative {
+    Roll,
+    Side,
+    Required,
+}
+
+impl BlankInitiative {
+    pub fn placeholder(self) -> &'static str {
+        match self {
+            Self::Roll => "Roll",
+            Self::Side => "Side",
+            Self::Required => "Total",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Roll => "Blank rolls initiative",
+            Self::Side => "Leave blank to use the side’s initiative.",
+            Self::Required => "No initiative bonus. Type a total.",
+        }
+    }
+
+    pub(super) fn total(self, text: &str) -> Result<Option<i64>, &'static str> {
+        arrival_total(text).map_err(|why| match self {
+            Self::Roll => why,
+            Self::Side => "Enter a whole number, or clear the field to use the side’s initiative.",
+            Self::Required => "Enter a whole number.",
+        })
+    }
+}
+
+/// Invalid text must never silently request a roll.
 pub(super) fn arrival_total(text: &str) -> Result<Option<i64>, &'static str> {
     let text = text.trim();
     if text.is_empty() {
@@ -1287,6 +1321,22 @@ impl Run {
         self.add_waits(group).map(|waits| waits.words().to_owned())
     }
 
+    pub(super) fn blank_initiative(&self, side: &str, bonus: Option<i64>) -> BlankInitiative {
+        if self.joins_side(side) {
+            BlankInitiative::Side
+        } else if bonus.is_some() {
+            BlankInitiative::Roll
+        } else {
+            BlankInitiative::Required
+        }
+    }
+
+    pub fn group_blank_initiative(&self, group: &super::RunGroup) -> BlankInitiative {
+        group.leader().map_or(BlankInitiative::Roll, |leader| {
+            self.blank_initiative(&leader.side, leader.initiative_bonus)
+        })
+    }
+
     /// Why this group's Add waits now, or `None` when it runs: its faults, then its typed total,
     /// then a roll with no bonus. The ONE value for the button, its drop, its Enter and the
     /// painted words (`AddWaits`).
@@ -1295,15 +1345,12 @@ impl Run {
             return Some(AddWaits::Faults(faults));
         }
         let typed = self.group_totals.get(&group.id).map_or("", String::as_str);
-        match arrival_total(typed) {
-            Err(reason) => return Some(AddWaits::Total(reason)),
-            Ok(Some(_)) => return None,
-            Ok(None) => {}
+        let blank = self.group_blank_initiative(group);
+        match blank.total(typed) {
+            Err(reason) => Some(AddWaits::Total(reason)),
+            Ok(None) if blank == BlankInitiative::Required => Some(AddWaits::NoBonus),
+            _ => None,
         }
-        // Blank: the group rolls, unless its side already has an initiative to join.
-        let leader = group.leader()?;
-        (!self.joins_side(&leader.side) && leader.initiative_bonus.is_none())
-            .then_some(AddWaits::NoBonus)
     }
 
     /// What each group would make the fight when it joins, for the groups whose XP is known. The
@@ -2341,11 +2388,23 @@ pub fn ordinal(place: usize) -> String {
 /// Packages.
 pub(crate) const STAT_BLOCK_UNREAD: &str = "stat block could not be read";
 
+impl Run {
+    /// Only saved values can wait for the next sync. HP is one possible conflict.
+    pub fn conflict_advice(&self, blocked: bool) -> Option<&'static str> {
+        let hp_only = self.syncs.values().all(|sync| sync.hp_conflicts_only());
+        conflict_close_words(blocked, hp_only)
+    }
+}
+
 /// The close dialog's words for a sync conflict. They offer a close only when a close can happen.
 /// Round 27 FN4: a blocked close has no words here. The title names the conflict, and the reason
 /// beside the disabled `Close now` says what to do, once.
-pub fn conflict_close_words(blocked: bool) -> Option<&'static str> {
-    (!blocked).then_some("Choose which HP to keep, or close and choose next time.")
+fn conflict_close_words(blocked: bool, hp_only: bool) -> Option<&'static str> {
+    (!blocked).then_some(if hp_only {
+        "Choose which HP to keep, or close and choose next time."
+    } else {
+        "Choose which values to keep, or close and choose next time."
+    })
 }
 
 /// What a close keeps. A close keeps the run's Undo steps too (they are saved with the run), so
@@ -3430,10 +3489,10 @@ mod tests {
     #[test]
     fn iter23_s_am1_conflict_words_offer_a_close_only_when_it_can_happen() {
         // Round 27 FN4: a blocked close has no body words; its reason sits beside Close now.
-        assert_eq!(conflict_close_words(true), None);
+        assert_eq!(conflict_close_words(true, true), None);
         // Lookalike outside the rule: a conflict with nothing blocking keeps the close offer.
         assert_eq!(
-            conflict_close_words(false),
+            conflict_close_words(false, true),
             Some("Choose which HP to keep, or close and choose next time.")
         );
     }

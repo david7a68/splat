@@ -299,7 +299,7 @@ enum CloseWork {
     World(uuid::Uuid),
     Page(Page),
     Run,
-    Sync,
+    Sync { loses: bool },
     PartySync,
     Recovery,
     Background,
@@ -943,17 +943,21 @@ impl Splat {
                 CloseWork::Page(Page::Encounters),
             ));
         }
-        let names = self.encounters.pending_sync_names();
-        if self.encounters.pending_sync() {
-            items.push((
-                format!(
-                    "D&D Beyond has not confirmed changes to {}. The saved run keeps HP, death saves and conditions, and asks you to choose when you next sync.{}",
-                    if names.is_empty() { "the party".to_owned() } else { names.join(", ") },
-                    // A close keeps Undo (it is saved with the run), so only these are lost.
-                    if self.encounters.run().is_some_and(|run| !run.unsent_only_here_names().is_empty()) { " Unsent spell slots and limited uses are lost." } else { "" }
-                ),
-                CloseWork::Sync,
-            ));
+        if let Some(run) = self.encounters.run().filter(|run| run.pending_sync()) {
+            let loss = run.sync_loss();
+            let loses = loss.is_some();
+            let saved = run.sync_names(|sync| sync.unconfirmed() && !sync.unsent_only_here());
+            let mut words = loss.unwrap_or_default();
+            if !saved.is_empty() {
+                if loses {
+                    words.push(' ');
+                }
+                words.push_str(&format!(
+                    "D&D Beyond has not confirmed changes to {}.",
+                    saved.join(", ")
+                ));
+            }
+            items.push((words, CloseWork::Sync { loses }));
         }
         if self.party.by_hand.dirty() {
             items.push((
