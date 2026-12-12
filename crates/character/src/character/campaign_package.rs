@@ -662,7 +662,7 @@ fn rewrite(
     ids: &BTreeMap<String, String>,
     links: &BTreeMap<String, String>,
 ) -> Result<String, String> {
-    let entry = Entry::parse(relative_path, markdown)?;
+    let entry = Entry::parse_generated(relative_path, markdown)?;
     let replace = |mut text: String| {
         for (from, to) in links {
             text = text.replace(from.as_str(), to);
@@ -734,7 +734,7 @@ pub(super) fn route(
     let before = manifest.routes.clone();
     let parsed = notes
         .iter()
-        .map(|note| Entry::parse(&note.relative_path, &note.markdown))
+        .map(|note| Entry::parse_generated(&note.relative_path, &note.markdown))
         .collect::<Result<Vec<_>, _>>()?;
     let local: Vec<String> = parsed.iter().map(|entry| entry.id.to_string()).collect();
     let (mut ids, mut links) = (BTreeMap::new(), BTreeMap::new());
@@ -4017,6 +4017,22 @@ mod tests {
         };
         assert_eq!(path_of(&record), path_of(&other));
         assert!(path_of(&record).starts_with(campaign.path().join(FOLDER)));
+        // The harness never needs the path returned by a save. Compare the
+        // entire tree, including the path record and the owner's manifest.
+        #[cfg(feature = "test-support")]
+        for owner in [Uuid::from_u128(101), Uuid::from_u128(102)] {
+            let normal = tempfile::tempdir().unwrap();
+            let fixture = tempfile::tempdir().unwrap();
+            let destinations = Destinations::new(owner, Vec::new());
+            let path = record
+                .save_campaign_copy_to(normal.path(), &destinations)
+                .unwrap();
+            assert!(path.is_file());
+            record
+                .seed_campaign_copy(fixture.path(), &destinations)
+                .unwrap();
+            assert_eq!(tree(normal.path()), tree(fixture.path()));
+        }
         // The shared key does not hang on the order of the note's fields.
         let note = record.content_notes().unwrap().remove(0);
         let entry = Entry::parse(&note.relative_path, &note.markdown).unwrap();

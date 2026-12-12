@@ -1044,6 +1044,12 @@ impl Texts {
         }
     }
 
+    /// Let the next frame make a shown draft's regular disk check immediately.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn check_next_poll(&self) {
+        self.store.borrow_mut().checked = None;
+    }
+
     /// The file's bytes the note's conflict view compares with (`FileDraft::disk`), for a check.
     #[cfg(any(test, feature = "test-support"))]
     pub fn disk(&self, campaign: Uuid, id: Uuid) -> Option<String> {

@@ -1,4 +1,4 @@
-use super::{Reference, field_references};
+use super::{Reference, creature_filter::Facets, field_references};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_yaml_ng::{Mapping, Value, mapping::Index};
 use std::{
@@ -29,6 +29,8 @@ struct Packed {
     conversion_first_line: Option<u64>,
     references: Result<Vec<Reference>, String>,
     validation: OnceLock<Box<super::FieldChecks>>,
+    #[cfg(any(test, feature = "test-support"))]
+    creature_facets: OnceLock<Box<Facets>>,
     expanded: OnceLock<Box<Mapping>>,
 }
 
@@ -266,6 +268,21 @@ impl Fields {
         }
     }
 
+    /// Test windows read the same packed stat blocks. Keep one set of facts per
+    /// immutable record. Editing any field switches that copy to Parsed.
+    pub(super) fn creature_facets(&self) -> Facets {
+        let read = || Facets::of_creature(self.get("splat_creature"));
+        #[cfg(any(test, feature = "test-support"))]
+        if let Backing::Packed(packed) = &self.0 {
+            return packed
+                .creature_facets
+                .get_or_init(|| Box::new(read()))
+                .as_ref()
+                .clone();
+        }
+        read()
+    }
+
     pub(super) fn references(&self) -> Result<Vec<Reference>, String> {
         match &self.0 {
             Backing::Parsed(mapping) => field_references(mapping),
@@ -334,6 +351,8 @@ impl Fields {
             conversion_first_line,
             references,
             validation: OnceLock::new(),
+            #[cfg(any(test, feature = "test-support"))]
+            creature_facets: OnceLock::new(),
             expanded: OnceLock::new(),
         }));
     }
@@ -425,6 +444,24 @@ impl<'de> Deserialize<'de> for Fields {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_creature_facts_stay_with_the_fields_that_made_them() {
+        let mut fields: Fields = serde_yaml_ng::from_str("splat_creature: {size: Small}").unwrap();
+        let small = fields.creature_facets();
+        assert_ne!(small, Facets::default());
+        fields.pack(&FieldPool::default(), false);
+        let sibling = fields.clone();
+        let Backing::Packed(packed) = &sibling.0 else {
+            panic!("the creature's fields are packed");
+        };
+        assert!(packed.creature_facets.get().is_none());
+        assert_eq!(fields.creature_facets(), small);
+        assert_eq!(packed.creature_facets.get().map(Box::as_ref), Some(&small));
+        fields.remove("splat_creature");
+        assert_eq!(fields.creature_facets(), Facets::default());
+        assert_eq!(sibling.creature_facets(), small);
+    }
 
     #[test]
     fn packed_rules_keep_their_fields_cold_until_read() {

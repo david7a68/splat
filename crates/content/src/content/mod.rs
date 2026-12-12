@@ -410,6 +410,22 @@ impl Entry {
         Self::read(path, text).map_err(|failed| failed.message)
     }
 
+    /// Parse a generated note before routing any campaign links. Test windows
+    /// use many copies of the same module and the same original character sheets.
+    pub fn parse_generated(path: &str, text: &str) -> Result<Self, String> {
+        #[cfg(not(feature = "test-support"))]
+        {
+            Self::parse(path, text)
+        }
+        #[cfg(feature = "test-support")]
+        {
+            static NOTES: crate::memo::Memo<Result<Entry, String>> = crate::memo::Memo::new(128);
+            NOTES.get_or(&[path.as_bytes(), text.as_bytes()], || {
+                Self::parse(path, text)
+            })
+        }
+    }
+
     /// [`Entry::parse`] that keeps what it could read of a note that fails a check.
     pub fn read(path: &str, text: &str) -> Result<Self, Failed> {
         Self::read_text(path, text, None)
