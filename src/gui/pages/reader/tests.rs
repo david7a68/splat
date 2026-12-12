@@ -140,6 +140,116 @@ fn press_words(shell: &mut Shell, start: &str) {
     ));
 }
 
+pub(crate) fn copy(shell: &mut Shell) -> String {
+    shell.update(|_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("unchanged".into()))
+    });
+    shell.press("ctrl-c");
+    shell
+        .update(|_, _, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+        .unwrap()
+}
+
+fn line(shell: &mut Shell, words: &str) -> gpui::Bounds<gpui::Pixels> {
+    shell
+        .text_bounds(|text| text == words)
+        .unwrap_or_else(|| panic!("no {words} in {:?}", shell.texts()))
+}
+
+#[test]
+fn copy_from_one_reader() {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    use gpui::{Modifiers, MouseButton, point};
+    let mut shell = Shell::new("reader-copy", Seed::Empty);
+    let source = Rc::new(std::cell::RefCell::new(
+        "## North\n\nA **wide** [river](https://example.org) winds past the mill.\n\n<!-- secret -->\n\n- Raven\n\n> End".to_owned()
+    ));
+    let owner = Rc::new(std::cell::Cell::new("First entry"));
+    let entry = owner.clone();
+    let note = source.clone();
+    let width = Rc::new(std::cell::Cell::new(360.));
+    let left = width.clone();
+    show_scrolled(&mut shell, 760., move |_| {
+        kit::flex_row()
+            .gap(L)
+            .child(
+                div()
+                    .w(px(left.get()))
+                    .child(kit::markdown("left", note.borrow().clone()).entry(entry.get())),
+            )
+            .child(div().w(px(260.)).child(kit::markdown(
+                "right",
+                "Other\n\nBeside\n\nAcross\n\nElsewhere",
+            )))
+            .into_any_element()
+    });
+    let first = line(&mut shell, "North");
+    let last = line(&mut shell, "End");
+    let from = point(first.left() + px(0.5), first.center().y);
+    let to = point(last.left() + px(180.), last.center().y);
+    let expected = "North\nA wide river winds past the mill.\nRaven\nEnd";
+    shell.drag(to, from);
+    let reverse = copy(&mut shell);
+    let across = point(line(&mut shell, "Other").center().x, to.y);
+    shell.pointer_batch(
+        [(Down, from), (Move, across), (Up, across)]
+            .into_iter()
+            .map(|(what, at)| what.event(at, Modifiers::default(), MouseButton::Left))
+            .collect::<Vec<_>>(),
+    );
+    let fast = copy(&mut shell);
+    width.set(140.);
+    shell.update(|_, _, cx| cx.notify());
+    assert!(
+        line(&mut shell, "End").top() > last.top(),
+        "the sentence wrapped"
+    );
+    let reflow = copy(&mut shell);
+    owner.set("Second entry");
+    shell.update(|_, _, cx| cx.notify());
+    let switched = copy(&mut shell);
+    width.set(360.);
+    shell.update(|_, _, cx| cx.notify());
+    shell.drag(from, to);
+    assert_eq!(copy(&mut shell), expected);
+    *source.borrow_mut() = "## North\n\nReplacement words.".to_owned();
+    shell.update(|_, _, cx| cx.notify());
+    let replaced = copy(&mut shell);
+    let after = line(&mut shell, "Replacement words.");
+    shell.hold_and_move(from, after.center());
+    *source.borrow_mut() = "## North\n\nAnother replacement.".to_owned();
+    shell.update(|_, _, cx| cx.notify());
+    shell.release(after.center());
+    let changed = copy(&mut shell);
+    show_scrolled(&mut shell, 400., |_| {
+        kit::markdown(
+            "fields",
+            "| Field | Value |\n| --- | --- |\n| hit_points | true |",
+        )
+        .fields()
+        .into_any_element()
+    });
+    let label = line(&mut shell, "hit points");
+    let yes = line(&mut shell, "Yes");
+    shell.drag(
+        point(label.left(), label.center().y),
+        point(yes.left() + px(60.), yes.center().y),
+    );
+    let fields = copy(&mut shell);
+    assert_eq!(
+        [reverse, fast, reflow, switched, replaced, changed, fields],
+        [
+            expected,
+            expected,
+            expected,
+            "unchanged",
+            "unchanged",
+            "unchanged",
+            "hit points\tYes"
+        ]
+    );
+}
+
 /// A note link: its target is at least `MIN_TARGET` high; a press opens its note in Lookup, and
 /// so do Tab to it (with the focus ring) and Enter.
 #[test]
@@ -1089,6 +1199,24 @@ fn a_figure_opens_full_size() {
             .into_any_element()
     });
     shell.click("The keep");
+    shell.press("escape");
+    let opener = shell.update(|_, window, cx| window.focused(cx).unwrap());
+    let text = shell
+        .text_bounds(|words| words.contains("to lift the gate"))
+        .unwrap();
+    shell.drag(
+        gpui::point(text.left() + px(1.), text.center().y),
+        gpui::point(text.left() + px(330.), text.center().y),
+    );
+    let selected = copy(&mut shell);
+    shell.update(|_, window, cx| window.focus(&opener, cx));
+    shell.press("enter");
+    shell.expect_bounds(full, "the keyboard opened the viewer");
+    assert!(selected.contains("to lift the gate"), "{selected}");
+    assert_eq!(copy(&mut shell), "unchanged");
+    shell.press("escape");
+    assert_eq!(copy(&mut shell), "unchanged");
+    shell.click("The keep");
     shell.expect_bounds(full, "a plain reader's figure opens full size");
     a_figure_opens_after_escape();
 }
@@ -1192,6 +1320,18 @@ Read the row for your class level. A slot is spent when you cast a spell of that
             scrolls,
             "{name}: a table scrolls sideways only where it does not fit"
         );
+        let level = line(&mut shell, "Level");
+        let below = line(&mut shell, "The table leaves this note readable.");
+        shell.drag(
+            gpui::point(level.left(), level.center().y),
+            gpui::point(below.left(), below.center().y),
+        );
+        assert_eq!(
+            copy(&mut shell),
+            "Level\tProficiency Bonus\tFeatures\tCantrips\tPrepared Spells\t1st\t2nd\t3rd\t4th\t5th\t6th\t7th\t8th\t9th\n5\t+3\tMemorize Spell\t4\t9\t4\t3\t2\t0\t0\t0\t0\t0\tNinth-slot\n"
+        );
+        shell.capture(&name.replace("01-wide-table-in-library", "02-selected-table"));
+        shell.click_at(below.center());
         if scrolls {
             // A plain wheel over the table moves down the note, and the table stays; Shift+wheel
             // (the platform sends it as a sideways step, with Shift held) moves the table sideways,
@@ -2088,7 +2228,7 @@ fn a_quiet_sectioned_entry_lays_out_the_rows_near_the_view() {
             "## Room {n}\n\nA room on the way to [the ford {n}](https://example.com/ford).\n\n"
         )).collect();
         let words = crate::design::memo::Revised::new(()).revision();
-        show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
+        let scroll = show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
             EntryView::of_words(
                 "rooms",
                 words,
@@ -2105,6 +2245,19 @@ fn a_quiet_sectioned_entry_lays_out_the_rows_near_the_view() {
             kit::markdown::LAYOUTS.get() - before
         };
         samples.push(words(&mut shell, 2) - words(&mut shell, 1));
+
+        // The middle rows have never been painted. A drag still copies them once,
+        // including the section headings and the links' visible words.
+        let first = line(&mut shell, "Room 0");
+        shell.hold_and_move(gpui::point(first.left(), first.center().y), first.center());
+        scroll.set_offset(gpui::point(px(0.), -scroll.max_offset().y));
+        shell.settle();
+        let last = line(&mut shell, &format!("Room {}", count - 1));
+        shell.release(gpui::point(last.left(), last.center().y));
+        let expected: String = (0..count - 1)
+            .map(|n| format!("Room {n}\nA room on the way to the ford {n}.\n"))
+            .collect();
+        assert_eq!(copy(&mut shell), expected);
     }
     assert!(
         samples[0] == samples[1] && samples[1] < 60,

@@ -665,8 +665,9 @@ fn read_body(
         owner: view.origin.owner.clone(),
         builtin: view.origin.builtin,
     };
+    let owner = ElementId::Name(format!("library-body-{}", view.note).into());
     let reader = EntryView::new(
-        ElementId::Name(format!("library-body-{}", view.note).into()),
+        owner.clone(),
         (parsed.revision(), parsed.revision()),
         move || {
             let entry = parsed.as_ref().as_ref().ok();
@@ -691,8 +692,14 @@ fn read_body(
     };
     kit::v_flex()
         .w_full()
+        .relative()
+        .child(kit::markdown::select::entry(
+            owner,
+            view.entry().map(crate::lookup::NoteFile::of),
+        ))
         .child(head)
         .child(reader)
+        .child(kit::markdown::select::end())
         .into_any_element()
 }
 

@@ -78,7 +78,7 @@ pub fn detail_row(label: &str, line: Pixels, value: impl IntoElement, window: &W
             .line_height(line)
             .text_color(c.text)
             .child({
-                let shown = div().child(label.clone());
+                let shown = div().child(kit::markdown::select::label(label.clone()));
                 #[cfg(test)]
                 let shown = kit::shown_text(shown, &label);
                 shown
@@ -117,7 +117,7 @@ pub fn detail(label: &str, value: impl Into<SharedString>, window: &Window) -> D
             let shown = div()
                 .ty(Type::Stat)
                 .text_color(colors().text)
-                .child(value.clone());
+                .child(kit::markdown::select::label(value.clone()));
             #[cfg(test)]
             let shown = kit::shown_text(shown, &value);
             shown
@@ -143,7 +143,7 @@ pub fn stat_detail(
                 .ty(Type::Stat)
                 .line_height(XL)
                 .text_color(color)
-                .child(value.clone());
+                .child(kit::markdown::select::label(value.clone()));
             #[cfg(test)]
             let shown = kit::shown_text(shown, &value);
             shown

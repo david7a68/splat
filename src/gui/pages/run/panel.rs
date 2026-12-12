@@ -935,6 +935,13 @@ pub(super) fn compact_actions(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElem
     let name = run.state.participants[row].name.clone();
     let armed = run.armed_view();
     let mut line = kit::h_flex()
+        .relative()
+        .child(kit::markdown::select::entry(
+            ("run-compact", row),
+            Some(crate::lookup::NoteFile::of(
+                &run.state.participants[row].definition,
+            )),
+        ))
         .gap(theme::XS)
         .h(px(rolls::BAR_BUTTONS + 4.0))
         .flex_none()
@@ -961,7 +968,7 @@ pub(super) fn compact_actions(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElem
             .on_click(chip_click(cx, &chip, row, &name)),
         );
     }
-    line.into_any_element()
+    line.child(kit::markdown::select::end()).into_any_element()
 }
 
 /// The Conditions tab (`conditions_tab`): the official conditions as toggles, the Exhaustion

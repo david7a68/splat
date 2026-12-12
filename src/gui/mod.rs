@@ -337,6 +337,9 @@ impl SplatRoot {
         let activation = cx.observe_window_activation(window, |root, window, cx| {
             // A Ctrl+Z held as the window lost the keyboard ends.
             kit::undo_key::activation(window, cx);
+            if !window.is_window_active() {
+                kit::markdown::select::cancel(window, cx);
+            }
             if window.is_window_active() {
                 root.ctx
                     .set(splat_content_ui::requests::WINDOW_ACTIVATED, true);
@@ -1072,6 +1075,7 @@ impl Render for SplatRoot {
         #[cfg(test)]
         kit::probe::clear(self.probe_window);
         kit::layer::begin_frame(window, cx);
+        kit::markdown::select::begin_frame(window, cx);
         kit::tabs::begin_frame(window, cx);
         kit::menu::begin_frame(window, cx);
         kit::link_card::begin_frame(&self.cards, window, cx);
@@ -1203,6 +1207,7 @@ impl Render for SplatRoot {
             .on_action(cx.listener(keys::toggle_keys))
             .on_action(cx.listener(keys::quit))
             .on_action(cx.listener(keys::open_settings))
+            .on_action(kit::markdown::select::copy)
             .on_action(cx.listener(keys::full_screen))
             .on_action(cx.listener(keys::next_pane))
             .on_action(cx.listener(keys::previous_pane))
@@ -1267,6 +1272,7 @@ impl Render for SplatRoot {
             .children(keys::layer(self, window, cx))
             .children(dialogs.into_iter().flatten())
             .child(kit::undo_key::end_frame(self.focus.clone()))
+            .child(kit::markdown::select::end_frame(self.focus.clone()))
     }
 }
 

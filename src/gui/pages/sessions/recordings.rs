@@ -355,6 +355,7 @@ fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                 .into_any_element()
         }
     });
+    let owner = id(format!("reading-{name}-{made}-{part}"));
     let head = kit::h_flex()
         .gap(S)
         .max_w(READER_MEASURE)
@@ -434,15 +435,19 @@ fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                 kit::scroll::scroll_column_with(
                     "reading-body",
                     &root.pages.sessions.reading,
-                    reading_text(
-                        made,
-                        part,
-                        body,
-                        marker,
-                        opened,
-                        root.app.timeline.unreadable().is_some(),
-                        cx,
-                    ),
+                    kit::v_flex()
+                        .relative()
+                        .child(kit::markdown::select::entry(owner, None))
+                        .child(reading_text(
+                            made,
+                            part,
+                            body,
+                            marker,
+                            opened,
+                            root.app.timeline.unreadable().is_some(),
+                            cx,
+                        ))
+                        .child(kit::markdown::select::end()),
                 ),
             ),
         )

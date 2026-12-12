@@ -326,7 +326,13 @@ fn run_rolls() {
         ),
     ] {
         let chip = bounds_starting(&mut shell, "id:run-compact-");
-        shell.click_at_with(chip.center(), keys);
+        let at = chip.center();
+        shell.drag_with(at, point(at.x + px(7.), at.y), keys);
+        assert!(
+            shell.read_run(|run| run.armed.is_none()),
+            "drag on compact Bite"
+        );
+        shell.click_at_with(at, keys);
         assert_eq!(
             shell.read_run(|run| run.armed.as_ref().map(|armed| (armed.actor, armed.mode))),
             Some((index(&mut shell, ATTACKER), mode)),
@@ -338,6 +344,8 @@ fn run_rolls() {
     if shell.lookup_open() {
         shell.press("escape");
     }
+
+    reader_drags(&mut shell);
 
     // 11: outside a run, a tile previews its attack and damage.
     library_entry(&mut shell, "Cinder Wolf");
@@ -382,6 +390,87 @@ fn run_rolls() {
         hint.right() <= shell.size().width - crate::gui::theme::S,
         "the full attack hint fits inside the card: {hint:?}"
     );
+}
+
+fn reader_drags(shell: &mut Shell) {
+    use crate::gui::harness::MouseInput::{Down, Move, Up};
+    use gpui::MouseButton::{Left, Right};
+    // Add a skill to the snapshot and advance the revision that keys the stat block.
+    on_run(shell, |run| {
+        let actor = index_in(run, ATTACKER);
+        let entry = std::sync::Arc::make_mut(&mut run.state.participants[actor].definition);
+        entry.fields.get_mut("splat_creature").unwrap()["skills_text"] = "Perception +11".into();
+        run.count_step();
+    });
+    shell.click("Saves, skills and details");
+    for label in ["Bite", "Strength +1", "Init +2", "Perception", "Dagger"] {
+        if label == "Dagger" {
+            select(shell, PLAYER);
+            shell.click("id:run-sheet-pages-Actions");
+        }
+        let name = shell.target_starting(label);
+        let center = shell.scroll_into_view(&name);
+        let at = if label == "Perception" {
+            point(shell.bounds(&name).unwrap().left() + px(8.), center.y)
+        } else {
+            center
+        };
+        let log = shell.read_run(Run::log_len);
+        shell.drag(at, point(at.x + px(7.), at.y));
+        let away = point(at.x + px(40.), at.y);
+        shell.pointer_batch(
+            [
+                (Down, at, Left),
+                (Move, away, Left),
+                (Move, at, Left),
+                (Up, at, Left),
+                (Down, at, Right),
+                (Up, at, Right),
+            ]
+            .into_iter()
+            .map(|(what, pos, button)| what.event(pos, gpui::Modifiers::default(), button))
+            .collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            shell.read_run(|run| (run.armed.is_some(), run.log_len())),
+            (false, log),
+            "drag on {label}"
+        );
+        if label == "Init +2" {
+            let button = shell.bounds(&name).unwrap();
+            shell.drag(
+                point(button.left() + crate::gui::theme::S, center.y),
+                point(button.right() - crate::gui::theme::S, center.y),
+            );
+            assert_eq!(super::super::reader::tests::copy(shell), label);
+            assert_eq!(shell.read_run(Run::log_len), log);
+        }
+        if label == "Perception" {
+            shell.drag(at, point(at.x + px(55.), at.y));
+            let copied = super::super::reader::tests::copy(shell);
+            assert!(
+                copied.starts_with("erc") || copied.starts_with("Perc"),
+                "{copied:?}"
+            );
+            assert_eq!(shell.read_run(Run::log_len), log);
+            for (shift, control, dice) in [(true, false, "2d20kh1"), (false, true, "2d20kl1")] {
+                let before = shell.read_run(Run::log_len);
+                shell.click_at_with(
+                    at,
+                    gpui::Modifiers {
+                        shift,
+                        control,
+                        ..Default::default()
+                    },
+                );
+                let lines = shell.read_run(|run| run.state.log[before..].to_vec());
+                assert!(
+                    lines.len() == 1 && lines[0].contains(ATTACKER) && lines[0].contains(dice),
+                    "{lines:?}"
+                );
+            }
+        }
+    }
 }
 
 fn index_in(run: &Run, name: &str) -> usize {

@@ -240,11 +240,24 @@ pub(crate) fn page_body(
     reader: Reader,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    match page {
+    let owner = gpui::ElementId::Name(
+        format!(
+            "{}-{}-{page}-{:?}",
+            reader.key, record.definition.splat_id, reader.roller
+        )
+        .into(),
+    );
+    let body = match page {
         0 => overview(record, live, &reader),
         BACKGROUND_PAGE => background(root, record, reader.key, cx),
         _ => details(root, record, page, reader, cx),
-    }
+    };
+    kit::v_flex()
+        .relative()
+        .child(kit::markdown::select::entry(owner, None))
+        .child(body)
+        .child(kit::markdown::select::end())
+        .into_any_element()
 }
 
 fn section(title: &str, count: usize, first: bool) -> AnyElement {
@@ -379,11 +392,8 @@ fn numeral(
         .entry(record.definition.splat_name.clone())
         .roller(reader.roller)
         .into_any_element(),
-        None => div()
+        None => kit::text(Type::Numeral, colors().text, "—")
             .min_w(px(24.0))
-            .ty(Type::Numeral)
-            .text_color(colors().text)
-            .child("—")
             .into_any_element(),
     }
 }

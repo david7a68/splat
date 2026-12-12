@@ -414,28 +414,24 @@ impl RenderOnce for Button {
             let ink = if shown { c.muted } else { c.faint };
             button = button.child(div().pr(S).ty(Type::Small).text_color(ink).child(key));
         }
+        let label = super::markdown::select::label(self.label.clone());
         button = match &cut {
             Some(cut) => {
                 // The words' own room: what they need is measured once here, and what they were
                 // given is read where they are painted; a change asks for one more frame.
                 let needs = super::measure::width(window, self.font(), &self.label);
                 let cut = cut.clone();
-                button.child(
-                    div()
-                        .relative()
-                        .min_w_0()
-                        .truncate()
-                        .child(self.label.clone())
-                        .child(super::on_paint(move |bounds, window, cx| {
-                            let now = bounds.size.width + px(0.5) < needs;
-                            if *cut.read(cx) != now {
-                                cut.update(cx, |cut, _| *cut = now);
-                                window.refresh();
-                            }
-                        })),
-                )
+                button.child(div().relative().min_w_0().truncate().child(label).child(
+                    super::on_paint(move |bounds, window, cx| {
+                        let now = bounds.size.width + px(0.5) < needs;
+                        if *cut.read(cx) != now {
+                            cut.update(cx, |cut, _| *cut = now);
+                            window.refresh();
+                        }
+                    }),
+                ))
             }
-            None => button.child(self.label.clone()),
+            None => button.child(label),
         };
         if let Some(icon) = self.icon_after {
             button = button.child(

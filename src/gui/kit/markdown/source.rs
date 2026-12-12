@@ -35,6 +35,14 @@ pub(super) struct Map {
 }
 
 impl Map {
+    /// Marks added to the layout with no corresponding words in the note.
+    pub(super) fn additions(&self) -> impl Iterator<Item = std::ops::Range<usize>> {
+        self.stretches
+            .iter()
+            .filter(|s| !s.exact && s.source.start == s.source.end)
+            .map(|s| s.shown.clone())
+    }
+
     pub fn push(&mut self, len: usize, source: SourceRange, exact: bool) {
         if len == 0 {
             return;
@@ -1134,7 +1142,11 @@ impl Drawn<'_> {
     }
 }
 
-fn closest(layout: &TextLayout, text: &str, position: Point<Pixels>) -> (ShownByte, bool) {
+pub(super) fn closest(
+    layout: &TextLayout,
+    text: &str,
+    position: Point<Pixels>,
+) -> (ShownByte, bool) {
     let mut relative = position - layout.bounds().origin;
     let height = layout.line_height();
     let lines = layout.line_layouts();

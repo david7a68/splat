@@ -1052,10 +1052,8 @@ The GPUI app does not yet meet these rules:
 - Find searches and marks only what the kit Markdown draws: the note editor's open block (its source)
   counts its matches with no mark, and an entry's stat block, facts and related links, a session embed's
   `From` label and DM screen tiles are not searched. A DM screen tile has no find bar.
-- Reader text is selected only through the note editor's hold: the Reader shows a range its caller selected
-  (`Markdown::selection`), and a table's tint takes whole rows, not cells. A dice link or tile has
-  no right-click mode menu (Shift and Ctrl still choose advantage and disadvantage), and its hover
-  does not promise one.
+- A dice link or tile has no right-click mode menu. Shift and Ctrl still choose advantage and
+  disadvantage.
 - In a session note or campaign template (`NoteEditor`), an ordinary table opens one cell at a time.
   A roll table, an inventory table or a table without a reliable source map opens whole in `Mono`.
   The note's Read summary and expanded embeds are Read's only
@@ -1326,8 +1324,19 @@ rail-coloured backdrop, at its own size or shrunk to fit, with `Close` (`Esc`) a
 image, `Close` or Escape closes it) and links. A callout (`> [!kind] Title`, as `note_editor::callout` reads it; the one function that decides one) is its quote's bar with a title line in place of its marker: the kind in muted words, then the title in the strong prose face (`Warning · Bridge out`; the kind alone when it has no title). A foldable one (`[!kind]-` starts closed, `[!kind]+` open) has a fold control before its title in Read, in every reader: a caret that points right while closed (only the title shows) and down while open, a Tab stop that a click, Enter or Space opens or closes. The open state is that reader's, kept by the callout's control (its marker's bytes, `controls::Controls`): it ends when the callout is gone, its marker changes, the reader shows other words, or the reader closes, and nothing is written to the note. The rows below are placed again. While a find's words match inside a closed callout, the callout opens and its matches are counted; it closes again with the bar, or at the DM's press until the bar closes. Write draws all its words, the marker as written and faint, as markup is. In a note's reader (World, Lookup, an entry's), a paragraph that is only an embed of a note (`![[Note]]`, `![[Note#Heading]]`), outside lists and quotes, draws as Sessions' Read draws one (`kit::markdown::embedded`): the words under `From` and a link to the note (`kit::Link::object`, with its card), read-only and in a reader of their own. `lookup::embed` is the one rule for every reader: the index's link resolver finds the note, and the words are the index's (a new index after a change draws them again). A note that embeds itself, one already shown around the embed, a name no note has, a name two notes share and a heading the note lacks each show a compact warning that says why. The embedded words show their own embeds down to three levels (`embed::DEPTH`); one level deeper, an embed is a link. The index keeps a note's embeds as written; any embed the reader does not show is a link. An Obsidian comment (`%% … %%`, in a line or over many blocks; one with no closing `%%` runs to the note's end), as `note_editor::comments` finds it, draws nothing in Read: no word of it, no block inside it and no part of a callout's title. Write keeps its lines and shows it as one muted mark, as an HTML comment. Each step that reads a note's words for reading (a callout's title, a session note's embeds and chunks, the plan's lines that Carry over reads) asks that one answer, found for the whole note before any split. A note link (`[[Name]]`, resolved in the link index) goes to Lookup. A relative Markdown link to a note (`[Gate](Gate.md)`, `[door](../Places/Gate%20House.md#Door)`) is a note link too: its path is read from the folder of the note it is in. A path that starts with `./` or `../` names only that place, and one that leaves the campaign's folder is a missing link; any other path that names no note there is read from the campaign's root, then as a name. A link to a block (`[[Note#^id]]`) opens the note at that block: a block id (` ^id` at the end of a paragraph or a list item, in its own plain words after its last link, code or mark) is a landing for a typed jump, as a heading is, and Read leaves the id out.
 A bold name that resolves to one entry goes to Lookup. A missing link shows its warning and goes nowhere. A
 web link opens the browser. A dice link asks for its roll (Shift for advantage, Ctrl for disadvantage).
-Reader words cannot be selected or copied yet (Known gaps). A reader link, number, tile or figure acts as a
-button does: on a click (down and up on it), or on Enter or Space with the keyboard on it.
+
+Drag across Reader text to select it. Ctrl+C copies the selected words in reading order. A table or
+field row uses a tab between cells and a line break between rows. Copy includes the words of links
+and skips hidden markup and the padding around small links. The selection belongs to one entry in
+one reader. An embedded note has its own reader. A resize or scroll keeps the same characters
+selected. Another press, a change of entry or words, or a layer such as the picture viewer clears
+the selection. Text fields and the note editor keep their own selection and copy commands.
+
+A reader link, number, tile or figure acts on a click (down and up on it), or on Enter or Space with
+the keyboard on it. A press that moves more than 3 px on either axis is a drag, even if it returns
+to the same spot. A drag never opens a link or picture, arms an attack or rolls dice. Shift+click
+and Ctrl+click still choose advantage and disadvantage.
+
 A Markdown view's links and figures are Tab stops only where the view knows its scroll column (`jump_in`):
 there each comes into the column's view as it takes the keyboard. Without one they are pressed with the
 mouse only (a focus the DM cannot see is worse than none).
