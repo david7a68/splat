@@ -619,6 +619,13 @@ fn a_new_encounter_is_built_saved_and_removed() {
     assert_eq!(roster_len(&mut shell), party - 1);
     shell.click("Undo remove Brannoch Vale");
     assert_eq!(roster_len(&mut shell), party);
+    shell.click("Remove Brannoch Vale from roster");
+    shell.click("Add Brannoch Vale");
+    assert_eq!(roster_len(&mut shell), party);
+    shell.click("Undo add Brannoch Vale");
+    assert_eq!(roster_len(&mut shell), party - 1);
+    shell.click("Undo remove Brannoch Vale");
+    assert_eq!(roster_len(&mut shell), party);
     shell.click("id:participant-creatures");
     // Issue #1149: the creature filter's choices are made once for the campaign read, and a
     // frame where nothing changed shares them while the menu is open.
@@ -1542,6 +1549,20 @@ fn a_new_group_needs_a_creature() {
         shell.read_app(|app| app.encounters.group_members().map(|m| m.len())),
         Some(1)
     );
+    let one = shell.read_app(|app| app.encounters.group_members().unwrap());
+    shell.replace_in("Find a creature", "wolf");
+    shell.press("enter");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.group_members().unwrap()[0].1),
+        2
+    );
+    shell.replace_in("Group name", "Grey Pack");
+    shell.capture("encounter-groups__08b-add-again__1200x800");
+    shell.click("Undo add Wolf");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.group_members()),
+        Some(one)
+    );
     let footer = |shell: &mut Shell| -> Vec<String> {
         shell.update_app(|app| {
             let root_path = app.campaigns.active_campaign().unwrap().path;
@@ -1561,6 +1582,11 @@ fn a_new_group_needs_a_creature() {
         })
     };
     // #1210: Save refuses a blank name, and the footer says why only while the name is blank.
+    assert_eq!(
+        name(&mut shell),
+        "Grey Pack",
+        "Undo add keeps the name edit"
+    );
     shell.click("Group name");
     shell.press("ctrl-a backspace ctrl-s");
     assert_eq!(
@@ -3602,6 +3628,45 @@ fn an_npc_is_found_and_added_by_its_name() {
             .count()
     };
     let before = guards(&mut shell);
+    let first = result(&mut shell, "Guard", &|title, _| title == "Guard");
+    let to = roster(&mut shell);
+    shell.drag(first, to);
+    assert_eq!(guards(&mut shell), before + 1);
+    shell.replace_in(crate::lookup::SEARCH_NAME, "Rook Ambry");
+    shell.click("Show the results");
+    let from = shell
+        .expect_bounds("id:lookup-result-0", "the NPC")
+        .center();
+    let to = roster(&mut shell);
+    shell.drag(from, to);
+    assert!(shown(&mut shell, "Already in the roster."));
+    shell.click("Close Lookup");
+    shell.click("Undo add Rook Ambry");
+    assert!(!shown(&mut shell, "Already in the roster."));
+    assert_eq!(
+        guards(&mut shell),
+        before + 1,
+        "Undo of the NPC keeps the Guard"
+    );
+    assert!(!shell.read_app(|app| {
+        app.encounters
+            .roster_names()
+            .unwrap()
+            .contains(&"Rook Ambry".to_owned())
+    }));
+    shell.click("Undo add Guard");
+    assert_eq!(guards(&mut shell), before);
+    let count_before = roster_len(&mut shell);
+    shell.press("ctrl-k");
+    shell.replace_in(crate::lookup::SEARCH_NAME, "Rook Ambry");
+    assert_eq!(shell.read_app(|app| app.lookup.match_count()), 1);
+    shell.click("Show the results");
+    let from = shell
+        .expect_bounds("id:lookup-result-0", "the sole result can drag")
+        .center();
+    let to = roster(&mut shell);
+    shell.drag(from, to);
+    assert_eq!(roster_len(&mut shell), count_before + 1);
     let from = result(&mut shell, "Guard", &|title, _| title == "Guard");
     let to = roster(&mut shell);
     shell.drag(from, to);
@@ -3621,6 +3686,8 @@ fn an_npc_is_found_and_added_by_its_name() {
         count,
         "an entry that is no creature does not land on the roster"
     );
+    assert!(shown(&mut shell, "Only creatures can join the roster."));
+    shell.capture("npc-in-encounter__03-refused-drop__1200x800");
     let rook = shell.read_app(|app| {
         let index = app.lookup.index().expect("the index");
         let at = index
