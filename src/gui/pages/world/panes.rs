@@ -287,17 +287,6 @@ fn card_view(
             None,
             |part| act_on(cx, CardAct::Reroll(part)),
         ));
-    if card.sources.is_empty() && card.problems.is_empty() {
-        column = column
-            .child(kit::help(crate::lookup::OWN_NAMES_HELP))
-            .child(
-                kit::Button::quiet("world-copy-marker", crate::lookup::COPY_MARKER)
-                    .density(theme::Density::Read)
-                    .line_start()
-                    .hint(crate::world::model::NAMES_MARKER)
-                    .on_click(act_on(cx, CardAct::CopiedMarker)),
-            );
-    }
     for (at, source) in card.sources.iter().enumerate() {
         let (kind, path) = source.split_once(": ").unwrap_or(("npc-name", source));
         let label = if kind == "npc-name" {
@@ -340,7 +329,7 @@ fn card_view(
     } else {
         kit::Button::primary("world-card-save", "Save NPC")
     };
-    column
+    column = column
         .when_some(card.save_path, |column, path| {
             column.child(kit::secondary_text(format!("Will save {path}")))
         })
@@ -370,8 +359,19 @@ fn card_view(
             ]
             .into_iter()
             .flatten(),
-        ))
-        .into_any_element()
+        ));
+    if card.sources.is_empty() && card.problems.is_empty() {
+        column = column
+            .child(kit::help(crate::lookup::OWN_NAMES_HELP))
+            .child(
+                kit::Button::quiet("world-copy-marker", crate::lookup::COPY_MARKER)
+                    .density(theme::Density::Read)
+                    .line_start()
+                    .hint(crate::world::model::NAMES_MARKER)
+                    .on_click(act_on(cx, CardAct::CopiedMarker)),
+            );
+    }
+    column.into_any_element()
 }
 
 /// A card's table file opens as a note link does (`markdown_view::send_note_link`):

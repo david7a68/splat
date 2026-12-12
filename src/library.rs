@@ -1991,8 +1991,7 @@ impl Library {
                             // Cannot be read before the list chooses a different file.
                             if self.section == Section::Unreadable
                                 && let Some(at) = reselected
-                                && self.open_note().is_some_and(|note| note.entry.is_some())
-                                && self.form == Form::Closed
+                                && self.reading().is_some()
                             {
                                 self.open_entry(at);
                             }

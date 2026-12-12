@@ -719,8 +719,8 @@ fn read_text(
 
 /// What the tile's body shows now: one state, moved only by [`body_state`].
 enum BodyState {
-    /// Two sections have the same name. Keep the file name beside the title.
-    Repeated { name: Option<String> },
+    /// Two sections have the same name. Open the whole note through its owner.
+    Repeated { note: NoteId, name: Option<String> },
     /// No note to show.
     Stop(Stop),
     /// The note has no such heading: `Add the heading` on a draft, when Splat can add it.
@@ -840,7 +840,10 @@ fn body_state(
             .as_ref()
             .is_some_and(|handle| handle.composing(window, cx));
     match found {
-        Resolved::Repeated if !composing => BodyState::Repeated { name },
+        Resolved::Repeated if !composing => BodyState::Repeated {
+            note: NoteId::Draft(draft),
+            name,
+        },
         Resolved::Missing { add } if !composing => BodyState::Missing {
             draft: true,
             add,
@@ -878,7 +881,10 @@ fn read_state(
         cx,
     );
     match found {
-        Resolved::Repeated => BodyState::Repeated { name: Some(name) },
+        Resolved::Repeated => BodyState::Repeated {
+            note: NoteId::Read(id),
+            name: Some(name),
+        },
         Resolved::Words(range) => BodyState::Read {
             text: read_text(root, key, id, index, at, cx),
             file: crate::lookup::NoteFile::of(&index.items[at].entry),
@@ -941,12 +947,15 @@ pub(super) fn view(
     let at = |what: &str| element(&room.key, what);
     match state {
         BodyState::Stop(stop) => stopped(root, &room.key, stop, cx),
-        BodyState::Repeated { name } => View {
+        BodyState::Repeated { note, name } => View {
             actions: named(name, window),
-            warning: None,
-            body: Body::Missing {
+            warning: Some(REPEATED.into()),
+            body: Body::Empty {
                 words: REPEATED.into(),
-                next: None,
+                action: match note {
+                    NoteId::Draft(NoteDraft::Session(_)) => Some(open_session(root, &room.key, cx)),
+                    _ => show_file(root, &room.key, &section.target),
+                },
             },
         },
         BodyState::Missing { draft, add, name } => {
@@ -1257,6 +1266,21 @@ pub(super) fn open_session(
             root.show_page(crate::Page::Sessions, cx);
         }))
         .into_any_element()
+}
+
+/// A saved path can omit the extension or use another case. Use the file the index found.
+fn show_file(root: &SplatRoot, id: &TabKey, target: &Target) -> Option<gpui::AnyElement> {
+    let Target::Note(path) = target else {
+        return None;
+    };
+    let index = root.app.lookup.index()?;
+    let file = &index.items[index.at_path(path)?].entry.path;
+    let path = root.app.campaigns.active_campaign()?.path.join(file);
+    Some(
+        kit::OpenFile::Show(path)
+            .footer_link(element(id, "show-file"), file)
+            .into_any_element(),
+    )
 }
 
 /// The body of a tile that shows no note.

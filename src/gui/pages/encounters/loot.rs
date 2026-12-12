@@ -23,6 +23,10 @@ struct Undo {
     after: Vec<String>,
     message: String,
     action: &'static str,
+    at: usize,
+    removed: usize,
+    added: usize,
+    removed_count: Option<String>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -43,7 +47,14 @@ pub struct LootState {
     editing: Option<(usize, u32)>,
     #[serde(skip)]
     focus_edit: std::cell::Cell<bool>,
+    /// The active field can show a valid quantity with its original spacing.
+    /// The line already holds the number. Recover unfinished words separately.
+    #[serde(skip_serializing)]
     count: Option<(usize, String)>,
+    #[serde(skip)]
+    before_count: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    invalid_counts: BTreeMap<usize, String>,
     #[serde(skip)]
     undo: Option<Undo>,
     #[serde(skip)]
@@ -64,8 +75,29 @@ impl LootState {
         self.reason = None;
     }
 
-    fn pending(&self) -> bool {
-        self.item_pending() || self.count.is_some() || self.editing.is_some() || !self.tables.idle()
+    pub(super) fn pending(&self) -> bool {
+        self.item_pending()
+            || !self.invalid_counts.is_empty()
+            || self.editing.is_some()
+            || !self.tables.idle()
+    }
+
+    fn finish_count(&mut self, at: usize) {
+        if self.count.take_if(|(row, _)| *row == at).is_some() {
+            self.before_count = None;
+        }
+    }
+
+    /// Existing rows after a removal, a roll replacement or Undo keep their own edits.
+    fn splice_counts(&mut self, at: usize, removed: usize, added: usize) {
+        self.count = None;
+        self.before_count = None;
+        let later = self.invalid_counts.split_off(&at);
+        for (row, words) in later {
+            if row >= at + removed {
+                self.invalid_counts.insert(row - removed + added, words);
+            }
+        }
     }
 
     fn show(&mut self, mode: Mode) {
@@ -98,6 +130,17 @@ pub(super) fn recover(
     if let Some(restored) = restored {
         for (key, mut list) in restored {
             if let Some(owner) = owners.get(&key) {
+                // Earlier drafts kept the focused field, even for an invalid count.
+                if let Some((row, words)) = list.count.take()
+                    && let Some(line) = list
+                        .cell
+                        .as_deref()
+                        .unwrap_or_else(|| page.encounter_loot())
+                        .get(row)
+                    && valid_count(&words, count_limit(&Loot::parse(line))).is_none()
+                {
+                    list.invalid_counts.insert(row, words);
+                }
                 list.draft = owner.clone();
                 lists.entry(key).or_insert(list);
             }
@@ -214,7 +257,14 @@ impl List {
             return false;
         }
         let before = lines.clone();
+        let at = replace.unwrap_or(lines.len());
+        let removed = usize::from(replace.is_some());
+        let added = rewards.len();
         if let Some(at) = replace {
+            if state.invalid_counts.contains_key(&at) {
+                state.reason = Some("Correct the roll count first.".into());
+                return false;
+            }
             if !state
                 .tables
                 .replace
@@ -234,11 +284,16 @@ impl List {
             } else {
                 ("Added to loot.", "Undo add loot")
             };
+            state.splice_counts(at, removed, added);
             state.undo = Some(Undo {
                 before,
                 after: lines.clone(),
                 message: message.into(),
                 action,
+                at,
+                removed,
+                added,
+                removed_count: None,
             });
         }
         state.reason = None;
@@ -290,6 +345,17 @@ impl List {
         }
         row
     }
+}
+
+fn count_limit(line: &Loot) -> u32 {
+    match line {
+        Loot::Roll { .. } => MAX_ROLLS,
+        Loot::Text(_) => loot_editor::MAX_QTY,
+    }
+}
+
+fn valid_count(words: &str, max: u32) -> Option<u32> {
+    words.trim().parse().ok().filter(|n| (1..=max).contains(n))
 }
 
 fn page_start(start: usize, len: usize) -> usize {
@@ -366,9 +432,12 @@ pub(super) fn list(
                 if let Some(undo) = state.undo.take()
                     && undo.after == *lines
                 {
+                    state.splice_counts(undo.at, undo.added, undo.removed);
+                    if let Some(words) = undo.removed_count {
+                        state.invalid_counts.insert(undo.at, words);
+                    }
                     *lines = undo.before;
                     state.editing = None;
-                    state.count = None;
                 }
             });
             cx.notify();
@@ -447,19 +516,20 @@ impl List {
             Some((_, n)) if n == 1 || line.trim().is_empty() => (n, line.to_owned()),
             _ => loot_editor::quantity(line),
         };
-        let (count, max, label) = match &parsed {
-            Loot::Roll { times, key } => (*times, MAX_ROLLS, format!("Rolls on {key}, {row_name}")),
-            Loot::Text(_) => (
-                qty,
-                loot_editor::MAX_QTY,
-                format!("Quantity for {row_name}"),
-            ),
+        let max = count_limit(&parsed);
+        let (count, label) = match &parsed {
+            Loot::Roll { times, key } => (*times, format!("Rolls on {key}, {row_name}")),
+            Loot::Text(_) => (qty, format!("Quantity for {row_name}")),
         };
         let shown_count = state
             .count
             .as_ref()
             .filter(|(i, _)| *i == at)
-            .map_or_else(|| count.to_string(), |(_, n)| n.clone());
+            .map(|(_, words)| words)
+            .or_else(|| state.invalid_counts.get(&at))
+            .cloned()
+            .unwrap_or_else(|| count.to_string());
+        let invalid = valid_count(&shown_count, max).is_none();
         let target = self.clone();
         row = row
             .child(
@@ -468,27 +538,38 @@ impl List {
                     .width(XXL + L)
                     .on_change(kit::on_edit(cx, move |root, words: &str| {
                         target.change(root, |lines, s| {
+                            let Some(line) = lines.get_mut(at) else {
+                                return;
+                            };
+                            // Never save the valid prefix of an invalid number (2 in 25).
+                            let Some(n) = valid_count(words, max) else {
+                                if let Some(before) = s.before_count.take() {
+                                    *line = before;
+                                }
+                                s.count = None;
+                                s.invalid_counts.insert(at, words.to_owned());
+                                return;
+                            };
+                            s.invalid_counts.remove(&at);
                             s.count = Some((at, words.to_owned()));
-                            if let Some(line) = lines.get_mut(at)
-                                && let Ok(n) = words.trim().parse::<u32>()
-                                && (1..=max).contains(&n)
-                            {
-                                *line = match Loot::parse(line) {
-                                    Loot::Roll { key, .. } => Loot::Roll { times: n, key }.line(),
-                                    Loot::Text(_) => loot_editor::with_quantity(
-                                        n,
-                                        &loot_editor::quantity(line).1,
-                                    ),
-                                };
-                            }
+                            s.before_count.get_or_insert_with(|| line.clone());
+                            *line = match Loot::parse(line) {
+                                Loot::Roll { key, .. } => Loot::Roll { times: n, key }.line(),
+                                Loot::Text(_) => {
+                                    loot_editor::with_quantity(n, &loot_editor::quantity(line).1)
+                                }
+                            };
                         })
                     }))
                     .on_blur(super::editor::on_key(
                         cx,
+                        self.update(move |s| s.finish_count(at)),
+                    ))
+                    .on_escape(super::editor::on_key(
+                        cx,
                         self.update(move |s| {
-                            if s.count.as_ref().is_some_and(|(i, _)| *i == at) {
-                                s.count = None;
-                            }
+                            s.finish_count(at);
+                            s.invalid_counts.remove(&at);
                         }),
                     )),
             )
@@ -496,6 +577,7 @@ impl List {
         let mut menu = Vec::new();
         match (parsed, catalog) {
             (Loot::Roll { key, .. }, _) if !editing => {
+                let blocked = invalid.then_some("Correct the roll count first.");
                 let table = catalog.and_then(|c| c.table(&key));
                 below = catalog.and_then(|_| match table {
                     Some(t) => t.fault(),
@@ -510,6 +592,7 @@ impl List {
                             .icon(icons::DICE)
                             .icon_after(icons::DOWN)
                             .name(format!("Table for {row_name}"))
+                            .blocked(blocked)
                             .on_click(kit::clicked(cx, self.open_roll(at, false))),
                     ),
                 );
@@ -518,6 +601,7 @@ impl List {
                         kit::Button::quiet(self.id(&format!("now:{at}")), "Roll now")
                             .density(Density::Read)
                             .name(format!("Roll {key} now for {row_name}"))
+                            .blocked(blocked)
                             .on_click(kit::clicked(cx, self.open_roll(at, true))),
                     );
                 } else if below.is_some() {
@@ -570,6 +654,7 @@ impl List {
                                         s.focus_edit.set(false);
                                         if lines.get(at).is_some_and(|l| l.trim().is_empty()) {
                                             lines.remove(at);
+                                            s.splice_counts(at, 1, 0);
                                         }
                                     }
                                 });
@@ -585,14 +670,19 @@ impl List {
                     if at < lines.len() {
                         let before = lines.clone();
                         let removed = lines.remove(at);
+                        let removed_count = state.invalid_counts.remove(&at);
+                        state.splice_counts(at, 1, 0);
                         state.undo = Some(Undo {
+                            at,
+                            removed_count,
+                            removed: 1,
+                            added: 0,
                             before,
                             after: lines.clone(),
                             message: format!("Removed {}.", loot_editor::plain(&removed)),
                             action: "Undo remove loot",
                         });
                         state.editing = None;
-                        state.count = None;
                     }
                 });
             })),
@@ -602,6 +692,9 @@ impl List {
             &row_name,
             menu,
         ));
-        kit::v_flex().child(row).children(below.map(reason))
+        kit::v_flex()
+            .child(row)
+            .children(invalid.then(|| reason(format!("Enter 1–{max}. Esc keeps {count}."))))
+            .children(below.map(reason))
     }
 }

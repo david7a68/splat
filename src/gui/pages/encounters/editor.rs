@@ -81,6 +81,7 @@ pub(super) fn render(
             cx,
         );
     }
+    super::common::guard_group_choices(root);
     let Some(view) = root.app.encounters.editor_frame(&active) else {
         return div().into_any_element();
     };
@@ -1404,7 +1405,7 @@ pub(super) fn search(
     )
 }
 
-/// Align the actions after the widest facts. Wrap below the facts when both cannot fit.
+/// Align Add at the right edge. Wrap below the facts when both cannot fit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ResultColumns {
     /// Space up to the action column, or the whole room when the actions wrap.
@@ -1493,24 +1494,25 @@ pub(super) fn results_columns(
             width
         }
     };
-    // The widest action: `Add`, blocked, with the quiet `Open in World` beside it
-    // (`creature_actions_width`), so a row whose action changes keeps the column where it was.
-    let action = button_width(window, "Add")
-        + S
-        + kit::measure::width(window, Type::Strong, "Open in World")
-        + S * 2.0;
-    // The results keep the scroll bar's lane whether or not the bar shows.
-    let room = room - crate::gui::theme::SCROLL_BAR_WIDTH;
-    if widest + L + action > room + px(0.5) {
-        ResultColumns {
-            facts: room.max(px(0.0)),
-            wrapped: true,
-        }
+    // Adding a named NPC changes Add to In roster. Keep room for either, but reserve
+    // the repair button only while the ranking includes an unavailable NPC.
+    let button = button_width(window, "Add");
+    let action = if add.has_unavailable {
+        button + S + kit::measure::width(window, Type::Strong, "Open in World") + S * 2.0
     } else {
-        ResultColumns {
-            facts: widest,
-            wrapped: false,
-        }
+        button.max(
+            kit::measure::icon_width(window, Type::Small, icons::OK)
+                + XS
+                + kit::measure::width(window, Type::Small, "In roster"),
+        )
+    };
+    // The list keeps its focus border and scroll lane even while neither shows.
+    let room = room - crate::gui::theme::SCROLL_BAR_WIDTH - crate::gui::theme::FOCUS_WIDTH * 2.0;
+    let facts = room - L - action;
+    let wrapped = widest > facts + px(0.5);
+    ResultColumns {
+        facts: if wrapped { room.max(px(0.0)) } else { facts },
+        wrapped,
     }
 }
 
@@ -1775,8 +1777,8 @@ fn result_id(result: &ResultRow) -> String {
 }
 
 /// One result: its name (it opens the entry in Lookup) and stats, or why it cannot be added,
-/// then Add (with `Open in World` when it cannot), or `In roster`. The action starts `L` after
-/// the widest facts, or on a line of its own under the facts when the columns wrap.
+/// then Add (with `Open in World` when it cannot), or `In roster`. All Add buttons line up,
+/// including when the actions wrap under the facts.
 fn result_row(
     row: &ResultRow,
     (status, columns, roster): (bool, ResultColumns, Roster),
@@ -1905,6 +1907,8 @@ fn result_row(
             .flex_row()
             .items_center()
             .gap(L)
+            // The repair slot, when present, follows Add even on rows that leave it empty.
+            .when(!status, |row| row.justify_between())
             .child(facts)
             .child(div().flex_none().child(action))
             .into_any_element()

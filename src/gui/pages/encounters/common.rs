@@ -27,6 +27,22 @@ pub(super) fn save_button(page: &Encounters, target: SaveTarget, primary: bool) 
     }
 }
 
+/// Check the form keys both when drawing actions and at the press. A keyboard
+/// action can arrive before the next frame or draft checkpoint.
+pub(super) fn guard_group_choices(root: &mut SplatRoot) {
+    let state = &root.pages.encounters;
+    root.app.encounters.guard_group_choices(|key| {
+        state
+            .other_effects
+            .get(key)
+            .is_some_and(|words| !words.is_empty())
+            || state
+                .loot
+                .get(&super::change_loot_key(key))
+                .is_some_and(super::loot::LootState::pending)
+    });
+}
+
 /// Run `act` on the page's state with the active campaign and the state context, in a pass of its
 /// own (`StateContext::begin_pass`), for the state methods that start a read in the background.
 /// Nothing runs with no campaign.
@@ -34,6 +50,7 @@ pub(super) fn with_page(
     root: &mut SplatRoot,
     act: impl FnOnce(&mut Encounters, &StateContext, &Campaign, &Campaigns),
 ) {
+    guard_group_choices(root);
     let SplatRoot { app, ctx, .. } = root;
     let Some(active) = app.campaigns.active_campaign() else {
         return;

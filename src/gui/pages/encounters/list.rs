@@ -655,8 +655,17 @@ fn run_items(row: &RunRow) -> Vec<RowItem> {
 }
 
 fn ready_items(row: &ReadyRow) -> Vec<RowItem> {
-    vec![
+    let mut items = ready_more(row);
+    items.insert(
+        0,
         RowItem::new("Edit encounter", ListAction::Edit(row.path.clone())),
+    );
+    items
+}
+
+/// The detail pane already offers Edit beside its menu.
+fn ready_more(row: &ReadyRow) -> Vec<RowItem> {
+    vec![
         RowItem::new("Duplicate", ListAction::Duplicate(row.path.clone())),
         // Where Remove cannot act, it says why in its place (T6).
         RowItem::new("Remove", ListAction::RemoveEncounter(row.path.clone()))

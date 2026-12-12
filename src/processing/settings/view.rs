@@ -136,6 +136,15 @@ pub enum Recorder {
     },
 }
 
+/// Confirmation belongs to this particular key, even after a replacement for the same service.
+#[derive(Clone, PartialEq, Eq)]
+pub struct KeyRemoval {
+    slot: KeySlot,
+    revision: u64,
+    pub label: String,
+    pub temporary: bool,
+}
+
 /// One API key's row, as a page shows it.
 pub struct KeyView {
     pub typing: String,
@@ -143,7 +152,8 @@ pub struct KeyView {
     pub held: bool,
     pub fits: bool,
     /// `Remove speech key (OpenAI)`.
-    pub remove: Option<String>,
+    pub remove: Option<KeyRemoval>,
+    pub retry: Option<&'static str>,
     pub revision: u64,
     pub pending: Option<&'static str>,
     pub blocked: Option<&'static str>,
@@ -475,7 +485,12 @@ impl ProcessingSettings {
                 .map_or("unknown service", |service| {
                     key_service_name(service.provider, &service.address)
                 });
-                Some(format!("Remove {slot_word} key ({owner})"))
+                Some(KeyRemoval {
+                    slot,
+                    revision: field.revision,
+                    label: format!("Remove {slot_word} key ({owner})"),
+                    temporary: matches!(state, KeyState::Held(..)),
+                })
             }
         };
         let blocked = pending.or_else(|| {
@@ -494,6 +509,11 @@ impl ProcessingSettings {
             held: state.held().is_some(),
             fits,
             remove,
+            retry: match state {
+                KeyState::Held(..) if fits && field.typing.is_empty() => Some("Retry saving"),
+                KeyState::Unavailable(_) => Some("Check again"),
+                _ => None,
+            },
             pending,
             blocked,
             for_another,
@@ -550,16 +570,40 @@ impl ProcessingSettings {
         let field = self.field(slot);
         let key = ProcessingKey::new(service, field.typing.trim());
         field.clear();
-        field.state = KeyState::Saving(
+        field.state = Self::saving_key(key, ctx);
+    }
+
+    fn saving_key(key: ProcessingKey, ctx: &StateContext) -> KeyState {
+        KeyState::Saving(
             key.clone(),
             KeyState::task(ctx, move || credentials::save_key(&key)),
-        );
+        )
+    }
+
+    pub fn retry_key(&mut self, slot: KeySlot, ctx: &StateContext) {
+        if self.key_view(slot).retry.is_none() {
+            return;
+        }
+        let field = self.field(slot);
+        field.revision += 1;
+        field.state = match &field.state {
+            KeyState::Held(key, _) => Self::saving_key(key.clone(), ctx),
+            KeyState::Unavailable(_) => KeyState::check(slot, ctx),
+            _ => return,
+        };
+    }
+
+    pub fn confirm_removal(&mut self, removal: &KeyRemoval, ctx: &StateContext) {
+        if self.key_view(removal.slot).remove.as_ref() == Some(removal) {
+            self.remove_key(removal.slot, ctx);
+        }
     }
 
     /// Removing a temporary key must not delete an older, different key
     /// that might still be in the keyring after a failed replacement.
-    pub fn remove_key(&mut self, slot: KeySlot, ctx: &StateContext) {
+    pub(super) fn remove_key(&mut self, slot: KeySlot, ctx: &StateContext) {
         let field = self.field(slot);
+        field.revision += 1;
         let owner = match &field.state {
             KeyState::Held(..) => {
                 field.state = KeyState::check(slot, ctx);

@@ -33,7 +33,7 @@ pub(super) fn pane(
                     .on_click(act(cx, ListAction::Run(row.path.clone()))),
                 )
                 .child(edit(&row.path, cx))
-                .child(more(&row.path, &row.name, ready_items(row), cx));
+                .child(more(&row.path, &row.name, ready_more(row), cx));
             if row.go_to_run {
                 line = line.child(
                     kit::Button::quiet("ledger-back-to-run", "Go to the run")

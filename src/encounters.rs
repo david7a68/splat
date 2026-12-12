@@ -916,6 +916,9 @@ struct Draft {
     /// The groups that belong to this encounter. They are built here and saved with it.
     groups: Vec<GroupDraft>,
     deleted_groups: Vec<GroupDraft>,
+    /// A member form that would disappear when Save moves its group.
+    #[serde(skip)]
+    pending_move: Option<String>,
     /// Whether those groups have been read. A new encounter has none to read.
     groups_read: bool,
     /// The group that takes what the search adds, by its path. With none, the roster does.
@@ -978,6 +981,7 @@ impl Draft {
             flags: Vec::new(),
             groups: Vec::new(),
             deleted_groups: Vec::new(),
+            pending_move: None,
             groups_read: true,
             add_to: None,
             focus_group: None,
@@ -1029,6 +1033,7 @@ impl Draft {
             flags: entry.flags.clone(),
             groups: Vec::new(),
             deleted_groups: Vec::new(),
+            pending_move: None,
             groups_read: false,
             add_to: None,
             focus_group: None,
@@ -1109,6 +1114,14 @@ impl Draft {
                     .or_else(|| at_key(before).map(|at| at + 1))
                     .unwrap_or((*index).min(roster.len()));
                 roster.insert(at, (**slot).clone());
+            }
+            DraftUndo::CopiedGroup { key, .. } => {
+                if let Some(at) = self.groups.iter().position(|g| g.results_key() == *key) {
+                    let group = self.groups.remove(at);
+                    self.add_to.take_if(|path| path.as_str() == group.path());
+                    self.focus_group
+                        .take_if(|path| path.as_str() == group.path());
+                }
             }
             DraftUndo::RemovedGroup { index, group } => self.undo_removed_group(*index, group),
             DraftUndo::MovedGroup { key, from, .. } => {
@@ -1263,6 +1276,9 @@ impl Draft {
     }
     /// Write the draft: `Refused` when its check against a read made now finds a fault.
     fn save(&mut self, campaign: &Campaign, modules: &[Module]) -> Result<(), ActFault> {
+        if let Some(reason) = &self.pending_move {
+            return Err(reason.clone().into());
+        }
         self.recovery.check(
             &campaign.path,
             &mut self.path,
@@ -3296,7 +3312,7 @@ thread_local! {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DraftResult {
     Added,
-    RemovedGroup,
+    Group,
     Replacement,
     RemovedRow,
 }
@@ -3329,6 +3345,11 @@ enum DraftUndo {
     Added {
         name: String,
         rows: Vec<Slot>,
+    },
+    CopiedGroup {
+        key: Uuid,
+        name: String,
+        untouched: std::sync::Weak<()>,
     },
     /// A group deleted here or lost from disk.
     RemovedGroup {
@@ -3368,7 +3389,9 @@ impl DraftUndo {
     fn kind(&self) -> DraftResult {
         match self {
             Self::Added { .. } => DraftResult::Added,
-            Self::RemovedGroup { .. } | Self::MovedGroup { .. } => DraftResult::RemovedGroup,
+            Self::CopiedGroup { .. } | Self::RemovedGroup { .. } | Self::MovedGroup { .. } => {
+                DraftResult::Group
+            }
             Self::Replacement { .. } => DraftResult::Replacement,
             Self::RemovedRow { .. } => DraftResult::RemovedRow,
         }
@@ -3379,7 +3402,7 @@ impl DraftUndo {
             Self::Added { rows, .. } => Some(rows[0].key.clone()),
             Self::RemovedRow { slot, .. } => Some(slot.key.clone()),
             Self::RemovedGroup { group, .. } => Some(group.results_key().to_string()),
-            Self::MovedGroup { key, .. } => Some(key.to_string()),
+            Self::CopiedGroup { key, .. } | Self::MovedGroup { key, .. } => Some(key.to_string()),
             Self::Replacement { .. } => None,
         }
     }
@@ -3388,6 +3411,7 @@ impl DraftUndo {
         match self {
             Self::Added { rows, .. } => rows.iter().all(|row| draft.setup.roster.contains(row)),
             Self::Replacement { after, .. } => *after == draft.setup.roster,
+            Self::CopiedGroup { untouched, .. } => untouched.strong_count() > 0,
             Self::MovedGroup { watch, .. } => watch.alive(),
             Self::RemovedGroup { .. } | Self::RemovedRow { .. } => true,
         }
@@ -3398,6 +3422,13 @@ impl DraftUndo {
     fn outcome(&self) -> design::outcome::KeptOutcome<FooterPress> {
         use design::outcome::{KeptOutcome, Notice, Said, UndoStep, Verb};
         match self {
+            Self::CopiedGroup { name, .. } => {
+                Said::new(crate::sentence!("Copied {} for later.", name))
+                    .undo(
+                        UndoStep::of(Verb::Copy, name.clone()).pressed_as(FooterPress::UndoEditor),
+                    )
+                    .into()
+            }
             Self::MovedGroup {
                 name, destination, ..
             } => {
@@ -3499,6 +3530,7 @@ struct Duplicated {
     bytes: Vec<u8>,
     name: String,
     from: String,
+    groups_left: usize,
 }
 
 /// Whose removal a `KeptResult::Removed` is: the removed note's id (`Encounters::removed`). A
@@ -5911,6 +5943,7 @@ impl Encounters {
                     bytes: editor.baseline.clone().into_bytes(),
                     name: editor.fields.name.trim().to_owned(),
                     from: String::new(),
+                    groups_left: 0,
                 };
                 self.creature_saved(active, modules);
                 self.fail_with(warning);
@@ -6406,11 +6439,16 @@ impl Encounters {
             // V6: a finished change has the success tone. Its name tells two removals' Undos
             // apart.
             KeptResult::Duplicated(id) => {
-                let (name, from) = self
-                    .duplicated
-                    .get(&id)
-                    .map_or(("", ""), |made| (made.name.as_str(), made.from.as_str()));
-                Said::new(crate::sentence!("Made {} from {}.", name, from))
+                let (name, from, groups) = self.duplicated.get(&id).map_or(("", "", 0), |made| {
+                    (made.name.as_str(), made.from.as_str(), made.groups_left)
+                });
+                let made = crate::sentence!("Made {} from {}.", name, from);
+                let words = match groups {
+                    0 => made,
+                    1 => made.then(crate::sentence!("One group stayed with the original.")),
+                    n => made.then(crate::sentence!("{} groups stayed with the original.", n)),
+                };
+                Said::new(words)
                     .undo(
                         UndoStep::of(Verb::Copy, "encounter")
                             .tell_apart(name)
@@ -7146,6 +7184,7 @@ impl Encounters {
                                 bytes: copy.into_bytes(),
                                 name,
                                 from: source.name.clone(),
+                                groups_left: snapshot.groups.for_encounter(source.id).count(),
                             },
                             warning,
                         ));

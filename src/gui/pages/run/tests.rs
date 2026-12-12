@@ -973,6 +973,7 @@ fn encounter_run_setup() {
             "keep AC beside the names at {w} px, setup {setup:?}, live {live:?}"
         );
         wide.click_through(&["Run options", "End encounter…", "id:run-end-confirm"]);
+        assert!(wide.shows_text("No outcome recorded"));
         wide.capture(&format!("encounter-run__12f-ended-columns__{w}x{h}"));
         let close = wide.expect_unclipped("Close run");
         assert!(
@@ -1126,6 +1127,7 @@ fn run_end_undo_and_close() {
         shell.read_run(|run| run.state.phase.clone()),
         Phase::Ended { outcome } if outcome == "Fled"
     ));
+    assert!(shell.shows_text("Outcome: Fled"));
     shell.expect_bounds("Back to Encounters", "leave the result open");
     shell.capture("run-continue__02-ended-undo-is-the-way-on__1200x800");
     // The ended view says the fight's XP line, as Add rewards counts it, with nothing to enter.
@@ -1317,22 +1319,26 @@ fn run_loot() {
     // The fixture's run with loot, by name: the first saved run depends on when the list is read.
     open_saved(&mut shell, crate::fixtures::RUN_VAULT);
     shell.capture("run-loot__01-loot-on-the-card__1200x800");
+    shell.update_app(|app| {
+        let run = app.encounters.run_mut().unwrap();
+        run.setup_details.push_str("\n- Roll missing\n");
+    });
     shell.click_through(&["Run options", "End encounter…", "id:run-end-confirm"]);
     shell.capture("run-loot__02-ended-with-loot__1200x800");
+    // Two rolls for the encounter and one for the guard. The missing table waits.
     let unrolled = shell.read_run(|run| {
         let holders: Vec<_> = run.holders().into_iter().filter(|h| h.open).collect();
         run.unrolled(&holders).len()
     });
-    assert!(unrolled > 0, "the ended fight has loot to roll");
-    if unrolled > 1 {
-        shell.click(&format!("Roll all {unrolled}"));
-    } else {
-        shell.click("Roll");
-    }
-    assert!(
-        shell.read_app(|app| !app.encounters.run().unwrap().state.loot.is_empty()),
-        "the loot is rolled"
-    );
+    assert_eq!(unrolled, 2);
+    assert!(shell.shows_text("2 lines to roll"));
+    shell.expect_unclipped("Roll all");
+    shell.click("Roll all");
+    shell.read_run(|run| {
+        assert_eq!(run.state.loot.len(), unrolled);
+        assert_eq!(run.state.loot.values().map(Vec::len).sum::<usize>(), 3);
+    });
+    shell.expect_no_target("Roll all", "only the missing table is left");
     shell.capture("run-loot__03-loot-rolled__1200x800");
     shell.click("Veilglass Lantern");
     assert!(shell.lookup_open(), "a reward opens beside the result");
@@ -1349,6 +1355,44 @@ fn run_loot() {
         close.bottom() <= undo.top() && undo.top() == resume.top() && undo.right() <= resume.left(),
         "give the ended title room beside Lookup: {close:?} {undo:?} {resume:?}"
     );
+    shell.click("Undo: 3 loot rolls");
+    assert!(shell.read_run(|run| run.ended() && run.state.loot.is_empty()));
+    assert!(shell.shows_text("2 lines to roll"));
+}
+
+#[test]
+fn run_loot_only_standing() {
+    let mut shell = Shell::sized("run-loot", Seed::Loot, 960., 1080.);
+    open_saved(&mut shell, crate::fixtures::RUN_VAULT);
+    shell.update_app(|app| app.encounters.run_mut().unwrap().setup_details.clear());
+    shell.click("Vault Guard");
+    shell.type_text("+1");
+    shell.press("enter");
+    shell.click_through(&["Run options", "End encounter…", "id:run-end-confirm"]);
+    shell.update(|_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("Keep this".into()));
+    });
+    shell.expect_unclipped("Copy loot");
+    shell.click("Copy loot");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("Keep this"));
+    assert!(!shell.shows_text("Loot copied."));
+    shell.screen_reader();
+    assert_eq!(
+        shell.accessible("Button", "Copy loot")["description"],
+        "Creatures still standing keep their unrolled loot."
+    );
+    shell.click("1 creature still carries loot");
+    shell.capture("run-loot__08-standing__960x1080");
+    shell.click_through(&["Roll gems for Vault Guard", "Copy loot"]);
+    let line = crate::encounter_run::loot::place("actor_guard", 1);
+    let gem = shell.read_run(|run| run.state.loot[&line][0].text.clone());
+    let copied = format!("**Vault Guard**\n- {gem}");
+    assert_eq!(shell.clipboard_text().unwrap(), copied);
+    assert!(shell.shows_text("Loot copied."));
+    shell.click("id:run-undo");
+    assert!(!shell.shows_text("Loot copied."));
+    shell.click("Copy loot");
+    assert_eq!(shell.clipboard_text().unwrap(), copied);
 }
 
 /// The fixture's saved run, signed in, with the party's sheets read.

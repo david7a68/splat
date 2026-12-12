@@ -8,7 +8,7 @@ use crate::gui::theme::{
     FORM_WIDTH, L, PANEL_MIN_WIDTH, S, SCROLL_BAR_WIDTH, Type, XL, XS, colors,
 };
 use crate::gui::{SplatRoot, icons};
-use crate::processing::settings::view::{Prompt, Recorder, Setting};
+use crate::processing::settings::view::{KeyRemoval, Prompt, Recorder, Setting};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
 
 /// The tab's own GPUI state.
@@ -16,6 +16,7 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div,
 pub struct State {
     /// `Transcript and summary instructions` is open.
     pub(crate) prompts_open: bool,
+    removal: Option<KeyRemoval>,
 }
 
 pub(super) fn render(
@@ -72,7 +73,49 @@ pub(super) fn render(
     ) {
         pane = pane.footer(line);
     }
-    pane.into_any_element()
+    div()
+        .size_full()
+        .child(pane)
+        .children(remove_dialog(root, cx))
+        .into_any_element()
+}
+
+fn remove_dialog(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+    let removal = root.pages.settings.recording.removal.clone()?;
+    let detail = if removal.temporary {
+        "Splat will forget the temporary key. An older saved key may become available again."
+    } else {
+        "Splat will remove this key from this computer. You will need to paste it again to use it."
+    };
+    Some(
+        kit::Dialog::new("remove-processing-key", format!("{}?", removal.label))
+            .child(kit::body_text(detail))
+            .destructive(
+                Button::destructive("remove-key-confirm", "Remove key").on_click(kit::clicked(
+                    cx,
+                    move |root| {
+                        let pending = &mut root.pages.settings.recording.removal;
+                        if pending.as_ref() == Some(&removal) {
+                            *pending = None;
+                            root.app.processing.confirm_removal(&removal, &root.ctx);
+                        }
+                    },
+                )),
+            )
+            .action(
+                Button::secondary("remove-key-cancel", "Cancel").on_click(kit::clicked(
+                    cx,
+                    |root| {
+                        root.pages.settings.recording.removal = None;
+                    },
+                )),
+            )
+            .on_escape(super::act(cx, |root, _, cx| {
+                root.pages.settings.recording.removal = None;
+                cx.notify();
+            }))
+            .into_any_element(),
+    )
 }
 
 /// Share the same column edges above and below the scroll. A side panel can leave room for
@@ -341,8 +384,20 @@ fn key_row(
         .child(kit::secondary_text("API key"))
         .child(line);
     if key.not_kept.is_none() {
-        if let Some(reason) = key.pending.or(key.blocked.filter(|_| show_save)) {
+        if let Some(words) = key.pending {
+            block = block.child(kit::status(&kit::Status::new(
+                icons::BUSY,
+                words,
+                c.connection.busy,
+            )));
+        } else if let Some(reason) = key.blocked.filter(|_| show_save) {
             block = block.child(kit::secondary_text(reason));
+        } else if !empty && key.saved && key.fits {
+            block = block.child(kit::status(&kit::Status::new(
+                icons::WARN,
+                "Replacement key not saved.",
+                c.result.warning,
+            )));
         } else if key.saved && key.fits {
             block = block.child(kit::status(&kit::Status::new(
                 icons::OK,
@@ -358,21 +413,35 @@ fn key_row(
         column = column.child(Message::new(Tone::Warning, words).small());
     }
     if let Some(words) = key.not_kept {
-        column = column.child(Message::new(Tone::Error, words).small());
+        let words = if key.retry.is_none() && !key.held {
+            format!("{words} The key may still be saved. Try removing it again.")
+        } else {
+            words
+        };
+        let mut message = Message::new(Tone::Error, words).small();
+        if let Some(retry) = key.retry {
+            message = message.action(
+                Button::secondary(format!("{id}-retry"), retry)
+                    .name(format!("{retry}: {label}"))
+                    .on_click(kit::clicked(cx, move |root| {
+                        root.app.processing.retry_key(slot, &root.ctx);
+                    })),
+            );
+        }
+        column = column.child(message);
     }
     if let Some(remove) = key.remove {
         // Tab to Remove shows the key's state with its action, clear of the footer.
         let id = gpui::ElementId::Name(format!("{id}-remove").into());
         let handle = kit::focus::own_handle(&id, window, cx);
         let reveal = kit::focus::due(&handle, window, cx);
-        let button = Button::quiet(id, remove.clone())
+        let button = Button::quiet(id, remove.label.clone())
             .track(&handle)
             .line_start()
             .fit()
-            .name(format!("{remove}: {label}"))
+            .name(format!("{}: {label}", remove.label))
             .on_click(kit::clicked(cx, move |root| {
-                let SplatRoot { app, ctx, .. } = root;
-                app.processing.remove_key(slot, ctx);
+                root.pages.settings.recording.removal = Some(remove.clone());
             }));
         column = column
             .child(button)

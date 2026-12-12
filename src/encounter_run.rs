@@ -8850,6 +8850,7 @@ mod tests {
         let (remote, _) = remote_identity(&run.state.participants[0]).unwrap();
         let sheet = serde_json::json!({
             "id": 11,
+            "inspiration": true,
             "removedHitPoints": 3,
             "temporaryHitPoints": 3,
             "deathSaves": {"successCount": 1, "failCount": 0},
@@ -8870,6 +8871,17 @@ mod tests {
         assert_eq!(run.syncs[&0].state(), SyncState::ReadOnly);
         assert_eq!(run.state.participants[0].hp(), Some(10));
         assert!(run.close_block().is_none());
+        run.syncs
+            .get_mut(&0)
+            .unwrap()
+            .set_group("inspiration", serde_json::json!({"inspiration": false}));
+        assert_eq!(run.syncs[&0].values()["inspiration"]["inspiration"], false);
+        assert!(
+            !run.pending_sync(),
+            "a read-only sheet has no write to finish"
+        );
+        assert!(run.sync_loss().is_none());
+        assert!(run.closes_without_asking());
     }
     #[test]
     fn keeping_the_party_synced_is_saved_and_older_saves_load_with_it_off() {

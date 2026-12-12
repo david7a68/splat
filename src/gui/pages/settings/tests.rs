@@ -811,7 +811,29 @@ fn recording_services_fit_the_page() {
         shell.press("tab");
         shell.expect_unclipped(remove);
         shell.capture(&format!("settings-recording__08-saved-key__{w}x{h}"));
+        shell.type_in("Transcript and summary API key", "second");
+        let unsaved = shell.shows_text("Replacement key not saved.")
+            && !shell.shows_text("Saved on this computer.");
+        shell.press("ctrl-a");
+        shell.press("backspace");
         shell.click(remove);
+        let confirm = "Remove key";
+        assert_eq!(
+            (unsaved, shell.has_target(confirm)),
+            (true, true),
+            "distinguish a replacement and ask before removal"
+        );
+        assert!(shell.shows_text("Remove transcript and summary key (Anthropic)?"));
+        shell.expect_unclipped(confirm);
+        shell.expect_unclipped("Cancel");
+        shell.capture(&format!("settings-recording__09-remove-key__{w}x{h}"));
+        for key in ["enter", "escape"] {
+            shell.press(key);
+            shell.expect_no_target(confirm, "the safe action keeps the key");
+            assert!(shell.read_app(|app| app.processing.has_key(KeySlot::Llm)));
+            shell.click(remove);
+        }
+        shell.click(confirm);
         assert!(shell.poll_until(200, |shell| shell.read_app(|app| {
             let key = app.processing.key_view(KeySlot::Llm);
             key.pending.is_none() && key.remove.is_none()

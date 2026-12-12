@@ -7,7 +7,7 @@ use super::{
     PLAN_BESIDE_NOTE_FROM, PLAN_MAX_WIDTH, PLAN_WIDTH, TWO_COLUMNS_FROM, footer, with_plan,
 };
 use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::sessions::page::gpui_facade::{RecordControl, RecordLine};
+use crate::sessions::page::gpui_facade::{LastTimeView, RecordControl, RecordLine};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, prelude::*, px,
 };
@@ -126,7 +126,15 @@ pub(super) fn render(
             .child(kit::secondary_text(reason))
     });
     let record_line = record_line(root, cx);
-    let last_time = last_time(root, edge, window, cx);
+    let last = with_plan(root, |sessions, _, book, plan| {
+        sessions.gv_last_time(book, plan)
+    })
+    .flatten();
+    let carry = matches!(
+        last.as_ref().and_then(|last| last.carry.as_ref()),
+        Some(Ok((1.., _)))
+    );
+    let last_time = last.and_then(|last| last_time(root, last, edge, window, cx));
 
     let previous = match root.pages.sessions.planner.pane {
         Pane::Previous(owner)
@@ -184,6 +192,11 @@ pub(super) fn render(
             root.app.sessions.gv_set_tab(tab);
         },
     ));
+    let tabs = if title_on_own_line {
+        tabs.small()
+    } else {
+        tabs
+    };
     let spare = width - edge - super::note::splitter_gutter() - L;
     let right_plan = expanded
         && spare
@@ -300,7 +313,7 @@ pub(super) fn render(
                         div()
                             .size_full()
                             .track_focus(&focus)
-                            .child(super::plan::render(root, false, window, cx))
+                            .child(super::plan::render(root, false, carry, window, cx))
                     };
                 let left = if expanded {
                     super::planner::outline(root, cx)
@@ -357,7 +370,7 @@ pub(super) fn render(
                 div()
                     .size_full()
                     .track_focus(&plan_focus)
-                    .child(super::plan::render(root, true, window, cx))
+                    .child(super::plan::render(root, true, carry, window, cx))
                     .into_any_element()
             }
             Shown::Note if expanded => kit::v_flex()
@@ -465,7 +478,7 @@ fn details(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                 })
             });
     kit::h_flex()
-        .gap(L)
+        .gap(S)
         .children(menu)
         .children(status)
         .child(
@@ -590,14 +603,12 @@ pub(super) fn record_line(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> 
 /// `Last time: <link> — <first line>`, and `Carry over` while this session is prepared.
 fn last_time(
     root: &mut SplatRoot,
+    last: LastTimeView,
     width: Pixels,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let c = colors();
-    let last = with_plan(root, |sessions, _, book, plan| {
-        sessions.gv_last_time(book, plan)
-    })??;
     let id = last.id;
     let owner = root.app.sessions.gv_selected()?;
     let opened = matches!(root.pages.sessions.planner.pane, Pane::Previous(id) if id == owner);
@@ -624,11 +635,16 @@ fn last_time(
             root.app.sessions.gv_open_session(id);
         }));
     let carry = last.carry.map(|carry| {
-        let mut button = kit::Button::quiet("carry-over", "Carry over").density(Density::Read);
-        match carry {
-            Ok(hover) => button = button.hint(hover),
-            Err(reason) => button = button.blocked(Some(reason)),
-        }
+        let button = |label: String| {
+            kit::Button::quiet("carry-over", label)
+                .name("Carry over")
+                .density(Density::Read)
+        };
+        let button = match carry {
+            Ok((0, hover)) => button("Carry over".into()).hint(hover),
+            Ok((count, hover)) => button(format!("Carry over {count}")).hint(hover),
+            Err(reason) => button("Carry over".into()).blocked(Some(reason)),
+        };
         button.on_click(cx.listener(move |root, _, _, cx| {
             with_plan(root, |sessions, _, book, plan| {
                 sessions.gv_carry_over(id, plan, book);

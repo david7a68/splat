@@ -1271,14 +1271,18 @@ impl CombatSync {
     /// Closing loses these edits even while sync is on. Between a restart and the first
     /// read they live in `unsent`, until the sheet confirms them or shows a conflict.
     pub fn unsent_only_here(&self) -> bool {
-        !self.unsent.is_empty() || self.only_here().next().is_some()
+        self.unsent_keys().next().is_some()
     }
     pub fn unsent_group_names(&self) -> Vec<String> {
+        self.unsent_keys().map(|key| self.group_name(key)).collect()
+    }
+    fn unsent_keys(&self) -> impl Iterator<Item = &String> {
+        // Changes for a read-only character belong to this fight. There is no
+        // pending write that the DM could finish by waiting for sync.
         self.unsent
             .keys()
             .chain(self.only_here().map(|(key, _)| key))
-            .map(|key| self.group_name(key))
-            .collect()
+            .take_while(|_| !self.read_only())
     }
     pub fn hp_conflicts_only(&self) -> bool {
         self.blocked.keys().all(|key| key == "hp")

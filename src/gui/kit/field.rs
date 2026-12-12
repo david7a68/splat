@@ -444,6 +444,8 @@ impl RenderOnce for TextField {
             frame = frame.on_key_down(move |event, window, cx| {
                 if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
                     enter(window, cx);
+                    // A handled Enter must not also replace selected text with a newline.
+                    cx.stop_propagation();
                 }
             });
         }

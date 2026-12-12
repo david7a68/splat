@@ -1399,6 +1399,11 @@ fn session_carry_over_offered() {
     new_session(&mut shell, "The Crossing");
     shell.capture("session-carry-over__01-carry-over-offered__1200x800");
     shell.expect_bounds("Carry over", "a prepared session offers Carry over");
+    shell.expect_unclipped("Carry over 2");
+    assert!(
+        shell.has_text(|line| line.contains("Choose Carry over")),
+        "the empty plan points to the carry action"
+    );
     // `Carry over` follows the preview's words on the Last time line, not the line's far end.
     let preview = shell.update(|_, window, _| {
         crate::gui::pages::trackers::measure::width(
@@ -1436,6 +1441,8 @@ fn session_carry_over_offered() {
             "## Recap of last time\n\n![[My missing session#What happened]]\n",
         ),
     );
+    shell.settle();
+    shell.expect_unclipped("Carry over 1");
     shell.click("Carry over");
     let carried = note_words(&mut shell);
     assert!(
@@ -3045,6 +3052,15 @@ fn plan_scene_add_and_tick() {
     let mut shell = Shell::new("session-plan-scene", Seed::Campaign);
     shell.block_campaign_drafts();
     new_session_on_page(&mut shell, TITLE);
+    let first = shell.expect_unclipped("Add a fight");
+    for action in ["Add a group", "Add a scene", "Add Long rest", "More to add"] {
+        let button = shell.expect_unclipped(action);
+        assert_eq!(
+            first.center().y,
+            button.center().y,
+            "{action} stays on the Add line"
+        );
+    }
     // A new session starts in the plan: Enter opens the Add strip's Fight.
     shell.press("enter");
     shell.expect_bounds("New encounter", "the keyboard is on the plan's Fight");
@@ -8260,6 +8276,16 @@ fn planner_and_play_keep_different_places() {
             shell.lookup_open(),
             "the lock holds Lookup through a scene change"
         );
+        if width == 960. {
+            let play = shell.expect_unclipped("Play session");
+            let templates = shell.expect_unclipped("Templates");
+            let note = shell.expect_unclipped("id:session-tabs-Note");
+            let recordings = shell.expect_unclipped("id:session-tabs-Recordings");
+            assert!(
+                play.center().y == templates.center().y && note.top() == recordings.top(),
+                "the page actions and the tabs each keep one row beside Lookup"
+            );
+        }
         shell.capture(&format!("planner__04-lookup__{dims}"));
         shell.click("Keep Lookup open");
         shell.click("Crossing");

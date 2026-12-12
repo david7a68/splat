@@ -411,7 +411,10 @@ fn header(
         .gap(S + theme::XS)
         .flex_none()
         .child(kit::text(Type::Title, c.text, title).whitespace_nowrap());
-    if let Some(context) = context {
+    // The narrow session view keeps the count beside its link to all sessions.
+    if let Some(context) = context
+        && (width >= TWO_COLUMNS_FROM || templates || in_form || list_alone)
+    {
         heading = heading.child(kit::secondary_text(context).whitespace_nowrap());
     }
     kit::v_flex()
@@ -516,7 +519,9 @@ fn notes_view(
         }
         let form_open = sessions.gv_form_open();
         let back = (!form_open).then(|| {
-            kit::Button::quiet("session-all", "All sessions")
+            let count = sessions.gv_notes().len();
+            kit::Button::quiet("session-all", format!("All sessions ({count})"))
+                .name("All sessions")
                 .icon(icons::HISTORY_BACK)
                 .on_click(kit::clicked(cx, |root| {
                     root.app.sessions.gv_set_list_only(true);

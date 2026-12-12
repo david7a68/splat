@@ -552,6 +552,13 @@ pub fn encounter_loot_key(draft: Uuid) -> String {
 }
 
 impl Encounters {
+    /// Original rows for restoring a focused quantity from an older draft.
+    pub fn encounter_loot(&self) -> &[String] {
+        self.draft
+            .as_ref()
+            .map_or(&[], |draft| draft.loot.as_slice())
+    }
+
     /// The lists that recovery may attach to this editor. A removed row, group or
     /// member can still be alive for Undo, but is absent from the recovered draft.
     pub fn loot_watches(
@@ -1145,6 +1152,31 @@ impl Encounters {
         Some(OwnedGroups { count, cards })
     }
 
+    /// A pending reward or effect is already work on its copy. Only a group
+    /// leaving the editor needs to wait for that work before Save.
+    pub fn guard_group_choices(&mut self, pending: impl Fn(&str) -> bool) {
+        let Some(draft) = &mut self.draft else { return };
+        draft.pending_move = None;
+        for group in &mut draft.groups {
+            let moving = !group.belongs_to(draft.id);
+            if (moving || group.untouched_copy.is_some())
+                && group
+                    .setup
+                    .members
+                    .iter()
+                    .any(|member| pending(&member_key(member)))
+            {
+                group.untouched_copy = None;
+                if moving && draft.pending_move.is_none() {
+                    draft.pending_move = Some(format!(
+                        "Finish or clear the pending loot or effect in {} before moving the group.",
+                        group.name
+                    ));
+                }
+            }
+        }
+    }
+
     pub fn group_belongs_to(&mut self, at: GroupAt, encounter: Option<Uuid>) {
         match at {
             GroupAt::Open => {
@@ -1259,6 +1291,13 @@ impl Encounters {
                     extra: Mapping::new(),
                 })
                 .collect();
+            draft
+                .new_results
+                .push(super::super::DraftUndo::CopiedGroup {
+                    key: group.results_key(),
+                    name: group.name(),
+                    untouched: Arc::downgrade(group.untouched_copy.insert(Arc::new(()))),
+                });
         }
         self.editor_pane = EditorPane::Roster;
         draft.add_to = Some(group.path.clone());

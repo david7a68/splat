@@ -858,7 +858,9 @@ fn world_held_npc_row_discard_and_undo() {
     let name = shell
         .read_app(|app| app.world_page.held_npc().map(str::to_owned))
         .expect("a held NPC");
-    shell.expect_bounds("Save NPC", "the card shows");
+    let save = shell.expect_unclipped("Save NPC");
+    let marker = shell.expect_bounds("Copy the marker", "the card offers names help");
+    assert!(save.bottom() <= marker.top(), "save before table setup");
     shell.capture("world-held-npc__01-held-npc-card__1200x800");
     let row = format!("{}: {name}", crate::world::UNSAVED_NPC);
     shell.click_starting("Things to check · ");

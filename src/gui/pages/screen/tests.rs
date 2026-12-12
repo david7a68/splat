@@ -2624,6 +2624,7 @@ fn entry_tile_shows_its_pins_as_tabs() {
             original,
             "a second press cannot replace a different tab"
         );
+        assert!(painted(&mut shell).contains("Goblin Minion"));
         shell.press("down enter");
         let names = pins_in_file(&path);
         assert_eq!(names.len(), 4);
@@ -3496,6 +3497,7 @@ fn entry_tile_search() {
         before,
         "a repeated Enter stays on the ambiguous result"
     );
+    assert!(painted(&mut shell).contains("Wayglass Guide"));
     shell.press("down enter");
     assert_eq!(tab_shown(&mut shell).as_deref(), Some("Wayglass Guide"));
     shell.click("Undo pin “Wayglass Guide”");
@@ -4723,6 +4725,33 @@ fn section_tiles_on_two_notes_keep_their_own_steps_and_rolls() {
         "a roll writes nothing to the note"
     );
     shell.capture("screen-section-notes__01-two-notes-two-rolls__1920x1080");
+
+    // A sync leaves repeated headings in an editable world note and a plain note. Both
+    // spellings of the table's path must lead to the actual file, including its extension.
+    let ferry_file = root.join("NPCs/Ferryman.md");
+    for (file, heading) in [(&ferry_file, "Crossings"), (&gate, "Forced trips")] {
+        let words = fs::read_to_string(file).unwrap();
+        fs::write(file, format!("{words}\n\n## {heading}\n\nAnother place.\n")).unwrap();
+    }
+    shell.update_app(|app| app.world_page.reader.texts().check_next_poll());
+    shell.reload_index(Some(ferryman));
+    shell.capture("screen-section-notes__02-repeated__1920x1080");
+    shell.click("Show file: NPCs/Ferryman.md");
+    let links = crate::gui::kit::probe::find_all("Show file: Gate Mechanics.md");
+    assert_eq!(links.len(), 2, "both table tiles offer the file");
+    for link in links {
+        shell.click_at(link.center());
+    }
+    let gate_url = crate::design::outcome::file_url(&gate).unwrap();
+    assert_eq!(
+        shell.read(|root| root.opened_files.clone()),
+        [
+            crate::design::outcome::file_url(&ferry_file).unwrap(),
+            gate_url.clone(),
+            gate_url,
+        ],
+        "each tile opens its own file"
+    );
 }
 
 /// A heading the note does not have: the tile says so by name with `Add the heading`, which
@@ -7853,8 +7882,14 @@ fn section_tabs_keep_their_carets_and_the_original_composition() {
     shell.press("escape");
     shell.click("Cancel");
     assert_eq!(screen_path.read().unwrap(), original);
+    let played = shell.selected_session().expect("the played session");
+    shell.capture("screen-section-picker__04-repeated-tile__960x1080");
+    shell.click("Open Session");
+    assert_eq!(shell.page(), Page::Sessions);
+    assert_eq!(shell.selected_session(), Some(played));
     assert_eq!(session_words(&mut shell), repeated);
     assert_eq!(fs::read(&file).unwrap(), saved);
+    shell.click("DM screen");
     load_session(&mut shell, SESSION_WORDS);
     assert!(section_editor(&mut shell, "note").is_some());
 

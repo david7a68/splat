@@ -400,14 +400,16 @@ impl Offer {
                 offer.unclosed.push(part);
             }
         }
-        (offer.adds() || !offer.unclosed.is_empty()).then_some(offer)
+        (offer.count() > 0 || !offer.unclosed.is_empty()).then_some(offer)
     }
 
-    /// Whether the act adds words to the note.
-    fn adds(&self) -> bool {
-        matches!(self.recap, Recap::Embed | Recap::Draft | Recap::Swap)
-            || !self.plan.is_empty()
-            || !self.threads.is_empty()
+    /// Each changed recap, plan line and open thread counts once.
+    fn count(&self) -> usize {
+        usize::from(matches!(
+            self.recap,
+            Recap::Embed | Recap::Draft | Recap::Swap
+        )) + self.plan.len()
+            + self.threads.len()
     }
 
     /// `Not carried: the open threads. A code block there is not closed.`, for the parts not
@@ -607,7 +609,7 @@ pub(super) enum Uncarried {
 /// written and no part is marked carried.
 pub(super) fn carry(text: &str, source: &Source) -> Result<(String, Offer), Uncarried> {
     let offer = Offer::of(text, source).ok_or(Uncarried::Nothing)?;
-    if !offer.adds() {
+    if offer.count() == 0 {
         return Err(Uncarried::Unclosed);
     }
     let (prefix, body) = split_note(text).unwrap_or(("", text));
@@ -879,7 +881,7 @@ impl Sessions {
 
     /// What `Carry over` would add now, as its hover says it, or why it is blocked. Read again
     /// only when the note's words change.
-    pub(super) fn carry_offer(&mut self) -> Option<Result<String, String>> {
+    pub(super) fn carry_offer(&mut self) -> Option<Result<(usize, String), String>> {
         let revision = self.draft.as_ref().map(crate::sessions::Draft::revision)?;
         let (_, Some(last)) = self.last_time.as_mut()? else {
             return None;
@@ -897,7 +899,7 @@ impl Sessions {
         }
         match (source, last.offer.as_ref()) {
             (Err(words), _) => Some(Err(words.clone())),
-            (Ok(_), Some((_, Some(offer)))) => Some(Ok(offer.hover())),
+            (Ok(_), Some((_, Some(offer)))) => Some(Ok((offer.count(), offer.hover()))),
             _ => None,
         }
     }

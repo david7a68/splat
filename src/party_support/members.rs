@@ -1230,6 +1230,18 @@ impl Draft {
         self.form != self.saved
     }
 
+    /// The same advice applies on refocus and after Undo. An incomplete form
+    /// cannot be compared with the new note until the DM finishes that field.
+    fn changed_note(&self, path: &str, advice: &str) -> Prompt {
+        let words = match self.form.problem() {
+            Some(problem) => format!(
+                "{path} changed. {problem} Finish the form, then choose Discard and Undo discard to check your edits against the current note."
+            ),
+            None => format!("{path} changed. {advice}"),
+        };
+        Prompt::Changed(words)
+    }
+
     /// Carry only the DM's edits to the reloaded form. If the same field changed
     /// outside Splat, keep the old baseline so Save cannot replace that change.
     fn restore(&mut self, mut prior: Draft) {
@@ -1244,7 +1256,7 @@ impl Draft {
         if prior.form.guest != prior.saved.guest {
             self.form.guest = prior.form.guest;
         }
-        let (Some((_, _, old)), Some((_, _, now))) = (&prior.of, &self.of) else {
+        let (Some((_, _, old)), Some((_, path, now))) = (&prior.of, &self.of) else {
             return;
         };
         if old == now {
@@ -1257,8 +1269,9 @@ impl Draft {
             return;
         }
         prior.error = None;
-        prior.prompt = Prompt::Changed(
-            "Splat cannot combine these changes safely. Copy your edits before discarding this draft.".into(),
+        prior.prompt = prior.changed_note(
+            path,
+            "Splat cannot combine these changes safely. Copy your edits before discarding this draft.",
         );
         *self = prior;
     }
@@ -1370,9 +1383,10 @@ impl ByHand {
             let id = *id;
             self.select(id);
         } else if current.is_some() {
-            draft.prompt = Prompt::Changed(format!(
-                "{path} changed. Discard to see the current note. You can undo the discard."
-            ));
+            draft.prompt = draft.changed_note(
+                path,
+                "Discard to see the current note. You can undo the discard.",
+            );
         } else if !matches!(draft.prompt, Prompt::ConfirmDiscard(_)) {
             draft.prompt = Prompt::Changed(format!(
                 "Check {path}. Splat needs one readable note for this character."
@@ -2147,6 +2161,39 @@ mod tests {
                 .replace("level: 2", "level: 5")
                 .replace("value: 18", "value: 30"),
             "Save writes only the two edits that Undo restored"
+        );
+        // The DM is still typing HP when a sync changes only the prose.
+        party.edit(Field::MaxHp, "3x");
+        let before = std::fs::read_to_string(&file).unwrap();
+        let latest = format!("{before}\nBex was here.\n");
+        std::fs::write(&file, &latest).unwrap();
+        party.discard();
+        party.undo_discard(party.discarded().unwrap().ticket_for_caller_test());
+        let draft = party.form.as_ref().unwrap();
+        assert_eq!(draft.form.max_hp, "3x");
+        assert_eq!(draft.of.as_ref().unwrap().2, before);
+        assert!(
+            matches!(&draft.prompt, Prompt::Changed(words)
+                if words.contains("Characters/Ana.md changed")
+                    && words.contains("Hit points must be a whole number from 1 to 9,999.")
+                    && words.contains("Discard and Undo discard")),
+            "name the unfinished field and how to retry: {:?}",
+            draft.prompt
+        );
+        party.edit(Field::MaxHp, "31");
+        party.save();
+        assert!(
+            party.dirty(),
+            "fixing the number alone cannot bypass the guard"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), latest);
+        party.discard();
+        party.undo_discard(party.discarded().unwrap().ticket_for_caller_test());
+        party.save();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            latest.replace("value: 30", "value: 31"),
+            "the retry keeps the outside prose"
         );
         // When both changed the same field, Undo must keep the original write guard.
         party.edit(Field::Level, "6");

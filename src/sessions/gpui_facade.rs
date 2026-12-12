@@ -671,8 +671,8 @@ pub struct LastTimeView {
     pub preview: String,
     /// The whole words, for hover.
     pub full: String,
-    /// `Carry over`, while this session is being prepared: its hover, or why it waits.
-    pub carry: Option<Result<String, String>>,
+    /// The number of changes and their description, or why Carry over waits.
+    pub carry: Option<Result<(usize, String), String>>,
 }
 
 impl Sessions {

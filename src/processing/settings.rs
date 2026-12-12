@@ -983,17 +983,20 @@ impl ProcessingSettings {
             }
             _ => {}
         }
-        if let Some(problem) = self.problem() {
+        let changed_service = [KeySlot::Speech, KeySlot::Llm]
+            .into_iter()
+            .any(|slot| self.draft.service(slot) != self.saved.service(slot));
+        if changed_service {
+            messages.outcome(Notice::new(crate::sentence!(
+                "Select Save settings to switch services. Save each API key separately."
+            )));
+        } else if let Some(problem) = self.problem() {
             let problem = if problem.starts_with("Save an API key for this speech service") {
-                let host = super::host(&self.saved.speech_url);
-                format!(
-                    "Save an {} key under Speech service.",
-                    if host == "api.openai.com" {
-                        "OpenAI"
-                    } else {
-                        &host
-                    }
-                )
+                let (provider, address) = self.draft.service(KeySlot::Speech);
+                match key_service_name(provider, address) {
+                    "OpenAI" => "Save an OpenAI key under Speech service.".to_owned(),
+                    name => format!("Save a key for {name} under Speech service."),
+                }
             } else {
                 problem.replace(" in Settings", "")
             };
@@ -1361,12 +1364,29 @@ mod tests {
             settings.key_view(KeySlot::Speech).typing.is_empty(),
             "Discard clears the pasted key"
         );
+        assert!(settings.key_view(KeySlot::Speech).retry.is_some());
+        settings.retry_key(KeySlot::Speech, &ctx);
+        assert_eq!(
+            key_in_use(&settings, KeySlot::Speech).unwrap().as_str(),
+            "key-of-a"
+        );
+        finish(&mut settings, KeySlot::Speech, Ok(()));
+        assert!(settings.key_view(KeySlot::Speech).saved);
     }
 
     #[test]
     fn pasted_keys_belong_to_the_service_shown_when_pasted() {
         use KeySlot::{Llm, Speech};
         let mut settings = ProcessingSettings::default();
+        assert!(footer(&settings).contains("Save an OpenAI key"));
+        settings.choose_service(Speech, "Groq");
+        let advice = footer(&settings);
+        assert!(
+            advice.contains("Save settings") && !advice.contains("OpenAI"),
+            "{advice}"
+        );
+        settings.discard_settings();
+        assert!(footer(&settings).contains("Save an OpenAI key"));
         settings.choose_service(Llm, "Anthropic");
         settings.set_key_typing(Llm, "text");
         settings.set_key_typing(Speech, "speech");
@@ -1468,7 +1488,17 @@ mod tests {
             );
             let current = ProcessingKey::new(settings.in_use().key_service(slot).unwrap(), "new");
             assert_eq!(read(current).unwrap().unwrap().as_str(), "new");
-            settings.remove_key(slot, &ctx);
+            let previous = settings.key_view(slot).remove.unwrap();
+            settings.set_key_typing(slot, "another key for the same service");
+            settings.save_key(slot, &ctx);
+            finish(&mut settings, slot, Ok(()));
+            settings.confirm_removal(&previous, &ctx);
+            assert!(
+                settings.has_key(slot),
+                "an old confirmation cannot delete a replacement"
+            );
+            let current = settings.key_view(slot).remove.unwrap();
+            settings.confirm_removal(&current, &ctx);
             assert!(settings.key_view(slot).pending.is_some());
             assert!(key_in_use(&settings, slot).is_none());
             finish(&mut settings, slot, Err("Could not remove the key.".into()));
