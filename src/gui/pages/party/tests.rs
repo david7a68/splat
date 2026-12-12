@@ -1287,6 +1287,11 @@ fn party_bar_holds_through_a_fight() {
             .iter()
             .find(|glance| glance.hp_from != HpFrom::Fight)
             .expect("the member out of the fight");
+        assert_eq!(
+            &apart.stats()[..2],
+            &[("AC", apart.ac), ("PP", apart.perception)],
+            "the Session bar and DM screen present AC and PP in the Party list's order"
+        );
         assert!(
             apart.facts()[0].ends_with(&format!(" · {}", apart.hp_from.words())),
             "its hover names its own source: {}",

@@ -2,7 +2,7 @@
 //! and its order of what gives way (`party_bar::steps`). In a tile at least as wide as it is
 //! tall the items are rows of one `Scan` height, and the rows are a table: each part starts at
 //! one x in every row (the name, the HP readout, a slot for temporary HP and the HP state, then
-//! `AC`, `Per`, `Ins`, `DC`), each column as wide as its widest value in the party. In a taller
+//! `AC`, `PP`, `Ins`, `DC`), each column as wide as its widest value in the party. In a taller
 //! tile an item wraps: portrait and name, then HP, then the stats. The rows are the contract's
 //! (`tile::rows`): Up and Down move the keyboard between players, and Enter or a press opens
 //! the sheet on Party. The source status stands at the title line's end, in its short form when
