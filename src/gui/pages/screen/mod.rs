@@ -1033,8 +1033,7 @@ fn tracker_result(
             if root.app.page == crate::Page::Screen
                 && let Some(ticket) = press.ticket
             {
-                let asker = root.app.trackers.asker(from.clone());
-                root.app.trackers.press_footer(press.id, &ticket, asker);
+                super::trackers::press_footer(root, from.clone(), press.id, &ticket);
                 cx.notify();
             }
         }),

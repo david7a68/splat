@@ -104,15 +104,15 @@ fn show_plan(shell: &mut Shell) {
     }
 }
 
-/// The Trackers view back at its top, where the Due rows are, as the DM scrolls to them: the
-/// harness presses a target where it was laid out, in view or not.
-fn view_top(shell: &mut Shell) {
-    shell.update_and_notify(|root| {
-        root.pages
-            .trackers
-            .scroll
-            .set_offset(gpui::point(px(0.0), px(0.0)))
-    });
+/// The jump must show the control and give it the keyboard, even after a pointer press.
+pub(crate) fn expect_focus(shell: &mut Shell, name: &str) {
+    shell.settle();
+    let target = shell.expect_bounds(name, "the notice control");
+    let focused = crate::gui::kit::probe::focused();
+    assert!(
+        focused.is_some_and(|(bounds, view)| bounds == target && bounds.intersect(&view) == bounds),
+        "{name} must have focus in view, got {focused:?} for {target:?}"
+    );
 }
 
 /// Press `name` in the Trackers view, scrolled first so the target is whole in view, as the DM
@@ -299,11 +299,13 @@ fn quick_actions_notices_and_amounts() {
         (after.top() - before.top()).abs() < px(1.0),
         "the action stays under the pointer: {before:?} then {after:?}"
     );
-    // The Due row came above the held action: back to the view's top to reach its Done.
-    view_top(&mut shell);
+    // The rail reaches the notice above the held action while Trackers is already open.
+    shell.click("id:rail-trackers");
+    expect_focus(&mut shell, "Roll Rival Track");
     assert_eq!(shell.due_count(), 1);
     shell.expect_bounds("Done: Bell", "the Bell is due");
-    shell.capture("trackers__03-trackers-a-notice__1200x800");
+    let shot = shell.capture("trackers__03-trackers-a-notice__1200x800");
+    shell.expect_focus_ring(&shot, "Roll Rival Track");
     // A Due row's controls are named by its notice, not its place in the list.
     let names = crate::gui::kit::probe::names();
     assert!(
@@ -415,6 +417,19 @@ fn quick_actions_notices_and_amounts() {
     press_in_view(&mut shell, "Take seal: Old Guard");
     press_in_view(&mut shell, "Take seal: Party");
     assert_eq!(shell.due_count(), 3);
+    // The result names the Party's seal, while the rail leads to the first unfinished roll.
+    shell.click("Show notice");
+    expect_focus(&mut shell, "Done: First seal for Party");
+    shell.click("id:rail-trackers");
+    expect_focus(&mut shell, "Roll Wandering, 0:40 to 1:19");
+    let rival = shell
+        .text_bounds(|words| words.starts_with("Convicts: "))
+        .unwrap();
+    let wander = shell.expect_bounds("Roll Wandering, 0:40 to 1:19", "the second roll");
+    assert!(
+        rival.bottom() <= wander.top(),
+        "each result follows its own roll"
+    );
     // The DM presses Ctrl+T twice, and the view opens at its top with the three notices.
     shell.press("ctrl-t ctrl-t");
     assert!(shell.trackers_open());
@@ -466,6 +481,8 @@ fn quick_actions_notices_and_amounts() {
     });
     shell.settle();
     assert_eq!(shell.due_count(), 3);
+    shell.click("id:rail-trackers");
+    expect_focus(&mut shell, "Crowd Favor +1");
     press_in_view(&mut shell, "Done: End of month, Day 32");
     shell.update_and_notify(|root| {
         root.app.timeline.undo_add(&road);
@@ -696,6 +713,99 @@ fn trackers_at_the_smallest_window() {
     shell.click("Cistern or Sands");
     assert_eq!(shell.due_count(), 1);
     shell.capture("trackers__03-trackers-a-notice__960x640");
+    shell.click("Show notice");
+    expect_focus(&mut shell, "Roll Rival Track");
+    shell.press("enter");
+    assert!(shell.has_text(|words| words.starts_with("Old Guard: ")));
+    shell.capture("trackers__04-rolled__960x640");
+    // A typed value has its own link while another line has the newest act.
+    press_in_view(&mut shell, "Set value: Party");
+    shell.type_text("1");
+    shell.press("enter");
+    press_in_view(&mut shell, "Crowd loves it");
+    shell.click("Show notice");
+    expect_focus(&mut shell, "Done: First seal for Party");
+    shell.press("enter");
+    shell.expect_no_target("Show notice", "the typed value’s notice is done");
+    assert_eq!(value(&mut shell, "favor", None), 1);
+}
+
+/// At play sizes a value has the same edge with a goal, with no actions and on an indented
+/// line. Tab reaches the value with no actions, and a repeated press needs no pointer move.
+#[test]
+fn editable_values_and_repeated_presses() {
+    use crate::gui::theme::{FOCUS_WIDTH, M, MIN_TARGET, SCROLL_BAR_WIDTH};
+    for (width, height) in [(960, 1080), (1200, 800), (1920, 1080)] {
+        let size = format!("{width}x{height}");
+        let mut shell = Shell::sized(
+            &format!("trackers-values-{size}"),
+            Seed::Campaign,
+            width as f32,
+            height as f32,
+        );
+        race_in_play(&mut shell);
+        the_race_session(&mut shell);
+        shell.press("ctrl-t");
+        shell.screen_reader();
+        let mut edge = None;
+        for name in ["Elapsed race time", "Souls in the jar", "Old Guard"] {
+            let label = format!("Set value: {name}");
+            let button = shell
+                .expect_bounds(&label, "the whole value is editable")
+                .dilate(FOCUS_WIDTH);
+            let right = shell.size().width - M - SCROLL_BAR_WIDTH;
+            assert!(
+                (button.right() - right).abs() <= px(1.) && button.size.height >= MIN_TARGET,
+                "{label} should end at {right:?}, got {button:?}"
+            );
+            assert!(
+                shell.accessible("Button", &label)["description"]
+                    .as_str()
+                    .is_some_and(|s| s.contains('0')),
+                "the current number is accessible"
+            );
+            let digit = shell
+                .texts()
+                .into_iter()
+                .find(|(words, bounds)| words == "0" && button.contains(&bounds.center()))
+                .expect("the current number is visible")
+                .1;
+            assert_eq!(*edge.get_or_insert(digit.right()), digit.right(), "{label}");
+        }
+        shell.click("Crowd loves it");
+        shell.press("tab tab");
+        let souls = "Set value: Souls in the jar";
+        expect_focus(&mut shell, souls);
+        let shot = shell.capture(&format!("trackers__05-value-focus__{size}"));
+        shell.expect_focus_ring(&shot, souls);
+        shell.press("space");
+        shell.type_text("18");
+        shell.capture(&format!("trackers__06-editing-value__{size}"));
+        shell.press("enter");
+        assert_eq!(value(&mut shell, "souls", None), 18);
+        repeated_presses(&mut shell, |shell| shell.click("Undo: Cistern or Sands"));
+    }
+}
+
+pub(crate) fn repeated_presses(shell: &mut Shell, undo: impl Fn(&mut Shell)) {
+    use crate::gui::theme::{Density, FOCUS_WIDTH, HAIRLINE_WIDTH};
+    // As in expect_focus_ring, the probe lies inside the border. Compare the whole target
+    // even when Ctrl+Z turns its hairline into the focus ring.
+    let target = |shell: &mut Shell| {
+        let inside = shell.expect_bounds("Cistern or Sands", "the quick action");
+        let border = (Density::Read.control() - inside.size.height) * 0.5;
+        assert!(border == HAIRLINE_WIDTH || border == FOCUS_WIDTH);
+        inside.dilate(border)
+    };
+    let action = target(shell);
+    for turn in 1..=20 {
+        shell.click_at(action.center());
+        assert_eq!(shell.due_count(), 1, "press {turn}");
+        assert_eq!(target(shell), action, "press {turn}");
+        undo(shell);
+        assert_eq!(shell.due_count(), 0, "Undo {turn}");
+        assert_eq!(target(shell), action, "Undo {turn}");
+    }
 }
 
 /// Whether the target `name` was laid out within the window's height.

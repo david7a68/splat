@@ -5859,6 +5859,13 @@ fn the_due_tile_is_the_trackers_due_list() {
             "and no other row"
         );
         result_at_footer(&mut shell, "Undo: Cistern or Sands");
+        shell.click("Show notice");
+        crate::gui::pages::trackers::tests::expect_focus(&mut shell, "Roll Rival Track");
+        shell.press("ctrl-t");
+        assert!(
+            !shell.lookup_open(),
+            "the link opened the panel, Ctrl+T closes it"
+        );
         if window == SIZES[0] {
             click_in(&mut shell, "due", "Read notice");
             let detail = painted(&mut shell);
@@ -6031,6 +6038,44 @@ fn the_due_tile_is_the_trackers_due_list() {
             tile_has_keyboard(&mut shell, "due") && notices(&mut shell).is_empty(),
             "Enter acts on nothing"
         );
+    }
+}
+
+/// The shared footer can point into Trackers while it is in the grid. The rail jumps there
+/// again after a second action, with the first notice still open.
+#[test]
+fn trackers_in_the_lookup_tile() {
+    use crate::gui::pages::trackers::tests::expect_focus;
+    for window in SIZES {
+        let suffix = dims(window);
+        let mut shell = trackers_screen(&sized("screen-trackers-lookup", window), window);
+        write_screen(
+            &mut shell,
+            r#"{
+          "version": 1,
+          "grids": [{ "id": "table", "name": "Table", "tiles": [
+            { "id": "lookup", "col": 0, "row": 0, "cols": 4, "rows": 8, "kind": "lookup" }
+          ] }]
+        }"#,
+        );
+        shell.press("ctrl-t");
+        shell.capture(&format!("screen-trackers__07-in-lookup__{suffix}"));
+        crate::gui::pages::trackers::tests::repeated_presses(&mut shell, |shell| {
+            shell.press("ctrl-z")
+        });
+        shell.click("Cistern or Sands");
+        shell.click("Show notice");
+        expect_focus(&mut shell, "Roll Rival Track");
+        shell.press("enter");
+        shell.click("Take seal: Party");
+        shell.click("Show notice");
+        expect_focus(&mut shell, "Done: First seal for Party");
+        shell.click("id:rail-trackers");
+        expect_focus(&mut shell, "Roll Rival Track");
+        assert!(in_tile(&mut shell, "lookup", "Roll Rival Track"));
+        shell.capture(&format!("screen-trackers__08-notices-in-lookup__{suffix}"));
+        shell.press("ctrl-t");
+        assert!(!shell.trackers_open(), "Ctrl+T returns to Lookup");
     }
 }
 

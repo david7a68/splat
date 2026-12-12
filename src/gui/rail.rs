@@ -316,8 +316,14 @@ fn trackers_status(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
         kit::status_link("rail-trackers", status)
             .hint(hint)
             .on_click(kit::clicked(cx, |root| {
-                root.app.notes_give_way();
-                root.app.lookup.show_trackers();
+                let first = root
+                    .app
+                    .trackers
+                    .state
+                    .due
+                    .first()
+                    .map(|row| row.id.clone());
+                super::pages::trackers::show(root, first);
             })),
     )
 }
