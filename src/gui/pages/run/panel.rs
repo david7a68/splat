@@ -81,7 +81,7 @@ pub(super) fn creature_list(
                     ElementId::Name(format!("run-creature-{}", creature.entry.name).into()),
                     creature.entry.name.clone(),
                     creature.detail.clone(),
-                    at < matches.exact,
+                    at == 0 && matches.exact > 0,
                 ))
             },
             cx,

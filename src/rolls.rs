@@ -1349,7 +1349,14 @@ mod tests {
         let shown = |source: &RollSource| plain::preview_parts(&ctx, source, &[&link]);
         let original = shown(&ash).expect("the member rolled");
         let renamed = RollSource::file("Ash the Bold", Folder::Campaign, file.clone());
-        assert_eq!(shown(&renamed).as_ref(), Some(&original));
+        let mut relabelled = original.clone();
+        assert!(relabelled.iter().any(|part| part.name.is_some()));
+        for part in &mut relabelled {
+            if let Some(name) = &mut part.name {
+                *name = name.replacen("Ash", "Ash the Bold", 1);
+            }
+        }
+        assert_eq!(shown(&renamed).as_ref(), Some(&relabelled));
         for other in [
             RollSource::file(
                 "Ash",
@@ -1839,9 +1846,16 @@ pub mod plain {
         if roller(ctx).is_some() {
             return None;
         }
-        let outcome = ctx
+        let mut outcome = ctx
             .get(entry.outcome_slot(ctx)?)
             .filter(|o| links.contains(&&o.link))?;
+        // The file can keep its roll through a rename. Announce its current name.
+        for rolled in [&mut outcome.first, &mut outcome.damage]
+            .into_iter()
+            .flatten()
+        {
+            entry.name.as_ref().clone_into(&mut rolled.who);
+        }
         Some(outcome_parts(&outcome))
     }
 

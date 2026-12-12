@@ -416,6 +416,10 @@ fn run_rolls() {
     library_entry(&mut shell, "Cinder Wolf");
     shell.expect_unclipped(&beside);
     shell.click_starting("Bite");
+    assert_ne!(
+        shell.attack_preview("Bite").expect("Library rolled again"),
+        beside
+    );
     let preview = shell
         .texts()
         .into_iter()
@@ -826,6 +830,15 @@ fn package_wolves(shell: &mut Shell) {
     let mut ids = [builtin, module];
     ids.sort();
     assert_eq!([wolves[0].entry.id, wolves[1].entry.id], ids);
+    shell.screen_reader();
+    for (at, wolf) in wolves.iter().take(2).enumerate() {
+        let label = format!("Wolf · {}", wolf.detail);
+        assert_eq!(
+            shell.accessible("ListBoxOption", &label)["selected"].as_bool(),
+            Some(at == 0)
+        );
+    }
+    shell.capture("run-add-creature__09b-two-sources__1200x800");
     let hp = |id| if id == module { 22 } else { 11 };
     assert!(shell.has_target(&format!("id:run-creature-hp-{}", hp(ids[0]))));
     let add = |shell: &mut Shell, id| {
