@@ -270,6 +270,10 @@ in one process, give all their filters together. For example,
 `devenv shell -- gui-test gui::pages::run -- gui::pages::encounters` runs tests matching
 either filter. Each test runs once even if both filters match.
 
+For a full run on an idle machine, you can set the worker count to match the available
+cores. For example, use `devenv shell -- gui-test gui:: -- --test-threads 16` on a machine
+with 16 free cores. Keep the assigned worker count when other jobs share the machine.
+
 ### Review captures together
 
 `scripts/gui_review.py` makes labeled sheets for a set of captures. It needs Python 3 with
@@ -312,10 +316,11 @@ mv artifacts/screenshots/gpui artifacts/screenshots/before
 python3 scripts/gui_review.py artifacts/screenshots/gpui --before artifacts/screenshots/before --out /tmp/gui-changes
 ```
 
-`report.tsv` lists each filename, its result and the sheet or crop to open. A changed image
-gets a before and after pair at actual size around the changed pixels, with 48 px of context.
-When both crops match another pair exactly, they share a preview. The report keeps each
-capture's test name and the coordinates of its change.
+When there are several distinct changes, start with `changes-*.png`. These sheets show
+up to 12 before and after pairs each. Each label gives the pair number and its first
+capture. Open `pair-*.png` for actual size, with 48 px of context around the changed pixels.
+When both crops match another pair exactly, they share a preview. `report.tsv` lists every
+capture, its test name, result, change coordinates and the sheet or pair to open.
 The tool compares decoded pixels, including alpha, so compression changes alone do not count.
 It reports added, missing and resized images separately. Differences are for review.
 Check the originals for placement in the whole window and inspect new or wider menus at

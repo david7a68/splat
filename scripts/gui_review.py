@@ -7,6 +7,7 @@ with the same filters. Differences are reported for review and do not fail a run
 
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import csv
 from functools import reduce
 from hashlib import sha256
@@ -75,31 +76,47 @@ def layout_report(folder, records, out):
     print(out / "layout.tsv")
 
 
-def compare(before, after, out, pairs):
+def compare(before, after):
     with Image.open(before) as old, Image.open(after) as new:
         if old.size != new.size:
-            return "resized", "", f"{old.width}x{old.height} -> {new.width}x{new.height}"
+            return "resized", None, f"{old.width}x{old.height} -> {new.width}x{new.height}"
         if before.stat().st_size == after.stat().st_size and before.read_bytes() == after.read_bytes():
             # Decode once so identical truncated PNGs still fail review.
             new.load()
-            return "unchanged", "", ""
+            return "unchanged", None, ""
         left, right = old.convert("RGBA"), new.convert("RGBA")
     delta = ImageChops.difference(left, right)
     # RGBA.getbbox() checks only alpha by default, even for opaque screenshots.
     box = reduce(ImageChops.lighter, delta.split()).getbbox()
     if box is None:
-        return "unchanged", "", ""
+        return "unchanged", None, ""
 
     x, y, end_x, end_y = box
     context = (max(0, x - 48), max(0, y - 48),
                min(left.width, end_x + 48), min(left.height, end_y + 48))
     crops = [left.crop(context), right.crop(context)]
-    # Group both RGBA crops before compositing them onto the opaque board.
-    key = tuple(crop_key(crop) for crop in crops)
-    if key not in pairs:
-        pairs[key] = f"pair-{len(pairs) + 1:04}.png"
-        save_pair(crops, out / pairs[key])
-    return "changed", pairs[key], f"x={x} y={y} w={end_x - x} h={end_y - y}"
+    return "changed", crops, f"x={x} y={y} w={end_x - x} h={end_y - y}"
+
+
+def comparisons(before, after, names, previous, current):
+    if before is None:
+        for name in names:
+            yield name, "capture", None, ""
+        return
+
+    def read(name):
+        if name not in previous:
+            return name, "added", None, ""
+        if name not in current:
+            return name, "missing", None, ""
+        return name, *compare(before / name, after / name)
+
+    # Decode in parallel, but number the pairs in filename order. Bound
+    # completed crops as well as running jobs, even if every image changed.
+    workers = 4
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for start in range(0, len(names), workers * 2):
+            yield from pool.map(read, names[start:start + workers * 2])
 
 
 def save_pair(crops, output):
@@ -112,26 +129,42 @@ def save_pair(crops, output):
     board.save(output)
 
 
-def sheets(entries, out, columns):
+def sheets(entries, out, columns, *, changes=False):
     """Keep only one sheet and one source image in memory at a time."""
-    cells = columns * (columns + 1)
+    cells = columns * (6 if changes else columns + 1)
     width = 1620 // columns
-    height = 48 + width * 2 // 3
+    preview_height = width // 3 if changes else width * 2 // 3
+    prefix = "changes" if changes else "sheet"
     for start in range(0, len(entries), cells):
         page = entries[start:start + cells]
         count = (len(page) + columns - 1) // columns
+        filename = f"{prefix}-{start // cells + 1:03}.png"
+        labels = []
+        for path, row in page:
+            if changes:
+                label = f"{path.stem}  {row['capture']}"
+            else:
+                row["view"] = filename
+                label = path.stem if row["status"] == "capture" else f"{row['status']} {path.stem}"
+            lines = fill(label, (width - 8) // 7, break_on_hyphens=False)
+            labels.append((path, lines, 16 * (1 + lines.count("\n")) if changes else 44))
+
+        height = preview_height + max(offset for _, _, offset in labels) + (12 if changes else 4)
         board = Image.new("RGB", (min(columns, len(page)) * width, count * height), "#333333")
         draw = ImageDraw.Draw(board)
-        filename = f"sheet-{start // cells + 1:03}.png"
-        for i, (path, row) in enumerate(page):
-            row["view"] = filename
-            x, y = i % columns * width, i // columns * height
-            label = path.stem if row["status"] == "capture" else f"{row['status']} {path.stem}"
-            lines = fill(label, (width - 8) // 7, break_on_hyphens=False)
+        y = bottom = 0
+        for i, (path, lines, offset) in enumerate(labels):
+            x = i % columns * width
+            if x == 0:
+                y = bottom
             draw.multiline_text((x + 4, y + 2), lines, fill="white", spacing=1)
             with Image.open(path) as image:
-                image.thumbnail((width - 8, height - 48))
-                board.paste(image, (x + (width - image.width) // 2, y + 44))
+                image.thumbnail((width - 8, preview_height))
+                top = y + offset
+                board.paste(image, (x + (width - image.width) // 2, top))
+                bottom = max(bottom, top + image.height + 12) if changes else y + height
+        if changes:
+            board = board.crop((0, 0, board.width, bottom))
         board.save(out / filename)
 
 
@@ -153,23 +186,27 @@ def review(after, out, before=None, filters=(), layout_only=False, columns=6):
     if layout_only:
         return
     rows, previews, pairs = [], [], {}
-    for name in sorted(names):
-        old = before / name if name in previous else None
-        new = after / name if name in current else None
-        view = details = ""
-        if old and new:
-            status, view, details = compare(old, new, out, pairs)
-        elif before is None:
-            status = "capture"
-        else:
-            status = "added" if new else "missing"
-        row = dict(status=status, capture=name, view=view, details=details,
+    compared = comparisons(before, after, sorted(names), previous, current)
+    for name, status, crops, details in compared:
+        row = dict(status=status, capture=name, view="", details=details,
                    test=(current.get(name) or previous.get(name) or {}).get("test"))
         rows.append(row)
-        if status in ("capture", "added", "missing", "resized"):
-            previews.append((new or old, row))
+        if crops:
+            # Group both RGBA crops before compositing them onto the opaque board.
+            key = tuple(crop_key(crop) for crop in crops)
+            if key not in pairs:
+                pair = out / f"pair-{len(pairs) + 1:04}.png"
+                save_pair(crops, pair)
+                pairs[key] = (pair, row)
+            row["view"] = pairs[key][0].name
+        elif status != "unchanged":
+            folder = before if status == "missing" else after
+            previews.append((folder / name, row))
 
     sheets(previews, out, columns)
+    if len(pairs) > 1:
+        sheets(list(pairs.values()), out, 2, changes=True)
+        print(f"Distinct changes on {out}/changes-*.png")
     # Agents often recheck the same set after rebasing without keeping a second copy.
     with (out / "captures.sha256").open("w", encoding="utf-8") as checks:
         for name in sorted(names & current.keys()):
