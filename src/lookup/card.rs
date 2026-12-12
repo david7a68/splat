@@ -80,7 +80,7 @@ pub struct Facts {
 }
 
 impl ContentIndex {
-    fn object_at(&self, at: usize, heading: Option<String>) -> Destination {
+    pub(super) fn object_at(&self, at: usize, heading: Option<String>) -> Destination {
         let entry = &self.items[at].entry;
         Destination::Object {
             id: entry.id,

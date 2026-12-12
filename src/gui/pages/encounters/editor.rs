@@ -1518,23 +1518,20 @@ pub(super) fn roster_drop(
 ) -> AnyElement {
     let page = cx.entity().downgrade();
     let place = kit::target(div().id(id).size_full().child(pane), format!("id:{id}"));
-    kit::drag::target(
+    kit::drag::target_with_feedback(
         place,
         move |entry: &kit::drag::Entry, cx: &gpui::App| {
-            page.upgrade().is_some_and(|page| {
-                page.read(cx)
-                    .app
-                    .encounters
-                    .drop_adds(roster, entry)
-                    .is_some()
-            })
+            page.upgrade()?
+                .read(cx)
+                .app
+                .encounters
+                .drop_adds(roster, entry)?;
+            Some(kit::drag::Mark::Into)
         },
-        |_| kit::drag::Mark::Into,
         cx.listener(
             move |root: &mut SplatRoot, entry: &kit::drag::Entry, _, cx| {
-                if root.app.encounters.add_dropped(roster, entry) {
-                    cx.notify();
-                }
+                root.app.encounters.add_dropped(roster, entry);
+                cx.notify();
             },
         ),
     )

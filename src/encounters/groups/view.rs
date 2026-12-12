@@ -901,7 +901,7 @@ impl Encounters {
             after: reference,
             words: format!("Replaced {name} with {chosen}."),
         };
-        group.member_new = Some(MemberUndo::Replaced(result));
+        group.member_new.push(MemberUndo::Replaced(result));
         group.members_saved = None;
         group.touch();
         *expanded = None;

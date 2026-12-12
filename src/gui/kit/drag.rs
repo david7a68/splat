@@ -99,18 +99,33 @@ where
     Stateful<E>: StatefulInteractiveElement + Styled,
     T: 'static,
 {
+    let target = element.can_drop(move |drag, _, cx| {
+        drag.downcast_ref::<T>()
+            .is_some_and(|drag| accepts(drag, cx))
+    });
+    target_with_feedback(target, move |drag, _| Some(mark(drag)), on_drop)
+}
+
+/// A release on this target always reaches its handler, so a refused drop can say why.
+/// Only a drop that would work shows a mark.
+pub fn target_with_feedback<E, T>(
+    element: Stateful<E>,
+    mark: impl Fn(&T, &App) -> Option<Mark> + 'static,
+    on_drop: impl Fn(&T, &mut Window, &mut App) + 'static,
+) -> Stateful<E>
+where
+    Stateful<E>: StatefulInteractiveElement + Styled,
+    T: 'static,
+{
     let c = colors();
     let line = theme::FOCUS_WIDTH;
     element
-        .can_drop(move |drag, _, cx| {
-            drag.downcast_ref::<T>()
-                .is_some_and(|drag| accepts(drag, cx))
-        })
-        .drag_over::<T>(move |style, drag, _, _| match mark(drag) {
-            Mark::Into => style.border(line).border_color(c.accent),
+        .drag_over::<T>(move |style, drag, _, cx| match mark(drag, cx) {
+            None => style,
+            Some(Mark::Into) => style.border(line).border_color(c.accent),
             // A line over the row's edge, with a margin that takes its room back.
-            Mark::Before => style.border_t(line).mt(-line).border_color(c.accent),
-            Mark::After => style.border_b(line).mb(-line).border_color(c.accent),
+            Some(Mark::Before) => style.border_t(line).mt(-line).border_color(c.accent),
+            Some(Mark::After) => style.border_b(line).mb(-line).border_color(c.accent),
         })
         .on_drop(move |drag: &T, window, cx| on_drop(drag, window, cx))
 }

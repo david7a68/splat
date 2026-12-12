@@ -270,6 +270,32 @@ in one process, give all their filters together. For example,
 `devenv shell -- gui-test gui::pages::run -- gui::pages::encounters` runs tests matching
 either filter. Each test runs once even if both filters match.
 
+### Review captures together
+
+`scripts/gui_review.py` makes labeled sheets for a set of captures. It needs Python 3 with
+Pillow on the machine where you view them. Use a new output directory each time.
+
+```sh
+python3 scripts/gui_review.py artifacts/screenshots/gpui --filter session-plan --out /tmp/plan-review
+```
+
+For a comparison, use the same tests, machine and renderer. Start each run with a fresh
+capture directory. A focused run leaves earlier files in place, so move an existing directory
+aside before starting. Keep the first run and compare it with the second.
+
+```sh
+mv artifacts/screenshots/gpui artifacts/screenshots/before
+# Run the same tests after the edit.
+python3 scripts/gui_review.py artifacts/screenshots/gpui --before artifacts/screenshots/before --out /tmp/gui-changes
+```
+
+`report.tsv` lists each filename, its result and the sheet or crop to open. A changed image
+gets a before and after pair at actual size around the changed pixels, with 48 px of context.
+The tool compares decoded pixels, including alpha, so compression changes alone do not count.
+It reports added, missing and resized images separately. Differences are for review.
+Check the originals for placement in the whole window and inspect new or wider menus at
+the narrowest size. An identical image can still contain a layout fault.
+
 ### The harness
 
 `gui::harness::Shell` (`src/gui/harness.rs`) runs the whole app in a headless window over a fixture

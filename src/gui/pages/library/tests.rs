@@ -918,6 +918,12 @@ fn library_to_encounter_copy() {
         "the copy joins the draft"
     );
     shell.capture("library-to-encounter__04-copy-in-open-draft-results__1200x800");
+    shell.click("Undo add Aboleth");
+    assert_eq!(
+        shell.read_app(|app| app.encounters.roster_names().unwrap().len()),
+        before,
+        "Undo add takes only the row back"
+    );
     // The copy left its result in the Library, with Undo: Undo takes the copy's file away.
     library(&mut shell);
     assert!(copied.is_file());

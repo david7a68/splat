@@ -397,11 +397,12 @@ fn for_context(link: &str, context: LinkContext) -> String {
 
 /// Whether a link's target leads to the note at `at`, its file and no other, by the rule every
 /// link host follows (`ContentIndex::note_link`, the card's and the press's `Destination`).
-fn leads_to(index: &ContentIndex, target: &str, at: usize) -> bool {
+fn leads_to(index: &ContentIndex, target: &str, at: usize, section: Option<&str>) -> bool {
     let entry = &index.items[at].entry;
     matches!(
         index.note_link(target, None),
-        Destination::Object { id, path, .. } if id == entry.id && path == entry.path
+        Destination::Object { id, path, heading }
+            if id == entry.id && path == entry.path && heading.as_deref() == section
     )
 }
 
@@ -419,9 +420,36 @@ pub(crate) fn written_link(
     shown: Option<&str>,
     context: LinkContext,
 ) -> Result<NoteLink, String> {
-    let item = &index.items[at];
-    let note = index.entry_of(at);
-    let base = index.link_to(at);
+    let (note, heading) = index.target_of(at);
+    write_target(index, note, heading.as_deref(), shown, context)
+}
+
+/// A drag or Copy link rechecks the file and heading against the current index.
+pub(crate) fn written_entry_link(
+    index: &ContentIndex,
+    file: &crate::lookup::EntryFile,
+    shown: Option<&str>,
+    context: LinkContext,
+) -> Result<NoteLink, String> {
+    let at = index.at_entry_file(file)?;
+    write_target(
+        index,
+        index.entry_of(at),
+        file.heading.as_deref(),
+        shown,
+        context,
+    )
+}
+
+fn write_target(
+    index: &ContentIndex,
+    note: usize,
+    heading: Option<&str>,
+    shown: Option<&str>,
+    context: LinkContext,
+) -> Result<NoteLink, String> {
+    let item = &index.items[note];
+    let base = index.link_to_section(note, heading);
     let inner = base
         .strip_prefix("[[")
         .and_then(|link| link.strip_suffix("]]"))
@@ -433,17 +461,28 @@ pub(crate) fn written_link(
     } else {
         format!("[[{target}|{shown}]]")
     };
-    let reads_back =
-        parsed(&link).is_some_and(|(found, words)| words == shown && leads_to(index, &found, note));
-    let by_id = target.parse::<uuid::Uuid>().is_ok();
+    let section = heading
+        .map(splat_content_ui::note_draft::headings::link_heading_words)
+        .filter(|words| !words.is_empty());
+    let reads = |link: &str| {
+        parsed(link).is_some_and(|(found, words)| {
+            words == shown && leads_to(index, &found, note, section.as_deref())
+        })
+    };
+    let reads_back = reads(&link);
+    let by_id = target
+        .split('#')
+        .next()
+        .is_some_and(|name| name.parse::<uuid::Uuid>().is_ok());
     match (reads_back, item.is_campaign_note() && !by_id) {
         (true, true) => Ok(NoteLink::Vault(for_context(&link, context))),
         (true, false) => Ok(NoteLink::SplatOnly(for_context(&link, context))),
         (false, _) => {
-            let by_id = format!("[[{}|{shown}]]", item.entry.id);
-            let reads_back = parsed(&by_id)
-                .is_some_and(|(found, words)| words == shown && leads_to(index, &found, note));
-            if reads_back {
+            let suffix = section
+                .as_ref()
+                .map_or_else(String::new, |words| format!("#{words}"));
+            let by_id = format!("[[{}{suffix}|{shown}]]", item.entry.id);
+            if reads(&by_id) {
                 Ok(NoteLink::SplatOnly(for_context(&by_id, context)))
             } else {
                 Err(format!(
@@ -563,8 +602,7 @@ impl kit::LinkSource for CampaignLinks {
         let index = self
             .index()
             .ok_or_else(|| "The campaign’s notes are still loading.".to_owned())?;
-        let at = index.at_entry_file(entry)?;
-        written_link(&index, at, shown, context)
+        written_entry_link(&index, entry, shown, context)
     }
 
     fn plan(&self, made: Made, context: LinkContext, cx: &mut App) -> Result<NewNote, String> {
@@ -836,7 +874,7 @@ mod tests {
                     NoteLink::Vault(link) => {
                         let (target, _) = parsed(link).expect("one wiki link");
                         assert!(
-                            leads_to(&index, &target, index.entry_of(at)),
+                            leads_to(&index, &target, index.entry_of(at), None),
                             "{link} reads back to {}",
                             item.entry.path
                         );
@@ -845,7 +883,7 @@ mod tests {
                     NoteLink::SplatOnly(link) => {
                         let (target, _) = parsed(link).expect("one wiki link");
                         assert!(
-                            leads_to(&index, &target, index.entry_of(at)),
+                            leads_to(&index, &target, index.entry_of(at), None),
                             "{link} reads back to {} in Splat",
                             item.entry.path
                         );

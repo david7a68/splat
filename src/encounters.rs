@@ -386,6 +386,10 @@ struct Slot {
 }
 
 impl Slot {
+    fn uses_side(&self, side: &str) -> bool {
+        self.side.trim() == side || self.side_now().trim() == side
+    }
+
     fn definition<'a>(&self, catalogue: &'a Catalogue) -> Option<&'a Entry> {
         let id = catalogue.resolve_ref(self.creature.as_ref()?).ok()?;
         Some(&catalogue.entries.get(&id)?.entry)
@@ -914,6 +918,12 @@ struct Draft {
     /// its ticket, so an Undo applies only its own data.
     #[serde(skip)]
     new_results: Vec<DraftUndo>,
+    // A side introduced by Add can be shared by later Adds. Its default belongs
+    // to this draft until Save or the last row that uses it goes away on Undo.
+    #[serde(skip)]
+    added_sides: Mapping,
+    #[serde(skip)]
+    drop_refusal: Option<model::RefusedDrop>,
     /// A Save ended this draft's results (FC3: after a Save a replacement's Undo would make a
     /// draft that differs from the file while it looks like it; a removed group is written).
     #[serde(skip)]
@@ -957,6 +967,8 @@ impl Draft {
             reveal_group: false,
             groups_written: false,
             new_results: Vec::new(),
+            added_sides: Mapping::new(),
+            drop_refusal: None,
             results_ended: false,
             results_key: results_key::ResultsKey::new(),
         }
@@ -1006,6 +1018,8 @@ impl Draft {
             reveal_group: false,
             groups_written: false,
             new_results: Vec::new(),
+            added_sides: Mapping::new(),
+            drop_refusal: None,
             results_ended: false,
             results_key: results_key::ResultsKey::new(),
         })
@@ -1036,14 +1050,39 @@ impl Draft {
     /// roster, or the removed group.
     fn undo_result(&mut self, undo: &DraftUndo) {
         match undo {
+            DraftUndo::Added { rows, .. } => {
+                let keys: std::collections::HashSet<_> = rows.iter().map(|row| &row.key).collect();
+                self.setup.roster.retain(|slot| !keys.contains(&slot.key));
+                self.added_sides.retain(|key, value| {
+                    if self.setup.sides.get(key) != Some(value) {
+                        return false;
+                    }
+                    let uses = |row: &Slot| key.as_str().is_some_and(|side| row.uses_side(side));
+                    if self.setup.roster.iter().any(uses)
+                        || (!rows.iter().any(uses) && key.as_str().is_some_and(sides::custom))
+                    {
+                        return true;
+                    }
+                    self.setup.sides.remove(key);
+                    false
+                });
+            }
             DraftUndo::Replacement { before, .. } => self.setup.roster = before.clone(),
             DraftUndo::RemovedRow {
                 index,
                 before,
                 after,
                 slot,
+                sides,
                 ..
             } => {
+                // Undo of the Add that introduced a side may have removed it.
+                for (key, value) in sides {
+                    self.setup
+                        .sides
+                        .entry(key.clone())
+                        .or_insert_with(|| value.clone());
+                }
                 let roster = &mut self.setup.roster;
                 let at_key = |key: &Option<String>| {
                     key.as_ref()
@@ -1112,7 +1151,7 @@ impl Draft {
         let path = self.add_to.as_deref()?;
         self.groups.iter_mut().find(|group| group.path() == path)
     }
-    /// Add what the search found, to the group the DM chose or to the roster.
+    /// A newly made creature has its own Undo, which removes both the file and its row.
     fn add_chosen(&mut self, id: Uuid, party: bool) {
         match self.target_group() {
             Some(group) => {
@@ -1122,24 +1161,47 @@ impl Draft {
             None => self.add(id, party),
         }
     }
-    fn add_selected(&mut self, id: Uuid, party: bool, snapshot: &Snapshot) {
-        let npc = snapshot.npc_stat_block(id);
-        match npc {
-            Some((stat, name)) => {
-                if let Some(group) = self.target_group() {
-                    group.add_named(stat, name);
-                    self.reveal_group = true;
-                } else {
-                    self.add(stat, false);
-                    self.setup
+
+    fn add_participant(&mut self, id: Uuid, name: &str, party: bool, npc_stat: Option<Uuid>) {
+        self.drop_refusal = None;
+        if let Some(group) = self.target_group() {
+            group.add_result(id, name, npc_stat);
+            self.reveal_group = true;
+        } else {
+            self.add_rows(name.to_owned(), |draft| {
+                draft.add(npc_stat.unwrap_or(id), party);
+                if npc_stat.is_some() {
+                    draft
+                        .setup
                         .roster
                         .last_mut()
                         .expect("added slot")
                         .overrides
                         .insert("name".into(), name.into());
                 }
+                draft.keep_sides();
+            });
+        }
+    }
+
+    /// One press can append several slots. Keep their final values, after names, counts
+    /// and sides are set. Automatic starting rows never go through this path.
+    fn add_rows(&mut self, name: String, add: impl FnOnce(&mut Self)) {
+        let first = self.setup.roster.len();
+        let before = self.setup.sides.clone();
+        add(self);
+        let rows = &self.setup.roster[first..];
+        if !rows.is_empty() {
+            self.drop_refusal = None;
+            for (key, value) in &self.setup.sides {
+                if !before.contains_key(key) {
+                    self.added_sides.insert(key.clone(), value.clone());
+                }
             }
-            None => self.add_chosen(id, party),
+            self.new_results.push(DraftUndo::Added {
+                name,
+                rows: rows.to_vec(),
+            });
         }
     }
     fn text(&self) -> Result<String, String> {
@@ -1290,6 +1352,8 @@ impl Draft {
         // A group the DM gave to another encounter is no longer this one's.
         let id = self.id;
         self.groups.retain(|group| group.belongs_to(id));
+        self.drop_refusal = None;
+        self.added_sides.clear();
         self.new_results.clear();
         self.results_ended = true;
         unsynced.map_or(Ok(()), |words| Err(words.into()))
@@ -2739,6 +2803,7 @@ struct Snapshot {
     revision: Uuid,
     catalogue: Arc<Catalogue>,
     known_creature_names: BTreeMap<String, String>,
+    claimed_paths: std::collections::HashSet<String>,
     /// The name of every entry the campaign can use, in lower case: a new entry's name is
     /// checked against it (`copy_dialog::name_taken_warning`) in O(1).
     entry_names: std::collections::HashSet<String>,
@@ -2829,11 +2894,6 @@ impl Snapshot {
         }
     }
 
-    fn npc_stat_block(&self, id: Uuid) -> Option<(Uuid, String)> {
-        let npc = self.creature_by_id(id)?;
-        Some((npc.npc_stat?, npc.name.clone()))
-    }
-
     fn stat_id(&self, id: Uuid) -> Uuid {
         self.creature_by_id(id)
             .and_then(|row| row.npc_stat)
@@ -2854,12 +2914,20 @@ impl Snapshot {
     /// The creature an entry a row handed on is (`kit::drag::Entry`): the creature of its id
     /// whose file is that file, in that folder (two packages can each hold one path under one
     /// id). A heading is no creature.
-    fn creature_of_file(&self, file: &splat_content_ui::lookup::EntryFile) -> Option<&Creature> {
+    fn creature_of_file(
+        &self,
+        file: &splat_content_ui::lookup::EntryFile,
+    ) -> Result<&Creature, &'static str> {
         use splat_content_ui::lookup::Folder;
         if file.heading.is_some() {
-            return None;
+            return Err("A heading cannot join the roster.");
         }
-        let indexed = self.catalogue.entries.get(&file.id)?;
+        const COPY: &str = "Another file has this entry’s id. Repair the copy first.";
+        const OTHER: &str = "Only creatures can join the roster.";
+        if file.folder == Folder::Campaign && self.claimed_paths.contains(&file.path) {
+            return Err(COPY);
+        }
+        let indexed = self.catalogue.entries.get(&file.id).ok_or(OTHER)?;
         let folder = if indexed.private {
             Folder::Campaign
         } else if self.catalogue.modules.first().map(|module| module.id) == Some(indexed.owner) {
@@ -2868,9 +2936,14 @@ impl Snapshot {
             Folder::Package(indexed.owner)
         };
         if indexed.entry.path != file.path || folder != file.folder {
-            return None;
+            return Err(COPY);
         }
         self.creature_by_id(file.id)
+            .ok_or(if indexed.entry.kind == "creature" {
+                "This campaign does not use that creature."
+            } else {
+                OTHER
+            })
     }
     /// The creatures a search offers from this read: all, or only those no NPC links.
     fn search_list(&self, unlinked: bool) -> SearchList<'_> {
@@ -3123,6 +3196,10 @@ impl Snapshot {
             groups,
             plan_groups,
             known_creature_names,
+            claimed_paths: catalogue
+                .duplicate_world()
+                .map(|e| e.entry.path.clone())
+                .collect(),
             entry_names,
             npc_names,
             run_creatures: OnceLock::new(),
@@ -3195,6 +3272,7 @@ thread_local! {
 /// One of a draft's own results in the editor's footer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DraftResult {
+    Added,
     RemovedGroup,
     Replacement,
     RemovedRow,
@@ -3226,6 +3304,10 @@ struct EditorMark {
 /// What an encounter draft's result's Undo gives back, held in the page's store with its ticket.
 #[derive(Clone)]
 enum DraftUndo {
+    Added {
+        name: String,
+        rows: Vec<Slot>,
+    },
     /// A group detached from this draft (FB7), until the next save: its place, the group, and
     /// whether it is deleted (a move keeps it in the draft, owned by no encounter).
     RemovedGroup {
@@ -3249,6 +3331,7 @@ enum DraftUndo {
         before: Option<String>,
         after: Option<String>,
         slot: Box<Slot>,
+        sides: Mapping,
         name: String,
     },
 }
@@ -3256,14 +3339,16 @@ enum DraftUndo {
 impl DraftUndo {
     fn kind(&self) -> DraftResult {
         match self {
+            Self::Added { .. } => DraftResult::Added,
             Self::RemovedGroup { .. } => DraftResult::RemovedGroup,
             Self::Replacement { .. } => DraftResult::Replacement,
             Self::RemovedRow { .. } => DraftResult::RemovedRow,
         }
     }
-    /// The removed row's own key, which owns its result with the draft.
+    /// A row owns its result by key. The first row identifies a batch.
     fn slot(&self) -> Option<String> {
         match self {
+            Self::Added { rows, .. } => Some(rows[0].key.clone()),
             Self::RemovedRow { slot, .. } => Some(slot.key.clone()),
             Self::RemovedGroup { .. } | Self::Replacement { .. } => None,
         }
@@ -3271,6 +3356,7 @@ impl DraftUndo {
     /// Whether it still holds: a replacement ends at an edit of the replaced rows.
     fn holds(&self, draft: &Draft) -> bool {
         match self {
+            Self::Added { rows, .. } => rows.iter().all(|row| draft.setup.roster.contains(row)),
             Self::Replacement { after, .. } => *after == draft.setup.roster,
             Self::RemovedGroup { .. } | Self::RemovedRow { .. } => true,
         }
@@ -3310,6 +3396,9 @@ impl DraftUndo {
                     UndoStep::of(Verb::Replace, replaced.clone())
                         .pressed_as(FooterPress::UndoEditor),
                 )
+                .into(),
+            Self::Added { name, .. } => Said::new(crate::sentence!("Added {}.", name))
+                .undo(UndoStep::of(Verb::Add, name.clone()).pressed_as(FooterPress::UndoEditor))
                 .into(),
             // As a removed group member says it: nothing is on disk until Save.
             Self::RemovedRow { name, .. } => Said::new(crate::sentence!("Removed {}.", name))
@@ -3644,9 +3733,10 @@ pub enum FooterPress {
 }
 
 /// Whose member result it is: the campaign and the group draft's content (`results_key`). A
-/// draft has one member result at a time (a newer one replaces it).
+/// draft keeps one removal or replacement, and an Add per member.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MemberOwner {
+    added: Option<Uuid>,
     root: std::path::PathBuf,
     draft: Uuid,
 }
@@ -5236,7 +5326,15 @@ impl Encounters {
         }
     }
     /// Add a freshly copied creature to the open draft.
-    pub fn add_to_draft(&mut self, id: Uuid) {
+    pub fn add_copy_to_draft(&mut self, id: Uuid, name: &str) {
+        if let Some(draft) = self.draft.as_mut() {
+            draft.add_participant(id, name, false, None);
+        } else if let Some(group) = self.group_draft.as_mut() {
+            group.add_result(id, name, None);
+        }
+    }
+
+    fn add_made_creature(&mut self, id: Uuid) {
         if let Some(draft) = self.draft.as_mut() {
             draft.add_chosen(id, false);
         } else if let Some(draft) = self.group_draft.as_mut() {
@@ -5797,7 +5895,7 @@ impl Encounters {
                 // A creature made up beside the roster joins it at its first Save, with a
                 // result whose Undo takes it back.
                 if let Some(id) = made_up {
-                    self.add_to_draft(id);
+                    self.add_made_creature(id);
                     let id = Removal(id);
                     self.made_creatures.insert(id, made);
                     Self::record_kept(
@@ -6528,15 +6626,8 @@ impl Encounters {
                 undo,
             });
         }
-        // A replacement ends at an edit of its rows (made by the body or by another Undo).
-        let owner = owner(DraftResult::Replacement, None);
-        if self
-            .editor_results
-            .get(&owner)
-            .is_some_and(|shown| !shown.value().undo.holds(draft))
-        {
-            self.editor_results.owner_changed(&owner);
-        }
+        self.editor_results
+            .end_unreachable(|mark| mark.owner.draft != key || mark.undo.holds(draft));
     }
 
     /// The encounter draft's results in the store, as footer lines for this frame.
@@ -6547,7 +6638,7 @@ impl Encounters {
         let (Some(root), Some(draft)) = (self.active.as_ref(), self.draft.as_ref()) else {
             return Vec::new();
         };
-        // One pass over the store: a draft has one result of each kind, and one per removed row.
+        // Added batches and removed rows each keep their own result.
         let key = draft.results_key.id();
         self.editor_results
             .newest_first(root.path.as_path())
@@ -6569,6 +6660,7 @@ impl Encounters {
         use design::outcome::FaultMessage;
         self.record_member_results();
         self.record_editor_results();
+        self.drop_line(model::Roster::Encounter, messages);
         for line in self.editor_result_lines(frame) {
             messages.kept(line);
         }
@@ -6599,20 +6691,12 @@ impl Encounters {
         for line in self.separation_lines(frame, root) {
             messages.kept(line);
         }
-        let members: Vec<MemberOwner> = self
-            .draft
-            .iter()
-            .flat_map(|draft| draft.groups.iter())
-            .map(|group| MemberOwner {
-                root: root.to_owned(),
-                draft: group.results_key(),
-            })
-            .collect();
-        for owner in members {
-            if let Some(shown) = self.member_results.get(&owner) {
-                messages.kept(shown.outcome(frame, MemberMark::outcome));
-            }
-        }
+        self.member_lines(
+            messages,
+            frame,
+            root,
+            self.draft.iter().flat_map(|d| &d.groups),
+        );
         if let Some(error) = self.separation_failure() {
             messages.outcome(FaultMessage::new(&EncounterFault::SeparationFailed(error)));
         }
@@ -6714,23 +6798,38 @@ impl Encounters {
                 .flat_map(|draft| draft.groups.iter_mut()),
         );
         for draft in drafts {
-            let owner = MemberOwner {
-                root: root.clone(),
-                draft: draft.results_key(),
-            };
-            if let Some(undo) = draft.take_member_new() {
+            let key = draft.results_key();
+            if std::mem::take(&mut draft.results_ended) {
+                self.member_results
+                    .end_unreachable(|mark| mark.owner.draft != key);
+            }
+            for undo in draft.take_member_new() {
                 self.member_results.record(MemberMark {
-                    owner: owner.clone(),
+                    owner: MemberOwner {
+                        root: root.clone(),
+                        draft: key,
+                        added: undo.added_id(),
+                    },
                     draft: draft.results_watch(),
                     undo,
                 });
             }
-            if self
-                .member_results
-                .get(&owner)
-                .is_some_and(|shown| !shown.value().undo.holds(draft))
-            {
-                self.member_results.owner_changed(&owner);
+            self.member_results
+                .end_unreachable(|mark| mark.owner.draft != key || mark.undo.holds(draft));
+        }
+    }
+
+    fn member_lines<'f, 'd>(
+        &self,
+        messages: &mut design::outcome::Messages<'f, FooterPress>,
+        frame: &'f design::outcome::PaneFrame,
+        root: &std::path::Path,
+        groups: impl Iterator<Item = &'d GroupDraft>,
+    ) {
+        let keys: std::collections::HashSet<_> = groups.map(GroupDraft::results_key).collect();
+        for shown in self.member_results.newest_first(root) {
+            if keys.contains(&shown.value().owner.draft) {
+                messages.kept(shown.outcome(frame, MemberMark::outcome));
             }
         }
     }
@@ -9275,7 +9374,7 @@ mod tests {
         assert!(row.detail.starts_with("NPC · as Other Guard"));
         assert_eq!(picked.stat_id(npc), other);
         let mut draft = Draft::new();
-        draft.add_selected(npc, false, &picked);
+        draft.add_participant(npc, &row.name, false, row.npc_stat);
         let slot = &draft.setup.roster[0];
         assert_eq!(slot.creature.as_ref().unwrap().id, Some(other));
         assert_eq!(
@@ -9345,7 +9444,11 @@ mod tests {
         let missing = || {
             let read = Snapshot::load(&campaign, &[]).unwrap();
             assert!(read.creature_by_id(npc).unwrap().unavailable.is_some());
-            assert!(read.npc_stat_block(npc).is_none());
+            assert!(
+                read.creature_by_id(npc)
+                    .and_then(|row| row.npc_stat)
+                    .is_none()
+            );
         };
         missing();
         fs::rename(folder.join("Guard.md"), folder.join("Other.md")).unwrap();
@@ -9364,12 +9467,12 @@ mod tests {
                 .any(|c| c.id == npc && c.detail.starts_with("NPC · as Guard · CR "))
         );
         let mut draft = Draft::new();
-        draft.add_selected(npc, false, &snapshot);
         let result = snapshot
             .creatures
             .iter()
             .find(|creature| creature.id == npc)
             .unwrap();
+        draft.add_participant(npc, &result.name, false, result.npc_stat);
         assert!(result.on_roster(&draft));
         assert!(!result.on_roster(&Draft::new()));
         assert_eq!(
