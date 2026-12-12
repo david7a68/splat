@@ -1532,7 +1532,7 @@ struct BackgroundRead {
 const BACKGROUND_READS: &[BackgroundRead] = &[
     // Only the Library page takes its load, in Library::begin when the page draws.
     BackgroundRead {
-        busy: |root| root.app.page == crate::Page::Library && root.app.library.loading(),
+        busy: |root| root.app.page == crate::Page::Library && root.app.library.busy(),
         wait: |root| root.app.library.wait_for_load(),
     },
     // The party's sheets: the party bar, the run's Sheet tab and the synced roster rows.
