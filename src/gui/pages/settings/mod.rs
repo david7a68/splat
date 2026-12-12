@@ -2,7 +2,7 @@
 //! `src/campaigns.rs`). The shell draws the header, the tabs
 //! and Touchpad (`SplatRoot::settings_page`).
 //!
-//! Wide (1000 px and more), the tab has two panes, each with its own footer: the campaigns
+//! With room for two columns, the tab has two panes, each with its own footer: the campaigns
 //! (their results, the list's and D&D Beyond's errors) and the account (its errors). Narrow, the
 //! two stack in one pane with one footer, in the page's order.
 pub(crate) mod account;
@@ -16,22 +16,18 @@ use crate::campaigns::CampaignAct;
 use crate::design::outcome::{Messages, PaneFrame, plain::PlainLine};
 use crate::gui::SplatRoot;
 use crate::gui::kit::{self, Pane};
-use crate::gui::theme::{L, LIST_MEASURE, XL};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
+use crate::gui::theme::{FORM_WIDTH, L, LIST_MEASURE, READER_MEASURE, SCROLL_BAR_WIDTH, XL};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 
 /// This area's GPUI-only state, kept in `root.pages.settings`.
 #[derive(Default)]
 pub struct State {
     archives: Option<archives::Cleanup>,
     scan: Option<archives::Scan>,
-    /// The narrow account group shows its whole form (`Connect…`, or a request for the cookie).
-    pub(crate) compact_open: bool,
-    /// The narrow account's `Sign-in details` section is open.
-    pub(crate) sign_in_details_open: bool,
+    /// The DM opened the sign-in form or the connected account's details.
+    account_open: bool,
     /// `How to get your sign-in cookie` is open.
     pub(crate) cookie_help_open: bool,
-    /// The cookie field takes the keyboard in the next frame.
-    pub(crate) focus_cookie: bool,
     /// `Add campaign` is open.
     pub(crate) add_open: bool,
     /// The add form's name field takes the keyboard in the next frame.
@@ -41,6 +37,8 @@ pub struct State {
     /// The campaign column's scroll (wide: its pane; narrow: the tab's one pane), which a form
     /// that just opened brings into view (`reveal`).
     pub(crate) scroll: gpui::ScrollHandle,
+    /// The account column's own scroll while beside the campaigns.
+    account_scroll: gpui::ScrollHandle,
     /// The form that opened this frame and comes into view once: the import form (R30) or the
     /// account's sign-in form (`Connect…`).
     pub(crate) reveal: Option<Reveal>,
@@ -53,15 +51,14 @@ pub struct State {
 pub(crate) enum Reveal {
     /// The import form under the D&D Beyond campaign the DM pressed Add… on.
     Import,
-    /// The narrow tab's account form, opened for the sign-in cookie.
+    /// The account form, opened for the sign-in cookie.
     Connect,
 }
 
-/// `Connect…` and the add form's `connect your account`: the narrow account group shows its
+/// `Connect…` and the add form's `connect your account`: the account group shows its
 /// whole form, the cookie field takes the keyboard, and the form comes into view.
 pub(crate) fn open_connect(root: &mut SplatRoot) {
-    root.pages.settings.compact_open = true;
-    root.pages.settings.focus_cookie = true;
+    root.pages.settings.account_open = true;
     root.pages.settings.reveal = Some(Reveal::Connect);
 }
 
@@ -176,12 +173,16 @@ pub(crate) fn render_account(
     let blocked = root.app.blocked_switch();
     let (_, session) = root.app.settings.campaign_session();
     let dialog = archives::dialog(root, cx).or_else(|| campaign_list::remove_dialog(root, cx));
-    let wide = window.viewport_size().width >= px(1000.0);
+    let wide = root.page_width(window, cx) >= (READER_MEASURE + SCROLL_BAR_WIDTH) * 2.0 + XL;
+    let has_run = root.app.encounters.has_run();
+    let list = campaign_list::list(root, session, blocked, !wide, window, cx);
+    let account = account::render(root, wide || has_run, cx);
+    // Keep the account's GPUI path (pane id and explicit scroll handle) in both layouts.
+    // A different scroll wrapper would give the cookie a new input and lose its caret.
+    let account_pane = Pane::new("settings-account").flush();
     let body = if wide {
         let campaign_lines = campaign_lines(root, true, false, None, blocked);
         let account_lines = account_lines(root);
-        let list = campaign_list::list(root, session, blocked, window, cx);
-        let account = account::wide(root, window, cx);
         let scope = kit::UndoScope::new("settings-campaigns");
         let mut campaigns = Pane::new("settings-campaigns")
             .flush()
@@ -192,9 +193,9 @@ pub(crate) fn render_account(
             campaigns = campaigns.footer(line);
         }
         let scope = kit::UndoScope::new("settings-account");
-        let mut account_pane = Pane::new("settings-account")
-            .flush()
+        let mut account_pane = account_pane
             .scope(&scope)
+            .scroll(&root.pages.settings.account_scroll)
             .child(account)
             .child(about(root, cx));
         for line in footer("settings-account-footer", &scope, account_lines, cx) {
@@ -208,7 +209,7 @@ pub(crate) fn render_account(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .max_w(LIST_MEASURE)
+                    .max_w(FORM_WIDTH + SCROLL_BAR_WIDTH)
                     .h_full()
                     .child(campaigns),
             )
@@ -216,23 +217,15 @@ pub(crate) fn render_account(
             .into_any_element()
     } else {
         let lines = campaign_lines(root, true, true, None, blocked);
-        let has_run = root.app.encounters.has_run();
         let mut column = kit::v_flex().w_full();
         if has_run {
-            column = column
-                .child(account::compact(root, true, window, cx))
-                .child(kit::gap(L))
-                .child(campaign_list::list(root, session, blocked, window, cx));
+            column = column.child(account).child(kit::gap(L)).child(list);
         } else {
-            column = column
-                .child(kit::gap(L))
-                .child(campaign_list::list(root, session, blocked, window, cx))
-                .child(account::compact(root, false, window, cx));
+            column = column.child(kit::gap(L)).child(list).child(account);
         }
         column = column.child(about(root, cx));
         let scope = kit::UndoScope::new("settings-narrow");
-        let mut pane = Pane::new("settings-narrow")
-            .flush()
+        let mut pane = account_pane
             .scope(&scope)
             .scroll(&root.pages.settings.scroll)
             .child(column.max_w(LIST_MEASURE));

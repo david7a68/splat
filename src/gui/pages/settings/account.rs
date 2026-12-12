@@ -1,113 +1,74 @@
-//! The D&D Beyond account: its status,
-//! its help, the sign-in form, and Disconnect. Wide, it is the Settings tab's right column;
-//! narrow, a compact group under (or, during a run, above) the campaigns.
+//! The same account group beside the campaign list or stacked with it.
 use crate::gui::SplatRoot;
 use crate::gui::kit::{self, Button, Checkbox, Link, Message, Section, TextField, Tone};
-use crate::gui::theme::{Density, Type, XS, colors};
+use crate::gui::theme::{Density, L, READER_MEASURE, S, Type, XS, colors};
 use crate::settings::Account;
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, prelude::*};
 
 /// The sign-in page of D&D Beyond.
 const SIGN_IN_URL: &str = "https://www.dndbeyond.com/sign-in";
 
-/// The account in the wide tab: its heading, its status and everything under it.
-pub(super) fn wide(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    kit::v_flex()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .h(Density::Read.control())
-                .child(kit::group_heading("D&D Beyond account", 0, true)),
-        )
-        .child(body(root, true, window, cx))
-        .into_any_element()
-}
-
-/// The account in the narrow tab (`show_compact`): a status line with `Connect…`, or a caret
-/// section with the sign-in details while connected; the whole form once the DM asks for it.
-pub(super) fn compact(
-    root: &mut SplatRoot,
-    first: bool,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+/// An idle account offers Connect. A pending request, failure or warning always shows its
+/// actions, even when the DM never opened the form here.
+pub(super) fn render(root: &mut SplatRoot, first: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
+    if root.app.settings.take_focus_cookie() {
+        super::open_connect(root);
+    }
     let settings = &root.app.settings;
     let account = settings.account_now();
-    let open = root.pages.settings.compact_open
-        || settings.signing_in_again()
-        || root.pages.settings.focus_cookie;
-    let heading = kit::group_heading("D&D Beyond account", 0, first);
-    if open {
-        root.pages.settings.compact_open = true;
-        let form = kit::v_flex()
-            .child(heading)
-            .child(body(root, true, window, cx))
-            .into_any_element();
-        return super::revealed(root, super::Reveal::Connect, form);
-    }
-    let details = !matches!(
-        account,
-        Account::NotConnected | Account::Failed | Account::RefreshFailing
-    );
-    let status = kit::Status::of(&settings.connection_status());
-    let line = kit::h_flex()
-        .gap(crate::gui::theme::S)
-        .child(kit::status(&status))
-        .when(account == Account::RefreshFailing, |line| {
-            line.child(kit::secondary_text("Sync works for about one more minute."))
-        })
-        .when(!details, |line| {
+    let open = root.pages.settings.account_open;
+    let idle = account == Account::NotConnected
+        && !open
+        && !settings.signing_in_again()
+        && settings.cookie().is_empty()
+        && !settings.can_forget();
+    let status = kit::h_flex()
+        .gap(S)
+        .child(kit::status(&kit::Status::of(&settings.connection_status())))
+        .when(idle, |line| {
             line.child(
-                Button::quiet(
-                    "account-connect-open",
-                    if matches!(account, Account::NotConnected | Account::Failed) {
-                        "Connect…"
-                    } else {
-                        "Connect again…"
-                    },
-                )
-                .on_click(kit::clicked(cx, |root| {
-                    super::open_connect(root);
-                })),
+                Button::quiet("account-connect-open", "Connect…")
+                    .density(Density::Read)
+                    .on_click(kit::clicked(cx, super::open_connect)),
             )
         });
-    let mut column = kit::v_flex().child(heading).child(line);
-    if details {
-        let open = root.pages.settings.sign_in_details_open;
+    let mut column = kit::v_flex()
+        .max_w(READER_MEASURE)
+        .when(!first, |column| column.pt(L))
+        .child(
+            kit::h_flex()
+                .min_h(Density::Read.control())
+                .child(kit::group_heading("D&D Beyond account", 0, true)),
+        )
+        .child(status);
+    if account == Account::NotConnected {
+        column = column.child(kit::help(
+            "Optional. Connect to import campaigns and read characters.",
+        ));
+    }
+    if account == Account::Connected && !settings.signing_in_again() {
         let mut section = Section::new("compact-sign-in-details", "Sign-in details", open)
-            .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {
-                root.pages.settings.sign_in_details_open = *open;
+            .on_toggle(kit::on_edit(cx, |root, open: &bool| {
+                root.pages.settings.account_open = *open;
             }));
         if open {
-            section = section.child(body(root, false, window, cx));
+            section = section.child(body(root, cx));
         }
         column = column.child(section);
+    } else if !idle {
+        column = column.child(body(root, cx));
     }
-    column.into_any_element()
+    super::revealed(root, super::Reveal::Connect, column.into_any_element())
 }
 
-/// The account's status (when `status`), help, warning, sign-in form and Disconnect.
-fn body(
-    root: &mut SplatRoot,
-    status: bool,
-    _: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+/// The account's help, warning, sign-in form and Disconnect.
+fn body(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
-    let focus_cookie = std::mem::take(&mut root.pages.settings.focus_cookie)
-        | root.app.settings.take_focus_cookie();
+    let focus_cookie = root.pages.settings.reveal == Some(super::Reveal::Connect);
     let campaign_form_open = root.app.campaigns.form_open();
     let settings = &root.app.settings;
     let account = settings.account_now();
-    let mut column = kit::v_flex().gap(XS);
-    if status {
-        column = column.child(kit::status(&kit::Status::of(&settings.connection_status())));
-    }
+    let mut column = kit::v_flex().gap(XS).pt(XS);
     match account {
         Account::Connected if settings.remembered() => {
             column = column.child(kit::help("Splat signs in again when it starts."));
@@ -122,8 +83,7 @@ fn body(
         }
         _ => {}
     }
-    let ended = settings.session_ended();
-    if let Some(words) = ended {
+    if let Some(words) = settings.session_ended() {
         column = column.child(kit::help(words));
     }
     if let Some(warning) = settings.warning() {
@@ -157,11 +117,6 @@ fn body(
         );
     }
     if settings.sign_in_open() {
-        if ended.is_none() {
-            column = column.child(kit::help(
-                "Connect your account to import campaigns and read characters.",
-            ));
-        }
         column = column.child(
             Link::new("account-sign-in-link", "Open D&D Beyond sign-in")
                 .on_click(|_, _, cx| cx.open_url(SIGN_IN_URL)),
@@ -196,17 +151,15 @@ fn body(
                 ));
         }
         column = column.child(help);
-        let cookie_width = px(420.0);
         let field = TextField::new("session_cookie", settings.cookie().to_owned())
             .placeholder("Paste sign-in cookie")
             .name("Paste sign-in cookie")
             .masked()
-            .width(cookie_width)
             .focus(focus_cookie)
             .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
                 root.app.settings.set_cookie(words);
             }));
-        column = column.child(kit::field("Sign-in cookie", None, None, field).pb(px(0.0)));
+        column = column.child(kit::field("Sign-in cookie", None, None, field).pb_0());
         column = column.child(
             Checkbox::new(
                 "account-remember",
@@ -234,8 +187,8 @@ fn body(
         column = column.child(
             kit::h_flex()
                 .justify_end()
-                .gap(crate::gui::theme::S)
-                .w(cookie_width)
+                .gap(S)
+                .w_full()
                 .children(shown.map(|words| {
                     kit::text(
                         Type::Small,
@@ -253,7 +206,7 @@ fn body(
                 .child(connect),
         );
         column = column.child(kit::help(
-            "Splat sends your sign-in cookie only to D&D Beyond. With the box ticked, Splat signs in again when it starts.",
+            "Keep your cookie private. Splat sends it only to D&D Beyond. If you select Remember, Splat signs in again when it starts.",
         ));
     }
     if matches!(
@@ -281,7 +234,7 @@ fn body(
             .on_click(kit::clicked(cx, |root| {
                 let SplatRoot { app, ctx, .. } = root;
                 app.settings.forget(ctx);
-                root.pages.settings.compact_open = false;
+                root.pages.settings.account_open = false;
             })),
         );
     }

@@ -4,7 +4,9 @@
 use crate::credentials::KeySlot;
 use crate::gui::kit::{self, Button, Dropdown, Message, Pane, TextEditor, TextField, Tone};
 use crate::gui::theme::TypeFace;
-use crate::gui::theme::{FORM_WIDTH, L, S, Type, XS, XXL, colors};
+use crate::gui::theme::{
+    FORM_WIDTH, L, PANEL_MIN_WIDTH, S, SCROLL_BAR_WIDTH, Type, XL, XS, colors,
+};
 use crate::gui::{SplatRoot, icons};
 use crate::processing::settings::view::{Prompt, Recorder, Setting};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
@@ -22,8 +24,6 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let lines = root.app.processing.footer_lines();
-    // The form's save row first, below the tabs (as Packages keeps its own), so it stays in view
-    // whatever the form's length.
     let state = root.app.processing.settings_state();
     let save = kit::SaveRow::new(crate::SettingsForm::Recording, "Save settings", &state)
         .key(true)
@@ -35,24 +35,32 @@ pub(super) fn render(
             root.app.processing.discard_settings();
             cx.notify();
         }));
-    let mut column = kit::v_flex()
-        .w_full()
-        .max_w(FORM_WIDTH + XXL)
+    let privacy = kit::help(
+        "You choose when to record. Splat sends nothing until you select Process. Each API key has its own Save key.",
+    );
+    let header = kit::v_flex()
+        .flex_none()
+        .pt(L)
         .pl(S)
-        .child(div().max_w(FORM_WIDTH).child(save))
-        .child(kit::help(
-            "Recording is your choice in each session. Splat sends nothing until you select Process on a recording. Each API key has its own Save key.",
-        ));
-    column = column.child(input_section(root, cx));
-    column = column.child(kit::group_heading("Speech service", 0, false));
-    column = column.child(service_section(root, KeySlot::Speech, cx));
-    column = column.child(kit::group_heading("Transcript and summary", 0, false));
-    column = column.child(service_section(root, KeySlot::Llm, cx));
+        .pr(SCROLL_BAR_WIDTH + S)
+        .gap(S)
+        .child(pair(privacy, save).items_center())
+        .child(kit::rule());
     let scope = kit::UndoScope::new("recording-settings");
     let mut pane = Pane::new("recording-settings")
         .flush()
         .scope(&scope)
-        .child(div().pt(L).child(column));
+        .header(header)
+        .child(
+            // A leading quiet action and the instruction caret hang into the left inset.
+            kit::v_flex()
+                .px(S)
+                .child(input_section(root, cx))
+                .child(pair(
+                    service_section(root, KeySlot::Speech, cx),
+                    service_section(root, KeySlot::Llm, cx),
+                )),
+        );
     for line in kit::messages::lines(
         "recording-settings-footer",
         &scope,
@@ -67,13 +75,25 @@ pub(super) fn render(
     pane.into_any_element()
 }
 
+/// Share the same column edges above and below the scroll. A side panel can leave room for
+/// only one column. Wrapping keeps the same fields and keyboard order in both layouts.
+fn pair(left: impl IntoElement, right: impl IntoElement) -> gpui::Div {
+    let column = || div().flex_1().min_w(PANEL_MIN_WIDTH).max_w(FORM_WIDTH);
+    kit::flex_row()
+        .w_full()
+        .flex_wrap()
+        .gap_x(XL)
+        .gap_y(XS)
+        .child(column().child(left))
+        .child(column().child(right))
+}
+
 fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let mut column = kit::v_flex().child(kit::group_heading("Recording", 0, false));
     match root.app.processing.recorder() {
         Recorder::Looking => column = column.child(kit::help("Looking for a recorder…")),
         Recorder::None => {}
         Recorder::Found { help, inputs } => {
-            column = column.child(div().pb(L).child(kit::help(help)));
             if let Some(inputs) = inputs {
                 let chosen = root.app.processing.chosen_input().map(str::to_owned);
                 let at = inputs.iter().position(|(name, _)| *name == chosen);
@@ -82,20 +102,18 @@ fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
                     inputs.into_iter().map(|(name, _)| name).collect();
                 // `Choose input` on the session's recording asks for the keyboard here, once.
                 let focus = std::mem::take(&mut root.app.processing.focus_input);
-                column = column.child(kit::field(
-                    "Input",
-                    None,
-                    None,
-                    Dropdown::new("recording_input", "Recording input", names, at)
-                        .width(FORM_WIDTH)
-                        .focus(focus)
-                        .on_select(cx.listener(move |root, index: &usize, _, cx| {
-                            if let Some(value) = values.get(*index) {
-                                root.app.processing.set_input(value.clone());
-                                cx.notify();
-                            }
-                        })),
-                ));
+                let input = Dropdown::new("recording_input", "Recording input", names, at)
+                    .focus(focus)
+                    .on_select(cx.listener(move |root, index: &usize, _, cx| {
+                        if let Some(value) = values.get(*index) {
+                            root.app.processing.set_input(value.clone());
+                            cx.notify();
+                        }
+                    }));
+                let line = pair(input, kit::help(help)).items_center();
+                column = column.child(kit::field("Input", None, None, line).pb_0());
+            } else {
+                column = column.child(kit::help(help));
             }
         }
     }
@@ -130,7 +148,6 @@ fn setting_field(root: &SplatRoot, setting: Setting, cx: &mut Context<SplatRoot>
     let blocks = root.app.processing.setting_is_blank(setting);
     let field = TextField::new(name, value)
         .name(name)
-        .width(FORM_WIDTH)
         .on_change(crate::gui::kit::on_edit(cx, move |root, words: &str| {
             root.app.processing.set_setting(setting, words);
         }));
@@ -148,18 +165,20 @@ fn setting_field(root: &SplatRoot, setting: Setting, cx: &mut Context<SplatRoot>
 
 fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let processing = &root.app.processing;
-    let (id, name, intro, (url, model), key_label) = match slot {
+    let (id, heading, name, intro, (url, model), key_label) = match slot {
         KeySlot::Speech => (
             "speech_service",
             "Speech service",
-            "Turns your recording into text. Choose a speech service and enter its API key.",
+            "Speech service",
+            "Turns your recording into text.",
             (Setting::SpeechUrl, Setting::SpeechModel),
             "Speech API key",
         ),
         KeySlot::Llm => (
             "llm_service",
+            "Transcript and summary",
             "Transcript and summary service",
-            "Goes over the transcript twice: once to clean it and mark events, and once to check that work against the raw words.",
+            "Checks the transcript, marks events and writes a summary.",
             (Setting::LlmUrl, Setting::LlmModel),
             "Transcript and summary API key",
         ),
@@ -169,17 +188,18 @@ fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRo
         .then_some("The custom service must support the OpenAI audio/transcriptions API.");
     let at = names.iter().position(|name| *name == current);
     let choices = names.clone();
-    let service = Dropdown::new(id, name, names, at)
-        .width(FORM_WIDTH)
-        .on_select(cx.listener(move |root, index: &usize, _, cx| {
+    let service = Dropdown::new(id, name, names, at).on_select(cx.listener(
+        move |root, index: &usize, _, cx| {
             if let Some(name) = choices.get(*index) {
                 root.app.processing.choose_service(slot, name);
                 cx.notify();
             }
-        }));
+        },
+    ));
     let codex = slot == KeySlot::Llm && processing.uses_codex();
     let mut column = kit::v_flex()
-        .child(div().pb(L).child(kit::help(intro)))
+        .child(kit::group_heading(heading, 0, false))
+        .child(div().pb(S).child(kit::help(intro)))
         .child(kit::field("Service", custom.map(Into::into), None, service));
     if !codex {
         column = column.child(setting_field(root, url, cx));
@@ -236,7 +256,7 @@ fn prompts(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> kit::QuietSection {
             prompts = prompts.child(
                 kit::v_flex()
                     .gap(XS)
-                    .w(FORM_WIDTH)
+                    .w_full()
                     .child(kit::secondary_text(label))
                     .child(editor)
                     .child(kit::help(help)),
@@ -251,6 +271,7 @@ fn prompts(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> kit::QuietSection {
                         "Reset",
                     )
                     .name(format!("Reset: {label}"))
+                    .line_start()
                     .on_click(kit::clicked(cx, move |root| {
                         root.app.processing.reset_prompt(prompt);
                     })),
@@ -294,7 +315,7 @@ fn key_row(
         }));
     let mut line = kit::h_flex()
         .gap(S)
-        .w(FORM_WIDTH)
+        .w_full()
         .child(div().flex_1().min_w_0().child(field));
     if show_save {
         line = line.child(

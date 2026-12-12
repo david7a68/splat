@@ -43,13 +43,43 @@ fn after_the_account_steps(shell: &mut Shell) {
 fn account_states() {
     let mut shell = settings("settings", Seed::Campaign);
     shell.update_app(|app| app.settings.simulate(Account::NotConnected));
+    shell.expect_no_target("Paste sign-in cookie", "local campaigns need no sign-in");
+    shell.capture("settings__00-account-idle__1200x800");
+    shell.click("Connect…");
     shell.capture("settings__01-connect-form__1200x800");
-    shell.type_in("Paste sign-in cookie", "synthetic-not-a-real-cookie");
+    shell.type_text("synthetic-not-a-real-cookie");
     assert_eq!(
         shell.read_app(|app| app.settings.cookie().to_owned()),
         "synthetic-not-a-real-cookie"
     );
     shell.capture("settings__03-cookie-entered__1200x800");
+    // Changing the rail's width stacks the two panes and puts them back side by side.
+    // Keep the open help, the partial cookie and the caret at the insertion point.
+    shell.click_through(&["How to get your sign-in cookie", "Paste sign-in cookie"]);
+    shell.press("home");
+    for width in [
+        Some(f32::from(crate::gui::theme::RAIL_DRAG_MAX_WIDTH)),
+        None,
+    ] {
+        shell.update(|_, _, cx| {
+            crate::gui::kit::edge::set_column_width("navigation", width, cx);
+            cx.notify();
+        });
+        let cookie = shell.expect_bounds("Paste sign-in cookie", "the open form survives a resize");
+        let add = shell.expect_bounds("Add campaign", "campaign list");
+        assert_eq!(
+            cookie.left() < add.right(),
+            width.is_some(),
+            "the layout changed"
+        );
+        assert!(shell.shows_text("CobaltSession"));
+        shell.type_text("x");
+    }
+    assert_eq!(
+        shell.read_app(|app| app.settings.cookie().to_owned()),
+        "xxsynthetic-not-a-real-cookie"
+    );
+    shell.click("How to get your sign-in cookie");
     for (state, step) in [
         (Account::Busy, "05-account-connecting"),
         (Account::Connected, "06-account-connected"),
@@ -87,25 +117,32 @@ fn account_states() {
     assert!(shell.has_target("Paste sign-in cookie"));
     // Connected, the narrow account opens its sign-in and Disconnect as a caret section.
     shell.update(|root, _, _| {
-        root.pages.settings.compact_open = false;
+        root.pages.settings.account_open = false;
         root.app.settings.simulate(Account::Connected);
     });
     assert!(!shell.has_target("Disconnect"));
     shell.click("Sign-in details");
-    assert!(shell.read(|root| root.pages.settings.sign_in_details_open));
+    assert!(shell.read(|root| root.pages.settings.account_open));
     assert!(shell.has_target("Disconnect"));
     // The header has the keyboard after the press: Enter closes it and opens it again.
     shell.press("enter");
     assert!(
-        !shell.read(|root| root.pages.settings.sign_in_details_open),
+        !shell.read(|root| root.pages.settings.account_open),
         "Enter closes the section"
     );
     shell.press("enter");
     assert!(
-        shell.read(|root| root.pages.settings.sign_in_details_open),
+        shell.read(|root| root.pages.settings.account_open),
         "Enter opens the section"
     );
     assert!(shell.has_target("Disconnect"));
+    // An error or pending request needs its recovery even without an earlier Connect press.
+    shell.press("enter");
+    assert!(!shell.has_target("Disconnect"));
+    shell.update_app(|app| app.settings.simulate(Account::Busy));
+    assert!(shell.has_target("Cancel"));
+    shell.update_app(|app| app.settings.simulate(Account::Failed));
+    assert!(shell.has_target("Paste sign-in cookie"));
 }
 
 /// The campaign list: Edit details opens the form under its row; an edit says Unsaved; Discard
@@ -366,6 +403,18 @@ fn remove_asks_first() {
 /// campaign and says so in the footer.
 #[test]
 fn add_the_first_campaign() {
+    for (w, h) in [(960, 1080), (1920, 1080)] {
+        let mut shell = Shell::sized("empty", Seed::Empty, w as f32, h as f32);
+        shell.click("Add campaign");
+        shell.expect_bounds("Campaign name", "local setup opens directly");
+        assert!(shell.shows_text("Optional. Connect to import campaigns and read characters."));
+        shell.expect_no_target("Paste sign-in cookie", "the cookie waits for Connect");
+        shell.capture(&format!("empty__06-settings-no-campaigns__{w}x{h}"));
+        shell.click("Connect…");
+        shell.type_text("fixture");
+        shell.click("How to get your sign-in cookie");
+        shell.capture(&format!("empty__06a-cookie-help__{w}x{h}"));
+    }
     let mut shell = settings("empty", Seed::Empty);
     assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Account));
     shell.capture("empty__06-settings-no-campaigns__1200x800");
@@ -399,11 +448,12 @@ fn recording_tab() {
     shell.click("Recording and processing");
     assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Recording));
     assert!(shell.has_target("Speech API key"));
+    let save = shell.expect_bounds("Save settings", "the recording form's Save");
     shell.capture("settings-recording__01-tab__1200x800");
     // Reset puts Splat's own instructions back, and the DM's words wait in a result with Undo.
     // A: the first pass; an unrelated B: the second pass. Undo of A brings A's words back on
     // screen and in the settings, and B's reset stays.
-    // The tab scrolls at 1200 × 800: each press below brings its control into view first.
+    // Beside Lookup, both services share one narrow column: the keyboard has to scroll.
     use crate::processing::settings::view::Prompt;
     let prompt = |shell: &mut Shell, which: Prompt| {
         shell.read_app(move |app| app.processing.prompt(which).to_owned())
@@ -413,10 +463,15 @@ fn recording_tab() {
         prompt(&mut shell, Prompt::Review),
     );
     shell.click("Transcript and summary instructions");
+    shell.press("ctrl-k");
+    let stacked_save = shell.expect_bounds("Save settings", "Save beside Lookup");
     // A control that gains the keyboard by Tab comes whole into view, and the DM's own wheel
     // is not pulled back: the wheel takes the speech model's field, which has the keyboard,
     // out of view; each Tab after it brings the next control whole into view.
-    let beside = gpui::point(px(1150.0), px(400.0));
+    let beside = gpui::point(
+        shell.expect_bounds("Speech model", "left column").left() + crate::gui::theme::XS,
+        px(400.0),
+    );
     let wheel = |by: f32| gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(by)));
     let whole = |shell: &mut Shell| {
         shell.settle();
@@ -436,6 +491,11 @@ fn recording_tab() {
         !whole(&mut shell),
         "the wheel took the field out of view, and it stays out"
     );
+    assert_eq!(
+        shell.expect_bounds("Save settings", "Save stays above the scroll"),
+        stacked_save
+    );
+    assert!(shell.has_text(|words| words.contains("until you select Process")));
     // Before each Tab the wheel takes the view to the tab's top, so the next control, further
     // down, is out of view; the walk passes text fields (gpui-base asks) and kit controls (one
     // canvas).
@@ -470,6 +530,7 @@ fn recording_tab() {
         canvases > 0 && moved > 0,
         "the walk reached a kit control out of view: {canvases} canvases, {moved} moved"
     );
+    shell.click("Close Lookup");
     shell.type_in("First pass: clean and mark", " Keep the bard’s rhymes.");
     // The first editor's long text takes the wheel over it, as any text with room to scroll
     // does; beside the form, the wheel scrolls the tab.
@@ -530,6 +591,14 @@ fn recording_tab() {
         "an edit is not in use before Save"
     );
     assert!(rail(&mut shell), "the rail names the draft");
+    // Save changes from outlined to filled. The probe measures inside the border.
+    assert_eq!(
+        shell
+            .expect_bounds("Save settings", "Save above the editors")
+            .center()
+            .y,
+        save.center().y
+    );
     shell.capture("settings-recording__04-unsaved__1200x800");
     // Closing asks first, and Keep editing comes back to this tab, from another one.
     shell.click("Touchpad");
@@ -570,6 +639,53 @@ fn recording_tab() {
         Some("table.mic"),
         "in use after Save"
     );
+}
+
+/// Both services need a key. With room for two columns their controls align. Beside Lookup
+/// they stack, with the same two drafts and the same open instructions.
+#[test]
+fn recording_services_fit_the_page() {
+    use crate::credentials::KeySlot;
+    for (w, h) in [(960, 640), (960, 1080), (1200, 800), (1920, 1080)] {
+        let mut shell = Shell::sized("settings-recording", Seed::Campaign, w as f32, h as f32);
+        shell.click_through(&["Settings", "Recording and processing"]);
+        shell.capture(&format!("settings-recording__05-services__{w}x{h}"));
+        shell.click_through(&["Transcript and summary service", "Anthropic"]);
+        let speech = shell.expect_bounds("Speech service", "speech choices");
+        let summary = shell.expect_bounds("Transcript and summary service", "text choices");
+        assert_eq!(speech.top(), summary.top());
+        assert!(speech.right() < summary.left());
+        for (service, key) in [
+            (speech, "Speech API key"),
+            (summary, "Transcript and summary API key"),
+        ] {
+            let save = shell.expect_bounds(&format!("Save key: {key}"), "each key has a Save");
+            assert_eq!(service.right(), save.right());
+            assert!(save.bottom() < px(h as f32), "{key}: {save:?}");
+        }
+        shell.type_in("Speech API key", "speech-fixture");
+        shell.type_in("Transcript and summary API key", "text-fixture");
+        shell.capture(&format!("settings-recording__06-keys__{w}x{h}"));
+        if w == 960 && h == 1080 {
+            shell.click("Transcript and summary instructions");
+            shell.press("ctrl-k");
+            let summary = shell.expect_bounds("Transcript and summary service", "stacked choice");
+            assert!(
+                summary.top()
+                    > shell
+                        .expect_bounds("Speech API key", "stacked key")
+                        .bottom()
+            );
+            shell.capture("settings-recording__07-beside-lookup__960x1080");
+            shell.press("escape");
+            shell.expect_bounds("First pass: clean and mark", "the instructions stayed open");
+            assert_eq!(
+                shell.update_app(|app| [KeySlot::Speech, KeySlot::Llm]
+                    .map(|slot| app.processing.key_view(slot).typing)),
+                ["speech-fixture", "text-fixture"]
+            );
+        }
+    }
 }
 
 /// Signed in, with Add from D&D Beyond's list of the account's campaigns read.

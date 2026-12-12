@@ -38,6 +38,7 @@ pub(super) fn list(
     root: &mut SplatRoot,
     session: Option<Session>,
     blocked: Option<&'static str>,
+    stacked: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -61,6 +62,7 @@ pub(super) fn list(
     });
     let mut column = kit::v_flex().w_full().child(
         kit::h_flex()
+            .min_h(Density::Read.control())
             .justify_between()
             .child(kit::group_heading("Campaigns", all.len(), true))
             .children(reload),
@@ -203,10 +205,8 @@ pub(super) fn list(
     let campaigns = &root.app.campaigns;
     if campaigns.editing().is_none() && !campaigns.import_open() {
         column = column.child(add_section(root, unwritable, window, cx));
-        if session.is_none()
-            && root.app.campaigns.form_open()
-            && window.viewport_size().width < gpui::px(1000.0)
-        {
+        // At first launch the account's own invitation follows the local form directly.
+        if stacked && !all.is_empty() && session.is_none() && root.app.campaigns.form_open() {
             column = column.child(import_hint(cx));
         }
     }
