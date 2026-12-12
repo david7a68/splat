@@ -10,6 +10,7 @@
 pub(crate) mod checks;
 pub(crate) mod detail;
 pub(crate) mod list;
+pub(crate) mod notes;
 mod pickers;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -41,6 +42,8 @@ pub struct State {
     pub(crate) list: crate::gui::kit::KeyList,
     /// The list's rows by their events, kept for the list's view (`list::index`).
     pub(crate) index: crate::gui::kit::KeptIndex,
+    /// Event editors shared with the session plan.
+    notes: notes::State,
     /// The open event's form's scroll.
     pub(crate) form: ScrollHandle,
     /// The form's `Link text` section is open.

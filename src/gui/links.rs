@@ -29,6 +29,7 @@ use uuid::Uuid;
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Host {
     Session(Option<Uuid>),
+    Event(String),
     World(Uuid),
     Template(Rc<std::path::Path>),
 }

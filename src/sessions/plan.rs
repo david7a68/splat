@@ -7502,13 +7502,13 @@ mod tests {
                 3,
                 "a quiet frame walks the session's own three events, not the timeline's {count}"
             );
-            // Review of PR 1184: a move of one of the plan's events, then its notes typed in the
+            // Review of PR 1184: a move of one of the plan's events, then its title typed in the
             // plan. The plan edits through the book's one edit path, which ends the move's Undo.
             book.place_with_undo("own-2", &crate::timeline::Place::Start)
                 .expect("a move");
             assert_eq!(book.placed_shown().count(), 1, "the move has its Undo");
             page.gv_plan_act(
-                crate::sessions::page::gpui_facade::PlanAct::EventNotes(
+                crate::sessions::page::gpui_facade::PlanAct::EventTitle(
                     "own-2".into(),
                     "Moved here.".into(),
                 ),
@@ -7520,7 +7520,7 @@ mod tests {
             assert_eq!(
                 book.placed_shown().count(),
                 0,
-                "notes typed in the plan end the move's Undo"
+                "a title typed in the plan ends the move's Undo"
             );
             assert_eq!(view.menus.revision(), again.menus.revision());
             let mut asked = Vec::new();

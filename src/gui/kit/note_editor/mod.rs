@@ -48,7 +48,7 @@ use super::field::{self, LinkPress, Links};
 use super::markdown::{Markdown, SourceProbe};
 use super::{button::element_name, target};
 use crate::gui::theme::TypeFace;
-use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, Type, TypeExt, XS, colors};
+use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, S, Type, TypeExt, XS, colors};
 use gpui::{
     Action, AnyElement, App, AppContext as _, Context, Div, ElementId, Entity,
     EntityInputHandler as _, FocusHandle, Focusable as _, InteractiveElement, IntoElement,
@@ -140,6 +140,13 @@ impl NoteRead {
 #[derive(Clone, PartialEq)]
 pub struct NoteHandle(Entity<NoteState>);
 
+#[derive(Clone, Copy, PartialEq)]
+enum Height {
+    Content,
+    Fill,
+    Rows(usize),
+}
+
 /// One note as one document: drawn blocks, and the seat as source (see the module).
 #[derive(IntoElement)]
 pub struct NoteEditor {
@@ -147,7 +154,7 @@ pub struct NoteEditor {
     snapshot: Snapshot,
     handle: Option<NoteHandle>,
     name: Option<SharedString>,
-    fill: bool,
+    height: Height,
     links: Links,
     on_edit: Option<OnEdit>,
     on_step: Option<OnStep>,
@@ -198,7 +205,7 @@ impl NoteEditor {
             snapshot,
             handle: None,
             name: None,
-            fill: false,
+            height: Height::Content,
             links: Links::default(),
             on_edit: None,
             on_step: None,
@@ -231,8 +238,18 @@ impl NoteEditor {
         /// (the Notes panel's). It shows the focus ring as if it had the keyboard, so the DM sees
         /// where the words go.
         typed_here(bool),
-        /// As tall as its parent; the note scrolls inside it.
-        fill,
+    }
+
+    /// The editor fills its parent and scrolls inside it.
+    pub fn fill(mut self) -> Self {
+        self.height = Height::Fill;
+        self
+    }
+
+    /// Scroll the text in this many lines. Results take their own space below the field.
+    pub fn rows(mut self, rows: usize) -> Self {
+        self.height = Height::Rows(rows);
+        self
     }
 
     /// A followed note link (a press on a drawn one, Ctrl+click in the source) goes to the
@@ -502,7 +519,8 @@ impl RenderOnce for NoteEditor {
         };
         // In the caller's page (`scroll_in`) the note is part of the page: no box, no fill, its
         // words at the page's text edge, and no room below its last block.
-        let in_page = self.scroll.is_some() && !self.fill;
+        let scrolls = self.height != Height::Content;
+        let in_page = self.scroll.is_some() && !scrolls;
         // The room below the last block: a press puts the caret at the note's end.
         let below = {
             let state = state.clone();
@@ -523,7 +541,7 @@ impl RenderOnce for NoteEditor {
         // Filling its column, at least as tall as the column was last laid out, so the room
         // below the last block takes a press. In the caller's column (`scroll_in`) the column
         // holds more than the note: the note is as tall as its words and one line below them.
-        let room = if self.fill {
+        let room = if scrolls {
             scroll.bounds().size.height
         } else {
             px(0.0)
@@ -640,7 +658,7 @@ impl RenderOnce for NoteEditor {
             .child(watch);
         // Filling its parent, the note scrolls in the kit's column: its bar has a lane of its
         // own, so no word runs under it.
-        let column = if self.fill {
+        let column = if scrolls {
             super::scroll::scroll_column_with(
                 ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "column".into()),
                 &scroll,
@@ -673,9 +691,11 @@ impl RenderOnce for NoteEditor {
         .ty(Type::Prose)
         .text_color(colors().text)
         .child(column);
-        if self.fill {
-            frame = frame.h_full();
-        }
+        frame = match self.height {
+            Height::Content => frame,
+            Height::Fill => frame.h_full(),
+            Height::Rows(rows) => frame.h(Type::Prose.line_px() * rows as f32 + S).flex_none(),
+        };
         // A left press in the open block's text area where the column clips it (the room the
         // text area keeps right of its rows before it wraps): the text area's press, as on its
         // rows. Around it (the frame's padding, the bar's lane) a press is the host's.
@@ -709,12 +729,13 @@ impl RenderOnce for NoteEditor {
         // The notes the picker made, under the note, each with its Undo.
         let lines = moves::made_lines(&state, &self.id, cx);
         let spelling = moves::spell_result(&state, &self.id, window, cx);
+        let fill = self.height == Height::Fill;
         match (lines, spelling) {
             (None, None) => frame.into_any_element(),
             (lines, spelling) => crate::gui::kit::v_flex()
                 .w_full()
-                .when(self.fill, |column| column.h_full())
-                .child(if self.fill {
+                .when(fill, |column| column.h_full())
+                .child(if fill {
                     frame.flex_1().min_h_0()
                 } else {
                     frame
