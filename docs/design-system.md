@@ -2950,7 +2950,13 @@ The list and Undo stay beside the picker. Participants restores the search. If t
 creature editor occupies the second column, the picker opens below the list. A creature’s own loot
 stays in Changes.
 
-The quick field takes a description on Enter. Suggestions under it show roll tables, then items. Up and
+Each loot list keeps one search, its roll preview and its last Undo with the draft. Undo discard
+restores that draft. Reopening the file as a new draft starts with a fresh list. Editing a description
+keeps its quantity, including while the description is empty.
+
+The quick field takes a description on Enter. Suggestions under it show roll tables, then items.
+A leading `Roll` in this field limits suggestions to tables. In `Generate`, the search reads only
+table keys. An initial x in a table key is part of the name. Up and
 Down choose a suggestion, Enter or a click adds it, and Escape lets go of a choice before clearing the words.
 `Add item` opens the item search with a quantity and a Rarity menu. It searches only the campaign’s usable items. A name that starts with “Roll” stays an item name.
 The name opens the source, and the plus sign adds its link. The DM can also add their words as text.

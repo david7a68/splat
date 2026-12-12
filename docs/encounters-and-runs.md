@@ -48,8 +48,9 @@ creature search. To give a creature its own loot, select **Edit** on its roster 
 ## Prepare an encounter group
 
 An encounter group is a set of creatures you can add together. Use **Groups**
-in the builder to add a shared group to the starting roster. Keep a group
-with the encounter if you want it to arrive during the fight.
+in the builder to find a shared group. **Add** uses all members who can join
+now. **For later** copies a group for this fight only. If a member cannot
+join, repair the group before copying it.
 
 - Select **New group** in Encounters, or select **Group** in the Session plan
   and then **New group**. Add creatures and set their counts and changes.
