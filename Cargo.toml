@@ -80,8 +80,6 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 url = "2.5"
 # Graphemes: a fact line breaks a long word only between whole characters (design::fact).
 unicode-segmentation = "1.13"
-# Match GPUI Kit's word boundaries for combining marks in the note editor.
-unicode-bidi = "0.3"
 # Find (Ctrl+F) in a note: a linear-time search for any text and query (`gui::kit::find::matches`).
 memchr = "2"
 # The GPUI UI (`src/gui/`, docs/development.md). gpui-component wraps the hard widgets; pages use

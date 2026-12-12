@@ -24,13 +24,13 @@
 //!
 //! Each of the DM's edits the model hands over waits here ([`Note::take_edits`]) for the draft,
 //! which owns the words: `NoteState::flush` sends it, in order, before anything else reads them.
-use super::NoteState;
+use super::{Hit, NoteState};
 use crate::gui::theme::Type;
 use gpui::{AppContext as _, Context, Entity, EntityInputHandler as _, SharedString, Window};
 use gpui_component::input::{InputEdit, InputEditsEvent, Rope, TextareaState};
 use splat_content_ui::note_editor::history::{Edit, Joining};
 use splat_content_ui::note_editor::{
-    NoteModel, PartRule, Revision, Seat, Selection, Stamped, Taken, ViewSelection,
+    NoteByte, NoteModel, PartRule, Revision, Seat, Selection, Stamped, Taken, ViewSelection,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -227,7 +227,7 @@ impl Note {
                 .is_some_and(|view| view.text != text.as_ref())
         {
             // The model escaped a pipe. Publish the new input offsets before the next edit.
-            self.sync(window, cx);
+            self.sync(None, window, cx);
         }
     }
 
@@ -246,7 +246,7 @@ impl Note {
                 return;
             }
         }
-        self.act(window, cx, |_, _, _| ());
+        self.act(None, window, cx, |_, _, _| ());
     }
 
     /// A drag's move while the left button is held (`NoteModel::hold`): the model takes the
@@ -255,15 +255,17 @@ impl Note {
     /// hold's end (`dm`), not here.
     pub(super) fn hold<R>(
         &mut self,
+        pointer: Option<Hit>,
         window: &mut Window,
         cx: &mut Context<NoteState>,
-        act: impl FnOnce(&mut NoteModel) -> R,
+        act: impl FnOnce(&mut NoteModel, Option<NoteByte>) -> R,
     ) -> R {
         not_painting();
         let before = (self.model.revision(), self.model.selection());
         self.take_view(window, cx);
-        let result = act(&mut self.model);
-        self.after(before, window, cx);
+        let head = pointer.and_then(|hit| self.model.carry(&hit.at));
+        let result = act(&mut self.model, head);
+        self.after(pointer, before, window, cx);
         result
     }
 
@@ -280,17 +282,19 @@ impl Note {
     pub(super) fn dm<R>(
         &mut self,
         _sent: super::order::Sent,
+        pointer: Option<Hit>,
         window: &mut Window,
         cx: &mut Context<NoteState>,
         act: impl FnOnce(&mut NoteModel, &mut Window, &mut Context<NoteState>) -> R,
     ) -> R {
-        self.act(window, cx, act)
+        self.act(pointer, window, cx, act)
     }
 
     /// The move itself. The seat settles before the move; a move that widens it leaves it wide
     /// for the text area's own key, and the take after that key settles it.
     fn act<R>(
         &mut self,
+        pointer: Option<Hit>,
         window: &mut Window,
         cx: &mut Context<NoteState>,
         act: impl FnOnce(&mut NoteModel, &mut Window, &mut Context<NoteState>) -> R,
@@ -306,7 +310,7 @@ impl Note {
         // The DM's move moved the caret: same words, another selection, or a hold's own.
         let moved =
             self.model.revision() == before.0 && (held || self.model.selection() != before.1);
-        self.after(before, window, cx);
+        self.after(pointer, before, window, cx);
         if moved && let Some(on_move) = self.on_move.clone() {
             on_move(window, cx);
         }
@@ -326,7 +330,7 @@ impl Note {
         self.take_view(window, cx);
         self.model.settle();
         let result = act(&mut self.model);
-        self.after(before, window, cx);
+        self.after(None, before, window, cx);
         result
     }
 
@@ -385,6 +389,7 @@ impl Note {
     /// and the text area shows what the model holds.
     fn after(
         &mut self,
+        pointer: Option<Hit>,
         (revision, selection): (Revision, Option<Selection>),
         window: &mut Window,
         cx: &mut Context<NoteState>,
@@ -397,7 +402,7 @@ impl Note {
             self.reveal = true;
             cx.notify();
         }
-        self.sync(window, cx);
+        self.sync(pointer, window, cx);
     }
 
     /// The text area's words and selection.
@@ -549,7 +554,7 @@ impl Note {
             && let Some(suffix) = view.text.get(range.end..)
             && text.strip_prefix(prefix) == Some(suffix)
         {
-            self.sync(window, cx);
+            self.sync(None, window, cx);
             return None;
         }
         self.take_text(&text, selection, replaced, cx);
@@ -599,7 +604,7 @@ impl Note {
 
     /// The one path that writes the text area: what the model says it must show, written only
     /// where the text area differs. New words go in through `show_text`.
-    fn sync(&mut self, window: &mut Window, cx: &mut Context<NoteState>) {
+    fn sync(&mut self, pointer: Option<Hit>, window: &mut Window, cx: &mut Context<NoteState>) {
         let Some(view) = self.model.view() else {
             return;
         };
@@ -626,10 +631,21 @@ impl Note {
             // The DM's typing changed the text area's words: their styles follow.
             self.restyle(shown, cx);
         }
-        if reseat || selection != wanted {
+        // Two clicks can have the same byte on opposite sides of a wrap.
+        // Only the head the pointer actually hit can inherit that side.
+        let affinity = pointer.and_then(|hit| {
+            let head = self.model.selection()?.head;
+            (self.model.stamp(head) == hit.at).then_some(hit.line_end)
+        });
+        if reseat || selection != wanted || affinity.is_some() {
             let (range, reversed) = (wanted.range(), wanted.reversed());
             self.input.update(cx, |input, cx| {
-                input.set_selected_range_with_direction(range, reversed, cx);
+                input.set_selected_range_with_affinity(
+                    range,
+                    reversed,
+                    affinity.unwrap_or(false),
+                    cx,
+                );
             });
         }
     }

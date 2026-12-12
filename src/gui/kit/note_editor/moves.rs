@@ -20,6 +20,7 @@ use gpui::{
     Focusable as _, InteractiveElement, Pixels, Point, ScrollHandle, SharedString, Subscription,
     Window, point, prelude::*, px,
 };
+use gpui_base::input::{SelectionUnitKind as SelectionUnit, line_range_at, word_range_at};
 use gpui_component::input::{self as library, InputEditsEvent, InputEvent, TextareaState};
 use note::Note;
 use splat_content_ui::note_editor::history::{self, BodyRevision, Snapshot};
@@ -78,7 +79,7 @@ enum Pointer {
     },
     /// The button is held and the pointer moved past the slop: the model holds the press's
     /// selection (`grip`) with its head moved to the byte under the pointer in the frame on
-    /// screen (`byte_at`, never kept), by the library text area's rule (`extend`).
+    /// screen (`byte_at`, never kept), by the library text area's rule (`extend_selection_range`).
     /// `pointer` is where the pointer last was; `resolved` the frame the head was read on
     /// (`None`: not yet): a paint that shows another frame (the wheel, the edge scroll) reads it
     /// again at `pointer`. While the pointer is past the column's top or bottom, each paint
@@ -195,7 +196,7 @@ fn escapes(window: &Window, cx: &mut Context<NoteState>) -> Subscription {
 struct Held {
     press: Press,
     grip: Stamped<Grip>,
-    at: Stamped<NoteByte>,
+    hit: Hit,
     origin: Point<Pixels>,
     shift: bool,
     clicks: usize,
@@ -225,7 +226,7 @@ impl Held {
     /// The press's record (`Record`).
     fn record(&self) -> Record {
         Record {
-            at: self.at,
+            at: self.hit.at,
             stamp: self.stamp,
             source: self.source,
             seat: self.seat,
@@ -253,57 +254,20 @@ struct Grip {
     unit: Option<SelectionUnit>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum SelectionUnit {
-    Word,
-    Line,
-}
-
-impl SelectionUnit {
-    /// Look up a word or line in the block under the pointer. At a paragraph break a
-    /// double press must leave the blank line alone. At the end of the note GPUI Kit
-    /// takes the preceding word, unless the note ends with a line break.
-    fn range(self, model: &NoteModel, at: NoteByte) -> Option<Range<usize>> {
-        let block = model.press_text(at);
-        let text = &model.source()[block.clone()];
-        let offset = at.get() - block.start;
-        let found = match self {
-            // In the whole note this press selects the newline. Clip it to the block,
-            // but keep word selection active for a drag back into the paragraph.
-            Self::Word if offset == text.len() && at.get() < model.source().len() => offset..offset,
-            Self::Word => {
-                let offset = if at.get() == model.source().len() {
-                    let last = text
-                        .chars()
-                        .next_back()
-                        .filter(|c| !matches!(c, '\n' | '\r'))?;
-                    offset - last.len_utf8()
-                } else {
-                    offset
-                };
-                word_at(text, offset)?
-            }
-            Self::Line => line_at(text, offset),
-        };
-        Some(found.start + block.start..found.end + block.start)
-    }
-
-    /// GPUI Kit's private `snap_to_selected_unit` (input/base/selection.rs:80).
-    /// Going forward by word, take the character the pointer just passed.
-    fn snap(self, model: &NoteModel, selected: Selection, to: NoteByte) -> usize {
-        let range = selected.range();
-        let forward = to.get() > range.end;
-        if !forward && to.get() >= range.start {
-            return to.get();
+/// Ask Kit for the word or line in the block under the pointer. At a paragraph
+/// break the newline is outside the block. Keep a drag back into it in word mode.
+fn unit_range(unit: SelectionUnit, model: &NoteModel, at: NoteByte) -> Option<Range<usize>> {
+    let block = model.press_text(at);
+    let text = &model.source()[block.clone()];
+    let offset = at.get() - block.start;
+    let found = match unit {
+        SelectionUnit::Word if offset == text.len() && at.get() < model.source().len() => {
+            offset..offset
         }
-        let at = if forward && self == Self::Word {
-            model.byte(to.get() - 1)
-        } else {
-            to
-        };
-        self.range(model, at)
-            .map_or(to.get(), |unit| if forward { unit.end } else { unit.start })
-    }
+        SelectionUnit::Word => word_range_at(text, offset)?,
+        SelectionUnit::Line => line_range_at(text, offset),
+    };
+    Some(found.start + block.start..found.end + block.start)
 }
 
 /// What one paint of the editor showed (`NoteState::painted_frame`), with the words' revision
@@ -336,14 +300,31 @@ struct Place {
     width: Pixels,
 }
 
+/// A pointer position belongs to the words on screen. At a soft wrap the
+/// same byte is both the end of one row and the start of the next.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Hit {
+    at: Stamped<NoteByte>,
+    line_end: bool,
+}
+
 /// The editor's answer for a point: the byte there; nothing there (the frame on screen is the
 /// model's, and it has no row to read); or not yet (the frame on screen is not of the model as
 /// it is: the next paint is).
 #[derive(Clone, Copy, Debug)]
 enum Answer {
-    At(Stamped<NoteByte>),
+    At(Hit),
     Nothing,
     NotYet,
+}
+
+impl Answer {
+    fn hit(self) -> Option<Hit> {
+        match self {
+            Self::At(hit) => Some(hit),
+            Self::Nothing | Self::NotYet => None,
+        }
+    }
 }
 
 /// One move of the pointer's state (`NoteState::pointer`).
@@ -440,93 +421,6 @@ fn near(a: Point<Pixels>, b: Point<Pixels>) -> bool {
     !field::past_slop(a, b)
 }
 
-/// The word a double press at byte `at` of `text` selects, by the library text area's rule
-/// (gpui-base's `word_range_from_chars`, which it does not export): the character at `at` and
-/// the characters of its kind around it, at most 128 on each side. Blanks join blanks,
-/// punctuation stands alone. The gesture walk compares this to the library's double press
-/// and drag (`gpui-base` text_boundary.rs:62 and input/base/selection.rs:40).
-fn word_at(text: &str, at: usize) -> Option<Range<usize>> {
-    #[derive(Clone, Copy, PartialEq)]
-    enum Kind {
-        Word,
-        Blank,
-        Break,
-        Other,
-    }
-    // Match the scripts in GPUI Kit's private `is_word_character`. Punctuation in
-    // Greek, Hebrew and Arabic breaks a word, but nonspacing marks stay attached.
-    let kind = |letter: char| {
-        use unicode_bidi::{BidiClass, bidi_class};
-        let script = matches!(letter,
-            '\u{0370}'..='\u{03FF}' | '\u{1F00}'..='\u{1FFF}' |
-            '\u{0590}'..='\u{06FF}' | '\u{0750}'..='\u{077F}' | '\u{0870}'..='\u{08FF}' |
-            '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}' | '\u{10EC0}'..='\u{10EFF}');
-
-        if letter == '_'
-            || letter.is_ascii_alphanumeric()
-            || (script && (letter.is_alphanumeric() || bidi_class(letter) == BidiClass::NSM))
-            || matches!(letter, '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' | '\u{AC00}'..='\u{D7A3}')
-            || matches!(letter, '\u{00C0}'..='\u{024F}' | '\u{0400}'..='\u{04FF}' | '\u{1E00}'..='\u{1EFF}' | '\u{0300}'..='\u{036F}')
-        {
-            Kind::Word
-        } else if matches!(letter, '\n' | '\r') {
-            Kind::Break
-        } else if letter.is_whitespace() {
-            Kind::Blank
-        } else {
-            Kind::Other
-        }
-    };
-    let at = floor_boundary(text, at);
-    let letter = text[at..].chars().next()?;
-    let here = kind(letter);
-    let joins = |next: char| matches!(here, Kind::Word | Kind::Blank) && kind(next) == here;
-    let start = text[..at]
-        .chars()
-        .rev()
-        .take(128)
-        .take_while(|letter| joins(*letter))
-        .fold(at, |at, letter| at - letter.len_utf8());
-    let end = text[at + letter.len_utf8()..]
-        .chars()
-        .take(128)
-        .take_while(|letter| joins(*letter))
-        .fold(at + letter.len_utf8(), |at, letter| at + letter.len_utf8());
-    Some(start..end)
-}
-
-/// Follow GPUI Kit's private `extend_selection` (input/base/state.rs:4369). When the
-/// head crosses the anchor, reverse direction. Keep the original word or line whole.
-/// The gesture walk compares the direction and range after each kind of drag.
-fn extend(model: &NoteModel, grip: Grip, selection: Selection, to: NoteByte) -> (usize, usize) {
-    let anchor = selection.anchor.get();
-    let Some(unit) = grip.unit else {
-        return (anchor, to.get());
-    };
-    let head = unit.snap(model, grip.selection, to);
-    let original = grip.selection.range();
-    if head < anchor || (head == anchor && selection.reversed()) {
-        (anchor.max(original.end), head.min(original.start))
-    } else {
-        (anchor.min(original.start), head.max(original.end))
-    }
-}
-
-/// The source line of `text` that holds byte `at`, without its line break: the line a triple
-/// press selects, as the library text area's `line_range` gives it.
-///
-/// A copy: the library’s function is not exported (gpui-base 0.13
-/// `src/input/base/selection.rs:114`, used by `select_line` at `:66`). Its oracle is the gesture
-/// walk’s `triple` and `triple_drag` kinds.
-fn line_at(text: &str, at: usize) -> Range<usize> {
-    let at = floor_boundary(text, at);
-    let start = text[..at].rfind('\n').map_or(0, |newline| newline + 1);
-    let end = text[at..]
-        .find('\n')
-        .map_or(text.len(), |newline| at + newline);
-    start..end
-}
-
 /// Where a left press on the note lands. The byte is worked out from the frame on screen
 /// (`byte_at`) and carried into the DM's move (`Note::dm`), after a composition ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -583,7 +477,7 @@ impl Painted {
 /// The one order of a move of the DM's (`NoteState::dm`), alone in its module: only it makes a
 /// `Sent`, so no move reaches `Note::dm` another way.
 mod order {
-    use super::{Context, NoteModel, NoteState, Window};
+    use super::{Context, Hit, NoteModel, NoteState, Window};
 
     /// The draft took what ended before a move of the DM's: made only by `NoteState::dm`, and
     /// asked for by `Note::dm`.
@@ -600,9 +494,19 @@ mod order {
             cx: &mut Context<Self>,
             act: impl FnOnce(&mut NoteModel, &mut Window, &mut Context<Self>) -> R,
         ) -> R {
+            self.dm_at(None, window, cx, act)
+        }
+
+        pub(super) fn dm_at<R>(
+            &mut self,
+            pointer: Option<Hit>,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+            act: impl FnOnce(&mut NoteModel, &mut Window, &mut Context<Self>) -> R,
+        ) -> R {
             self.note.end(window, cx);
             self.flush(window, cx);
-            self.note.dm(Sent(()), window, cx, act)
+            self.note.dm(Sent(()), pointer, window, cx, act)
         }
     }
 }
@@ -880,7 +784,11 @@ impl NoteState {
             Input::Press(press, event) => self.pointer(Step::Down(press, event, false), window, cx),
             Input::PressInArea(event, link) => {
                 if event.button == gpui::MouseButton::Left {
-                    self.pointer(Step::Down(Press::At, event, link), window, cx)
+                    let took = self.pointer(Step::Down(Press::At, event, link), window, cx);
+                    self.note
+                        .input()
+                        .update(cx, |input, cx| input.pause_blink_cursor(cx));
+                    took
                 } else {
                     // The text area's own menu: after the DM's move ended a composition and
                     // took its words.
@@ -1261,23 +1169,19 @@ impl NoteState {
     /// words it is of; not yet while that frame does not show the model as it is now (a press,
     /// a key or a scroll since the last paint), or while its drawn rows are not where the next
     /// frame puts them (`SourceProbe::settled`: a resize, or rows measured for the first time).
-    fn pointed(&self, position: Point<Pixels>, window: &mut Window, cx: &mut App) -> Answer {
+    fn pointed(&self, position: Point<Pixels>, cx: &App) -> Answer {
         #[cfg(test)]
         POINTED.with(|count| count.set(count.get() + 1));
         if self.shown != Some(self.showing()) || !self.probe.settled() {
             return Answer::NotYet;
         }
-        let model = self.note.read();
-        let input = self.note.input().clone();
-        match byte_at(
-            model,
+        byte_at(
+            self.note.read(),
             &self.probe,
-            (&input, window, cx),
+            self.note.input().read(cx),
             (position, self.scroll.bounds()),
-        ) {
-            Some(at) => Answer::At(model.stamp(at)),
-            None => Answer::Nothing,
-        }
+        )
+        .map_or(Answer::Nothing, Answer::At)
     }
 
     /// Whether `position` is in the open block's text area's text bounds (`input_bounds`): the
@@ -1633,12 +1537,18 @@ impl NoteState {
                     at, source: false, ..
                 }),
                 _,
-            ) => Answer::At(at),
+            ) => Answer::At(Hit {
+                at,
+                line_end: false,
+            }),
             (_, Press::End) => {
                 let model = self.note.read();
-                Answer::At(model.stamp(model.byte(model.source().len())))
+                Answer::At(Hit {
+                    at: model.stamp(model.byte(model.source().len())),
+                    line_end: false,
+                })
             }
-            (_, Press::At | Press::Control) => self.pointed(origin, window, cx),
+            (_, Press::At | Press::Control) => self.pointed(origin, cx),
         };
         let pressed = match answer {
             Answer::At(pressed) => pressed,
@@ -1669,7 +1579,7 @@ impl NoteState {
             // selection stays until the release.
             Press::At | Press::End => self.dm(window, cx, |_, _, _| ()),
         }
-        let Some((grip, at)) = press_grip(self.note.read(), pressed, (clicks, shift)) else {
+        let Some((grip, at)) = press_grip(self.note.read(), pressed.at, (clicks, shift)) else {
             return Pointer::Idle;
         };
         match press {
@@ -1688,7 +1598,10 @@ impl NoteState {
         Pointer::Pressed(Held {
             press,
             grip,
-            at,
+            hit: Hit {
+                at,
+                line_end: pressed.line_end && pressed.at == at,
+            },
             origin,
             shift,
             clicks,
@@ -1708,7 +1621,7 @@ impl NoteState {
         let Held {
             press,
             grip,
-            at,
+            hit: pressed,
             shift,
             clicks,
             ..
@@ -1721,9 +1634,10 @@ impl NoteState {
             Press::At | Press::End => {}
         }
         let hit = self.probe.cell(held.origin);
-        let placed = self.dm(window, cx, |model, _, _| {
+        let pointer = (clicks <= 1).then_some(pressed);
+        let placed = self.dm_at(pointer, window, cx, |model, _, _| {
             let selection = model.read(&grip)?.selection;
-            let at = model.carry(&at)?;
+            let at = model.carry(&pressed.at)?;
             if !shift && clicks <= 1 && selection.range().is_empty() {
                 if let Some((cell, offset)) = hit
                     && model.open_cell(cell, offset)
@@ -1799,7 +1713,7 @@ impl NoteState {
 
     /// A drag's move: the model holds the selection the press made (`Grip`) with its head moved
     /// to the byte under `position` in the frame on screen (`byte_at`), by the library text
-    /// area's rule (`extend`), and the seat stays (`NoteModel::hold`): no block opens or closes,
+    /// area's rule (`extend_selection_range`), and the seat stays (`NoteModel::hold`): no block opens or closes,
     /// so that frame stays the one on screen. On a frame not yet drawn for the model, the head
     /// stays and the next paint works it out (`resolved` is `None`). The drag ends when the press
     /// is of no words now (a load or an edit). Past the column's top or bottom, the next paints
@@ -1813,16 +1727,12 @@ impl NoteState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Pointer {
-        let answer = self.pointed(position, window, cx);
+        let answer = self.pointed(position, cx);
         let resolved = match answer {
             Answer::At(_) | Answer::Nothing => Some(self.showing()),
             Answer::NotYet => None,
         };
-        let held = self.note.hold(window, cx, |model| {
-            let head = match answer {
-                Answer::At(head) => model.carry(&head),
-                Answer::Nothing | Answer::NotYet => None,
-            };
+        let held = self.note.hold(answer.hit(), window, cx, |model, head| {
             hold_to(model, &grip, head)
         });
         if held.is_none() {
@@ -1878,7 +1788,7 @@ impl NoteState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Pointer {
-        let answer = self.pointed(position, window, cx);
+        let answer = self.pointed(position, cx);
         if let Answer::NotYet = answer
             && paints + 1 < RELEASE_PAINTS
         {
@@ -1890,12 +1800,9 @@ impl NoteState {
                 paints: paints + 1,
             };
         }
-        self.note.hold(window, cx, |model| {
-            if let Answer::At(head) = answer
-                && let Some(head) = model.carry(&head)
-                && model.holding()
-            {
-                hold_to(model, &grip, Some(head));
+        self.note.hold(answer.hit(), window, cx, |model, head| {
+            if model.holding() && head.is_some() {
+                hold_to(model, &grip, head);
             }
         });
         self.end_hold(window, cx);
@@ -2727,38 +2634,25 @@ fn press_grip(
         2 => Some(SelectionUnit::Word),
         _ => Some(SelectionUnit::Line),
     };
-    let grip = if let Some(unit) = unit {
-        match unit.range(model, at) {
-            Some(range) => Grip {
-                selection: model.select(range, false),
-                unit: Some(unit),
-            },
-            None => Grip {
-                selection: model.caret(at.get()),
-                unit: None,
-            },
-        }
-    } else {
-        let selection = if shift {
+    let (selection, unit) = match unit {
+        Some(unit) => match unit_range(unit, model, at) {
+            Some(range) => (model.select(range, false), Some(unit)),
+            None => (model.caret(at.get()), None),
+        },
+        None if shift => {
             let anchor = model
                 .selection()
                 .map_or(model.window().start(), |s| s.anchor);
-            let (anchor, head) = (anchor.get(), at.get());
-            model.select(anchor.min(head)..anchor.max(head), head < anchor)
-        } else {
-            model.caret(at.get())
-        };
-        Grip {
-            selection,
-            unit: None,
+            (Selection { anchor, head: at }, None)
         }
+        None => (model.caret(at.get()), None),
     };
-    Some((model.stamp(grip), model.stamp(at)))
+    Some((model.stamp(Grip { selection, unit }), model.stamp(at)))
 }
 
 /// The hold a drag makes from its press's selection (`grip`): the model's held selection (the
 /// press's own when the hold starts) with its head moved to `head` by the library text area's
-/// rule (`extend`), or as it is when there is no byte to read. `None` when the press is of
+/// rule (`extend_selection_range`), or as it is when there is no byte to read. `None` when the press is of
 /// other words: the drag is over.
 fn hold_to(model: &mut NoteModel, grip: &Stamped<Grip>, head: Option<NoteByte>) -> Option<()> {
     let grip = *model.read(grip)?;
@@ -2767,19 +2661,34 @@ fn hold_to(model: &mut NoteModel, grip: &Stamped<Grip>, head: Option<NoteByte>) 
         .then(|| model.selection())
         .flatten()
         .unwrap_or(grip.selection);
-    let (anchor, head) = match head {
-        Some(head) => extend(model, grip, held, head),
-        None => (held.anchor.get(), held.head.get()),
+    let selection = match head {
+        None => held,
+        Some(head) => {
+            let (offset, original) = if let Some(unit) = grip.unit {
+                let range = grip.selection.range();
+                let offset = unit.snap(range.clone(), head.get(), |at| {
+                    unit_range(unit, model, model.byte(at))
+                });
+                (offset, Some(range))
+            } else {
+                (head.get(), None)
+            };
+            let (range, reversed) = TextareaState::extend_selection_range(
+                held.range(),
+                held.reversed(),
+                offset,
+                original,
+            );
+            model.select(range, reversed)
+        }
     };
-    let (anchor, head) = (model.byte(anchor), model.byte(head));
-    model.hold(anchor, head);
+    model.hold(selection.anchor, selection.head);
     Some(())
 }
 
 /// Rule P, the one answer to "the note's byte at this point", for a press and a drag: in the
-/// frame on screen (`painted`), in window coordinates. In the open block, the text area's row at
-/// that height and its stop nearest the pointer's x, as Up and Down place a caret on a row
-/// (`closest_on_row`); elsewhere, the drawn blocks' byte there (`SourceProbe::at`). Left or
+/// frame on screen (`painted`), in window coordinates. In the open block Kit returns
+/// the byte and caret side. Elsewhere use the drawn blocks (`SourceProbe::at`). Left or
 /// right of a row, its start or end; above the document's top, the window's start; below its
 /// bottom, the note's end. Inside the document but past the column's top or bottom (`column`),
 /// the row at that edge of the column: only the rows near the view are built, and the edge
@@ -2791,12 +2700,14 @@ fn hold_to(model: &mut NoteModel, grip: &Stamped<Grip>, head: Option<NoteByte>) 
 fn byte_at(
     model: &NoteModel,
     probe: &SourceProbe,
-    (input, window, cx): (&Entity<TextareaState>, &mut Window, &mut App),
+    input: &TextareaState,
     (position, column): (Point<Pixels>, gpui::Bounds<Pixels>),
-) -> Option<NoteByte> {
-    let area = model
-        .seat()
-        .map(|seat| (seat, input.read(cx).input_bounds()));
+) -> Option<Hit> {
+    let drawn_hit = |at| Hit {
+        at: model.stamp(model.byte(at)),
+        line_end: false,
+    };
+    let area = model.seat().map(|seat| (seat, input.input_bounds()));
     let drawn = probe.document_extent();
     let top = [drawn.map(|(top, _)| top), area.map(|area| area.1.top())]
         .into_iter()
@@ -2811,10 +2722,10 @@ fn byte_at(
     .max()?;
     let y = position.y;
     if y < top {
-        return Some(model.byte(model.window().start().get()));
+        return Some(drawn_hit(model.window().start().get()));
     }
     if y >= bottom {
-        return Some(model.byte(model.source().len()));
+        return Some(drawn_hit(model.source().len()));
     }
     // Inside the document, the pointer reads the column's part of it that is shown.
     let shown = top.max(column.top())..bottom.min(column.bottom());
@@ -2825,25 +2736,22 @@ fn byte_at(
     };
     let position = point(position.x, y);
     let Some((seat, bounds)) = area else {
-        return probe.at(position).map(|at| model.byte(at));
+        return probe.at(position).map(drawn_hit);
     };
     if bounds.top() <= y
         && y < bounds.bottom()
         && (model.active_cell().is_none() || bounds.contains(&position))
     {
-        let text = model.view()?.text;
-        let row = {
-            let input = input.read(cx);
-            let line = input.line_height()?.max(px(1.0));
-            let row = ((y - bounds.top()) / line).floor().max(0.0) as usize;
-            row.min(input.display_map().display_row_count().saturating_sub(1))
-        };
-        let at = source_hit((input, window, cx), text, row, position);
-        return Some(model.byte(seat.note(SeatByte::new(at)).get()));
+        let (offset, line_end) = input.index_for_mouse_position(position);
+        let at = model.byte(seat.note(SeatByte::new(offset)).get());
+        return Some(Hit {
+            at: model.stamp(at),
+            line_end,
+        });
     }
     let (start, end) = (seat.start().get(), seat.end().get());
     let at = probe.at(position);
-    Some(model.byte(if y < bounds.top() {
+    Some(drawn_hit(if y < bounds.top() {
         at.map_or(start, |at| at.min(start))
     } else {
         at.map_or(end, |at| at.max(end))
@@ -3014,135 +2922,6 @@ pub(super) fn closest_on_row(
     }
     let (at, clamped) = pick(&stops, x, back).unwrap_or((end, true));
     (at, false, clamped)
-}
-
-/// The first byte of display row `row` of `text` and its end: the next row's first byte at a
-/// soft wrap, else the line's end (the library's display map).
-fn row_bytes(map: &library::DisplayMap, text: &str, row: usize) -> (usize, usize) {
-    let start_point = map.display_pos_to_buffer_pos(library::DisplayPoint::new(row, 0));
-    let start = point_byte(text, start_point.line, start_point.col);
-    let line_end = text[start..]
-        .find('\n')
-        .map_or(text.len(), |newline| start + newline);
-    if row + 1 < map.display_row_count() {
-        let next = map.display_pos_to_buffer_pos(library::DisplayPoint::new(row + 1, 0));
-        if next.line == start_point.line {
-            return (start, point_byte(text, next.line, next.col).min(line_end));
-        }
-    }
-    (start, line_end)
-}
-
-/// Byte offset of `text` at `units` UTF-16 units from its start.
-fn utf16_byte(text: &str, units: usize) -> usize {
-    let mut counted = 0;
-    for (at, letter) in text.char_indices() {
-        if counted >= units {
-            return at;
-        }
-        counted += letter.len_utf16();
-    }
-    text.len()
-}
-
-/// How far right of a glyph's left edge the next glyph's index is read (`source_hit`): past
-/// the rounding of a window coordinate, and less than any glyph's width.
-const PAST_EDGE: f32 = 0.01;
-
-/// The byte of the open block's `text` under `position` on display row `row`, as the library
-/// text area reads a press or a drag there: gpui-base `resolve_mouse_position` (state.rs:4242)
-/// with GPUI's `LineLayout::closest_index_for_x` (line_layout.rs:267).
-/// Built on two public functions of the library: `character_index_for_point` (state.rs:5812,
-/// GPUI's `index_for_x`) gives the glyph under a point, and `range_to_bounds` (state.rs:4841,
-/// GPUI's `x_for_index`) a byte's caret place, which is the left edge of the glyph at or after
-/// it. The adapter is `closest_index_for_x` on them: the glyph under the pointer, or the next
-/// glyph when the pointer is strictly nearer to the next glyph's left edge than to this one's
-/// (a tie goes to this glyph); past the row's last glyph, the row's end (the next row's first
-/// byte at a soft wrap), and on a row of one byte its end past the glyph's middle. Left of the
-/// row, its start; right of it, its end. A ligature is one glyph, as in the library.
-///
-/// The answer is then put on a grapheme boundary (`on_grapheme`). Stated differences, each
-/// pinned by a test: at a point within one step of the window's pixel grid (2^-16 px near x =
-/// 200) of the exact middle between two glyph edges, the library decides by bits that no
-/// public function gives; in right-to-left text a caret place is not its glyph's left edge; a
-/// joined emoji or a combining sequence can land at its other end.
-fn source_hit(
-    (input, window, cx): (&Entity<TextareaState>, &mut Window, &mut App),
-    text: &str,
-    row: usize,
-    position: Point<Pixels>,
-) -> usize {
-    use gpui::EntityInputHandler as _;
-    let (start, end) = row_bytes(input.read(cx).display_map(), text, row);
-    let x = position.x;
-    let glyph = |window: &mut Window, cx: &mut App, x: Pixels| {
-        input
-            .update(cx, |input, cx| {
-                input.character_index_for_point(point(x, position.y), window, cx)
-            })
-            .map(|units| utf16_byte(text, units))
-            .filter(|at| (start..end).contains(at))
-    };
-    let caret = |cx: &App, at: usize| {
-        input
-            .read(cx)
-            .range_to_bounds(&(at..at))
-            .map(|caret| caret.left())
-    };
-    let after = |at: usize| at + text[at..].chars().next().map_or(1, char::len_utf8);
-    let Some(here) = glyph(window, cx, x) else {
-        let row_left = caret(cx, start).unwrap_or_else(|| input.read(cx).input_bounds().left());
-        return if x < row_left { start } else { end };
-    };
-    let next_place = (after(here) < end)
-        .then(|| caret(cx, after(here)))
-        .flatten();
-    let next = next_place.and_then(|place| {
-        glyph(window, cx, place + px(PAST_EDGE))
-            .filter(|next| *next > here)
-            .map(|next| (next, place))
-    });
-    let at = match (caret(cx, here), next) {
-        (None, _) => here,
-        (Some(left), _) if x <= left => here,
-        (Some(left), Some((next, place))) => {
-            if place - x < x - left {
-                next
-            } else {
-                here
-            }
-        }
-        // The row's one byte: its end past the glyph's middle (the row's end is its right edge).
-        (Some(left), None) if end - start == 1 => match caret(cx, end) {
-            Some(right) if x - left <= (right - left) / 2.0 => start,
-            _ => end,
-        },
-        (Some(_), None) => end,
-    };
-    on_grapheme(text, at, |at| caret(cx, at), x)
-}
-
-/// `at` if it is a grapheme boundary of `text`; else the boundary of its grapheme whose caret
-/// place is nearer `x` (a tie goes to the grapheme's start). A click never puts the caret inside
-/// a joined emoji or a letter with its combining mark (Unicode segmentation, extended).
-fn on_grapheme(text: &str, at: usize, caret: impl Fn(usize) -> Option<Pixels>, x: Pixels) -> usize {
-    use unicode_segmentation::GraphemeCursor;
-    let at = floor_boundary(text, at);
-    let mut cursor = GraphemeCursor::new(at, text.len(), true);
-    if cursor.is_boundary(text, 0).unwrap_or(true) {
-        return at;
-    }
-    let first = cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(0);
-    let mut cursor = GraphemeCursor::new(at, text.len(), true);
-    let last = cursor
-        .next_boundary(text, 0)
-        .ok()
-        .flatten()
-        .unwrap_or(text.len());
-    match (caret(first), caret(last)) {
-        (Some(left), Some(right)) if (right - x).abs() < (x - left).abs() => last,
-        _ => first,
-    }
 }
 
 /// A key that acts on the whole note.

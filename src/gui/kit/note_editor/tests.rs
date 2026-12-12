@@ -1914,7 +1914,11 @@ fn stale_frames(shell: &mut Shell) {
                     let bounds = note.bounds_at(at, cx).expect("the open block");
                     gpui::point(bounds.left(), bounds.center().y)
                 };
-                (place(gate), place(gate + 4))
+                // End inside the right half of the e. At the exact left edge of
+                // the final dot, Kit can select the dot too (tested separately).
+                let mut end = place(gate + 4);
+                end.x -= (end.x - place(gate + 3).x) / 4.;
+                (place(gate), end)
             })
         };
         shell.mouse(Down, from, none);
@@ -4948,9 +4952,8 @@ fn walk_gesture(
             let bytes = (byte(), byte());
             // Where between the byte's caret place and the next character's: at the place, and
             // inside the glyph at 10 to 90 percent of the way (a ligature's or an emoji's too).
-            // Not exactly on a glyph's edge nor on the middle between two: there the library
-            // decides by bits finer than the window's pixel grid (`place` moves "at the place"
-            // a twentieth of a pixel right; `the_limits_of_the_open_block_hit_test`).
+            // The editors have different window origins. Test exact edges and middles
+            // in the same coordinate system in `open_block_pointer_matches_the_text_area`.
             let ways = [0.0, 0.1, 0.3, 0.49, 0.7, 0.9];
             let nudge = (rng.pick(&ways), rng.pick(&ways));
             // A hand's tremor: while the first press is held, and between the presses, inside
@@ -5166,8 +5169,8 @@ const LONG_WORD: &str = "ferrymanferrymanferrymanferrymanferrymanferrymanferryma
 fn gesture_note(seed: u64) -> String {
     // Ligatures (`ffi`, `fi`, `fl`), letters with accents of their own (`ï`, `é`), an emoji of
     // one glyph, a tab; and now and then `LONG_WORD`, past the word rule's 128 characters. A
-    // joined emoji, a combining accent and right-to-left words come second (`AGENTS.md`): their
-    // rule is weaker, and `the_limits_of_the_open_block_hit_test` holds them.
+    // joined emoji, combining accents and right-to-left words are covered pixel by pixel in
+    // `open_block_pointer_matches_the_text_area`.
     const WORDS: &[&str] = &[
         "ford",
         "ferryman",
@@ -10022,118 +10025,104 @@ fn click_right_of(
     })
 }
 
-/// The stated limits of the open block's hit test (`source_hit`), each held here so that a
-/// change to them shows. Text of the second tier (`AGENTS.md`): a joined emoji and a letter
-/// with a combining accent never take the caret inside them, and a click lands within one
-/// grapheme of the library's answer; in right-to-left letters the note lands on a letter's
-/// boundary in the word, not always the library's. At the exact middle between two glyph
-/// edges, the library decides by bits finer than the window's pixel grid: the note gives one
-/// of the two sides.
+/// Hit the same glyphs in both controls, including shaped text and both sides of a wrap.
 #[test]
-fn the_limits_of_the_open_block_hit_test() {
+fn open_block_pointer_matches_the_text_area() {
     use unicode_segmentation::UnicodeSegmentation as _;
     let mut shell = Shell::new("gpui-note-editor-hit-limits", Seed::Campaign);
     let pair = show(&mut shell, "Ready.");
     pair.match_plain_wrap(&mut shell);
-    let boundaries = |words: &str| -> Vec<usize> {
-        words
-            .grapheme_indices(true)
-            .map(|(at, _)| at)
-            .chain([words.len()])
-            .collect()
-    };
-    // A conjunct of an Indic script is one grapheme of several glyphs: there the glyph under
-    // the pointer can start inside the grapheme.
+    let mut differences = Vec::new();
     for (words, a) in [
         ("At 👩\u{200d}🚀 camp.", 3),
         ("A e\u{301}lan ends.", 2),
         ("A नमस्ते end.", 2),
+        ("A אבגד end.", 2),
     ] {
-        let kept = boundaries(words);
-        // How many boundaries are at or before a byte: one grapheme apart is one step.
-        let step = |at: usize| kept.iter().filter(|kept| **kept <= at).count();
+        let boundaries: Vec<_> = words
+            .grapheme_indices(true)
+            .map(|(at, _)| at)
+            .chain([words.len()])
+            .collect();
         for dx in 0..60 {
             let [note, plain] = click_right_of(&pair, &mut shell, words, a, dx as f32);
             assert!(
-                kept.contains(&note.start),
-                "{words:?} +{dx}px: the note's caret {note:?} is on a grapheme boundary"
+                boundaries.contains(&note.start),
+                "{words:?} +{dx}px: {note:?} splits a grapheme"
             );
-            assert!(
-                step(note.start).abs_diff(step(plain.start)) <= 1,
-                "{words:?} +{dx}px: the note's caret {note:?} is within one grapheme of the library's {plain:?}"
-            );
+            if note != plain {
+                differences.push(format!("{words:?} +{dx}px: note {note:?}, plain {plain:?}"));
+            }
         }
     }
-    let words = "A אבגד end.";
-    let kept = boundaries(words);
-    let mut differ = 0;
-    for dx in 0..36 {
-        let [note, plain] = click_right_of(&pair, &mut shell, words, 2, dx as f32);
-        assert!(kept.contains(&note.start), "{words:?} +{dx}px: {note:?}");
-        if (2..=10).contains(&plain.start) {
-            assert!(
-                (2..=10).contains(&note.start),
-                "{words:?} +{dx}px: the note's caret {note:?} is in the word, as the library's {plain:?}"
-            );
-        }
-        differ += usize::from(note != plain);
-    }
-    assert!(
-        differ > 0,
-        "right-to-left letters: the stated difference is gone; say so in docs/design-system.md"
-    );
-    // Right of a soft-wrapped row: the text area's byte (the next row's first), and the note
-    // draws its caret at that row's start, where the text area draws its own at the end of the
-    // row the pointer was on (no public setter takes the caret's side).
+
+    // All three clicks have the same byte. Only the side of the wrap changes.
     let words = "The ferryman waits at the ford. ".repeat(8);
-    let [note_at, plain_at] = pair.replay(&mut shell, Which::Note, &words, 0..0, |shell, which| {
-        let point = shell.update(|_, _, cx| {
+    let [note, plain] = pair.replay(&mut shell, Which::Note, &words, 0..0, |shell, which| {
+        let (end, start) = shell.update(|_, _, cx| {
             let input = pair.input(which, cx);
             let input = input.read(cx);
             let first = input.range_to_bounds(&(3..3)).unwrap();
-            gpui::point(input.input_bounds().right() - px(0.5), first.center().y)
+            let y = first.center().y;
+            (
+                gpui::point(input.input_bounds().right() - px(0.5), y),
+                gpui::point(
+                    input.input_bounds().left() + px(0.5),
+                    y + input.line_height().unwrap(),
+                ),
+            )
+        });
+        [end, start, end].map(|point| {
+            shell.click_at(point);
+            let selected = pair.state(shell, which).1;
+            let on_row = shell.update(|_, _, cx| {
+                let input = pair.input(which, cx);
+                let caret = input
+                    .read(cx)
+                    .prepaint_caret_geometry()
+                    .unwrap()
+                    .cursor_bounds();
+                caret.top() <= point.y && point.y < caret.bottom()
+            });
+            (selected, on_row)
+        })
+    });
+    if note != plain || !note.iter().all(|(at, on_row)| *on_row && at == &note[0].0) {
+        differences.push(format!("soft wrap: note {note:?}, plain {plain:?}"));
+    }
+    // Exactly on the left edge of a row's last glyph: the glyph's byte or the row's end.
+    for words in ["Pay the fish.", DRAG_NOTE.lines().next().unwrap()] {
+        let last = words.len() - 1;
+        let note = pair.note.clone();
+        pair.reset_note_at(&mut shell, words, 0);
+        let (point, expected) = shell.update(move |_, _, cx| {
+            let caret = note
+                .input(cx)
+                .read(cx)
+                .range_to_bounds(&(last..last))
+                .unwrap();
+            let point = gpui::point(caret.left(), caret.center().y);
+            (
+                point,
+                note.input(cx).read(cx).index_for_mouse_position(point).0,
+            )
         });
         shell.click_at(point);
-        pair.state(shell, which).1
-    });
-    assert_eq!(
-        note_at, plain_at,
-        "right of a wrapped row: the text area's byte"
-    );
-    let (caret, row_start) = shell.update(|_, _, cx| {
-        let input = pair.note.input(cx);
-        let start = input.read(cx).range_to_bounds(&(0..0)).unwrap();
-        (pair.note.drawn_caret(cx).expect("the drawn caret"), start)
-    });
-    assert!(
-        caret.top() > row_start.top() && caret.left() <= row_start.left() + px(1.0),
-        "the note draws the caret at the next row's start: {caret:?}"
-    );
-    // Exactly on the left edge of a row's last glyph: the glyph's byte or the row's end.
-    let words = "Pay the fish.";
-    let last = words.len() - 1;
-    let note = pair.note.clone();
-    pair.reset_note_at(&mut shell, words, 0);
-    let point = shell.update(move |_, _, cx| {
-        let caret = note
-            .input(cx)
-            .read(cx)
-            .range_to_bounds(&(last..last))
-            .unwrap();
-        gpui::point(caret.left(), caret.center().y)
-    });
-    shell.click_at(point);
-    let selected = pair.note_selection(&mut shell);
-    assert!(
-        selected == (last..last) || selected == (words.len()..words.len()),
-        "on the last glyph's edge: {selected:?}"
-    );
+        let selected = pair.note_selection(&mut shell);
+        assert!(
+            selected == (last..last) || selected == (words.len()..words.len()),
+            "on the last glyph's edge: {selected:?}"
+        );
+        if selected != (expected..expected) {
+            differences.push(format!("last edge: {selected:?}, expected {expected}"));
+        }
+    }
     // The exact middle between a glyph's left edge and the next glyph's.
     let words = "The official office sells fish.";
     for a in (0..words.len() - 1).filter(|at| words.is_char_boundary(*at)) {
         let after = a + words[a..].chars().next().map_or(1, char::len_utf8);
         pair.reset_note_at(&mut shell, words, 0);
-        let (point, sides) = shell.update(|_, _, cx| {
+        let (point, sides, expected) = shell.update(|_, _, cx| {
             let input = pair.note.input(cx);
             let input = input.read(cx);
             let place = |at: usize| input.range_to_bounds(&(at..at)).map(|caret| caret.left());
@@ -10143,7 +10132,8 @@ fn the_limits_of_the_open_block_hit_test() {
             let next = (after..words.len())
                 .rfind(|at| words.is_char_boundary(*at) && place(*at) == Some(right))
                 .unwrap_or(after);
-            (gpui::point(left + (right - left) / 2.0, row), [a, next])
+            let point = gpui::point(left + (right - left) / 2.0, row);
+            (point, [a, next], input.index_for_mouse_position(point).0)
         });
         shell.click_at(point);
         let selected = pair.note_selection(&mut shell);
@@ -10151,7 +10141,14 @@ fn the_limits_of_the_open_block_hit_test() {
             sides.iter().any(|side| (*side..*side) == selected),
             "{words:?}: the middle of byte {a}'s glyph gives one of {sides:?}, not {selected:?}"
         );
+        if selected != (expected..expected) {
+            differences.push(format!("middle at {a}: {selected:?}, expected {expected}"));
+        }
     }
+    assert!(
+        differences.is_empty(),
+        "pointer differences: {differences:#?}"
+    );
 }
 
 /// A press in the frame of a note at rest, beside its rows (left, right, above): the note

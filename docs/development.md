@@ -15,8 +15,13 @@ Enter the shell before running Cargo, including `cargo metadata`. Nix checks the
 GPUI crate and the pinned GPUI Kit archive against their SHA-256 hashes and links the patched copies
 under `.devenv/`. The [GPUI patch](../nix/gpui.patch) lets a highlight set a font family and
 exposes the headless platform callbacks below. The [text area patch](../nix/gpui-base.patch)
-uses those same families when it measures line breaks. Remove each change when upgrading to
-a release that includes it.
+uses those same families when it measures line breaks. It also exposes Kit's word, line, drag
+and caret functions so the note editor can use them across blocks. It keeps clicks and drags in a
+text area on whole character boundaries. Remove each change when a release includes it.
+
+When you change the text area patch, increment the `+splat.N` suffix in the patch and in
+`Cargo.lock`. Cargo can reuse the old build because the Nix store gives both copies the same
+file times and the path under `.devenv/` stays the same.
 
 ## Check a change
 
@@ -145,7 +150,8 @@ The UI is GPUI:
 - GPUI Kit supplies `gpui-component` and `gpui-base`. The published 0.13.0 crates still use
   the preview runtime, so both dependencies point to the same
   [upstream migration](https://github.com/longbridge/gpui-kit/commit/8ee238fcef5ab071529a628fb5a506eb86111144).
-  Move both to a published release when it supports GPUI 0.3.0 and the required font handling.
+  Move both to a published release when it supports GPUI 0.3.0, the required font handling
+  and the note editor’s pointer functions.
   Splat's kit (`src/gui/kit/`) wraps the text inputs, editor, scroll bars, resizable panels,
   popovers, menus and virtual lists in Splat's tokens.
 
