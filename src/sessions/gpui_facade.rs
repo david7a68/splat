@@ -1520,31 +1520,20 @@ fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
 impl Sessions {
     /// Explicit play lasts for this window. Do not change the date of the note.
     pub fn gv_start_play(&mut self, id: Uuid) -> bool {
-        if self.selected != Some(id) || self.gv_conflict() || self.draft.is_none() {
-            return false;
-        }
-        if !self.set_current(Some(id)) {
-            return false;
-        }
-        self.explicit_play = Some(id);
-        true
+        self.begin_play(id, None)
     }
 
     pub fn gv_end_play(&mut self) -> bool {
         if self.play_lock().is_some() {
             return false;
         }
-        self.explicit_play = None;
+        self.choose(None);
         true
     }
 
     pub fn gv_explicit_play(&mut self) -> Option<Uuid> {
-        if let Some(id) = self.explicit_play
-            && !self.note_places().contains_key(&id)
-        {
-            self.explicit_play = None;
-        }
-        self.explicit_play
+        self.explicit_play()
+            .filter(|id| self.note_places().contains_key(id))
     }
 
     /// What a view of the note follows: the draft's snapshot (its words, revision and log).

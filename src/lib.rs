@@ -581,7 +581,11 @@ impl Splat {
         let active = self.campaigns.active_campaign();
         self.recovery.open(&self.ui_store, active.as_ref());
         self.touchpad_speed = saved.touchpad_speed;
-        self.sessions.restored_session = saved.playing;
+        self.sessions.places = saved
+            .session_places
+            .get(ui_state::MAIN_WINDOW)
+            .cloned()
+            .unwrap_or_default();
         self.sessions.party_bar = saved.party_bar;
         self.sessions.list_hidden = saved.session_list_hidden;
         self.screen_kept = saved.dm_screen.clone();
@@ -597,6 +601,9 @@ impl Splat {
         {
             self.encounters
                 .restore_run(&open.path, active, &open.synced);
+            if let Some(run) = self.encounters.run() {
+                self.sessions.restore_run(run.id(), open.owner);
+            }
         }
         saved
     }
@@ -625,15 +632,14 @@ impl Splat {
                 .name()
                 .to_owned(),
             ),
-            playing: active
-                .as_ref()
-                .zip(self.sessions.chosen_session())
-                .map(|(campaign, session)| (campaign.id, session)),
+            session_places: self.ui_store.with_places(&self.sessions.places),
+            old_playing: None,
             open_run: self.encounters.run().and_then(|run| {
                 Some(ui_state::OpenRun {
                     campaign: active.as_ref()?.id,
                     path: run.path()?.to_path_buf(),
                     synced: run.synced_keys(),
+                    owner: Some((run.id(), self.sessions.run_destination())),
                 })
             }),
         }

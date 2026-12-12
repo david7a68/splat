@@ -797,6 +797,11 @@ pub(crate) fn render(
         .size_full()
         .children(
             (!arranging)
+                .then(|| super::sessions::planner::resume_prompt(root, cx))
+                .flatten(),
+        )
+        .children(
+            (!arranging)
                 .then(|| super::sessions::planner::play_bar(root, window, cx))
                 .flatten(),
         )

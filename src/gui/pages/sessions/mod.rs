@@ -178,6 +178,7 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
 
 /// Once per frame, before anything draws.
 pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    planner::follow_play(root);
     // The width test of the page as it will draw, for `Ctrl+\` (`list_toggle_key`).
     let width = page_width(root, window, cx);
     root.app

@@ -87,6 +87,8 @@ mod kept;
 mod plan;
 #[path = "plan_order.rs"]
 mod plan_order;
+#[path = "play.rs"]
+pub mod play;
 #[path = "threads.rs"]
 pub mod threads;
 pub use plan::{FIGHT_SEARCH_FROM, RewardRow, RewardStatus, RoadFight, RunRewards};
@@ -753,8 +755,9 @@ impl Recorded {
 enum EventTarget {
     #[default]
     Latest,
-    WhileLive(Uuid),
+    WhileLive(Option<Uuid>),
     Chosen(Option<Uuid>),
+    Playing(Uuid),
 }
 
 /// What `played_session` reads, besides today (fixed for the app's run).
@@ -762,7 +765,6 @@ enum EventTarget {
 struct PlayedInputs {
     notes: crate::design::memo::Revision,
     events_to: EventTarget,
-    explicit_play: Option<Uuid>,
     run_open: bool,
     live: bool,
 }
@@ -1105,9 +1107,10 @@ pub struct Sessions {
     templates_list_only: bool,
     /// Where new events and runs go, if the DM chose. Otherwise the newest session.
     events_to: EventTarget,
-    explicit_play: Option<Uuid>,
-    /// The session chosen when the app last closed, until its campaign opens.
-    pub restored_session: Option<(Uuid, Option<Uuid>)>,
+    /// This window's last choices, by campaign.
+    pub places: BTreeMap<Uuid, play::SessionPlace>,
+    /// The run that actually reopened and its saved owner, if this build knew it.
+    reopened_run: Option<play::ReopenedRun>,
     /// The Add menus' lists, kept for the read of the fights they are (`plan::AddNames`).
     add_names: design::memo::Memo<design::memo::Revision, std::sync::Arc<plan::AddNames>>,
     draft: Option<Draft>,
@@ -2046,10 +2049,30 @@ impl Sessions {
             self.open_campaign(active);
         }
         if matches!(self.events_to, EventTarget::WhileLive(_)) && self.play_lock().is_none() {
-            self.events_to = EventTarget::Latest;
+            self.target(self.after_play());
         }
         self.link_book(book);
         book.open(self.folder.as_deref());
+        if let Some(run) = self.reopened_run.take()
+            && self.run_open
+        {
+            let session = match run {
+                play::ReopenedRun::Saved(session) => Some(session),
+                play::ReopenedRun::FromEvent(id) => book
+                    .events()
+                    .iter()
+                    .find(|event| event.run == Some(id))
+                    .map(|event| event.own_session()),
+            };
+            // With no notes yet, keep Latest free to take the first one.
+            // An explicit No session is already held by the campaign's choice.
+            if let Some(session) = session
+                && (session.is_some() || !self.notes.is_empty())
+            {
+                self.target(EventTarget::WhileLive(session));
+                self.select(self.current());
+            }
+        }
         self.end_removal_on_note_edit(book);
         self.end_dropped();
         if let Some(live) = &mut self.live {
@@ -2495,7 +2518,6 @@ impl Sessions {
         // A saved recording's result is its campaign's: the change ends it, not only hides it.
         self.saved = design::Results::new();
         self.saved_at = None;
-        self.explicit_play = None;
         self.campaign = active.cloned();
         self.folder_error = None;
         match active {
@@ -2514,13 +2536,8 @@ impl Sessions {
             None => self.folder = None,
         }
         self.refresh();
-        self.events_to = self
-            .restored_session
-            .take()
-            .filter(|(campaign, _)| Some(*campaign) == active.map(|c| c.id))
-            .map_or(EventTarget::Latest, |(_, session)| {
-                EventTarget::Chosen(session)
-            });
+        self.today();
+        self.target(self.after_play());
         self.alerts.clear();
         self.processed_session = None;
         self.processed_recording = None;
@@ -2545,7 +2562,7 @@ impl Sessions {
         self.folder_read.planned()
     }
 
-    /// The session the DM chose to play, when they chose.
+    /// The Timeline’s Add to choice, including No session.
     pub fn chosen_session(&self) -> Option<Option<Uuid>> {
         match self.events_to {
             EventTarget::Chosen(session) => Some(session),
@@ -2555,7 +2572,8 @@ impl Sessions {
 
     fn destination(&self) -> Option<Option<Uuid>> {
         match self.events_to {
-            EventTarget::WhileLive(id) if self.play_lock().is_some() => Some(Some(id)),
+            EventTarget::WhileLive(id) if self.play_lock().is_some() => Some(id),
+            EventTarget::Playing(id) => Some(Some(id)),
             _ => self.chosen_session(),
         }
     }
@@ -2634,9 +2652,9 @@ impl Sessions {
         // can still take its first one.
         if self.events_to == EventTarget::Latest
             && self.play_lock().is_some()
-            && let Some(note) = self.notes.first()
+            && let Some(id) = self.current()
         {
-            self.events_to = EventTarget::WhileLive(note.id);
+            self.target(EventTarget::WhileLive(Some(id)));
         }
         self.timeline_links = None;
         let notes = self.folder_read.notes().to_vec();
@@ -2664,6 +2682,17 @@ impl Sessions {
             crate::design::memo::Changed::Yes
         });
         self.unreadable = self.folder_read.unreadable().to_vec();
+        // If sync takes the live note away, keep its name and last section.
+        // Only Resume can return to it. Never transfer an open fight to a neighbour.
+        if let Some(id) = self.explicit_play()
+            && self.gv_note_of(id).is_none()
+        {
+            self.target(if self.play_lock().is_some() {
+                EventTarget::WhileLive(Some(id))
+            } else {
+                EventTarget::Latest
+            });
+        }
     }
 
     /// Splat's own save of the open note, by whichever act or timer made it: the folder's read
@@ -2869,7 +2898,19 @@ impl Sessions {
                 return present.then_some(id);
             }
         }
-        self.notes.first().map(|note| note.id)
+        let newest = self.notes.first()?;
+        // Yesterday's interrupted game is an offer, even if it is still the newest.
+        if self
+            .resume_offer()
+            .is_some_and(|place| place.session == newest.id)
+            && self
+                .today
+                .as_ref()
+                .is_some_and(|today| newest.date < *today)
+        {
+            return None;
+        }
+        Some(newest.id)
     }
 
     /// A link to the note of the session being played, as a world entry's Log writes it. So
@@ -2921,7 +2962,6 @@ impl Sessions {
         let inputs = PlayedInputs {
             notes: self.notes.revision(),
             events_to: self.events_to,
-            explicit_play: self.explicit_play,
             run_open: self.run_open,
             live: self.live.is_some(),
         };
@@ -2939,7 +2979,7 @@ impl Sessions {
         let dated = note
             .and_then(|note| self.dated_before_today(note, &today))
             .map(|words| words.as_str().to_owned());
-        let explicit = current.is_some() && self.explicit_play == current;
+        let explicit = current.is_some() && self.explicit_play() == current;
         let played = if !(self.run_open || self.live.is_some() || tonight || explicit) {
             Played::No
         } else {
@@ -2998,7 +3038,7 @@ impl Sessions {
 
     /// Explicit play confirms the destination without changing the saved date.
     fn dated_before_today(&self, note: &Note, today: &str) -> Option<Sentence> {
-        (self.explicit_play != Some(note.id) && note.date.as_str() < today).then(|| {
+        (self.explicit_play() != Some(note.id) && note.date.as_str() < today).then(|| {
             crate::sentence!(
                 "This session is dated {}. Play it tonight, or start a new one.",
                 note.date
@@ -3098,15 +3138,11 @@ impl Sessions {
     /// Recheck when applying a choice from Timeline or Play. A fight or recording
     /// may have started since the picker opened. Playing the same session is safe.
     pub fn set_current(&mut self, session: Option<Uuid>) -> bool {
-        if self.play_lock().is_some() && (session.is_none() || session != self.gv_list_playing()) {
+        if self.play_blocked(session).is_some() {
             return false;
         }
-        if self.explicit_play != session {
-            self.explicit_play = None;
-        }
-        self.events_to = EventTarget::Chosen(session);
-        if self.notes_open && session != self.selected {
-            self.notes_open = false;
+        if self.explicit_play().is_none() || self.explicit_play() != session {
+            self.choose(Some(play::SessionPlace::AddTo(session)));
         }
         true
     }
@@ -4953,8 +4989,8 @@ impl Sessions {
                 template,
             },
         )?;
-        if self.explicit_play.is_none() && self.play_lock().is_none() {
-            self.events_to = EventTarget::Latest;
+        if self.explicit_play().is_none() && self.play_lock().is_none() {
+            self.choose(None);
         }
         Ok(note.id)
     }
@@ -6358,6 +6394,12 @@ impl Sessions {
 impl Sessions {
     pub fn busy(&self) -> bool {
         self.job.as_ref().is_some_and(|(job, _)| !job.is_held())
+    }
+
+    /// A game started on the evening before the harness's fixed date.
+    pub fn simulate_today(&mut self, date: &str) {
+        self.today = Some(date.to_owned());
+        self.played = None;
     }
 
     pub fn simulate_recordings_read(&mut self) {
