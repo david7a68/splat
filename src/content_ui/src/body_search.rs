@@ -24,12 +24,14 @@ use std::{
 /// Keep the words of the reader, including custom tables, without indexing
 /// link targets, markup, or a marked table or YAML block beside the prose.
 pub(crate) fn prose(entry: &Entry) -> String {
+    // World searches aliases and the full source. Its previews use only
+    // visible reader lines (ContentIndex::match_line).
+    if entry.kind == "world" {
+        return format!("{} {}", crate::world::aliases(entry).join(" "), entry.body);
+    }
     // Strip comments before splitting sections. A hidden heading or
     // roster slot must not become a search result or a preview.
     let visible = crate::note_editor::comments::without_comments(&entry.body);
-    if entry.kind == "world" {
-        return format!("{} {visible}", crate::world::aliases(entry).join(" "));
-    }
     let body = if creature::has_stats(entry) {
         creature::without_vitals(entry, &visible)
     } else {
