@@ -152,8 +152,8 @@ pub(super) fn render(
         .flex_none()
         .w(line_width)
         .overflow_hidden();
-    for (at, (glance, width)) in glances.iter().zip(&fitted.widths).take(kept).enumerate() {
-        items = items.child(item(glance, step, px(*width), at, &source.word, window, cx));
+    for (glance, width) in glances.iter().zip(&fitted.widths).take(kept) {
+        items = items.child(item(glance, step, px(*width), &source.word, window, cx));
     }
     let hidden: Vec<&Glance> = glances.iter().skip(kept).collect();
     if !hidden.is_empty() {
@@ -367,18 +367,16 @@ fn item(
     glance: &Glance,
     step: Step,
     width: Pixels,
-    at: usize,
     source: &str,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
     let parts = parts(glance, step, source, window);
     let (label, hover) = (parts.label.clone(), parts.hover.clone());
+    let id = ElementId::Name(format!("party-bar-{}", glance.id).into());
     let row = div()
-        .id(ElementId::Name(SharedString::from(format!(
-            "party-bar-{at}"
-        ))))
+        .id(id.clone())
         .flex()
         .flex_row()
         .flex_none()
@@ -386,18 +384,25 @@ fn item(
         .w(width)
         .overflow_hidden()
         .h(Density::Read.row())
-        .px(XS)
-        .rounded(crate::gui::theme::RADIUS_CONTROL)
+        .px(XS - theme::FOCUS_WIDTH)
+        .border(theme::FOCUS_WIDTH)
+        .border_color(gpui::transparent_black())
+        .rounded(theme::RADIUS_CONTROL)
         .cursor_pointer()
         .hover(|row| row.bg(c.hover))
         .children(line(parts));
-    let id = glance.id.clone();
-    let row = row
-        .tooltip(kit::tooltip::tip(SharedString::from(hover)))
-        .on_click(cx.listener(move |root, _, _, cx| {
-            root.app.party.choose(id.clone());
-            root.pages.party.sheet_open = true;
-            root.show_page(crate::Page::Party, cx);
-        }));
+    let member = glance.id.clone();
+    let row = kit::tooltip::on_focus(
+        row,
+        (id, None),
+        kit::focus::Ring::Edge,
+        hover,
+        (format!("party-bar-details-{member}"), gpui::Anchor::TopLeft),
+        window,
+        cx,
+    )
+    .on_click(cx.listener(move |root, _, _, cx| {
+        super::open_member(root, member.clone(), cx);
+    }));
     kit::named_target(row, gpui::Role::Button, label).into_any_element()
 }

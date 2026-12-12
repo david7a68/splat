@@ -480,8 +480,7 @@ fn item(
         hover: Some(hover),
         content,
         act: std::rc::Rc::new(move |root, _, cx| {
-            root.app.party.choose(member.clone());
-            root.show_page(crate::Page::Party, cx);
+            crate::gui::pages::party::open_member(root, member.clone(), cx);
         }),
         act_words: None,
         asides,

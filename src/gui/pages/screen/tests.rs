@@ -698,6 +698,13 @@ fn a_narrow_room_stacks_the_tiles() {
     assert_eq!(party.size.width, fight.size.width, "the full width");
     assert!(party.bottom() < fight.top(), "in reading order");
     shell.capture("screen-stacked__01-lookup-open__960x1080");
+    let player = row_press(&mut shell, "table", "party", 1);
+    shell.click(&player);
+    assert_eq!(shell.page(), Page::Party);
+    assert!(shell.lookup_open());
+    shell.expect_bounds("Back to the party", "a tile opens the sheet beside Lookup");
+    assert!(shell.shows_text("Iselle Marrowind"));
+    shell.capture("screen-stacked__02-party-sheet__960x1080");
 }
 
 /// A file that does not parse stops only the DM screen: the page says so with the reason, its

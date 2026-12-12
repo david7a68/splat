@@ -1,8 +1,8 @@
 //! A character's sheet: its name and kind line, the page tabs, the Combat sync section, and
 //! the page. The Run page's side panel can show the same pages (`page`).
-use crate::gui::kit::{self, Link, Message, Section, Segmented, TextField, Tone};
+use crate::gui::kit::{self, FoldHeading, Link, Message, Segmented, TextField, Tone};
 use crate::gui::theme::{
-    Density, L, LIST_MEASURE, M, READER_MEASURE, S, Type, TypeExt, XS, colors,
+    Density, ICON_SLOT, L, LIST_MEASURE, M, MIN_TARGET, READER_MEASURE, S, Type, XS, colors,
 };
 use crate::gui::{SplatRoot, icons};
 use gpui::{
@@ -15,9 +15,6 @@ use splat_party::party::{
     BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SHEET_PORTRAIT, array, calendar_time,
     overview_death_saves, sheet_entries, signed, skill_order, text, val,
 };
-
-/// A tile's width (`TILE_WIDTH`).
-const TILE_WIDTH: gpui::Pixels = px(112.0);
 
 fn id(words: String) -> ElementId {
     ElementId::Name(SharedString::from(words))
@@ -47,10 +44,14 @@ pub(super) fn view(
     if let Some(error) = root.app.party.reader.errors.get(&selected) {
         column = column.child(div().pb(S).child(Message::new(Tone::Error, error.clone())));
     }
-    // What changes the page's own state comes first, so the sheet below is borrowed, not
-    // copied, on each frame.
-    let sync = connected.then(|| sync_section(root, window, cx));
-    if root.pages.party.open.contains(TECHNICAL)
+    if connected && std::mem::take(&mut root.app.party.wants_combat_sync) {
+        root.pages.party.sync_open = true;
+    }
+    let editing = connected && root.pages.party.sync_open;
+    let tech = format!("party-tech-{selected}");
+    if !editing
+        && root.pages.party.page == 0
+        && root.pages.party.open.contains(&tech)
         && let Some(checked) = splat_party_page::most_recent_sheet(&root.app.party, &selected)
             .and_then(|record| review(root.pages.party.checked.as_ref(), record))
     {
@@ -59,99 +60,114 @@ pub(super) fn view(
     let root: &SplatRoot = root;
     let record = splat_party_page::most_recent_sheet(&root.app.party, &selected);
     let lines = sync_footer(root, connected, cx);
-    let Some(record) = record else {
-        let mut body = kit::v_flex().children(sync);
-        if !root.app.party.reader.loading() {
-            body = body.child(kit::text(
-                Type::Body,
-                c.muted,
-                "No local copy is available for this character.",
-            ));
-        }
-        let mut pane = kit::Pane::new("party-sheet")
-            .flush()
-            .scope(&scope())
-            .child(body);
-        for line in lines {
-            pane = pane.footer(line);
-        }
-        return column.child(pane).into_any_element();
-    };
-    let portrait = root
-        .app
-        .party
-        .reader
-        .local_scope()
-        .and_then(|scope| splat_party::party_sync::portrait_path(scope, record));
-    let url = format!("https://www.dndbeyond.com/characters/{selected}");
-    column = column
-        .child(
-            kit::h_flex()
-                .gap(S)
-                .child(kit::portrait(
-                    portrait.as_deref(),
-                    &record.definition.splat_name,
-                    px(SHEET_PORTRAIT),
-                ))
-                .child(kit::text(
-                    Type::Display,
-                    c.text,
-                    record.definition.splat_name.clone(),
-                )),
-        )
-        .child(
-            kit::wrapping_row()
-                .gap(L)
-                .min_h(px(24.0))
-                .child(kit::secondary_text(splat_party_page::class_line(record)))
-                .child(
-                    Link::new("party-sheet-ddb", "D&D Beyond ↗")
-                        .small()
-                        .on_click(move |_, _, cx| cx.open_url(&url)),
-                ),
-        );
     let page = root.pages.party.page;
-    column = column
-        .child(page_tabs(page, room, window, cx))
-        .child(kit::rule());
-    if page > 0 && sheet_entries(record, page).len() > 8 {
-        column = column.child(
-            div().pt(XS).w(px(240.0)).child(
-                TextField::new("party_page_filter", root.pages.party.search.clone())
-                    .search()
-                    .placeholder(format!("Filter {}…", SHEET_PAGES[page].1.to_lowercase()))
-                    .name("Filter this page")
-                    .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
-                        root.pages.party.search = words.to_owned();
-                    })),
-            ),
-        );
+    if let Some(record) = record {
+        let portrait = root
+            .app
+            .party
+            .reader
+            .local_scope()
+            .and_then(|scope| splat_party::party_sync::portrait_path(scope, record));
+        let url = format!("https://www.dndbeyond.com/characters/{selected}");
+        let kind = kit::wrapping_row()
+            .gap_x(L)
+            .min_h(MIN_TARGET)
+            .child(kit::secondary_text(splat_party_page::class_line(record)))
+            .child(
+                Link::new("party-sheet-ddb", "D&D Beyond ↗")
+                    .small()
+                    .on_click(move |_, _, cx| cx.open_url(&url)),
+            );
+        column = column
+            .child(
+                kit::h_flex()
+                    .gap(M)
+                    .child(kit::portrait(
+                        portrait.as_deref(),
+                        &record.definition.splat_name,
+                        px(SHEET_PORTRAIT),
+                    ))
+                    .child(
+                        kit::v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(kit::text(
+                                Type::Display,
+                                c.text,
+                                record.definition.splat_name.clone(),
+                            ))
+                            .child(kind),
+                    ),
+            )
+            .child(page_tabs((!editing).then_some(page), room, window, cx))
+            .child(kit::rule());
     }
-    // Room under the page tabs before the first heading.
-    let mut body = kit::v_flex().pt(M).pr(M).pb(L).children(sync);
-    let live = root
-        .app
-        .party
-        .tonight_values(record)
-        .map(|(hp, temporary_hp)| LiveValues {
-            hp: Some(hp),
-            max_hp: record.stat("max_hp"),
-            temporary_hp,
-            death_saves: record.initial.death_saves.clone(),
-            death_saves_shown: false,
-            conditions: splat_party::party::sheet_labels(record),
-        });
-    let reader = Reader {
-        key: "party",
-        search: root.pages.party.search.clone(),
-        roller: None,
-        actions: None,
-    };
-    body = body.child(page_body(root, record, page, live.as_ref(), reader, cx));
-    if page == 0 {
-        body = body.child(kit::gap(M)).child(technical(root, record, cx));
+    if connected {
+        column = column.child(sync_heading(root, cx));
     }
-    let mut pane = kit::Pane::new(("party-sheet-page", page))
+    let mut body = kit::v_flex().pt(S).pr(S).pb(L);
+    if editing {
+        body = body.child(super::sync_editor::panel(
+            super::sync_editor::Host::Party,
+            Some(&root.app.party.combat),
+            window,
+            cx,
+        ));
+    } else if let Some(record) = record {
+        let filter = page > 0 && sheet_entries(record, page).len() > 8;
+        if filter {
+            column =
+                column.child(
+                    div().pt(XS).w(px(240.0)).child(
+                        TextField::new(
+                            id(format!("party-filter-{selected}-{page}")),
+                            root.pages.party.search.clone(),
+                        )
+                        .search()
+                        .placeholder(format!("Filter {}…", SHEET_PAGES[page].1.to_lowercase()))
+                        .name("Filter this page")
+                        .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
+                            root.pages.party.search = words.to_owned();
+                        })),
+                    ),
+                );
+        }
+        let live = root
+            .app
+            .party
+            .tonight_values(record)
+            .map(|(hp, temporary_hp)| LiveValues {
+                hp: Some(hp),
+                max_hp: record.stat("max_hp"),
+                temporary_hp,
+                death_saves: record.initial.death_saves.clone(),
+                death_saves_shown: false,
+                conditions: splat_party::party::sheet_labels(record),
+            });
+        let reader = Reader {
+            key: "party",
+            search: if filter {
+                root.pages.party.search.clone()
+            } else {
+                String::new()
+            },
+            roller: None,
+            actions: None,
+        };
+        body = body.child(page_body(root, record, page, live.as_ref(), reader, cx));
+        if page == 0 {
+            body = body
+                .child(kit::gap(M))
+                .child(technical(root, record, tech, cx));
+        }
+    } else if !root.app.party.reader.loading() {
+        body = body.child(kit::text(
+            Type::Body,
+            c.muted,
+            "No local copy is available for this character.",
+        ));
+    }
+    let mut pane = kit::Pane::new(id(format!("party-sheet-{selected}-{page}-{editing}")))
         .flush()
         .scope(&scope())
         .child(body);
@@ -163,7 +179,6 @@ pub(super) fn view(
         .into_any_element()
 }
 
-/// The sheet pane's footer: the sync panel's result (`CombatSync::footer_messages`).
 /// The Undo scope of the sheet pane, whichever view it shows.
 fn scope() -> kit::UndoScope {
     kit::UndoScope::new("party-sheet")
@@ -181,42 +196,33 @@ fn sync_footer(root: &SplatRoot, connected: bool, cx: &mut Context<SplatRoot>) -
     )
 }
 
-/// `Combat sync · On`: a caret section whose title says the sync state while it is closed. Its
-/// body is the sync editor (`sync_editor::panel`), as the run's Correct tab shows it too.
-fn sync_section(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
-    if std::mem::take(&mut root.app.party.wants_combat_sync) {
-        root.pages.party.sync_open = true;
-    }
-    let combat = &root.app.party.combat;
-    // Until the first read, `On` would say more than Splat knows: the heading says it waits.
-    let state = if !combat.enabled {
-        "Off"
-    } else if combat.state() == splat_party::combat_sync::SyncState::FirstRead {
-        "Waiting for the first sheet read"
-    } else {
-        "On"
+/// Keep the state and its toggle above the scroll. Opening the editor gives it the sheet
+/// pane until the DM closes it or chooses a page.
+fn sync_heading(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+    use splat_party::combat_sync::SyncState;
+    let state = root.app.party.combat.state();
+    let mut status = kit::Status::of(&crate::encounter_run::view::sync_status(state));
+    let word = match state {
+        SyncState::Off => "Off",
+        SyncState::FirstRead => "Waiting for the first sheet read",
+        SyncState::Matching => "On",
+        SyncState::Pending => "Pending",
+        SyncState::ReadOnly => "Read only",
+        SyncState::Stopped => "Stopped",
+        SyncState::Error => "Error",
+        SyncState::NotSent | SyncState::Conflict => status.word.as_ref(),
     };
-    let open = root.pages.party.sync_open;
-    // One id for every state, so the panel stays open when the DM ticks its box.
-    let mut section = Section::new("combat_sync_header", format!("Combat sync · {state}"), open)
-        .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {
-            root.pages.party.sync_open = *open;
-        }));
-    if open {
-        section = section
-            .child(
-                // The sheet's scroll bar floats over its right edge: the panel keeps clear of it.
-                div().pr(L).child(super::sync_editor::panel(
-                    super::sync_editor::Host::Party,
-                    Some(&root.app.party.combat),
-                    window,
-                    cx,
-                )),
-            )
-            .child(kit::gap(S))
-            .child(kit::rule());
-    }
-    section.into_any_element()
+    status.word = format!("Combat sync · {word}").into();
+    FoldHeading::new(
+        "combat_sync_header",
+        status.word.clone(),
+        root.pages.party.sync_open,
+    )
+    .child(kit::status(&status))
+    .on_toggle(kit::on_edit(cx, |root, open: &bool| {
+        root.pages.party.sync_open = *open;
+    }))
+    .into_any_element()
 }
 
 /// Who reads a sheet's page: the Party page, or the run's Sheet tab.
@@ -240,21 +246,22 @@ pub(crate) fn page_body(
     reader: Reader,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let owner = gpui::ElementId::Name(
-        format!(
-            "{}-{}-{page}-{:?}",
-            reader.key, record.definition.splat_id, reader.roller
-        )
-        .into(),
-    );
+    let owner = format!("{}-{}-{page}", reader.key, record.definition.splat_id);
+    let selection = id(format!("{owner}-{:?}", reader.roller));
+    let width = root.pages.party.sheet_width.clone();
     let body = match page {
-        0 => overview(record, live, &reader),
-        BACKGROUND_PAGE => background(root, record, reader.key, cx),
-        _ => details(root, record, page, reader, cx),
+        0 => overview(record, live, &reader, width.get()),
+        BACKGROUND_PAGE => background(root, record, &owner, cx),
+        _ => details(root, record, page, reader, &owner, cx),
     };
     kit::v_flex()
         .relative()
-        .child(kit::markdown::select::entry(owner, None))
+        .child(kit::on_prepaint(move |bounds, window, _| {
+            if width.replace(bounds.size.width) != bounds.size.width {
+                window.refresh();
+            }
+        }))
+        .child(kit::markdown::select::entry(selection, None))
         .child(body)
         .child(kit::markdown::select::end())
         .into_any_element()
@@ -264,86 +271,59 @@ fn section(title: &str, count: usize, first: bool) -> AnyElement {
     kit::group_heading(title, count, first).into_any_element()
 }
 
-/// One tile: a muted label line over its value.
+/// Keep the value near its own label, even when six stats fit across the sheet.
 fn tile(label: impl Into<SharedString>, value: impl Into<SharedString>) -> AnyElement {
-    let c = colors();
-    kit::v_flex()
-        .w(TILE_WIDTH)
-        .min_h(px(44.0))
-        .child(kit::text::one_line(Type::Small, c.muted, label))
-        .child(kit::text(Type::NumeralLarge, c.text, value))
-        .into_any_element()
-}
-
-thread_local! {
-    /// The sheet's room for tiles and columns, as the last frame laid it out (`measured`). One
-    /// sheet draws at a time; each test's app runs on its own thread.
-    static ROOM: std::cell::Cell<gpui::Pixels> = const { std::cell::Cell::new(px(0.0)) };
-}
-
-/// How many tiles go across `room`: six, or three, or two, so a row breaks evenly and a lone tile
-/// never stands on a line of its own.
-fn tile_columns(room: gpui::Pixels) -> usize {
-    [6, 3]
-        .into_iter()
-        .find(|n| (TILE_WIDTH + S) * *n as f32 <= room)
-        .unwrap_or(2)
-}
-
-/// A box as wide as its parent that notes that width for the next frame's tiles and columns,
-/// and asks for that frame when it changed.
-fn measured(content: impl IntoElement) -> AnyElement {
-    div()
-        .relative()
-        .w_full()
-        .child(crate::gui::kit::on_prepaint(|bounds, window, _| {
-            let width = bounds.size.width;
-            if ROOM.with(|room| room.replace(width)) != width {
-                window.refresh();
-            }
-        }))
-        .child(content)
-        .into_any_element()
-}
-
-/// A row of stat tiles that breaks evenly: six across, or three, or two.
-fn tiles(children: Vec<AnyElement>) -> AnyElement {
-    let across = tile_columns(ROOM.get());
-    measured(
-        kit::flex_row()
-            .flex_wrap()
-            .gap_x(S)
-            .gap_y(XS)
-            .w((TILE_WIDTH + S) * across as f32)
-            .children(children),
-    )
-}
-
-/// `Label: value · value` (`design::fact::line`).
-fn fact(label: &str, values: impl IntoIterator<Item = impl std::fmt::Display>) -> AnyElement {
-    let values: Vec<String> = values.into_iter().map(|value| value.to_string()).collect();
-    kit::body_text(crate::design::fact::tile_label(label, values.join(" · "))).into_any_element()
-}
-
-/// Fill each column top to bottom. Share the available width equally so
-/// either column can hold a long skill name or a proficiency label.
-pub(super) fn columns(items: Vec<AnyElement>) -> AnyElement {
-    let across = if tile_columns(ROOM.get()) == 6 { 3 } else { 2 };
-    // One row per line: a value that wraps pushes its whole line down, so the next line's cells
-    // stay level. Items still fill each column top to bottom.
-    let rows = items.len().div_ceil(across);
-    let mut items: Vec<Option<AnyElement>> = items.into_iter().map(Some).collect();
-    let lines = (0..rows).map(|line| {
-        let cells = (0..across).map(|column| {
-            div()
-                .min_w_0()
+    kit::h_flex()
+        .min_h(MIN_TARGET)
+        .gap(S)
+        .child(
+            kit::secondary_text(label)
                 .flex_1()
-                .children(items.get_mut(column * rows + line).and_then(Option::take))
-        });
-        kit::flex_row().gap(S).children(cells.collect::<Vec<_>>())
-    });
-    let lines: Vec<gpui::Div> = lines.collect();
-    measured(kit::v_flex().gap(XS).children(lines))
+                .max_w(px(72.0))
+                .min_w_0(),
+        )
+        .child(kit::text(Type::Numeral, colors().text, value).flex_none())
+        .into_any_element()
+}
+
+/// Equal columns with shared row heights. Read the short stat groups across, the longer
+/// alphabetic lists down. Missing cells leave their space on the last line.
+fn grid(items: Vec<AnyElement>, across: usize, down: bool) -> AnyElement {
+    let rows = items.len().div_ceil(across);
+    let mut items: Vec<_> = items.into_iter().map(Some).collect();
+    let mut grid = kit::v_flex();
+    for line in 0..rows {
+        let mut row = kit::flex_row().gap(L);
+        for col in 0..across {
+            let at = if down {
+                col * rows + line
+            } else {
+                line * across + col
+            };
+            row = row.child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .children(items.get_mut(at).and_then(Option::take)),
+            );
+        }
+        grid = grid.child(row);
+    }
+    grid.into_any_element()
+}
+
+fn fact(label: &str, values: impl IntoIterator<Item = impl std::fmt::Display>) -> AnyElement {
+    kit::fact::fact_line(label, values).into_any_element()
+}
+
+/// Two compact stats take the same room as one skill with a proficiency mark.
+fn fits(room: gpui::Pixels, count: usize) -> bool {
+    (px(104.0) + L) * count as f32 - L <= room
+}
+
+pub(super) fn columns(items: Vec<AnyElement>, room: gpui::Pixels) -> AnyElement {
+    let across = if fits(room, 6) { 3 } else { 2 };
+    grid(items, across, true)
 }
 
 /// A bonus in the numeral type that rolls (or a dash), then its words.
@@ -354,7 +334,7 @@ fn bonus_line(
 ) -> AnyElement {
     kit::h_flex()
         .gap(S)
-        .min_h(px(24.0))
+        .min_h(MIN_TARGET)
         .child(bonus)
         .child(
             kit::h_flex()
@@ -393,13 +373,25 @@ fn numeral(
         .roller(reader.roller)
         .into_any_element(),
         None => kit::text(Type::Numeral, colors().text, "—")
-            .min_w(px(24.0))
+            .min_w(MIN_TARGET)
             .into_any_element(),
     }
 }
 
-fn overview(record: &EntitySnapshot, live: Option<&LiveValues>, reader: &Reader) -> AnyElement {
+fn overview(
+    record: &EntitySnapshot,
+    live: Option<&LiveValues>,
+    reader: &Reader,
+    room: gpui::Pixels,
+) -> AnyElement {
     let c = colors();
+    let across = if fits(room, 6) {
+        6
+    } else if fits(room, 3) {
+        3
+    } else {
+        2
+    };
     let mut column = kit::v_flex().max_w(LIST_MEASURE);
     let (hp, max, temp) = live.map_or_else(
         || {
@@ -415,21 +407,25 @@ fn overview(record: &EntitySnapshot, live: Option<&LiveValues>, reader: &Reader)
             (known(live.hp), known(live.max_hp), live.temporary_hp)
         },
     );
-    column = column.child(section("Combat", 0, true)).child(tiles(vec![
-        tile("Hit points", splat_party::combat_sync::fraction(hp, max)),
-        tile("Armor class", val(record, "armor_class")),
-        tile("Temp HP", temp.to_string()),
-        tile("Proficiency", signed(record, "proficiency_bonus")),
-        tile("Initiative", signed(record, "initiative")),
-        tile(
-            "Inspiration",
-            if record.initial.inspiration {
-                "Yes"
-            } else {
-                "No"
-            },
-        ),
-    ]));
+    column = column.child(section("Combat", 0, true)).child(grid(
+        vec![
+            tile("Hit points", splat_party::combat_sync::fraction(hp, max)),
+            tile("Armor class", val(record, "armor_class")),
+            tile("Temp HP", temp.to_string()),
+            tile("Proficiency", signed(record, "proficiency_bonus")),
+            tile("Initiative", signed(record, "initiative")),
+            tile(
+                "Inspiration",
+                if record.initial.inspiration {
+                    "Yes"
+                } else {
+                    "No"
+                },
+            ),
+        ],
+        across,
+        false,
+    ));
     let abilities = ABILITIES
         .iter()
         .map(|ability| {
@@ -440,33 +436,23 @@ fn overview(record: &EntitySnapshot, live: Option<&LiveValues>, reader: &Reader)
             let key = format!("{ability}_modifier");
             let value = signed(record, &key);
             match record.stat(&key) {
-                Some(bonus) => div()
-                    .w(TILE_WIDTH)
-                    .min_h(px(44.0))
-                    .child(kit::fact::roll_tile(
-                        &label,
-                        div().flex().child(
-                            kit::RollNumber::new(
-                                ElementId::Name(SharedString::from(format!(
-                                    "{}-check-{ability}",
-                                    reader.key
-                                ))),
-                                value,
-                                Type::NumeralLarge,
-                                d20(D20::Check, bonus, ability),
-                            )
-                            .entry(record.definition.splat_name.clone())
-                            .roller(reader.roller),
-                        ),
-                    ))
-                    .into_any_element(),
+                Some(bonus) => kit::RollNumber::new(
+                    id(format!("{}-check-{ability}", reader.key)),
+                    value,
+                    Type::Numeral,
+                    d20(D20::Check, bonus, ability),
+                )
+                .score(label)
+                .entry(record.definition.splat_name.clone())
+                .roller(reader.roller)
+                .into_any_element(),
                 None => tile(label, value),
             }
         })
         .collect();
     column = column
         .child(section("Ability scores", 0, false))
-        .child(tiles(abilities));
+        .child(grid(abilities, across, false));
     let mut passive: Vec<AnyElement> = [
         ("Perception", "passive_perception"),
         ("Insight", "passive_insight"),
@@ -483,9 +469,14 @@ fn overview(record: &EntitySnapshot, live: Option<&LiveValues>, reader: &Reader)
             ));
         }
     }
+    let passive_across = match passive.len() {
+        4 if fits(room, 4) => 4,
+        4 => 2,
+        _ => across,
+    };
     column = column
         .child(section("Passive scores & movement", 0, false))
-        .child(tiles(passive));
+        .child(grid(passive, passive_across, false));
     let saves = ABILITIES
         .iter()
         .map(|ability| {
@@ -506,7 +497,7 @@ fn overview(record: &EntitySnapshot, live: Option<&LiveValues>, reader: &Reader)
         .collect();
     column = column
         .child(section("Saving throws", 0, false))
-        .child(columns(saves));
+        .child(columns(saves, room));
     let skills = skill_order(record)
         .into_iter()
         .map(|at| {
@@ -540,7 +531,7 @@ fn overview(record: &EntitySnapshot, live: Option<&LiveValues>, reader: &Reader)
         .collect();
     column = column
         .child(section("Skills", 0, false))
-        .child(columns(skills));
+        .child(columns(skills, room));
     column = column.child(section("Resources", 0, false));
     if record.definition.splat_resources.is_empty() {
         column = column.child(kit::text(
@@ -654,6 +645,19 @@ fn prose(label: Option<&str>, words: &str) -> AnyElement {
     column.into_any_element()
 }
 
+fn toggle(
+    key: String,
+    cx: &Context<SplatRoot>,
+) -> impl Fn(&bool, &mut Window, &mut gpui::App) + 'static {
+    kit::on_edit(cx, move |root, open: &bool| {
+        if *open {
+            root.pages.party.open.insert(key.clone());
+        } else {
+            root.pages.party.open.remove(&key);
+        }
+    })
+}
+
 /// A quiet caret section whose open state is kept under `key` in the page's state.
 fn quiet(
     root: &SplatRoot,
@@ -663,16 +667,9 @@ fn quiet(
     body: impl FnOnce() -> Vec<AnyElement>,
 ) -> AnyElement {
     let open = root.pages.party.open.contains(&key);
-    let toggle = key.clone();
     let mut section = kit::QuietSection::new(id(format!("party-quiet-{key}")), title.to_owned())
         .open(open)
-        .on_toggle(crate::gui::kit::on_edit(cx, move |root, open: &bool| {
-            if *open {
-                root.pages.party.open.insert(toggle.clone());
-            } else {
-                root.pages.party.open.remove(&toggle);
-            }
-        }));
+        .on_toggle(toggle(key, cx));
     if open {
         section = section.children(body());
     }
@@ -754,6 +751,7 @@ fn background(
                 .iter()
                 .map(|(label, value)| fact(label, [value]))
                 .collect(),
+            root.pages.party.sheet_width.get(),
         ));
     }
     for (title, rows) in [("Characteristics", characteristics), ("Notes", story)] {
@@ -789,6 +787,7 @@ fn details(
     record: &EntitySnapshot,
     page: usize,
     reader: Reader,
+    owner: &str,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -858,9 +857,18 @@ fn details(
         _ => {}
     }
     let entries = sheet_entries(record, page);
+    let mut copies = std::collections::HashMap::new();
     let filtered: Vec<_> = entries
         .iter()
-        .filter(|(name, source, _, _)| format!("{name} {source}").to_lowercase().contains(&search))
+        .map(|entry| {
+            // Occurrences distinguish matching names before the filter hides any of them.
+            let copy = copies.entry((&entry.0, entry.3)).or_insert(0usize);
+            *copy += 1;
+            (entry, *copy)
+        })
+        .filter(|((name, source, _, _), _)| {
+            search.is_empty() || format!("{name} {source}").to_lowercase().contains(&search)
+        })
         .collect();
     if page != 2 {
         column = column.child(section(
@@ -882,7 +890,7 @@ fn details(
         ));
     }
     let mut level_counts = std::collections::BTreeMap::new();
-    for row in &filtered {
+    for (row, _) in &filtered {
         *level_counts.entry(row.3).or_insert(0) += 1;
     }
     if filtered.is_empty() {
@@ -897,7 +905,7 @@ fn details(
         ));
     }
     let mut last_level = None;
-    for (at, (name, meta, description, level)) in filtered.into_iter().enumerate() {
+    for (at, ((name, meta, description, level), copy)) in filtered.into_iter().enumerate() {
         if page == 2 && (at == 0 || last_level != *level) {
             column = column.child(section(
                 &match level {
@@ -910,62 +918,33 @@ fn details(
             ));
             last_level = *level;
         }
-        let open_key = format!("{key}-{page}-{at}-{name}");
+        let open_key = format!("{owner}-{name:?}-{level:?}-{copy}");
         let open = root.pages.party.open.contains(&open_key);
-        let toggle = open_key.clone();
-        let row = div()
-            .id(id(format!("party-entry-{open_key}")))
-            .flex()
-            .flex_row()
-            .items_start()
-            .w_full()
-            .min_h(if meta.is_empty() {
-                Density::Read.row()
-            } else {
-                px(40.0)
-            })
-            .px(S)
-            .py(XS)
-            .rounded(crate::gui::theme::RADIUS_CONTROL)
-            .cursor_pointer()
-            .when(open, |row| row.bg(c.selected))
-            .hover(|row| row.bg(c.hover))
-            .on_click(kit::clicked(cx, move |root| {
-                if !root.pages.party.open.remove(&toggle) {
-                    root.pages.party.open.insert(toggle.clone());
-                }
-            }))
-            .child(
-                div()
-                    .w(px(16.0))
-                    .flex_none()
-                    .icon_font(Type::Small)
-                    .text_color(c.muted)
-                    .child(SharedString::new_static(if open {
-                        icons::DOWN
-                    } else {
-                        icons::NEXT
-                    })),
-            )
-            .child(
-                kit::v_flex()
-                    .min_w_0()
-                    .child(kit::text::one_line(Type::Body, c.text, name.clone()))
-                    .when(!meta.is_empty(), |line| {
-                        line.child(kit::text::one_line(Type::Small, c.muted, meta.clone()))
-                    }),
-            );
-        let row = kit::target(row, format!("{name} · {meta}"));
+        let words = if meta.is_empty() {
+            name.clone()
+        } else {
+            format!("{name} · {meta}")
+        };
+        let line = kit::wrapping_row()
+            .gap_x(S)
+            .flex_1()
+            .min_w_0()
+            .min_h(Density::Read.row())
+            .justify_between()
+            .child(kit::body_text(name.clone()).min_w_0())
+            .when(!meta.is_empty(), |line| {
+                line.child(kit::secondary_text(meta.clone()).min_w_0())
+            });
+        let row = FoldHeading::new(id(format!("party-entry-{open_key}")), words, open)
+            .child(line)
+            .on_toggle(toggle(open_key, cx));
         column = column.child(row);
         if open {
-            column = column.child(div().pl(px(24.0)).pb(S).child(prose(None, description)));
+            column = column.child(div().pl(ICON_SLOT).pb(S).child(prose(None, description)));
         }
     }
     column.into_any_element()
 }
-
-/// The open-state key of `Technical details`.
-const TECHNICAL: &str = "party-technical";
 
 /// The sheet's campaign content entry and its character check, made once for each content
 /// version: the page draws every frame.
@@ -1039,24 +1018,17 @@ fn attack_tiles(
     )
 }
 
-/// A quiet section of the technical details, kept open under `key`, whose body is `lines`.
-fn quiet_lines(
-    root: &SplatRoot,
-    key: &str,
-    title: &str,
-    lines: Vec<AnyElement>,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    quiet(root, format!("party-tech-{key}"), title, cx, move || lines)
-}
-
 /// `Technical details`: the record behind the sheet (`source_and_parity`): its source notes, the
 /// optional character rules, the character check, the campaign content counts and what the
 /// import left, when the sheet was fetched, and its files.
-fn technical(root: &SplatRoot, record: &EntitySnapshot, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn technical(
+    root: &SplatRoot,
+    record: &EntitySnapshot,
+    tech: String,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     use splat_party_page::technical as words;
     let c = colors();
-    let record = record.clone();
     let campaign = root
         .app
         .party
@@ -1066,7 +1038,10 @@ fn technical(root: &SplatRoot, record: &EntitySnapshot, cx: &mut Context<SplatRo
     let scope = root.app.party.reader.local_scope();
     // The content's parts, each made only while the section is open.
     let mut content: Vec<AnyElement> = Vec::new();
-    if root.pages.party.open.contains(TECHNICAL)
+    let quiet_lines = |key: &str, title: &str, lines, cx: &mut Context<SplatRoot>| {
+        quiet(root, format!("{tech}-{key}"), title, cx, move || lines)
+    };
+    if root.pages.party.open.contains(&tech)
         && let Some(Checked {
             entry: Ok(entry),
             review,
@@ -1085,7 +1060,6 @@ fn technical(root: &SplatRoot, record: &EntitySnapshot, cx: &mut Context<SplatRo
                 .collect();
             lines.push(kit::help(words::OPTIONS_HELP).into_any_element());
             content.push(quiet_lines(
-                root,
                 "options",
                 "Optional character rules",
                 lines,
@@ -1104,7 +1078,7 @@ fn technical(root: &SplatRoot, record: &EntitySnapshot, cx: &mut Context<SplatRo
                         .into_any_element(),
                 })
                 .collect();
-            content.push(quiet_lines(root, "check", "Character check", lines, cx));
+            content.push(quiet_lines("check", "Character check", lines, cx));
         }
         content.push(kit::help(words::content_counts(entry)).into_any_element());
         if let Some(import) = words::import(entry) {
@@ -1118,20 +1092,15 @@ fn technical(root: &SplatRoot, record: &EntitySnapshot, cx: &mut Context<SplatRo
                             .into_any_element()
                     })
                     .collect();
-                content.push(quiet_lines(root, &format!("import-{at}"), title, lines, cx));
+                content.push(quiet_lines(&format!("import-{at}"), title, lines, cx));
             }
         }
     }
-    let files_open = root.pages.party.open.contains("party-file-details");
+    let files_key = format!("{tech}-files");
+    let files_open = root.pages.party.open.contains(&files_key);
     let files = kit::QuietSection::new("party-file-details", "File details")
         .open(files_open)
-        .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {
-            if *open {
-                root.pages.party.open.insert("party-file-details".into());
-            } else {
-                root.pages.party.open.remove("party-file-details");
-            }
-        }));
+        .on_toggle(toggle(files_key, cx));
     let files = if files_open {
         let mut lines = vec![
             format!(
@@ -1165,7 +1134,7 @@ fn technical(root: &SplatRoot, record: &EntitySnapshot, cx: &mut Context<SplatRo
     } else {
         files
     };
-    quiet(root, TECHNICAL.into(), "Technical details", cx, move || {
+    quiet(root, tech, "Technical details", cx, move || {
         let mut body: Vec<AnyElement> =
             vec![kit::help("D&D Beyond supplies these totals.").into_any_element()];
         // The first two source notes repeat the totals sentence and internal schema details.
@@ -1223,11 +1192,13 @@ fn tabs_that_fit(window: &mut Window, room: gpui::Pixels, menu: &str) -> usize {
 /// sheet pages`. While the chosen page is in the menu, the menu shows its name and the accent
 /// underline, so the chosen page always shows in the line.
 fn page_tabs(
-    page: usize,
+    page: Option<usize>,
     room: gpui::Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    // While editing, every page is a way back to reading, including the last one read.
+    let page = page.unwrap_or(usize::MAX);
     let all: gpui::Pixels = SHEET_PAGES
         .iter()
         .map(|(_, words)| tab_width(window, words))
@@ -1305,6 +1276,10 @@ fn page_tabs(
 
 /// A sheet page chosen from its tab or the menu: one rule for both.
 fn choose_page(root: &mut SplatRoot, page: usize) {
-    root.pages.party.page = page;
-    root.pages.party.search.clear();
+    let state = &mut root.pages.party;
+    state.sync_open = false;
+    if state.page != page {
+        state.page = page;
+        state.search.clear();
+    }
 }

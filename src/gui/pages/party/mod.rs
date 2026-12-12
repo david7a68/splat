@@ -25,6 +25,10 @@ pub struct State {
     pub(crate) search: String,
     /// The Combat sync section is open.
     pub(crate) sync_open: bool,
+    /// The linked member whose filter and editor are on screen.
+    reading: Option<String>,
+    /// Actual room for the shared overview, after its host and scroll bar take their space.
+    sheet_width: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
     /// The open caret sections and entries of the sheet, by key.
     pub(crate) open: std::collections::HashSet<String>,
     /// The sheet's content entry and character check, for Technical details.
@@ -43,6 +47,32 @@ pub struct State {
 /// Once per frame, before anything draws.
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
     root.app.party_page.run_open = root.app.run_fact.is_some();
+    // Follow the actual selection. A refresh can also replace the selected character.
+    let party = &root.app.party;
+    let selected = party
+        .reader
+        .selected
+        .as_ref()
+        .filter(|_| party.by_hand.form.is_none());
+    let state = &mut root.pages.party;
+    if state.reading.as_ref() != selected {
+        state.reading = selected.cloned();
+        state.search.clear();
+        state.sync_open = false;
+    }
+}
+
+/// The roster, Session bar and DM screen all open a member here. A blocked switch still
+/// takes the DM to the form that needs saving, with its words and the previous sheet intact.
+pub(crate) fn open_member(root: &mut SplatRoot, id: String, cx: &mut Context<SplatRoot>) {
+    root.app.party.choose(id);
+    root.pages.party.sheet_open = root.app.party.by_hand.form.is_none();
+    if root.app.page == crate::Page::Party {
+        cx.notify();
+    } else {
+        root.pages.party.members.reset();
+        root.show_page(crate::Page::Party, cx);
+    }
 }
 
 /// The page.
@@ -54,10 +84,9 @@ pub(crate) fn render(
     let c = colors();
     let (_, session) = root.app.settings.campaign_session();
     let connected = session.is_some();
-    let linked = root
-        .app
-        .campaigns
-        .active_campaign()
+    let campaign = root.app.campaigns.active_campaign();
+    let linked = campaign
+        .as_ref()
         .is_some_and(|campaign| campaign.dndbeyond_campaign_id.is_some());
     let header = PartyHeader::of(&root.app.party, connected, linked);
     let words = header
@@ -135,18 +164,23 @@ pub(crate) fn render(
     let body = body(root, session.is_some(), linked, window, cx);
     // A note in the by-hand folder that Splat cannot read stops only itself: it is named here.
     let faults = root.app.party.by_hand.faults().iter().map(|fault| {
-        kit::Message::new(
+        let mut message = kit::Message::new(
             kit::Tone::Warning,
             format!("{}: {}", fault.path, fault.reason),
-        )
-        .into_any_element()
+        );
+        if let Some(campaign) = &campaign {
+            let path = campaign.path.join(&fault.path);
+            let id = gpui::ElementId::Path(path.clone().into());
+            message = message.action(kit::OpenFile::Show(path).footer_link(id, &fault.path));
+        }
+        message.into_any_element()
     });
     page.child(
         scope
             .column()
             .flex_1()
             .min_h_0()
-            .child(body)
+            .child(div().flex_1().min_h_0().child(body))
             .children(faults.collect::<Vec<_>>())
             .children(footer),
     )
@@ -172,12 +206,13 @@ fn body(
     // The list takes about half the page beside its portraits: the page's own width, which
     // the side panel and the rail's drag change.
     let room = root.page_width(window, cx);
-    let list_width = (room * 0.46 + px(54.0)).clamp(px(384.0), px(624.0));
+    let range = px(384.0)..px(694.0);
+    let list_width = (room * 0.4 + px(96.0)).clamp(range.start, range.end);
     // The sheet's room: the page less the list at its drawn width (the DM's, when dragged)
     // and the sheet's left gap.
     let drawn = kit::edge::column_width("party_members", cx)
         .map_or(list_width, px)
-        .clamp(px(384.0), px(694.0));
+        .clamp(range.start, range.end);
     let sheet_room = room - drawn - crate::gui::theme::M;
     // Too narrow for a pane beside the list (Lookup open in a small window): the open form or
     // the chosen sheet takes the list's place, and `Back to the party` gives the list back.
@@ -315,7 +350,7 @@ fn body(
             .child(div().flex_1().min_h_0().child(list))
             .into_any_element();
     }
-    let list = list::list(root, list_width, window, cx);
+    let list = list::list(root, drawn, window, cx);
     let sheet = match by_hand::pane(root, cx) {
         Some(pane) => pane,
         None => sheet::view(root, connected, sheet_room, window, cx),
@@ -325,7 +360,7 @@ fn body(
         .children(tonight)
         .child(
             kit::Columns::new("party-columns")
-                .column(list_width, px(384.0)..px(694.0), list)
+                .column(list_width, range, list)
                 .saved("party_members")
                 .rest(div().size_full().pl(crate::gui::theme::M).child(sheet)),
         )
