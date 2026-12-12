@@ -1225,6 +1225,12 @@ primary: a recording alert's `Record again` or `Choose an input`, the record lin
 Notes panel's `New session`. It stands among the safe choices in their order; the place gives the primary to one
 message, and the others say the same act bordered.
 
+While a text search runs, Library and both Lookup views show `Searching…` with the busy icon.
+Library keeps early name and fact matches available. Wait for the text results before showing
+a result count, suggesting a spelling change or offering to widen an empty search.
+Back remembers an entry opened from an early result. It keeps the previous entry with its
+own search while that entry has no row in the new results.
+
 Library, Lookup and encounter search rank equal names in this order: campaign entries, book and package
 entries, then character sheet copies. The creature searches (Lookup, Library's entry search, World's creature
 pickers, the encounter editor, the group editor, their `Use it` lines for unused packages, the replacement picker and

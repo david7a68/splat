@@ -48,6 +48,15 @@ impl Status {
     }
 }
 
+/// Library and Lookup show this while the text index checks for matches.
+pub fn searching() -> Div {
+    status(&Status::new(
+        crate::gui::icons::BUSY,
+        "Searching…",
+        colors().connection.busy,
+    ))
+}
+
 /// The icon and the word in `Small` type and the status colour. Wrapped lines start at the word,
 /// never under the icon.
 pub fn status(status: &Status) -> Div {
