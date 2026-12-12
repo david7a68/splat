@@ -1042,7 +1042,7 @@ pub(super) struct Planned {
     pub(super) name: String,
     pub(super) found: Resolved<Target>,
     /// A planned fight's link, where the note holds it (`PlanLink`): what `Remove from tonight`
-    /// of this row removes. `None` for a group, which `unlink_group` removes by its name.
+    /// of this row removes. `None` for a group, which `group_link` finds in the plan by identity.
     pub(super) link: Option<crate::sessions::PlanLink>,
     /// The number of its link's line in the note's words (`TaskLine::at`'s numbers), made with
     /// the projection: where a move of the row finds its line (`plan_order`).
@@ -1073,7 +1073,7 @@ impl PlanProjection {
                     .push(at),
                 ModelLine::Fights(links) => {
                     for (link, found) in links {
-                        if take_played(&mut played, found) {
+                        if take_played(&mut played, targets, found) {
                             planned.push(Planned {
                                 name: found.one().map_or_else(
                                     || link.name.clone(),
@@ -1406,9 +1406,6 @@ pub enum SceneAct {
     AddToLog(Uuid, String, String),
 }
 
-/// Each link to a fight under the plan's heading, in order: where its line starts in the words,
-/// the fight, and whether it is still to come. A played event of the session takes one link of
-/// its name, so a plan can hold the same fight again.
 /// The day a planned fight's line is played on when the line came from a journey's check:
 /// `Day 2 of Road to the ford` (W5-D1). `starts` is `timeline::clock(events)`.
 fn road_day(
@@ -1430,7 +1427,7 @@ pub(super) fn played_in(
     targets: &Targets,
     runs: &SavedRuns,
     carry: bool,
-) -> BTreeMap<usize, usize> {
+) -> BTreeMap<Uuid, usize> {
     let mut played = BTreeMap::new();
     for event in events.iter().filter(|event| event.is_in(session)) {
         let Some(run) = event.run else { continue };
@@ -1442,18 +1439,22 @@ pub(super) fn played_in(
         if files.any(|file| file.source != source) {
             continue;
         }
-        if let Some(at) = targets.run_fight(source, &event.title) {
-            *played.entry(at).or_default() += 1;
+        if let Some(id) = targets.run_id(source, &event.title) {
+            *played.entry(id).or_default() += 1;
         }
     }
     played
 }
 
-pub(super) fn take_played(played: &mut BTreeMap<usize, usize>, found: &Resolved<Target>) -> bool {
-    let Resolved::One(Target::Fight(at)) = found else {
-        return true;
-    };
-    let Some(done) = played.get_mut(at) else {
+pub(super) fn take_played(
+    played: &mut BTreeMap<Uuid, usize>,
+    targets: &Targets,
+    found: &Resolved<Target>,
+) -> bool {
+    let Some(done) = targets
+        .occurrence_id(found)
+        .and_then(|id| played.get_mut(&id))
+    else {
         return true;
     };
     let waiting = *done == 0;
@@ -1474,7 +1475,10 @@ fn plan_links(
         .into_iter()
         .filter(|entry| entry.is_fight_line(targets))
         .flat_map(|entry| entry.fights(targets))
-        .filter_map(|(link, found)| Some((link, *found.one()?, take_played(&mut played, &found))))
+        .filter_map(|(link, found)| {
+            let waiting = take_played(&mut played, targets, &found);
+            Some((link, *found.one()?, waiting))
+        })
         .collect()
 }
 

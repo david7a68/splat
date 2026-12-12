@@ -264,20 +264,44 @@ impl PlanNames {
         )
     }
 
-    /// A run title is plain text. A source ID takes precedence even if the file is gone.
-    pub fn run_fight(&self, source: Option<Uuid>, title: &str) -> Option<usize> {
-        let id = if let Some(id) = source {
-            id
-        } else {
+    /// The ID of a played encounter. A run title is plain text, used only without a source.
+    pub fn run_id(&self, source: Option<Uuid>, title: &str) -> Option<Uuid> {
+        source.or_else(|| {
             let [at] = self.fights.names.get(&fold(title))?.as_slice() else {
                 return None;
             };
-            self.fights.files[*at].2
-        };
+            Some(self.fights.files[*at].2)
+        })
+    }
+
+    /// Opening a fight requires one file, even if the ID of a played fight is known.
+    pub fn run_fight(&self, source: Option<Uuid>, title: &str) -> Option<usize> {
+        let id = self.run_id(source, title)?;
         let [at] = self.fights.ids.get(&id)?.as_slice() else {
             return None;
         };
         Some(*at)
+    }
+
+    /// A sync copy may block starting a fight, but every copy still names the same played ID.
+    pub fn occurrence_id(
+        &self,
+        found: &splat_design::design::resolved::Resolved<PlanTarget>,
+    ) -> Option<Uuid> {
+        use splat_design::design::resolved::Resolved;
+        let matches = match found {
+            Resolved::One(target) => std::slice::from_ref(target),
+            Resolved::Many(items) => items.as_slice(),
+            Resolved::None => return None,
+        };
+        let PlanTarget::Fight(at) = *matches.first()? else {
+            return None;
+        };
+        let id = self.fights.files[at].2;
+        matches
+            .iter()
+            .all(|&target| matches!(target, PlanTarget::Fight(i) if self.fights.files[i].2 == id))
+            .then_some(id)
     }
 
     /// The group for Arrivals, only when the link identifies a single group.

@@ -244,7 +244,7 @@ fn to_come(
     body: &str,
     found: &Headings,
     targets: &super::plan::Targets,
-    mut played: BTreeMap<usize, usize>,
+    mut played: BTreeMap<Uuid, usize>,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     for entry in crate::sessions::plan_entries_in(body, found) {
@@ -261,7 +261,7 @@ fn to_come(
             for link in &entry.links {
                 let found = targets.resolve(&link.name);
                 if found != crate::resolved::Resolved::None {
-                    waiting |= super::plan::take_played(&mut played, &found);
+                    waiting |= super::plan::take_played(&mut played, targets, &found);
                 }
             }
             waiting
