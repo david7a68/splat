@@ -2044,16 +2044,36 @@ impl Draft {
         Ok(Self::from_core(FileDraft::open(path, SessionNote, note)?))
     }
 
+    fn search_folder(path: &Path) -> PathBuf {
+        path.ancestors()
+            .skip(1)
+            .find(|folder| folder.join(NOTE_PATHS).is_file())
+            .or_else(|| path.parent())
+            .unwrap_or(path)
+            .to_owned()
+    }
+
+    /// Keep an Undo across a rename only when the one file still holds the same words.
+    fn follow_rewards(&mut self, note: &Note) -> bool {
+        if !note.also.is_empty()
+            || self.unsaved()
+            || self.record_now().is_none()
+            || self.file_text().is_none_or(|text| {
+                std::fs::read_to_string(&note.path).ok().as_deref() != Some(text)
+            })
+        {
+            return false;
+        }
+        if self.path != note.path {
+            self.path.clone_from(&note.path);
+            self.search_folder = Self::search_folder(&note.path);
+        }
+        true
+    }
+
     fn from_core(core: FileDraft<SessionNote>) -> Self {
-        let path = &core.path;
         Self {
-            search_folder: path
-                .ancestors()
-                .skip(1)
-                .find(|folder| folder.join(NOTE_PATHS).is_file())
-                .or_else(|| path.parent())
-                .unwrap_or(path)
-                .to_owned(),
+            search_folder: Self::search_folder(&core.path),
             core,
             restored: None,
             dropped: None,
@@ -2946,7 +2966,10 @@ pub fn rewards_with_xp<'a>(
 /// read, or that cannot be read at all, has no known place: it could be the newest, so it
 /// stands first. `None` alone when `session` is not in the folder.
 pub fn earlier_notes(folder: &Path, session: Uuid) -> Vec<Option<String>> {
-    let notes = list_notes(folder);
+    earlier_from(folder, session, &list_notes(folder))
+}
+
+fn earlier_from(folder: &Path, session: Uuid, notes: &[Note]) -> Vec<Option<String>> {
     let Some(at) = notes.iter().position(|note| note.id == session) else {
         return vec![None];
     };

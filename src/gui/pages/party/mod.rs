@@ -3,6 +3,8 @@
 pub(crate) mod bar;
 mod by_hand;
 mod list;
+mod pending;
+use pending::Review;
 pub(crate) mod sheet;
 pub(crate) mod sync_editor;
 #[cfg(test)]
@@ -19,6 +21,7 @@ pub(crate) use by_hand::save_key;
 /// This area's GPUI-only state, kept in `root.pages.party`.
 #[derive(Default)]
 pub struct State {
+    review: Review,
     /// The sheet's page (`SHEET_PAGES`).
     pub(crate) page: usize,
     /// `Filter this page`.
@@ -26,7 +29,7 @@ pub struct State {
     /// The Combat sync section is open.
     pub(crate) sync_open: bool,
     /// The linked member whose filter and editor are on screen.
-    reading: Option<String>,
+    reading: Option<splat_party::party::SheetOwner>,
     /// Actual room for the shared overview, after its host and scroll bar take their space.
     sheet_width: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
     /// The open caret sections and entries of the sheet, by key.
@@ -48,10 +51,18 @@ pub struct State {
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
     root.app.party_page.run_open = root.app.run_fact.is_some();
     // Follow the actual selection. A refresh can also replace the selected character.
-    let selected = root.app.party.selected_sheet();
+    let party = &root.app.party;
+    let selected = party.selected_sheet().and_then(|_| party.selected_owner());
     let state = &mut root.pages.party;
-    if state.reading.as_deref() != selected {
-        state.reading = selected.map(str::to_owned);
+    if root.app.page != crate::Page::Party || !party.unconfirmed() {
+        state.review = Review::Closed;
+    } else if let Review::Discard(owner) = state.review
+        && !party.can_discard(owner)
+    {
+        state.review = Review::Open;
+    }
+    if state.reading != selected {
+        state.reading = selected;
         state.search.clear();
         state.sync_open = false;
     }
@@ -60,6 +71,7 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context
 /// The roster, Session bar and DM screen all open a member here. A blocked switch still
 /// takes the DM to the form that needs saving, with its words and the previous sheet intact.
 pub(crate) fn open_member(root: &mut SplatRoot, id: String, cx: &mut Context<SplatRoot>) {
+    root.pages.party.review = Review::Closed;
     root.app.party.choose(id);
     root.pages.party.sheet_open = root.app.party.by_hand.form.is_none();
     if root.app.page == crate::Page::Party {
@@ -70,6 +82,11 @@ pub(crate) fn open_member(root: &mut SplatRoot, id: String, cx: &mut Context<Spl
     }
 }
 
+pub(crate) fn review_changes(root: &mut SplatRoot) {
+    root.app.page = crate::Page::Party;
+    root.pages.party.review = Review::Open;
+}
+
 /// The page.
 pub(crate) fn render(
     root: &mut SplatRoot,
@@ -77,6 +94,9 @@ pub(crate) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
+    if root.pages.party.review != Review::Closed {
+        return pending::pane(root, cx);
+    }
     let (_, session) = root.app.settings.campaign_session();
     let connected = session.is_some();
     let campaign = root.app.campaigns.active_campaign();
@@ -183,6 +203,13 @@ pub(crate) fn render(
             .min_h_0()
             .child(div().flex_1().min_h_0().child(body))
             .children(faults.collect::<Vec<_>>())
+            .children(root.app.party.needs_sheet_review().then(|| {
+                kit::h_flex().child(
+                    Button::quiet("party-review", "Review sheet changes")
+                        .line_start()
+                        .on_click(kit::clicked(cx, review_changes)),
+                )
+            }))
             .children(footer),
     )
     .into_any_element()

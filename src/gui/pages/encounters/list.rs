@@ -459,7 +459,7 @@ fn ledger_body(
         .get()
         .unwrap_or(theme::FORM_WIDTH + theme::PANEL_MIN_WIDTH);
     let scroll = state.detail_scroll.clone();
-    let details = details::pane(&root.app.encounters, ledger, slot, &scroll, window, cx);
+    let details = details::pane(root, ledger, slot, &scroll, window, cx);
     let left = kit::v_flex()
         .size_full()
         .relative()

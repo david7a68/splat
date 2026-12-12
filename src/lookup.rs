@@ -3517,7 +3517,7 @@ impl ContentIndex {
             .then_some(entry)
     }
 
-    fn location_names(entry: &Entry) -> impl Iterator<Item = &str> {
+    pub(crate) fn location_names(entry: &Entry) -> impl Iterator<Item = &str> {
         std::iter::once(entry.name.as_str()).chain(world::aliases(entry))
     }
 
@@ -4509,7 +4509,11 @@ impl Lookup {
                             self.current = identity.and_then(|id| index.position(id));
                             // A link's choice names places in the old index.
                             self.reader.drop_choice();
-                            if let Some(id) = self.waiting_for.take() {
+                            // A read started before New or Save may finish just as the
+                            // new read is queued. Only the latter can open the new file.
+                            if !matches!(self.next, Changed::Everything)
+                                && let Some(id) = self.waiting_for.take()
+                            {
                                 self.current = index.position(id);
                                 self.generated_shown = false;
                                 self.transition(Transition::View);

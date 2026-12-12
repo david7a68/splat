@@ -51,7 +51,7 @@ impl PartyHeader {
     pub fn of(party: &PartyState, connected: bool, linked: bool, showing_sheet: bool) -> Self {
         let reader = &party.reader;
         let selected = party.selected_sheet().filter(|_| showing_sheet);
-        let ready = selected.is_some() && party.combat.ready();
+        let ready = selected.is_some() && party.combat().is_some_and(|sync| sync.ready());
         let fetched = selected
             .and_then(|id| reader.sheet(id))
             .filter(|_| !ready)
@@ -354,7 +354,10 @@ impl design::outcome::Fault for PartyFault<'_> {
 }
 
 pub fn most_recent_sheet<'a>(party: &'a PartyState, id: &str) -> Option<&'a EntitySnapshot> {
-    match (party.combat.record(), party.reader.sheet(id)) {
+    match (
+        party.combat_for(id).and_then(|sync| sync.record()),
+        party.reader.sheet(id),
+    ) {
         (Some(live), Some(saved)) if saved.source.fetched_at > live.source.fetched_at => {
             Some(saved)
         }

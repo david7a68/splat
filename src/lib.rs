@@ -581,7 +581,11 @@ impl Splat {
         let active = self.campaigns.active_campaign();
         self.recovery.open(&self.ui_store, active.as_ref());
         self.touchpad_speed = saved.touchpad_speed;
-        self.sessions.restored_session = saved.playing;
+        self.sessions.places = saved
+            .session_places
+            .get(ui_state::MAIN_WINDOW)
+            .cloned()
+            .unwrap_or_default();
         self.sessions.party_bar = saved.party_bar;
         self.sessions.list_hidden = saved.session_list_hidden;
         self.screen_kept = saved.dm_screen.clone();
@@ -597,6 +601,9 @@ impl Splat {
         {
             self.encounters
                 .restore_run(&open.path, active, &open.synced);
+            if let Some(run) = self.encounters.run() {
+                self.sessions.restore_run(run.id(), open.owner);
+            }
         }
         saved
     }
@@ -625,15 +632,14 @@ impl Splat {
                 .name()
                 .to_owned(),
             ),
-            playing: active
-                .as_ref()
-                .zip(self.sessions.chosen_session())
-                .map(|(campaign, session)| (campaign.id, session)),
+            session_places: self.ui_store.with_places(&self.sessions.places),
+            old_playing: None,
             open_run: self.encounters.run().and_then(|run| {
                 Some(ui_state::OpenRun {
                     campaign: active.as_ref()?.id,
                     path: run.path()?.to_path_buf(),
                     synced: run.synced_keys(),
+                    owner: Some((run.id(), self.sessions.run_destination())),
                 })
             }),
         }
@@ -850,6 +856,12 @@ impl Splat {
             Some("Wait for processing to finish, or cancel it, to change campaigns.")
         } else if self.campaign_content.applying() {
             Some("Wait until Apply has finished.")
+        } else if self.party.unconfirmed() && self.recovery.campaign.is_none() {
+            Some(
+                "Review your sheet changes in Party before changing campaigns. Splat cannot keep a local copy.",
+            )
+        } else if self.party.sheet_actions().next().is_some() {
+            Some("Wait for D&D Beyond to confirm the sheet action before changing campaigns.")
         } else if self.rests.waiting() {
             // Its answer holds a sheet of this campaign's party, for this campaign's folder.
             Some("Wait for D&D Beyond to answer the rest to change campaigns.")
@@ -967,9 +979,20 @@ impl Splat {
                 CloseWork::Page(Page::Party),
             ));
         }
-        if self.party.unconfirmed() {
+        for name in self.party.sheet_actions() {
             items.push((
-                "D&D Beyond has not confirmed a change made on the Party page.".to_owned(),
+                format!("D&D Beyond has not confirmed the sheet action for {name}. If you close now, check the sheet before trying again."),
+                CloseWork::Page(Page::Party),
+            ));
+        }
+        for sheet in self.party.pending_sheets() {
+            items.push((
+                format!(
+                    "{} · {}. {}",
+                    sheet.name,
+                    sheet.values.join(" · "),
+                    sheet.advice
+                ),
                 CloseWork::PartySync,
             ));
         }
@@ -1567,7 +1590,7 @@ impl Splat {
         {
             run.concentrate_on(caster, &spell);
         }
-        let Some(ask) = rolls::take_ask(ctx) else {
+        let Some(ask) = rolls::take_ask(ctx, campaign) else {
             return;
         };
         self.number_preview = match self
@@ -2211,11 +2234,7 @@ impl Splat {
         self.party.sync(
             ctx,
             epoch,
-            active.as_ref().and_then(|c| {
-                c.dndbeyond_campaign_id
-                    .clone()
-                    .map(|remote| (c.id, remote, c.path.clone()))
-            }),
+            active.as_ref(),
             session.clone(),
             self.page == Page::Party,
         );

@@ -773,7 +773,7 @@ pub struct Run {
     /// The campaign's XP budget table and party, once they have been read (`set_reads`).
     pub scale: Option<Arc<crate::difficulty::Scale>>,
     /// The campaign's creatures that can join a fight, once they have been read.
-    pub creatures: Option<crate::design::memo::Revised<Arc<Vec<Arc<RunCreature>>>>>,
+    creatures: ad_hoc::CreatureSearch,
     /// The groups linked in tonight’s plan. These come first in the panel.
     pub planned: PlannedGroups,
     pub ad_hoc: ad_hoc::AdHoc,
@@ -1458,7 +1458,7 @@ impl Run {
             focus_first_missing: true,
             groups: None,
             scale: None,
-            creatures: None,
+            creatures: Default::default(),
             planned: Default::default(),
             ad_hoc: ad_hoc::AdHoc::default(),
             group_totals: BTreeMap::new(),
@@ -11837,7 +11837,9 @@ mod tests {
         // F7: what the saved run gives the session note, read from its file: the encounter's
         // loot and the downed guard's, as Copy loot words them. The guard has no XP that Splat
         // knows, so it is named, and no amount is counted for it; what stood is not counted.
-        let rewards = loot::rewards(run.path().unwrap(), campaign).unwrap();
+        let path = run.path().unwrap();
+        assert!(loot::rewards(path, campaign, Uuid::new_v4()).is_err());
+        let rewards = loot::rewards(path, campaign, run.id()).unwrap();
         assert_eq!(
             rewards.loot,
             [
@@ -12665,12 +12667,26 @@ mod tests {
             named("dire wolf"),
             named("wolf spider"),
             named("wolf"),
+            named("young werewolf"),
         ];
-        let found: Vec<_> = ad_hoc::matches_for(&known, "wolf")
+        let mut run = run();
+        run.set_creatures(&Arc::new(ad_hoc::RunCreatures::new(known.into())));
+        run.ad_hoc.query = "  WoLF ".into();
+        let (matches, _) = run.creature_matches();
+        let found: Vec<_> = matches
             .iter()
             .map(|creature| creature.lower.as_str())
             .collect();
-        assert_eq!(found, ["wolf", "wolf spider", "cinder wolf", "dire wolf"]);
+        assert_eq!(
+            found,
+            [
+                "wolf",
+                "wolf spider",
+                "cinder wolf",
+                "dire wolf",
+                "young werewolf"
+            ]
+        );
     }
 
     #[test]

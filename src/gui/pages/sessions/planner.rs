@@ -5,7 +5,10 @@ use crate::gui::{
     SplatRoot, icons, kit,
     theme::{self, Density, L, S, Type, XS, colors},
 };
-use crate::sessions::{self, HeadingKey, Headings};
+use crate::sessions::{
+    self, HeadingKey, Headings,
+    page::play::{Resume, Section},
+};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, ScrollHandle, Styled, Window, div};
 use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
 use std::{collections::HashMap, rc::Rc, sync::Arc};
@@ -15,7 +18,8 @@ use uuid::Uuid;
 struct Scene {
     session: Uuid,
     name: HeadingKey,
-    occurrence: usize,
+    /// None holds the old name for the DM to resolve. Never infer its former ordinal.
+    occurrence: Option<usize>,
 }
 
 #[derive(Default, Clone)]
@@ -36,6 +40,7 @@ enum SectionSize {
 
 #[derive(Default)]
 pub(crate) struct State {
+    campaign: Option<Uuid>,
     chosen: Option<Scene>,
     live: Option<Scene>,
     prep: Option<Uuid>,
@@ -219,7 +224,21 @@ impl Outline {
         Scene {
             session: self.session,
             name: self.headings.as_slice()[at].key.clone(),
-            occurrence: self.order.occurrences[at],
+            occurrence: Some(self.order.occurrences[at]),
+        }
+    }
+    fn resumed_scene(&self, section: &Section) -> Scene {
+        let name = HeadingKey::of(&section.words);
+        let unique = !section.repeated
+            && self
+                .order
+                .places
+                .get(&name)
+                .is_some_and(|places| places.len() == 1);
+        Scene {
+            session: self.session,
+            name,
+            occurrence: unique.then_some(0),
         }
     }
     fn label(&self, at: usize) -> String {
@@ -230,7 +249,7 @@ impl Outline {
         self.order
             .places
             .get(&scene.name)?
-            .get(scene.occurrence)
+            .get(scene.occurrence?)
             .copied()
     }
 }
@@ -368,7 +387,7 @@ fn go(root: &mut SplatRoot, id: Uuid, show: bool, cx: &mut Context<SplatRoot>) {
         if !root.app.sessions.gv_start_play(id) {
             return;
         }
-        // The play bar chooses the starting section from the same outline as the menu.
+        // Follow the chosen section from the same outline as the live menu.
         state.show(None);
     }
     state.prep = Some(id);
@@ -395,10 +414,10 @@ pub(super) fn play_button(
     .density(Density::Read)
     .blocked(if sessions.gv_locked() {
         Some("Choose what to keep before playing.")
-    } else if returning || sessions.gv_list_playing() == Some(id) {
+    } else if returning {
         None
     } else {
-        sessions.play_lock()
+        sessions.play_blocked(Some(id))
     })
     .on_click(cx.listener(move |root, _, _, cx| go(root, id, false, cx)))
 }
@@ -644,6 +663,118 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         .into_any_element()
 }
 
+/// Follow the live heading before the window takes its UI-state snapshot, including
+/// edits made in Prep. Reading a different draft never moves the live position.
+pub(super) fn follow_play(root: &mut SplatRoot) {
+    let state = &mut root.pages.sessions.planner;
+    let campaign = root.app.campaigns.active_id();
+    if state.campaign != campaign {
+        *state = State {
+            campaign,
+            ..State::default()
+        };
+    }
+    let sessions = &mut root.app.sessions;
+    let Some(id) = sessions.gv_explicit_play() else {
+        state.show(None);
+        return;
+    };
+    if sessions.gv_selected() != Some(id) || sessions.gv_conflict() {
+        return;
+    }
+    let Some(s) = sessions.gv_note_snapshot() else {
+        return;
+    };
+    let model = state.outline(id, &s);
+    if state.live.as_ref().is_none_or(|live| live.session != id)
+        && !model.headings.as_slice().is_empty()
+    {
+        let start = model.find(state.chosen.as_ref()).unwrap_or(0);
+        state.show(Some(model.scene(start)));
+    }
+    if let Some(at) = model.find(state.live.as_ref()) {
+        let heading = &model.headings.as_slice()[at];
+        sessions.keep_section(
+            id,
+            Section {
+                words: heading.words.clone(),
+                repeated: model.order.places[&heading.key].len() > 1,
+            },
+        );
+    }
+}
+
+fn resume(root: &mut SplatRoot, offer: &Resume, cx: &mut Context<SplatRoot>) {
+    let sessions = &mut root.app.sessions;
+    if !sessions.resume_play(offer) {
+        cx.notify();
+        return;
+    }
+    let state = &mut root.pages.sessions.planner;
+    let id = offer.session;
+    let scene = offer.section.as_ref().and_then(|section| {
+        let model = state.outline(id, &sessions.gv_note_snapshot()?);
+        Some(model.resumed_scene(section))
+    });
+    state.show(scene);
+    state.prep = Some(id);
+    root.app.lookup.close();
+    cx.notify();
+}
+
+/// The DM can return even when today's session already shows a grid.
+pub(crate) fn resume_prompt(
+    root: &mut SplatRoot,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let sessions = &mut root.app.sessions;
+    let offer = sessions.resume_offer()?.clone();
+    let campaign = root.app.campaigns.active_id();
+    let label = sessions
+        .gv_note_of(offer.session)
+        .map_or_else(|| offer.label.clone(), sessions::Note::label);
+    let words = match &offer.section {
+        Some(section) => format!("Last played “{label}” at “{}”.", section.words),
+        None => format!("Last played “{label}”."),
+    };
+    let blocked = sessions.resume_blocked(offer.session);
+    let shown = offer.clone();
+    Some(
+        kit::v_flex()
+            .flex_none()
+            .gap(XS)
+            .pb(S)
+            .child(
+                kit::wrapping_row()
+                    .gap(S)
+                    .child(kit::body_text(words))
+                    .child(
+                        kit::Button::secondary("resume-session", "Resume")
+                            .density(Density::Read)
+                            .blocked(blocked)
+                            .on_click(cx.listener(move |root, _, _, cx| {
+                                if root.app.campaigns.active_id() == campaign {
+                                    resume(root, &shown, cx)
+                                }
+                            })),
+                    )
+                    .child(
+                        kit::Button::quiet("dismiss-resume", "Dismiss")
+                            .density(Density::Read)
+                            .hint("Forget this place without changing the session note")
+                            .on_click(kit::clicked(cx, move |root| {
+                                if root.app.campaigns.active_id() == campaign {
+                                    root.app.sessions.dismiss_resume(&offer)
+                                }
+                            })),
+                    ),
+            )
+            .children(blocked.map(kit::secondary_text))
+            .child(kit::rule())
+            .into_any_element(),
+    )
+}
+
 pub(crate) fn play_bar(
     root: &mut SplatRoot,
     window: &mut Window,
@@ -677,11 +808,12 @@ pub(crate) fn play_bar(
     {
         let state = &mut root.pages.sessions.planner;
         let model = state.outline(id, &s);
-        if state.live.as_ref().is_none_or(|live| live.session != id) && !h.as_slice().is_empty() {
-            let start = model.find(state.chosen.as_ref()).unwrap_or(0);
-            state.show(Some(model.scene(start)));
-        }
         let at = model.find(state.live.as_ref());
+        if state.live.is_some() && at.is_none() {
+            bar = bar.child(kit::secondary_text(
+                "The last section is missing or its name is repeated.",
+            ));
+        }
         let title = at.map_or_else(|| "Choose section".to_string(), |i| model.label(i));
         let mut menu = kit::MenuButton::new(
             "play-scenes",
@@ -704,8 +836,16 @@ pub(crate) fn play_bar(
                         .checked(at == Some(i))
                         .on_click(move |_, _, cx| {
                             let _ = entity.update(cx, |root, cx| {
-                                root.pages.sessions.planner.show(Some(scenes.scene(i)));
-                                cx.notify();
+                                if root.app.sessions.gv_explicit_play() == Some(scenes.session)
+                                    && root
+                                        .app
+                                        .sessions
+                                        .gv_note_snapshot()
+                                        .is_some_and(|s| s.revision == scenes.revision)
+                                {
+                                    root.pages.sessions.planner.show(Some(scenes.scene(i)));
+                                    cx.notify();
+                                }
                             });
                         })
                 })

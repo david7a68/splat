@@ -164,6 +164,18 @@ fn integer(v: &Value, field: &str) -> Result<i64, String> {
         .ok_or_else(|| format!("D&D Beyond returned invalid {field}."))
 }
 impl Remote {
+    fn attach(&mut self, mut record: EntitySnapshot) {
+        if let Some(hp) = self.groups.get("hp") {
+            record.initial.hp = current_hp(hp, self.max_hp);
+            record.initial.temporary_hp = hp["temporaryHitPoints"].as_i64().unwrap_or(0);
+        }
+        if let Some(death) = self.groups.get("death") {
+            record.initial.death_saves.successes = death["successCount"].as_u64().unwrap_or(0);
+            record.initial.death_saves.failures = death["failCount"].as_u64().unwrap_or(0);
+        }
+        self.record = Some(record);
+    }
+
     /// The sheet may change while a draft is closed, or after Take rest.
     /// Check the same amounts in the form and just before sending.
     fn check_rest_dice(&self, hit_dice: &BTreeMap<u64, i64>) -> Result<(), String> {
@@ -607,7 +619,7 @@ impl Transport for Live {
         if !self.active.load(Ordering::SeqCst) {
             return Err("Sync stopped.".into());
         }
-        let mut record =
+        let record =
             crate::party_sync::fetch(&self.client, &self.session, &self.id, &self.campaign)
                 .map_err(|e| e.message)?;
         let mut remote = Remote::from_raw(
@@ -615,16 +627,7 @@ impl Transport for Live {
             record.stat("max_hp").ok_or("Missing maximum HP.")?,
             &record.source.raw,
         )?;
-        if let Some(hp) = remote.groups.get("hp") {
-            record.initial.hp =
-                (remote.max_hp - hp["removedHitPoints"].as_i64().unwrap_or(0)).max(0);
-            record.initial.temporary_hp = hp["temporaryHitPoints"].as_i64().unwrap_or(0);
-        }
-        if let Some(death) = remote.groups.get("death") {
-            record.initial.death_saves.successes = death["successCount"].as_u64().unwrap_or(0);
-            record.initial.death_saves.failures = death["failCount"].as_u64().unwrap_or(0);
-        }
-        remote.record = Some(record);
+        remote.attach(record);
         Ok(remote)
     }
     fn write(&mut self, mutation: &Mutation) -> Result<(), String> {
@@ -681,7 +684,9 @@ fn exchange(
 ) -> Result<Outcome, String> {
     let mut remote = transport.read()?;
     let mut problems = BTreeMap::new();
-    if !read_only && let Some(baseline) = baseline {
+    // The DM may have kept a value in Splat only. Regaining permission
+    // calls for a comparison in accept(), never a write on this read.
+    if let Some(baseline) = baseline.filter(|last| !read_only && last.can_edit) {
         for (key, target) in desired {
             if baseline.groups.get(key) == Some(target)
                 || remote.groups.get(key) == Some(target)
@@ -890,8 +895,34 @@ fn send_with(transport: &mut impl Transport, action: &SheetAction) -> SentOnce {
     }
 }
 
+type Reply = Result<(Outcome, ActionResult), String>;
+
+struct Exchange {
+    baseline: Option<Remote>,
+    desired: Groups,
+    blocked: BTreeSet<String>,
+    read_only: bool,
+    action: Option<SheetAction>,
+}
+
+impl Exchange {
+    fn send(self, wire: &mut impl Transport) -> Reply {
+        match self.action {
+            Some(action) => act(wire, &action),
+            None => exchange(
+                wire,
+                self.baseline.as_ref(),
+                &self.desired,
+                &self.blocked,
+                self.read_only,
+            )
+            .map(|outcome| (outcome, None)),
+        }
+    }
+}
+
 struct Pending {
-    receiver: mpsc::Receiver<Result<(Outcome, ActionResult), String>>,
+    receiver: mpsc::Receiver<Reply>,
     sent: Groups,
 }
 
@@ -1060,6 +1091,28 @@ pub struct ConflictRow {
     pub keep_blocked: Option<&'static str>,
 }
 
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SheetEdits {
+    values: Groups,
+    names: BTreeMap<String, String>,
+    max_hp: i64,
+}
+
+impl SheetEdits {
+    pub(crate) fn descriptions(&self) -> Vec<String> {
+        self.values
+            .iter()
+            .map(|(key, value)| {
+                let label = self
+                    .names
+                    .get(key)
+                    .map_or_else(|| group_label(key), String::as_str);
+                format!("{label}: {}", describe(key, Some(value), self.max_hp))
+            })
+            .collect()
+    }
+}
+
 #[derive(Default)]
 pub struct CombatSync {
     pub enabled: bool,
@@ -1082,7 +1135,7 @@ pub struct CombatSync {
     matched: Option<Groups>,
     /// Unsent values the run does not hold itself, such as spell slots. They last until the
     /// next first read, where a difference asks. They are not in a saved run.
-    unsent: Groups,
+    unsent: SheetEdits,
     /// A first read arrived, and the run has not compared it with its values yet.
     first_read: bool,
     /// The sheet action the DM asked for, on its way (`ActionState`, moved by `move_action`).
@@ -1150,11 +1203,18 @@ impl CombatSync {
         if let Some(gate) = &self.gate {
             gate.store(false, Ordering::SeqCst);
         }
+        if self.keeps_all_unsent && self.writing() {
+            // The DM may already have stepped back to the old number while its
+            // replacement was on the wire. Remember that last choice too.
+            self.keep_unsent();
+        }
         self.move_action(ActionMove::Stop);
         self.pending = None;
         self.gate = None;
         self.enabled = false;
-        self.rest_form = None;
+        if !self.keeps_all_unsent {
+            self.rest_form = None;
+        }
     }
     /// Why a sheet action cannot go now, or `None` when it can.
     pub fn action_blocker(&self) -> Option<&'static str> {
@@ -1284,6 +1344,7 @@ impl CombatSync {
     fn unsent_keys(&self) -> impl Iterator<Item = &String> {
         // Losing permission to write does not save outstanding edits.
         self.unsent
+            .values
             .keys()
             .chain(self.only_here().map(|(key, _)| key))
     }
@@ -1293,15 +1354,56 @@ impl CombatSync {
     fn only_here(&self) -> impl Iterator<Item = (&String, &Value)> {
         self.desired.iter().filter(|(key, value)| {
             (self.keeps_all_unsent || !KEPT_BY_THE_RUN.contains(&key.as_str()))
-                && self.remote.as_ref().and_then(|r| r.groups.get(*key)) != Some(*value)
+                && (self.remote.as_ref().and_then(|r| r.groups.get(*key)) != Some(*value)
+                    || (self.keeps_all_unsent
+                        && (self.blocked.contains_key(*key)
+                            || self
+                                .pending
+                                .as_ref()
+                                .is_some_and(|p| p.sent.get(*key) != Some(*value)))))
         })
     }
     fn keep_unsent(&mut self) {
-        let edits: Groups = self
-            .only_here()
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
-        self.unsent.extend(edits);
+        self.unsent = self.sheet_edits().unwrap_or_default();
+    }
+    /// The DM's edits only. Neither a live sheet, a request nor its credentials
+    /// belong in a local draft.
+    pub(crate) fn sheet_edits(&self) -> Option<SheetEdits> {
+        let mut edits = self.unsent.clone();
+        for (key, value) in self.only_here() {
+            edits.values.insert(key.clone(), value.clone());
+            edits.names.insert(key.clone(), self.group_name(key));
+        }
+        if let Some(max) = self.max_hp() {
+            edits.max_hp = max;
+        }
+        (!edits.values.is_empty()).then_some(edits)
+    }
+    pub(crate) fn restore_edits(&mut self, edits: SheetEdits) {
+        self.unsent = edits;
+        // Only accept() may move these into the editor, as conflicts after
+        // a fresh read. An old or already running read cannot authorize a write.
+        if self.enabled {
+            self.start();
+        }
+    }
+    pub(crate) fn discard_edits(&mut self) {
+        self.unsent = SheetEdits::default();
+        self.blocked.clear();
+        *self.desired.write() = self
+            .remote
+            .as_ref()
+            .map(|r| r.groups.clone())
+            .unwrap_or_default();
+    }
+    pub(crate) fn awaiting_action(&self) -> bool {
+        !matches!(self.action, ActionState::Idle)
+    }
+    pub(crate) fn has_work(&self) -> bool {
+        self.busy() || self.awaiting_action() || self.pending_changes()
+    }
+    pub(crate) fn retain_for_party(&self) -> bool {
+        self.has_work() || self.preparing_rest() || self.notice().is_some()
     }
     /// What D&D Beyond last confirmed.
     pub fn confirmed(&self) -> Option<&Groups> {
@@ -1396,9 +1498,10 @@ impl CombatSync {
         campaign: &str,
         id: &str,
     ) {
-        // Test builds have no route to D&D Beyond. A signed-in test stays on its first read.
-        if cfg!(any(test, feature = "test-support")) {
-            let _ = (ctx, &session, epoch, campaign, id);
+        // Run fixtures set their own reads. Party tests use the real scope
+        // and pending reply path, with the transport replaced below.
+        #[cfg(any(test, feature = "test-support"))]
+        if self.simulated || !self.keeps_all_unsent {
             return;
         }
         // Its words and unsent changes stay until the DM starts it again.
@@ -1440,7 +1543,9 @@ impl CombatSync {
                         self.error = Some(error);
                         if let Some(remote) = &self.remote {
                             for (key, value) in self.desired.iter() {
-                                if remote.groups.get(key) != Some(value) {
+                                if remote.groups.get(key) != Some(value)
+                                    || (self.keeps_all_unsent && sent.get(key) != Some(value))
+                                {
                                     self.blocked.insert(key.clone(),"Write status is uncertain. Refresh and review before retrying.".into());
                                 }
                             }
@@ -1470,45 +1575,65 @@ impl CombatSync {
                     .changed
                     .is_none_or(|t| t.elapsed() >= Duration::from_millis(500)));
         if self.pending.is_none() && due {
-            let baseline = self.remote.clone();
-            let desired = self.desired.clone();
-            let blocked = self.blocked.keys().cloned().collect();
-            let read_only = std::mem::take(&mut self.refresh_only);
-            // Taken here, so it goes once, whatever the result.
-            let action = self.move_action(ActionMove::Send);
+            if cfg!(any(test, feature = "test-support")) {
+                #[cfg(test)]
+                if let Some(mut wire) = ctx.take(tests::NETWORK.with((campaign, id))) {
+                    self.dispatch(|request| {
+                        let (sender, receiver) = mpsc::channel();
+                        let result = request.send(&mut wire);
+                        ctx.set(tests::REPLY.with(id), (wire, sender, result));
+                        receiver
+                    });
+                }
+                return;
+            }
             let id = id.to_owned();
             let campaign = campaign.to_owned();
             let session = session.unwrap();
             let gate = Arc::new(AtomicBool::new(true));
             self.gate = Some(gate.clone());
-            let sent = desired.clone();
-            let receiver = ctx.background(move || {
-                let lock = character_lock(&id)?;
-                let _guard = lock
-                    .lock()
-                    .map_err(|_| "Character sync lock unavailable.")?;
-                let client = Client::builder()
-                    .timeout(Duration::from_secs(20))
-                    .redirect(Policy::none())
-                    .build()
-                    .map_err(|_| "Could not create the sync client.")?;
-                let mut live = Live {
-                    session,
-                    client,
-                    id,
-                    campaign,
-                    active: gate,
-                };
-                match &action {
-                    Some(action) => act(&mut live, action),
-                    None => exchange(&mut live, baseline.as_ref(), &desired, &blocked, read_only)
-                        .map(|outcome| (outcome, None)),
-                }
+            self.dispatch(|request| {
+                ctx.background(move || {
+                    let lock = character_lock(&id)?;
+                    let _guard = lock
+                        .lock()
+                        .map_err(|_| "Character sync lock unavailable.")?;
+                    let client = Client::builder()
+                        .timeout(Duration::from_secs(20))
+                        .redirect(Policy::none())
+                        .build()
+                        .map_err(|_| "Could not create the sync client.")?;
+                    let mut live = Live {
+                        session,
+                        client,
+                        id,
+                        campaign,
+                        active: gate,
+                    };
+                    request.send(&mut live)
+                })
             });
-            self.pending = Some(Pending { receiver, sent });
         }
         ctx.request_repaint_after(Duration::from_millis(500));
     }
+
+    /// Freeze the values once per exchange. The same owner keeps the receiver
+    /// and the values to compare when the answer arrives.
+    fn dispatch(&mut self, send: impl FnOnce(Exchange) -> mpsc::Receiver<Reply>) {
+        let request = Exchange {
+            baseline: self.remote.clone(),
+            desired: self.desired.clone(),
+            blocked: self.blocked.keys().cloned().collect(),
+            read_only: std::mem::take(&mut self.refresh_only),
+            action: self.move_action(ActionMove::Send),
+        };
+        let sent = request.desired.clone();
+        self.pending = Some(Pending {
+            receiver: send(request),
+            sent,
+        });
+    }
+
     /// A new session or character starts clean, apart from what was last matched: that is
     /// how the next read can tell the DM's changes from the sheet's.
     fn enter_scope(&mut self, scope: (u64, String, String)) {
@@ -1527,6 +1652,7 @@ impl CombatSync {
             .map(|remote| remote.groups)
             .or_else(|| self.matched.take());
         self.stop();
+        let rest = self.rest_form.take();
         let notice = std::mem::take(&mut self.action_notice);
         *self = Self::default();
         self.enabled = enabled;
@@ -1536,6 +1662,7 @@ impl CombatSync {
             self.matched = matched;
             self.unsent = unsent;
             self.action_notice = notice;
+            self.rest_form = rest;
         }
     }
     /// True once for each first read, for the run to compare with its own values.
@@ -1614,6 +1741,11 @@ impl CombatSync {
                 self.desired.write().insert(key.clone(), value.clone());
             } else if local.as_ref() == Some(value) {
                 self.blocked.remove(key);
+            } else if self.read_only() && outcome.remote.can_edit {
+                self.blocked.insert(
+                    key.clone(),
+                    "This sheet is editable again. Choose which values to keep.".into(),
+                );
             } else if previous.get(key) != Some(value)
                 && previous.get(key) != local.as_ref()
                 && sent.get(key) != Some(value)
@@ -1641,7 +1773,7 @@ impl CombatSync {
         }
         self.blocked.extend(outcome.blocked);
         // Back from a stop: an unsent value the sheet does not have is the DM's to settle.
-        for (key, value) in std::mem::take(&mut self.unsent) {
+        for (key, value) in std::mem::take(&mut self.unsent).values {
             if outcome.remote.groups.get(&key) != Some(&value) {
                 self.hold_conflict(&key, value);
             }
@@ -1883,7 +2015,10 @@ mod tests {
     fn remote() -> Remote {
         Remote::from_raw(123,30,&json!({"id":123,"canEdit":true,"removedHitPoints":5,"temporaryHitPoints":3,"deathSaves":{"successCount":0,"failCount":0},"conditions":[{"id":11,"level":null}],"spellSlots":[{"level":1,"used":1},{"level":2,"used":2}],"pactMagic":[{"level":2,"used":1}],"actions":{"class":[{"id":8,"entityTypeId":9,"name":"Second Wind","limitedUse":{"numberUsed":1}}]},"classSpells":[{"spells":[{"id":20,"entityTypeId":21,"definition":{"id":999,"entityTypeId":998,"name":"Gift spell"},"limitedUse":{"numberUsed":0}}]}]})).unwrap()
     }
-    struct Fake {
+    use crate::state_context::Slot;
+    pub(super) const NETWORK: Slot<Fake> = Slot::new("test-sheet");
+    pub(super) const REPLY: Slot<(Fake, mpsc::Sender<Reply>, Reply)> = Slot::new("test-reply");
+    pub(super) struct Fake {
         remote: Remote,
         writes: Vec<Mutation>,
         no_apply: bool,
@@ -1904,6 +2039,9 @@ mod tests {
     impl Transport for Fake {
         fn read(&mut self) -> Result<Remote, String> {
             self.read_count += 1;
+            if let Some(record) = self.remote.record.take() {
+                self.remote.attach(record);
+            }
             Ok(self.remote.clone())
         }
         fn write(&mut self, m: &Mutation) -> Result<(), String> {
@@ -1944,6 +2082,172 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn party_delivers_delayed_replies_to_their_own_sheets() {
+        use crate::party::Party;
+        use crate::party_sync::{Member, StoredSheet};
+        use crate::test_support::sheets::{HEROES, REMOTE_CAMPAIGN};
+        use splat_campaign::campaign::Campaign;
+
+        let folder = tempfile::tempdir().unwrap();
+        let mut campaign = Campaign::local(uuid::Uuid::new_v4(), "Test", folder.path().to_owned());
+        campaign.dndbeyond_campaign_id = Some(REMOTE_CAMPAIGN.into());
+        let (a, b) = (HEROES[0].id, HEROES[1].id);
+        for (first, last) in [(a, b), (b, a)] {
+            let ctx = StateContext::new();
+            let mut party = Party::default();
+            let tick = |party: &mut Party| {
+                let session = Session::for_test(INTERVAL, INTERVAL);
+                party.sync(&ctx, 1, Some(&campaign), Some(session), true);
+            };
+            tick(&mut party);
+            party.reader.wait_for_load();
+            tick(&mut party);
+            let release = |id: &str| {
+                let (wire, tx, outcome) = ctx.take(REPLY.with(id)).expect("a delayed reply");
+                assert!(tx.send(outcome).is_ok(), "the original owner still listens");
+                wire
+            };
+            for (hero, damage) in [(&HEROES[0], 5), (&HEROES[1], 14)] {
+                let id = hero.id;
+                let record = hero.snapshot().unwrap();
+                let mut read = simulated_sheet(id.parse().unwrap(), 62, 2, true);
+                read.record = Some(record.clone());
+                party.reader.members.push(Member {
+                    id: id.into(),
+                    name: record.definition.splat_name.clone(),
+                    level: None,
+                });
+                party
+                    .reader
+                    .sheets
+                    .insert(id.into(), StoredSheet::live(record));
+                party.choose(id.to_owned());
+                ctx.set(NETWORK.with((REMOTE_CAMPAIGN, id)), Fake::new(read));
+                tick(&mut party);
+                let wire = release(id);
+                assert!(wire.writes.is_empty(), "the first exchange only reads");
+                tick(&mut party);
+                let owner = party.selected_owner().unwrap();
+                let sync = party.editor_mut(owner).unwrap();
+                assert_eq!(sync.scope.as_ref().unwrap().2, id);
+                sync.set_group(
+                    "hp",
+                    json!({"removedHitPoints":damage,"temporaryHitPoints":0}),
+                );
+                ctx.set(NETWORK.with((REMOTE_CAMPAIGN, id)), wire);
+                tick(&mut party);
+            }
+            party.choose(a.to_owned());
+            // A roster refresh can give two pending sheets the same new name.
+            let mut roster = party.reader.members.clone();
+            for member in &mut roster {
+                member.name = "Ash".into();
+            }
+            party.reader.simulate_roster(roster);
+            // Switch both times before the normal write delay. Neither edit
+            // has gone yet. The next pass must start both writes.
+            std::thread::sleep(Duration::from_millis(500));
+            tick(&mut party);
+            assert!(party.combat_for(a).unwrap().busy() && party.combat_for(b).unwrap().busy());
+            assert_eq!(party.pending_sheets().count(), 2);
+            for sheet in party.pending_sheets() {
+                assert!(
+                    sheet.name.starts_with("Ash"),
+                    "review uses the refreshed name"
+                );
+                assert!(
+                    sheet.name.contains(&sheet.owner.character.to_string()),
+                    "distinguish namesakes"
+                );
+            }
+            assert_eq!(
+                party.combat().unwrap().values()["hp"]["removedHitPoints"],
+                5
+            );
+            let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
+            party.recover(&mut drafts);
+            for id in [first, last] {
+                let wire = release(id);
+                assert_eq!(wire.writes.len(), 1);
+                assert_eq!(
+                    wire.writes[0].body["characterId"],
+                    id.parse::<u64>().unwrap()
+                );
+                assert_eq!(
+                    wire.writes[0].body["removedHitPoints"],
+                    if id == a { 5 } else { 14 }
+                );
+                tick(&mut party);
+                assert_eq!(party.reader.selected.as_deref(), Some(a));
+                assert_eq!(party.pending_sheets().count(), usize::from(id == first));
+                assert_eq!(party.sheet(id).unwrap().source.character_id, id);
+                assert_eq!(
+                    party.sheet(id).unwrap().initial.hp,
+                    if id == a { 57 } else { 48 }
+                );
+                assert_eq!(
+                    party.combat().unwrap().values()["hp"]["removedHitPoints"],
+                    5
+                );
+                assert_eq!(party.sync_holds(id), None);
+            }
+            assert!(!party.unconfirmed());
+            // Reopen the snapshot from before either reply. Both sheets still
+            // have their old values. Even a writable sheet needs a decision.
+            drafts.restart();
+            party.recover(&mut drafts);
+            for id in [a, b] {
+                let remote = simulated_sheet(id.parse().unwrap(), 62, 2, id == a);
+                ctx.set(NETWORK.with((REMOTE_CAMPAIGN, id)), Fake::new(remote));
+            }
+            tick(&mut party);
+            for id in [last, first] {
+                assert!(release(id).writes.is_empty());
+                tick(&mut party);
+                let sync = party.combat_for(id).unwrap();
+                assert_eq!(sync.read_only(), id == b);
+                assert_eq!(sync.conflict_keys(), ["hp"]);
+                assert_eq!(
+                    sync.values()["hp"]["removedHitPoints"],
+                    if id == a { 5 } else { 14 }
+                );
+            }
+            assert_eq!(party.pending_sheets().count(), 2);
+
+            // Keep in Splat only. Whether the next read runs automatically
+            // or by Check now, permission alone cannot send the edit.
+            party.choose(b.to_owned());
+            let owner = party.selected_owner().unwrap();
+            let sync = party.editor_mut(owner).unwrap();
+            sync.keep_local("hp");
+            assert_eq!(sync.state(), SyncState::ReadOnly);
+            if first == b {
+                sync.check_now();
+            }
+            assert!(party.can_discard(owner));
+            party.choose(a.to_owned());
+            let writable = simulated_sheet(b.parse().unwrap(), 62, 2, true);
+            ctx.set(NETWORK.with((REMOTE_CAMPAIGN, b)), Fake::new(writable));
+            tick(&mut party);
+            let wire = release(b);
+            assert!(wire.writes.is_empty(), "the DM chose to keep this locally");
+            assert!(!party.can_discard(owner));
+            tick(&mut party);
+            assert_eq!(party.combat_for(b).unwrap().conflict_keys(), ["hp"]);
+            party.choose(b.to_owned());
+            party.editor_mut(owner).unwrap().keep_local("hp");
+            ctx.set(NETWORK.with((REMOTE_CAMPAIGN, b)), wire);
+            tick(&mut party);
+            let wire = release(b);
+            assert_eq!(wire.writes.len(), 1);
+            assert_eq!(wire.writes[0].body["removedHitPoints"], 14);
+            tick(&mut party);
+            assert!(!party.combat_for(b).unwrap().pending_changes());
+            assert_eq!(party.combat_for(a).unwrap().conflict_keys(), ["hp"]);
+        }
+    }
+
     #[test]
     fn displayed_fractions_use_one_compact_form() {
         for (current, maximum, expected) in [(62, 62, "62/62"), (58, 62, "58/62"), (0, 0, "0/0")] {
@@ -2014,14 +2318,16 @@ mod tests {
         *sync.desired.write() = remote().groups;
         sync.desired.write().get_mut("slots").unwrap()["level1"] = 9.into();
         sync.enter_scope((1, "1".into(), "456".into()));
-        assert!(sync.unsent.is_empty(), "these are the other character's");
+        assert!(
+            sync.unsent.values.is_empty(),
+            "these are the other character's"
+        );
         assert_eq!(sync.take_matched(), None);
     }
     #[test]
     fn the_party_page_keeps_an_unsent_hp_change_across_a_restart() {
         for can_edit in [true, false] {
-            let mut party = crate::party::Party::default();
-            let sync = &mut party.combat;
+            let mut sync = CombatSync::default();
             sync.keep_all_unsent();
             sync.enabled = true;
             sync.remote = Some(remote());
@@ -2029,19 +2335,19 @@ mod tests {
             sync.desired.write().get_mut("hp").unwrap()["removedHitPoints"] = 8.into();
             sync.stop();
             sync.start();
-            let waiting = party.unconfirmed();
+            let waiting = sync.pending_changes();
             let mut sheet = remote();
             sheet.can_edit = can_edit;
-            party.combat.accept_read(sheet);
-            assert_eq!(party.combat.conflict_keys(), ["hp"]);
-            assert_eq!(party.combat.desired["hp"]["removedHitPoints"], 8);
+            sync.accept_read(sheet);
+            assert_eq!(sync.conflict_keys(), ["hp"]);
+            assert_eq!(sync.desired["hp"]["removedHitPoints"], 8);
             assert_eq!(
-                (waiting, party.unconfirmed()),
+                (waiting, sync.pending_changes()),
                 (true, true),
-                "closing loses the edit before the first read and after losing permission"
+                "the edit needs review before the first read and after losing permission"
             );
-            party.combat.use_remote("hp");
-            assert!(!party.unconfirmed());
+            sync.use_remote("hp");
+            assert!(!sync.pending_changes());
         }
     }
     #[test]

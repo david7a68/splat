@@ -387,11 +387,39 @@ fn run_rolls() {
         shell.press("escape");
     }
 
+    // The same Bite in Lookup belongs to the package. The run keeps its dice and Log.
+    select(&mut shell, ATTACKER);
+    let fight = |run: &Run| {
+        (
+            run.log_len(),
+            serde_json::to_value(&run.state.random).unwrap(),
+        )
+    };
+    let before = shell.read_run(fight);
+    open_lookup(&mut shell);
+    shell.update_app(|app| {
+        app.lookup
+            .open_id(crate::fixtures::module_entry_id("cinder_wolf"))
+    });
+    shell.click("Bite");
+    let beside = shell.attack_preview("Bite").expect("Lookup previews Bite");
+    shell.scroll_into_view(&beside);
+    shell.expect_unclipped(&beside);
+    assert_eq!(shell.read_run(fight), before);
+    assert!(shell.read_run(|run| run.armed.is_none()));
+    shell.capture("run-rolls__11c-lookup-preview__1200x800");
+    shell.click("id:nav-lookup");
+    shell.expect_no_target(&beside, "a participant never shows a reader preview");
     reader_drags(&mut shell);
 
     // 11: outside a run, a tile previews its attack and damage.
     library_entry(&mut shell, "Cinder Wolf");
+    shell.expect_unclipped(&beside);
     shell.click_starting("Bite");
+    assert_ne!(
+        shell.attack_preview("Bite").expect("Library rolled again"),
+        beside
+    );
     let preview = shell
         .texts()
         .into_iter()
@@ -663,6 +691,185 @@ fn clear_of_bar(shell: &mut Shell, name: &str) {
     );
 }
 
+/// Exercise the real search, Show all, keyboard scroll and validation at library scale.
+fn search_large_catalogue(shell: &mut Shell) {
+    use crate::encounter_run::ad_hoc::{CANDIDATES_EXAMINED, MATCHES_MADE, MATCHES_REQUESTED};
+    use crate::test_support::{CachedWork, Counts};
+    use std::cell::Cell;
+
+    let indexed = || splat_content::matching::DOCUMENTS_TOKENISED.with(Cell::get);
+    let before = indexed();
+    shell.update_app(|app| {
+        app.encounters.simulate_run_creatures(
+            (0..100)
+                .map(|n| format!("Quill {n:02}"))
+                .chain((100..100_000).map(|n| format!("Mimic {n}"))),
+        );
+    });
+    assert!(
+        indexed() - before >= 100_000,
+        "the large catalogue was indexed"
+    );
+    let before = indexed();
+    // Count verification of long phrases inside the index as well as ranking in Run.
+    let examined = || {
+        splat_content::matching::NAMES_TESTED.with(Cell::get) + CANDIDATES_EXAMINED.with(Cell::get)
+    };
+    let candidates = CachedWork::start("Arrivals candidates", shell, |_| Counts {
+        reached: MATCHES_REQUESTED.with(Cell::get),
+        work: examined(),
+    });
+    shell.type_in(FIELD, "m");
+    let many = shell.read_run(|run| run.creature_matches().0.len());
+    let broad = candidates.warm(shell, many >= 99_900, 1).unwrap();
+    assert!(
+        broad.work < 64,
+        "a common letter reads too many names: {broad:?}"
+    );
+    let typed = candidates
+        .refresh(shell, 1, |shell| {
+            shell.replace_in(FIELD, "quill");
+            shell.has_target("Show all 100") && shell.read_run(Run::creature_add).made_up
+        })
+        .unwrap();
+    assert!(
+        typed.work < 320,
+        "five keys searched too many creatures: {typed:?}"
+    );
+    candidates
+        .steady(shell, |shell| {
+            shell.click("Show all 100");
+            shell.click(FIELD);
+            shell.press("pagedown pagedown pagedown pagedown");
+            shell.frame_cost(3);
+            let at = shell
+                .update(|root, _, _| root.pages.run.creature_keys.active(100))
+                .unwrap();
+            at >= 20 && shell.has_target(&format!("id:run-creature-Quill {at:02}"))
+        })
+        .unwrap();
+
+    let exact = candidates
+        .refresh(shell, 1, |shell| {
+            shell.type_text(" 99");
+            shell.has_target("id:run-creature-hp-11")
+        })
+        .unwrap();
+    assert!(
+        exact.work <= 36,
+        "two digits narrow to ten names and one: {exact:?}"
+    );
+    candidates
+        .steady(shell, |shell| {
+            shell.frame_cost(3);
+            shell.type_in("New creature HP", "17");
+            shell.has_target("Add Quill 99 to the initiative list")
+        })
+        .unwrap();
+    shell.press("ctrl-a backspace");
+    shell.click(FIELD);
+    shell.press("end");
+    let made = || MATCHES_MADE.with(Cell::get);
+    let before_miss = made();
+    let before_candidates = examined();
+    shell.type_text("x");
+    assert_eq!(
+        made() - before_miss,
+        1,
+        "one search even when nothing matches"
+    );
+    assert_eq!(
+        examined(),
+        before_candidates,
+        "the index rules out every name"
+    );
+    let miss = made();
+    candidates
+        .steady(shell, |shell| {
+            shell.frame_cost(3);
+            let add = shell.read_run(Run::creature_add);
+            assert!(add.made_up && add.blocked().unwrap().contains("Type its HP"));
+            shell.type_in("New creature HP", "19");
+            shell.has_target("Add quill 99x to the initiative list")
+        })
+        .unwrap();
+    assert_eq!(made(), miss, "a miss stays cached through HP edits");
+    assert!(indexed() - before < 100_000, "no key rebuilt the catalogue");
+    shell.press("ctrl-a backspace");
+    shell.click("Clear the creature search");
+}
+
+/// A package change can change the answer without changing the query. Two packages can
+/// supply Wolf. Keep the first whole match for Add and let the keyboard pick the other.
+fn package_wolves(shell: &mut Shell) {
+    let path = shell.read_app(|app| {
+        app.campaigns.modules()[0]
+            .path
+            .join("Creatures/Cinder Wolf.md")
+    });
+    let original = std::fs::read_to_string(&path).unwrap();
+    let change = |shell: &mut Shell, name: &str| {
+        let edited = original.replace("Cinder Wolf", name);
+        splat_campaign::file_batch::outside::write(&path, edited).unwrap();
+        shell.update_app(|app| {
+            let campaign = app.campaigns.active_campaign().unwrap();
+            app.encounters
+                .refresh_now(&campaign, app.campaigns.modules());
+        });
+    };
+    let module = crate::fixtures::module_entry_id("cinder_wolf");
+    let (before, _) = shell.read_run(Run::creature_matches);
+    assert_eq!(before.exact, 1);
+    let builtin = before[0].entry.id;
+    change(shell, "Wolf");
+    let (wolves, _) = shell.read_run(Run::creature_matches);
+    assert_eq!(
+        wolves.exact, 2,
+        "a package refresh adds the second whole match"
+    );
+    let mut ids = [builtin, module];
+    ids.sort();
+    assert_eq!([wolves[0].entry.id, wolves[1].entry.id], ids);
+    shell.screen_reader();
+    for (at, wolf) in wolves.iter().take(2).enumerate() {
+        let label = format!("Wolf · {}", wolf.detail);
+        assert_eq!(
+            shell.accessible("ListBoxOption", &label)["selected"].as_bool(),
+            Some(at == 0)
+        );
+    }
+    shell.capture("run-add-creature__09b-two-sources__1200x800");
+    let hp = |id| if id == module { 22 } else { 11 };
+    assert!(shell.has_target(&format!("id:run-creature-hp-{}", hp(ids[0]))));
+    let add = |shell: &mut Shell, id| {
+        let at = count(shell);
+        shell.click("Add Wolf to the initiative list");
+        shell.read_run(|run| {
+            let wolf = &run.state.participants[at];
+            assert_eq!((wolf.definition.id, wolf.max_hp), (id, Some(hp(id))));
+            if id == module {
+                assert_eq!(
+                    wolf.definition.fields["splat_run_source_path"].as_str(),
+                    path.to_str()
+                );
+            }
+        });
+        on_run(shell, Run::undo);
+        on_run(shell, Run::show_arrivals);
+    };
+    add(shell, ids[0]);
+    shell.type_in(FIELD, "wolf");
+    shell.press("down down enter");
+    assert!(shell.has_target(&format!("id:run-creature-hp-{}", hp(ids[1]))));
+    add(shell, ids[1]);
+    shell.type_in(FIELD, "Cinder Wolf");
+    assert!(shell.read_run(Run::creature_add).made_up);
+    change(shell, "Cinder Wolf");
+    assert!(shell.has_target("id:run-creature-hp-22"));
+    let add = shell.read_run(Run::creature_add);
+    assert!(!add.made_up && add.blocked().is_none());
+}
+
 /// Scenario `run-add-creature`: Arrivals empty, a made-up creature from its HP to its row, a found
 /// creature, every match, and a group whose Add waits for a total.
 #[test]
@@ -684,6 +891,7 @@ fn run_add_creature() {
     shell.press("ctrl-a backspace");
     shell.press("ctrl-g");
 
+    search_large_catalogue(&mut shell);
     shell.click(FIELD);
     shell.type_text("Ghost of the Mill");
     assert!(shell.read_run(|run| run.creature_add().made_up));
@@ -905,6 +1113,7 @@ fn run_add_creature() {
     shell.click(FIELD);
     shell.type_text("wolf");
     shell.capture("run-add-creature__09-arrivals-found-all__1200x800");
+    package_wolves(&mut shell);
 
     // A group whose first member has no initiative bonus: its Add waits for a typed total.
     const RIDERS: &str = "Mist Riders";

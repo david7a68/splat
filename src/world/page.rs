@@ -265,6 +265,8 @@ pub struct WorldPage {
     search: String,
     selected: Option<Uuid>,
     pub reader: Reader,
+    /// World and Lookup share one result for each newly made note.
+    pub creations: crate::world::creation::Creations,
     /// What only the app can do, for it to take after the page draws.
     pub ask_lookup: Option<String>,
     /// The files the page wrote, for the content index to take in (`Lookup::files_written`).
@@ -801,8 +803,16 @@ impl WorldPage {
         self.error = None;
         self.lookup_kept = false;
         self.marker_copied.owner_changed(&MarkerSlot);
+        self.hold_card(card, None);
+    }
+
+    fn hold_card(
+        &mut self,
+        card: crate::lookup::GeneratedCard,
+        place: Option<Arc<crate::world::SuggestedPlace>>,
+    ) {
         self.move_held(HeldMove::Rolled(Held {
-            place: None,
+            place,
             npc: card.npc,
             problems: card.problems,
             sources: card.sources,
@@ -1839,16 +1849,79 @@ impl WorldPage {
         ) {
             Ok(made) => {
                 self.cancel_new();
-                self.made(made.id);
+                self.made(campaign, made, None);
             }
             Err(error) => self.error = Some(error.into()),
         }
     }
 
     /// Open the new note after its own form or card has ended.
-    fn made(&mut self, id: Uuid) {
+    fn made(
+        &mut self,
+        campaign: &Campaign,
+        made: crate::world::MadeNote,
+        card: Option<crate::world::creation::SavedCard>,
+    ) {
+        let id = self.creations.record(campaign, made, card);
         self.open_note(id);
         self.reload.add(crate::lookup::Changed::Everything);
+    }
+
+    pub fn follow_creation_undo(
+        &mut self,
+        active: Option<&Campaign>,
+        lookup: &mut crate::lookup::Lookup,
+        other_draft: impl FnOnce(&crate::world::creation::Target) -> bool,
+    ) {
+        use crate::world::creation::SavedCard;
+        let index = lookup.index();
+        let undone = self.creations.poll(
+            active,
+            [&self.reader, &lookup.reader],
+            index.as_deref(),
+            |target| {
+                self.repair
+                    .iter()
+                    .chain(&self.kept_repairs)
+                    .filter_map(crate::world::repair::Repair::snapshot)
+                    .any(|(path, (_, words))| target.source(path, words))
+                    || self.answer.as_ref().is_some_and(|tick| {
+                        !tick.answer.is_empty()
+                            && target.in_entry(index.as_deref(), tick.note, &tick.answer)
+                    })
+                    || self
+                        .kept_forms
+                        .values()
+                        .chain([&self.new_form])
+                        .filter(|form| form.started())
+                        .filter_map(|form| form.place.as_ref())
+                        .chain(self.held.held().and_then(|card| card.place.as_deref()))
+                        .any(|place| place.uses(target))
+                    || other_draft(target)
+            },
+        );
+        let Some((id, card)) = undone else { return };
+        let open = self.selected == Some(id);
+        if open {
+            self.selected = None;
+            self.reveal = None;
+        }
+        let lookup_card = match card {
+            Some(SavedCard::Lookup(card)) => Some(card),
+            Some(SavedCard::World(card, place)) if matches!(self.held, HeldNpc::None) => {
+                self.hold_card(card, place);
+                if !open
+                    || self.new_kind.is_some()
+                    || self.repair.is_some()
+                    || self.view != View::Reader
+                {
+                    self.leave_card();
+                }
+                None
+            }
+            _ => None,
+        };
+        lookup.creation_undone(id, lookup_card);
     }
 
     /// The held NPC's card, while it is the view.
@@ -1922,9 +1995,18 @@ impl WorldPage {
                 &npc.details(),
             ) {
                 Ok(made) => {
+                    let card = crate::world::creation::SavedCard::World(
+                        crate::lookup::GeneratedCard {
+                            campaign: campaign.id,
+                            npc: npc.clone(),
+                            problems: held.problems.clone(),
+                            sources: held.sources.clone(),
+                        },
+                        held.place.clone(),
+                    );
                     self.marker_copied.owner_changed(&MarkerSlot);
                     self.move_held(HeldMove::Saved);
-                    self.made(made.id);
+                    self.made(campaign, made, Some(card));
                 }
                 Err(words) => {
                     self.error = None;
@@ -2099,6 +2181,8 @@ impl WorldPage {
         match (item, self.view()) {
             (_, View::Questions) => self.questions_messages(&frame, &mut messages, campaign),
             (Some(item), _) => {
+                self.creations
+                    .messages(&frame, &mut messages, item, index, &self.reader);
                 self.reader
                     .footer(&frame, &mut messages, item, index, Some(campaign));
                 self.page_messages(&frame, &mut messages, Some(item.entry.id));

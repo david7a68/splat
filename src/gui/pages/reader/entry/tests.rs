@@ -63,7 +63,7 @@ fn show_entries(
         let source = Source {
             path: entry.path.clone(),
             owner: "Built-in".into(),
-            builtin: true,
+            folder: Some(crate::lookup::Folder::Builtin),
         };
         let links: Rc<dyn Links> = root
             .app
@@ -105,7 +105,7 @@ fn show_entries(
                             Source {
                                 path: also.path.clone(),
                                 owner: "Built-in".into(),
-                                builtin: true,
+                                folder: Some(crate::lookup::Folder::Builtin),
                             },
                             Rc::new(NoLinks),
                         )
@@ -156,6 +156,13 @@ fn creature_stat_block_and_its_dice() {
     // press in the first keeps its roll under the first, the one pressed.
     let dragon = builtin("definitions/creatures/adult_black_dragon.md");
     let aboleth = builtin("definitions/creatures/aboleth.md");
+    let [dragon_rolls, aboleth_rolls] = [&dragon, &aboleth].map(|entry| {
+        crate::rolls::RollSource::file(
+            &entry.name,
+            crate::lookup::Folder::Builtin,
+            crate::lookup::NoteFile::of(entry),
+        )
+    });
     let both = show_entries(
         &mut shell,
         READER,
@@ -163,8 +170,8 @@ fn creature_stat_block_and_its_dice() {
         "Creature · CR 14 · D&D 2024 · SRD 5.2.1",
         Rc::new(Cell::new(None)),
     );
-    let rolled_for = |shell: &mut Shell, name: &str, link: &RollLink| {
-        shell.read(|root| crate::rolls::plain::preview_words(&root.ctx, name, &[link]))
+    let rolled_for = |shell: &mut Shell, source: &crate::rolls::RollSource, link: &RollLink| {
+        shell.read(|root| crate::rolls::plain::preview_words(&root.ctx, source, &[link]))
     };
     let check = RollLink::d20(D20::Check, 6, "Strength");
     let action = crate::rolls::plain::actions_of(&dragon.body)[0].clone();
@@ -196,23 +203,23 @@ fn creature_stat_block_and_its_dice() {
             bounds.center()
         });
         assert!(
-            rolled_for(&mut shell, "Adult Black Dragon", link).is_some_and(|p| !p.is_empty()),
+            rolled_for(&mut shell, &dragon_rolls, link).is_some_and(|p| !p.is_empty()),
             "{link:?} was rolled for the Adult Black Dragon, the entry pressed"
         );
         assert!(
-            rolled_for(&mut shell, "Aboleth", link).is_none(),
+            rolled_for(&mut shell, &aboleth_rolls, link).is_none(),
             "{link:?} is not kept under the entry built last"
         );
         // The press gave it the keyboard: another roll of the entry replaces its result, and
         // Enter rolls it again.
         let other = RollLink::d20(D20::Save, 3, "Wisdom");
         shell.update(|root, _, _| {
-            crate::rolls::ask_pressed(&root.ctx, "Adult Black Dragon", &other, false, false);
+            crate::rolls::ask_pressed(&root.ctx, &dragon_rolls, &other, false, false);
         });
-        assert!(rolled_for(&mut shell, "Adult Black Dragon", link).is_none());
+        assert!(rolled_for(&mut shell, &dragon_rolls, link).is_none());
         shell.press("enter");
         assert!(
-            rolled_for(&mut shell, "Adult Black Dragon", link).is_some(),
+            rolled_for(&mut shell, &dragon_rolls, link).is_some(),
             "{link:?} takes the keyboard, and Enter rolls it"
         );
     }
@@ -462,7 +469,7 @@ fn the_reader_hides_storage_and_machine_lines() {
                     Source {
                         path: "Plain.md".into(),
                         owner: "Campaign".into(),
-                        builtin: false,
+                        folder: Some(crate::lookup::Folder::Campaign),
                     },
                     Rc::new(NoLinks),
                 )))

@@ -1147,9 +1147,7 @@ fn a_figure_opens_full_size() {
     shell.press("enter");
     shell.expect_no_target(full, "Enter pressed Close");
     assert!(
-        shell
-            .read(|root| crate::rolls::plain::preview_words(&root.ctx, "The keep", &[&dice]))
-            .is_none(),
+        shell.read_app(|app| app.number_preview.is_none()),
         "the dice link under the viewer did not roll"
     );
     shell.press("enter");
@@ -1233,9 +1231,12 @@ fn a_dice_link_and_a_roll_table_roll() {
             .into_any_element()
     });
     press_words(&mut shell, "+6");
-    let rolled = shell
-        .read(|root| crate::rolls::plain::preview_words(&root.ctx, "Gate Mechanics", &[&link]));
-    assert!(rolled.is_some(), "the dice link asked for its roll");
+    assert!(
+        shell.read_app(|app| app.number_preview.as_ref().is_some_and(|(_, roll)| {
+            roll.entry == "Gate Mechanics" && roll.detail.contains("Strength check 1d20 + 6")
+        })),
+        "the dice link asked for its roll"
+    );
     assert!(!shell.has_target(crate::gui::kit::markdown::ROLL_RESULT));
     shell.click("Roll 1d20");
     assert!(
@@ -1246,14 +1247,22 @@ fn a_dice_link_and_a_roll_table_roll() {
     shell.capture("markdown-links__08-roll-table-rolled__1200x800");
     // A reader with no press handler and no written spacing.
     let plain = format!("{} to lift the gate.", link.markdown("+6"));
+    let file = crate::lookup::NoteFile::new(NOTE_ID, "Gates/Gate Plain.md");
+    let rolls =
+        crate::rolls::RollSource::file("Gate Plain", crate::lookup::Folder::Campaign, file.clone());
     show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
         kit::markdown("gate-plain", plain.clone())
-            .document(crate::lookup::NoteFile::new(NOTE_ID, "Gates/Gate Plain.md"))
+            .document(file.clone())
             .into_any_element()
     });
     press_words(&mut shell, "+6");
-    let rolled =
-        shell.read(|root| crate::rolls::plain::preview_words(&root.ctx, "Gate Plain", &[&link]));
+    let rolled = shell.read(|root| {
+        assert_eq!(
+            root.app.number_preview.as_ref().unwrap().1.entry,
+            "Gate Plain"
+        );
+        crate::rolls::plain::preview_words(&root.ctx, &rolls, &[&link])
+    });
     assert!(
         rolled.is_some(),
         "a plain reader's dice link asked for its roll"

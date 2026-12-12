@@ -36,8 +36,9 @@ use crate::design::memo::{Memo, Revision};
 use crate::gui::kit;
 use crate::gui::theme::{L, M, READER_MEASURE, Type, XL, XXL, colors};
 use crate::library::spells::Resolved;
-use crate::library::view::{Links, Origin, RunValues};
+use crate::library::view::{Links, RunValues};
 use crate::library::{class, presentation};
+use crate::lookup::{ContentIndex, Folder};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ObjectFit, ParentElement, RenderOnce, ScrollHandle,
     SharedString, Styled, StyledImage, Window, div, img, prelude::*,
@@ -90,26 +91,22 @@ pub type Written = Rc<
 pub struct Source {
     pub path: String,
     pub owner: String,
-    pub builtin: bool,
+    /// The file's folder. A Run snapshot belongs to its participant instead.
+    pub folder: Option<Folder>,
 }
 
 impl Source {
+    fn is_builtin(&self) -> bool {
+        self.folder == Some(Folder::Builtin)
+    }
+
     /// Where an index's item comes from.
-    pub fn of_item(item: &crate::lookup::Item) -> Self {
+    pub fn of_item(index: &ContentIndex, at: usize) -> Self {
+        let item = &index.items[at];
         Self {
             path: item.entry.path.clone(),
             owner: item.owner.clone(),
-            builtin: item.is_builtin(),
-        }
-    }
-}
-
-impl From<&Origin<'_>> for Source {
-    fn from(origin: &Origin<'_>) -> Self {
-        Self {
-            path: origin.path.to_owned(),
-            owner: origin.owner.to_owned(),
-            builtin: origin.builtin,
+            folder: Some(index.folder_of(at)),
         }
     }
 }
@@ -233,7 +230,7 @@ impl EntryView {
                     Some(&item.entry),
                     item.reading().cloned(),
                     &item.entry.body,
-                    Source::of_item(item),
+                    Source::of_item(&index, at),
                 )
             },
             links,
@@ -395,10 +392,6 @@ pub(super) struct Out<'w> {
     /// as the view is built (`Out::entry_id`).
     pub links: &'w dyn Links,
     pub ctx: Option<StateContext>,
-    /// The file of the entry shown: its links resolve from it.
-    pub document: Option<crate::lookup::NoteFile>,
-    /// Every roll button passes this entry's name at the press.
-    pub name: SharedString,
     pub on_open: Option<OnOpen>,
     pub on_note: Option<OnNote>,
     pub on_own_note: Option<OnNamed>,
@@ -587,7 +580,7 @@ impl Out<'_> {
 
     /// The id of the entry shown.
     fn document_id(&self) -> Option<uuid::Uuid> {
-        self.document.as_ref().map(crate::lookup::NoteFile::id)
+        self.text.document.as_ref().map(crate::lookup::NoteFile::id)
     }
 
     /// The Reader's Markdown of this entry, of words made once with the entry's text.
@@ -595,11 +588,16 @@ impl Out<'_> {
         self.document_of(kit::Markdown::new(id, text.clone()))
     }
 
+    fn entry_markdown(&self, markdown: kit::Markdown) -> kit::Markdown {
+        markdown
+            .document(self.text.document.clone())
+            .entry(self.text.name.clone())
+            .roll_source(self.text.rolls.clone())
+    }
+
     /// A Markdown document of this entry, in its reader.
     fn document_of(&self, markdown: kit::Markdown) -> AnyElement {
-        let mut markdown = markdown
-            .document(self.document.clone())
-            .entry(self.name.clone());
+        let mut markdown = self.entry_markdown(markdown);
         if self.layout != Layout::Reader {
             markdown = markdown.wide_tables();
         }
@@ -617,10 +615,8 @@ impl Out<'_> {
 
     /// The Reader's Markdown as compact field rows.
     pub fn compact_markdown(&self, id: ElementId, text: &SharedString) -> AnyElement {
-        let markdown = kit::Markdown::new(id, text.clone())
-            .fields()
-            .document(self.document.clone())
-            .entry(self.name.clone())
+        let markdown = self
+            .entry_markdown(kit::Markdown::new(id, text.clone()).fields())
             .when_some(self.find.as_ref(), |markdown, find| markdown.find(find));
         self.notes_to_caller(markdown).into_any_element()
     }
@@ -756,8 +752,6 @@ impl EntryView {
             keys,
             links,
             ctx,
-            document: entry.map(crate::lookup::NoteFile::of),
-            name: text.name.clone(),
             on_open: self.on_open.clone(),
             on_note: self.on_note.clone(),
             on_own_note: self.on_own_note.clone(),
@@ -818,7 +812,10 @@ impl EntryView {
                 column.max_w(READER_MEASURE)
             })
             .relative()
-            .child(kit::markdown::select::body(self.id, out.document.clone()))
+            .child(kit::markdown::select::body(
+                self.id,
+                out.text.document.clone(),
+            ))
             .children(out.items)
             .child(kit::markdown::select::end())
     }
@@ -940,7 +937,7 @@ fn reference(out: &mut Out<'_>, text: &EntryText) {
         };
         let open_gaps: Vec<&str> = gap_list("engine_gaps")
             // Only built-in rules can be on the implemented list. A note cannot claim it by name.
-            .filter(|gap| !source.builtin || !splat::content::adapters::is_implemented(gap))
+            .filter(|gap| !source.is_builtin() || !splat::content::adapters::is_implemented(gap))
             .collect();
         let support = match status {
             Some("specified") if open_gaps.is_empty() => "Implemented",

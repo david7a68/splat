@@ -5,12 +5,58 @@ use crate::{
     design::{self, outcome::Sentence},
     library::note_path,
 };
-use std::{fs, path::Path};
+use std::{collections::HashMap, fs, path::Path};
+use uuid::Uuid;
+
+/// The files claiming each id at Save. Use the fresh campaign read, before the catalogue
+/// excludes duplicates. A malformed note can still name the id of a sync copy.
+pub(super) struct Files<'a> {
+    root: &'a Path,
+    paths: HashMap<Uuid, Vec<&'a str>>,
+}
+
+impl<'a> Files<'a> {
+    pub(super) fn for_save(root: &'a Path, snapshot: &'a super::Snapshot) -> Result<Self, String> {
+        let folder = snapshot
+            .catalogue
+            .campaign_files
+            .as_deref()
+            .ok_or("Read the campaign before saving.")?;
+        Ok(Self::new(root, folder))
+    }
+
+    pub(super) fn new(root: &'a Path, folder: &'a splat::content::Folder) -> Self {
+        let mut paths = HashMap::<Uuid, Vec<&str>>::new();
+        for entry in &folder.entries {
+            paths.entry(entry.id).or_default().push(&entry.path);
+        }
+        for error in &folder.errors {
+            if let Some(id) = folder
+                .text(&error.path)
+                .and_then(crate::content_workspace::note_id)
+            {
+                paths.entry(id).or_default().push(&error.path);
+            }
+        }
+        Self { root, paths }
+    }
+
+    pub(super) fn claiming(&self, id: Uuid) -> &[&'a str] {
+        self.paths.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn other_paths(&self, id: Uuid, path: &str) -> impl Iterator<Item = &'a str> {
+        self.claiming(id)
+            .iter()
+            .copied()
+            .filter(move |other| *other != path)
+    }
+}
 
 #[derive(Clone, Default)]
 pub(super) struct Recovery {
     pub change: Option<Change>,
-    copies_accepted: bool,
+    copies_accepted: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -96,7 +142,7 @@ impl Recovery {
     /// `name` is the draft's name.
     pub fn check(
         &mut self,
-        root: &Path,
+        files: &Files<'_>,
         path: &mut String,
         baseline: Option<&str>,
         (what, name): (&str, &str),
@@ -105,32 +151,45 @@ impl Recovery {
             return Ok(());
         };
         let id = crate::content_workspace::note_id(baseline);
-        let (entries, errors) = splat::content::read_directory(root)?;
-        let mut peers = Vec::new();
-        for other in entries
-            .into_iter()
-            .map(|entry| entry.path.clone())
-            .chain(errors.into_iter().map(|error| error.path))
+        let mut current = read(files.root, path)?;
+        // A sync can put a different note at this path. Its bytes must never
+        // become this draft's baseline through Overwrite.
+        if let Some(text) = &current
+            && text != baseline
+            && splat::content::file_id(text).whole() != id
         {
-            if other != *path
-                && let Ok(text) = fs::read_to_string(note_path(root, &other)?)
-                && id.is_some()
-                && crate::content_workspace::note_id(&text) == id
+            self.change = None;
+            return Err(format!(
+                "Splat cannot identify {path} as this {what}. Check the file before saving."
+            ));
+        }
+        let mut copies: Vec<_> = id
+            .into_iter()
+            .flat_map(|id| files.other_paths(id, path))
+            .map(str::to_owned)
+            .collect();
+        if current.is_none()
+            && let [moved] = copies.as_slice()
+        {
+            current = read(files.root, moved)?;
+            if current
+                .as_deref()
+                .and_then(|text| splat::content::file_id(text).whole())
+                != id
             {
-                peers.push((other, text));
+                self.change = None;
+                return Err(format!("{moved} changed. Try saving again."));
             }
+            path.clone_from(moved);
+            copies.clear();
         }
-        let mut current = read(root, path)?;
-        if current.is_none() && peers.len() == 1 {
-            let (moved, text) = peers.remove(0);
-            *path = moved;
-            current = Some(text);
-        }
-        if current.as_deref() != Some(baseline) || (!peers.is_empty() && !self.copies_accepted) {
+        if current.as_deref() != Some(baseline)
+            || (!copies.is_empty() && copies != self.copies_accepted)
+        {
             self.change = Some(Change {
                 path: path.clone(),
                 text: current,
-                copies: peers.into_iter().map(|(path, _)| path).collect(),
+                copies,
             });
             return Err(changed_on_disk(what, name).to_string());
         }
@@ -147,8 +206,9 @@ impl Recovery {
     }
 
     pub fn accept(&mut self) -> Option<Change> {
-        self.copies_accepted = true;
-        self.change.take()
+        let change = self.change.take()?;
+        self.copies_accepted.clone_from(&change.copies);
+        Some(change)
     }
 
     /// The conflict as data (`show`'s facts, choices and comparison), while there is one.
@@ -387,14 +447,7 @@ fn read(root: &Path, path: &str) -> Result<Option<String>, String> {
 
 /// Resolve references in the draft for both the disk comparison and the write.
 pub(super) fn write_text(text: String, snapshot: &super::Snapshot) -> Result<String, String> {
-    splat::content::list_formats::write_references(
-        &text,
-        snapshot
-            .catalogue
-            .entries
-            .values()
-            .map(|entry| &entry.entry),
-    )
+    splat::content::list_formats::write_resolved(&text, snapshot.catalogue.links())
 }
 
 impl super::Encounters {
@@ -433,13 +486,19 @@ impl super::Encounters {
             else {
                 return;
             };
-            let gone = draft.groups[index].file_gone();
-            match draft.groups[index].disk_choice(&campaign.path, keep) {
-                Ok(()) if keep => self.save_draft(ctx, campaign, modules),
-                Ok(()) => {
+            if keep {
+                if draft.groups[index].accept_disk_change() {
+                    self.save_draft(ctx, campaign, modules);
+                }
+                return;
+            }
+            match draft.groups[index].reload(&campaign.path, self.snapshot.as_ref()) {
+                Ok(reopened) => {
                     // FF7: the group's file is gone. It leaves this encounter's draft, and
                     // Undo remove puts it back at its place with its draft.
-                    if gone {
+                    if let Some(group) = reopened {
+                        draft.groups[index] = group;
+                    } else {
                         let group = draft.groups.remove(index);
                         if draft.add_to.as_deref() == Some(group.path()) {
                             draft.add_to = None;

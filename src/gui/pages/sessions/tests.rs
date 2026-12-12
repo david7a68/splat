@@ -8203,6 +8203,302 @@ fn find_in_the_note() {
 }
 
 #[test]
+fn resume_play_waits_for_the_dm_and_keeps_the_live_section() {
+    for (width, height) in [(960, 1080), (1200, 800), (1920, 1080), (1920, 2160)] {
+        let dims = format!("{width}x{height}");
+        let name = format!("resume-play-{dims}");
+        let mut shell = Shell::sized(&name, Seed::Campaign, width as f32, height as f32);
+        new_session_on_page(&mut shell, "The ferry");
+        shell.click("Details");
+        shell.replace_in("Date", "2025-12-31");
+        shell.click("Save details");
+        let ferry = shell.selected_session().unwrap();
+        let path = session_file(&mut shell);
+        set_note(
+            &mut shell,
+            "## Pier\n\nWait here.\n\n## Tower\n\nWatch the hill.\n\n## What happened\n\n",
+        );
+        shell.click_through(&["Play session", "id:play-current", "Tower", "Prep"]);
+        new_session(&mut shell, "The landing");
+        let landing = shell.selected_session().unwrap();
+        assert_ne!(ferry, landing);
+        shell.click("Return to play");
+        shell.expect_unclipped("Tower");
+        let before = std::fs::read(&path).unwrap();
+        let mut shell = shell.restart(&name, crate::gui::harness::Exit::Crash);
+        assert_eq!(shell.page(), Page::Screen);
+        assert_eq!(
+            shell.read_app(|app| app.sessions.current()),
+            Some(landing),
+            "until Resume, new events follow the newest note"
+        );
+        shell.expect_unclipped("Resume");
+        shell.capture(&format!("resume-play__01-offer__{dims}"));
+        shell.press("ctrl-j");
+        assert_eq!(shell.selected_session(), Some(landing));
+        shell.press("escape");
+        if width == 960 {
+            use crate::gui::kit::probe;
+            assert!(
+                (0..32).any(|_| {
+                    shell.press("tab");
+                    probe::focused().is_some_and(|(focus, _)| Some(focus) == probe::find("Resume"))
+                }),
+                "Tab reaches Resume"
+            );
+            shell.press("enter");
+        } else {
+            shell.click("Resume");
+        }
+        shell.expect_unclipped("Tower");
+        assert!(shell.has_text(|text| text.contains("Watch the hill.")));
+        assert_eq!(shell.read_app(|app| app.sessions.current()), Some(ferry));
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "Resume leaves the note alone"
+        );
+        shell.capture(&format!("resume-play__02-resumed__{dims}"));
+        shell.press("ctrl-j");
+        shell.type_text("The gate opened.");
+        shell.press("escape");
+        shell.click_through(&["id:nav-Timeline", "Start with day 1"]);
+        assert_eq!(
+            shell.read_app(|app| app.timeline.events()[0].own_session()),
+            Some(ferry)
+        );
+        shell.click_through(&["DM screen", "End play"]);
+        let mut shell = shell.reopen(&name);
+        shell.click("DM screen");
+        shell.expect_no_target("Resume", "End play removed the offer");
+        assert_eq!(shell.read_app(|app| app.sessions.current()), Some(landing));
+        assert!(
+            std::fs::read_to_string(path)
+                .unwrap()
+                .contains("The gate opened.")
+        );
+    }
+}
+
+#[test]
+fn resume_play_follows_the_session_but_never_guesses_a_heading() {
+    use std::fs;
+    for (width, height) in [(960, 1080), (1200, 800), (1920, 1080), (1920, 2160)] {
+        let dims = format!("{width}x{height}");
+        let name = format!("resume-sync-{dims}");
+        let mut shell = Shell::sized(&name, Seed::Campaign, width as f32, height as f32);
+        shell.update_and_notify(|root| root.app.sessions.simulate_today("2025-12-31"));
+        new_session_on_page(&mut shell, "Harbor");
+        shell.click("Details");
+        shell.replace_in("Date", "2025-12-31");
+        shell.click("Save details");
+        let path = session_file(&mut shell);
+        let id = shell.selected_session().unwrap();
+        assert_eq!(
+            shell.update_app(|app| app.sessions.gv_played()),
+            Some(id),
+            "the game starts today"
+        );
+        set_note(
+            &mut shell,
+            "## Wharf\n\nThe anchor.\n\n## Ferry\n\nThe boat.\n",
+        );
+        shell.click_through(&["Play session", "id:play-current", "Ferry"]);
+        shell.update_app(|app| app.sessions.flush());
+        let saved = fs::read_to_string(&path).unwrap();
+        let moved = path.with_file_name("Moved.md");
+        fs::rename(&path, &moved).unwrap();
+        fs::write(&moved, saved.replace("## Ferry", "## Ship")).unwrap();
+        let mut shell = shell.reopen(&name);
+        assert_eq!(
+            shell.read_app(|app| app.sessions.current()),
+            None,
+            "an interrupted game from yesterday needs a decision"
+        );
+        assert!(shell.has_text(|line| line.contains("Harbor") && line.contains("Ferry")));
+        shell.expect_unclipped("Resume");
+        shell.capture(&format!("resume-sync__01-yesterday__{dims}"));
+        shell.click("Resume");
+        assert_eq!(shell.selected_session(), Some(id));
+        assert_eq!(session_file(&mut shell), moved);
+        shell.expect_unclipped("Choose section");
+        assert!(!shell.has_text(|line| line.contains("The anchor.")));
+        shell.capture(&format!("resume-sync__02-renamed__{dims}"));
+        shell.click_through(&["Choose section", "Ship"]);
+        let mut shell = shell.reopen(&name);
+        // A second heading arrives after the offer was drawn, before a disk poll.
+        let twice = saved.replace("## Ferry", "## Ship\n\nAnother boat.\n\n## Ship");
+        fs::write(&moved, &twice).unwrap();
+        shell.click("Resume");
+        shell.expect_unclipped("Choose section");
+        shell.click("Choose section");
+        shell.expect_unclipped("Ship · 2 of 2");
+        shell.capture(&format!("resume-sync__03-choice__{dims}"));
+        shell.click("Ship · 2 of 2");
+        assert!(shell.has_text(|line| line.contains("The boat.")));
+        // Neither a former ordinal nor a now unique name proves which Ship stayed.
+        fs::write(&moved, twice.replace("## Ship\n\nThe boat.", "")).unwrap();
+        let mut shell = shell.reopen(&name);
+        shell.click("Resume");
+        shell.expect_unclipped("Choose section");
+        fs::rename(&moved, moved.with_extension("away")).unwrap();
+        let mut shell = shell.reopen(&name);
+        assert!(shell.has_text(|line| line.contains("Harbor")));
+        assert!(shell.shows_text("Splat cannot find this note."));
+        shell.capture(&format!("resume-sync__04-missing__{dims}"));
+        shell.click("Resume");
+        assert_eq!(
+            shell.update_app(|app| app.sessions.gv_explicit_play()),
+            None
+        );
+        fs::write(&path, &saved).unwrap();
+        fs::write(&moved, &saved).unwrap();
+        shell.update_and_notify(|root| root.app.sessions.refresh());
+        assert!(shell.has_text(|line| line.contains("Two files claim this session")));
+        shell.click("Resume");
+        assert_eq!(
+            shell.update_app(|app| app.sessions.gv_explicit_play()),
+            None
+        );
+        shell.click("Dismiss");
+        let mut shell = shell.reopen(&name);
+        shell.expect_no_target("Resume", "Dismiss forgets the unavailable note");
+        assert_eq!(shell.read_app(|app| app.sessions.current()), None);
+    }
+}
+
+#[test]
+fn resume_play_stays_in_its_campaign_and_respects_live_owners() {
+    let name = "resume-owner";
+    let mut shell = Shell::new(name, Seed::Campaign);
+    let first = shell.campaign().id;
+    let second = shell.read_app(|app| {
+        app.campaigns
+            .all()
+            .iter()
+            .find(|c| c.id != first)
+            .unwrap()
+            .id
+    });
+    new_session_on_page(&mut shell, "Ferry");
+    let ferry = shell.selected_session().unwrap();
+    shell.click_through(&["Play session", "Prep"]);
+    new_session(&mut shell, "Station");
+    let station = shell.selected_session().unwrap();
+    shell.click("Return to play");
+    shell.update_and_notify(|root| root.app.campaigns.choose(Some(second)));
+    shell.click("DM screen");
+    shell.expect_no_target("Resume", "the other campaign has no offer");
+    new_session_on_page(&mut shell, "Market");
+    shell.click("Play session");
+    let mut shell = shell.reopen(name);
+    assert!(shell.has_text(|line| line.contains("Last played") && line.contains("Market")));
+    shell.update_and_notify(|root| root.app.campaigns.choose(Some(first)));
+    shell.click("DM screen");
+    assert!(shell.has_text(|line| line.contains("Last played") && line.contains("Ferry")));
+    assert_eq!(shell.read_app(|app| app.sessions.current()), Some(station));
+    shell.update_and_notify(|root| {
+        let app = &mut root.app;
+        app.processing.simulate_input("table.mic");
+        app.sessions.gv_start_recording(&app.processing);
+    });
+    shell.click("Resume");
+    assert!(shell.shows_text("Stop recording first."));
+    assert_eq!(
+        shell.read_app(|app| app.sessions.recording_label().unwrap().to_owned()),
+        "Session 2: Station"
+    );
+    assert_eq!(shell.read_app(|app| app.sessions.current()), Some(station));
+    shell.update_and_notify(|root| root.app.sessions.gv_stop_recording(&root.ctx));
+    shell.click("Resume");
+    assert_eq!(shell.read_app(|app| app.sessions.current()), Some(ferry));
+    shell.click("Resume fight");
+    assert_eq!(shell.page(), Page::Run);
+    let mut shell = shell.reopen(name);
+    shell.click("DM screen");
+    assert_eq!(
+        shell.read_app(|app| app.sessions.current()),
+        Some(ferry),
+        "a reopened run keeps its destination ahead of the newest session"
+    );
+    assert_eq!(
+        shell.update_app(|app| app.sessions.gv_explicit_play()),
+        None
+    );
+    shell.press("ctrl-j");
+    assert_eq!(shell.selected_session(), Some(ferry));
+    shell.press("escape");
+    shell.click("Resume");
+    shell.expect_unclipped("End play");
+    shell.click("End play");
+    assert_eq!(
+        shell.update_app(|app| app.sessions.gv_explicit_play()),
+        Some(ferry)
+    );
+    shell.click_through(&["Back to fight", "Run options", "Pause fight"]);
+    if shell.has_target("Close now") {
+        shell.click("Close now");
+    }
+    shell.update_and_notify(|root| root.app.timeline_page.new_events_to = Some(Some(station)));
+    let mut shell = shell.reopen(name);
+    shell.click("DM screen");
+    shell.expect_no_target("Resume", "changing Add to ended explicit play");
+    assert_eq!(
+        shell.read_app(|app| app.sessions.chosen_session()),
+        Some(Some(station))
+    );
+
+    let yesterday = |name: &str| {
+        let mut shell = Shell::new(name, Seed::Campaign);
+        new_session_on_page(&mut shell, "Lanterns");
+        shell.click("Details");
+        shell.replace_in("Date", "2025-12-31");
+        shell.click_through(&["Save details", "Play session"]);
+        shell
+    };
+
+    // Dismissing the offer leaves the open fight alone. After Pause, yesterday's
+    // session still needs a deliberate choice before it can take new events.
+    let name = "resume-dismiss-live";
+    let mut shell = yesterday(name);
+    let lanterns = shell.selected_session().unwrap();
+    shell.click("Resume fight");
+    let mut shell = shell.reopen(name);
+    shell.click_through(&["DM screen", "Dismiss"]);
+    assert_eq!(shell.read_app(|app| app.sessions.current()), Some(lanterns));
+    shell.click_through(&["Back to fight", "Run options", "Pause fight"]);
+    if shell.has_target("Close now") {
+        shell.click("Close now");
+    }
+    assert_eq!(shell.read_app(|app| app.sessions.current()), None);
+    let mut shell = shell.reopen(name);
+    assert_eq!(shell.read_app(|app| app.sessions.current()), None);
+
+    // Starting a fight instead of resuming yesterday's session leaves the fight
+    // unassigned, even while the DM prepares the next session.
+    let name = "resume-unassigned";
+    let mut shell = yesterday(name).reopen(name);
+    shell.click("Resume fight");
+    assert_eq!(shell.read_app(|app| app.sessions.current()), None);
+    new_session_on_page(&mut shell, "Tomorrow");
+    assert_eq!(shell.read_app(|app| app.sessions.current()), None);
+
+    // A fight begun before any notes existed can still take its first note after a restart.
+    let name = "resume-first-note";
+    let mut shell = Shell::new(name, Seed::Campaign);
+    shell.click_through(&["DM screen", "Resume fight"]);
+    let mut shell = shell.reopen(name);
+    assert_eq!(shell.page(), Page::Run);
+    new_session_on_page(&mut shell, "First watch");
+    let first = shell.selected_session().unwrap();
+    assert_eq!(shell.read_app(|app| app.sessions.current()), Some(first));
+    shell.click("Back to fight");
+    shell.press("ctrl-j");
+    assert!(shell.notes_open());
+    assert!(shell.read_app(|app| app.sessions.gv_panel_takes_words()));
+}
+
+#[test]
 fn planner_and_play_keep_different_places() {
     for (width, height) in [(960., 1080.), (1200., 800.), (1920., 1080.), (1920., 2160.)] {
         let dims = format!("{}x{}", width as u32, height as u32);

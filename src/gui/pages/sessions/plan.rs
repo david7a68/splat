@@ -998,7 +998,7 @@ fn small(words: impl Into<SharedString>) -> AnyElement {
     kit::secondary_text(words).into_any_element()
 }
 
-fn in_notes() -> AnyElement {
+pub(crate) fn in_notes() -> AnyElement {
     let c = colors();
     kit::status(&kit::Status::new(icons::OK, "In notes", c.document.saved)).into_any_element()
 }

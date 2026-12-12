@@ -19,6 +19,26 @@ pub(super) struct Fields {
 }
 
 impl super::State {
+    pub(super) fn thread_protects(
+        &self,
+        campaign: &crate::persistence::Campaign,
+        sessions: &mut crate::sessions::page::Sessions,
+        target: &crate::world::creation::Target,
+    ) -> bool {
+        self.threads
+            .drafts
+            .iter()
+            .any(|(&(owner, entry, session), words)| {
+                if owner != campaign.id || words.is_empty() {
+                    return false;
+                }
+                let path = sessions
+                    .gv_note_of(session)
+                    .map(|note| crate::world::indexed_path(&campaign.path, &note.path));
+                entry == target.id || target.linked(path.as_deref().unwrap_or_default(), words)
+            })
+    }
+
     pub(crate) fn recover_threads(&mut self, drafts: &mut Drafts, campaign: Uuid) {
         const KEY: &str = "world-threads";
         let fields = &mut self.threads.drafts;

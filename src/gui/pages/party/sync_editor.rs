@@ -22,7 +22,7 @@ use splat_party::combat_sync::view::{Editor, Field, Named, Rest, Row, Step};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Host {
     /// The Party page's selected character (`Party::combat`).
-    Party,
+    Party(splat_party::party::SheetOwner),
     /// The run's participant at this row (`Run::syncs`).
     Run(usize),
 }
@@ -31,7 +31,11 @@ impl Host {
     /// Change this host's sync, when it has one.
     fn with(self, root: &mut SplatRoot, act: impl FnOnce(&mut CombatSync)) {
         match self {
-            Host::Party => act(&mut root.app.party.combat),
+            Host::Party(owner) => {
+                if let Some(sync) = root.app.party.editor_mut(owner) {
+                    act(sync);
+                }
+            }
             Host::Run(index) => {
                 if let Some(run) = root.app.encounters.run_mut()
                     && let Some(sync) = run.syncs.get_mut(&index)
@@ -45,7 +49,7 @@ impl Host {
     /// A control's id, apart from the other host's.
     fn id(self, part: impl std::fmt::Display) -> ElementId {
         ElementId::Name(SharedString::from(match self {
-            Host::Party => format!("party-sync-{part}"),
+            Host::Party(_) => format!("party-sync-{part}"),
             Host::Run(index) => format!("run-sync-{index}-{part}"),
         }))
     }
@@ -53,7 +57,7 @@ impl Host {
     /// `Sync this sheet with D&D Beyond`, ticked or cleared.
     fn set_enabled(self, root: &mut SplatRoot, enabled: bool) {
         match self {
-            Host::Party => root.app.party.set_combat_sync(enabled),
+            Host::Party(owner) => root.app.party.set_combat_sync(owner, enabled),
             Host::Run(index) => {
                 if let Some(run) = root.app.encounters.run_mut() {
                     // Viewing Correct is not a request to start this character's sync: a
@@ -196,7 +200,7 @@ pub(crate) fn panel(
         (
             icons::READ_ONLY,
             c.sync.read_only,
-            "Read only: D&D Beyond reports that this sign-in cannot edit this character. Nothing here can change.",
+            "This sign-in can read the character but cannot change the sheet on D&D Beyond.",
         )
     };
     column = column.child(

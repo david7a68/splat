@@ -184,7 +184,10 @@ status area. Keep the number under the pointer or keyboard in place. Name the en
 show the total and what it was for, and open the full roll on a click or Enter. The result belongs
 to the last press on this page. It ends on the next reader number or action tile roll, or a change
 of page or campaign. Use the current entry, the note’s file name or `Note` for unnamed text.
-Action tiles still show their own results. Only the participant’s Run controls write to the fight’s Log.
+Action tiles show the last roll for that file or linked character in this window and campaign.
+Library, Lookup and pinned readers share the result for the same file. A new roll from its text,
+numbers or tiles replaces only that result. Show it under an action only while the roll definition
+matches. Only the participant’s Run controls write to the fight’s Log.
 
 No rail target moves when a fight opens, pauses or ends. `DM screen` comes first and `Encounters` second.
 Encounters stays selected in the list, builder, initiative setup, live fight and results. From a fight,
@@ -285,7 +288,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Value block (`value_block`) | `ValueBlock::new(HeadingRow::new(title).note(HeadingNote::..).action(Button), first).field(..).save_row(..).messages(Vec<Message>)` or `.end()` | One settings value: heading row, field, save row, its messages. Its stages are typed: a field comes before its save row |
 | Fact (`fact`) | `fact::fact_line(label, values)`, `fact::words(label, values)`, `fact::tile_label(..)`, `fact::roll_tile(label, number)` | `Label: a · b` on its own line (no line ends at a dot). An ability score (`Str: 8`) and modifier share one roll button. |
 | Stepper (`stepper`) | `Stepper::new(id, name, value, range).well(px).disabled(bool).change().signed().grouped().on_enter_or_leave().on_change(\|&i64, window, cx\|)`, `stepper::well_for(window, digits)`, `stepper::digits(n)` | A value that the DM can change: `Decrease <name>`, a well to type in, `Increase <name>`. Up and Down in the well, and the wheel while the well has the keyboard, do what `+` and `−` do. See [Editable numbers](#editable-numbers) |
-| Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink).score(label).entry(name).roller(Option<row>)` | Use `.score(label)` for an ability check. Tab brings the whole roll button into view for checks, saves and skills. Enter, Space or a click rolls it through `rolls::ask_pressed` as a Markdown dice link does. With `roller` it rolls for that run row, else it previews |
+| Roll number (`roll_link`) | `RollNumber::new(id, words, Type, RollLink, RollSource).score(label).roller(Option<row>)` | Use `.score(label)` for an ability check. Tab brings the whole roll button into view for checks, saves and skills. Enter, Space or a click rolls it through `rolls::ask_pressed` as a Markdown dice link does. With `roller` it rolls for that run row, else it previews |
 | Measure (`measure`) | `measure::width(window, Type, words)`, `icon_width(window, Type, glyph)`, `digit_width(window, Type)` | The width of words on one line, from GPUI's text layout, for a part that fits its content to its room (the party bar) |
 | Rows (`list`) | `Row::new(id, name).height(px).grows().selected(bool).focus_handle(&FocusHandle).inert(bool).on_click(f).child(..)`, `two_line_row(id, title, detail, selected)` | List rows with hover, selection and focus. `grows` makes `height` a minimum, for words that wrap. `focus_handle` gives the row a handle the caller keeps, for a list that moves the keyboard from row to row (a DM screen tile's rows: the chosen row is the row with the keyboard). `inert` draws it with no press, hover or keyboard (a tile's content in Arrange mode) |
 | Tabs (`tabs`) | `Segmented::new(id, options, chosen).small().on_select(\|&usize, window, cx\|)` | Page tabs and small exclusive choices: words with an underline, no pill and no fill (the chosen segment has no hover fill). Each segment is as wide as its words in their widest state (`Strong`), and its words start `S` from its left edge, so nothing moves when the choice changes. `.small()` for sub-tabs in a narrow pane (`Small` words). With the keyboard on a segment, Left and Right choose the one after or before it and wrap (`tabs::KEYS`, listed in the Keys panel); a field in the page keeps its own Left and Right. Ctrl+Tab and Ctrl+Shift+Tab (the app's keys, `tabs::step`) step the row of the innermost tabs scope on the keyboard's path: give the narrowest element that holds the row and its page `kit::tabs::scope(element, row_id)` (`scope_with` when the element has a key context of its own), so they work from the tab's page and not from a pane beside it. A step starts where Left and Right start: the tab with the keyboard, else the chosen one. A small exclusive choice gets no scope, so it heads nothing |
@@ -1920,6 +1923,9 @@ opens. Then show `<name> ✎ Unsaved NPC · Show` below World's row (`world::pag
 `Show` returns to the card. A restart resets Lookup's place. Keep its unsaved NPC in the
 campaign's [local drafts](#keeping-a-draft).
 
+New NPC, New location and Save NPC use the same creation result as World. The result stays with the
+note and shows in both readers.
+
 **Trackers** is a view of Lookup, never a third panel (F4). Ctrl+T shows it in the Lookup panel and Ctrl+T again
 shows what Lookup showed before: its entry, its found note or its results; when Ctrl+T opened Lookup, the second
 press closes it. The rail's `Lookup` returns from Trackers to Lookup. Ctrl+K opens or focuses
@@ -2476,6 +2482,15 @@ below the paragraph. Lookup's `Use your own names` never replaces an unsaved NPC
 which says `<Lookup’s NPC> is not saved. It is in Lookup. Save or discard <this card’s NPC> to show <Lookup’s NPC> here.`
 while Lookup holds that NPC, so each of the two NPCs has its name. It is a state, so it is an info `small_message` with
 its icon and bar.
+New and Save NPC leave `Made <name>.` and `Undo make <name>` in the note’s footer. Each note keeps its
+own Undo for this session while its file stays as Splat made it. When the full label will not fit, show
+`Undo`. Keep the full label in the hint and accessible name.
+
+During Undo, say `Checking notes for links.` Keep the file if it changed or moved, another file has the
+same ID, a note links to it or a draft needs it. Say why it stays. Undo of Save NPC brings the card
+back where the DM saved it, with its name, attributes and suggested place. Keep a newer card or its
+Undo discard in that place instead.
+
 An unsaved generated NPC on the World page is a held draft. Only Save NPC and Discard end it. Every other path keeps
 it: Things to check, Open questions, another note, a repair, New, a reveal from another page and Lookup's link. While another
 view is open, put the draft icon and `Unsaved NPC` in the unsaved colour first, then the name
@@ -2969,7 +2984,9 @@ The detail pane opens at the top with the read-only final state and the combat l
 stays open. Names share a column, so the HP values start at the same place. Temporary HP and
 conditions follow and wrap in the room left. Rows put outcome before ended
 state and retain outcome and round. The detail shows Read-only and the end reason above the final state. History rows keep
-Open or Close and their menu; Start and Edit stay in that menu.
+Open or Close and their menu. Start and Edit stay in that menu. The open detail has the same
+rewards controls as an ended run. They write to the session note. The saved fight stays read-only.
+Show `Rewards` in place of the session name when the detail already names that session.
 
 ### Rosters and search
 
@@ -3201,6 +3218,10 @@ group has `M` more room above it than below it, so it reads as the start of its 
 and a Remove menu action with Undo. Planned groups use Remove from tonight and `Undo remove <name>`. Remove isolated
 plan links and retain words inside sentences.
 
+When the encounter editor opens, read only the groups that belong to this encounter. If a file is
+missing, unreadable or now belongs to another group or encounter, name the file in the footer. Keep the
+other groups editable. Before saving, check the changed groups for moved files and copies.
+
 In the encounter editor, `Belongs to`, `Move to another encounter…` and
 `Make available to any encounter` change a group's owner on Save. Until then keep the card
 editable under `Moving on save`. If the group was the Add target, send new additions and drops
@@ -3299,7 +3320,11 @@ on a table. Each occurrence has its own keyboard target. A result
 replaces its Roll button: the found thing first, then muted `<key> · <values> on <dice>`. A count of rolls on screen
 uses the roster's form, `2 × gems`, with a blank on each side of `×`; the saved line keeps `Roll 2× gems`. The ended view puts
 Final state first, so the whole party's HP is in view, then `L`, then `LOOT`, a muted `N lines to roll`,
-secondary `Roll all` and quiet `Copy loot` on one line, with the lists below. One line can call for
+secondary `Roll all` and quiet `Copy loot` on one line when they fit. Actions can wrap beside Lookup.
+For a missing or invalid table, block its `Roll` on the card and in the ended view. Give the reason
+beside the line. Skip that table in `Roll all`.
+Keep the session destination and `Add rewards` together below the actions and above the lists.
+Keep this row for an XP-only fight. Omit it when the fight has no session. One line can call for
 several rolls. Undo counts the actual rolls. Show `No outcome recorded` for the saved placeholder.
 Block Copy when there are no eligible rewards. Keep the clipboard intact.
 `Copy loot` copies what `Add rewards` writes
@@ -3734,6 +3759,11 @@ save's `Roll`) are accent text with a quiet underline, at least 24 px each way. 
 
 ### Arrivals
 
+Search the creature name index for this campaign. Keep different sources of the same name in separate
+rows. Select the first exact match. Use it for HP and AC hints, validation and Add until the DM chooses
+a row. A prefix alone leaves the DM free to make up a creature. A new catalogue refreshes the matches
+for the same words. Show all, scrolling and edits to HP reuse the matches.
+
 The creature form starts with Search alone. Change and Clear replace the source. Keep Count, Side, HP, AC and
 Initiative visible with their exact values, even an unfinished number. Enter and Add use the
 same checks. An invalid total keeps the form open with the reason and adds no creature.
@@ -3902,6 +3932,10 @@ edit waits for review before a rest changes its values.
 Offer `Connect to sync` or `Review conflict` where applicable. Only saved values can wait for the next sync. If a
 copy cannot keep the edits or an unfinished draft, `Save as a new run` leaves the run open.
 
+Name each unconfirmed Party sheet and show its pending values and next step. When only those changes
+remain and the local copy is safe, offer `Review sheet changes` and `Close now`. Explain that closing
+keeps the local copy and that a different value needs a decision on return.
+
 A live row's conflict link opens that character's card. Review from the header, strip or either
 close dialog opens the first conflict. In each case, stop targeting, clear Amount and show the
 choices at the top of the card. Offer to close and choose next time only when Close now works
@@ -3954,6 +3988,19 @@ for the main fight or recording action.
 It leaves the date alone. **Prep** returns to drafting. Opening or creating a different draft
 during play leaves quick notes, runs and events with the session in play. **Return to play**
 keeps the live section, grid, tabs and reading positions.
+
+Remember the last session the DM explicitly played and its live heading for each campaign in this
+window. On return, the DM screen names the session and section above the empty state or grid.
+**Resume** plays that session again. **Dismiss** forgets the offer. **End play**, choosing a different
+destination in **Add to** or starting another session ends the previous choice. Preparing a new note
+during play leaves the live choice alone.
+
+Until the DM presses **Resume**, the offer does not direct notes, runs or events. If yesterday’s
+interrupted session is still the newest, leave new events unassigned. An open fight keeps its
+destination. A recording keeps its session. Show the reason when either prevents a switch. Follow a
+moved note by its session ID. If a note is missing, unreadable or has two copies, name the session and
+explain why **Resume** must wait. If the heading is missing or its name was repeated at either visit,
+show **Choose section** when headings are available. Offer the numbered menu.
 
 Offer **Show in play** when the DM selects a different heading in the live session’s outline.
 Number repeated headings (`Tower · 2 of 3`) in the outline, the `Headings` menu in Write and
@@ -4708,6 +4755,19 @@ row, or as the last line of the row's menu. Splat reads the note's Markdown bloc
 a heading and never a block. The note beside the plan
 (in Write) scrolls to the block; behind its tab, the Note tab shows it. A run that cannot be read blocks the act
 with `Splat cannot read this fight’s run, so its rewards are not known.` under the row.
+
+Run, History and the plan share the same rewards command and Undo. Use the fight’s Timeline event
+to find the session. When the fight spans game nights, `Choose session` offers the sessions it belongs
+to. If exactly one already lists the rewards, show that note first. Otherwise wait for a choice.
+Only `Add rewards` writes there. Run and History leave the active session, the caret and unsaved
+words in place. Stop if the event, session file or saved fight cannot be
+identified, or the saved rewards differ from those in the open fight.
+
+In Run and History show `In notes` for the existing block, including after a restart. Rolling loot
+again leaves that block alone. Show `In draft` for a pending reward write in the editor. Follow its
+save state through a retry. A failed write to a closed note leaves no queued action. Offer
+`Undo add rewards` for the same result as the plan. Opening another note keeps this Undo.
+Recheck the note and its file before restoring any words. Restart ends the Undo.
 
 An act that changes a session note's words goes through `Draft::apply`, the one path for a note act: it is for one
 session, by its ID, and the file must still hold that note; it reads the file first, changes one fragment, and its
@@ -5785,6 +5845,22 @@ such as `Combat sync · Off`, `Combat sync · Waiting for the first sheet read` 
 Opening it gives the sync editor the sheet's scroll area. Close it or choose a tab to return to
 the sheet. Changing character closes the editor. Keep the maximum HP modifier help under its
 stepper, before the death saves.
+
+Keep each unconfirmed change with its local campaign, linked campaign and character. Switching members
+leaves writes and replies with their owners. A rest waits only for the affected members. Keep pending
+values in a local draft, including when sync stops, a member leaves the party or the campaign is
+unlinked. A rest draft also belongs to its linked campaign and character.
+
+Offer `Review sheet changes` in the Party footer for changes that need attention, even offline. Show
+each character, the values and the next step. Show IDs only for unavailable sheets or repeated
+names. Use the current roster name when available. Distinguish namesakes in the close prompt
+and in the accessible names of their actions. Mark the affected row `Local edits` during a conflict.
+An ordinary write on the selected sheet uses the existing Combat sync status. After an
+offline restart, `Sheet changes` in the rail opens the review. Offer `Connect D&D Beyond` there
+while offline and `Open Combat sync` when available. Wait for a rest or restore reply before a
+campaign switch. If the DM closes Splat first, name the character and explain how to check. Ask before
+discarding a stopped or read-only sheet’s local changes. On return, compare with the first sheet read.
+Ask before sending a different value, including when the sheet becomes editable again.
 
 The Party header states the connection. Show the age (`Connected · Fetched 3 h ago`, never `Cached`)
 or `Sync reads this sheet` only for a visible linked sheet. Keep `Refresh party` on manual forms

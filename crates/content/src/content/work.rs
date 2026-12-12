@@ -21,6 +21,16 @@ pub enum EntryWork {
 
 thread_local! {
     static DONE: Cell<[usize; 5]> = const { Cell::new([0; 5]) };
+    static FOLDERS: Cell<usize> = const { Cell::new(0) };
+}
+
+pub(super) fn walk_folder() {
+    FOLDERS.set(FOLDERS.get() + 1);
+}
+
+/// Count even a cache hit. It still reads the files to compare their bytes.
+pub fn folders_walked() -> usize {
+    FOLDERS.get()
 }
 
 /// Count one piece of `work` on this thread.

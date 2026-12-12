@@ -202,11 +202,10 @@ pub(super) fn draw_prose(
     values: Option<&RunValues>,
     mut spells: Option<&mut SpellLinks<'_>>,
 ) {
-    let name = out.name.clone();
     for step in &prose.steps {
         match step {
             Step::Tiles(tiles) if out.combat.is_some() => super::combat::actions(out, tiles),
-            Step::Tiles(tiles) => draw_tiles(out, &name, tiles),
+            Step::Tiles(tiles) => draw_tiles(out, tiles),
             Step::Paragraph { prose, speed } => {
                 if out.combat.is_some() && super::combat::paragraph(out, prose) {
                     continue;
@@ -261,7 +260,7 @@ pub(super) fn draw_prose(
 }
 
 /// One row of action tiles, each a roll the run can arm.
-fn draw_tiles(out: &mut Out<'_>, name: &str, tiles: &[(Option<usize>, crate::rolls::Chip)]) {
+fn draw_tiles(out: &mut Out<'_>, tiles: &[(Option<usize>, crate::rolls::Chip)]) {
     let views = out
         .ctx
         .as_ref()
@@ -288,7 +287,7 @@ fn draw_tiles(out: &mut Out<'_>, name: &str, tiles: &[(Option<usize>, crate::rol
     let row = tiles::tile_row(
         &id,
         out.ctx.as_ref(),
-        name,
+        &out.text.rolls,
         (presses, keys),
         &chips,
         out.on_open.clone(),
@@ -335,7 +334,7 @@ fn cell(width: f32, text: &str, role: Type, color: gpui::Hsla) -> AnyElement {
 fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyElement {
     let c = colors();
     let ctx = out.ctx.clone();
-    let entry = out.name.clone();
+    let entry = out.text.rolls.clone();
     let pressed = link.clone();
     let id = parts::child(&out.id, format!("dice-{}", link.destination()));
     let element = div()
@@ -599,11 +598,7 @@ pub(super) fn skills_detail(out: &mut Out<'_>, text: &str) -> AnyElement {
             detail_row(
                 &human_label("Skills"),
                 XL,
-                kit::Markdown::new(id, markdown)
-                    .skills()
-                    .full_width()
-                    .document(out.document.clone())
-                    .entry(out.name.clone())
+                out.entry_markdown(kit::Markdown::new(id, markdown).skills().full_width())
                     .when_some(out.jump.as_ref(), |markdown, column| {
                         markdown.jump_in(column)
                     })
@@ -764,7 +759,7 @@ impl SpellLinks<'_> {
         let row = tiles::tile_row(
             &id,
             out.ctx.as_ref(),
-            &self.entry.name,
+            &out.text.rolls,
             (tiles, keys),
             &chips,
             out.on_open.clone(),

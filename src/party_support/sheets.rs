@@ -12,12 +12,16 @@ use splat::character::EntitySnapshot;
 use splat::content::dice_text::{D20, DamagePart, RollLink};
 use splat_campaign::encounter_run::{Carry, FightRow, effect::Condition};
 use std::time::Duration;
+#[path = "linked.rs"]
+mod linked;
+pub use linked::{PendingSheet, SheetOwner};
+
 #[derive(Default)]
 pub struct Party {
     /// HP from the current session's fights and restoring long rest.
     pub tonight: crate::design::memo::Revised<Option<Carry>>,
     pub reader: Reader,
-    pub combat: crate::combat_sync::CombatSync,
+    linked: std::collections::BTreeMap<SheetOwner, linked::Linked>,
     epoch: u64,
     connected: bool,
     /// The campaign that `sync_turned_off` is about.
@@ -25,7 +29,7 @@ pub struct Party {
     /// The characters whose sheet sync the DM turned off here, by D&D Beyond ID: each stays off
     /// until they turn it on, and the others still sync, as the checkbox's words say (one
     /// sheet). Another campaign starts with none.
-    sync_turned_off: std::collections::BTreeSet<String>,
+    sync_turned_off: std::collections::BTreeSet<SheetOwner>,
     /// Sync was on when the connection ended, so it stopped. The rail says so.
     pub sync_stopped: bool,
     /// Open the combat sync control when the rail links here.
@@ -40,13 +44,6 @@ pub struct Party {
     rested: std::collections::BTreeMap<uuid::Uuid, uuid::Uuid>,
 }
 impl Party {
-    pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
-        self.by_hand.recover(drafts);
-        if self.campaign == drafts.campaign() && self.campaign.is_some() {
-            self.combat.recover_rest(drafts, "party");
-        }
-    }
-
     /// A read of the party is running. The rail shows a spinner beside Connected.
     pub fn busy(&self) -> bool {
         self.reader.loading()
@@ -57,65 +54,34 @@ impl Party {
         &mut self,
         ctx: &StateContext,
         epoch: u64,
-        campaign: Option<(uuid::Uuid, String, std::path::PathBuf)>,
+        campaign: Option<&splat_campaign::campaign::Campaign>,
         session: Option<Session>,
         visible: bool,
     ) {
         self.epoch = epoch;
         self.connected = session.is_some();
-        let local = campaign.as_ref().map(|(id, _, _)| *id);
+        let local = campaign.map(|c| c.id);
         if local != self.campaign {
+            // The window checkpoints the old campaign before leaving it.
             self.campaign = local;
+            self.linked.clear();
             self.sync_turned_off.clear();
+            self.sync_stopped = false;
         }
-        if !self.connected {
-            if self.combat.enabled {
-                self.sync_stopped = true;
-            }
-            self.combat.stop();
-        }
+        let campaign =
+            campaign.and_then(|c| Some((c.id, c.dndbeyond_campaign_id.clone()?, c.path.clone())));
         let wake = self.connected && campaign.is_some();
+        // Both sync and tick can take a roster reply.
+        let before = self.reader.revision.revision();
         self.reader.sync(ctx, epoch, campaign, self.connected);
         self.reader.on_page = visible;
         self.reader.tick(session.clone(), ctx);
+        if before != self.reader.revision.revision() {
+            self.refresh_sheet_names();
+        }
         self.tick_combat(ctx, session, visible);
         if wake {
             ctx.request_repaint_after(Duration::from_secs(1));
-        }
-    }
-
-    /// Combat sync for the selected character. Away from this page the reader keeps the sheet
-    /// current, so this runs only to finish what the DM changed here.
-    fn tick_combat(&mut self, ctx: &StateContext, session: Option<Session>, visible: bool) {
-        self.combat.keep_all_unsent();
-        let Some((id, campaign)) = self.reader.selected.clone().and_then(|id| {
-            if !self.reader.sheets.contains_key(&id) {
-                return None;
-            }
-            let campaign = self.reader.remote_campaign()?.to_owned();
-            Some((id, campaign))
-        }) else {
-            self.combat.stop();
-            return;
-        };
-        // The selected sheet's own choice: a sync left on for another sheet stops here.
-        let wanted = !self.sync_turned_off.contains(&id);
-        if session.is_some() && !self.combat.enabled && wanted {
-            self.combat.start();
-        } else if self.combat.enabled && !wanted {
-            self.combat.stop();
-        }
-        if self.combat.enabled {
-            self.sync_stopped = false;
-        }
-        if visible || self.combat.busy() || self.combat.pending_changes() {
-            self.combat.tick(ctx, session, self.epoch, &campaign, &id);
-        }
-        if self.combat.updated {
-            if let Some(record) = self.combat.record().cloned() {
-                self.take_read(id, record);
-            }
-            self.combat.updated = false;
         }
     }
 
@@ -178,65 +144,6 @@ impl Party {
                 .is_none_or(|run| self.rested.get(id) != Some(run))
         });
         self.tonight_from = from;
-    }
-
-    /// Why a sheet action for `id` cannot go now, from the Party page's sync of that sheet
-    /// while it is the selected one: a change on its way, a conflict, a read running.
-    pub fn sync_holds(&self, id: &str) -> Option<&'static str> {
-        if self.reader.selected.as_deref() != Some(id) {
-            return None;
-        }
-        if !self.combat.enabled {
-            return self
-                .unconfirmed()
-                .then_some("Turn on sync in Party to review the unsent changes.");
-        }
-        if self.combat.state() == crate::combat_sync::SyncState::Conflict {
-            Some("Settle the conflicts first.")
-        } else if self.combat.busy() {
-            Some("Wait for the current sheet read.")
-        } else if self.unconfirmed() {
-            Some("Wait until your changes reach D&D Beyond.")
-        } else {
-            None
-        }
-    }
-
-    /// `Sync this sheet with D&D Beyond`, ticked or cleared by the DM (the sync panel): the
-    /// selected sheet's sync stays off until they turn it on; the other sheets keep theirs.
-    pub fn set_combat_sync(&mut self, enabled: bool) {
-        let Some(id) = self.reader.selected.clone() else {
-            return;
-        };
-        if enabled {
-            self.sync_turned_off.remove(&id);
-        } else {
-            self.sync_turned_off.insert(id);
-        }
-        if enabled != self.combat.enabled {
-            self.combat.set_enabled(enabled);
-        }
-    }
-
-    /// Combat sync on this page found a conflict. The rail says so, wherever the DM is.
-    pub fn sync_conflict(&self) -> bool {
-        self.combat.enabled && self.combat.state() == crate::combat_sync::SyncState::Conflict
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn simulate_sheet_read(&mut self, max_hp: i64, sheet: &Value) {
-        let id = self
-            .reader
-            .selected
-            .as_deref()
-            .and_then(|id| id.parse().ok());
-        self.combat
-            .simulate_sheet(id.expect("a selected character"), max_hp, sheet);
-    }
-
-    /// A change made on this page has not reached D&D Beyond.
-    pub fn unconfirmed(&self) -> bool {
-        self.combat.pending_changes()
     }
 
     pub fn connected(&self) -> bool {

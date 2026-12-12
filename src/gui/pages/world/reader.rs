@@ -76,9 +76,20 @@ pub(super) fn render(
                 messages,
             );
         });
-    let footer = footer::render(lines, cx);
-    let body = render_reader(root, Host::World, (item, at), index, campaign, window, cx);
     let scroll = root.pages.world.jump.scroll(item.entry.id);
+    let footer = kit::messages::lines_in(
+        "world-footer",
+        &super::detail_scope(),
+        lines,
+        root.pages
+            .world
+            .jump
+            .footer_room(scroll.bounds().size.width),
+        window,
+        cx,
+        kit::messages::handler(cx, |root, press, _, cx| footer::pressed(root, press, cx)),
+    );
+    let body = render_reader(root, Host::World, (item, at), index, campaign, window, cx);
     let find = root.pages.world.jump.find.clone();
     let mut pane = kit::Pane::new(("world-reader", item.entry.id.as_u128() as u64))
         .flush()
@@ -156,6 +167,7 @@ impl Host {
 /// A reader's scroll columns and the heading a link asked it to show (`asked`).
 #[derive(Default)]
 pub(crate) struct Jump {
+    undo_widths: kit::messages::UndoWidths,
     connections: Option<Connections>,
     /// One scroll column for each note read lately, the last read at the end: a note opens at
     /// its top the first time and where the DM left it after that, whatever other notes did.
@@ -189,6 +201,15 @@ pub(crate) enum Field {
 const KEPT_SCROLLS: usize = 32;
 
 impl Jump {
+    /// Both readers keep the full name on a narrow Undo's hint and key path.
+    pub(crate) fn footer_room(&mut self, width: gpui::Pixels) -> kit::messages::Room<'_> {
+        self.undo_widths.frame();
+        kit::messages::Room {
+            width,
+            widths: &mut self.undo_widths,
+        }
+    }
+
     /// The scroll column of note `id`, made at its top when the note has none.
     pub(crate) fn scroll(&mut self, id: Uuid) -> gpui::ScrollHandle {
         if let Some(at) = self.scrolls.iter().position(|(note, _)| *note == id) {
@@ -553,7 +574,7 @@ fn entry_text(
                 Some(entry),
                 reading,
                 &item.entry.body,
-                crate::gui::pages::reader::entry::Source::of_item(item),
+                crate::gui::pages::reader::entry::Source::of_item(&index, at),
             )
         },
         links,
@@ -864,14 +885,17 @@ fn title_line(
         .gap_x(theme::L)
         .child(
             // The title and kind line, with the note's picture beside them when it has one.
-            div().max_w(theme::LIST_MEASURE).child(
-                crate::gui::pages::reader::entry::title_with_art(
-                    &facts.title,
-                    &facts.kind_line,
-                    Some(&item.entry),
-                    cx,
-                ),
-            ),
+            div()
+                .min_w_0()
+                .max_w_full()
+                .child(div().max_w(theme::LIST_MEASURE).child(
+                    crate::gui::pages::reader::entry::title_with_art(
+                        &facts.title,
+                        &facts.kind_line,
+                        Some(&item.entry),
+                        cx,
+                    ),
+                )),
         )
         .child(kit::wrapping_row().gap(theme::XS).children(actions))
         .into_any_element()

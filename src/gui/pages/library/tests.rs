@@ -1584,7 +1584,16 @@ fn stat_formats() {
     shell.click(&modifier);
     assert!(
         shell
-            .read(|root| crate::rolls::plain::preview_words(&root.ctx, "Slate Wolf", &[&dexterity]))
+            .read(|root| {
+                let reading = root.app.library.reading().unwrap();
+                let (owner, path) = reading.file();
+                let source = crate::rolls::RollSource::file(
+                    "Slate Wolf",
+                    owner.into(),
+                    crate::lookup::NoteFile::new(reading.id(), path),
+                );
+                crate::rolls::plain::preview_words(&root.ctx, &source, &[&dexterity])
+            })
             .is_some(),
         "the check was rolled for Slate Wolf"
     );
@@ -3120,6 +3129,30 @@ fn package_file_changed() {
     open_row(&mut shell, "Cinder Wolf · ");
     assert_eq!(open_name(&mut shell).as_deref(), Some("Cinder Wolf"));
     shell.capture("package-file-changed__01-package-before-disk-edit__1200x800");
+    shell.click("Bite");
+    let original = shell.attack_preview("Bite").expect("the package rolled");
+    // Quiet Harbor has not chosen this package, so read it there under Everything.
+    for (campaign, entries) in [
+        (crate::fixtures::QUIET_CAMPAIGN, "Everything"),
+        (crate::fixtures::CAMPAIGN, "Can use"),
+    ] {
+        shell.click_through(&["id:active-campaign", campaign]);
+        library(&mut shell);
+        scope(&mut shell, entries);
+        search(&mut shell, "Cinder Wolf");
+        open_row(&mut shell, "Cinder Wolf · ");
+        shell.expect_bounds("Bite", "the package is registered in both campaigns");
+        if campaign == crate::fixtures::QUIET_CAMPAIGN {
+            assert_eq!(
+                shell.attack_preview("Bite"),
+                None,
+                "this campaign has no roll"
+            );
+            shell.click("Bite");
+            assert_ne!(shell.attack_preview("Bite").unwrap(), original);
+        }
+    }
+    shell.expect_unclipped(&original);
     // 02: the file changed outside Splat; the window's focus reads it again.
     let path = package_folder(&mut shell).join("Creatures/Cinder Wolf.md");
     let before = std::fs::read_to_string(&path).unwrap();
@@ -3155,6 +3188,7 @@ fn package_file_changed() {
         reader_shows(&mut shell, "Cinder Bite"),
         "the reader lays out the renamed action"
     );
+    shell.expect_no_target(&original, "the old roll does not fit the changed action");
     let rows = || names_starting("Cinder Wolf");
     assert!(
         rows()
@@ -4006,6 +4040,38 @@ fn package_folder_copied() {
     shell.capture(
         "package-folder-copied__06-copied-package-registered-alongside-original__1200x800",
     );
+    // Same name, relative path and attack, in two different packages.
+    let [first, second] = ["Ashen Marches", "Ashen Reaches"].map(|package| {
+        rows.iter()
+            .find(|row| row.contains(package))
+            .unwrap()
+            .as_str()
+    });
+    shell.click_through(&[first, "Bite"]);
+    let bite = shell.attack_preview("Bite").expect("the original rolled");
+    shell.click(second);
+    shell.expect_bounds("Bite", "the copy has the same attack");
+    assert_eq!(
+        shell.attack_preview("Bite"),
+        None,
+        "the copy has not rolled"
+    );
+    shell.click("Bite");
+    let other = shell.attack_preview("Bite").expect("the copy rolled");
+    assert_ne!(bite, other);
+    shell.click(first);
+    shell.expect_unclipped(&bite);
+    shell.capture("package-folder-copied__06b-original-bite__1200x800");
+    shell.click("Dexterity +2");
+    shell.expect_unclipped("id:rail-preview");
+    assert_eq!(
+        shell.attack_preview("Bite"),
+        None,
+        "a new check replaces Bite"
+    );
+    shell.click(second);
+    shell.expect_unclipped(&other);
+    shell.capture("package-folder-copied__06c-copy-bite__1200x800");
     // 07: a file of the copy changed outside Splat: Undo package registration waits, and Use
     // the copy stays.
     let (entries, _) = splat::content::read_directory(&copied).unwrap();

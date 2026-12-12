@@ -425,6 +425,7 @@ pub struct PastRow {
 
 /// The ended run read in History.
 pub struct ReadRun {
+    pub id: uuid::Uuid,
     pub end_reason: String,
     /// Why it cannot go on, standing where Continue fight would be.
     pub not_last: Option<String>,
@@ -993,13 +994,18 @@ fn history_view(
                 .map(|past| {
                     let run = past.run;
                     let here = live.is_some_and(|live| live.id == run.id);
-                    let read = read.filter(|read| read.path == run.path).map(|read| {
-                        let not_last = read.not_last.map(|reason| {
-                            crate::encounter_run::continue_reason(reason, past.template.is_some())
+                    let read = read
+                        .filter(|read| read.path == run.path && Some(read.summary.id) == run.id)
+                        .map(|read| {
+                            let not_last = read.not_last.map(|reason| {
+                                crate::encounter_run::continue_reason(
+                                    reason,
+                                    past.template.is_some(),
+                                )
                                 .to_owned()
+                            });
+                            read_run(read.summary, blocked.filter(|_| !here), not_last)
                         });
-                        read_run(read.summary, blocked.filter(|_| !here), not_last)
-                    });
                     PastRow {
                         path: run.path.clone(),
                         name: run.encounter.clone(),
@@ -1065,6 +1071,7 @@ fn read_run(
         })
         .collect();
     ReadRun {
+        id: summary.id,
         end_reason: summary.end_reason.clone(),
         not_last,
         continue_blocked: blocked,
@@ -1418,9 +1425,8 @@ impl Encounters {
         if !self.reading.busy()
             && let (Some(snapshot), Some(draft)) = (&self.snapshot, self.draft.as_mut())
             && !draft.groups_read
-            && let Err(e) = draft.read_groups(&active.path, snapshot)
         {
-            self.fail(e);
+            draft.read_groups(&active.path, snapshot);
         }
         // A frame here follows an input (GPUI draws on a change), so the edit epoch moves.
         self.refresh_validation_error(true);

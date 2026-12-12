@@ -1,7 +1,7 @@
 //! What a note uses: the entries that its visible links and embeds can open, and the entries
 //! its reference fields name. A folder reading keeps each file's uses and an index of them by
 //! target (`Folder::users`), so "which notes use this entry" reads the index, never the notes.
-use super::links::{LinkText, RelativePath, names_of};
+use super::links::{LinkText, NOTE_LINK, RelativePath, names_of};
 use super::{Entry, Reference, Requirements, required_references};
 use uuid::Uuid;
 
@@ -70,7 +70,25 @@ pub fn of_file(text: &str, folder: &str, entry: Option<&Entry>) -> Vec<UseTarget
         .iter()
         .flat_map(|target| UseTarget::of_link(target))
         .collect();
-    for destination in markdown_destinations(text) {
+    let mut destinations = markdown_destinations(text);
+    // The reader also accepts whitespace, balanced parentheses and
+    // reference-style links. A definition alone is not a use.
+    if text.contains("]:") || text.contains("](") {
+        use pulldown_cmark::{Event, Parser, Tag};
+        destinations.extend(
+            Parser::new(&without_comments(text)).filter_map(|event| match event {
+                Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
+                    Some(dest_url.into_string())
+                }
+                _ => None,
+            }),
+        );
+    }
+    for destination in destinations {
+        if let Some(note) = destination.strip_prefix(NOTE_LINK) {
+            targets.extend(UseTarget::of_link(note));
+            continue;
+        }
         let Some(link) = RelativePath::of(&destination) else {
             continue;
         };
@@ -252,5 +270,13 @@ mod tests {
             "an event's link is no use of a note named Timeline"
         );
         assert_eq!(targets.len(), 8, "{targets:?}");
+        let targets = of_file(
+            "[by name](<splat-note:Ash Wolf>) and [by file][den].\n\n[den]: ../Caves/Den.md\n[secret]: ../Hidden.md",
+            "Hills",
+            None,
+        );
+        assert!(targets.contains(&UseTarget::Name("ash wolf".into())));
+        assert!(targets.contains(&UseTarget::Name("caves/den".into())));
+        assert!(!targets.contains(&UseTarget::Name("hidden".into())));
     }
 }

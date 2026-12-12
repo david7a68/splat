@@ -1,7 +1,6 @@
 //! Markdown note syntax shared by the app and saved data readers.
 
-/// A Markdown link to another note.
-pub const NOTE_LINK: &str = "splat-note:";
+pub use splat_content::content::links::NOTE_LINK;
 
 /// The frontmatter block with its fences, and the body after it. Line endings are not words: each
 /// line may end in `\n`, `\r\n` or a lone `\r`, so a file whose opening fence ends in `\r\n`

@@ -684,7 +684,7 @@ fn read_body(
     let source = Source {
         path: view.origin.path.clone(),
         owner: view.origin.owner.clone(),
-        builtin: view.origin.builtin,
+        folder: Some(crate::lookup::Folder::from(&view.key.0)),
     };
     let owner = ElementId::Name(format!("library-body-{}", view.note).into());
     let reader = EntryView::new(

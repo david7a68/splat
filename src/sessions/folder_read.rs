@@ -79,6 +79,7 @@ enum Found {
         note: Note,
         mentions: Vec<String>,
         labels: Vec<(String, String)>,
+        listed: std::collections::BTreeSet<String>,
         plans: Arc<[PlanForm]>,
     },
     /// A file that cannot be read as a session note: its bytes are not text (`mentions` is
@@ -535,6 +536,14 @@ impl SessionFolder {
         }
     }
 
+    /// Only a list item that starts with the event counts as recorded rewards.
+    pub fn lists_event(&self, id: Uuid, event: &str) -> Option<bool> {
+        let Found::Note { listed, .. } = &self.files.get(self.rows.get(&id)?)?.found else {
+            return None;
+        };
+        Some(listed.contains(event))
+    }
+
     /// The editable Timeline links as last read. A change of alias alone also
     /// changes `Found`, so the offer follows even when the event ids stay the same.
     pub fn labels_of(&self, id: Uuid) -> &[(String, String)] {
@@ -637,6 +646,7 @@ fn found_in(
                 note,
                 mentions,
                 labels: timeline_labels(&body),
+                listed: super::listed_references(&body),
                 plans: plan_forms(&text),
             },
             Some(body),

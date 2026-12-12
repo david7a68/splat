@@ -192,7 +192,7 @@ pub(super) fn section(out: &mut Out<'_>, title: &str) {
 
 fn roll(out: &Out<'_>, id: &str, label: &str, link: RollLink) -> kit::Button {
     let ctx = out.ctx.clone();
-    let entry = out.name.clone();
+    let entry = out.text.rolls.clone();
     out.keyboard(id)
         .quiet(parts::child(&out.id, id.to_owned()), label)
         .density(Density::Read)
@@ -265,7 +265,7 @@ pub(super) fn head(out: &mut Out<'_>, entry: &Entry, values: &RunValues) {
         let label = format!("{name} {}", crate::design::signed(bonus));
         let ctx = out.ctx.clone();
         let press = RollLink::d20(D20::Check, bonus, name);
-        let entry_name = out.name.clone();
+        let source = out.text.rolls.clone();
         let target = kit::h_flex()
             .id(parts::child(&out.id, ability))
             .w_full()
@@ -285,7 +285,7 @@ pub(super) fn head(out: &mut Out<'_>, entry: &Entry, values: &RunValues) {
             .on_click(move |_, window, _| {
                 if let Some(ctx) = &ctx {
                     let m = window.modifiers();
-                    rolls::ask_pressed(ctx, &entry_name, &press, m.shift, m.control || m.platform);
+                    rolls::ask_pressed(ctx, &source, &press, m.shift, m.control || m.platform);
                     window.refresh();
                 }
             });
@@ -456,7 +456,7 @@ pub(super) fn actions(out: &mut Out<'_>, tiles: &[(Option<usize>, Chip)]) {
         let id = out.next_id("action");
         let name = view.name;
         paragraph(out, &chip.text.clone().into());
-        let entry = out.name.clone();
+        let entry = out.text.rolls.clone();
         let pressed = chip.link.clone();
         let host = ctx.clone();
         let c = colors();
@@ -723,7 +723,7 @@ fn expanded_spell(out: &mut Out<'_>, id: &str, spell: &SpellTile) {
         };
         let link = chip.link.clone();
         let occurrence = chip.spell_occurrence;
-        let entry = out.name.clone();
+        let entry = out.text.rolls.clone();
         let key = format!("{id}-arm");
 
         rolls = rolls.child(

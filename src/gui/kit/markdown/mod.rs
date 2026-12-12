@@ -56,6 +56,7 @@ use crate::gui::theme::{
     READER_MEASURE, S, Type, TypeExt, XL, XS, colors,
 };
 pub use crate::markdown_view::LinkTarget;
+use crate::rolls::RollSource;
 use crate::state_context::{Key, StateContext};
 use controls::{Change, ControlId};
 use gpui::{
@@ -111,6 +112,7 @@ pub type OnNote = Rc<dyn Fn(&Destination, &mut Window, &mut App)>;
 /// Where a press on a link goes: the host's handlers and the app's state context.
 #[derive(Clone, Default)]
 struct Follow {
+    roll_source: Option<RollSource>,
     on_link: Option<OnLink>,
     on_target: Option<OnTarget>,
     on_note: Option<OnNote>,
@@ -193,6 +195,7 @@ pub struct Markdown {
     /// The pane's side of its typed jump to a heading (`lands`).
     landing: Option<Landing>,
     entry: Option<SharedString>,
+    roll_source: Option<RollSource>,
     /// The blocks the caller manages (`managed`).
     managed: Option<splat_content_ui::note_editor::Managed>,
     /// The find whose matches the document marks (`find`).
@@ -459,6 +462,7 @@ impl Markdown {
             jump: None,
             landing: None,
             entry: None,
+            roll_source: None,
             find: None,
             replace: None,
             embedded_in: Rc::from([]),
@@ -714,10 +718,15 @@ impl Markdown {
         on_target(&LinkTarget)
     );
 
-    /// The entry whose words these are: a dice link's preview roll is kept under its name, so
-    /// the result shows under this entry whichever reader was drawn last.
+    /// The name a dice link shows in the rail.
     pub fn entry(mut self, name: impl Into<SharedString>) -> Self {
         self.entry = Some(name.into());
+        self
+    }
+
+    /// An entry's Markdown, numbers and tiles share one preview.
+    pub(crate) fn roll_source(mut self, source: RollSource) -> Self {
+        self.roll_source = Some(source);
         self
     }
 
@@ -2077,6 +2086,7 @@ impl RenderOnce for Markdown {
             table_width,
             file: self.file.clone(),
             follow: Follow {
+                roll_source: self.roll_source.clone(),
                 on_link: self.on_link.clone(),
                 on_target: self.on_target.clone(),
                 on_note: self.on_note.clone(),
@@ -2832,7 +2842,7 @@ struct Draw {
     on_table: Option<OnTable>,
     destinations: Option<Resolve>,
     ctx: Option<StateContext>,
-    /// The entry a dice link's preview roll is kept under (`Markdown::entry`).
+    /// The name a dice link shows in the rail (`Markdown::entry`).
     entry: Option<SharedString>,
     /// The notes shown around this document's embeds, this document last
     /// (`parse::Inputs::embeds`).
@@ -4354,7 +4364,7 @@ fn warning(words: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// Where a pressed link is: the note it is in, and the entry its rolls are kept under.
+/// The file a link resolves from and the name its dice show in the rail.
 #[derive(Clone, Copy)]
 struct From<'a> {
     file: Option<&'a NoteFile>,
@@ -4448,16 +4458,29 @@ fn follow(
         }
         LinkTarget::Roll(link) => {
             if let Some(ctx) = ctx {
-                // The roll is named at the press, so the reader drawn last does not decide.
-                let entry = from.entry.map(|name| name.as_ref()).or_else(|| {
-                    std::path::Path::new(from.file?.path())
-                        .file_stem()?
-                        .to_str()
+                // Entry readers supply their own source. A plain document or an embed
+                // belongs to the campaign file it shows.
+                let source = handlers.roll_source.clone().unwrap_or_else(|| {
+                    let name = from
+                        .entry
+                        .map(|name| name.as_ref())
+                        .or_else(|| {
+                            std::path::Path::new(from.file?.path())
+                                .file_stem()?
+                                .to_str()
+                        })
+                        .unwrap_or("Note");
+                    match from.file {
+                        Some(file) => {
+                            RollSource::file(name, crate::lookup::Folder::Campaign, file.clone())
+                        }
+                        None => RollSource::text(name),
+                    }
                 });
                 let keys = window.modifiers();
                 crate::rolls::ask_pressed(
                     ctx,
-                    entry.unwrap_or("Note"),
+                    &source,
                     link,
                     keys.shift,
                     keys.control || keys.platform,

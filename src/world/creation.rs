@@ -1,0 +1,688 @@
+//! New and Save NPC have one result per note in this window. Both readers show it.
+//! The background reader checks links. The window still owns the ticket,
+//! the drafts and the decision to remove the file when the check comes back.
+use super::{FooterAct, MadeNote, Reader, ReaderFault, Stamp, SuggestedPlace};
+use crate::{
+    design::{
+        Results,
+        outcome::{Done, FaultMessage, Messages, PaneFrame, Verb},
+        results::{self, Ticket},
+    },
+    lookup::{ContentIndex, GeneratedCard, Item},
+    persistence::Campaign,
+    state_context::StateContext,
+};
+use splat_content::content::{
+    self,
+    uses::{self, UseTarget},
+};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, mpsc},
+};
+use uuid::Uuid;
+
+/// Restore a saved card where it came from, including its proposed parent in World.
+pub enum SavedCard {
+    World(GeneratedCard, Option<Arc<SuggestedPlace>>),
+    Lookup(GeneratedCard),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Owner {
+    campaign: Uuid,
+    note: Uuid,
+}
+
+results::result_scope!(Owner, campaign: Uuid);
+
+struct Creation {
+    owner: Owner,
+    root: PathBuf,
+    made: MadeNote,
+    stamp: Option<Stamp>,
+    card: Option<SavedCard>,
+}
+
+impl results::Kept for Creation {
+    type Owner = Owner;
+    const ENDS: results::Ends = results::Ends::UNDO_WHILE_FILES_MATCH;
+    fn owner(&self) -> Owner {
+        self.owner
+    }
+}
+
+impl Creation {
+    fn belongs_to(&self, campaign: &Campaign) -> bool {
+        self.owner.campaign == campaign.id && self.root == campaign.path
+    }
+
+    // An intervening write ends this action, even if a second write restored
+    // exactly the same bytes (notably a plain note recreated at the same path).
+    fn unchanged(&self) -> bool {
+        self.stamp.is_some() && self.stamp == Stamp::of(&self.root.join(&self.made.relative))
+    }
+}
+
+#[derive(Default)]
+struct Slot {
+    result: Results<Owner, Creation>,
+    checked: Option<(u64, u64)>,
+    error: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Creations {
+    by_note: HashMap<Owner, Slot>,
+    checking: Option<Checking>,
+}
+
+struct Checking {
+    owner: Owner,
+    ticket: Ticket,
+    answer: mpsc::Receiver<Result<Checked, String>>,
+}
+
+struct Checked {
+    target: Target,
+    sessions: Option<PathBuf>,
+    seen: HashMap<PathBuf, Stamp>,
+}
+
+// Only the check and a successful press walk these folders. Comparing at the
+// press alone would miss a new link while the answer waits for the next frame.
+fn seen(root: &Path, sessions: Option<&Path>) -> HashMap<PathBuf, Stamp> {
+    let mut files = HashMap::new();
+    // Only Markdown can supply a reference or a second copy of this note.
+    for folder in std::iter::once(root).chain(sessions) {
+        let _ = content::walk_files(folder, &mut |file| {
+            if let Ok(path) = file
+                && content::is_note_file(&path)
+                && let Some(stamp) = Stamp::of(&path)
+            {
+                files.insert(path, stamp);
+            }
+        });
+    }
+    files
+}
+
+/// A draft can belong to the new file or link to it from another file. Ask
+/// about both with the same names, paths and ids as the folder's use index.
+pub struct Target {
+    pub id: Uuid,
+    pub path: String,
+    targets: Vec<UseTarget>,
+    locations: std::collections::HashSet<String>,
+}
+
+impl Target {
+    fn of(entry: &content::Entry, index: &ContentIndex) -> Self {
+        // Where links a unique name or alias. A template can supply aliases.
+        let locations = ContentIndex::location_names(entry)
+            .map(str::to_lowercase)
+            .filter(|name| {
+                index
+                    .place_named(name)
+                    .is_some_and(|place| place.id == entry.id)
+            })
+            .collect();
+        Self {
+            locations,
+            id: entry.id,
+            path: entry.path.clone(),
+            targets: UseTarget::of_entry(entry),
+        }
+    }
+
+    pub fn at_place(&self, words: &str) -> bool {
+        !self.locations.is_empty() && self.locations.contains(&words.trim().to_lowercase())
+    }
+
+    pub fn linked(&self, path: &str, words: &str) -> bool {
+        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        uses::of_file(words, folder, None)
+            .iter()
+            .any(|target| self.targets.contains(target))
+    }
+
+    /// Status, Log and answer drafts keep the note ID. A relative link
+    /// starts in that note's folder, even after the DM leaves the editor.
+    pub fn in_entry(&self, index: Option<&ContentIndex>, id: Uuid, words: &str) -> bool {
+        let path = index.and_then(|index| {
+            let at = index.position(id)?;
+            Some(index.items[at].entry.path.as_str())
+        });
+        id == self.id || self.linked(path.unwrap_or_default(), words)
+    }
+
+    /// A source editor can change an id or a reference before the note parses.
+    pub fn source(&self, path: &str, words: &str) -> bool {
+        path == self.path
+            || words.contains(&self.id.to_string())
+            || self.linked(path, words)
+            || content::Entry::parse(path, words).is_ok_and(|entry| self.world_link(&entry))
+    }
+
+    // World fields also accept a bare name or UUID without [[brackets]].
+    fn world_link(&self, entry: &content::Entry) -> bool {
+        content::formats::WORLD_REFERENCES
+            .into_iter()
+            .filter_map(|key| super::world_field(entry, key))
+            .chain(super::part_of(entry))
+            .any(|value| self.field(value))
+    }
+
+    pub fn field(&self, value: &serde_yaml_ng::Value) -> bool {
+        super::reference(value).is_some_and(|r| self.targets.contains(&UseTarget::of_reference(&r)))
+            || value
+                .as_str()
+                .or_else(|| value.get("link")?.as_str())
+                .is_some_and(|raw| {
+                    UseTarget::of_link(raw)
+                        .iter()
+                        .any(|key| self.targets.contains(key))
+                        || (raw.contains("[[") && self.linked("", raw))
+                })
+    }
+
+    fn check_folder(&self, root: &Path, own_folder: bool) -> Result<(), String> {
+        let folder = content::read_folder(root)?;
+        let other = |path: &str| !own_folder || path != self.path;
+        if own_folder
+            && folder
+                .note(&self.path)
+                .map_or_else(|| super::note_id(&self.path), |note| note.id)
+                != self.id
+        {
+            return Err(format!(
+                "{} no longer holds this note. The file stays.",
+                self.path
+            ));
+        }
+        for entry in folder
+            .entries
+            .iter()
+            .chain(folder.broken())
+            .filter(|entry| other(&entry.path))
+        {
+            if entry.id == self.id {
+                return Err(format!(
+                    "{} is a second copy of this note. Both files stay.",
+                    entry.path
+                ));
+            }
+            if self.world_link(entry) {
+                return Err(linked_by(&entry.path));
+            }
+        }
+        // A bad field can be omitted from a readable note. Check the source
+        // for this id without making every unrelated bad field block Undo.
+        let id = self.id.to_string();
+        for path in folder
+            .errors
+            .iter()
+            .map(|error| error.path.as_str())
+            .chain(
+                folder
+                    .entries
+                    .iter()
+                    .filter(|entry| !entry.flags.is_empty())
+                    .map(|entry| entry.path.as_str()),
+            )
+            .chain(folder.users(&UseTarget::Anything))
+            .filter(|path| other(path))
+        {
+            let Some(text) = folder.text(path) else {
+                return Err(format!("Splat could not check {path}. The note stays."));
+            };
+            if content::file_id(text).named() == Some(self.id) || text.contains(&id) {
+                return Err(format!("{path} may use this note. Check that file first."));
+            }
+        }
+        if let Some(path) = self
+            .targets
+            .iter()
+            .flat_map(|target| folder.users(target))
+            .find(|path| other(path))
+        {
+            return Err(linked_by(path));
+        }
+        Ok(())
+    }
+
+    fn check(self, campaign: &Campaign) -> Result<Checked, String> {
+        let root = &campaign.path;
+        let folder = crate::session_notes::folder(campaign)
+            .unwrap_or_else(|_| root.join(crate::session_notes::DEFAULT_FOLDER));
+        let sessions = (!folder.starts_with(root)).then(|| folder.clone());
+        let seen = seen(root, sessions.as_deref());
+        self.check_folder(root, true)?;
+        if let Some(folder) = &sessions {
+            self.check_folder(folder, false)?;
+        }
+        // Where is written as plain text, so it is absent from the Markdown link index.
+        if !self.locations.is_empty()
+            && let Ok(text) = std::fs::read_to_string(folder.join(super::timeline::FILE))
+            && let Ok(events) = super::timeline::parse(&text)
+            && events.iter().any(|event| self.at_place(&event.place))
+        {
+            return Err(linked_by(super::timeline::FILE));
+        }
+        Ok(Checked {
+            target: self,
+            sessions,
+            seen,
+        })
+    }
+}
+
+const CHANGED: &str = "A file changed during the check. The note stays. Try Undo again.";
+
+fn linked_by(path: &str) -> String {
+    format!("{path} links to this note. Remove the link first.")
+}
+
+impl Creations {
+    pub fn record(&mut self, campaign: &Campaign, made: MadeNote, card: Option<SavedCard>) -> Uuid {
+        let owner = Owner {
+            campaign: campaign.id,
+            note: made.id,
+        };
+        let mut slot = Slot::default();
+        slot.result.record(Creation {
+            owner,
+            root: campaign.path.clone(),
+            stamp: Stamp::of(&campaign.path.join(&made.relative)),
+            made,
+            card,
+        });
+        self.by_note.insert(owner, slot);
+        owner.note
+    }
+
+    pub fn messages<'f>(
+        &mut self,
+        frame: &'f PaneFrame,
+        messages: &mut Messages<'f, FooterAct>,
+        item: &Item,
+        index: &ContentIndex,
+        reader: &Reader,
+    ) {
+        let Some(campaign) = index.campaign.as_ref().filter(|_| item.is_campaign_file()) else {
+            return;
+        };
+        let owner = Owner {
+            campaign: campaign.id,
+            note: item.entry.id,
+        };
+        let Some(slot) = self.by_note.get_mut(&owner) else {
+            return;
+        };
+        let check = (index.generation(), reader.texts().writes());
+        if slot.checked != Some(check)
+            && self
+                .checking
+                .as_ref()
+                .is_none_or(|pending| pending.owner != owner)
+        {
+            slot.checked = Some(check);
+            slot.result.disk_changed(|creation| creation.unchanged());
+            if slot.result.is_empty() {
+                self.by_note.remove(&owner);
+                return;
+            }
+        }
+        if let Some(shown) = slot.result.get(&owner)
+            && shown.value().belongs_to(campaign)
+            && shown.value().made.relative == item.entry.path
+        {
+            messages.kept(shown.outcome(frame, |creation| {
+                let done = Done::new(Verb::Make, &creation.made.name)
+                    .undo(FooterAct::UndoCreation(owner.note));
+                if self.checking.is_some() {
+                    done.undo_blocked(crate::sentence!("Checking notes for links."))
+                        .into()
+                } else {
+                    done.into()
+                }
+            }));
+            if let Some(words) = &slot.error {
+                messages.outcome(FaultMessage::new(&ReaderFault::Action(words.clone())));
+            }
+        }
+    }
+
+    pub fn press(&mut self, note: Uuid, ticket: Ticket, index: &ContentIndex, ctx: &StateContext) {
+        if self.checking.is_some() {
+            return;
+        }
+        let Some(campaign) = &index.campaign else {
+            return;
+        };
+        let owner = Owner {
+            campaign: campaign.id,
+            note,
+        };
+        let Some(slot) = self.by_note.get_mut(&owner) else {
+            return;
+        };
+        let Some(shown) = slot.result.get_by(&ticket) else {
+            return;
+        };
+        let creation = shown.value();
+        if !creation.belongs_to(campaign) {
+            return;
+        }
+        let Some(at) = index
+            .at_file(note, &creation.made.relative)
+            .filter(|&at| index.items[at].is_campaign_file())
+        else {
+            slot.error =
+                Some("Splat cannot find this note. Reload from disk and try again.".into());
+            return;
+        };
+        let target = Target::of(&index.items[at].entry, index);
+        let campaign = campaign.clone();
+        let made = creation.made.clone();
+        slot.error = None;
+        self.checking = Some(Checking {
+            owner,
+            ticket,
+            answer: ctx.background(move || {
+                super::made_unchanged(&campaign.path, &made)?;
+                target.check(&campaign)
+            }),
+        });
+    }
+
+    /// Consume only the pressed ticket, and only after checking the open campaign,
+    /// both readers and any work started while the folder was being read.
+    pub fn poll(
+        &mut self,
+        active: Option<&Campaign>,
+        readers: [&Reader; 2],
+        index: Option<&ContentIndex>,
+        other_draft: impl FnOnce(&Target) -> bool,
+    ) -> Option<(Uuid, Option<SavedCard>)> {
+        let checking = self.checking.as_ref()?;
+        let checked = match checking.answer.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err("The check stopped. Try Undo again.".into())
+            }
+            Ok(result) => result,
+        };
+        let Checking { owner, ticket, .. } = self.checking.take()?;
+        let slot = self.by_note.get_mut(&owner)?;
+        match slot.result.undo_by(ticket, |creation| {
+            let checked = checked?;
+            let target = &checked.target;
+            if !active.is_some_and(|campaign| creation.belongs_to(campaign))
+                || !creation.unchanged()
+            {
+                return Err(super::made_changed(&creation.made));
+            }
+            // Both readers share the note bodies. Their forms and Log lines are separate.
+            if readers[0].texts().protects(target, owner.campaign)
+                || readers
+                    .iter()
+                    .any(|reader| reader.protects(target, owner.campaign, index))
+                || other_draft(target)
+            {
+                return Err(format!(
+                    "“{}” stays because you have unsaved changes. Save or discard them first.",
+                    creation.made.name
+                ));
+            }
+            if checked.seen != seen(&creation.root, checked.sessions.as_deref()) {
+                return Err(CHANGED.into());
+            }
+            super::unmake(&creation.root, &creation.made)
+        }) {
+            Ok((creation, ())) => {
+                self.by_note.remove(&owner);
+                Some((owner.note, creation.card))
+            }
+            Err(results::ByTicket::Failed(words)) => {
+                slot.error = Some(words);
+                None
+            }
+            Err(results::ByTicket::Gone) => None,
+        }
+    }
+
+    pub fn checking(&self) -> bool {
+        self.checking.is_some()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait(&mut self) {
+        if let Some(check) = &mut self.checking {
+            crate::state_context::wait_for_answer(&mut check.answer);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "the outside edits and sync copies under test"
+    )]
+    use super::*;
+    use crate::world::{WorldType, create_made, texts::Place};
+    use std::fs;
+
+    struct Trial {
+        _dir: tempfile::TempDir,
+        campaign: Campaign,
+        owner: Owner,
+        made: MadeNote,
+        index: ContentIndex,
+        creations: Creations,
+        world: Reader,
+        lookup: Reader,
+    }
+
+    impl Trial {
+        fn new(kind: &WorldType) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
+            let made = create_made(&campaign, "Rook", kind, "").unwrap();
+            let owner = Owner {
+                campaign: campaign.id,
+                note: made.id,
+            };
+            let mut creations = Creations::default();
+            creations.record(&campaign, made.clone(), None);
+            let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+            let world = Reader::default();
+            let mut lookup = Reader::default();
+            lookup.use_texts_of(&world);
+            Self {
+                _dir: dir,
+                campaign,
+                owner,
+                made,
+                index,
+                creations,
+                world,
+                lookup,
+            }
+        }
+
+        fn path(&self) -> PathBuf {
+            self.campaign.path.join(&self.made.relative)
+        }
+
+        fn start(&mut self) {
+            let ticket = self.creations.by_note[&self.owner]
+                .result
+                .get(&self.owner)
+                .unwrap()
+                .ticket_for_caller_test();
+            self.creations
+                .press(self.owner.note, ticket, &self.index, &StateContext::new());
+            assert!(self.creations.checking());
+            self.creations.wait();
+        }
+
+        fn finish(&mut self) -> Option<Uuid> {
+            let result = self.creations.poll(
+                Some(&self.campaign),
+                [&self.world, &self.lookup],
+                Some(&self.index),
+                |_| false,
+            );
+            assert!(!self.creations.checking());
+            result.map(|(id, _)| id)
+        }
+
+        fn refused(&mut self, why: &str) {
+            assert_eq!(self.finish(), None, "should keep the file because of {why}");
+            let words = self.creations.by_note[&self.owner]
+                .error
+                .as_deref()
+                .unwrap();
+            assert!(words.contains(why), "{words} does not name {why}");
+        }
+    }
+
+    #[test]
+    fn a_fresh_check_reads_links_and_duplicates_added_after_the_index() {
+        let mut trial = Trial::new(&WorldType::NPC);
+        let id = trial.made.id;
+        let other = trial.campaign.path.join("Sessions/Outside.md");
+        fs::create_dir_all(other.parent().unwrap()).unwrap();
+        for words in [
+            "[[Rook#Log|the captain]]".into(),
+            "![[NPCs/Rook]]".into(),
+            format!("[[{id}|someone]]"),
+            "[Captain](../NPCs/Rook.md)".into(),
+            "[Captain]( ../NPCs/Rook.md )".into(),
+            "[Captain](<splat-note:Rook>)".into(),
+            "See [Captain][watch].\n\n[watch]: ../NPCs/Rook.md".into(),
+            format!(
+                "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Gate\nsplat_type: npc\nsplat_home: Rook\n---\n",
+                Uuid::new_v4()
+            ),
+            format!(
+                "---\nsplat_schema: 2\nsplat_id: {}\nsplat_kind: world\nsplat_name: Gate\nsplat_type: npc\nsplat_home: {{ id: {id} }}\n---\n",
+                Uuid::new_v4()
+            ),
+            trial.made.text.clone(),
+            format!("---\nsplat_id: {id}\nsplat_kind: [\n---\n"),
+        ] {
+            fs::write(&other, &words).unwrap();
+            trial.start();
+            assert_eq!(trial.finish(), None, "a dependency must keep Rook: {words}");
+            let refusal = trial.creations.by_note[&trial.owner]
+                .error
+                .as_deref()
+                .unwrap();
+            assert!(refusal.contains("Outside.md"), "{refusal}");
+            assert_eq!(fs::read_to_string(trial.path()).unwrap(), trial.made.text);
+            assert_eq!(fs::read_to_string(&other).unwrap(), words);
+        }
+        fs::write(&other, "Other words. `[[Rook]]`").unwrap();
+        trial.start();
+        fs::write(trial.campaign.path.join("portrait.png"), b"new image").unwrap();
+        assert_eq!(trial.finish(), Some(id));
+        assert!(!trial.path().exists());
+        assert_eq!(
+            fs::read_to_string(other).unwrap(),
+            "Other words. `[[Rook]]`"
+        );
+    }
+
+    #[test]
+    fn a_link_or_copy_arriving_after_the_check_keeps_both_notes() {
+        let mut trial = Trial::new(&WorldType::NPC);
+        let other = trial.campaign.path.join("Other.md");
+        for words in ["[[Rook]]".to_owned(), trial.made.text.clone()] {
+            fs::write(&other, "Not yet").unwrap();
+            trial.start();
+            fs::write(&other, &words).unwrap();
+            trial.refused(CHANGED);
+            assert_eq!(fs::read_to_string(&other).unwrap(), words);
+            assert_eq!(fs::read_to_string(trial.path()).unwrap(), trial.made.text);
+        }
+    }
+
+    #[test]
+    fn changed_moved_or_replaced_files_stay_even_at_the_original_path() {
+        for kind in [WorldType::NONE, WorldType::NPC] {
+            let mut trial = Trial::new(&kind);
+            let path = trial.path();
+            let moved = trial.campaign.path.join("Moved.md");
+            let changed = trial.made.text.replace('\n', "\r\n");
+            fs::write(&path, &changed).unwrap();
+            trial.start();
+            trial.refused("changed or moved");
+            assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+            fs::rename(&path, &moved).unwrap();
+            trial.start();
+            trial.refused("changed or moved");
+            assert!(!path.exists());
+            assert_eq!(fs::read_to_string(&moved).unwrap(), changed);
+            fs::write(&path, &trial.made.text).unwrap();
+            fs::remove_file(&moved).unwrap();
+            trial.start();
+            trial.refused("changed or moved");
+            assert_eq!(fs::read_to_string(&path).unwrap(), trial.made.text);
+        }
+    }
+
+    #[test]
+    fn the_answer_belongs_to_the_pressed_receipt() {
+        let mut trial = Trial::new(&WorldType::NONE);
+        trial.start();
+        fs::remove_file(trial.path()).unwrap();
+        let made = create_made(&trial.campaign, "Rook", &WorldType::NONE, "").unwrap();
+        trial.creations.record(&trial.campaign, made, None);
+        assert_eq!(trial.finish(), None);
+        assert!(trial.path().exists());
+        trial.start();
+        assert_eq!(trial.finish(), Some(trial.made.id));
+    }
+
+    #[test]
+    fn both_readers_protect_work_started_while_the_check_ran() {
+        let mut trial = Trial::new(&WorldType::NPC);
+        let campaign = trial.campaign.id;
+        let id = trial.made.id;
+        let other = create_made(&trial.campaign, "Other", &WorldType::NPC, "")
+            .unwrap()
+            .id;
+        trial.index = ContentIndex::load(&[], Some(&trial.campaign)).unwrap();
+        trial.start();
+        trial.lookup.open_log(campaign, id, "Rook", "Keep this");
+        trial.refused("unsaved");
+        assert!(trial.lookup.unsaved(id));
+        trial.lookup.discard_log(campaign, id, "Keep this");
+        trial.start();
+        trial
+            .world
+            .open_log(campaign, other, "Other", "See [[Rook]]");
+        trial.refused("unsaved");
+        trial.start();
+        trial
+            .world
+            .set_log_words(campaign, other, "See [the captain](../NPCs/Rook.md)");
+        trial.refused("unsaved");
+        trial
+            .world
+            .set_log_words(campaign, other, "A separate edit");
+        trial.start();
+        let item = &trial.index.items[trial.index.position(id).unwrap()];
+        let texts = trial.lookup.texts();
+        texts.view(&trial.campaign, item, Place::Lookup).unwrap();
+        texts.edited(campaign, id, Place::Lookup, "Keep this too");
+        trial.refused("unsaved");
+        assert!(trial.lookup.texts().unsaved_at(id, Place::Lookup));
+        assert!(trial.world.unsaved(other));
+        assert_eq!(fs::read_to_string(trial.path()).unwrap(), trial.made.text);
+    }
+}

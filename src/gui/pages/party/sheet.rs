@@ -5,6 +5,7 @@ use crate::gui::theme::{
     Density, ICON_SLOT, L, LIST_MEASURE, M, MIN_TARGET, READER_MEASURE, S, Type, XS, colors,
 };
 use crate::gui::{SplatRoot, icons};
+use crate::rolls::RollSource;
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*, px,
@@ -106,10 +107,10 @@ pub(super) fn view(
         column = column.child(sync_heading(root, cx));
     }
     let mut body = kit::v_flex().pt(S).pr(S).pb(L);
-    if editing {
+    if editing && let Some(owner) = root.app.party.selected_owner() {
         body = body.child(super::sync_editor::panel(
-            super::sync_editor::Host::Party,
-            Some(&root.app.party.combat),
+            super::sync_editor::Host::Party(owner),
+            root.app.party.combat(),
             window,
             cx,
         ));
@@ -193,12 +194,12 @@ fn scope() -> kit::UndoScope {
 }
 
 fn sync_footer(root: &SplatRoot, connected: bool, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
-    if !connected {
+    let Some(owner) = root.app.party.selected_owner().filter(|_| connected) else {
         return Vec::new();
-    }
+    };
     super::sync_editor::result(
-        super::sync_editor::Host::Party,
-        Some(&root.app.party.combat),
+        super::sync_editor::Host::Party(owner),
+        root.app.party.combat(),
         &scope(),
         cx,
     )
@@ -208,7 +209,11 @@ fn sync_footer(root: &SplatRoot, connected: bool, cx: &mut Context<SplatRoot>) -
 /// pane until the DM closes it or chooses a page.
 fn sync_heading(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     use splat_party::combat_sync::SyncState;
-    let state = root.app.party.combat.state();
+    let state = root
+        .app
+        .party
+        .combat()
+        .map_or(SyncState::Off, |sync| sync.state());
     let mut status = kit::Status::of(&crate::encounter_run::view::sync_status(state));
     let word = match state {
         SyncState::Off => "Off",
@@ -378,8 +383,8 @@ fn numeral(
             crate::design::signed(bonus),
             Type::Numeral,
             link(bonus),
+            RollSource::sheet(record),
         )
-        .entry(record.definition.splat_name.clone())
         .roller(reader.roller)
         .into_any_element(),
         None => kit::text(Type::Numeral, colors().text, "—")
@@ -451,9 +456,9 @@ fn overview(
                     value,
                     Type::Numeral,
                     d20(D20::Check, bonus, ability),
+                    RollSource::sheet(record),
                 )
                 .score(label)
-                .entry(record.definition.splat_name.clone())
                 .roller(reader.roller)
                 .into_any_element(),
                 None => tile(label, value),
@@ -990,7 +995,6 @@ fn attack_tiles(
     else {
         return (0, div().into_any_element());
     };
-    let name = &record.definition.splat_name;
     // Number before filtering so a tile retains its position in the full list.
     let chips: Vec<_> = attacks
         .into_iter()
@@ -1016,7 +1020,7 @@ fn attack_tiles(
     let tiles = tiles::tile_row(
         &"party-attack-tiles".into(),
         Some(&ctx),
-        name,
+        &RollSource::sheet(record),
         (presses, Vec::new()),
         &shown,
         None,

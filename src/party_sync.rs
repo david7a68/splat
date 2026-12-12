@@ -556,6 +556,14 @@ impl Reader {
             self.pending = Some(ready);
         }
     }
+    /// Deliver a roster refresh through the same event as the online reader.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_roster(&mut self, members: Vec<Member>) {
+        assert!(self.pending.is_none());
+        let (tx, rx) = mpsc::channel();
+        tx.send(Event::Roster(Ok(members))).unwrap();
+        self.pending = Some(rx);
+    }
     fn load_cache(&mut self, ctx: &StateContext) {
         let Some(scope) = self.scope.clone() else {
             return;

@@ -39,18 +39,18 @@ pub(super) fn creature_list(
         run.panel == Panel::Groups && !run.hide_panel && run.ad_hoc.picked.is_none()
     })?;
     let (matches, shown) = run.creature_matches();
-    let typed = run.ad_hoc.query.trim().to_lowercase();
     let count = matches.len();
-    let (index, new) = root.pages.run.creature_index.made(
-        (std::sync::Arc::as_ptr(&matches) as usize, shown),
-        || {
+    let (index, new) = root
+        .pages
+        .run
+        .creature_index
+        .made((matches.revision(), shown), || {
             matches
                 .iter()
                 .take(shown)
                 .map(|creature| Some(SharedString::from(creature_key(creature))))
                 .collect()
-        },
-    );
+        });
     if new {
         root.pages.run.creature_keys.reset();
     }
@@ -68,7 +68,6 @@ pub(super) fn creature_list(
     )
     .rows(move |_| Rc::clone(&index), |_, _| Vec::new());
     let list = (shown > 0).then(|| {
-        let rows = std::sync::Arc::clone(&matches);
         // The list makes each row one of its own: listed, its height, and a press that acts as
         // Enter does (`kit::Keys::list`). The row that matches the typed name is the chosen one.
         keys.list(
@@ -77,12 +76,12 @@ pub(super) fn creature_list(
             root,
             Density::Glance.row(),
             move |_: &mut SplatRoot, at, _, _| {
-                let creature = rows.get(at)?;
+                let creature = matches.get(at)?;
                 Some(kit::two_line_row(
                     ElementId::Name(format!("run-creature-{}", creature.entry.name).into()),
                     creature.entry.name.clone(),
                     creature.detail.clone(),
-                    creature.lower == typed,
+                    at == 0 && matches.exact > 0,
                 ))
             },
             cx,
@@ -460,7 +459,7 @@ fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl Int
                                 occurrence: None,
                                 mode: Mode::Normal,
                                 roller: Some(index),
-                                entry: name.clone(),
+                                entry: rolls::RollSource::text(&name),
                                 inspired: false,
                             });
                         })),
@@ -886,7 +885,7 @@ fn chip_click(
                 link: link.clone(),
                 occurrence,
                 roller: Some(row),
-                entry: entry.clone(),
+                entry: rolls::RollSource::text(&entry),
                 inspired: false,
             });
         }

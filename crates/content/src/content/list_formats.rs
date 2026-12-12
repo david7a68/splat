@@ -1679,8 +1679,11 @@ pub fn write_references<'a>(
     text: &str,
     entries: impl IntoIterator<Item = &'a Entry>,
 ) -> Result<String, String> {
-    // One index for the file: each cell is a lookup, not a read of every entry.
-    let entries = formats::Readable::new(entries);
+    write_resolved(text, &formats::Readable::new(entries))
+}
+
+/// Save with a load's existing index, shared across the notes in a batch.
+pub fn write_resolved(text: &str, entries: &formats::Readable) -> Result<String, String> {
     let entry = Entry::parse("note.md", text)?;
     let mut patches = Vec::new();
     if ["encounter", "encounter_group"].contains(&entry.kind.as_str()) {
@@ -1694,7 +1697,7 @@ pub fn write_references<'a>(
                     continue;
                 };
                 let reference = reference(&cell.value)?;
-                let id = match resolve_reference(&reference, &entries) {
+                let id = match resolve_reference(&reference, entries) {
                     Ok(id) => id,
                     Err(_) if reference.get("id").is_some() || reference.get("key").is_some() => {
                         continue;
@@ -1746,7 +1749,7 @@ pub fn write_references<'a>(
                 let refs = only_references(raw)?;
                 let mut shown = Vec::new();
                 for reference in refs {
-                    let target = resolve_reference(&reference, &entries)
+                    let target = resolve_reference(&reference, entries)
                         .ok()
                         .and_then(|id| entries.entry(id));
                     shown.push(if let Some(target) = target {

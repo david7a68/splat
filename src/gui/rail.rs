@@ -303,6 +303,15 @@ fn status_slot(
             })),
         );
     }
+    // On an offline restart there was no connection to lose, so no Sync stopped notice.
+    if !app.party.connected() && !app.party.sync_stopped && app.party.unconfirmed() {
+        let status = kit::Status::new(icons::DRAFT, "Sheet changes", colors().document.unsaved);
+        slot = slot.child(
+            kit::status_link("rail-sheet-changes", status)
+                .hint("Review unconfirmed sheet changes in Party")
+                .on_click(kit::clicked(cx, super::pages::party::review_changes)),
+        );
+    }
     if app.any_unsaved_edits() {
         slot = slot.child(world_drafts(root, window, cx));
     }
@@ -476,7 +485,7 @@ fn rail_status(
     } else {
         full
     };
-    let links = word == "Sync stopped"
+    let links = matches!(word, "Sync stopped" | "Party sync conflict")
         || word == "Session folder not found"
         || word == world::page::UNSAVED_NPC
         || draft_page(word).is_some();
@@ -531,7 +540,9 @@ fn rail_status(
         .hint(full)
         .on_click(kit::clicked(cx, move |root| {
             let app = &mut root.app;
-            if word == "Sync stopped" {
+            if matches!(word, "Sync stopped" | "Party sync conflict") && app.party.unconfirmed() {
+                super::pages::party::review_changes(root);
+            } else if word == "Sync stopped" {
                 app.party.wants_combat_sync = true;
                 app.page = Page::Party;
             } else if word == "Session folder not found" {

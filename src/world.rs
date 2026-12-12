@@ -6,6 +6,8 @@
 pub mod attach;
 #[path = "world/checks.rs"]
 pub mod checks;
+#[path = "world/creation.rs"]
+pub mod creation;
 #[path = "world/edit.rs"]
 pub mod edit;
 #[path = "world/fields.rs"]
@@ -1440,8 +1442,9 @@ fn frontmatter(id: Uuid, name: &str, kind: &WorldType) -> Result<String, String>
 }
 
 /// A new NPC or location from a name typed at the table. Nothing else is required.
+#[cfg(any(test, feature = "test-support"))]
 pub fn create_entry(campaign: &Campaign, name: &str, kind: &WorldType) -> Result<Uuid, String> {
-    create_with_details(campaign, name, kind, "")
+    create_made(campaign, name, kind, "").map(|made| made.id)
 }
 
 /// A link on a world note that the DM must fix: its note is missing, or it waits for a choice.
@@ -1683,11 +1686,12 @@ pub fn broken_links(item: &Item, index: &ContentIndex) -> Vec<LinkProblem> {
 }
 
 /// A new NPC from the generator, with its attributes as the note's text.
+#[cfg(any(test, feature = "test-support"))]
 pub fn create_generated(
     campaign: &Campaign,
     npc: &crate::npc_generator::Generated,
 ) -> Result<Uuid, String> {
-    create_with_details(campaign, &npc.name, &WorldType::NPC, &npc.details())
+    create_made(campaign, &npc.name, &WorldType::NPC, &npc.details()).map(|made| made.id)
 }
 
 /// The folder that holds most entries of this type, from each entry's path and type. Folders
@@ -1790,15 +1794,6 @@ pub fn is_unwritten(name: &str, body: &str) -> bool {
     body.is_empty() || body == new_body(name).trim()
 }
 
-fn create_with_details(
-    campaign: &Campaign,
-    name: &str,
-    kind: &WorldType,
-    details: &str,
-) -> Result<Uuid, String> {
-    create_at(campaign, name, kind, details).map(|made| made.id)
-}
-
 /// A new note's file as Splat made it (`create_made`): what its Undo checks before it removes
 /// the file (`unmake`). Only the create makes one, from the bytes it wrote.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1812,15 +1807,14 @@ pub struct MadeNote {
     print: batch::Print,
 }
 
-/// `create_entry` (or `create_generated`, with the NPC's `details`), giving back what it made,
-/// for an Undo.
+/// New and Save NPC return the receipt their Undo needs.
 pub fn create_made(
     campaign: &Campaign,
     name: &str,
     kind: &WorldType,
     details: &str,
 ) -> Result<MadeNote, String> {
-    create_at(campaign, name, kind, details)
+    create_placed(campaign, None, name, kind, details)
 }
 
 /// Why a made note's file is not as Splat made it, in the DM's words.
@@ -1877,6 +1871,10 @@ pub struct SuggestedPlace {
 }
 
 impl SuggestedPlace {
+    pub fn uses(&self, target: &creation::Target) -> bool {
+        target.field(&self.link)
+    }
+
     pub fn of(index: &ContentIndex, id: Uuid) -> Option<Self> {
         let at = index.position(id)?;
         let entry = &index.items[at].entry;
@@ -1895,15 +1893,6 @@ impl SuggestedPlace {
             link,
         })
     }
-}
-
-fn create_at(
-    campaign: &Campaign,
-    name: &str,
-    kind: &WorldType,
-    details: &str,
-) -> Result<MadeNote, String> {
-    create_placed(campaign, None, name, kind, details)
 }
 
 pub fn create_placed(
@@ -2052,7 +2041,7 @@ impl NewNote {
     ) -> Result<(Value, Created), String> {
         let relative = planned_entry(campaign, &self.name, &self.kind)?;
         let link = new_note_link(index, &self.name, &relative)?;
-        let made = create_at(campaign, &self.name, &self.kind, "")?;
+        let made = create_made(campaign, &self.name, &self.kind, "")?;
         let (path, text) = (made.relative, made.text);
         if path != relative {
             return Err(format!(
@@ -2292,7 +2281,7 @@ pub fn make_npc_note(
     campaign: &Campaign,
     entry: &Entry,
 ) -> Result<Uuid, String> {
-    let made = create_at(campaign, &entry.name, &WorldType::NPC, "")?;
+    let made = create_made(campaign, &entry.name, &WorldType::NPC, "")?;
     let (id, path) = (made.id, made.relative);
     let text = file_fault::read_note(&campaign.path, &path)?;
     let npc = Entry::parse(&path, &text)?;
@@ -3646,6 +3635,8 @@ pub fn title_line_rows(room: f32, line: f32, title: f32, widths: &[f32]) -> Opti
 /// store it came from acts by it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FooterAct {
+    /// The note's creation, shared by World and Lookup.
+    UndoCreation(Uuid),
     /// The Undo of a result of the reader's store (`Reader::results`).
     Undo,
     /// The page result's Undo: the World page's store.
@@ -8045,7 +8036,7 @@ mod tests {
             ..Default::default()
         };
         // The same draft must still target the original reminder after a restart.
-        let story = create_at(&campaign, "The fire", &WorldType::STORYLINE, "").unwrap();
+        let story = create_made(&campaign, "The fire", &WorldType::STORYLINE, "").unwrap();
         let story_path = dir.path().join(&story.relative);
         let before = story.text.replace(
             "## Reminders",

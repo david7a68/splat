@@ -270,6 +270,9 @@ fn state<'a>(draft: &Draft, problem: Option<&'a str>, run_open: bool) -> DraftSt
 
 /// `Ctrl+S` on the Party page: the open form's Save, when it can.
 pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+    if root.pages.party.review != super::Review::Closed {
+        return;
+    }
     let party = &mut root.app.party.by_hand;
     let Some(draft) = &party.form else {
         return;

@@ -3,13 +3,14 @@ use super::*;
 use splat_encounters_ui::encounters::model::Preview;
 
 pub(super) fn pane(
-    page: &Encounters,
+    root: &mut SplatRoot,
     ledger: &Ledger,
     slot: Option<Slot>,
     scroll: &gpui::ScrollHandle,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> kit::Pane {
+    let page = &root.app.encounters;
     let pane = kit::Pane::new("encounter-details").flush().scroll(scroll);
     let mut body = kit::v_flex().w_full().max_w(theme::READER_MEASURE);
     let c = colors();
@@ -128,6 +129,15 @@ pub(super) fn pane(
                     .fold(Pixels::ZERO, Pixels::max)
                     .ceil()
                     .min(theme::PANEL_MIN_WIDTH * 0.45);
+                let run = page.run().filter(|run| run.id() == read.id);
+                body = body.children(crate::gui::pages::run::reward_row(
+                    &mut root.app.sessions,
+                    &mut root.app.timeline,
+                    read.id,
+                    run,
+                    Some(session),
+                    cx,
+                ));
                 body = body.child(read_run(read, row, names, cx));
             }
             None

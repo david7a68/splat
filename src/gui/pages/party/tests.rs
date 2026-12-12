@@ -18,6 +18,11 @@ pub(crate) fn tab_to_entry(shell: &mut Shell, name: &str) {
     assert_eq!(bounds.intersect(&view), bounds, "the entry is visible");
 }
 
+fn selected_sheet(root: &crate::gui::SplatRoot) -> crate::rolls::RollSource {
+    let party = &root.app.party;
+    crate::rolls::RollSource::sheet(party.sheet(party.selected_sheet().unwrap()).unwrap())
+}
+
 fn party(name: &str) -> Shell {
     let mut shell = Shell::new(name, Seed::Campaign);
     shell.click("Party");
@@ -160,7 +165,7 @@ fn list_and_sheet() {
             tab_to_entry(&mut shell, "Dagger");
             shell.press("enter");
             assert!(shell.read(|root| {
-                crate::rolls::plain::preview_words(&root.ctx, "Iselle Marrowind", &[&link])
+                crate::rolls::plain::preview_words(&root.ctx, &selected_sheet(root), &[&link])
                     .is_some()
             }));
             shell.capture("party__04b-attack-preview__1200x800");
@@ -199,8 +204,12 @@ fn list_and_sheet() {
             let reader = &root.app.party.reader;
             let sheet = reader.sheet(reader.selected.as_ref().unwrap()).unwrap();
             let attacks = splat_party::party::sheet_chips(sheet);
-            crate::rolls::plain::preview_words(&root.ctx, "Iselle Marrowind", &[&attacks[1].link])
-                .is_some()
+            crate::rolls::plain::preview_words(
+                &root.ctx,
+                &selected_sheet(root),
+                &[&attacks[1].link],
+            )
+            .is_some()
         }),
         "the second tile keeps its roll"
     );
@@ -350,6 +359,45 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
             "only Iselle’s feature is open"
         );
     }
+    // Same name and attack on two linked sheets. Only the character id distinguishes them.
+    let [first, second] = shell.update_app(|app| {
+        let [first, second] = [1, 2].map(|at| app.party.reader.members[at].id.clone());
+        let original = app.party.sheet(&first).unwrap();
+        let mut copy = app.party.sheet(&second).unwrap().clone();
+        copy.definition
+            .splat_name
+            .clone_from(&original.definition.splat_name);
+        copy.character
+            .attacks
+            .clone_from(&original.character.attacks);
+        app.party.reader.members[2]
+            .name
+            .clone_from(&copy.definition.splat_name);
+        app.party.take_read(second.clone(), copy);
+        [first, second].map(|id| format!("id:party-member-{id}"))
+    });
+    shell.click_through(&[&first, "Actions", "Dagger"]);
+    let dagger = shell
+        .attack_preview("Dagger")
+        .expect("the first sheet rolled");
+    shell.click(&second);
+    shell.expect_bounds("Dagger", "the other sheet has the same attack");
+    assert_eq!(
+        shell.attack_preview("Dagger"),
+        None,
+        "the second sheet has not rolled"
+    );
+    shell.click("Dagger");
+    let other = shell
+        .attack_preview("Dagger")
+        .expect("the second sheet rolled");
+    assert_ne!(dagger, other);
+    shell.click(&first);
+    shell.expect_unclipped(&dagger);
+    shell.capture("party-disclosures__03-first-dagger__1200x800");
+    shell.click(&second);
+    shell.expect_unclipped(&other);
+    shell.capture("party-disclosures__04-second-dagger__1200x800");
 }
 
 /// A campaign with no link asks to link it, and the press opens Campaign → Link and folder.
@@ -884,7 +932,8 @@ fn sheet_ready(root: &crate::gui::SplatRoot) -> bool {
             .selected
             .as_ref()
             .is_some_and(|id| party.reader.sheets.contains_key(id))
-        && (root.app.settings.campaign_session().1.is_none() || party.combat.enabled)
+        && (root.app.settings.campaign_session().1.is_none()
+            || party.combat().is_some_and(|sync| sync.enabled))
 }
 
 /// The Party page of a signed-in DM, with the first member's sheet and its combat sync open.
@@ -927,7 +976,7 @@ fn read_sheet(shell: &mut Shell) {
 }
 
 fn values(shell: &mut Shell, key: &str, field: &str) -> serde_json::Value {
-    shell.read_app(|app| app.party.combat.values()[key][field].clone())
+    shell.read_app(|app| app.party.combat().unwrap().values()[key][field].clone())
 }
 
 /// The sync editor on the sheet: before the first read it says what it waits for; after one,
@@ -976,7 +1025,7 @@ fn party_sync_editor() {
             // With the keyboard, at its limit, the wheel in that direction is the sheet's again.
             shell.click("Death save failures");
             let saves = |shell: &mut Shell| {
-                shell.read_app(|app| app.party.combat.values().get("death").cloned())
+                shell.read_app(|app| app.party.combat().unwrap().values().get("death").cloned())
             };
             let failures = saves(&mut shell);
             let before = shell.expect_bounds("Death save failures", "the well");
@@ -1009,6 +1058,14 @@ fn party_sync_editor() {
                 "a step left the sheet where it was"
             );
             assert_ne!(saves(&mut shell), failures, "the wheel up stepped it");
+        } else {
+            shell.click("Take short rest");
+            assert!(shell.read_app(|app| {
+                app.campaign_lock(true)
+                    .is_some_and(|why| why.contains("sheet"))
+            }));
+            shell.press("ctrl-q");
+            assert!(shell.has_text(|words| words.contains("sheet action")));
         }
     }
     // A member made by hand beside the linked ones (each row's HP source, sync per member).
@@ -1052,7 +1109,7 @@ fn party_sync_editor() {
             assert!(shell.shows_text("Connected"));
             assert!(!shell.has_text(|s| s.contains("Sync reads") || s.contains("Fetched")));
             shell.expect_bounds("Refresh party", "refresh stays on the manual form");
-            assert!(shell.read_app(|app| app.party.combat.ready()
+            assert!(shell.read_app(|app| app.party.combat().unwrap().ready()
                 && app.party.reader.selected.as_ref() == Some(&linked)));
         };
         shell.click_starting("Bex Hand · ");
@@ -1189,18 +1246,22 @@ fn party_sync_editor_edits() {
     // A short rest is set up in the panel, then cancelled: nothing goes.
     shell.click_through(&["Short rest…", "Increase Fighter (d10)"]);
     assert!(matches!(
-        shell.read_app(|app| app.party.combat.rest()),
+        shell.read_app(|app| app.party.combat().unwrap().rest()),
         splat_party::combat_sync::view::Rest::Short { ref dice, .. } if dice[0].1.value == 1
     ));
     shell.click("Cancel");
     assert!(matches!(
-        shell.read_app(|app| app.party.combat.rest()),
+        shell.read_app(|app| app.party.combat().unwrap().rest()),
         splat_party::combat_sync::view::Rest::Choose { blocker: None, .. }
     ));
     assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 4);
     shell.click("Decrease Current HP");
     assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 5);
-    assert!(shell.read_app(|app| app.party.combat.dirty()));
+    assert!(shell.read_app(|app| app.party.combat().unwrap().dirty()));
+    shell.expect_no_target(
+        "Review sheet changes",
+        "an ordinary write keeps the editor still",
+    );
     shell.click("Increase Temporary HP");
     assert_eq!(values(&mut shell, "hp", "temporaryHitPoints"), 6);
     // Up and Down in a stepper's well step it, as + and − do.
@@ -1280,12 +1341,16 @@ fn party_sync_editor_edits() {
     shell.click("Has inspiration");
     assert_eq!(values(&mut shell, "inspiration", "inspiration"), false);
     shell.click_through(&["Sheet conditions", "Poisoned"]);
-    assert!(shell.read_app(|app| { app.party.combat.values()["conditions"].get("11").is_some() }));
+    assert!(shell.read_app(|app| {
+        app.party.combat().unwrap().values()["conditions"]
+            .get("11")
+            .is_some()
+    }));
     shell.click_through(&["Currency", "Decrease Gold"]);
     assert_eq!(values(&mut shell, "currency", "gp"), 144);
     shell.click_through(&["Inventory · 2 items", "Increase Wand of Web charges spent"]);
     assert_eq!(
-        shell.read_app(|app| app.party.combat.values()["item/4"]["charges"].clone()),
+        shell.read_app(|app| app.party.combat().unwrap().values()["item/4"]["charges"].clone()),
         2
     );
     // Every − and + of a block share an x, whatever the number (Gold 144 beside 2).
@@ -1300,7 +1365,7 @@ fn party_sync_editor_edits() {
     // A rest waits until the changes reach D&D Beyond.
     shell.click("Short rest…");
     assert!(matches!(
-        shell.read_app(|app| app.party.combat.rest()),
+        shell.read_app(|app| app.party.combat().unwrap().rest()),
         splat_party::combat_sync::view::Rest::Choose {
             blocker: Some("Wait until your changes reach D&D Beyond."),
             ..
@@ -1308,9 +1373,9 @@ fn party_sync_editor_edits() {
     ));
     // Turning sync off stops it, and it stays off.
     shell.click("Sync this sheet with D&D Beyond");
-    assert!(!shell.read_app(|app| app.party.combat.enabled));
+    assert!(!shell.read_app(|app| app.party.combat().unwrap().enabled));
     shell.wait(std::time::Duration::from_millis(100));
-    assert!(!shell.read_app(|app| app.party.combat.enabled));
+    assert!(!shell.read_app(|app| app.party.combat().unwrap().enabled));
     // Off is this sheet's choice: another member's sheet still syncs, and this one stays off.
     let members = shell.read_app(|app| {
         let reader = &app.party.reader;
@@ -1326,15 +1391,232 @@ fn party_sync_editor_edits() {
     shell.click(&format!("id:party-member-{}", members.1));
     shell.wait(std::time::Duration::from_millis(100));
     assert!(
-        shell.read_app(|app| app.party.combat.enabled),
+        shell.read_app(|app| app.party.combat().is_some_and(|sync| sync.enabled)),
         "another sheet keeps its sync"
+    );
+    assert!(
+        shell.read_app(|app| app.party.unconfirmed()),
+        "keep the first member’s changes"
     );
     shell.click(&format!("id:party-member-{}", members.0));
     shell.wait(std::time::Duration::from_millis(100));
     assert!(
-        !shell.read_app(|app| app.party.combat.enabled),
+        !shell.read_app(|app| app.party.combat().unwrap().enabled),
         "the sheet the DM turned off stays off"
     );
+    assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 5);
+    assert_eq!(values(&mut shell, "currency", "gp"), 144);
+}
+
+/// All three entry points use the same pending values, including when no live
+/// sheet can be opened. A review never selects or submits anything by itself.
+#[test]
+fn party_sheet_review() {
+    use crate::rests::Who;
+    use crate::settings::Account;
+    for w in [960., 1920.] {
+        let name = format!("party-sheet-review-{w}");
+        let mut shell = signed_in(&name, gpui::size(px(w), px(1080.)));
+        let [(a, first), (b, second), (c, _)] = shell.read_app(|app| {
+            [0, 1, 2].map(|at| {
+                let m = &app.party.reader.members[at];
+                (m.id.clone(), m.name.clone())
+            })
+        });
+        shell.update_app(|app| {
+            app.sessions.gv_start_new_session();
+            app.sessions.gv_form_create();
+            app.sessions.party_bar = Some(true);
+        });
+        shell.click("Party");
+        read_sheet(&mut shell);
+        shell.click_through(&["Combat sync · On", "Decrease Current HP", "Session"]);
+        shell.click_starting(&format!("{second} · HP "));
+        assert_eq!(shell.page(), Page::Party);
+        assert_eq!(
+            shell.read_app(|app| app.party.reader.selected.clone()),
+            Some(b.clone())
+        );
+        assert!(shell.read_app(|app| app.party.combat().unwrap().values().is_empty()));
+        read_sheet(&mut shell);
+        shell.click_through(&[
+            "Combat sync · On",
+            "Increase Temporary HP",
+            "Sync this sheet with D&D Beyond",
+            "DM screen",
+        ]);
+        let hold = |shell: &mut Shell, id: &str| {
+            shell.update(|root, _, _| root.app.rest_blocker(&Who::One(id.into())))
+        };
+        assert!(hold(&mut shell, &a).unwrap().contains("Wait until"));
+        assert!(hold(&mut shell, &b).unwrap().contains("Turn on sync"));
+        assert_eq!(hold(&mut shell, &c), None);
+        shell.outside_change(
+            br#"{"version":1,"grids":[{"id":"table","name":"Table","tiles":[
+          {"id":"party","col":0,"row":0,"cols":12,"rows":6,"kind":"party"}]}]}"#,
+        );
+        shell.press("alt-1 tab tab tab enter");
+        assert_eq!(shell.page(), Page::Party);
+        assert_eq!(
+            shell.read_app(|app| app.party.reader.selected.clone()),
+            Some(a.clone())
+        );
+        assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 5);
+        shell.expect_unclipped("Review sheet changes");
+        shell.press("ctrl-q");
+        assert!(shell.has_text(|text| text.contains(&first) && text.contains("57/62 HP")));
+        assert!(shell.has_text(|text| text.contains(&second) && text.contains("6 temporary HP")));
+        shell.capture(&format!("party-sheet-review__01-close__{w}x1080"));
+        shell.press("enter");
+        assert!(shell.shows_text("HP: 57/62 HP, 5 temporary HP"));
+        assert!(shell.shows_text("HP: 58/62 HP, 6 temporary HP"));
+        shell.expect_unclipped(&format!("Open Combat sync for {second}"));
+        assert!(!shell.has_text(|text| text.starts_with("D&D Beyond campaign ")));
+        shell.capture(&format!("party-sheet-review__02-both__{w}x1080"));
+        shell.click(&format!("Open Combat sync for {second}"));
+        assert!(shell.has_target("Sync this sheet with D&D Beyond"));
+        assert!(!shell.read_app(|app| app.party.combat().unwrap().enabled));
+        shell.update_app(|app| app.settings.simulate(Account::NotConnected));
+        shell.click("Review sheet changes");
+        assert!(shell.shows_text("HP: 57/62 HP, 5 temporary HP"));
+        shell.click(&format!("Discard changes to {first}"));
+        shell.expect_unclipped("Keep changes");
+        shell.expect_unclipped("Discard changes");
+        shell.capture(&format!("party-sheet-review__03-offline__{w}x1080"));
+        shell.click("Keep changes");
+        shell.expect_unclipped("Connect D&D Beyond");
+        shell.click("Connect D&D Beyond");
+        assert_eq!(shell.page(), Page::Settings);
+        // Recover over the same local files with no session. A still needs a
+        // choice after permission changes. Its reply cannot end B's edit.
+        let mut shell = shell.restart(&name, crate::gui::harness::Exit::Crash);
+        shell.click("Party");
+        assert_eq!(shell.read_app(|app| app.party.pending_sheets().count()), 2);
+        shell.click("Review sheet changes");
+        shell.expect_unclipped("Back to the party");
+        shell.click("Session");
+        shell.expect_unclipped("Sheet changes");
+        shell.click("Sheet changes");
+        assert_eq!(shell.page(), Page::Party);
+        // An empty offline cache does not prove a character left the party.
+        shell.wait_until("the cache has settled", |root| {
+            !root.app.party.reader.loading()
+        });
+        shell.update_app(|app| app.party.reader.sheets.clear());
+        assert!(shell.read_app(|app| {
+            let sheets = app.party.pending_sheets().collect::<Vec<_>>();
+            sheets.len() == 2
+                && sheets
+                    .iter()
+                    .all(|sheet| sheet.advice.starts_with("Connect"))
+        }));
+        assert!(shell.shows_text("HP: 57/62 HP, 5 temporary HP"));
+        assert!(shell.shows_text("HP: 58/62 HP, 6 temporary HP"));
+        shell.update_app(|app| app.settings.simulate(Account::Connected));
+        shell.wait_until("the party is available again", |root| {
+            root.app.party.reader.sheets.contains_key(&a)
+        });
+        shell.click(&format!("Open Combat sync for {first}"));
+        shell.update_app(|app| {
+            let id = a.parse::<u64>().unwrap();
+            app.party.simulate_sheet_read(
+                62,
+                &serde_json::json!({
+                    "id":id, "canEdit":false,"removedHitPoints":2,"temporaryHitPoints":1
+                }),
+            );
+        });
+        assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 5);
+        assert!(shell.read_app(|app| app.party.combat().unwrap().read_only()));
+        assert!(shell.shows_text("HP conflict"));
+        shell.capture(&format!("party-sheet-review__04-permission__{w}x1080"));
+        shell.click("Use D&D Beyond values");
+        assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 2);
+        assert_eq!(shell.read_app(|app| app.party.pending_sheets().count()), 1);
+        shell.click(&format!("id:party-member-{b}"));
+        assert!(!shell.read_app(|app| app.party.combat().unwrap().enabled));
+        shell.update_app(|app| {
+            let reader = &mut app.party.reader;
+            reader.simulate_roster(
+                reader
+                    .members
+                    .iter()
+                    .filter(|m| m.id != b)
+                    .cloned()
+                    .collect(),
+            );
+        });
+        assert_eq!(
+            shell.read_app(|app| app.party.reader.selected.clone()),
+            Some(a.clone())
+        );
+        shell.click("Review sheet changes");
+        assert!(shell.shows_text("HP: 58/62 HP, 6 temporary HP"));
+        assert!(!shell.has_target(&format!("Open Combat sync for {second}")));
+        shell.capture(&format!("party-sheet-review__05-removed__{w}x1080"));
+        shell.click_through(&[&format!("Discard changes to {second}"), "Discard changes"]);
+        assert!(!shell.read_app(|app| app.party.unconfirmed()));
+        assert!(shell.close_window());
+    }
+}
+
+#[test]
+fn party_sheet_campaigns() {
+    use crate::fixtures::{CAMPAIGN, QUIET_CAMPAIGN, REMOTE_CAMPAIGN};
+    for w in [960., 1920.] {
+        let name = format!("party-sheet-campaigns-{w}");
+        let mut shell = signed_in(&name, gpui::size(px(w), px(1080.)));
+        let (id, record, other) = shell.read_app(|app| {
+            let id = app.party.reader.selected.clone().unwrap();
+            let other = app
+                .campaigns
+                .all()
+                .iter()
+                .find(|c| c.name == QUIET_CAMPAIGN)
+                .unwrap()
+                .id;
+            (id.clone(), app.party.sheet(&id).unwrap().clone(), other)
+        });
+        read_sheet(&mut shell);
+        shell.click_through(&["Combat sync · On", "Decrease Current HP"]);
+        // The same remote character can move to a second local campaign.
+        // Leave the first with no link and switch before its next timer.
+        shell.update_app(|app| app.campaigns.link(None).unwrap());
+        shell.click("Review sheet changes");
+        assert!(shell.shows_text("HP: 57/62 HP, 5 temporary HP"));
+        assert!(shell.shows_text("Link the original D&D Beyond campaign to compare these values."));
+        shell.capture(&format!("party-sheet-campaigns__01-unlinked__{w}x1080"));
+        let cache = crate::hermetic::character_cache().unwrap();
+        cache.save(other, &record).unwrap();
+        cache
+            .save_roster(other, REMOTE_CAMPAIGN, std::slice::from_ref(&id))
+            .unwrap();
+        shell.click_through(&["id:active-campaign", QUIET_CAMPAIGN]);
+        shell.update_app(|app| app.campaigns.link(Some(REMOTE_CAMPAIGN.into())).unwrap());
+        shell.wait_until("same character in a different local campaign", sheet_ready);
+        assert_eq!(
+            shell.read_app(|app| app.party.reader.selected.clone()),
+            Some(id)
+        );
+        assert!(!shell.read_app(|app| app.party.unconfirmed()));
+        read_sheet(&mut shell);
+        shell.click_through(&[
+            "Combat sync · On",
+            "Increase Temporary HP",
+            "id:active-campaign",
+            CAMPAIGN,
+        ]);
+        shell.click("Review sheet changes");
+        assert!(shell.shows_text("HP: 57/62 HP, 5 temporary HP"));
+        assert!(!shell.shows_text("HP: 58/62 HP, 6 temporary HP"));
+        shell.click_through(&["id:active-campaign", QUIET_CAMPAIGN]);
+        shell.click("Review sheet changes");
+        assert!(shell.shows_text("HP: 58/62 HP, 6 temporary HP"));
+        assert!(!shell.shows_text("HP: 57/62 HP, 5 temporary HP"));
+        shell.capture(&format!("party-sheet-campaigns__02-returned__{w}x1080"));
+        shell.press("ctrl-q");
+        assert!(shell.click_to_close("Close now"));
+    }
 }
 
 /// The sheet's numbers roll: an ability's modifier, a save and a skill ask for their roll,
@@ -1376,8 +1658,9 @@ fn sheet_numbers_roll() {
     );
     shell.click_at(score.center());
     let strength = RollLink::d20(D20::Check, check, "Strength");
-    let rolled =
-        shell.read(|root| crate::rolls::plain::preview_words(&root.ctx, &name, &[&strength]));
+    let rolled = shell.read(|root| {
+        crate::rolls::plain::preview_words(&root.ctx, &selected_sheet(root), &[&strength])
+    });
     assert!(rolled.is_some(), "the press made a preview roll for {name}");
     shell.expect_unclipped(&rolled.unwrap()[0]);
     shell.capture("party-rolls__02-check__1200x800");
@@ -1415,7 +1698,7 @@ fn sheet_numbers_roll() {
     shell.press("enter");
     let link = RollLink::d20(D20::Skill, bonus, "Survival");
     let result = shell
-        .read(|root| crate::rolls::plain::preview_words(&root.ctx, &name, &[&link]))
+        .read(|root| crate::rolls::plain::preview_words(&root.ctx, &selected_sheet(root), &[&link]))
         .expect("Enter previews Survival");
     shell.expect_unclipped(&result[0]);
     assert_eq!(

@@ -4,6 +4,8 @@
 use super::view::BlankInitiative;
 use super::{Command, GroupMember, Phase, Run, RunGroup};
 use crate::design;
+use crate::design::memo::{Revised, Revision};
+use crate::matching::{LiteralIndex, creature_tier};
 use serde_yaml_ng::{Mapping, Value};
 use splat::content::{
     Entry,
@@ -69,26 +71,135 @@ pub struct AdHoc {
     /// HP takes the keyboard on the next frame.
     #[serde(skip)]
     pub focus_hp: bool,
-    /// The last matches (`Run::creature_matches`), kept by what they were found from.
-    #[serde(skip)]
-    pub(crate) kept: std::cell::RefCell<Option<KeptMatches>>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// How many times this thread searched the creatures for the form's words
-    /// (`Run::creature_matches`): frames with the same words and catalogue search none. Tests
-    /// read it; this crate is a dependency of the app's tests, so it is not `cfg(test)`.
+    pub static MATCHES_REQUESTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static MATCHES_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static CANDIDATES_EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The creature search's matches, by what they were found from: the words, the catalogue's
-/// revision and Show all. A draw with the same of each reads them, with no scan of the
-/// catalogue and no sort.
-pub(crate) struct KeptMatches {
+/// One read of the creatures Arrivals can offer. The index names positions, so two packages
+/// with the same name keep separate rows in catalogue order.
+#[derive(Default)]
+pub(crate) struct RunCreatures {
+    rows: Revised<Vec<Arc<RunCreature>>>,
+    names: LiteralIndex,
+}
+
+impl RunCreatures {
+    pub(crate) fn new(mut rows: Vec<Arc<RunCreature>>) -> Self {
+        // Already in this order from Creature::order. Keep the catalogue order for ties.
+        rows.sort_by(|a, b| a.lower.cmp(&b.lower));
+        let names = LiteralIndex::new(rows.len(), |at, add| add(&rows[at].lower));
+        Self {
+            rows: Revised::new(rows),
+            names,
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn rows(&self) -> &[Arc<RunCreature>] {
+        &self.rows
+    }
+}
+
+/// The last search in this run. A new catalogue drops its matches even with the panel closed.
+#[derive(Default)]
+pub(super) struct CreatureSearch {
+    catalogue: Arc<RunCreatures>,
+    kept: std::cell::RefCell<Option<Arc<CreatureMatches>>>,
+}
+
+impl CreatureSearch {
+    fn matches(&self, query: &str) -> Arc<CreatureMatches> {
+        #[cfg(any(test, feature = "test-support"))]
+        MATCHES_REQUESTED.with(|seen| seen.set(seen.get() + 1));
+        let typed = query.trim().to_lowercase();
+        let mut kept = self.kept.borrow_mut();
+        if let Some(matches) = kept.as_ref()
+            && matches.typed == typed
+        {
+            return Arc::clone(matches);
+        }
+        let matches = Arc::new(CreatureMatches::find(&self.catalogue, typed));
+        *kept = Some(Arc::clone(&matches));
+        matches
+    }
+}
+
+/// The ranked positions in one catalogue. A broad search keeps only row numbers, and
+/// a scroll or a press reads a creature directly from that same catalogue.
+pub struct CreatureMatches {
     typed: String,
-    catalogue: Option<crate::design::memo::Revision>,
-    all: bool,
-    matches: Arc<Vec<Arc<RunCreature>>>,
+    catalogue: Arc<RunCreatures>,
+    positions: Revised<Vec<usize>>,
+    /// How many leading rows are whole names. The first supplies the form until a pick.
+    pub exact: usize,
+}
+
+impl CreatureMatches {
+    fn find(catalogue: &Arc<RunCreatures>, typed: String) -> Self {
+        #[cfg(any(test, feature = "test-support"))]
+        MATCHES_MADE.with(|made| made.set(made.get() + 1));
+        let mut positions = if typed.is_empty() {
+            Vec::new()
+        } else {
+            catalogue.names.holding_phrase(&typed)
+        };
+        let name = |&at: &usize| {
+            #[cfg(any(test, feature = "test-support"))]
+            CANDIDATES_EXAMINED.with(|seen| seen.set(seen.get() + 1));
+            catalogue.rows[at].lower.as_str()
+        };
+        // In name order the exact and prefix tiers form one consecutive range, exact first.
+        // Move that range to the front, preserving the order on both sides. Even a single
+        // letter matching every row takes only binary searches over the names.
+        let start = positions.partition_point(|at| name(at) < typed.as_str());
+        let tier = |at: &usize| creature_tier(name(at), &typed);
+        let prefix = positions[start..].partition_point(|at| matches!(tier(at), Some(0 | 1)));
+        let exact = positions[start..start + prefix].partition_point(|at| tier(at) == Some(0));
+        positions[..start + prefix].rotate_left(start);
+        Self {
+            typed,
+            catalogue: Arc::clone(catalogue),
+            positions: Revised::new(positions),
+            exact,
+        }
+    }
+
+    pub fn revision(&self) -> Revision {
+        self.positions.revision()
+    }
+
+    pub fn len(&self) -> usize {
+        self.positions.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.positions.is_empty()
+    }
+
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &Arc<RunCreature>> {
+        self.positions.iter().map(|&at| &self.catalogue.rows[at])
+    }
+
+    pub fn get(&self, row: usize) -> Option<&Arc<RunCreature>> {
+        self.positions.get(row).map(|&at| &self.catalogue.rows[at])
+    }
+
+    fn first_exact(&self) -> Option<&Arc<RunCreature>> {
+        (self.exact > 0).then(|| &self[0])
+    }
+}
+
+impl std::ops::Index<usize> for CreatureMatches {
+    type Output = Arc<RunCreature>;
+
+    fn index(&self, row: usize) -> &Self::Output {
+        &self.catalogue.rows[self.positions[row]]
+    }
 }
 
 /// What the form says now, when it can be added.
@@ -218,19 +329,20 @@ impl AdHoc {
 
     #[cfg(test)]
     pub(crate) fn check(&self, known: &[Arc<RunCreature>]) -> Result<Checked, String> {
-        let matches = matches_for(known, &self.query.trim().to_lowercase());
-        self.check_match(matches.first().copied()).1
+        let search = CreatureSearch {
+            catalogue: Arc::new(RunCreatures::new(known.to_vec())),
+            kept: Default::default(),
+        };
+        self.check_match(&search).1
     }
 
     /// One source for the placeholders and for Add. A whole-name match always comes first.
-    fn check_match(
-        &self,
-        first: Option<&Arc<RunCreature>>,
-    ) -> (Option<Base>, Result<Checked, String>) {
+    fn check_match(&self, search: &CreatureSearch) -> (Option<Base>, Result<Checked, String>) {
+        let matches = self.picked.is_none().then(|| search.matches(&self.query));
         let creature = self
             .picked
             .as_ref()
-            .or_else(|| first.filter(|c| c.lower == self.query.trim().to_lowercase()));
+            .or_else(|| matches.as_ref()?.first_exact());
         let base = creature.map(|c| c.base(self.side()));
         let checked = self.check_source(creature.zip(base.as_ref()));
         (base, checked)
@@ -313,20 +425,6 @@ impl AdHoc {
     }
 }
 
-/// What the words typed find: the whole name first, then names that start with them.
-pub(crate) fn matches_for<'a>(
-    known: &'a [Arc<RunCreature>],
-    typed: &str,
-) -> Vec<&'a Arc<RunCreature>> {
-    let mut matches: Vec<_> = known
-        .iter()
-        .filter(|creature| creature.lower.contains(typed))
-        .collect();
-    matches.sort_by_key(|creature| crate::matching::creature_tier(&creature.lower, typed));
-    matches
-}
-
-/// A short number field with its word before it. Returns whether Enter was pressed in it.
 /// The made-up form's own reason. Its line stays when the DM types the HP.
 const NEEDS_HP: &str = "Type its HP. A creature made up here has no stat block.";
 
@@ -452,14 +550,7 @@ impl CreatureAdd {
 impl Run {
     /// The Arrivals form's Add, as the form stands (`add_creature_form`).
     pub fn creature_add(&self) -> CreatureAdd {
-        let matches = self
-            .ad_hoc
-            .picked
-            .is_none()
-            .then(|| self.creature_matches().0);
-        let (base, checked) = self
-            .ad_hoc
-            .check_match(matches.as_ref().and_then(|rows| rows.first()));
+        let (base, checked) = self.ad_hoc.check_match(&self.creatures);
         let shown = |value: Option<Option<i64>>, none: &str| {
             value
                 .flatten()
@@ -527,43 +618,24 @@ impl Run {
         }
     }
 
-    /// The known creatures that match the form's words, and how many of them show before
-    /// `Show all N` (all of them once the DM chose it, or when one more would show).
-    pub fn creature_matches(&self) -> (Arc<Vec<Arc<RunCreature>>>, usize) {
-        let typed = self.ad_hoc.query.trim().to_lowercase();
-        if typed.is_empty() {
-            return (Arc::default(), 0);
+    pub(crate) fn set_creatures(&mut self, catalogue: &Arc<RunCreatures>) {
+        if self.creatures.catalogue.rows.revision() != catalogue.rows.revision() {
+            self.creatures = CreatureSearch {
+                catalogue: Arc::clone(catalogue),
+                kept: Default::default(),
+            };
         }
-        let all = self.ad_hoc.show_all.as_deref() == Some(typed.as_str());
-        let same = |kept: &KeptMatches| {
-            kept.typed == typed
-                && kept.all == all
-                && kept.catalogue == self.creatures.as_ref().map(|now| now.revision())
-        };
-        let kept = self
-            .ad_hoc
-            .kept
-            .borrow()
-            .as_ref()
-            .filter(|kept| same(kept))
-            .map(|kept| Arc::clone(&kept.matches));
-        let matches = kept.unwrap_or_else(|| {
-            let known = self.creatures.as_deref().cloned().unwrap_or_default();
-            let matches: Arc<Vec<Arc<RunCreature>>> =
-                Arc::new(matches_for(&known, &typed).into_iter().cloned().collect());
-            MATCHES_MADE.with(|made| made.set(made.get() + 1));
-            *self.ad_hoc.kept.borrow_mut() = Some(KeptMatches {
-                typed: typed.clone(),
-                catalogue: self.creatures.as_ref().map(|now| now.revision()),
-                all,
-                matches: Arc::clone(&matches),
-            });
-            matches
-        });
-        let shown = if all || matches.len() == MATCHES_SHOWN + 1 {
-            matches.len()
+    }
+
+    /// Show all changes only how many of the matches the list offers.
+    pub fn creature_matches(&self) -> (Arc<CreatureMatches>, usize) {
+        let matches = self.creatures.matches(&self.ad_hoc.query);
+        let count = matches.len();
+        let all = self.ad_hoc.show_all.as_deref() == Some(matches.typed.as_str());
+        let shown = if all || count == MATCHES_SHOWN + 1 {
+            count
         } else {
-            matches.len().min(MATCHES_SHOWN)
+            count.min(MATCHES_SHOWN)
         };
         (matches, shown)
     }

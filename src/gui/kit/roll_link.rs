@@ -7,7 +7,7 @@
 //! (`Splat::route_rolls`).
 //!
 //! ```ignore
-//! kit::RollNumber::new(("save", at), "+5", Type::Numeral, link).entry(&name)
+//! kit::RollNumber::new(("save", at), "+5", Type::Numeral, link, source)
 //! ```
 use super::markdown::Host;
 use super::{WithTooltip as _, focus, target};
@@ -25,7 +25,7 @@ pub struct RollNumber {
     ty: Type,
     score: Option<SharedString>,
     link: RollLink,
-    entry: Option<String>,
+    entry: crate::rolls::RollSource,
     roller: Option<usize>,
 }
 
@@ -35,6 +35,7 @@ impl RollNumber {
         words: impl Into<SharedString>,
         ty: Type,
         link: RollLink,
+        entry: crate::rolls::RollSource,
     ) -> Self {
         Self {
             id: id.into(),
@@ -42,7 +43,7 @@ impl RollNumber {
             ty,
             link,
             score: None,
-            entry: None,
+            entry,
             roller: None,
         }
     }
@@ -50,12 +51,6 @@ impl RollNumber {
     properties! {
         /// An ability score beside the modifier inside the same button.
         score(text),
-    }
-
-    /// Who rolls, as the result names them: the sheet's name.
-    pub fn entry(mut self, entry: impl Into<String>) -> Self {
-        self.entry = Some(entry.into());
-        self
     }
 
     /// The run's row that rolls it, or `None` for a preview.
@@ -113,7 +108,7 @@ impl RenderOnce for RollNumber {
                 let keys = window.modifiers();
                 crate::rolls::ask_pressed(
                     &ctx,
-                    entry.as_deref().unwrap_or("Sheet"),
+                    &entry,
                     &link,
                     keys.shift,
                     keys.control || keys.platform,

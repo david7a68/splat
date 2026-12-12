@@ -4,6 +4,7 @@
 use crate::content_workspace::patch_fields;
 use crate::design::memo::Revised;
 use crate::design::text_draft::{KeptCompare, TextDraft};
+use crate::encounter_run::ad_hoc::RunCreatures;
 use crate::encounter_settings::CombatFolder;
 use crate::state_context::StateContext;
 use crate::{
@@ -921,6 +922,9 @@ struct Draft {
     pending_move: Option<String>,
     /// Whether those groups have been read. A new encounter has none to read.
     groups_read: bool,
+    /// Each file skipped at open. These belong to this editor, independent of a Save or Undo.
+    #[serde(skip)]
+    group_faults: Vec<EncounterFault>,
     /// The group that takes what the search adds, by its path. With none, the roster does.
     add_to: Option<String>,
     /// A group just made, whose name takes the keyboard.
@@ -983,6 +987,7 @@ impl Draft {
             deleted_groups: Vec::new(),
             pending_move: None,
             groups_read: true,
+            group_faults: Vec::new(),
             add_to: None,
             focus_group: None,
             reveal_group: false,
@@ -1035,6 +1040,7 @@ impl Draft {
             deleted_groups: Vec::new(),
             pending_move: None,
             groups_read: false,
+            group_faults: Vec::new(),
             add_to: None,
             focus_group: None,
             reveal_group: false,
@@ -1156,16 +1162,22 @@ impl Draft {
             .map(|group| empty_group_words(&group.name()))
     }
     /// Read this encounter's own groups, once the campaign has been read.
-    fn read_groups(&mut self, root: &std::path::Path, snapshot: &Snapshot) -> Result<(), String> {
+    fn read_groups(&mut self, root: &std::path::Path, snapshot: &Snapshot) {
         self.groups_read = true;
-        for group in snapshot
-            .groups
-            .iter()
-            .filter(|group| group.encounter == Some(self.id))
-        {
-            self.groups.push(GroupDraft::open(root, &group.path)?);
+        for group in snapshot.groups.for_encounter(self.id) {
+            match GroupDraft::open(root, &group.path, Some(snapshot)) {
+                Ok(draft) if draft.id() == group.id && draft.belongs_to(self.id) => {
+                    self.groups.push(draft);
+                }
+                Ok(_) => self.group_faults.push(EncounterFault::FileWarning(format!(
+                    "{} changed since the list was read. Reload the list to see its group.",
+                    group.path
+                ))),
+                Err(error) => self
+                    .group_faults
+                    .push(EncounterFault::FileFlag(error, Tone::Error)),
+            }
         }
-        Ok(())
     }
     /// The group that takes what the search adds, if the DM chose one.
     /// The adds go to a group of this encounter that the DM chose (`target_group`).
@@ -1279,13 +1291,14 @@ impl Draft {
         if let Some(reason) = &self.pending_move {
             return Err(reason.clone().into());
         }
+        let snapshot = self.check_now(campaign, modules)?;
+        let files = disk::Files::for_save(&campaign.path, &snapshot)?;
         self.recovery.check(
-            &campaign.path,
+            &files,
             &mut self.path,
             self.baseline.as_deref(),
             ("encounter", &self.name),
         )?;
-        let snapshot = self.check_now(campaign, modules)?;
         if self.baseline.is_none() {
             let folder = CombatFolder::Encounters
                 .note_directory(campaign, snapshot.saved_options.encounter_folder.as_str())?;
@@ -1300,16 +1313,15 @@ impl Draft {
         for (index, group) in self.groups.iter_mut().enumerate() {
             if group.dirty() {
                 let old_path = group.path().to_owned();
-                group.check_disk(campaign)?;
-                if !group.has_file() {
-                    group.choose_path(campaign, &snapshot, &reserved_paths)?;
-                }
+                let checked = group.prepare_path(campaign, &snapshot, &files, &reserved_paths);
+                // A move changes the path even if the moved file also changed on disk.
                 if self.add_to.as_deref() == Some(old_path.as_str()) {
                     self.add_to = Some(group.path().to_owned());
                 }
                 if self.focus_group.as_deref() == Some(old_path.as_str()) {
                     self.focus_group = Some(group.path().to_owned());
                 }
+                checked?;
                 reserved_paths.insert(group.path().to_owned());
                 let text = group
                     .checked(&snapshot, campaign, Some(self.id))
@@ -1321,7 +1333,7 @@ impl Draft {
             }
         }
         for group in &self.deleted_groups {
-            group.check_delete(campaign)?;
+            group.check_delete(campaign, &files)?;
         }
         // Each was checked against what is saved, and these are saved together.
         let mut names = BTreeSet::from([content::links::fold(self.name.trim())]);
@@ -1489,7 +1501,7 @@ impl Draft {
                         .catalogue
                         .resolve_ref(reference)
                         .map_err(|_| self.missing_creature(snapshot, slot, reference))?;
-                    if !snapshot.creatures.iter().any(|c| c.id == id) {
+                    if snapshot.creature_by_id(id).is_none() {
                         return Err(Invalid::from(format!(
                             "{}: this creature is unavailable in campaign content.",
                             row()
@@ -2006,8 +2018,9 @@ impl CreatureEditor {
             self.saved = self.fields.clone();
             return Ok(warning);
         }
+        let folder = splat::content::read_folder(root)?;
         self.recovery.check(
-            root,
+            &disk::Files::new(root, &folder),
             &mut self.path,
             Some(&self.baseline),
             ("creature", &self.fields.name),
@@ -2148,7 +2161,7 @@ fn slot_sheet<'a>(
         .catalogue
         .resolve_ref(slot.creature.as_ref()?)
         .ok()?;
-    let creature = snapshot.creatures.iter().find(|c| c.id == id)?;
+    let creature = snapshot.creature_by_id(id)?;
     party.sheet(creature.character.as_deref()?)
 }
 
@@ -2878,16 +2891,17 @@ struct Snapshot {
     /// page turns this into `runs_unread` when it has seen this campaign's folder hold runs.
     runs_missing: Option<crate::encounter_run::RunFolderFault>,
     groups: groups::GroupList,
+    /// Group notes resolve links within the campaign first. A built-in creature can have
+    /// the same file name as a campaign creature. Share this index across all the editors.
+    group_links: content::formats::Readable,
     /// Each file of a campaign group whose id two files claim (`groups::claimed`): only the
     /// plan lists them, so a line names the files; nothing can add or edit one.
     /// What a Session plan can name of the groups (`groups::plan_offer`): resolved by id first.
     plan_groups: Vec<Arc<crate::encounter_run::RunGroup>>,
-    run_creatures:
-        OnceLock<crate::design::memo::Revised<Arc<Vec<Arc<crate::encounter_run::RunCreature>>>>>,
+    run_creatures: OnceLock<Arc<RunCreatures>>,
     /// The party members (`members::source`) a run can let join late, from Arrivals.
     run_party: OnceLock<Arc<Vec<Arc<crate::encounter_run::RunCreature>>>>,
-    /// Each creature's place in `creatures`, by its id (`Snapshot::creature_by_id`): made once
-    /// per read, at the first drag over a roster.
+    /// Each creature's place in `creatures`, by id. Shared by groups and roster rows.
     by_id: OnceLock<std::collections::HashMap<Uuid, usize>>,
     /// The campaign's XP budget table and its party's levels, for each fight's difficulty.
     scale: Arc<crate::difficulty::Scale>,
@@ -2937,8 +2951,7 @@ impl Snapshot {
             .and_then(|row| row.npc_stat)
             .unwrap_or(id)
     }
-    /// The creature of id `id`, by the map of this read's creatures by id: made at its first
-    /// ask (the first drag over a roster), in O(n), then O(1).
+    /// Build the index once per read, in O(n). Each lookup then costs O(1).
     fn creature_by_id(&self, id: Uuid) -> Option<&Creature> {
         let by_id = self.by_id.get_or_init(|| {
             self.creatures
@@ -2996,11 +3009,9 @@ impl Snapshot {
             .find(entry.id, overrides.get("name").and_then(Value::as_str))
     }
     /// The live run's creature menu. It shares each entry's fields until a creature joins.
-    fn run_creatures(
-        &self,
-    ) -> &crate::design::memo::Revised<Arc<Vec<Arc<crate::encounter_run::RunCreature>>>> {
+    fn run_creatures(&self) -> &Arc<RunCreatures> {
         self.run_creatures.get_or_init(|| {
-            crate::design::memo::Revised::new(Arc::new(
+            Arc::new(RunCreatures::new(
                 self.creatures
                     .iter()
                     .filter(|creature| !creature.linked && creature.unavailable.is_none())
@@ -3217,14 +3228,6 @@ impl Snapshot {
                     text.lines()
                         .any(|line| line.trim_start().starts_with("run:"))
                 });
-        let groups = groups::load(&catalogue, &creatures, &npc_names, campaign.id);
-        let plan_groups = groups::plan_offer(&groups, &groups::claimed(&catalogue, campaign.id));
-        previews.extend(
-            groups
-                .iter()
-                .map(|group| (group.path.clone(), model::Preview::group(group))),
-        );
-        let groups = groups::GroupList::new(groups);
         let entry_names = catalogue
             .entries
             .values()
@@ -3232,8 +3235,14 @@ impl Snapshot {
             .collect();
         let mut snapshot = Self {
             revision: Uuid::new_v4(),
-            groups,
-            plan_groups,
+            groups: groups::GroupList::default(),
+            group_links: content::formats::Readable::new(
+                catalogue
+                    .campaign_files
+                    .iter()
+                    .flat_map(|folder| &folder.entries),
+            ),
+            plan_groups: Vec::new(),
             known_creature_names,
             claimed_paths: catalogue
                 .duplicate_world()
@@ -3260,6 +3269,16 @@ impl Snapshot {
             previews,
             issues,
         };
+        // Loading a group and showing its members use the same creature index.
+        let groups = groups::load(&snapshot, campaign.id);
+        snapshot.plan_groups =
+            groups::plan_offer(&groups, &groups::claimed(&snapshot.catalogue, campaign.id));
+        snapshot.previews.extend(
+            groups
+                .iter()
+                .map(|group| (group.path.clone(), model::Preview::group(group))),
+        );
+        snapshot.groups = groups::GroupList::new(groups);
         snapshot.take_run_list(read, missing);
         Ok(snapshot)
     }
@@ -4384,6 +4403,28 @@ impl Encounters {
         snapshot.revision = Uuid::new_v4();
     }
 
+    /// Give Arrivals a large catalogue without writing a folder of fixture notes.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_run_creatures(&mut self, names: impl Iterator<Item = String>) {
+        let snapshot = self.snapshot.as_mut().expect("a read of the encounters");
+        let mut rows = snapshot.run_creatures().rows().to_vec();
+        let wolf = rows.iter().find(|row| row.lower == "wolf").unwrap().clone();
+        rows.extend(names.enumerate().map(|(n, name)| {
+            let mut entry = (*wolf.entry).clone();
+            entry.id = Uuid::from_u128(n as u128 + 1);
+            entry.name = name;
+            Arc::new(crate::encounter_run::RunCreature {
+                lower: entry.name.to_lowercase(),
+                entry: Arc::new(entry),
+                npc_stat: None,
+                source: None,
+                detail: wolf.detail.clone(),
+                hp_missing: false,
+            })
+        }));
+        snapshot.run_creatures = OnceLock::from(Arc::new(RunCreatures::new(rows)));
+    }
+
     /// Issue #1048: `encounters` more encounters, each with a group of its own, and `runs` saved
     /// runs of them (every other one ended), as if the last read found them: a test of the
     /// ledger's cost at scale. Returns the new runs' ids. A second call adds new files, numbered
@@ -4974,7 +5015,7 @@ impl Encounters {
             return PlanOpen::Refused(reason);
         }
         self.clear_notice();
-        match GroupDraft::open(&active.path, path) {
+        match GroupDraft::open(&active.path, path, self.snapshot.as_ref()) {
             Ok(draft) => {
                 if self
                     .group_draft
@@ -5426,6 +5467,18 @@ impl Encounters {
             "Encounter"
         }
     }
+    pub fn draft_links_to(&self, target: &crate::world::creation::Target) -> bool {
+        self.draft.as_ref().is_some_and(|draft| {
+            draft.dirty()
+                && (draft.roster_ids().any(|id| id == target.id)
+                    || target.linked(&draft.path, &draft.prose())
+                    || draft.groups.iter().any(|group| group.links_to(target)))
+        }) || self
+            .group_draft
+            .as_ref()
+            .is_some_and(|draft| draft.links_to(target))
+    }
+
     pub fn draft_dirty(&self) -> bool {
         self.encounter_dirty() || self.creature_dirty()
     }
@@ -6038,9 +6091,8 @@ impl Encounters {
             // A synced player's sheet decides these, so the run starts from its copy of the sheet.
             let synced = fresh.setup.combat_sync
                 && snapshot
-                    .creatures
-                    .iter()
-                    .any(|c| c.id == id && c.synced_sheet());
+                    .creature_by_id(id)
+                    .is_some_and(Creature::synced_sheet);
             let starting = if synced {
                 Mapping::new()
             } else {
@@ -6170,7 +6222,7 @@ impl Encounters {
         if let Some(snapshot) = &self.snapshot {
             run.set_roster_names(snapshot.revision, &snapshot.known_creature_names);
             run.set_reads(snapshot.revision, snapshot.groups.shared(), &snapshot.scale);
-            run.creatures = Some(snapshot.run_creatures().clone());
+            run.set_creatures(snapshot.run_creatures());
             run.party = Some(Arc::clone(snapshot.run_party()));
         }
         run.planned = planned;
@@ -6789,6 +6841,9 @@ impl Encounters {
             // typed tone (R41).
             messages.outcome(FaultMessage::new(&reason));
         }
+        for fault in self.draft.iter().flat_map(|draft| &draft.group_faults) {
+            messages.outcome(FaultMessage::new(fault));
+        }
         // The encounter file's flags last, one fault each; the last one says what to do and
         // holds the file's line with its links.
         if let Some(unread) = unread {
@@ -7389,17 +7444,19 @@ impl Encounters {
         self.clear_notice();
         match action {
             ListAction::BackToRun => self.go_to_run = true,
-            ListAction::OpenGroup(path) => match GroupDraft::open(&active.path, &path) {
-                Ok(draft) => {
-                    self.search.clear();
-                    self.group_in_plan = false;
-                    self.group_draft = Some(draft);
-                    self.expanded = None;
-                    self.error = None;
-                    self.message = None;
+            ListAction::OpenGroup(path) => {
+                match GroupDraft::open(&active.path, &path, self.snapshot.as_ref()) {
+                    Ok(draft) => {
+                        self.search.clear();
+                        self.group_in_plan = false;
+                        self.group_draft = Some(draft);
+                        self.expanded = None;
+                        self.error = None;
+                        self.message = None;
+                    }
+                    Err(e) => self.fail(e),
                 }
-                Err(e) => self.fail(e),
-            },
+            }
             ListAction::RemoveGroup(path) => {
                 self.remove_note(active, campaigns, &path, "encounter_group");
             }
@@ -8499,6 +8556,7 @@ mod tests {
         assert!(
             !snapshot
                 .run_creatures()
+                .rows()
                 .iter()
                 .any(|creature| creature.entry.name == "Watchkeeper"),
             "the live run cannot add an NPC whose stat block is missing"
@@ -9457,7 +9515,7 @@ mod tests {
             query: "Rook Ambry".into(),
             ..Default::default()
         };
-        let group = form.group(form.check(arrivals).expect("the NPC has HP"));
+        let group = form.group(form.check(arrivals.rows()).expect("the NPC has HP"));
         let member = &group.members[0];
         assert_eq!(member.entry.id, other);
         assert_eq!(member.entry.stat("max_hp"), Some(23));
@@ -10932,8 +10990,31 @@ mod tests {
             facts,
             "the run list read again is new facts"
         );
+        // No action can pair the old summary with the ID of the file now at its path.
+        let history_id = |editor: &mut Encounters, played: &mut crate::timeline::Book| {
+            let story = Story {
+                events: played.run_events(),
+                sessions: &Vec::new,
+                planned: &Default::default(),
+                revision: None,
+            };
+            let body = editor.ledger_data(&story);
+            let model::Body::Ledger(ledger) = &**body else {
+                panic!("expected history")
+            };
+            let row = ledger
+                .history
+                .sessions
+                .iter()
+                .flat_map(|(_, runs)| runs)
+                .find(|row| row.path == path)
+                .unwrap();
+            row.read.as_ref().map(|read| read.id)
+        };
+        assert_eq!(history_id(&mut editor, &mut played), None);
         editor.open_saved_run(&path, &campaign);
         editor.follow_continue_rule(&played);
+        assert_eq!(history_id(&mut editor, &mut played), Some(later.id));
         assert_eq!(
             editor.history_blocked, None,
             "the run now at this path is the fight played last"
@@ -11542,7 +11623,8 @@ mod tests {
             .unwrap();
         run.save().unwrap();
         let saved =
-            splat_session_records::rewards::rewards(run.path().unwrap(), campaign.id).unwrap();
+            splat_session_records::rewards::rewards(run.path().unwrap(), campaign.id, run.id())
+                .unwrap();
         assert!(
             saved.downed.is_empty() && saved.standing.is_empty(),
             "no neutral award or unknown XP in session rewards"

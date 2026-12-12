@@ -126,6 +126,14 @@ pub(super) fn render(
             cx,
         )
     });
+    let rewards = reward_row(
+        &mut root.app.sessions,
+        &mut root.app.timeline,
+        run.id(),
+        Some(run),
+        None,
+        cx,
+    );
     let left = kit::v_flex()
         .w(rows_width)
         .flex_none()
@@ -140,7 +148,7 @@ pub(super) fn render(
                 .child(kit::gap(theme::XS))
                 .child(rows)
                 .child(kit::gap(theme::L))
-                .children(loot_section(run, cx)),
+                .children(loot_section(run, rewards, cx)),
         ));
     let mut body = kit::flex_row().flex_1().min_h_0().child(left);
     if !run.hide_panel {
@@ -333,6 +341,7 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> impl In
                             .icon(icons::DICE)
                             .name(format!("Roll {plain} for {}", holder.name))
                             .density(Density::Read)
+                            .blocked(problem.clone())
                             .on_click(on_run(cx, move |run| {
                                 run.roll_loot(std::slice::from_ref(&pick))
                             })),
@@ -394,13 +403,121 @@ pub(super) fn card_loot(
     )
 }
 
+/// The destination belongs to the fight, even if a different session is open.
+pub(crate) fn reward_row(
+    sessions: &mut crate::sessions::page::Sessions,
+    book: &mut crate::timeline::Book,
+    id: uuid::Uuid,
+    run: Option<&Run>,
+    history: Option<&str>,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    use crate::sessions::page::{RewardRow, RewardStatus};
+    if run.is_some_and(|run| !run.ended()) {
+        return None;
+    }
+    let (shown, choices) = match sessions.gv_run_rewards(book, id) {
+        Ok(Some(RewardRow::Ready(shown, choices))) => (Some(shown), choices),
+        Ok(Some(RewardRow::Choose(choices))) => (None, Some(choices)),
+        Ok(None) => return None,
+        Err(why) => return Some(kit::secondary_text(why).into_any_element()),
+    };
+    let mut row = kit::h_flex().flex_wrap().gap(theme::S);
+    if let Some(choices) = choices {
+        let root = cx.entity();
+        let trigger = kit::Button::secondary("rewards-session-choice", "Choose session")
+            .icon_after(icons::DOWN)
+            .density(Density::Read);
+        row = row.child(
+            kit::MenuButton::new("rewards-sessions", trigger)
+                .heading("Session for rewards")
+                .items_when_open(move || {
+                    choices
+                        .iter()
+                        .map(|(note, label)| {
+                            let note = *note;
+                            let root = root.clone();
+                            kit::MenuItem::keyed(note.to_string(), label.clone()).on_click(
+                                move |_, _, cx| {
+                                    root.update(cx, |root, cx| {
+                                        root.app.sessions.gv_choose_reward_session(id, note);
+                                        cx.notify();
+                                    });
+                                },
+                            )
+                        })
+                        .collect()
+                }),
+        );
+    }
+    let Some(shown) = shown else {
+        return Some(
+            row.child(kit::secondary_text("This fight spans several sessions."))
+                .into_any_element(),
+        );
+    };
+    let label = if history == Some(&shown.session) {
+        "Rewards".into()
+    } else {
+        shown.session.clone()
+    };
+    row = row.child(kit::secondary_text(label).min_w_0());
+    let add = shown.status == RewardStatus::Available;
+    let ready = |run: &Run| !run.needs_save() && run.ended();
+    let mut outcome = kit::h_flex().gap(theme::S);
+    match shown.status {
+        RewardStatus::InNotes => outcome = outcome.child(crate::gui::pages::sessions::in_notes()),
+        RewardStatus::InDraft => outcome = outcome.child(kit::secondary_text("In draft")),
+        RewardStatus::Available => {}
+    }
+    let notice = shown.notice.clone();
+    if add || shown.can_undo() {
+        let action = if add {
+            kit::Button::secondary("run-reward-add", "Add rewards")
+                .blocked((!run.is_none_or(ready)).then_some("Save the run before adding rewards."))
+        } else {
+            kit::Button::quiet("run-reward-undo", "Undo add rewards")
+        };
+        outcome = outcome.child(action.density(Density::Read).on_click(kit::clicked(
+            cx,
+            move |root: &mut SplatRoot| {
+                let app = &mut root.app;
+                let run = app.encounters.run().filter(|run| run.id() == id);
+                if add && !run.is_none_or(ready) {
+                    return;
+                }
+                let directory = app
+                    .campaigns
+                    .active_campaign()
+                    .and_then(|campaign| app.encounters.run_directory(&campaign));
+                app.sessions.gv_press_run_rewards(
+                    &shown,
+                    &mut app.timeline,
+                    directory.as_deref(),
+                    run.map(Run::rewards).as_ref(),
+                );
+            },
+        )));
+    }
+    Some(
+        kit::v_flex()
+            .child(row.child(outcome))
+            .children(notice.map(kit::secondary_text))
+            .into_any_element(),
+    )
+}
+
 /// The ended view's loot (`loot_section`): each fallen creature's and the encounter's, `Roll
 /// all`, `Copy loot`, and the creatures still standing in a section.
-fn loot_section(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+fn loot_section(
+    run: &Run,
+    rewards: Option<AnyElement>,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     let c = colors();
     let holders = run.holders();
     if holders.is_empty() {
-        return None;
+        return rewards;
     }
     let (open, standing): (Vec<Holder>, Vec<Holder>) =
         holders.into_iter().partition(|holder| holder.open);
@@ -413,7 +530,10 @@ fn loot_section(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let copied = run.loot_copied == Some(*run.revision);
     // The fight's rewards, as `Add rewards` writes them: one list for both.
     let markdown = run.loot_markdown(&run.reward_holders());
-    let mut heading = kit::h_flex().gap(theme::S).child(kit::label("Loot", 0));
+    let mut heading = kit::h_flex()
+        .flex_wrap()
+        .gap(theme::S)
+        .child(kit::label("Loot", 0));
     if left > 0 {
         // One line can give several rolls. Undo names the number of rolls.
         let words = crate::design::count(left, "line to roll", "lines to roll");
@@ -450,7 +570,10 @@ fn loot_section(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
                 }),
             ),
     );
-    let mut column = kit::v_flex().gap(theme::XS).child(heading);
+    let mut column = kit::v_flex()
+        .gap(theme::XS)
+        .child(heading)
+        .children(rewards);
     for holder in &open {
         column = column
             .child(kit::text(Type::Strong, c.text, holder.name.clone()))
