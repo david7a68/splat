@@ -7520,7 +7520,8 @@ fn a_quiet_frame_does_nothing() {
     let unfolded = (read() - before.0, prepares() - before.1);
     assert_eq!(unfolded.0, 0, "no fold: a typed letter reads no heading");
     shell.press("ctrl-shift-[");
-    let tonight = NOTE.find("## Tonight").unwrap() + "## Tonight".len();
+    let heading = NOTE.find("## Tonight").unwrap();
+    let tonight = heading + "## Tonight".len();
     assert_eq!(
         pair.state(&mut shell, Which::Note).1,
         tonight..tonight,
@@ -7529,13 +7530,8 @@ fn a_quiet_frame_does_nothing() {
     // Linux GPUI reports the shifted symbol without a Shift modifier.
     #[cfg(target_os = "linux")]
     {
-        let folded = || {
-            pair.draft
-                .borrow()
-                .snapshot()
-                .folds
-                .read(|folds| !folds.folds().is_empty())
-        };
+        let owner = pair.draft.borrow().snapshot().folds;
+        let folded = || owner.read(|folds| folds.is_folded(heading));
         shell.press("ctrl-}");
         assert!(!folded(), "Ctrl+}} opens Tonight");
         shell.press("ctrl-{");
@@ -8455,26 +8451,15 @@ fn tab_from_the_open_block_reaches_the_links_beside_it() {
         "## Empty\n\n".repeat(100)
     );
     pair.reset_note_at(&mut shell, &folded, 0);
-    shell.press("tab tab");
-    assert_eq!(focused(), Some(format!("{FOCUSED}Section: First")));
-    shell.press("enter tab");
-    assert_eq!(
-        focused(),
-        Some(format!("{FOCUSED}Section: Next")),
-        "Tab skips the hidden link and child heading"
-    );
-    shell.press("shift-tab");
-    assert_eq!(
-        focused(),
-        Some(format!("{FOCUSED}Section: First")),
-        "Shift+Tab skips the folded section on the way back"
-    );
-    shell.press("space tab");
-    assert_eq!(
-        focused(),
-        Some(format!("{FOCUSED}Inside")),
-        "the link returns to Tab order"
-    );
+    for (keys, stop) in [
+        ("tab tab", "Section: First"),
+        ("enter tab", "Section: Next"),
+        ("shift-tab", "Section: First"),
+        ("space tab", "Inside"),
+    ] {
+        shell.press(keys);
+        assert_eq!(focused(), Some(format!("{FOCUSED}{stop}")), "after {keys}");
+    }
 }
 
 /// Issue 982: what a quiet frame and one key cost with the whole of a 100 KB note selected

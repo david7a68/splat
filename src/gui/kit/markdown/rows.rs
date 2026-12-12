@@ -211,16 +211,25 @@ pub(super) fn first_from(rows: &[Row], at: usize) -> usize {
     rows.partition_point(|row| row.source.as_ref().is_some_and(|source| source.start < at))
 }
 
-/// The rows a hole over source bytes `range` takes the place of: those whose source starts in
-/// it, or at its start when it is empty (`in_hole`).
+/// The first row whose source starts strictly after byte `at`.
+fn after(rows: &[Row], at: usize) -> usize {
+    rows.partition_point(|row| row.source.as_ref().is_some_and(|source| source.start <= at))
+}
+
+/// The row at a source byte, clamped to the rows this view draws.
+pub(super) fn containing(rows: &[Row], drawn: Range<usize>, at: usize) -> Option<usize> {
+    (!drawn.is_empty()).then(|| {
+        after(rows, at)
+            .saturating_sub(1)
+            .clamp(drawn.start, drawn.end - 1)
+    })
+}
+
+/// Rows starting in `range`. An empty editor hole takes the rows at its start.
 pub(super) fn in_range(rows: &[Row], range: &Range<usize>) -> Range<usize> {
     let first = first_from(rows, range.start);
     let end = if range.is_empty() {
-        rows.partition_point(|row| {
-            row.source
-                .as_ref()
-                .is_some_and(|source| source.start <= range.start)
-        })
+        after(rows, range.start)
     } else {
         first_from(rows, range.end)
     };

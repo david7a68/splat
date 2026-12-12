@@ -27,7 +27,7 @@
 //!   complete; the frame draws the placed rows at the true width at the old tops, keeps the new
 //!   width and asks for a frame, whose new key knows no height.
 use super::Draw;
-use super::rows::{Row, RowAt};
+use super::rows::{self, Row, RowAt};
 use super::source::Presses;
 use crate::gui::theme::{S, TypeFace};
 use gpui::{
@@ -496,15 +496,30 @@ impl Layout {
         }
     }
 
-    /// The slot after `slot`, top to bottom.
+    /// The editor replaces the rows of its open block with one slot.
+    fn slot(&self, row: usize) -> Slot {
+        match &self.hole {
+            Some((covered, _)) if covered.contains(&row) => Slot::Hole,
+            _ => Slot::Row(row),
+        }
+    }
+
+    /// The next drawn slot, skipping a folded section in one step.
     fn next(&self, slot: Slot) -> Option<Slot> {
-        let after = match (slot, &self.hole) {
-            (Slot::Hole, Some((covered, _))) => covered.end,
-            (Slot::Row(at), Some((covered, _))) if at + 1 == covered.start => {
-                return Some(Slot::Hole);
+        let after = match slot {
+            Slot::Hole => self.hidden.shown_from(self.hole.as_ref()?.0.end),
+            Slot::Row(at) => {
+                let next = self.hidden.shown_from(at + 1);
+                // An empty hole can also come just after the last row.
+                if self
+                    .hole
+                    .as_ref()
+                    .is_some_and(|(covered, _)| covered.start == next)
+                {
+                    return Some(Slot::Hole);
+                }
+                next
             }
-            (Slot::Row(at), _) => at + 1,
-            (Slot::Hole, None) => return None,
         };
         (after < self.len()).then_some(Slot::Row(after))
     }
@@ -520,18 +535,8 @@ impl Layout {
             (!rows.is_empty()).then(|| {
                 let after = self.sums[rows.start + 1..=rows.end].partition_point(|top| *top <= at);
                 let row = (rows.start + after).min(rows.end - 1);
-                if let Some(range) = self.hidden.holding(row) {
-                    let heading = range.start.saturating_sub(1);
-                    if self
-                        .hole
-                        .as_ref()
-                        .is_some_and(|(covered, _)| covered.contains(&heading))
-                    {
-                        return Slot::Hole;
-                    }
-                    return Slot::Row(heading.max(rows.start));
-                }
-                Slot::Row(row)
+                let shown = self.hidden.shown_before(row + 1).unwrap_or(row);
+                self.slot(shown.max(self.first))
             })
         };
         match &self.hole {
@@ -584,9 +589,7 @@ impl Placed {
             && let (Some(mut slot), Some(last)) = (layout.at(band.start), layout.at(band.end))
         {
             loop {
-                if !matches!(slot, Slot::Row(at) if !shown(at)) {
-                    slots.push(slot);
-                }
+                slots.push(slot);
                 if slot == last || layout.top(slot) >= band.end {
                     break;
                 }
@@ -1130,19 +1133,8 @@ impl PlacedRows {
     /// The slot Find can scroll to at a source byte. A fold opens after this frame
     /// (`Markdown::hidden_rows`). Leave the request pending until the row has its own top.
     fn find_slot(&self, at: usize, layout: &Layout) -> Option<Slot> {
-        if self.first >= self.end {
-            return None;
-        }
-        let row = self
-            .rows
-            .partition_point(|row| row.source.as_ref().is_some_and(|source| source.start <= at))
-            .saturating_sub(1)
-            .clamp(self.first, self.end - 1);
-        match &layout.hole {
-            Some((covered, _)) if covered.contains(&row) => Some(Slot::Hole),
-            _ if layout.hidden.holds(row) => None,
-            _ => Some(Slot::Row(row)),
-        }
+        let row = rows::containing(&self.rows, self.first..self.end, at)?;
+        (!layout.hidden.holds(row)).then(|| layout.slot(row))
     }
 
     /// The find's current match is in the embed whose words start at source byte `at`: its row

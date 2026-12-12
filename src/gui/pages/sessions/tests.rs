@@ -7521,6 +7521,7 @@ fn find_in_the_note() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(query.to_owned()));
         });
         shell.press("ctrl-v");
+        assert!(painted(shell, "1 of 1"), "{query}: {:?}", shell.texts());
     };
     shell.press("ctrl-f");
     let snapshot = shell.read_app(|app| app.sessions.gv_note_snapshot().unwrap());
@@ -7529,7 +7530,6 @@ fn find_in_the_note() {
         assert!(folds.is_folded(decked.find("### On deck").unwrap()));
     });
     paste_query(&mut shell, "circle the");
-    assert!(painted(&mut shell, "1 of 1"), "{:?}", shell.texts());
     assert_eq!(
         caret(&mut shell),
         heading,
@@ -7548,7 +7548,6 @@ fn find_in_the_note() {
     assert!(!painted(&mut shell, "The ferryman waits by the reeds."));
     let last = "Lantern line 40 of the night watch.";
     paste_query(&mut shell, last);
-    assert!(painted(&mut shell, "1 of 1"));
     assert!(
         painted(&mut shell, last),
         "the match scrolls into view as its fold opens"
