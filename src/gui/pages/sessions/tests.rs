@@ -8742,20 +8742,33 @@ fn planner_and_play_keep_different_places() {
         shell.click("Crossing");
         shell.expect_bounds("Rowan", "the outline lists the visible link");
         shell.expect_no_target("Spy", "the outline omits links inside comments");
+        // The outline and the note can show the same label. Only count the heading
+        // inside the note when checking that Enter keeps it above the caret.
+        let heading_in_note = |shell: &mut Shell| {
+            let note = shell.expect_bounds("Note text", "the note's frame");
+            shell
+                .texts()
+                .iter()
+                .any(|(text, at)| text == "What happened" && note.contains(&at.center()))
+        };
+        assert!(!heading_in_note(&mut shell), "the empty section is hidden");
+        shell.click("What happened");
+        let editor = note_handle(&mut shell);
+        assert!(shell.update(|_, window, cx| editor.focused(window, cx)));
+        assert_eq!(
+            shell.inspect(|cx| editor.caret(cx)),
+            initial.find("What happened").unwrap()
+        );
+        assert_eq!(note_words(&mut shell), initial);
+        shell.press("end enter");
+        assert!(
+            shell.shows_text("What happened") && heading_in_note(&mut shell),
+            "the empty heading stays in the note before the first letter"
+        );
+        shell.capture(&format!("planner__00-empty-heading__{dims}"));
+        shell.type_text("The ferryman left.");
+        assert!(note_words(&mut shell).contains("## What happened\nThe ferryman left."));
         if width == 960. {
-            // An empty heading is hidden in the formatted note. The outline
-            // reveals it and gives it the keyboard without changing the draft.
-            shell.click("What happened");
-            let editor = note_handle(&mut shell);
-            assert!(shell.update(|_, window, cx| editor.focused(window, cx)));
-            assert_eq!(
-                shell.inspect(|cx| editor.caret(cx)),
-                initial.find("What happened").unwrap()
-            );
-            assert_eq!(note_words(&mut shell), initial);
-            shell.press("end enter");
-            shell.type_text("The ferryman left.");
-            assert!(note_words(&mut shell).contains("## What happened\nThe ferryman left."));
             set_note(
                 &mut shell,
                 "## Plan for tonight\n\n- [ ] Find the ferryman.\n",
@@ -8766,9 +8779,9 @@ fn planner_and_play_keep_different_places() {
                 shell.shows_text("1 scene, in the plan"),
                 "the editor keeps the plan summary when the outline replaces the plan"
             );
-            set_note(&mut shell, initial);
-            shell.click("Crossing");
         }
+        set_note(&mut shell, initial);
+        shell.click("Crossing");
         shell.capture(&format!("planner__01-outline__{dims}"));
         shell.click("Note text");
         shell.press("ctrl-end");

@@ -1396,7 +1396,15 @@ impl Markdown {
             || self.end.is_some();
         let art = ctx.as_ref().and_then(crate::art::generation);
         let (parsed_source, previews) = match &self.view {
-            View::Formatted(visual) => (parse::Source::Visual, visual.previews.as_ref()),
+            View::Formatted(visual) => (
+                parse::Source::Visual,
+                visual.previews.clone().map(|items| {
+                    items.with_input(
+                        self.hole.as_ref().map(|hole| hole.range.start),
+                        self.source.len(),
+                    )
+                }),
+            ),
             View::Source => (parse::Source::Written, None),
             View::Reader if track_source => (parse::Source::Tracked, None),
             View::Reader => (parse::Source::Untracked, None),
@@ -1413,7 +1421,7 @@ impl Markdown {
         let fold_headings = self.heading_folds.is_some();
         let key = WordsKey {
             words: PreparedWords(self.source.clone()),
-            previews: previews.cloned(),
+            previews: previews.clone(),
             mode,
             source: parsed_source,
             managed: self.managed.map(|managed| managed as *const () as usize),
@@ -1462,7 +1470,7 @@ impl Markdown {
                     folds,
                     fold_headings,
                     embeds: embeds.as_deref(),
-                    previews: previews.map(Previews::items).unwrap_or_default(),
+                    previews: previews.as_ref(),
                 },
             )
         };

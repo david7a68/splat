@@ -4502,7 +4502,8 @@ for the session the DM chose to play. Change the date only in Details.
 
 Show Obsidian links inline. Use the [Reader's label](#reader-parts) for a bare creature ID.
 Hide the note's own title when it repeats the page title. In a fresh template keep empty headings
-as prompts. Once the DM writes text, hide unused headings. Keep them in the outline and
+as prompts. Once the DM writes text, hide unused headings. Show a heading while the DM edits
+it or a blank line below it. Keep all headings in the outline and
 `Headings` menu. Hide `Plan for tonight` when all its lines already appear in the plan beside
 the note. With the plan out of view, show a muted `Small` count. Keep the Markdown intact and show the
 original lines in source. An empty note accepts typing immediately. Readers hide untouched

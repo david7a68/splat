@@ -1265,7 +1265,7 @@ impl Sessions {
                 if range.start >= start {
                     items.push(NotePreview {
                         range,
-                        content: PreviewContent::Hidden,
+                        content: PreviewContent::EmptySection,
                     });
                 }
             }
@@ -1592,7 +1592,7 @@ mod tests {
                 let mut shown = page.draft.as_ref().unwrap().body.as_str().to_owned();
                 for preview in previews.iter().rev() {
                     let words = match &preview.content {
-                        PreviewContent::Hidden => String::new(),
+                        PreviewContent::Hidden | PreviewContent::EmptySection => String::new(),
                         PreviewContent::Summary(words) | PreviewContent::Warning(words) => {
                             format!("{words}\n")
                         }

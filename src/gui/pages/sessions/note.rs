@@ -706,6 +706,7 @@ fn previews(root: &mut SplatRoot, beside: bool) -> Option<&PreviewRows> {
                 range: item.range.clone(),
                 content: match &item.content {
                     PreviewContent::Hidden => Show::Hidden,
+                    PreviewContent::EmptySection => Show::EmptySection,
                     PreviewContent::Summary(line) => Show::Summary(line.clone().into()),
                     PreviewContent::Warning(line) => Show::Warning(line.clone().into()),
                     PreviewContent::Embed {

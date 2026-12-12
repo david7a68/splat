@@ -109,7 +109,8 @@ stay in the note. To copy the Markdown as text, switch to **Source** first.
 On the Session page, **Headings** shows the word count and lets you jump to
 a heading. An empty template shows its headings as prompts. Once you write
 some text, the editor hides unused headings. Use **Headings** or **Source**
-to reach them again.
+to reach them again. The heading stays visible when you press **Enter**
+to start a paragraph below it.
 
 If every line under **Plan for tonight** appears in the plan beside the note,
 the editor hides that section. When the plan is out of view, the note shows

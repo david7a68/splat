@@ -659,7 +659,7 @@ pub(crate) struct Inputs<'a> {
     /// note's words. None: every embed is a link.
     pub embeds: Option<&'a [uuid::Uuid]>,
     /// In the formatted editor, the whole source ranges the page presents another way.
-    pub previews: &'a [super::Preview],
+    pub previews: Option<&'a super::Previews>,
 }
 
 impl Inputs<'_> {
@@ -675,7 +675,7 @@ impl Inputs<'_> {
             folds: &as_written,
             fold_headings: false,
             embeds: None,
-            previews: &[],
+            previews: None,
             source,
         }
     }
@@ -1485,16 +1485,19 @@ impl Parsed {
     /// Merge the page's previews with the blocks in one walk before measuring
     /// rows or collecting controls. The parse still sees the entire file, so a
     /// reference definition and all positions outside a preview stay intact.
-    fn previews(self, items: &[super::Preview], spans: &mut Spans) -> Self {
+    fn previews(self, items: Option<&super::Previews>, spans: &mut Spans) -> Self {
         use super::PreviewContent;
-        if items.is_empty() {
+        let mut pending = items
+            .into_iter()
+            .flat_map(super::Previews::items)
+            .peekable();
+        if pending.peek().is_none() {
             return self;
         }
         let Some(sources) = self.source else {
             return self;
         };
         let mut out = Self::new(true);
-        let mut pending = items.iter().peekable();
         let mut covered = 0;
         for ((block, source), line) in self.blocks.into_iter().zip(sources).zip(self.lines) {
             // Quote boundaries are structural. Keeping them balanced also
@@ -1513,7 +1516,7 @@ impl Parsed {
             };
             covered = item.range.end;
             let shown = match &item.content {
-                PreviewContent::Hidden => continue,
+                PreviewContent::Hidden | PreviewContent::EmptySection => continue,
                 PreviewContent::Warning(words) => Embedded::Fault(words.to_string()),
                 PreviewContent::Summary(words) => Embedded::Summary(words.clone()),
                 PreviewContent::Embed { file, label, words } => Embedded::Note {
@@ -3041,10 +3044,14 @@ mod tests {
                 content: super::super::PreviewContent::Summary("Two scenes".into()),
             },
         ];
+        let previews = super::super::Previews::new(
+            splat_content_ui::note_editor::history::Versions::new().revision(),
+            previews.into(),
+        );
         let visual = prepare(
             sample,
             &Inputs {
-                previews: &previews,
+                previews: Some(&previews),
                 ..Inputs::reader(Source::Visual)
             },
         );

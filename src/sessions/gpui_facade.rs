@@ -1379,6 +1379,8 @@ pub struct NotePreview {
 #[derive(Clone, Debug)]
 pub enum PreviewContent {
     Hidden,
+    /// Hide the heading until the DM edits it or the blanks below it.
+    EmptySection,
     Summary(String),
     Warning(String),
     Embed {

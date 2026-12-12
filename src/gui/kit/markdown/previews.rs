@@ -14,6 +14,7 @@ pub(crate) struct Preview {
 
 pub(crate) enum PreviewContent {
     Hidden,
+    EmptySection,
     Summary(SharedString),
     Warning(SharedString),
     Embed {
@@ -28,21 +29,49 @@ pub(crate) enum PreviewContent {
 pub(crate) struct Previews {
     revision: BodyRevision,
     items: Rc<[Preview]>,
+    input: Option<usize>,
 }
 
 impl PartialEq for Previews {
     fn eq(&self, other: &Self) -> bool {
-        self.revision == other.revision && Rc::ptr_eq(&self.items, &other.items)
+        self.revision == other.revision
+            && Rc::ptr_eq(&self.items, &other.items)
+            // A quiet frame compares two offsets. Moving to another block
+            // changes the parse only when it opens or closes a prompt.
+            && (self.input == other.input || self.open_section() == other.open_section())
     }
 }
 
 impl Previews {
     pub(crate) fn new(revision: BodyRevision, items: Rc<[Preview]>) -> Self {
-        Self { revision, items }
+        Self {
+            revision,
+            items,
+            input: None,
+        }
     }
 
-    pub(super) fn items(&self) -> &[Preview] {
-        &self.items
+    pub(super) fn with_input(mut self, start: Option<usize>, len: usize) -> Self {
+        // The last blank line after Enter can start at the very end of the note.
+        self.input = start.map(|at| at.min(len.saturating_sub(1)));
+        self
+    }
+
+    /// Keep the heading above the input while the DM starts a new paragraph.
+    /// Any later headings in a selection are already in the input itself.
+    fn open_section(&self) -> Option<usize> {
+        let at = self.input?;
+        let next = self.items.partition_point(|item| item.range.end <= at);
+        let item = self.items.get(next)?;
+        (item.range.contains(&at) && matches!(item.content, PreviewContent::EmptySection))
+            .then_some(item.range.start)
+    }
+
+    pub(super) fn items(&self) -> impl Iterator<Item = &Preview> {
+        let open = self.open_section();
+        self.items
+            .iter()
+            .filter(move |item| Some(item.range.start) != open)
     }
 }
 
@@ -56,8 +85,9 @@ pub(crate) struct Visual {
 }
 
 impl Visual {
-    /// During composition or before an edit reaches its draft, the editor can
-    /// show different words from the ones the page prepared.
+    /// Marked text keeps the editor's revision. An outside change during
+    /// composition or an edit waiting for the draft can leave the page at
+    /// another revision, with previews for different words.
     pub(crate) fn at(mut self, revision: Option<BodyRevision>) -> Self {
         self.previews = self
             .previews
