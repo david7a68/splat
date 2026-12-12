@@ -1836,22 +1836,24 @@ struct FoldedPart(Markdown, Snapshot, usize);
 impl RenderOnce for FoldedPart {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self(document, snapshot, at) = self;
-        if document
-            .find
-            .as_ref()
-            .and_then(super::find::FindHandle::query)
-            .is_none()
+        if let Some(find) = &document.find
+            && find.query().is_some()
         {
+            // Count matches in place in this frame. A frame reporting zero
+            // would clear the current match before the section opens.
+            let mut matched = false;
+            for (id, found) in document.flat_found(window, cx) {
+                matched |= !found.is_empty();
+                find.report(&id, found, None, window, cx);
+            }
+            if matched {
+                window.defer(cx, move |window, _| {
+                    reveal(&snapshot, std::iter::once(at), window)
+                });
+            }
+        } else {
             // Keep its controls without parsing or drawing the hidden words.
             document.kept(window, cx);
-        } else if document
-            .flat_found(window, cx)
-            .iter()
-            .any(|(_, found)| !found.is_empty())
-        {
-            window.defer(cx, move |window, _| {
-                reveal(&snapshot, std::iter::once(at), window)
-            });
         }
         div().absolute()
     }

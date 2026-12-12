@@ -507,9 +507,11 @@ fn read_draws_obsidian_constructs() {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string("iron gate".into()));
         });
         shell.press("ctrl-v");
+        shell.capture(&format!("session-notes__found-in-fold__{width}x{height}"));
         assert!(
             drawn(&mut shell, gate) && drawn(&mut shell, "1 of 1"),
-            "Find opens the embedded match"
+            "Find opens the embedded match: {:?}",
+            shell.texts()
         );
         shell.press("escape");
         assert_eq!(
