@@ -73,7 +73,11 @@ impl Party {
         let wake = self.connected && campaign.is_some();
         self.reader.sync(ctx, epoch, campaign, self.connected);
         self.reader.on_page = visible;
+        let before = self.reader.revision.revision();
         self.reader.tick(session.clone(), ctx);
+        if before != self.reader.revision.revision() {
+            self.refresh_sheet_names();
+        }
         self.tick_combat(ctx, session, visible);
         if wake {
             ctx.request_repaint_after(Duration::from_secs(1));

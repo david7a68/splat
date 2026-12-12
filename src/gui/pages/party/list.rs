@@ -117,7 +117,10 @@ pub(super) fn list(
             ac: record.and_then(|r| r.stat("armor_class")),
             temp: from_fights.map_or_else(|| record.map_or(0, |r| r.initial.temporary_hp), |v| v.1),
             conditions: record.map_or_else(Vec::new, splat_party::party::sheet_conditions),
-            local_edits: reader.conflicts.contains_key(&member.id),
+            local_edits: reader.conflicts.contains_key(&member.id)
+                || party.combat_for(&member.id).is_some_and(|sync| {
+                    sync.state() == splat_party::combat_sync::SyncState::Conflict
+                }),
             guest: false,
             manual: false,
             selected: selected == Some(member.id.as_str()),

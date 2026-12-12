@@ -3321,6 +3321,8 @@ replaces its Roll button: the found thing first, then muted `<key> · <values> o
 uses the roster's form, `2 × gems`, with a blank on each side of `×`; the saved line keeps `Roll 2× gems`. The ended view puts
 Final state first, so the whole party's HP is in view, then `L`, then `LOOT`, a muted `N lines to roll`,
 secondary `Roll all` and quiet `Copy loot` on one line when they fit. Actions can wrap beside Lookup.
+For a missing or invalid table, block its `Roll` on the card and in the ended view. Give the reason
+beside the line. Skip that table in `Roll all`.
 Keep the session destination and `Add rewards` together below the actions and above the lists.
 Keep this row for an XP-only fight. Omit it when the fight has no session. One line can call for
 several rolls. Undo counts the actual rolls. Show `No outcome recorded` for the saved placeholder.
@@ -5851,7 +5853,9 @@ unlinked. A rest draft also belongs to its linked campaign and character.
 
 Offer `Review sheet changes` in the Party footer for changes that need attention, even offline. Show
 each character, the values and the next step. Show IDs only for unavailable sheets or repeated
-names. An ordinary write on the selected sheet uses the existing Combat sync status. After an
+names. Use the current roster name when available. Distinguish namesakes in the close prompt
+and in the accessible names of their actions. Mark the affected row `Local edits` during a conflict.
+An ordinary write on the selected sheet uses the existing Combat sync status. After an
 offline restart, `Sheet changes` in the rail opens the review. Offer `Connect D&D Beyond` there
 while offline and `Open Combat sync` when available. Wait for a rest or restore reply before a
 campaign switch. If the DM closes Splat first, name the character and explain how to check. Ask before

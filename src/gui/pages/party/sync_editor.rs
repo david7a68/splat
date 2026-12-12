@@ -200,7 +200,7 @@ pub(crate) fn panel(
         (
             icons::READ_ONLY,
             c.sync.read_only,
-            "Read only: D&D Beyond reports that this sign-in cannot edit this character. Nothing here can change.",
+            "This sign-in can read the character but cannot change the sheet on D&D Beyond.",
         )
     };
     column = column.child(

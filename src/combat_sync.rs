@@ -2139,12 +2139,28 @@ mod tests {
                 tick(&mut party);
             }
             party.choose(a.to_owned());
+            // A roster refresh can give two pending sheets the same new name.
+            let mut roster = party.reader.members.clone();
+            for member in &mut roster {
+                member.name = "Ash".into();
+            }
+            party.reader.simulate_roster(roster);
             // Switch both times before the normal write delay. Neither edit
             // has gone yet. The next pass must start both writes.
             std::thread::sleep(Duration::from_millis(500));
             tick(&mut party);
             assert!(party.combat_for(a).unwrap().busy() && party.combat_for(b).unwrap().busy());
             assert_eq!(party.pending_sheets().count(), 2);
+            for sheet in party.pending_sheets() {
+                assert!(
+                    sheet.name.starts_with("Ash"),
+                    "review uses the refreshed name"
+                );
+                assert!(
+                    sheet.name.contains(&sheet.owner.character.to_string()),
+                    "distinguish namesakes"
+                );
+            }
             assert_eq!(
                 party.combat().unwrap().values()["hp"]["removedHitPoints"],
                 5

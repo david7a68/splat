@@ -14,12 +14,7 @@ pub(super) enum Review {
 
 pub(super) fn pane(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let mut changes = kit::v_flex().gap(L).pt(S).max_w(READER_MEASURE);
-    let sheets: Vec<_> = root.app.party.pending_sheets().collect();
-    let mut names = std::collections::HashMap::new();
-    for sheet in &sheets {
-        *names.entry(sheet.name.clone()).or_insert(0) += 1;
-    }
-    for sheet in sheets {
+    for sheet in root.app.party.pending_sheets() {
         let owner = sheet.owner;
         let id = |part| {
             ElementId::Name(
@@ -30,12 +25,7 @@ pub(super) fn pane(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
         let mut row = kit::v_flex()
             .gap(XS)
             .child(kit::text(Type::Heading, colors().text, sheet.name.clone()))
-            .children((!can_open || names[&sheet.name] > 1).then(|| {
-                kit::secondary_text(format!(
-                    "D&D Beyond campaign {} · Character {}",
-                    owner.campaign, owner.character
-                ))
-            }))
+            .children(sheet.detail.map(kit::secondary_text))
             .children(sheet.values.into_iter().map(kit::body_text))
             .child(kit::help(sheet.advice));
         let mut actions = kit::wrapping_row().gap(S);

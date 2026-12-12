@@ -341,6 +341,7 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> impl In
                             .icon(icons::DICE)
                             .name(format!("Roll {plain} for {}", holder.name))
                             .density(Density::Read)
+                            .blocked(problem.clone())
                             .on_click(on_run(cx, move |run| {
                                 run.roll_loot(std::slice::from_ref(&pick))
                             })),

@@ -54,6 +54,7 @@ struct Draft {
 pub struct PendingSheet {
     pub owner: SheetOwner,
     pub name: String,
+    pub detail: Option<String>,
     pub values: Vec<String>,
     pub advice: &'static str,
 }
@@ -84,6 +85,7 @@ impl Party {
                     sheet.sync.restore_edits(draft.edits);
                 }
             }
+            self.refresh_sheet_names();
         }
         let mut edits = Vec::new();
         for (&owner, sheet) in &mut self.linked {
@@ -240,7 +242,15 @@ impl Party {
     }
 
     pub fn pending_sheets(&self) -> impl Iterator<Item = PendingSheet> {
-        self.linked.iter().filter_map(|(&owner, sheet)| {
+        let mut names = std::collections::HashMap::new();
+        for sheet in self
+            .linked
+            .values()
+            .filter(|sheet| sheet.sync.pending_changes())
+        {
+            *names.entry(&sheet.name).or_insert(0) += 1;
+        }
+        self.linked.iter().filter_map(move |(&owner, sheet)| {
             let sync = &sheet.sync;
             let edits = sync.sheet_edits()?;
             let advice = if self.reader.remote_campaign().and_then(|id| id.parse().ok())
@@ -260,13 +270,36 @@ impl Party {
             } else {
                 "Wait for D&D Beyond to confirm these changes."
             };
+            // Disambiguate the close prompt and accessible actions as well as the row.
+            let source = || {
+                format!(
+                    "D&D Beyond campaign {} · Character {}",
+                    owner.campaign, owner.character
+                )
+            };
+            let duplicate = names.get(&sheet.name).is_some_and(|&count| count > 1);
             Some(PendingSheet {
                 owner,
-                name: sheet.name.clone(),
+                name: if duplicate {
+                    format!("{} · {}", sheet.name, source())
+                } else {
+                    sheet.name.clone()
+                },
+                detail: (!duplicate && !self.can_open(owner)).then(source),
                 values: edits.descriptions(),
                 advice,
             })
         })
+    }
+
+    pub(super) fn refresh_sheet_names(&mut self) {
+        for member in &self.reader.members {
+            if let Some(owner) = SheetOwner::of(&self.reader, &member.id)
+                && let Some(sheet) = self.linked.get_mut(&owner)
+            {
+                sheet.name.clone_from(&member.name);
+            }
+        }
     }
 
     pub fn can_open(&self, owner: SheetOwner) -> bool {

@@ -2936,7 +2936,15 @@ impl Sessions {
     /// offer, and in the folder's read for its links. Words a dropped draft held are never taken
     /// for saved ones.
     pub(super) fn read_note_again(&mut self, note: Uuid, path: &Path) {
-        self.read_file_again(path);
+        if self
+            .gv_note_of(note)
+            .is_some_and(|listed| listed.path == path)
+        {
+            self.read_file_again(path);
+        } else {
+            // A checked write can follow a rename before the next folder scan.
+            self.refresh();
+        }
         let body = std::fs::read_to_string(path)
             .ok()
             .map(|text| crate::sessions::body_of(&text).to_owned());
@@ -6942,9 +6950,13 @@ mod tests {
         assert_eq!(read(), saved, "two presses cannot duplicate a reward");
         let moved = sessions.join("Bridge renamed.md");
         fs::rename(&note.path, &moved).unwrap();
-        page.refresh();
         press(&mut page, &mut book, &undo);
         assert_eq!(fs::read_to_string(&moved).unwrap(), before_probe);
+        assert_eq!(
+            show(&mut page, &mut book).status,
+            RewardStatus::Available,
+            "Undo follows a move before the next scan"
+        );
         fs::rename(&moved, &note.path).unwrap();
         page.refresh();
         assert_eq!(read(), before_probe, "restore the first file exactly");
