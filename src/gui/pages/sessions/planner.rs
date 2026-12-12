@@ -9,14 +9,14 @@ use crate::sessions::{
     self, HeadingKey, Headings,
     page::play::{Resume, Section},
 };
-use gpui::{AnyElement, Context, IntoElement, ParentElement, ScrollHandle, Styled, Window, div};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 use uuid::Uuid;
 
 #[derive(Clone, PartialEq)]
-struct Scene {
-    session: Uuid,
+pub(crate) struct Scene {
+    pub(crate) session: Uuid,
     name: HeadingKey,
     /// None holds the old name for the DM to resolve. Never infer its former ordinal.
     occurrence: Option<usize>,
@@ -30,14 +30,6 @@ pub(super) enum Pane {
     Previous(Uuid),
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
-enum SectionSize {
-    Hidden,
-    #[default]
-    Compact,
-    Expanded,
-}
-
 #[derive(Default)]
 pub(crate) struct State {
     campaign: Option<Uuid>,
@@ -45,21 +37,13 @@ pub(crate) struct State {
     live: Option<Scene>,
     prep: Option<Uuid>,
     outline: kit::KeyList,
-    live_scroll: ScrollHandle,
     model: Option<Rc<Outline>>,
     pub(super) pane: Pane,
-    section_size: SectionSize,
     pub(crate) notes_origin: Option<gpui::FocusHandle>,
     error: Option<String>,
 }
 
 impl State {
-    fn show(&mut self, scene: Option<Scene>) {
-        if self.live != scene {
-            self.live_scroll = Default::default();
-        }
-        self.live = scene;
-    }
     fn outline(&mut self, id: Uuid, s: &Snapshot) -> Rc<Outline> {
         if self.model.as_ref().is_none_or(|m| m.revision != s.revision) {
             self.error = None;
@@ -388,7 +372,7 @@ fn go(root: &mut SplatRoot, id: Uuid, show: bool, cx: &mut Context<SplatRoot>) {
             return;
         }
         // Follow the chosen section from the same outline as the live menu.
-        state.show(None);
+        state.live = None;
     }
     state.prep = Some(id);
     root.app.lookup.close();
@@ -676,7 +660,7 @@ pub(super) fn follow_play(root: &mut SplatRoot) {
     }
     let sessions = &mut root.app.sessions;
     let Some(id) = sessions.gv_explicit_play() else {
-        state.show(None);
+        state.live = None;
         return;
     };
     if sessions.gv_selected() != Some(id) || sessions.gv_conflict() {
@@ -690,7 +674,7 @@ pub(super) fn follow_play(root: &mut SplatRoot) {
         && !model.headings.as_slice().is_empty()
     {
         let start = model.find(state.chosen.as_ref()).unwrap_or(0);
-        state.show(Some(model.scene(start)));
+        state.live = Some(model.scene(start));
     }
     if let Some(at) = model.find(state.live.as_ref()) {
         let heading = &model.headings.as_slice()[at];
@@ -716,7 +700,7 @@ fn resume(root: &mut SplatRoot, offer: &Resume, cx: &mut Context<SplatRoot>) {
         let model = state.outline(id, &sessions.gv_note_snapshot()?);
         Some(model.resumed_scene(section))
     });
-    state.show(scene);
+    state.live = scene;
     state.prep = Some(id);
     root.app.lookup.close();
     cx.notify();
@@ -775,11 +759,63 @@ pub(crate) fn resume_prompt(
     )
 }
 
-pub(crate) fn play_bar(
+/// The menu and every Current scene tab read the same live choice. A suspended
+/// or conflicted draft must never stand in for the session in play.
+fn live_outline(root: &mut SplatRoot) -> Result<(Rc<Outline>, Option<usize>), &'static str> {
+    let sessions = &mut root.app.sessions;
+    let Some(id) = sessions.gv_explicit_play() else {
+        return Err(if sessions.resume_offer().is_some() {
+            "Choose Resume to see the last scene."
+        } else {
+            "Choose Play session on the Session page."
+        });
+    };
+    if sessions.gv_open_played() == Some(id)
+        && !sessions.gv_conflict()
+        && let Some(snapshot) = sessions.gv_note_snapshot()
+    {
+        let state = &mut root.pages.sessions.planner;
+        let model = state.outline(id, &snapshot);
+        let at = model.find(state.live.as_ref());
+        return Ok((model, at));
+    }
+    Err("Check the session note in Prep.")
+}
+
+/// The reader keeps the whole source so Markdown references outside the section resolve.
+pub(crate) struct LiveSection {
+    pub(crate) scene: Scene,
+    pub(crate) words: Arc<str>,
+    pub(crate) body: std::ops::Range<usize>,
+    pub(crate) reminder: Option<AnyElement>,
+}
+
+pub(crate) fn live_section(
     root: &mut SplatRoot,
-    window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
+) -> Result<LiveSection, &'static str> {
+    let (model, at) = live_outline(root)?;
+    let at = at.ok_or(if model.headings.as_slice().is_empty() {
+        "Add a heading to the session note in Prep."
+    } else {
+        "Choose a section in the play bar."
+    })?;
+    let body = model.headings.as_slice()[at].lines.end..model.headings.section_end(at);
+    let reminder = root.app.lookup.index().and_then(|index| {
+        root.pages
+            .world
+            .scene
+            .live(&index, model.revision, at, model.section(at), cx)
+    });
+    Ok(LiveSection {
+        scene: model.scene(at),
+        words: model.words.clone(),
+        body,
+        reminder,
+    })
+}
+
+pub(crate) fn play_bar(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let id = root.app.sessions.gv_played()?;
     let label = root.app.sessions.gv_note_of(id)?.label();
     let mut bar = kit::wrapping_row()
@@ -800,20 +836,13 @@ pub(crate) fn play_bar(
                 })),
         )
         .child(kit::text::one_line(Type::Strong, colors().text, label).max_w(theme::LIST_MEASURE));
-    let mut scene = None;
-    if root.app.sessions.gv_explicit_play() == Some(id)
-        && root.app.sessions.gv_open_played() == Some(id)
-        && !root.app.sessions.gv_conflict()
-        && let Some((s, h)) = root.app.sessions.gv_note_headings()
-    {
-        let state = &mut root.pages.sessions.planner;
-        let model = state.outline(id, &s);
-        let at = model.find(state.live.as_ref());
-        if state.live.is_some() && at.is_none() {
+    if let Ok((model, at)) = live_outline(root) {
+        if root.pages.sessions.planner.live.is_some() && at.is_none() {
             bar = bar.child(kit::secondary_text(
                 "The last section is missing or its name is repeated.",
             ));
         }
+        let has_headings = !model.headings.as_slice().is_empty();
         let title = at.map_or_else(|| "Choose section".to_string(), |i| model.label(i));
         let mut menu = kit::MenuButton::new(
             "play-scenes",
@@ -823,7 +852,7 @@ pub(crate) fn play_bar(
                 .fit(),
         );
         let entity = cx.entity().downgrade();
-        let scenes = model.clone();
+        let scenes = model;
         menu = menu.items_when_open(move || {
             scenes
                 .headings
@@ -843,7 +872,7 @@ pub(crate) fn play_bar(
                                         .gv_note_snapshot()
                                         .is_some_and(|s| s.revision == scenes.revision)
                                 {
-                                    root.pages.sessions.planner.show(Some(scenes.scene(i)));
+                                    root.pages.sessions.planner.live = Some(scenes.scene(i));
                                     cx.notify();
                                 }
                             });
@@ -851,83 +880,8 @@ pub(crate) fn play_bar(
                 })
                 .collect()
         });
-        if !h.as_slice().is_empty() {
+        if has_headings {
             bar = bar.child(div().max_w(theme::LIST_MEASURE).child(menu));
-        }
-        if let Some(at) = at {
-            let size_button = |id: &'static str, icon: &'static str, label: &'static str, size| {
-                kit::IconButton::new(id, icon, label).on_click(kit::clicked(cx, move |root| {
-                    root.pages.sessions.planner.section_size = size;
-                }))
-            };
-            let height = window.viewport_size().height;
-            if state.section_size == SectionSize::Hidden {
-                bar = bar.child(size_button(
-                    "live-fold",
-                    icons::DOWN,
-                    "Show section",
-                    SectionSize::Compact,
-                ));
-            } else {
-                let (toggle, height) = match state.section_size {
-                    SectionSize::Expanded => (
-                        size_button(
-                            "live-size",
-                            icons::SUBTRACT,
-                            "Shrink section",
-                            SectionSize::Compact,
-                        ),
-                        height * 0.5,
-                    ),
-                    _ => (
-                        size_button(
-                            "live-size",
-                            icons::ADD,
-                            "Expand section",
-                            SectionSize::Expanded,
-                        ),
-                        (height * 0.22).min(Density::Read.row() * 8.0),
-                    ),
-                };
-                bar = bar
-                    .child(size_button(
-                        "live-fold",
-                        icons::UP,
-                        "Hide section",
-                        SectionSize::Hidden,
-                    ))
-                    .child(toggle);
-                let text = kit::markdown::Markdown::new(
-                    ("live-section", id.as_u128() as u64),
-                    s.words.clone(),
-                )
-                .wide_tables()
-                .start(h.as_slice()[at].lines.end)
-                .end(h.section_end(at))
-                .jump_in(&state.live_scroll)
-                .on_note(kit::on_edit(
-                    cx,
-                    |root, to: &crate::lookup::card::Destination| {
-                        root.app.sessions.gv_open_destination(to)
-                    },
-                ));
-                let reminder = root.app.lookup.index().and_then(|index| {
-                    root.pages
-                        .world
-                        .scene
-                        .live(&index, s.revision, at, model.section(at), cx)
-                });
-                scene = Some(
-                    div().h(height).py(S).child(kit::scroll::scroll_column_with(
-                        "live-reader",
-                        &state.live_scroll,
-                        kit::v_flex()
-                            .max_w(theme::READER_MEASURE)
-                            .children(reminder)
-                            .child(text),
-                    )),
-                );
-            }
         }
     }
     if root.app.sessions.gv_explicit_play() == Some(id) {
@@ -938,7 +892,7 @@ pub(crate) fn play_bar(
                 .blocked(root.app.sessions.play_lock())
                 .on_click(cx.listener(move |root, _, _, cx| {
                     if root.app.sessions.gv_end_play() {
-                        root.pages.sessions.planner.show(None);
+                        root.pages.sessions.planner.live = None;
                         root.show_page(crate::Page::Sessions, cx);
                     }
                 })),
@@ -969,7 +923,6 @@ pub(crate) fn play_bar(
             .flex_none()
             .pb(S)
             .child(bar)
-            .children(scene)
             .child(kit::rule())
             .into_any_element(),
     )

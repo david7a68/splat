@@ -44,6 +44,8 @@ pub enum Kind {
     QuickActions(QuickActions),
     /// The Due list of the trackers.
     Due,
+    /// The live section selected in the play bar, read from the session draft.
+    CurrentScene,
     /// The words under one heading of a note (`Section`).
     Section(Section),
     /// The window's one Lookup, drawn in the grid in place of the side panel. A grid holds at
@@ -313,6 +315,7 @@ pub struct Spec {
 
 /// A quick-action tile's `kind` in the file.
 const QUICK_ACTIONS: &str = "quick-actions";
+const CURRENT_SCENE: &str = "current-scene";
 
 pub const ENTRY_LEAST: Span = span(3, 2);
 
@@ -364,6 +367,12 @@ impl Kind {
                 least: span(3, 2),
                 default: span(3, 3),
             },
+            Self::CurrentScene => Spec {
+                title: "Current scene",
+                about: "The section you choose in the play bar.",
+                least: span(3, 2),
+                default: span(4, 5),
+            },
             Self::Section(_) => Spec {
                 title: "Section",
                 about: "The words under one heading of a note.",
@@ -408,6 +417,7 @@ impl Kind {
             | Self::Run
             | Self::QuickActions(_)
             | Self::Due
+            | Self::CurrentScene
             | Self::Lookup => Title::Kind(self.spec().title.to_owned()),
         }
     }
@@ -418,7 +428,12 @@ impl Kind {
     /// (`Party`): its stand-in is its title line only. It never repeats the title.
     pub fn summary(&self) -> Option<String> {
         match self {
-            Self::Party | Self::Encounters | Self::Run | Self::Due | Self::Lookup => None,
+            Self::Party
+            | Self::Encounters
+            | Self::Run
+            | Self::Due
+            | Self::CurrentScene
+            | Self::Lookup => None,
             Self::QuickActions(quick) => Some(match quick.held().as_slice().len() {
                 0 => "None chosen".to_owned(),
                 1 => "1 action chosen".to_owned(),
@@ -448,6 +463,7 @@ impl Kind {
             Some("encounters") => Self::Encounters,
             Some("run") => Self::Run,
             Some("due") => Self::Due,
+            Some(CURRENT_SCENE) => Self::CurrentScene,
             // Settings that do not read keep the whole tile, and say why.
             Some(QUICK_ACTIONS) => match tile
                 .get("actions")
@@ -517,6 +533,7 @@ impl Kind {
             Self::Encounters => word("encounters"),
             Self::Run => word("run"),
             Self::Due => word("due"),
+            Self::CurrentScene => word(CURRENT_SCENE),
             Self::QuickActions(quick) => {
                 let mut fields = word(QUICK_ACTIONS);
                 fields.insert(

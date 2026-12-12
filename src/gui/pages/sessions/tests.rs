@@ -8202,6 +8202,14 @@ fn find_in_the_note() {
     );
 }
 
+/// Add the optional reader through the same catalogue as any other tile.
+pub(crate) fn add_current_scene(shell: &mut Shell) {
+    shell.click_through(&["Arrange", "Add tile"]);
+    shell.expect_unclipped("Current scene");
+    shell.click_through(&["Current scene", "Done"]);
+    shell.expect_bounds("tile Current scene", "the reader has its own tile");
+}
+
 #[test]
 fn resume_play_waits_for_the_dm_and_keeps_the_live_section() {
     for (width, height) in [(960, 1080), (1200, 800), (1920, 1080), (1920, 2160)] {
@@ -8224,6 +8232,11 @@ fn resume_play_waits_for_the_dm_and_keeps_the_live_section() {
         assert_ne!(ferry, landing);
         shell.click("Return to play");
         shell.expect_unclipped("Tower");
+        add_current_scene(&mut shell);
+        let layout = shell
+            .read_app(|app| app.screen.file().unwrap())
+            .read()
+            .unwrap();
         let before = std::fs::read(&path).unwrap();
         let mut shell = shell.restart(&name, crate::gui::harness::Exit::Crash);
         assert_eq!(shell.page(), Page::Screen);
@@ -8233,6 +8246,8 @@ fn resume_play_waits_for_the_dm_and_keeps_the_live_section() {
             "until Resume, new events follow the newest note"
         );
         shell.expect_unclipped("Resume");
+        assert!(shell.shows_text("Choose Resume to see the last scene."));
+        assert!(!shell.has_text(|text| text.contains("Watch the hill.")));
         shell.capture(&format!("resume-play__01-offer__{dims}"));
         shell.press("ctrl-j");
         assert_eq!(shell.selected_session(), Some(landing));
@@ -8251,7 +8266,21 @@ fn resume_play_waits_for_the_dm_and_keeps_the_live_section() {
             shell.click("Resume");
         }
         shell.expect_unclipped("Tower");
-        assert!(shell.has_text(|text| text.contains("Watch the hill.")));
+        let tile = shell.expect_bounds("tile Current scene", "the saved reader is back");
+        let words = shell
+            .text_bounds(|text| text.contains("Watch the hill."))
+            .unwrap();
+        assert!(
+            tile.contains(&words.center()),
+            "Resume reads inside the saved tile"
+        );
+        assert_eq!(
+            shell
+                .read_app(|app| app.screen.file().unwrap())
+                .read()
+                .unwrap(),
+            layout
+        );
         assert_eq!(shell.read_app(|app| app.sessions.current()), Some(ferry));
         assert_eq!(
             std::fs::read(&path).unwrap(),
@@ -8301,9 +8330,32 @@ fn resume_play_follows_the_session_but_never_guesses_a_heading() {
         );
         set_note(
             &mut shell,
-            "## Wharf\n\nThe anchor.\n\n## Ferry\n\nThe boat.\n",
+            "# Harbor\n\n## Wharf\n\nThe anchor.\n\n## Ferry\n\nThe boat.\n",
         );
-        shell.click_through(&["Play session", "id:play-current", "Ferry"]);
+        shell.click("Play session");
+        shell.expect_unclipped("id:play-current");
+        assert!(
+            !shell.has_text(|line| line.contains("The anchor.") || line.contains("The boat.")),
+            "starting on the title must not put the whole note above the grid"
+        );
+        if width == 960 {
+            use crate::gui::kit::probe;
+            assert!(
+                (0..32).any(|_| {
+                    shell.press("tab");
+                    probe::focused()
+                        .is_some_and(|(focus, _)| Some(focus) == probe::find("id:play-current"))
+                }),
+                "Tab reaches the heading menu without a reader"
+            );
+            shell.press("enter");
+        } else {
+            shell.click("id:play-current");
+        }
+        shell.press("end enter");
+        shell.expect_unclipped("Ferry");
+        add_current_scene(&mut shell);
+        assert!(shell.has_text(|line| line.contains("The boat.")));
         shell.update_app(|app| app.sessions.flush());
         let saved = fs::read_to_string(&path).unwrap();
         let moved = path.with_file_name("Moved.md");
@@ -8323,6 +8375,8 @@ fn resume_play_follows_the_session_but_never_guesses_a_heading() {
         assert_eq!(session_file(&mut shell), moved);
         shell.expect_unclipped("Choose section");
         assert!(!shell.has_text(|line| line.contains("The anchor.")));
+        assert!(!shell.has_text(|line| line.contains("The boat.")));
+        assert!(shell.shows_text("Choose a section in the play bar."));
         shell.capture(&format!("resume-sync__02-renamed__{dims}"));
         shell.click_through(&["Choose section", "Ship"]);
         let mut shell = shell.reopen(&name);
@@ -8599,15 +8653,57 @@ fn planner_and_play_keep_different_places() {
         shell.click("Play session");
         assert_eq!(shell.page(), Page::Screen);
         shell.capture(&format!("planner__02-play__{dims}"));
-        shell.click("Expand section");
-        shell.expect_bounds(
-            "Shrink section",
-            "the expanded section can return to its normal height",
+        shell.expect_no_target("tile Current scene", "Play leaves the layout alone");
+        assert!(
+            !shell.has_text(|line| line.contains("Slow.")),
+            "no reader above the grid"
         );
-        shell.capture(&format!("planner__05-expanded__{dims}"));
-        shell.click_through(&["Shrink section", "Hide section"]);
-        shell.expect_no_target("Expand section", "the hidden section has no size controls");
-        shell.click("Show section");
+        for control in [
+            "Expand section",
+            "Shrink section",
+            "Hide section",
+            "Show section",
+        ] {
+            shell.expect_no_target(control, "Arrange owns the size of the scene");
+        }
+        let place = |shell: &mut Shell, title: &str| {
+            shell.read_app(|app| {
+                app.screen.screen().unwrap().grids()[0]
+                    .tiles()
+                    .iter()
+                    .find(|tile| tile.title().words() == title)
+                    .expect("the tile is on Table")
+                    .place
+            })
+        };
+        let pin = place(&mut shell, "What happened");
+        add_current_scene(&mut shell);
+        let added = place(&mut shell, "Current scene");
+        let scene = shell.expect_bounds("tile Current scene", "the added reader");
+        let words = shell.text_bounds(|line| line.contains("Slow.")).unwrap();
+        assert!(
+            scene.contains(&words.center()),
+            "the child heading belongs to Crossing"
+        );
+        assert!(!shell.has_text(|line| line.contains("Watch the hill.")));
+        shell.click("Arrange");
+        shell.press("alt-5 down shift-down enter");
+        // The grid scrolls to reveal the resized tile in a short window.
+        let resized = place(&mut shell, "Current scene");
+        assert_eq!(resized.row(), added.row() + 1);
+        assert_eq!(resized.span().rows, added.span().rows + 1);
+        let room = shell.expect_bounds("tile Current scene", "the resized reader");
+        assert!(room.size.height > scene.size.height);
+        assert_eq!(place(&mut shell, "What happened"), pin, "the pin stays put");
+        shell.capture(&format!("planner__05-resized__{dims}"));
+        shell.click("Arrange");
+        shell.press("alt-5 delete enter");
+        shell.expect_no_target("tile Current scene", "Delete removes the reader");
+        shell.expect_unclipped("Crossing");
+        assert!(!shell.has_text(|line| line.contains("Slow.")));
+        shell.click("Undo remove “Current scene”");
+        assert_eq!(place(&mut shell, "Current scene"), resized);
+        assert!(shell.has_text(|line| line.contains("Slow.")));
         shell.click("Prep");
         shell.click("Tower");
         shell.click("Return to play");
@@ -8825,6 +8921,7 @@ fn storylines_from_a_session_task_and_at_the_table() {
         });
         shell.click("Garden");
         shell.click("Play session");
+        add_current_scene(&mut shell);
         shell.settle();
         shell.expect_bounds(
             "Log outcome for The seal · Court · A clerk might warn the judge.",

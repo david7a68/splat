@@ -47,7 +47,17 @@ pub(crate) const TILE_KEYS: &[KeyRow<Act>] = &[
     KeyRow::new(
         Act::InTile,
         &[Chord::Plain("up"), Chord::Plain("down")],
-        "Move between a tile\u{2019}s rows",
+        "Move between rows or scroll Current scene",
+    ),
+    KeyRow::new(
+        Act::InTile,
+        &[Chord::Plain("pageup"), Chord::Plain("pagedown")],
+        "Scroll Current scene by a page",
+    ),
+    KeyRow::new(
+        Act::InTile,
+        &[Chord::Plain("home"), Chord::Plain("end")],
+        "Start or end of Current scene",
     ),
     KeyRow::new(
         Act::InTile,
@@ -274,8 +284,10 @@ fn tile_key(
     let tab = selected.tab();
     let tab_key = held.tab_key(tab);
     match key {
-        "up" => return tile::step_rows(root, &tab_key, kit::ListCommand::Up, window, cx),
-        "down" => return tile::step_rows(root, &tab_key, kit::ListCommand::Down, window, cx),
+        "up" if tile::step_rows(root, &tab_key, kit::ListCommand::Up, window, cx) => return true,
+        "down" if tile::step_rows(root, &tab_key, kit::ListCommand::Down, window, cx) => {
+            return true;
+        }
         _ => {}
     }
     let own = root

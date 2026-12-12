@@ -48,7 +48,8 @@ impl Scene {
         let line = reminder(index, cue, None, 0, cx);
         let count = self.cues.len();
         if count == 1 {
-            return Some(line.into_any_element());
+            // Keep room for the quiet action when it wraps onto its own line.
+            return Some(line.pl(theme::S).into_any_element());
         }
         let next = (self.selected + 1) % count;
         let advance = kit::Button::quiet(
@@ -64,12 +65,12 @@ impl Scene {
             }
         }));
         Some(
-            kit::flex_row()
+            kit::wrapping_row()
                 .items_start()
                 .pl(advance.hang())
-                .gap(theme::S)
+                .gap_x(theme::S)
                 .child(advance)
-                .child(line.flex_1().min_w_0())
+                .child(line.min_w_0().max_w_full())
                 .into_any_element(),
         )
     }
@@ -132,8 +133,10 @@ fn reminder(
     }
     let prompt = cue.describe();
     let label = action(&name, &prompt);
-    line = line.child(kit::body_text(prompt)).child(
+    let prompt = kit::body_text(prompt).min_w_0().max_w_full();
+    line = line.child(prompt).child(
         kit::Button::quiet(key("story-record"), "Log outcome…")
+            .line_start()
             .name(label)
             .density(theme::Density::Read)
             .on_click(kit::clicked(cx, move |root| record(root, host, id, &cue))),

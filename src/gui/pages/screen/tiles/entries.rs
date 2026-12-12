@@ -650,7 +650,7 @@ fn follow_named(
     }
     // Else Lookup's own route for each kind, as a press in any reader: a note link with its
     // heading, a bold name by its words.
-    match named {
+    super::super::lookup_for_link(root, tile, window, cx, |root| match named {
         Named::Entry(link) => {
             if let Some(at) = link.place_in(&index) {
                 root.app
@@ -663,8 +663,7 @@ fn follow_named(
             root.ctx.request_repaint();
         }
         Named::Bold(words) => root.app.lookup.open_words(&words),
-    }
-    super::super::lookup_for_link(root, tile, window, cx);
+    });
 }
 
 /// The shown entry, read only: the Reader with its live parts. A plain press on a link opens it

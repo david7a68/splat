@@ -94,6 +94,7 @@ pub(super) fn footer<'f>(
         Kind::QuickActions(_)
         | Kind::Encounters
         | Kind::Run
+        | Kind::CurrentScene
         | Kind::Section(_)
         | Kind::Lookup
         | Kind::Entry(_)
@@ -177,6 +178,7 @@ pub(super) fn press(
         // The entry tile's pin results are the DM screen file's own (`screen::DmScreen::footer`).
         Kind::Encounters
         | Kind::Run
+        | Kind::CurrentScene
         | Kind::Section(_)
         | Kind::Lookup
         | Kind::Entry(_)
@@ -198,6 +200,7 @@ pub(super) fn view(
         Kind::Run => run::view(root, room, cx),
         Kind::QuickActions(quick) => quick::view(root, quick, room, window, cx),
         Kind::Due => due::view(root, room, window, cx),
+        Kind::CurrentScene => section::current_scene(root, room, cx),
         Kind::Section(section) => section::view(root, section, room, window, cx),
         Kind::Lookup => lookup::view(root, room, window, cx),
         Kind::Entry(pin) => entries::view(root, pin, room, cx),
@@ -229,6 +232,13 @@ pub(super) fn key(
         Kind::Run => run::key(root, key, own, cx),
         Kind::QuickActions(quick) => quick::key(root, held, quick, key, cx),
         Kind::Section(section) => section::key(root, held, section, key, own, window, cx),
+        Kind::CurrentScene => {
+            own && crate::gui::kit::scroll::key_step(
+                &root.pages.screen.tab(held, cx).body,
+                key,
+                window,
+            )
+        }
         // Lookup's own controls take their keys.
         Kind::Party
         | Kind::Encounters

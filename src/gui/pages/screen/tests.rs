@@ -508,6 +508,7 @@ fn resume_from_the_screen_reports_a_missing_file_and_can_retry() {
             crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "The ferry");
             shell.update_app(|app| app.sessions.gv_note_set("## Watch\n\nKeep the lantern.\n"));
             shell.click("Play session");
+            crate::gui::pages::sessions::tests::add_current_scene(&mut shell);
         } else {
             shell.click("DM screen");
         }
@@ -551,6 +552,180 @@ fn resume_from_the_screen_reports_a_missing_file_and_can_retry() {
     shell.click("Paused fights (3)");
     assert_eq!(shell.page(), Page::Encounters);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
+}
+
+#[test]
+fn current_scene_tab_keeps_its_scroll_and_leaves_a_pin_alone() {
+    use crate::lookup::Place;
+    const LAYOUT: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+        { "id": "book", "col": 0, "row": 0, "cols": 7, "rows": 7, "tabs": [
+            { "id": "search", "kind": "lookup" }] },
+        { "id": "pin", "col": 7, "row": 0, "cols": 5, "rows": 4, "tabs": [
+            { "id": "fixed", "kind": "section", "heading": "Clues" }] }
+    ] } ] }"#;
+    for window in SIZES {
+        let mut shell = world_at(&sized("screen-scene", window), window);
+        crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "The voyage");
+        shell.update_app(|app| app.sessions.gv_note_set("Wait for the tide."));
+        shell.click("DM screen");
+        write_screen(&mut shell, LAYOUT);
+        shell.click_through(&["Session", "Play session"]);
+        let file = shell.read_app(|app| app.screen.file().unwrap());
+        assert_eq!(
+            file.read().unwrap(),
+            LAYOUT.as_bytes(),
+            "Play preserves a saved grid"
+        );
+        shell.expect_no_target("id:play-current", "the draft has no headings");
+        click_in(&mut shell, "book", "Add tab");
+        shell.expect_unclipped("Current scene");
+        shell.click("Current scene");
+        assert!(
+            words_in(&mut shell, "book").contains("Add a heading to the session note in Prep.")
+        );
+        let saved = file.read().unwrap();
+        shell.click("Prep");
+        let lines = "The river winds past the town.\n\n".repeat(48);
+        let note = format!(
+            "## Pier\n\nVisit [[Verori]].\n\n{lines}## Bridge\n\nCross at dusk.\n\n{lines}## Clues\n\nA brass key.\n"
+        );
+        shell.update_and_notify(|root| root.app.sessions.gv_note_set(&note));
+        shell.click("Return to play");
+        shell.expect_index();
+        shell.expect_unclipped("Pier");
+        assert!(words_in(&mut shell, "pin").contains("A brass key."));
+        assert_eq!(lookup_place(&mut shell), Place::Closed);
+        let link = link_named(&mut shell, "Verori");
+        shell.click_at(link);
+        assert_eq!(shell.lookup_entry_name().as_deref(), Some("Verori"));
+        shell.expect_bounds("Tab actions for Lookup", "a link opens the sibling tab");
+        shell.click("id:lookup-tile-back");
+        shell.expect_bounds(
+            "Tab actions for Current scene",
+            "Back returns to the reader",
+        );
+        assert_eq!(
+            lookup_place(&mut shell),
+            Place::Closed,
+            "Back leaves the reader at full width"
+        );
+        if window.0 > 960. {
+            shell.press("ctrl-j");
+            assert!(shell.notes_open());
+            let link = link_named(&mut shell, "Verori");
+            shell.click_at(link);
+            assert!(shell.notes_open(), "a link to a sibling leaves Notes open");
+            shell.click("id:lookup-tile-back");
+            shell.press("ctrl-j");
+        }
+        shell.press("alt-1 pagedown");
+        let page = tab_state(&mut shell, "book", |tab| tab.body.offset().y);
+        assert!(page < px(0.), "PageDown scrolls the focused reader");
+        shell.press("end");
+        assert!(tab_state(&mut shell, "book", |tab| tab.body.offset().y) < page);
+        shell.press("home down");
+        let line = tab_state(&mut shell, "book", |tab| tab.body.offset().y);
+        assert!(page < line && line < px(0.), "Down scrolls one line");
+        shell.press("up");
+        assert_eq!(
+            tab_state(&mut shell, "book", |tab| tab.body.offset().y),
+            px(0.)
+        );
+        let book = tile_box(&mut shell, "book");
+        shell.scroll(
+            book.center(),
+            gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-300.))),
+            Modifiers::default(),
+        );
+        let offset = tab_state(&mut shell, "book", |tab| tab.body.offset().y);
+        assert!(offset < px(0.), "the reader scrolls inside the tile");
+        shell.click_through(&["Prep", "Return to play"]);
+        assert_eq!(
+            tab_state(&mut shell, "book", |tab| tab.body.offset().y),
+            offset
+        );
+        shell.press("alt-1 ctrl-tab");
+        shell.expect_bounds("Tab actions for Lookup", "Ctrl+Tab leaves the reader");
+        shell.click("id:play-current");
+        shell.press("down enter");
+        shell.expect_unclipped("Bridge");
+        shell.press("alt-1 ctrl-tab");
+        assert_eq!(
+            tab_state(&mut shell, "book", |tab| tab.body.offset().y),
+            px(0.)
+        );
+        assert!(words_in(&mut shell, "book").contains("Cross at dusk."));
+        assert!(words_in(&mut shell, "pin").contains("A brass key."));
+        assert_eq!(file.read().unwrap(), saved, "the live choice is not a pin");
+        shell.capture(&format!("screen-scene__01-tab__{}", dims(window)));
+        remove_tab(&mut shell, "Current scene");
+        shell.expect_no_target("tab Current scene", "the reader was removed");
+        shell.expect_unclipped("Bridge");
+        assert!(!painted(&mut shell).contains("Cross at dusk."));
+        shell.click("Undo remove “Current scene”");
+        assert!(words_in(&mut shell, "book").contains("Cross at dusk."));
+        shell.click_through(&["End play", "DM screen"]);
+        assert!(words_in(&mut shell, "book").contains("Choose Play session on the Session page."));
+        assert!(!painted(&mut shell).contains("Cross at dusk."));
+    }
+}
+
+#[test]
+fn current_scene_keeps_rolls_with_their_session() {
+    use crate::gui::kit::{markdown, probe};
+    use crate::gui::pages::sessions::tests::{new_session, new_session_on_page};
+    const NOTE: &str = "## Travel\n\n<!-- splat:rolls key=trip dice=1d20 -->\n\n\
+        | d20 | Trip |\n|---|---|\n| 1-10 | Rough. |\n| 11-20 | Clean. |\n";
+    const LAYOUT: &str = r#"{ "version": 2, "grids": [ { "id": "table", "name": "Table", "tiles": [
+        { "id": "book", "col": 0, "row": 0, "cols": 8, "rows": 6, "tabs": [
+            { "id": "live", "kind": "current-scene" }] }
+    ] } ] }"#;
+    for window in SIZES {
+        let mut shell = at(&sized("scene-rolls", window), window);
+        new_session_on_page(&mut shell, "Upstream");
+        let first = shell.selected_session().unwrap();
+        shell.update_app(|app| app.sessions.gv_note_set(NOTE));
+        shell.click("Play session");
+        write_screen(&mut shell, LAYOUT);
+        shell.click("Your roll for Trip");
+        shell.type_text("17");
+        shell.press("enter");
+        let result =
+            || probe::first_name(|name| name.starts_with(&format!("{}: ", markdown::ROLL_RESULT)));
+        let rolled = result().expect("the first session shows its roll");
+        assert!(rolled.contains("17"), "{rolled}");
+        shell.capture(&format!("scene-rolls__01-rolled__{}", dims(window)));
+        // Enter cleared the field. Leave a different roll unfinished for the next visit.
+        shell.click("Your roll for Trip");
+        shell.type_text("12");
+        shell.click("End play");
+        new_session(&mut shell, "Downstream");
+        shell.update_app(|app| app.sessions.gv_note_set(NOTE));
+        shell.click("Play session");
+        shell.expect_unclipped("Your roll for Trip");
+        assert_eq!(result(), None, "the next session starts without a result");
+        shell.click("Your roll for Trip");
+        shell.press("enter");
+        assert_eq!(
+            result(),
+            None,
+            "the next session starts without a typed roll"
+        );
+        shell.click("End play");
+        shell.update_and_notify(|root| root.app.sessions.select(Some(first)));
+        shell.click("Play session");
+        assert_eq!(result(), Some(rolled), "the first session keeps its result");
+        shell.click("Your roll for Trip");
+        shell.press("enter");
+        let submitted = result().expect("the first session keeps its typed roll");
+        assert!(submitted.contains("12"), "{submitted}");
+        let bounds = tile_box(&mut shell, "book");
+        let table = shell.expect_bounds(markdown::TABLE, "the scene table");
+        assert!(
+            (table.right() - (bounds.right() - crate::gui::theme::SCROLL_BAR_WIDTH)).abs() < px(1.),
+            "the table {table:?} ends at the scroll lane of {bounds:?}"
+        );
+    }
 }
 
 /// Two grids: one dot for each in the band, the preview on hover and on keyboard focus, and a
@@ -3070,6 +3245,7 @@ fn entry_tile_links_open_in_lookup() {
     write_screen(&mut shell, &same.to_string());
     shell.expect_index();
     shell.click("tab Setting");
+    assert_eq!(lookup_place(&mut shell), Place::Panel);
     let link = link_at(&mut shell);
     shell.click_at(link);
     assert_eq!(tab_shown(&mut shell).as_deref(), Some("Lookup"));
@@ -3078,6 +3254,11 @@ fn entry_tile_links_open_in_lookup() {
         tab_shown(&mut shell).as_deref(),
         Some("Setting"),
         "Back returns to the source tab"
+    );
+    assert_eq!(
+        lookup_place(&mut shell),
+        Place::Panel,
+        "Back preserves an open panel"
     );
     shell.click("tab Lookup");
     let to = tile(&mut shell, "Due").center();
