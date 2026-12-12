@@ -82,7 +82,6 @@ pub(crate) fn prose(entry: &Entry) -> String {
     out
 }
 
-// Bump the cache directory version when extraction or tokenization changes.
 // Include the fields that control removal of printed vitals.
 fn digest(entry: &Entry) -> [u8; 32] {
     let mut hash = Sha256::new();
@@ -113,7 +112,7 @@ type Documents<'a> = Vec<(usize, &'a Entry)>;
 #[cfg(not(any(test, feature = "test-support")))]
 fn cache_path(root: Option<&Path>) -> Option<PathBuf> {
     let dirs = directories::ProjectDirs::from("", "", "splat")?;
-    let dir = dirs.cache_dir().join("search-v3");
+    let dir = dirs.cache_dir().join("search");
     if root.is_some_and(|p| dir.starts_with(p)) {
         return None;
     }
