@@ -452,7 +452,7 @@ pub(crate) fn details_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
         state = state.waits(why);
     }
     let save = kit::SaveRow::new(crate::SettingsForm::CampaignDetails, "Save details", &state)
-        .key(campaign_save(root) == CampaignSave::Details)
+        .shared_key(campaign_save(root) == CampaignSave::Details)
         .on_save(cx.listener(|root, _, _, cx| {
             commit(root);
             cx.notify();
@@ -491,6 +491,7 @@ pub(crate) fn details_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
         )
         .child(kit::help(crate::campaigns::FOLDER_HELP))
         .child(save)
+        .children(focus.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
         .into_any_element()
 }
 

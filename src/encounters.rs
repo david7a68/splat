@@ -2702,15 +2702,6 @@ pub fn load_for_bench(campaign: &Campaign, modules: &[Module]) -> Result<(), Str
     Snapshot::load(campaign, modules).map(drop)
 }
 
-/// Which run settings draft a commit writes (issue #1130).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SettingsDraft {
-    /// One folder on Link and folder.
-    Folder(CombatFolder),
-    /// The rules, on Rules and runs.
-    Rules,
-}
-
 impl Snapshot {
     /// A refresh keeps the names of creatures the old read knew (a creature deleted since).
     fn keep_known_names(&mut self, old: &Self) {
@@ -6089,7 +6080,7 @@ impl Encounters {
         let folder = |kind| {
             (
                 KeptResult::FolderDiscarded(kind),
-                self.settings.folder(kind).discarded.is_some(),
+                self.settings.folder(kind).discarded(),
                 false,
             )
         };
@@ -6791,15 +6782,7 @@ impl Encounters {
                 }
                 None => false,
             },
-            KeptResult::FolderDiscarded(kind) => {
-                match self.settings.folder_mut(kind).discarded.take() {
-                    Some((_, folder)) => {
-                        self.settings.folder_mut(kind).draft = folder;
-                        true
-                    }
-                    None => false,
-                }
-            }
+            KeptResult::FolderDiscarded(kind) => self.settings.folder_mut(kind).undo_discard(),
             KeptResult::Discarded => {
                 self.undo_discard();
                 true
@@ -7384,7 +7367,11 @@ impl Encounters {
         let saved = &snapshot.saved_options.folder;
         let from = crate::encounter_settings::run_directory(saved.as_str(), active);
         let to = crate::encounter_settings::run_directory(
-            self.settings.folder(CombatFolder::Runs).draft.shown(saved),
+            self.settings
+                .folder(CombatFolder::Runs)
+                .draft
+                .shown(saved)
+                .as_str(),
             active,
         );
         let key = (
@@ -7439,7 +7426,7 @@ impl Encounters {
             root: active.path.clone(),
             kind: KeptResult::FolderDiscarded(kind),
         };
-        if self.settings.folder(kind).discarded.is_none() {
+        if !self.settings.folder(kind).discarded() {
             self.kept.owner_changed(&discarded);
         }
         if self.settings.folder(kind).draft.is_empty()
@@ -7475,10 +7462,11 @@ impl Encounters {
                         ),
                     };
                     format!(
-                        "{} {} in {saved}. {} are unfinished.{unknown} From the new folder, Splat will not show these runs or resume them.",
+                        "{} {} in {saved}. {} {} unfinished.{unknown} From the new folder, Splat will not show these runs or resume them.",
                         design::count(left.files, "saved run", "saved runs"),
                         if left.files == 1 { "stays" } else { "stay" },
-                        left.unfinished
+                        left.unfinished,
+                        if left.unfinished == 1 { "is" } else { "are" }
                     )
                 }
             };
@@ -7501,12 +7489,11 @@ impl Encounters {
             }
             messages.outcome(warning);
         }
-        if kind != CombatFolder::Runs && saved.trim().is_empty() && folder.draft.is_empty() {
+        if folder.draft.is_empty()
+            && let Some(problem) = value.problem()
+        {
             messages.outcome(design::outcome::FaultMessage::new(&EncounterFault::Failed(
-                format!(
-                    "Campaign.md needs a folder name for {}. Enter a folder inside the campaign.",
-                    kind.label().to_lowercase()
-                ),
+                problem.to_owned(),
             )));
         }
         if folder.draft.conflict(value) {
@@ -7522,49 +7509,11 @@ impl Encounters {
         }
         // The folder commit's answer (a failed move, or a move's warning) after the standing
         // reasons, so it never moves the choice the DM pressed.
-        if let Some(e) = &folder.error {
+        if let Some(e) = folder.message() {
             messages.outcome(design::outcome::FaultMessage::new(&EncounterFault::Failed(
-                e.clone(),
+                e.to_owned(),
             )));
         }
-    }
-
-    /// The effects of one commit of a run settings draft (`commit_options`): a write records
-    /// what it wrote for that save row's `Saved`, ends that draft, and reads the campaign
-    /// again; the other drafts and their answers stay where they live (`settings`). A move's
-    /// warning or a failure is the committed draft's answer.
-    fn options_committed(
-        &mut self,
-        active: &Campaign,
-        draft: SettingsDraft,
-        written: crate::encounter_settings::Options,
-        result: Result<Option<String>, String>,
-    ) {
-        match (draft, result) {
-            (SettingsDraft::Folder(kind), Ok(warning)) => {
-                // What the file holds now (issue #519): the reload that follows reads it back,
-                // so `Saved` stays.
-                let folder = self.settings.folder_mut(kind);
-                folder.saved = Some(kind.value(&written).as_str().trim().into());
-                folder.draft = settings_drafts::FolderDraft::default();
-                folder.error = warning;
-            }
-            (SettingsDraft::Rules, Ok(warning)) => {
-                self.rules_saved = Some((active.id, written.rules));
-                self.settings.rules = settings_drafts::RulesDraft::default();
-                self.settings.rules_error = warning;
-            }
-            (SettingsDraft::Folder(kind), Err(e)) => {
-                self.settings.folder_mut(kind).error = Some(e);
-                return;
-            }
-            (SettingsDraft::Rules, Err(e)) => {
-                self.settings.rules_error = Some(e);
-                return;
-            }
-        }
-        self.saved = true;
-        self.reload(active.clone());
     }
 }
 
@@ -7616,80 +7565,6 @@ const CHOOSE_CONFLICT: &str = "Keep your changes below, or discard them.";
 
 /// `Save run folder` waits for the folder warning's choices (ruling M4), as `Save folder` does.
 const CHOOSE_MOVE: &str = "Choose below to move the runs or not.";
-
-/// Each Save writes one draft. When a change would hide runs, the two
-/// choices under the run folder replace its Save action.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum OptionsCommit {
-    Rules,
-    Folder(CombatFolder),
-    MoveRuns,
-    WithoutMoving,
-}
-
-impl OptionsCommit {
-    /// The draft the commit writes.
-    fn draft(self) -> SettingsDraft {
-        match self {
-            Self::Rules => SettingsDraft::Rules,
-            Self::Folder(kind) => SettingsDraft::Folder(kind),
-            Self::MoveRuns | Self::WithoutMoving => SettingsDraft::Folder(CombatFolder::Runs),
-        }
-    }
-}
-
-/// Writes one draft over the file's settings: the settings it wrote, and `Ok` with a move's
-/// warning when it wrote, `Err` with why it did not. The rules' commit writes the folder as the
-/// file holds it; the folder's writes only the folder. A folder save that leaves the old folder
-/// reads it again at the act, and stops when it cannot.
-fn commit_options(
-    snapshot: &Snapshot,
-    drafts: &settings_drafts::SettingsDrafts,
-    active: &Campaign,
-    commit: OptionsCommit,
-) -> (
-    crate::encounter_settings::Options,
-    Result<Option<String>, String>,
-) {
-    use crate::encounter_settings::{move_runs, run_directory, runs_left, save_folder};
-    let saved = &snapshot.saved_options;
-    let text = &snapshot.campaign_text;
-    let mut written = saved.clone();
-    let result = match commit.draft() {
-        SettingsDraft::Rules => {
-            written.rules = drafts.rules.over(&saved.rules);
-            written.save(active, text)
-        }
-        SettingsDraft::Folder(kind) => {
-            let draft = &drafts.folder(kind).draft;
-            let file = kind.value(saved);
-            let folder = draft.shown(file);
-            match kind {
-                CombatFolder::Runs => written.folder = folder.into(),
-                CombatFolder::Encounters => written.encounter_folder = folder.into(),
-                CombatFolder::Groups => written.group_folder = folder.into(),
-            }
-            (|| {
-                if draft.conflict(file) {
-                    return Err(CHOOSE_CONFLICT.into());
-                }
-                if commit == OptionsCommit::MoveRuns {
-                    return move_runs(folder, file.as_str(), active, text);
-                }
-                if kind == CombatFolder::Runs {
-                    let to = run_directory(folder, active)?;
-                    let from = run_directory(file.as_str(), active)?;
-                    if !runs_left(&from, &to)?.is_empty() && commit != OptionsCommit::WithoutMoving
-                    {
-                        return Err(CHOOSE_MOVE.into());
-                    }
-                }
-                save_folder(kind, folder, active, text)
-            })()
-        }
-    };
-    (written, result)
-}
 
 /// The unread rule choices Campaign sends to Rules and runs with their repair link, by their kind,
 /// never their words: each one's line and warning.
@@ -8798,11 +8673,17 @@ mod tests {
         encounters.set_folder(CombatFolder::Runs, "Runs  ");
         encounters.set_roster_ties(!saved_rules.initiative.roster_ties);
         encounters.save_folder(CombatFolder::Runs, &active);
-        assert_eq!(encounters.settings.folder(CombatFolder::Runs).error, None);
+        assert_eq!(
+            encounters.settings.folder(CombatFolder::Runs).message(),
+            None
+        );
         let reread = file();
         assert_eq!(
-            encounters.settings.folder(CombatFolder::Runs).saved.clone(),
-            Some(reread.folder.clone()),
+            match &encounters.settings.folder(CombatFolder::Runs).result {
+                settings_drafts::FolderResult::Saved(value, _) => Some(value),
+                _ => None,
+            },
+            Some(&reread.folder),
             "#519: the record is what the file holds, so the reload keeps Saved"
         );
         assert_eq!(
@@ -8872,7 +8753,7 @@ mod tests {
             encounters
                 .settings
                 .folder(CombatFolder::Runs)
-                .error
+                .message()
                 .is_some(),
         );
         assert_eq!(
@@ -8934,11 +8815,11 @@ mod tests {
         let kind = CombatFolder::Groups;
         encounters.set_folder(kind, "Mine");
         encounters.discard_folder(kind);
-        assert!(encounters.settings.folder(kind).discarded.is_some());
+        assert!(encounters.settings.folder(kind).discarded());
         crate::encounter_settings::save_folder(kind, "New groups", &active, &baseline()).unwrap();
         encounters.refresh_now(&active, &[]);
         assert!(
-            encounters.settings.folder(kind).discarded.is_none(),
+            !encounters.settings.folder(kind).discarded(),
             "a change to this folder ends its Undo"
         );
         // Two mistyped values both show a blank field. They are different edits.
@@ -8947,6 +8828,11 @@ mod tests {
         fs::write(&manifest, &broken).unwrap();
         encounters.refresh_now(&active, &[]);
         assert_eq!(encounters.folder(kind), Some(""));
+        let invalid = encounters.folder_row(kind, &active).unwrap().state.word();
+        encounters.set_folder(kind, "../outside");
+        encounters.save_folder(kind, &active);
+        let refused = encounters.folder_row(kind, &active).unwrap().state.word();
+        assert_eq!((invalid.words(), refused.words()), ("Invalid", "Not saved"));
         encounters.set_folder(kind, "Repaired");
         fs::write(
             &manifest,

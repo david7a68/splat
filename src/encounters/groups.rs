@@ -2295,6 +2295,17 @@ mod tests {
                 root.join(encounters).join("Ambush copy.md").is_file(),
                 "duplicates use the configured folder"
             );
+            let duplicate = *editor.duplicated.keys().next().unwrap();
+            let kind = super::super::CombatFolder::Groups;
+            editor.set_folder(kind, "New groups");
+            editor.save_folder(kind, &campaign);
+            editor.refresh_now(&campaign, &[]);
+            assert!(
+                editor.undo_duplicate(duplicate, Some((&campaign, &[]))),
+                "saving a different folder keeps Undo for the copy"
+            );
+            assert!(!root.join(encounters).join("Ambush copy.md").exists());
+            assert_eq!(editor.folder(kind), Some("New groups"));
             if custom {
                 fs::write(&manifest, defaults).unwrap();
                 let snapshot = Snapshot::load(&campaign, &[]).unwrap();
@@ -3780,7 +3791,7 @@ mod tests {
         let file = dir.path().join("Campaign.md");
         let text = fs::read_to_string(&file).unwrap();
         fs::write(
-            file,
+            &file,
             text.replacen(
                 "splat_schema: 2",
                 "splat_schema: 2\nsplat_group_folder: Encounters",
@@ -3801,6 +3812,39 @@ mod tests {
             .expect("skip the reserved name and the existing file");
         assert_eq!(fight.groups[0].path, "Encounters/Bridge 3.md");
         assert_eq!(fs::read_to_string(taken).unwrap(), "Keep this note.");
+
+        // A broken group destination can be repaired without losing the unsaved group.
+        fs::write(
+            &file,
+            fs::read_to_string(&file)
+                .unwrap()
+                .replace("splat_group_folder: Encounters", "splat_group_folder: 42"),
+        )
+        .unwrap();
+        let mut pending = GroupDraft::new();
+        pending.name = "Relief".into();
+        pending.add(scout);
+        assert!(pending.save(&campaign, &[]).is_err());
+        let mut editor = Encounters {
+            active: Some(campaign.clone()),
+            group_draft: Some(pending),
+            ..Default::default()
+        };
+        editor.refresh_now(&campaign, &[]);
+        let kind = super::super::CombatFolder::Groups;
+        editor.set_folder(kind, "Combat/Groups");
+        assert!(
+            editor.folder_row(kind, &campaign).unwrap().state.can_save(),
+            "repair with the group open"
+        );
+        editor.save_folder(kind, &campaign);
+        editor
+            .group_draft
+            .as_mut()
+            .unwrap()
+            .save(&campaign, &[])
+            .unwrap();
+        assert!(dir.path().join("Combat/Groups/Relief.md").is_file());
     }
 
     #[test]

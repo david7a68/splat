@@ -17,7 +17,7 @@ struct Edit<T> {
 
 /// One field's draft: the DM's edit, if any, over the file's value.
 #[derive(Clone, Debug, PartialEq)]
-struct Field<T>(Option<Edit<T>>);
+pub(super) struct Field<T>(Option<Edit<T>>);
 
 impl<T> Default for Field<T> {
     fn default() -> Self {
@@ -27,7 +27,7 @@ impl<T> Default for Field<T> {
 
 impl<T: Clone + PartialEq> Field<T> {
     /// The DM's value, over the file's value `file`. A value the file holds is no edit.
-    fn set(&mut self, file: &T, value: T) {
+    pub(super) fn set(&mut self, file: &T, value: T) {
         if value == *file {
             self.0 = None;
             return;
@@ -42,51 +42,29 @@ impl<T: Clone + PartialEq> Field<T> {
             }
         }
     }
-    fn shown<'a>(&'a self, file: &'a T) -> &'a T {
+    pub(super) fn shown<'a>(&'a self, file: &'a T) -> &'a T {
         self.0.as_ref().map_or(file, |edit| &edit.value)
     }
     /// The file changed the field since the edit began, to another value than the DM's.
-    fn conflict(&self, file: &T) -> bool {
+    pub(super) fn conflict(&self, file: &T) -> bool {
         self.0
             .as_ref()
             .is_some_and(|edit| edit.original != *file && edit.value != *file)
     }
     /// A read landed: an edit the file now holds is done. A conflict stays for the DM.
-    fn read(&mut self, file: &T) {
+    pub(super) fn read(&mut self, file: &T) {
         if self.0.as_ref().is_some_and(|edit| edit.value == *file) {
             self.0 = None;
         }
     }
     /// The DM keeps their value over the file's: the edit begins again from it.
-    fn keep_mine(&mut self, file: &T) {
+    pub(super) fn keep_mine(&mut self, file: &T) {
         if let Some(edit) = &mut self.0 {
             edit.original = file.clone();
         }
     }
-    fn is_empty(&self) -> bool {
-        self.0.is_none()
-    }
-}
-
-/// One folder draft: the DM's words over the folder the file names.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct FolderDraft(Field<FolderValue>);
-
-impl FolderDraft {
-    pub(super) fn shown<'a>(&'a self, file: &'a FolderValue) -> &'a str {
-        self.0.shown(file).as_str()
-    }
-    pub(super) fn set(&mut self, file: &FolderValue, words: &str) {
-        self.0.set(file, words.into());
-    }
-    pub(super) fn conflict(&self, file: &FolderValue) -> bool {
-        self.0.conflict(file)
-    }
-    pub(super) fn keep_mine(&mut self, file: &FolderValue) {
-        self.0.keep_mine(file);
-    }
     pub(super) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.0.is_none()
     }
 }
 
@@ -184,10 +162,54 @@ impl RulesDraft {
 /// A folder's edit and its results belong to this field through every reload.
 #[derive(Clone, Debug, Default)]
 pub(super) struct FolderState {
-    pub(super) draft: FolderDraft,
-    pub(super) discarded: Option<(FolderValue, FolderDraft)>,
-    pub(super) saved: Option<FolderValue>,
-    pub(super) error: Option<String>,
+    pub(super) draft: Field<FolderValue>,
+    pub(super) result: FolderResult,
+}
+
+/// Only the last action on this folder can have a result. Both Saved and
+/// Discarded expire when the file no longer holds the value we saw.
+#[derive(Clone, Debug, Default)]
+pub(super) enum FolderResult {
+    #[default]
+    None,
+    Saved(FolderValue, Option<String>),
+    Discarded(FolderValue, Field<FolderValue>),
+    Failed(String),
+}
+
+impl FolderState {
+    pub(super) fn discarded(&self) -> bool {
+        matches!(self.result, FolderResult::Discarded(..))
+    }
+
+    pub(super) fn undo_discard(&mut self) -> bool {
+        let FolderResult::Discarded(_, draft) = &mut self.result else {
+            return false;
+        };
+        self.draft = std::mem::take(draft);
+        self.result = FolderResult::None;
+        true
+    }
+
+    pub(super) fn message(&self) -> Option<&str> {
+        match &self.result {
+            FolderResult::Saved(_, warning) => warning.as_deref(),
+            FolderResult::Failed(error) => Some(error),
+            _ => None,
+        }
+    }
+
+    fn read(&mut self, value: &FolderValue) {
+        self.draft.read(value);
+        let expired = match &self.result {
+            FolderResult::Saved(seen, _) | FolderResult::Discarded(seen, _) => seen != value,
+            FolderResult::Failed(_) => self.draft.is_empty(),
+            FolderResult::None => false,
+        };
+        if expired {
+            self.result = FolderResult::None;
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -209,19 +231,7 @@ impl SettingsDrafts {
     /// Drop edits that are now in the file. Keep edits to other fields.
     pub(super) fn read(&mut self, file: &crate::encounter_settings::Options) {
         for kind in CombatFolder::ALL {
-            let folder = self.folder_mut(kind);
-            let value = kind.value(file);
-            folder.draft.0.read(value);
-            if folder
-                .discarded
-                .as_ref()
-                .is_some_and(|(saved, _)| saved != value)
-            {
-                folder.discarded = None;
-            }
-            if folder.saved.as_ref().is_some_and(|saved| saved != value) {
-                folder.saved = None;
-            }
+            self.folder_mut(kind).read(kind.value(file));
         }
         self.rules.read(&file.rules);
     }

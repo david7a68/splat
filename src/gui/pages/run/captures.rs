@@ -1954,11 +1954,11 @@ fn run_folder_defect() {
         .texts()
         .into_iter()
         .map(|(text, _)| text)
-        .find(|text| text.contains(" are unfinished."))
+        .find(|text| text.contains(" unfinished."))
         .expect("the warning");
     assert!(
         warning.contains(
-            " are unfinished. Splat cannot read 1, so whether it is unfinished is unknown. "
+            "1 is unfinished. Splat cannot read 1, so whether it is unfinished is unknown. "
         ),
         "the unknown count is said apart: {warning}"
     );

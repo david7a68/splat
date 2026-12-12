@@ -2138,8 +2138,12 @@ choice costs: `If you save without moving, Splat no longer shows these files.` O
 or Save without moving. The Link and folder pane is one block per value (ruling R24, `design::ValueBlock`):
 its heading row, its field with its help, its save row, then the save row's own messages `S` below it. The
 session folder comes first, then runs, encounters, groups, the campaign folder and D&D Beyond.
-After a changed details form, Ctrl+S saves the first changed folder in that order.
+Ctrl+S saves changed details first, then the first changed folder in that order.
+With no changes the session folder owns the key. Only the key owner can have a primary Save.
+Edit details replaces the campaign folder block with the details form and brings it into view.
 The encounter and group folders apply to new notes and copies. Keep existing notes in place.
+The DM can correct either destination with an unsaved encounter or group open. Show Invalid
+for a bad saved path and Not saved for a failed write. Keep the draft for another try.
 The encounter folder help reminds the DM to update path links after moving notes.
 The heading rows have one
 form (`HeadingRow`): the heading, its note (a state) on the same line, and its action at the right edge, one
@@ -2610,7 +2614,8 @@ name; full hover and accessible text includes name and state. It resumes in one 
 runs and `2 fights` open Encounters. An open run keeps Run and its round or Setup. Rail details never end on a
 separator; a short rail shows Ended or Paused with full state on hover. Every unsaved-draft status in the rail
 (`Encounter draft`, `Group draft`, `Creature draft`, `Run settings draft`, `Library draft`, `World draft`, `World repair
-draft`, `Campaign draft`, `Session folder draft`, `Campaign details draft`, `Recording settings draft`) is a `status_link`, as `Unsaved NPC` is: it opens the page, and the
+draft`, `Campaign draft`, `Session folder draft`, `Run folder draft`, `Encounter folder draft`, `Group folder draft`,
+`Campaign details draft`, `Recording settings draft`) is a `status_link`, as `Unsaved NPC` is: it opens the page, and the
 tab, that holds the draft.
 
 **Encounter difficulty** (F1) is passive words at the end of a line that exists: `Low`, `Moderate`, `High` or
@@ -5348,8 +5353,8 @@ row, with Cancel or Discard at the left and the commit at the right. An unchange
 One key rule for both forms, in Settings and on Link and folder: Enter in either add field presses Add campaign (an
 inline creation form); Ctrl+S presses the Save of the one form on screen that owns it, and only that Save shows the
 key. In Settings that is Save details, while the details form is open on Account and campaigns (on another tab the
-form is not on screen, and Ctrl+S saves nothing of it). On Link and folder it is Save details while the details form
-holds changes, else Save folder.
+form is not on screen, and Ctrl+S saves nothing of it). On Campaign, follow the
+[Link and folder](#link-and-folder) order.
 Details hides Edit details, uses a plain Details heading, and puts state and Discard at the left, Save details
 at the right. Discard restores saved details with Undo discard; clean forms use Cancel. In the wide tab (1000 px
 and wider), each column is its own pane with its own footer, `S` below its content, so a result stands under the

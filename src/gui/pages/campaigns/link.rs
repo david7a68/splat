@@ -46,27 +46,31 @@ pub(super) fn render(
         column = column.child(combat_folder(root, kind, cx));
     }
     column = column.child(kit::rule());
-    // The campaign's folder: its block's heading row with Edit details.
-    let edited = campaign.clone();
-    column = column
-        .child(
-            kit::h_flex()
-                .justify_between()
-                .w_full()
-                .max_w(FORM_WIDTH)
-                .child(kit::group_heading("Folder", 0, false))
-                .child(
-                    Button::quiet("link-edit-details", "Edit details")
-                        .blocked(lock)
-                        .on_click(kit::clicked(cx, move |root| {
-                            root.app.campaigns.start_edit(&edited, true);
-                        })),
-                ),
-        )
-        .child(kit::body_text(campaign.path.display().to_string()))
-        .child(kit::status(&campaign_list::folder_status(&campaign.path)))
-        .child(kit::gap(S))
-        .child(kit::rule());
+    if root.app.campaigns.editing().is_some() {
+        column = column
+            .child(kit::group_heading("Details", 0, false))
+            .child(campaign_list::details_form(root, cx));
+    } else {
+        let edited = campaign.clone();
+        column = column
+            .child(
+                kit::h_flex()
+                    .justify_between()
+                    .w_full()
+                    .max_w(FORM_WIDTH)
+                    .child(kit::group_heading("Folder", 0, false))
+                    .child(
+                        Button::quiet("link-edit-details", "Edit details")
+                            .blocked(lock)
+                            .on_click(kit::clicked(cx, move |root| {
+                                root.app.campaigns.start_edit(&edited, true);
+                            })),
+                    ),
+            )
+            .child(kit::body_text(campaign.path.display().to_string()))
+            .child(kit::status(&campaign_list::folder_status(&campaign.path)));
+    }
+    column = column.child(kit::gap(S)).child(kit::rule());
     column = column.child(dndbeyond(root, lock, cx));
     column = column.child(kit::gap(S));
     let open = root.pages.campaigns.details_open;
@@ -81,10 +85,6 @@ pub(super) fn render(
             .child(kit::help("Settings are stored in the campaign manifest."));
     }
     column = column.child(details);
-    if root.app.campaigns.editing().is_some() {
-        column = column.child(kit::gap(S));
-        column = column.child(campaign_list::details_form(root, cx));
-    }
     let mut pane = Pane::new("campaign-link")
         .flush()
         .scope(&scope())
@@ -133,7 +133,7 @@ fn session_folder(
     // The page's lock is said once, at the tab's top.
     block = block.child(
         kit::SaveRow::new(crate::SettingsForm::SessionFolder, "Save folder", &state)
-            .key(owns_key)
+            .shared_key(owns_key)
             .discard_locked(lock.is_some())
             .reason_said_above(lock.is_some())
             .on_save(cx.listener(|root, _, _, cx| {
@@ -184,20 +184,14 @@ fn combat_folder(
         ),
         CombatFolder::Encounters => (
             "encounter_folder",
-            "New encounters go here, inside the campaign. If you move notes, update links that use their paths.",
+            "Inside the campaign. If you move existing encounters, update path links.",
         ),
         CombatFolder::Groups => (
             "group_folder",
-            "New encounter groups go here, inside the campaign. Existing notes stay where they are.",
+            "New groups go here, inside the campaign. Existing notes stay in place.",
         ),
     };
-    let heading = kit::heading(
-        kit::Heading::Group {
-            title: kind.label(),
-            count: 0,
-        },
-        false,
-    );
+    let heading = kit::group_heading(kind.label(), 0, false);
     let mut block = kit::v_flex().gap(XS).max_w(FORM_WIDTH).child(heading);
     let encounters = &mut root.app.encounters;
     let (Some(words), Some(row)) = (
@@ -208,7 +202,7 @@ fn combat_folder(
             .child(kit::icon(icons::BUSY, Type::Body, c.connection.busy))
             .into_any_element();
     };
-    let closed = encounters.draft_dirty();
+    let closed = encounters.folder_locked(kind);
     let focus = kind == CombatFolder::Runs && encounters.take_run_folder_focus();
     let lines = encounters.folder_lines(kind, &active);
     let field = TextField::new(
@@ -218,9 +212,8 @@ fn combat_folder(
     .name(kind.label())
     .disabled(closed)
     .focus(focus)
-    .on_change(cx.listener(move |root, words: &str, _, cx| {
+    .on_change(kit::on_edit(cx, move |root, words: &str| {
         root.app.encounters.set_folder(kind, words);
-        cx.notify();
     }));
     let owns_key =
         campaign_list::campaign_save(root) == campaign_list::CampaignSave::CombatFolder(kind);
@@ -231,7 +224,7 @@ fn combat_folder(
             format!("Save {}", kind.label().to_lowercase()),
             &row.state,
         )
-        .key(owns_key)
+        .shared_key(owns_key)
         .discard_locked(closed)
         .on_save(cx.listener(move |root, _, _, cx| {
             root.app.encounters.save_folder(kind, &save_active);
