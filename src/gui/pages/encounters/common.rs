@@ -179,28 +179,26 @@ pub(super) fn detail_line(detail: &str, status: bool) -> Div {
     if status {
         line = line.child(small_icon(icons::RUN, c.muted).mr(XS));
     }
-    // Each part in a box of its own that records its words for tests (`Shell::texts`), so a
-    // check reads the part that is drawn, not the line's model words.
-    let words = |part: &str| {
-        let element = div().child(part.to_owned());
-        #[cfg(test)]
-        let element = kit::shown_text(element, part);
-        element
+    // Keep the copy number and warning together. The rest can end in an ellipsis.
+    // The selected run's pane shows the whole line.
+    let tail = |text: String| kit::text::one_line(Type::Small, c.muted, text).min_w_0();
+    let Some(index) = warning else {
+        return line.child(tail(detail.to_owned()));
     };
-    if warning.is_none() {
-        return line.child(words(detail));
+    if index > 0 {
+        line = line
+            .child(kit::text(Type::Small, c.muted, parts[..index].join(" · ")))
+            .child(" · ");
     }
-    for (index, part) in parts.into_iter().enumerate() {
-        if index > 0 {
-            line = line.child(" · ");
-        }
-        if warning == Some(index) {
-            line = line
-                .child(small_icon(icons::WARN, c.result.warning).mr(XS))
-                .child(words(part).text_color(c.result.warning));
-        } else {
-            line = line.child(words(part));
-        }
+    line = line
+        .child(small_icon(icons::WARN, c.result.warning).mr(XS))
+        .child(kit::text(
+            Type::Small,
+            c.result.warning,
+            parts[index].to_owned(),
+        ));
+    if index + 1 < parts.len() {
+        line = line.child(tail(format!(" · {}", parts[index + 1..].join(" · "))));
     }
     line
 }

@@ -103,6 +103,111 @@ pub struct Ledger {
     pub history: History,
 }
 
+/// The saved encounter note, separate from a run's own state. Load and Save both publish
+/// this with the template. A selection never reads a file or opens an editor.
+#[derive(Default)]
+pub struct Preview {
+    pub roster: Vec<(u64, Participant)>,
+    pub notes: String,
+    pub loot: Vec<String>,
+}
+
+#[derive(PartialEq, Eq)]
+pub struct Participant {
+    pub name: String,
+    pub side: String,
+    pub cr: Option<String>,
+    pub hp: Option<i64>,
+    pub ac: Option<i64>,
+    pub loot: Option<String>,
+    pub note: Option<String>,
+}
+
+impl Participant {
+    fn new(entry: &Entry, side: &str, changes: &Overrides) -> Self {
+        let base = splat::content::overrides::Base::of(entry, side);
+        let stats = changes.resolve(&base).ok();
+        Self {
+            name: changes.name.clone().unwrap_or_else(|| entry.name.clone()),
+            side: design::reader::human_label(side),
+            cr: crate::library::presentation::challenge_text(entry)
+                .and_then(|text| text.split_whitespace().next())
+                .map(str::to_owned),
+            hp: stats.as_ref().and_then(|stats| stats.max_hp),
+            ac: stats.and_then(|stats| stats.armor_class),
+            loot: changes.loot.clone(),
+            note: changes.note.clone(),
+        }
+    }
+}
+
+impl Preview {
+    pub(super) fn encounter(
+        entry: &Entry,
+        setup: &Setup,
+        catalogue: &Catalogue,
+        known: &BTreeMap<String, String>,
+    ) -> Self {
+        let prose = splat::content::list_formats::prose(entry);
+        let list::Notes {
+            body: notes, loot, ..
+        } = list::notes_and_loot(prose);
+        let mut roster: Vec<(u64, Participant)> = Vec::new();
+        for slot in &setup.roster {
+            let entry = slot.definition(catalogue);
+            let count = slot.count();
+            let side = slot.side_now();
+            let member = match (entry, Overrides::parse(&slot.overrides)) {
+                (Some(entry), Ok(changes)) => Participant::new(entry, side, &changes),
+                _ => Participant {
+                    name: roster_name(slot, entry, known),
+                    side: design::reader::human_label(side),
+                    cr: None,
+                    hp: None,
+                    ac: None,
+                    loot: None,
+                    note: None,
+                },
+            };
+            if let Some((total, last)) = roster.last_mut()
+                && *last == member
+            {
+                *total = total.saturating_add(count);
+            } else {
+                roster.push((count, member));
+            }
+        }
+        Self {
+            roster,
+            notes,
+            loot,
+        }
+    }
+
+    pub(super) fn group(group: &crate::encounter_run::RunGroup) -> Self {
+        Self {
+            notes: group.notes.clone(),
+            roster: group
+                .members
+                .iter()
+                .map(|member| {
+                    (
+                        member.count,
+                        Participant::new(&member.entry, &group.side, &member.overrides),
+                    )
+                })
+                .collect(),
+            loot: Vec::new(),
+        }
+    }
+}
+
+impl Encounters {
+    pub fn ledger_preview(&self, path: &str) -> Option<&Preview> {
+        self.snapshot.as_ref()?.previews.get(path)
+    }
+}
+
 /// An In progress row: a paused run, or the open one.
 pub struct RunRow {
     pub path: PathBuf,
@@ -112,7 +217,6 @@ pub struct RunRow {
     /// The open run's state word (`Running`), with its link back.
     pub open: Option<String>,
     pub edit: Option<String>,
-    pub resume_primary: bool,
     pub blocked: Option<&'static str>,
     /// `Start another fight`, with its reason when it waits.
     pub start_another: Option<(String, Option<&'static str>)>,
@@ -129,7 +233,8 @@ pub struct ReadyRow {
     pub form: Vec<(String, bool)>,
     /// The party's budgets, on hover over the word.
     pub budgets: Option<String>,
-    pub start_primary: bool,
+    pub xp: Option<String>,
+    pub difficulty: Option<&'static str>,
     pub start_blocked: Option<&'static str>,
     /// The short reason Start waits, painted after it; `go_to_run` adds the link to the run.
     pub short_reason: Option<&'static str>,
@@ -273,6 +378,9 @@ impl LedgerSearch {
 }
 
 pub struct GroupRow {
+    pub xp: Option<String>,
+    pub members: String,
+    pub summary: String,
     pub path: String,
     pub name: String,
     pub detail: String,
@@ -285,8 +393,7 @@ pub struct GroupRow {
 
 /// History.
 pub struct History {
-    /// A saved run is open in this section, so show it even when the section was closed.
-    pub reading: bool,
+    pub unread_folder: bool,
     /// Why it is empty or cannot be read; then nothing else shows.
     pub reason: Option<String>,
     pub sessions: Vec<(String, Vec<PastRow>)>,
@@ -413,6 +520,15 @@ impl Encounters {
     /// Whether an ended run is read in History.
     pub fn history_open(&self) -> bool {
         self.history_read.is_some()
+    }
+
+    /// Select a newly opened run once, including when a plan opens the same file again.
+    pub fn take_history_reveal(&mut self) -> Option<PathBuf> {
+        if std::mem::take(&mut self.history_reveal) {
+            self.history_read.as_ref().map(|(path, _)| path.clone())
+        } else {
+            None
+        }
     }
 
     /// The one writer of the ended run read in History: each change is a new revision of it,
@@ -666,8 +782,7 @@ fn in_progress_rows(
     let twins = list::Twins::new(&page.in_progress, told);
     page.in_progress
         .iter()
-        .enumerate()
-        .map(|(index, run)| {
+        .map(|run| {
             let open = live.is_some_and(|live| live.id == run.id);
             let template = templates.of(run);
             RunRow {
@@ -676,7 +791,6 @@ fn in_progress_rows(
                 detail: until.note(list::paused_run_detail(run, &twins, open, told, now)),
                 open: open.then(|| list::run_state_word(run, false)),
                 edit: template.map(|template| template.path.clone()),
-                resume_primary: index == 0 && live.is_none(),
                 blocked,
                 start_another: template.map(|template| (template.path.clone(), blocked)),
                 delete: (!open).then(|| loading.then_some("Still reading this campaign.")),
@@ -698,8 +812,7 @@ fn ready_rows(
 ) -> Vec<ReadyRow> {
     page.ready
         .iter()
-        .enumerate()
-        .map(|(index, row)| {
+        .map(|row| {
             let template = row.template;
             let (open, short_reason) = list::ready_reason(runs, row, live);
             let start_blocked = if row.unfinished_run {
@@ -726,17 +839,24 @@ fn ready_rows(
                 Some(fitted) => (fitted.lead, fitted.form),
                 None => (detail, Vec::new()),
             };
+            let difficulty = (!row.unfinished_run).then_some(&template.difficulty);
             ReadyRow {
                 path: template.path.clone(),
                 name: template.name.clone(),
                 detail,
                 form,
-                budgets: template
-                    .difficulty
-                    .rating
-                    .as_ref()
+                budgets: difficulty
+                    .and_then(|d| d.rating.as_ref())
                     .map(crate::difficulty::Rating::budget_line),
-                start_primary: index == 0 && page.in_progress.is_empty() && live.is_none(),
+                xp: difficulty
+                    .filter(|d| d.unknown == 0 && (d.xp > 0 || d.rating.is_some()))
+                    .map(|d| crate::encounter_run::grouped_number(d.xp)),
+                difficulty: difficulty.and_then(|d| {
+                    d.rating
+                        .as_ref()
+                        .map(|rating| rating.word.text())
+                        .or_else(|| d.missing.as_ref().map(crate::difficulty::Missing::short))
+                }),
                 start_blocked,
                 short_reason,
                 go_to_run: open && short_reason.is_some(),
@@ -753,6 +873,12 @@ fn group_sets(snapshot: &Snapshot, blocked: Option<&'static str>) -> Vec<GroupSe
         path: group.path.clone(),
         name: group.name.clone(),
         detail: groups::row_detail(group),
+        xp: group
+            .xp_unknown
+            .is_empty()
+            .then(|| crate::encounter_run::grouped_number(group.xp)),
+        members: group.count_label(),
+        summary: group.member_summary(),
         blocked,
         faults: group
             .warnings
@@ -811,19 +937,18 @@ fn history_view(
 ) -> History {
     if let Some(fault) = page.runs_unread {
         return History {
-            reading: false,
+            unread_folder: true,
             reason: Some(fault.list_words(true).to_owned()),
             sessions: Vec::new(),
         };
     }
     if page.ended_count() == 0 && unread.is_empty() {
         return History {
-            reading: false,
+            unread_folder: false,
             reason: Some("No ended fights yet.".to_owned()),
             sessions: Vec::new(),
         };
     }
-    let mut reading = false;
     let sessions: Vec<(String, Vec<PastRow>)> = page
         .history
         .iter()
@@ -841,7 +966,6 @@ fn history_view(
                         });
                         read_run(read.summary, blocked.filter(|_| !here), not_last)
                     });
-                    reading |= read.is_some();
                     PastRow {
                         path: run.path.clone(),
                         name: run.encounter.clone(),
@@ -860,7 +984,7 @@ fn history_view(
         })
         .collect();
     History {
-        reading,
+        unread_folder: false,
         reason: None,
         sessions,
     }

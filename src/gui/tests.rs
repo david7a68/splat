@@ -2935,7 +2935,7 @@ fn a_list_keeps_its_place_after_a_visit() {
     wait_for(&mut shell, "the encounters are read", |root| {
         root.app.encounters.is_read()
     });
-    shell.click("Groups section");
+    shell.click("Groups 16");
     let top = shell
         .bounds("In progress 2")
         .unwrap_or_else(|| panic!("the first heading: {:?}", super::kit::probe::names()));

@@ -952,18 +952,12 @@ impl Draft {
                 format!("This encounter needs repair in Campaign → Campaign entries: {e}")
             })?;
         let prose = splat::content::list_formats::prose(&entry);
-        // A second Loot section, or one with more than a list, stays in the notes as written.
-        let loot_owned = splat::content::loot::only_items(&prose)
-            && !splat::content::loot::has_section(&splat::content::loot::without(&prose));
         let loot_before = splat::content::loot::heading_after(&prose);
-        let (body, loot) = if loot_owned {
-            (
-                splat::content::loot::without(&prose),
-                splat::content::loot::items(&prose),
-            )
-        } else {
-            (prose, Vec::new())
-        };
+        let list::Notes {
+            body,
+            loot,
+            loot_owned,
+        } = list::notes_and_loot(prose);
         Ok(Self {
             recovery: Default::default(),
             id: entry.id,
@@ -2654,6 +2648,8 @@ struct Snapshot {
     entry_names: std::collections::HashSet<String>,
     creatures: Vec<Creature>,
     templates: Templates,
+    /// Saved encounters and groups by file. The list reads only the selected note.
+    previews: std::collections::HashMap<String, model::Preview>,
     issues: Vec<String>,
     /// The run settings as the file holds them. The DM's drafts are not here: they live in
     /// `Encounters::settings`, over these values.
@@ -2984,6 +2980,7 @@ impl Snapshot {
                 known_creature_names.insert(key.clone(), creature.name.clone());
             }
         }
+        let mut previews = std::collections::HashMap::new();
         let templates: Vec<_> = catalogue
             .entries
             .values()
@@ -3000,6 +2997,17 @@ impl Snapshot {
                         roster_difficulty(setup, &catalogue, &known_creature_names, &scale)
                     })
                     .unwrap_or_default();
+                if let Some(setup) = &setup {
+                    previews.insert(
+                        e.entry.path.clone(),
+                        model::Preview::encounter(
+                            &e.entry,
+                            setup,
+                            &catalogue,
+                            &known_creature_names,
+                        ),
+                    );
+                }
                 Template {
                     path: e.entry.path.clone(),
                     id: e.entry.id,
@@ -3044,6 +3052,11 @@ impl Snapshot {
                 });
         let groups = groups::load(&catalogue, &creatures, campaign.id);
         let plan_groups = groups::plan_offer(&groups, &groups::claimed(&catalogue, campaign.id));
+        previews.extend(
+            groups
+                .iter()
+                .map(|group| (group.path.clone(), model::Preview::group(group))),
+        );
         let groups = groups::GroupList::new(groups);
         let entry_names = catalogue
             .entries
@@ -3072,6 +3085,7 @@ impl Snapshot {
             catalogue,
             creatures,
             templates,
+            previews,
             issues,
         };
         snapshot.take_run_list(read, missing);
@@ -5435,6 +5449,15 @@ impl Encounters {
                         &s.catalogue,
                         &s.known_creature_names,
                         &s.scale,
+                    );
+                    s.previews.insert(
+                        draft.path.clone(),
+                        model::Preview::encounter(
+                            &entry,
+                            &draft.setup,
+                            &s.catalogue,
+                            &s.known_creature_names,
+                        ),
                     );
                     s.templates.put(Template {
                         path: draft.path.clone(),

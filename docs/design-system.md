@@ -227,8 +227,8 @@ Only sizes without a token (`MARK_WIDTH`, `LINE_GAP`) use numbers in the theme. 
     marker's line at the top. It is measured again until it lands, so a resize before the column moves
     keeps it right.
   - `ListedRow`: a list opened at a row shows the row before it at the view's top (the Timeline's list,
-    M0556). History's opened run brings its row, its Read-only line and its Final state whole into view,
-    also when another page opened it (M0194).
+    M0556). History brings an opened run into view and starts its detail pane at the top,
+    including when another page opened it (M0194).
   - `AddedTarget`: the card that took what the DM added from another column (an encounter's group that
     a creature from the Add pane went to) comes whole into view, once for each add (M0226).
   - `CheckResult`: a journey's check whose result an act just wrote (a roll, an entered number) comes
@@ -2567,44 +2567,41 @@ The run folder's block on Link and folder holds its own messages in the same ord
 move's warning with its two choices (it is why Save run folder waits), and last its commit's answer. Faults that belong to one
 row, member or field stay there.
 
-Encounters uses one column, at most `LIST_MEASURE` (880 px), with IN PROGRESS, READY TO RUN, GROUPS and
-HISTORY in that order. The counts are in those headings (`IN PROGRESS 2`), so the page header's context stays
-empty once the campaign is read (`Reading encounters…` before). A search field heads the list (`Find an
-encounter, group or run by name…`): it keeps, in every section, the rows whose names hold its words in any case,
-and the headings count what it keeps. Ready, Groups and History each keep an index of their names, made with the
-rows, so a search reads only the names its words can be in; Escape in the field and `Clear` beside it empty it. A
-Ready row whose encounter a session's plan links says so on a third line, `Planned in Session 4` (`Planned in
-Sessions 4 and 7`; past three, `and 2 more`), from the plans' index (`PlannedIn`), which a read of the session
-folder that changed a note makes again. Groups and History start closed when they have rows. The list keeps the scroll bar's lane
-whether or not the bar shows, so opening Groups moves no row action; the creature results and the encounter
-roster keep it too, so `Add` and the row menus stay put as a list grows or shrinks. When the run folder cannot be
-read (a folder that held runs is gone, or cannot be listed), In progress and History say so (`Splat cannot read the
-run folder, so it cannot show unfinished runs.`), never their empty states, until a read succeeds. Each row reserves right-edge slots
-for its main action, quiet Edit and row menu. The ledger's lists (In progress, Ready, Groups and History) share one
-key list of rows of their own heights (`keys.measured`, layout PR 5a, `encounters::list::ledger`): every list's actions start `L` after the widest facts of the
-whole ledger, a closed section's rows included, so opening one moves no action, and each list's widest action recipe
-sets where its actions end. Where a list's facts, `L` and its actions do not fit (a narrow window), its actions keep
-the far edge and its facts give way, each row's actions still `L` or more after its own facts. Ready, Groups and
-The arrows walk the rows of runs, encounters and groups, each known by its file, and pass over the headings,
-reasons and unread files; Enter does a row's first action (`Resume`, or the open run; a Ready row's `Edit`; a group's
-`Edit`; a past run's `Open`); the row menu holds its `⋯` menu's items (one list makes both, `RowItem`), and Delete
-removes its file where the menu can. A section heading, and each control of a row in view, is still a Tab stop of its
-own. Ready, Groups and
-History are measured once per change of what they show (the run list's read among it) or of the font, theme or scale.
-In progress is measured once per change of the runs, the open run's words, the Timeline's events and the Sessions
-folder's listing (`Story::revision`, which name a paused run's session), or of the font, theme or scale, and once a
-minute for its save times. The menu holds deletion and starting another run. An encounter
-with an unfinished run appears in In progress; when it ends, it is retired: it leaves Ready, and History keeps it
+Encounters has a list on the left and the selected file on the right. Each pane scrolls on its own.
+The splitter keeps the width the DM chose. When Lookup or Notes leaves less than two minimum pane
+widths and a gutter, the details sit below the list. The header holds New encounter, New group and
+Reload from disk. One footer holds the results and Undo across both panes.
+
+In progress comes first, with Resume on each paused run. Ready to run, Groups and History are tabs.
+Each tab counts the matches in that section, including zero. When the unfinished runs would take the
+whole view, the tabs stay with the search. Groups keep their encounter headings. History keeps its
+session headings. A run folder fault gives both reasons even with History closed. An unreadable file
+appears beside In progress and in History, outside the run counts.
+
+The search finds encounters, groups and runs by name in any case. It reads the name index and selects
+a tab with matches when the current tab has none. Escape in the field and Clear empty the search.
+The list keeps its scroll position for each tab and search. It draws the rows in view and keeps the
+scroll bar's lane. XP lines up at the right, followed by difficulty or the group count and the menu.
+A ready fight linked from a plan says where, for example `Planned in Sessions 4 and 7`.
+
+A click on a row selects it. The name link still opens the editor directly. The arrows move the
+selection by file, past headings, reasons and unread files. Enter resumes a paused run, returns to
+an open run, edits an encounter or group, or opens a past run. Shift+F10 and the row's menu use the
+same commands. Delete removes the file when its menu allows it. The selected row has a mark and a
+fill. The detail pane starts at the top when the selection changes. It shows the full name, actions,
+roster by side, DM notes and loot from the saved note. A run labels these as encounter preparation.
+The saved note gives the preparation, and only the run gives the state of play. The group's pane
+holds its member faults and repairs.
+
+An encounter with an unfinished run appears in In progress. When it ends, it leaves Ready. History keeps it
 with `Start fight` and `Edit` in its run's menu. `Keep in Ready when played` keeps it in Ready during a run, with a
 blocked Start fight and a reason to resume from In progress, and after the run ends; turning it on brings a retired
-encounter back. In the editor, a muted line below the option says what it does. The header counts all Ready rows,
-including these repeatable fights. A Ready row's name opens the encounter on one click, as `Edit` does, in the text
-colour with an underline under the pointer. Its menu always holds `Remove`; while a saved run names the encounter it
+encounter back. In the editor, a muted line below the option says what it does. The Ready tab counts all Ready rows,
+including these repeatable fights. The menu always has `Remove`. While a saved run names the encounter it
 is blocked with `Its saved runs keep it. Delete them first.`. Ready rows name creatures; an empty roster blocks Start
-with `Add participants first.`, in Ready and in History, by the roster's count of rows, never by its words. The open-run block appears once under READY TO RUN. A Ready row whose run is open says why
+with `Add participants first.`, in Ready and in History, by the roster's count of rows, never by its words. The selected encounter’s pane says why
 Start is blocked, `This fight is open.`, with the link `Go to the run`; one whose run is unfinished says `This fight is
-unfinished.`. Start's hover keeps the long form. Every blocked reason that is a sentence ends with a full stop. When the header cannot hold every word, as beside Lookup at 960x640, the counts go first. Then Reload from
-disk keeps its icon, with its name, hint and blocked reason on hover. New encounter and New group stay whole.
+unfinished.`. Start's hover keeps the long form. Every blocked reason that is a sentence ends with a full stop. The header keeps New encounter, New group and Reload from disk.
 
 Unfinished rows show Setup · Paused or Round 2 · Paused and Resume. Every paused run's line two starts with the
 run icon, also when its first part is a warning (`▷ ⚠ Changed on disk · …`). Open rows use status links Setup or Round
@@ -2626,8 +2623,9 @@ campaign's party; with no party at all, the party that Campaign → Rules and ru
 `for a stated party of 4`. It has one form on every line that shows it (`Rating::parts`, drawn with `difficulty::append_form`):
 `XP 1,050 · Moderate (up to 1,125)`. The number in brackets is the word's limit; `Above High` has none
 (`XP 2,400 · Above High`). The editor's `ROSTER 8` heading ends `· XP 1,050 · Moderate (up to 1,125)`; below 760 px
-the tab row ends at its right with the same form. A Ready to run row's summary and a planned fight's row end with it
-too. The word never gives way. Where a line has no room (Q-s), `5 party` goes first (it is the same on every row),
+the tab row ends at its right with the same form. The selected Ready encounter and a planned fight’s row show
+the same form. The list puts XP and the word in separate columns. The word never gives way. Where a line
+has no room (Q-s), `5 party` goes first (it is the same on every row),
 then the limit (`XP 1,050 · Moderate`), then the XP number, then the creature summary from its end, by whole facts
 and members (`1 × Cinder Tyrant, … · High`): the row answers "what can I run?", so the creatures stay longest. The
 row's hover and its accessible name keep the whole line. A fight with no word because an input is not known says
@@ -2670,18 +2668,11 @@ put it back, or moved it): a removal of another encounter or group never ends it
 campaign first and writes nothing when the note's id or path is in use. A plan line that linked it gets no row, and its link in the note has the
 hover `Not found in this campaign`.
 
-History opens read-only final state and log in place, outside the live-run slot. When a run opens there, by `Open`
-or by `Whole run` from the plan, the list scrolls once at that act, by the least distance that brings the run's row,
-the line under Read-only and the whole Final state into view; the log follows. A run already whole in view does not
-move the list, so `In progress` and `Ready to run` stay in view when they fit. Only a run taller than the list's view
-goes to its top, at a clean edge: the row's top less its own gap, so no letters of the line above show cut. The list
-keeps no room below its end. After the DM scrolls, the DM's scroll wins. The open run ends with an `L` gap before the
-next row, so that row does not read as a line of the log. `COMBAT LOG` is `L` below the last Final state row, as `FINAL STATE` is below the
-line above it: the heading part's space. Final state has one name column, as
-wide as the longest name up to half the room, so every HP starts at one x. HP and temporary HP follow in columns of
-their own, each as wide as its widest value, kept where a row has none; Absent, a saved concentration (its icon and
-`Conc` in its colour, the mark of the run's rows) and the conditions start after them and wrap inside the last column. Each row's values sit on its name's baseline. Rows put outcome before ended
-state and retain outcome and round. The detail header shows only Read-only and end reason. History rows keep
+Open in History and Whole run from a plan select the saved run and bring its row into view.
+The detail pane opens at the top with the read-only final state and the combat log. The live run
+stays open. Names share a column, so the HP values start at the same place. Temporary HP and
+conditions follow and wrap in the room left. Rows put outcome before ended
+state and retain outcome and round. The detail shows Read-only and the end reason above the final state. History rows keep
 Open or Close and their menu; Start and Edit stay in that menu.
 
 ### Rosters and search
@@ -3421,12 +3412,11 @@ typed fault message (`FaultMessage`) with its help lines (the cause's help, then
 line, each starting at the words. A fault's help lines come in the order they are given, before its repairs, file
 line and choices, in the full and the compact form. A compact fault with help keeps nothing beside its words: its
 file line and then its choices go on lines of their own under its help, at the words. Arrivals and the
-Encounters list draw a member fault with its repair (`Campaign → Packages` or `Edit group`) through
-`groups::member_fault_row`: a typed `BodyMessage` with a bordered repair. In the Encounters list, the single repair follows the
-fault text after `L` when both fit. Otherwise its border starts under the first letter of the fault text.
+selected group in Encounters show each member fault with a bordered repair (`Campaign → Packages` or
+`Edit group`). In the detail pane, the repair follows the fault text when both fit. Otherwise it wraps below.
 Arrivals places the repairs under the words at every width. When every fault of an Arrivals group points to
-packages, its last fault also offers `Edit group` after `Campaign → Packages`. The Encounters list has its own
-`Edit` on the group row. A message action without
+packages, its last fault also offers `Edit group` after `Campaign → Packages`. The selected group has its own
+`Edit group` in the detail pane. A message action without
 an icon is never a link.
 
 Join status parts sit on one line with dot separators before the first member, in every group: never beside the group name, so no heading gives a fact of its `Fight after` line to a status and every heading gives way in one order. Use a separate line only when the member slot has no room. `Changed` keeps its muted pencil. Member names stay intact. A line never ends with a separator: the `·` moves to the next line with the part after it. Keep `at`

@@ -26,16 +26,16 @@ pub(crate) mod tests;
 /// This area's GPUI-only state, kept in `root.pages.encounters`.
 #[derive(Default)]
 pub struct State {
-    /// The list's Groups section is open (it starts closed).
-    pub groups_open: bool,
+    /// The ledger's one visible section, below In progress.
+    section: list::Section,
+    ledger_room: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
+    detail_owner: Option<gpui::SharedString>,
+    detail_scroll: gpui::ScrollHandle,
     /// The words in the list's search: it keeps the rows whose names hold them
     /// (`Encounters::ledger_search`).
     pub search: String,
     /// The list's content issues are open (they start closed).
     pub issues_open: bool,
-    /// The list's History section is open (it starts closed; an ended run read there opens
-    /// it).
-    pub history_open: bool,
     /// The side choice whose `Other…` field is open, by its id.
     pub other_side: Option<String>,
     /// The words typed in the open `Other…` field: the side, once Enter or leaving the field

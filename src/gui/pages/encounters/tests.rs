@@ -192,10 +192,8 @@ fn encounter_list() {
     let tested = || splat_content::matching::NAMES_TESTED.with(|tested| tested.replace(0));
     shell.type_in("Search encounters, groups and runs by name", "group 1");
     // The search leaves no run, so Groups' heading is in view.
-    shell.click_through(&[
-        "Groups section",
-        "Search encounters, groups and runs by name",
-    ]);
+    shell.click_starting("Groups ");
+    shell.click("Search encounters, groups and runs by name");
     tested();
     let work = || super::list::LEDGER_WORK.with(|work| work.take());
     work();
@@ -387,6 +385,38 @@ fn encounter_list() {
     let mut shell = small("encounter-build", Seed::Campaign);
     ready(&mut shell);
     shell.capture("encounter-build__01-encounter-list__960x640");
+    // Preview in both sizes. A selection changes the note and leaves the editor closed.
+    for (w, h) in [(960.0, 640.0), (1200.0, 800.0)] {
+        let mut shell = Shell::sized("encounter-build", Seed::Campaign, w, h);
+        ready(&mut shell);
+        let note = shell
+            .campaign()
+            .path
+            .join("Encounters/Shrine of Cinders.md");
+        let before = std::fs::read_to_string(&note).unwrap();
+        std::fs::write(&note, format!("{before}\n## Loot\n\n- A silver bell\n")).unwrap();
+        reload(&mut shell);
+        let notes = "The cultists retreat once the signal fire goes out.";
+        let paused_notes = "Wolves hold the far bank while the cultist burns the ropes.";
+        assert!(
+            shown(&mut shell, notes),
+            "the first ready fight shows its notes"
+        );
+        assert!(shown(&mut shell, "A silver bell"));
+        assert!(shown(&mut shell, "2 × Ember Cultist"));
+        shell.expect_bounds("Ready to run 1", "one ready encounter");
+        shell.expect_bounds("Groups 0", "an empty tab still shows its count");
+        let row = shell.bounds("Select Bridge Ambush").unwrap();
+        assert!(shell.bounds("Start fight").unwrap().left() > row.right());
+        shell.click("Select Bridge Ambush");
+        assert!(shown(&mut shell, paused_notes) && !shown(&mut shell, notes));
+        shell.capture(&format!("encounter-build__01c-paused-detail__{w}x{h}"));
+        shell.press("down");
+        assert!(shown(&mut shell, notes) && !shown(&mut shell, paused_notes));
+        shell.capture(&format!("encounter-build__01d-ready-loot__{w}x{h}"));
+        shell.click_starting("id:details-menu:Encounters/Shrine of Cinders");
+        shell.capture(&format!("encounter-build__01e-ready-actions__{w}x{h}"));
+    }
 }
 
 /// History lists ended runs by session; Open reads one in place and Close closes it.
@@ -394,7 +424,7 @@ fn encounter_list() {
 fn history_opens_a_run_in_place() {
     let mut shell = Shell::new("encounter-history", Seed::History);
     ready(&mut shell);
-    // History starts closed; its heading opens it.
+    // History shows its runs only while its tab is selected.
     assert!(
         shell
             .read(|_| crate::gui::kit::probe::names())
@@ -403,7 +433,7 @@ fn history_opens_a_run_in_place() {
         "History starts closed"
     );
     shell.capture("encounter-history__01-encounters-with-history__1200x800");
-    shell.click("History section");
+    shell.click_starting("History ");
     shell.capture("encounter-history__02-history-open__1200x800");
     let open = shell
         .read(|_| crate::gui::kit::probe::names())
@@ -413,6 +443,7 @@ fn history_opens_a_run_in_place() {
     shell.click(&open);
     assert!(shell.has_target("Final state") || shell.has_target("Continue fight"));
     assert!(shell.read_app(|app| app.encounters.history_open()));
+    shell.capture("encounter-history__02b-final-state__1200x800");
     shell.click(&open);
     assert!(!shell.read_app(|app| app.encounters.history_open()));
     // Issue #1165: a file of the run folder that does not read is named beside In progress,
@@ -432,7 +463,8 @@ fn history_opens_a_run_in_place() {
     // Unreadable group), and in all.
     let places = |shell: &mut Shell| {
         shell.settle();
-        let history = shell.bounds("History section").expect("History").origin.y;
+        let tab = shell.target_starting("History ");
+        let history = shell.bounds(&tab).expect("History").origin.y;
         let found: Vec<_> = shell
             .texts()
             .into_iter()
@@ -1262,7 +1294,7 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
 fn a_group_is_edited_and_saved() {
     let mut shell = Shell::new("encounter-groups", Seed::Groups);
     ready(&mut shell);
-    // Groups starts closed; its heading opens it.
+    // Groups shows its members only while its tab is selected.
     shell.settle();
     assert!(
         crate::gui::kit::probe::names()
@@ -1270,7 +1302,7 @@ fn a_group_is_edited_and_saved() {
             .all(|name| !name.starts_with("id:edit-group:")),
         "Groups starts closed"
     );
-    shell.click("Groups section");
+    shell.click_starting("Groups ");
     // The content issue is a closed warning disclosure with its count.
     assert!(!shell.read(|root| root.pages.encounters.issues_open));
     shell.capture("encounter-groups__01-groups-in-the-list__1200x800");
@@ -1778,8 +1810,8 @@ fn open_encounter(shell: &mut Shell, name: &str) {
 
 /// Open the saved group named `name` from the list's Groups.
 fn open_group(shell: &mut Shell, name: &str) {
-    if !shell.read(|root| root.pages.encounters.groups_open) {
-        shell.click("Groups section");
+    if !shell.read(|root| root.pages.encounters.section == super::list::Section::Groups) {
+        shell.click_starting("Groups ");
     }
     let edit = shell.target_starting(&format!("id:edit-group:Encounter Groups/{name}"));
     shell.click(&edit);
