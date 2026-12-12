@@ -410,8 +410,8 @@ impl Entry {
         Self::read(path, text).map_err(|failed| failed.message)
     }
 
-    /// Parse a generated note before routing any campaign links. Test windows
-    /// use many copies of the same module and the same original character sheets.
+    /// A generated note is checked before it is written. A test window can
+    /// reuse that check when it reads the exact same file in its folder.
     pub fn parse_generated(path: &str, text: &str) -> Result<Self, String> {
         #[cfg(not(feature = "test-support"))]
         {
@@ -419,11 +419,28 @@ impl Entry {
         }
         #[cfg(feature = "test-support")]
         {
-            static NOTES: crate::memo::Memo<Result<Entry, String>> = crate::memo::Memo::new(128);
-            NOTES.get_or(&[path.as_bytes(), text.as_bytes()], || {
-                Self::parse(path, text)
-            })
+            Self::read_cached(path, &Arc::from(text), &Default::default())
+                .map_err(|failed| failed.message)
         }
+    }
+
+    // Only the parse is shared. A folder resolves references against its own
+    // neighbours after this step, including for an entry found in the cache.
+    #[cfg(feature = "test-support")]
+    fn read_cached(
+        path: &str,
+        text: &Arc<str>,
+        fields: &fields::FieldPool,
+    ) -> Result<Self, Failed> {
+        static RECENT: crate::memo::Memo<Result<Entry, Failed>> = crate::memo::Memo::new(256);
+        RECENT.get_or(&[path.as_bytes(), text.as_bytes()], || {
+            let source = SharedText::from(Arc::clone(text));
+            let mut entry = Self::read_text(path, text, Some(&source))?;
+            if !list_formats::resolves_fields(&entry) {
+                entry.fields.pack(fields, false);
+            }
+            Ok(entry)
+        })
     }
 
     /// [`Entry::parse`] that keeps what it could read of a note that fails a check.
@@ -1870,26 +1887,14 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         if let Some(entry) = *kept {
             return Ok(entry.clone());
         }
-        let read = || {
-            let source = SharedText::from(Arc::clone(text));
-            Entry::read_text(path, text, Some(&source))
-        };
         #[cfg(not(feature = "test-support"))]
         {
-            read()
+            let source = SharedText::from(Arc::clone(text));
+            Entry::read_text(path, text, Some(&source))
         }
         #[cfg(feature = "test-support")]
         {
-            // Each test has its own files. Share only the parse of the
-            // same relative path and bytes, before resolving any links.
-            static RECENT: crate::memo::Memo<Result<Entry, Failed>> = crate::memo::Memo::new(128);
-            RECENT.get_or(&[path.as_bytes(), text.as_bytes()], || {
-                let mut entry = read()?;
-                if !list_formats::resolves_fields(&entry) {
-                    entry.fields.pack(&fields, false);
-                }
-                Ok(entry)
-            })
+            Entry::read_cached(path, text, &fields)
         }
     };
     let parsed: Vec<_> = if files.iter().filter(|f| f.2.is_none()).nth(31).is_none() {

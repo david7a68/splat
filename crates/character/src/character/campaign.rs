@@ -67,6 +67,23 @@ struct Note {
     text: String,
     edited: bool,
 }
+
+impl Note {
+    fn checked(&self, campaign: &Path) -> Result<Entry, String> {
+        // The folder reader keys its parse by relative path and full bytes.
+        // Keep the absolute path for retirement diagnostics.
+        let path = self.path.to_string_lossy();
+        if cfg!(feature = "test-support")
+            && let Ok(relative) = self.path.strip_prefix(campaign)
+        {
+            let mut entry = Entry::parse_generated(&relative.to_string_lossy(), &self.text)?;
+            entry.path = path.into_owned();
+            return Ok(entry);
+        }
+        Entry::parse(&path, &self.text)
+    }
+}
+
 /// A former copy, which has no new version.
 struct Former {
     path: PathBuf,
@@ -347,7 +364,7 @@ impl EntitySnapshot {
         }
         let planned = staged
             .iter()
-            .map(|note| Entry::parse(&note.path.to_string_lossy(), &note.text))
+            .map(|note| note.checked(campaign))
             .collect::<Result<Vec<_>, _>>()?;
         let formers = retire_plan(self, campaign, &root, &staged, &planned, on_edits)?;
         Ok(Plan {

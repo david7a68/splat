@@ -1107,6 +1107,9 @@ pub(crate) type OnOpenFolds = Rc<dyn Fn(Vec<usize>, &mut Window, &mut App)>;
 /// What a document keeps between frames.
 #[derive(Default)]
 struct Prepared {
+    /// Hold GPUI's shaped lines from this reader's last whole-document check.
+    #[cfg(test)]
+    checked_text: std::cell::Cell<Vec<gpui::TextLayout>>,
     copy: Option<Rc<select::Document>>,
     /// The words the blocks were made from, and their generation.
     words_from: KeptWords,
@@ -2057,6 +2060,8 @@ impl RenderOnce for Markdown {
             }
         });
         let draw = Rc::new(Draw {
+            #[cfg(test)]
+            checking_text: Default::default(),
             table_editor: self.table_editor,
             spelling: self.spelling,
             id: self.id.clone(),
@@ -2793,6 +2798,9 @@ pub(crate) fn runs(words: &Words) -> Vec<TextRun> {
 
 /// What drawing a document's blocks needs.
 struct Draw {
+    /// Present only while laying out the rows for the independent height check.
+    #[cfg(test)]
+    checking_text: std::cell::RefCell<Option<Vec<gpui::TextLayout>>>,
     table_editor: Option<table::Editor>,
     spelling: Option<super::spelling::Marks>,
     id: ElementId,
@@ -3552,6 +3560,10 @@ impl Draw {
         }
         let text = SharedString::from(words.text.clone());
         let styled = StyledText::new(text.clone()).with_runs(runs(words));
+        #[cfg(test)]
+        if let Some(checking) = self.checking_text.borrow_mut().as_mut() {
+            checking.push(styled.layout().clone());
+        }
         let mut words_part =
             words::Words::new(self.part(Part::Words(at)), text.clone(), styled, at);
         if let Some((presses, block)) = recording {

@@ -257,7 +257,22 @@ struct Source {
     positions: Positions,
 }
 
+#[cfg(any(test, feature = "test-support"))]
+type PendingSource = LazyLock<Option<Source>, Box<dyn FnOnce() -> Option<Source> + Send + Sync>>;
+
 impl Source {
+    // A test's store lives in memory. Keep the same immutable entries and positions
+    // until a nonempty query needs them. LazyLock drops the inputs after loading
+    // and shares the result, including a failed load, with every edited snapshot.
+    #[cfg(any(test, feature = "test-support"))]
+    fn pending(root: Root, docs: Documents<'_>) -> PendingSource {
+        let entries: Vec<_> = docs.into_iter().map(|(at, e)| (at, e.clone())).collect();
+        LazyLock::new(Box::new(move || {
+            let docs: Vec<_> = entries.iter().map(|(at, e)| (*at, e)).collect();
+            Self::load(&root, &docs).ok()
+        }))
+    }
+
     // Test windows share one in-memory SQLite index of the embedded books. Lookup
     // and Library give the same entries different positions. Map them without
     // taking the connection lock or attaching every book again.
@@ -329,7 +344,10 @@ impl Source {
 // load. An older reader shares the base and keeps its own changes.
 #[derive(Clone, Default)]
 pub(crate) struct Bodies {
+    #[cfg(not(any(test, feature = "test-support")))]
     sources: Arc<[Source]>,
+    #[cfg(any(test, feature = "test-support"))]
+    sources: Arc<[PendingSource]>,
     changed: imbl::HashMap<usize, usize>,
     positions: imbl::Vector<usize>,
     edits: crate::matching::SearchIndex,
@@ -353,9 +371,15 @@ impl Bodies {
             }
         }
         Self {
+            #[cfg(not(any(test, feature = "test-support")))]
             sources: folders
                 .into_iter()
                 .filter_map(|(root, docs)| Source::load(&root, &docs).ok())
+                .collect(),
+            #[cfg(any(test, feature = "test-support"))]
+            sources: folders
+                .into_iter()
+                .map(|(root, docs)| Source::pending(root, docs))
                 .collect(),
             ..Self::default()
         }
@@ -383,7 +407,10 @@ impl Bodies {
         if typed.phrase().is_empty() {
             return hits;
         }
-        for source in self.sources.iter().filter(|s| !s.positions.is_empty()) {
+        let sources = self.sources.iter();
+        #[cfg(any(test, feature = "test-support"))]
+        let sources = sources.filter_map(|load| load.as_ref());
+        for source in sources.filter(|s| !s.positions.is_empty()) {
             let guard = source.store.lock().unwrap();
             if let Some(store) = guard.as_ref() {
                 let _ = store.vocab.search(&store.db, typed, |id, rank| {
@@ -466,6 +493,9 @@ mod tests {
         let mut changed = copy;
         changed.body = "Mauvequartz".into();
         let edited = Bodies::new(std::iter::once((3, None, &changed)));
+        let mut removed = edited.clone();
+        removed.change(3, None);
+        assert!(removed.search(&Typed::new("mauvequartz")).is_empty());
         assert!(edited.search(&Typed::new("mauvequartz")).contains_key(&3));
     }
 
@@ -476,6 +506,12 @@ mod tests {
         );
         let dir = tempfile::tempdir().unwrap();
         let mut bodies = Bodies::new(std::iter::once((3, Some(dir.path()), &note)));
+        let cache = shared(&Some(dir.path().to_owned()));
+        let _ = bodies.search(&Typed::new(""));
+        assert!(
+            cache.lock().unwrap().is_none(),
+            "no query needs a store yet"
+        );
         let text = prose(&note).to_lowercase();
         for q in [
             "ink cloud",
@@ -518,7 +554,6 @@ mod tests {
 
         // Library saves run on the UI thread. A write to the shared store can
         // force SQLite to merge thousands of pages before the save returns.
-        let cache = shared(&Some(dir.path().to_owned()));
         let writes = || cache.lock().unwrap().as_ref().unwrap().db.total_changes();
         let before = writes();
         bodies.change(3, Some(&entry("A violet moon.")));
