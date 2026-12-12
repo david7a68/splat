@@ -404,19 +404,18 @@ impl MemberAssessment<'_> {
 }
 
 fn assess_member<'a>(
-    catalogue: &'a Catalogue,
-    creatures: &'a [Creature],
+    snapshot: &'a Snapshot,
     reference: &EntryRef,
     side: &str,
     overrides: Result<&Overrides, &str>,
 ) -> MemberAssessment<'a> {
+    let catalogue = &snapshot.catalogue;
     let entry = catalogue
         .resolve_ref(reference)
         .ok()
         .and_then(|id| catalogue.entries.get(&id))
         .map(|item| &item.entry);
-    let creature =
-        entry.and_then(|entry| creatures.iter().find(|creature| creature.id == entry.id));
+    let creature = entry.and_then(|entry| snapshot.creature_by_id(entry.id));
     let missing = creature
         .is_none()
         .then(|| unresolved_member(catalogue, reference));
@@ -600,6 +599,17 @@ impl GroupDraft {
         // The note can have changed since the list was read. Use the snapshot's campaign
         // index for its current links. Before the first read, keep the raw links.
         if let Some(snapshot) = snapshot {
+            if snapshot
+                .catalogue
+                .campaign_files
+                .as_ref()
+                .and_then(|folder| folder.note(path))
+                .is_some_and(|listed| listed.id != entry.id)
+            {
+                return Err(format!(
+                    "{path} now holds a different group. Reload the list."
+                ));
+            }
             splat::content::list_formats::resolve(&mut entry, &snapshot.group_links, "");
         }
         let setup: GroupSetup =
@@ -808,6 +818,9 @@ impl GroupDraft {
         let Some(baseline) = &self.baseline else {
             return Ok(());
         };
+        if splat::content::file_id(baseline).whole() != Some(self.id) {
+            return Err(format!("Check {} before deleting this group.", self.path));
+        }
         if let Some(other) = files.other_paths(self.id, &self.path).next() {
             return Err(format!(
                 "{other} uses the identity of {}. Reload before deleting it.",
@@ -890,8 +903,7 @@ impl GroupDraft {
         let changed = member.overrides.get("name").and_then(Value::as_str);
         let overrides = Overrides::parse(&member.overrides);
         let assessed = assess_member(
-            &snapshot.catalogue,
-            &snapshot.creatures,
+            snapshot,
             &member.creature,
             &self.setup.side,
             overrides.as_ref().map_err(String::as_str),
@@ -1111,14 +1123,20 @@ impl GroupDraft {
     }
     /// A missing group has nothing to reopen. Its host keeps the draft for Undo.
     pub(super) fn reload(
-        &self,
+        &mut self,
         root: &std::path::Path,
         snapshot: Option<&Snapshot>,
     ) -> Result<Option<Self>, String> {
         if self.file_gone() {
             return Ok(None);
         }
-        Self::open(root, &self.path, snapshot).map(Some)
+        // On failure return to the editor so its footer can show the error.
+        self.recovery.change = None;
+        let group = Self::open(root, &self.path, snapshot)?;
+        if group.id != self.id {
+            return Err(format!("{} now holds a different group.", self.path));
+        }
+        Ok(Some(group))
     }
     pub(super) fn write(&mut self, campaign: &Campaign, text: &str) -> Result<(), String> {
         let path = note_path(&campaign.path, &self.path)?;
@@ -1242,26 +1260,15 @@ fn unread_member_names(
 }
 
 /// The campaign's groups, each with its members resolved and any reason it cannot be added.
-pub(super) fn load(
-    catalogue: &Catalogue,
-    creatures: &[Creature],
-    npc_names: &super::NpcNames,
-    campaign: Uuid,
-) -> Vec<Arc<RunGroup>> {
-    let mut groups: Vec<_> = catalogue
+pub(super) fn load(snapshot: &Snapshot, campaign: Uuid) -> Vec<Arc<RunGroup>> {
+    let mut groups: Vec<_> = snapshot
+        .catalogue
         .entries
         .values()
         .filter(|e| e.private && e.owner == campaign && e.entry.kind == "encounter_group")
         .filter_map(|e| {
-            let source = catalogue.text_of(e.entry.id);
-            resolve_group(
-                &e.entry,
-                source.as_deref(),
-                catalogue,
-                creatures,
-                npc_names,
-                campaign,
-            )
+            let source = snapshot.catalogue.text_of(e.entry.id);
+            resolve_group(&e.entry, source.as_deref(), snapshot, campaign)
         })
         .collect();
     groups.sort_by_key(|group| group.name.to_lowercase());
@@ -1413,11 +1420,10 @@ pub(super) fn claimed(catalogue: &Catalogue, campaign: Uuid) -> Vec<Arc<RunGroup
 fn resolve_group(
     entry: &Entry,
     source: Option<&str>,
-    catalogue: &Catalogue,
-    creatures: &[Creature],
-    npc_names: &super::NpcNames,
+    snapshot: &Snapshot,
     campaign: Uuid,
 ) -> Option<Arc<RunGroup>> {
+    let catalogue = &snapshot.catalogue;
     let unread = splat::content::list_formats::unread_group_members(
         &format!("{}{}", "\n".repeat(entry.body_line - 1), entry.body),
         &entry.flags,
@@ -1454,8 +1460,7 @@ fn resolve_group(
     for (index, member) in group.members.iter().enumerate() {
         let line = lines.get(index).copied();
         let assessed = assess_member(
-            catalogue,
-            creatures,
+            snapshot,
             &member_ref(&member.creature),
             &group.side,
             Ok(&member.overrides),
@@ -1467,7 +1472,7 @@ fn resolve_group(
                     None => xp_unknown.push(creature.name.clone()),
                 }
                 members.push(GroupMember {
-                    entry: Arc::new(npc_names.run_entry(
+                    entry: Arc::new(snapshot.npc_names.run_entry(
                         catalogue,
                         creature.id,
                         member.overrides.name.as_deref(),
@@ -1962,10 +1967,10 @@ impl Encounters {
     /// waits for `Undo discard` with its results.
     pub(super) fn discard_group_draft(&mut self, active: &Campaign) {
         self.clear_notice();
-        let draft = self.group_draft.take().expect("the editor has a draft");
+        let mut draft = self.group_draft.take().expect("the editor has a draft");
         if draft.baseline.is_some() {
-            match GroupDraft::open(&active.path, &draft.path, self.snapshot.as_ref()) {
-                Ok(reopened) => self.group_draft = Some(reopened),
+            match draft.reload(&active.path, self.snapshot.as_ref()) {
+                Ok(reopened) => self.group_draft = reopened,
                 Err(e) => self.fail(e),
             }
         }
@@ -2062,15 +2067,7 @@ fn members_heading(draft: &GroupDraft, snapshot: &Snapshot) -> String {
         return "XP not known".into();
     };
     splat::content::list_formats::resolve(&mut entry, snapshot.catalogue.links(), "");
-    resolve_group(
-        &entry,
-        None,
-        &snapshot.catalogue,
-        &snapshot.creatures,
-        &snapshot.npc_names,
-        Uuid::nil(),
-    )
-    .map_or_else(
+    resolve_group(&entry, None, snapshot, Uuid::nil()).map_or_else(
         || "XP not known".into(),
         |group| {
             // When not all can join, the XP is for those who can, and the heading says so.
@@ -4025,7 +4022,15 @@ mod tests {
             snapshot: Some(Snapshot::load(&campaign, &[]).unwrap()),
             ..Default::default()
         };
-        assert_eq!(page.snapshot.as_ref().unwrap().groups.rows.len(), 10_000);
+        let snapshot = page.snapshot.as_ref().unwrap();
+        assert_eq!(snapshot.groups.rows.len(), 10_000);
+        assert!(
+            snapshot
+                .by_id
+                .get()
+                .is_some_and(|index| index.contains_key(&scout)),
+            "loading the waves must use the shared creature index"
+        );
         let mut work = Vec::new();
         for (path, waves) in [("One.md", 1), ("Twenty.md", 20)] {
             page.draft = Some(Draft::open(dir.path(), path).unwrap());
@@ -4082,6 +4087,10 @@ mod tests {
         fs::write(path(1), "---\nsplat_id: [broken\n---\n").unwrap();
         let replacement = fs::read(path(4)).unwrap();
         fs::write(path(2), &replacement).unwrap();
+        assert!(
+            GroupDraft::open(dir.path(), fight.groups[2].path(), page.snapshot.as_ref()).is_err(),
+            "a stale list row cannot open a different group"
+        );
         let hand = fs::read_to_string(path(3)).unwrap() + "\nBy hand.\n";
         fs::write(path(3), &hand).unwrap();
         let reassigned = fs::read_to_string(path(5))
@@ -4153,8 +4162,30 @@ mod tests {
         draft.undo_result(&removed);
         assert_eq!(draft.groups[0].notes.as_str(), "Arrive at night.");
         assert_eq!(draft.name, "Arena at night");
-        assert_eq!(fs::read(file).unwrap(), original);
-        assert_eq!(fs::read(copy).unwrap(), original);
+        assert_eq!(fs::read(&file).unwrap(), original);
+        assert_eq!(fs::read(&copy).unwrap(), original);
+
+        // The original has gone. A different group now has its path. Even a stale
+        // Overwrite press cannot adopt that group's bytes as a deletion baseline.
+        fs::remove_file(copy).unwrap();
+        let id = draft.groups[0].id;
+        let replacement = String::from_utf8(original)
+            .unwrap()
+            .replace(&id.to_string(), &Uuid::new_v4().to_string());
+        fs::write(&file, &replacement).unwrap();
+        let ctx = StateContext::new();
+        page.save_draft(&ctx, &campaign, &[]);
+        let offered = page.encounter_disk().is_some();
+        page.encounter_disk_choice(&ctx, &campaign, &[], true);
+        page.owned_act(0, view::OwnedAct::Delete);
+        page.save_draft(&ctx, &campaign, &[]);
+        assert_eq!(
+            fs::read_to_string(&file).as_deref().ok(),
+            Some(replacement.as_str()),
+            "never remove the group that took this path"
+        );
+        assert!(page.encounter_dirty());
+        assert!(!offered, "never offer to overwrite a different group");
     }
 
     #[test]
@@ -4416,6 +4447,16 @@ mod tests {
             saved_name
         );
 
+        // A sync replacement between showing the comparison and pressing Reload
+        // must not replace the draft with another group's data.
+        let group = &mut draft.groups[0];
+        let replacement = external.replace(&group.id.to_string(), &Uuid::new_v4().to_string());
+        fs::write(&note, &replacement).unwrap();
+        assert!(group.reload(dir.path(), None).is_err());
+        assert_eq!(group.name, "Changed");
+        assert!(!group.has_disk_change());
+        fs::write(&note, &external).unwrap();
+
         // The group moved as well. Its comparison and its Add target follow the same file.
         draft.add_to = Some(draft.groups[0].path.clone());
         draft.focus_group = draft.add_to.clone();
@@ -4622,7 +4663,11 @@ mod tests {
         };
         page.group_disk_choice(&StateContext::new(), &campaign, &[], false);
         assert!(page.error_text().unwrap().contains(&path));
-        assert_eq!(page.group_draft.unwrap().notes.as_str(), "A later plan");
+        assert_eq!(
+            page.group_draft.as_ref().unwrap().notes.as_str(),
+            "A later plan"
+        );
+        assert!(page.group_disk().is_none(), "show the error in the editor");
     }
 
     #[test]

@@ -972,8 +972,7 @@ fn member_row(
 ) -> MemberRow {
     let parsed = Overrides::parse(&member.overrides);
     let assessed = assess_member(
-        &snapshot.catalogue,
-        &snapshot.creatures,
+        snapshot,
         &member.creature,
         side,
         parsed.as_ref().map_err(String::as_str),

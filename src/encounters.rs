@@ -1501,7 +1501,7 @@ impl Draft {
                         .catalogue
                         .resolve_ref(reference)
                         .map_err(|_| self.missing_creature(snapshot, slot, reference))?;
-                    if !snapshot.creatures.iter().any(|c| c.id == id) {
+                    if snapshot.creature_by_id(id).is_none() {
                         return Err(Invalid::from(format!(
                             "{}: this creature is unavailable in campaign content.",
                             row()
@@ -2161,7 +2161,7 @@ fn slot_sheet<'a>(
         .catalogue
         .resolve_ref(slot.creature.as_ref()?)
         .ok()?;
-    let creature = snapshot.creatures.iter().find(|c| c.id == id)?;
+    let creature = snapshot.creature_by_id(id)?;
     party.sheet(creature.character.as_deref()?)
 }
 
@@ -2901,8 +2901,7 @@ struct Snapshot {
     run_creatures: OnceLock<Arc<RunCreatures>>,
     /// The party members (`members::source`) a run can let join late, from Arrivals.
     run_party: OnceLock<Arc<Vec<Arc<crate::encounter_run::RunCreature>>>>,
-    /// Each creature's place in `creatures`, by its id (`Snapshot::creature_by_id`): made once
-    /// per read, at the first drag over a roster.
+    /// Each creature's place in `creatures`, by id. Shared by groups and roster rows.
     by_id: OnceLock<std::collections::HashMap<Uuid, usize>>,
     /// The campaign's XP budget table and its party's levels, for each fight's difficulty.
     scale: Arc<crate::difficulty::Scale>,
@@ -2952,8 +2951,7 @@ impl Snapshot {
             .and_then(|row| row.npc_stat)
             .unwrap_or(id)
     }
-    /// The creature of id `id`, by the map of this read's creatures by id: made at its first
-    /// ask (the first drag over a roster), in O(n), then O(1).
+    /// Build the index once per read, in O(n). Each lookup then costs O(1).
     fn creature_by_id(&self, id: Uuid) -> Option<&Creature> {
         let by_id = self.by_id.get_or_init(|| {
             self.creatures
@@ -3230,14 +3228,6 @@ impl Snapshot {
                     text.lines()
                         .any(|line| line.trim_start().starts_with("run:"))
                 });
-        let groups = groups::load(&catalogue, &creatures, &npc_names, campaign.id);
-        let plan_groups = groups::plan_offer(&groups, &groups::claimed(&catalogue, campaign.id));
-        previews.extend(
-            groups
-                .iter()
-                .map(|group| (group.path.clone(), model::Preview::group(group))),
-        );
-        let groups = groups::GroupList::new(groups);
         let entry_names = catalogue
             .entries
             .values()
@@ -3245,14 +3235,14 @@ impl Snapshot {
             .collect();
         let mut snapshot = Self {
             revision: Uuid::new_v4(),
-            groups,
+            groups: groups::GroupList::default(),
             group_links: content::formats::Readable::new(
                 catalogue
                     .campaign_files
                     .iter()
                     .flat_map(|folder| &folder.entries),
             ),
-            plan_groups,
+            plan_groups: Vec::new(),
             known_creature_names,
             claimed_paths: catalogue
                 .duplicate_world()
@@ -3279,6 +3269,16 @@ impl Snapshot {
             previews,
             issues,
         };
+        // Loading a group and showing its members use the same creature index.
+        let groups = groups::load(&snapshot, campaign.id);
+        snapshot.plan_groups =
+            groups::plan_offer(&groups, &groups::claimed(&snapshot.catalogue, campaign.id));
+        snapshot.previews.extend(
+            groups
+                .iter()
+                .map(|group| (group.path.clone(), model::Preview::group(group))),
+        );
+        snapshot.groups = groups::GroupList::new(groups);
         snapshot.take_run_list(read, missing);
         Ok(snapshot)
     }
@@ -6079,9 +6079,8 @@ impl Encounters {
             // A synced player's sheet decides these, so the run starts from its copy of the sheet.
             let synced = fresh.setup.combat_sync
                 && snapshot
-                    .creatures
-                    .iter()
-                    .any(|c| c.id == id && c.synced_sheet());
+                    .creature_by_id(id)
+                    .is_some_and(Creature::synced_sheet);
             let starting = if synced {
                 Mapping::new()
             } else {

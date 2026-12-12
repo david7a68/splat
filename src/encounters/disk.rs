@@ -152,6 +152,17 @@ impl Recovery {
         };
         let id = crate::content_workspace::note_id(baseline);
         let mut current = read(files.root, path)?;
+        // A sync can put a different note at this path. Its bytes must never
+        // become this draft's baseline through Overwrite.
+        if let Some(text) = &current
+            && text != baseline
+            && splat::content::file_id(text).whole() != id
+        {
+            self.change = None;
+            return Err(format!(
+                "Splat cannot identify {path} as this {what}. Check the file before saving."
+            ));
+        }
         let mut copies: Vec<_> = id
             .into_iter()
             .flat_map(|id| files.other_paths(id, path))
@@ -163,9 +174,10 @@ impl Recovery {
             current = read(files.root, moved)?;
             if current
                 .as_deref()
-                .and_then(crate::content_workspace::note_id)
+                .and_then(|text| splat::content::file_id(text).whole())
                 != id
             {
+                self.change = None;
                 return Err(format!("{moved} changed. Try saving again."));
             }
             path.clone_from(moved);
