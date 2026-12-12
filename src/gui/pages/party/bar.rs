@@ -261,7 +261,9 @@ pub(crate) fn parts(glance: &Glance, step: Step, source: &str, window: &Window) 
     let c = colors();
     let name = name_words(glance, step.names == Names::Initial);
     let mut facts = glance.facts();
-    facts.push(source.to_owned());
+    if !source.eq_ignore_ascii_case(glance.hp_from.words()) {
+        facts.push(source.to_owned());
+    }
     let label = format!("{} · {}", glance.name, facts.join(" · "));
     let hover = format!("{}\n{}", glance.name, facts.join("\n"));
     let portrait = step.portrait.then(|| {

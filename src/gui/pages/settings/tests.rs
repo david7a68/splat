@@ -69,6 +69,7 @@ fn account_states() {
         "synthetic-not-a-real-cookie"
     );
     shell.capture("settings__03-cookie-entered__1200x800");
+    let connect = shell.expect_unclipped("Connect");
     // Changing the rail's width stacks the two panes and puts them back side by side.
     // Keep the open help, the partial cookie and the caret at the insertion point.
     shell.click_through(&["How to get your sign-in cookie", "Paste sign-in cookie"]);
@@ -92,6 +93,11 @@ fn account_states() {
         shell.update_app(|app| app.settings.simulate(state));
         shell.capture(&format!("settings__{step}__1200x800"));
     }
+    assert_eq!(
+        shell.expect_unclipped("Connect"),
+        connect,
+        "a failed connection keeps the retry target in place"
+    );
     // Connected: Disconnect is there, and the sign-in form is not.
     shell.update_app(|app| app.settings.simulate(Account::Connected));
     assert!(shell.has_target("Disconnect"));
@@ -113,11 +119,12 @@ fn account_states() {
     let mut shell = Shell::small("settings", Seed::Campaign);
     shell.click("Settings");
     shell.update_app(|app| app.settings.simulate(Account::NotConnected));
-    shell.capture("settings__01-connect-form__960x640");
+    shell.capture("settings__00-account-idle__960x640");
     // Narrow, the account is a compact line until the DM asks to connect.
     assert!(!shell.has_target("Paste sign-in cookie"));
     shell.click("Connect…");
     assert!(shell.has_target("Paste sign-in cookie"));
+    shell.capture("settings__01-connect-form__960x640");
     // Connected, the narrow account opens its sign-in and Disconnect as a caret section.
     shell.update(|root, _, _| {
         root.pages.settings.account_open = false;

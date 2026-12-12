@@ -1457,6 +1457,11 @@ fn party_bar_more_takes_keyboard_focus() {
     let player =
         crate::gui::kit::probe::first_name(|name| name.starts_with("Oren Thistlewick · HP "))
             .expect("the last player before the count");
+    assert_eq!(
+        player.to_lowercase().matches("from the open fight").count(),
+        1,
+        "say the source once: {player}"
+    );
     let path = shell.capture("party-bar-crowded__03-player-focused__700x640");
     shell.expect_focus_ring(&path, &player);
     shell.press("space");

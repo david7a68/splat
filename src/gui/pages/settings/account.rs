@@ -48,7 +48,7 @@ pub(super) fn render(
                 .child(kit::group_heading("D&D Beyond account", 0, true)),
         )
         .child(status);
-    if account == Account::NotConnected {
+    if matches!(account, Account::NotConnected | Account::Failed) {
         column = column.child(kit::help(
             "Optional. Connect to import campaigns and read characters.",
         ));

@@ -8280,7 +8280,13 @@ fn storylines_from_a_session_task_and_at_the_table() {
             "a resolved story can still prompt the DM",
         );
         shell.capture(&format!("story-prep__02-live__{width}x{height}"));
+        let next = shell.expect_unclipped("Next · 1 of 2");
         shell.click("Next · 1 of 2");
+        assert_eq!(
+            shell.expect_unclipped("Next · 2 of 2").origin,
+            next.origin,
+            "the next reminder stays under the pointer"
+        );
         shell.click("Record outcome for The seal");
         shell.expect_bounds("Log and clear", "the live prompt opens the Log in Lookup");
         shell.insert_text("The seal is intact.");
