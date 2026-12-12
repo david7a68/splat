@@ -3,17 +3,16 @@
 //! the shown grid's in the text colour; hover or keyboard focus on a dot shows that grid's
 //! preview above it. `Arrange` comes at its right end with Arrange mode.
 use crate::gui::theme::TypeFace;
-use crate::gui::theme::{self, Density, L, S, Type, XS, colors};
+use crate::gui::theme::{self, Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
-use crate::screen::ShownGrid;
-use crate::screen::{self, Grid};
+use crate::screen::{self, Grid, ShownGrid};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, Styled,
     Window, div, prelude::*, px,
 };
 
-/// The preview's outline width.
-const PREVIEW_WIDTH: f32 = 192.0;
+/// The preferred width of a grid preview, before fitting its titles and the available room.
+const PREVIEW_WIDTH: Pixels = px(192.0);
 
 /// The band.
 pub(super) fn render(
@@ -47,9 +46,8 @@ pub(super) fn render(
                 .dots
                 .push(cx.focus_handle().tab_stop(true));
         }
-        let row_height = screen::settings(&root.app.screen_kept).row_height.px();
         for at in 0..shown.grids.len() {
-            dots = dots.child(dot(root, shown, at, grid_width, row_height, window, cx));
+            dots = dots.child(dot(root, shown, at, grid_width, window, cx));
         }
     }
     let name = grid_name(shown, cx);
@@ -110,18 +108,16 @@ pub(super) fn grid_name(shown: &ShownGrid, cx: &mut Context<SplatRoot>) -> AnyEl
 }
 
 /// Grid `at`'s dot: a 24 px target that shows the grid, with its preview on hover and focus.
-#[allow(clippy::too_many_arguments)]
 fn dot(
-    root: &mut SplatRoot,
+    root: &SplatRoot,
     shown: &ShownGrid,
     at: usize,
     grid_width: Pixels,
-    row_height: f32,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let focus = root.pages.screen.dots[at].clone();
+    let focus = &root.pages.screen.dots[at];
     let (grid_id, grid_name) = shown.grids[at].clone();
     let name = format!("Show grid “{grid_name}”");
     let id = ElementId::Name(format!("screen-dot-{at}").into());
@@ -155,7 +151,7 @@ fn dot(
         .on_click(kit::clicked(cx, move |root| {
             super::show_grid(root, campaign, &grid_id);
         }));
-    let button = kit::focus::tab_stop(button, &focus, kit::focus::Ring::Edge, window, cx);
+    let button = kit::focus::tab_stop(button, focus, kit::focus::Ring::Edge, window, cx);
     // The 24 px target is the dot's whole box, its focus ring inside it.
     let button = kit::target(
         div()
@@ -164,7 +160,12 @@ fn dot(
             .child(button.size_full()),
         name,
     );
-    let previewing = root.pages.screen.hovered_dot == Some(at) || focus.is_focused(window);
+    // A dot can keep focus while the pointer moves over another dot.
+    let previewing = if window.last_input_was_keyboard() {
+        focus.is_focused(window)
+    } else {
+        root.pages.screen.hovered_dot == Some(at)
+    };
     if !previewing {
         return button.into_any_element();
     }
@@ -178,68 +179,80 @@ fn dot(
     else {
         return button.into_any_element();
     };
-    let preview = preview(root, grid, grid_name, grid_width, row_height);
     kit::layer::attach(
         div().child(button),
         &ElementId::Name(format!("screen-preview-{at}").into()),
         false,
-        move |_, _| preview,
+        preview(root, grid, grid_name, grid_width),
     )
     .into_any_element()
 }
 
-/// A grid's preview: its name in `Strong` and its outline, one hairline box for each tile at its
-/// place, `PREVIEW_WIDTH` wide. A row is at least one `Small` line and its padding high, so every
-/// box holds its tile's title in `Small` (cut with `…` in a narrow box). It draws no tile content.
+/// Scale the whole grid together. Grow the outline for short tiles only as far as
+/// the layer allows, then leave out titles that cannot fit a whole line.
 fn preview(
     root: &SplatRoot,
     grid: &Grid,
     label: String,
     grid_width: Pixels,
-    row_height: f32,
-) -> AnyElement {
+) -> impl FnOnce(Pixels, Pixels) -> AnyElement + use<> {
     let titles = super::destinations(root, grid);
-    let c = colors();
-    let scale = PREVIEW_WIDTH / f32::from(grid_width).max(PREVIEW_WIDTH);
-    let line = f32::from(Type::Small.line_px());
-    let (laid, height) = screen::lay(
+    let (tiles, height) = super::tile_layout(
         grid.reading_order()
             .into_iter()
-            .map(|tile| (tile, tile.place))
+            .map(|tile| (tile.id.clone(), tile.place))
             .collect(),
-        PREVIEW_WIDTH,
-        (row_height * scale).max(line + f32::from(theme::HAIRLINE_WIDTH) * 2.0),
-        f32::from(L) * scale,
+        grid_width,
+        screen::settings(&root.app.screen_kept).row_height.px(),
         false,
     );
-    let mut outline = div()
-        .relative()
-        .w(px(PREVIEW_WIDTH))
-        .h(px(height.max(line)));
-    for (tile, rect) in &laid {
-        let title = titles[&tile.id].to_string();
-        outline = outline.child(
-            div()
+    let line = Type::Small.line_px() + theme::HAIRLINE_WIDTH * 2.0;
+    let scale = tiles
+        .iter()
+        .fold(PREVIEW_WIDTH / grid_width, |scale, (_, rect)| {
+            scale.max(line / px(rect.height))
+        });
+    move |widest, tallest| {
+        let c = colors();
+        let inset = (S + theme::HAIRLINE_WIDTH) * 2.0;
+        let available = tallest - inset - Type::Strong.line_px() - XS;
+        let scale = scale
+            .min((widest - inset) / grid_width)
+            .min(available / px(height.max(1.0)))
+            .max(0.0);
+        let width = grid_width * scale;
+        let mut outline = div().relative().w(width).h(px(height * scale));
+        for (id, rect) in tiles {
+            let w = px(rect.width * scale);
+            let h = px(rect.height * scale);
+            let tile = div()
                 .absolute()
-                .left(px(rect.x))
-                .top(px(rect.y))
-                .w(px(rect.width))
-                .h(px(rect.height))
-                .px(XS)
+                .left(px(rect.x * scale))
+                .top(px(rect.y * scale))
+                .w(w)
+                .h(h)
                 .border(theme::HAIRLINE_WIDTH)
                 .border_color(c.muted)
                 .overflow_hidden()
-                .child(kit::text::one_line(Type::Small, c.muted, title)),
-        );
+                .when(h >= line && w >= line, |tile| {
+                    tile.px(XS).child(kit::text::one_line(
+                        Type::Small,
+                        c.muted,
+                        titles[&id].to_string(),
+                    ))
+                });
+            outline = outline.child(kit::target(tile, format!("preview tile {}", id.0)));
+        }
+        let layer = kit::v_flex()
+            .w((width.max(PREVIEW_WIDTH) + inset).min(widest))
+            .gap(XS)
+            .p(S)
+            .bg(c.raised)
+            .border(theme::HAIRLINE_WIDTH)
+            .border_color(c.hairline)
+            .rounded(theme::RADIUS_LAYER)
+            .child(kit::text::one_line(Type::Strong, c.text, label.clone()))
+            .child(outline);
+        kit::target(layer, format!("preview {label}")).into_any_element()
     }
-    let layer = kit::v_flex()
-        .gap(XS)
-        .p(S)
-        .bg(c.raised)
-        .border(theme::HAIRLINE_WIDTH)
-        .border_color(c.hairline)
-        .rounded(theme::RADIUS_LAYER)
-        .child(kit::text::one_line(Type::Strong, c.text, label.clone()))
-        .child(outline);
-    kit::target(layer, format!("preview {label}")).into_any_element()
 }

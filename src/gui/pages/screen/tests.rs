@@ -594,8 +594,22 @@ fn two_grids_show_dots_and_a_preview() {
         );
         shell.expect_bounds("preview Notes", "keyboard focus shows the preview");
         shell.capture(&format!("screen-grids__03-preview-focus__{suffix}"));
+        // The keyboard stays on Notes while the pointer moves to Table.
+        let table = shell.expect_unclipped("Show grid “Table”");
+        shell.pointer_batch(vec![pointer::hover(table.center())]);
+        shell.expect_unclipped("preview Table");
+        shell.expect_no_target("preview Notes", "only the hovered grid has a preview");
+        shell.capture(&format!("screen-grids__06-hover-after-focus__{suffix}"));
+        shell.pointer_batch(vec![pointer::hover(dot.center())]);
+        let small = shell.expect_unclipped("preview tile tray").size;
         shell.click("Show grid “Notes”");
         assert_eq!(grid_shown(&mut shell), "Notes", "the dot switches grids");
+        let actual = shell.expect_unclipped("id:screen-tile-notes-tray-box").size;
+        let scale = small.width / actual.width;
+        assert!(
+            (small.height - actual.height * scale).abs() <= px(2.0),
+            "the preview preserves tile proportions: {small:?} from {actual:?}"
+        );
         shell.click("Switch grid");
         shell.capture(&format!("screen-grids__05-names__{suffix}"));
         shell.click("id:screen-grid-picker-table");

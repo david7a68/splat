@@ -1257,6 +1257,27 @@ fn footer(
     )
 }
 
+/// Lay out the grid at its full size before drawing it on the page or scaling its preview.
+fn tile_layout<T>(
+    tiles: Vec<(T, screen::Place)>,
+    width: Pixels,
+    row_height: f32,
+    arranging: bool,
+) -> (Vec<(T, screen::Rect)>, f32) {
+    let (mut laid, mut height) = screen::lay(
+        tiles,
+        f32::from(width),
+        row_height,
+        f32::from(L),
+        stacked(width),
+    );
+    for (_, rect) in &mut laid {
+        rect.height = tile::height(rect.height, arranging);
+        height = height.max(rect.y + rect.height);
+    }
+    (laid, height)
+}
+
 /// The grid shown (its scrolling area) and the band under it, apart: the page's result area
 /// goes between them (`render`); and the tiles drawn, with their lines for the page's footer.
 fn grid(
@@ -1273,15 +1294,14 @@ fn grid(
     let gap = f32::from(L);
     let shown = std::rc::Rc::new(shown);
     let order = shown.tiles();
-    let (laid, mut height) = screen::lay(
+    let (laid, height) = tile_layout(
         order
             .iter()
             .map(|(key, tile)| ((key, *tile), tile.place))
             .collect(),
-        f32::from(width),
+        width,
         row_height,
-        gap,
-        stacked,
+        arranging,
     );
     let geometry = arrange::Geometry::new(gauge_of(width, row_height));
     let grid = root.pages.screen.grid(&shown.grid.id);
@@ -1296,9 +1316,7 @@ fn grid(
             shown: shown.clone(),
         })
     });
-    for (number, ((key, tile), mut rect)) in laid.into_iter().enumerate() {
-        rect.height = tile::height(rect.height, arranging);
-        height = height.max(rect.y + rect.height);
+    for (number, ((key, tile), rect)) in laid.into_iter().enumerate() {
         let drawn = tile::render(
             root,
             key,

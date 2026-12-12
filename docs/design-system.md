@@ -5231,11 +5231,13 @@ separate tiles.
   the grid shown. If names repeat, number the grids in shortcut order (`2 · Table`) in the band,
   previews and pin destinations. Rename still opens with the saved name. Where space allows, the band
   also shows a 24 px dot for each grid with previews.
-  At the right is `Arrange`. A press on a dot shows that grid. Hover or keyboard focus on a dot shows its
-  **preview** in a raised layer above it: the grid's name in `Strong` and its outline, one hairline box for
-  each tile at its place, 192 px wide. A preview row is at least one `Small` line and its padding high, so
-  every box holds its tile's title in `Small` (cut with `…` in a narrow box). The preview draws no tile
-  content. A dot with the keyboard has the focus ring on its 24 px target.
+  At the right is `Arrange`. A press on a dot shows that grid. Only one **preview** opens above the dots.
+  The pointer shows the grid under it. Keyboard use shows the grid whose dot has focus.
+  The raised layer shows the grid's name in `Strong` and a hairline box for each tile in the Play layout.
+  Scale the rows, columns and gaps together. Start at 192 px wide and enlarge the whole outline if
+  a short tile needs more room for its title. Keep the outline inside the layer's available space.
+  Show titles in `Small`, cut with `…` in a narrow box. Omit the title when a whole line cannot fit.
+  The preview draws no tile content. A dot with the keyboard has the focus ring on its 24 px target.
 - Ctrl+PageDown and Ctrl+PageUp show the next and the previous grid, and stop at the ends. Ctrl+1 to Ctrl+9
   show grid N. The grid shown, and the tab shown in each tile, are kept for the window and the
   campaign (UI state), not in the campaign's file.
