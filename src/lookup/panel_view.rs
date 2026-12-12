@@ -1,10 +1,7 @@
 //! Lookup's panel acts and reads, free of any toolkit, for the GPUI panel
 //! (`src/gui/pages/lookup/`).
 #![warn(deprecated)]
-use super::{
-    Hit, Landing, Lookup, Matches, RESULTS_LISTED, merge_hits, rows_shown, search_written,
-    typed_name,
-};
+use super::{Hit, Landing, Lookup, Matches, RESULTS_LISTED, rows_shown, typed_name};
 use crate::history::Step;
 use crate::world;
 use uuid::Uuid;
@@ -94,45 +91,78 @@ impl Lookup {
                 .as_ref()
                 .is_none_or(|found| found.query != query)
         {
-            let hits = if query.is_empty() {
-                Vec::new()
-            } else {
-                let typed = super::Typed::new(&query);
-                let mut hits = Vec::new();
-                for hit in merge_hits(
-                    &index.search_typos(&query),
-                    &search_written(&self.written_search, &query),
-                ) {
-                    if let Hit::Entry(at) = hit {
-                        for (n, heading) in index.items[at].headings.iter().enumerate() {
-                            if typed
-                                .name(&heading.to_lowercase())
-                                .is_some_and(|rank| !rank.typo)
-                            {
-                                hits.push(Hit::Heading(at, n));
-                            }
-                        }
-                    }
-                    hits.push(hit);
+            if !query.is_empty()
+                && index.items.len() + self.written.len() > crate::body_search::INLINE_LIMIT
+                && let Some(ctx) = &self.search_context
+            {
+                if self.query.pending.is_none() {
+                    self.matches = None;
+                    let words = query.clone();
+                    let written = self.written.clone();
+                    self.query.pending = Some(search_words::Pending {
+                        generation: index.generation(),
+                        answer: ctx.background(move || written.find(&index, &words)),
+                        open_best: false,
+                    });
                 }
-                hits
-            };
-            let new_name = !query.is_empty()
-                && !index.names_exactly(&query)
-                && !self.written_search.has_title(&query);
-            self.matches = Some(Matches {
-                made: super::next_made(),
-                query: query.clone(),
-                terms: crate::matching::search_terms(&query, false),
-                hits,
-                lines: Default::default(),
-                new_name,
-            });
-            self.highlight = 0;
-            self.arrowed = false;
-            self.show_all = false;
+            } else {
+                self.keep_matches(query.clone(), self.written.find(&index, &query));
+            }
         }
         query
+    }
+
+    /// Pending hits are positions in one reading of both the index and
+    /// the written notes. Preserve the user's choice when either changes.
+    pub(super) fn restart_search(&mut self) {
+        let Some(previous) = self.query.pending.take() else {
+            return;
+        };
+        self.refresh_matches();
+        if let Some(job) = &mut self.query.pending {
+            job.open_best = previous.open_best;
+        } else if previous.open_best && self.matches.is_some() {
+            self.open_best();
+        }
+    }
+
+    pub(super) fn finish_search(&mut self) {
+        let Some(job) = &self.query.pending else {
+            return;
+        };
+        if self
+            .index
+            .as_ref()
+            .is_none_or(|index| index.generation() != job.generation)
+        {
+            self.restart_search();
+            return;
+        }
+        let answer = match job.answer.try_recv() {
+            Ok(hits) => hits,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => (Vec::new(), false),
+        };
+        let open_best = job.open_best;
+        self.query.pending = None;
+        self.keep_matches(self.query.trim().to_lowercase(), answer);
+        if open_best {
+            self.open_best();
+        }
+    }
+
+    fn keep_matches(&mut self, query: String, (hits, new_name): (Vec<Hit>, bool)) {
+        self.matches = Some(Matches {
+            made: super::next_made(),
+            query: query.clone(),
+            terms: crate::matching::search_terms(&query, false),
+            hits,
+            lines: Default::default(),
+            new_name,
+        });
+        self.highlight = 0;
+        self.arrowed = false;
+        self.show_all = false;
     }
 
     fn hits(&self) -> &[Hit] {

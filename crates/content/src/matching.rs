@@ -1,16 +1,14 @@
 //! Typed words against names and note text: each word on its own, in any order, and with a
 //! small typo allowed. "healing potion" and "potoin of healng" both find Potion of Healing.
 
-mod blocks;
 pub mod choices;
+pub mod fts;
 mod index;
 mod names;
 mod postings;
 #[cfg(any(test, feature = "test-support"))]
-pub use blocks::ENTRIES_VISITED;
-#[cfg(any(test, feature = "test-support"))]
 pub use index::DOCUMENTS_TOKENISED;
-pub use index::WordIndex;
+pub use index::{LiteralIndex, SearchIndex};
 pub use names::{KeyedNames, NameList, Shown};
 #[cfg(any(test, feature = "test-support"))]
 pub use names::{NAMES_INDEXED, NAMES_TESTED};
@@ -44,6 +42,11 @@ impl Rank {
         Self { typo: true, tier }
     }
 
+    /// A correction in the body sorts after a correction in the name.
+    pub const fn text_typo() -> Self {
+        Self::typo(1)
+    }
+
     /// FI5, M3: where the creature order puts a name rank: a name that holds the search as a
     /// whole word (2) sorts with any other name that holds it (3). Private, so that only
     /// [`Typed::creature`] and [`creature_tier`] rank a creature.
@@ -71,30 +74,30 @@ pub fn name_rank(name: &str, query: &str) -> Option<u8> {
         Some(0)
     } else if name.starts_with(query) {
         Some(1)
-    } else if names_lower_word(name, query) {
-        Some(2)
-    } else if name.contains(query) {
-        Some(3)
     } else {
-        None
+        occurrence(name, query)
     }
 }
 
 /// True if lower-case `name` appears in lower-case `text` as whole words. Each place the name
 /// starts counts, also one inside an earlier copy that is not whole words: `a-a` in `xa-a-a`.
 pub fn names_lower_word(text: &str, name: &str) -> bool {
+    occurrence(text, name) == Some(2)
+}
+
+fn occurrence(text: &str, name: &str) -> Option<u8> {
     if name.is_empty() {
-        return false;
+        return None;
     }
     let mut from = 0;
     while let Some(found) = text[from..].find(name) {
         let at = from + found;
         if whole_words_at(text, at..at + name.len()) {
-            return true;
+            return Some(2);
         }
         from = at + text[at..].chars().next().map_or(1, char::len_utf8);
     }
-    false
+    (from != 0).then_some(3)
 }
 
 /// True if the words of `text` in `range` stand alone: no letter or digit just before or just
@@ -111,56 +114,6 @@ pub fn with_other(name: Option<Rank>, other: bool) -> Option<Rank> {
         Some(rank) if !rank.typo => Some(rank),
         _ if other => Some(Rank::typed(6)),
         name => name,
-    }
-}
-
-/// Lower-case note text and the byte ranges of its different words, sorted by word.
-#[derive(Default)]
-pub struct TextWords {
-    text: Box<str>,
-    ranges: Box<[std::ops::Range<usize>]>,
-}
-
-impl std::ops::Deref for TextWords {
-    type Target = str;
-
-    fn deref(&self) -> &str {
-        &self.text
-    }
-}
-
-impl TextWords {
-    pub fn new(text: String) -> Self {
-        let text = text.into_boxed_str();
-        let start = text.as_ptr().addr();
-        let mut ranges: Vec<_> = words(&text)
-            .map(|word| {
-                let at = word.as_ptr().addr() - start;
-                at..at + word.len()
-            })
-            .collect();
-        ranges.sort_unstable_by(|a, b| text[a.clone()].cmp(&text[b.clone()]));
-        ranges.dedup_by(|a, b| text[a.clone()] == text[b.clone()]);
-        Self {
-            text,
-            ranges: ranges.into_boxed_slice(),
-        }
-    }
-
-    /// A note's text used for finding links, with its search words kept by another reader.
-    pub fn unranked(text: String) -> Self {
-        Self {
-            text: text.into_boxed_str(),
-            ..Self::default()
-        }
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.text
-    }
-
-    pub fn words(&self) -> impl ExactSizeIterator<Item = &str> {
-        self.ranges.iter().map(|span| &self.text[span.clone()])
     }
 }
 
@@ -197,6 +150,15 @@ impl Typed {
         }
     }
 
+    /// The literal phrase and the significant words with their edit limits, for full-text indexes.
+    pub fn phrase(&self) -> &str {
+        &self.phrase
+    }
+
+    pub fn terms(&self) -> impl Iterator<Item = (&str, usize)> {
+        self.words.iter().map(|w| (w.as_str(), typos_allowed(w)))
+    }
+
     /// How a lower-case name fits: as `name_rank` ranks the search as typed, then each typed
     /// word in any order, as whole words (tier 4) or as the start of words (5), then with a
     /// typo.
@@ -230,32 +192,12 @@ impl Typed {
         if let Some(tier) = name_rank(name, &self.phrase) {
             return Some(Rank::typed(tier).creature());
         }
-        self.in_name_as_typed(name_words)
+        self.assign_name(name_words, fit_as_typed)
             .map(|fit| match fit {
                 Fit::Exact => Rank::typed(4),
                 _ => Rank::typed(5),
             })
             .map(Rank::creature)
-    }
-
-    /// `in_name` with the fits as typed only (`Exact`, `Start`): the same answer where it is
-    /// one of those, and no typo comparison.
-    fn in_name_as_typed<'a>(&self, name: impl IntoIterator<Item = &'a str>) -> Option<Fit> {
-        if self.words.is_empty() {
-            return None;
-        }
-        let name: Vec<&str> = name.into_iter().collect();
-        if name.len() < self.words.len() {
-            return None;
-        }
-        let fits: Vec<Vec<Option<Fit>>> = self
-            .words
-            .iter()
-            .map(|typed| name.iter().map(|word| fit_as_typed(word, typed)).collect())
-            .collect();
-        [Fit::Exact, Fit::Start]
-            .into_iter()
-            .find(|&worst| assign(&fits, worst))
     }
 
     /// `name`, for a name whose words are already split.
@@ -277,18 +219,18 @@ impl Typed {
     /// A row found by its name or its lower-case text: the name as typed, then the text as
     /// typed (tier `from`), then each typed word in the text (`from + 1`) or the start of each
     /// (`from + 2`), then a typo in the name, then, last of all, a typo in the text.
-    pub fn with_text(&self, name: Option<Rank>, text: &TextWords, from: u8) -> Option<Rank> {
+    pub fn with_text(&self, name: Option<Rank>, text: &str, from: u8) -> Option<Rank> {
         if name.is_some_and(|rank| !rank.typo) {
             return name;
         }
-        if !self.phrase.is_empty() && text.as_str().contains(&self.phrase) {
+        if !self.phrase.is_empty() && text.contains(&self.phrase) {
             return Some(Rank::typed(from));
         }
         match self.in_text(text) {
             Some(Fit::Exact) => Some(Rank::typed(from + 1)),
             Some(Fit::Start) => Some(Rank::typed(from + 2)),
             _ if name.is_some() => name,
-            Some(Fit::Typo) => Some(Rank::typo(1)),
+            Some(Fit::Typo) => Some(Rank::text_typo()),
             None => None,
         }
     }
@@ -296,8 +238,19 @@ impl Typed {
     /// The worst fit when each typed word fits a different word of the name, in any order.
     /// The assignment with the best worst fit wins.
     fn in_name<'a>(&self, name: impl IntoIterator<Item = &'a str>) -> Option<Fit> {
+        self.assign_name(name, fit)
+    }
+
+    fn assign_name<'a>(
+        &self,
+        name: impl IntoIterator<Item = &'a str>,
+        matches: fn(&str, &str) -> Option<Fit>,
+    ) -> Option<Fit> {
         if self.words.is_empty() {
             return None;
+        }
+        if let [typed] = self.words.as_slice() {
+            return name.into_iter().filter_map(|w| matches(w, typed)).min();
         }
         let name: Vec<&str> = name.into_iter().collect();
         if name.len() < self.words.len() {
@@ -306,23 +259,29 @@ impl Typed {
         let fits: Vec<Vec<Option<Fit>>> = self
             .words
             .iter()
-            .map(|typed| name.iter().map(|word| fit(word, typed)).collect())
+            .map(|typed| name.iter().map(|word| matches(word, typed)).collect())
             .collect();
         [Fit::Exact, Fit::Start, Fit::Typo]
             .into_iter()
             .find(|&worst| assign(&fits, worst))
     }
 
-    /// The worst fit when each typed word fits some word of the text. `set` is sorted, as
-    /// `TextWords` makes it. A word of the text can fit more than one typed word.
-    fn in_text(&self, set: &TextWords) -> Option<Fit> {
-        if self.words.is_empty() {
+    /// A text word may satisfy several typed words. Only candidates selected
+    /// by the index need this check when several fields share one row.
+    fn in_text(&self, text: &str) -> Option<Fit> {
+        if self.words.is_empty() || text.is_empty() {
             return None;
         }
-        self.words
-            .iter()
-            .map(|typed| best_in_set(set, typed))
-            .try_fold(Fit::Exact, |worst, fit| Some(worst.max(fit?)))
+        self.words.iter().try_fold(Fit::Exact, |worst, typed| {
+            let best = words(text)
+                .filter_map(|w| fit_as_typed(w, typed))
+                .min()
+                .or_else(|| {
+                    let limit = typos_allowed(typed);
+                    (limit > 0 && words(text).any(|w| within(w, typed, limit))).then_some(Fit::Typo)
+                })?;
+            Some(worst.max(best))
+        })
     }
 }
 
@@ -355,19 +314,6 @@ fn augment(
     false
 }
 
-fn best_in_set(set: &TextWords, typed: &str) -> Option<Fit> {
-    let from = set
-        .ranges
-        .partition_point(|span| &set.text[span.clone()] < typed);
-    match set.ranges.get(from).map(|span| &set.text[span.clone()]) {
-        Some(word) if word == typed => return Some(Fit::Exact),
-        Some(word) if word.starts_with(typed) => return Some(Fit::Start),
-        _ => {}
-    }
-    let limit = typos_allowed(typed);
-    (limit > 0 && set.words().any(|word| within(word, typed, limit))).then_some(Fit::Typo)
-}
-
 /// `fit` as typed: no typo.
 fn fit_as_typed(word: &str, typed: &str) -> Option<Fit> {
     if word == typed {
@@ -380,13 +326,8 @@ fn fit_as_typed(word: &str, typed: &str) -> Option<Fit> {
 }
 
 fn fit(word: &str, typed: &str) -> Option<Fit> {
-    if word == typed {
-        Some(Fit::Exact)
-    } else if word.starts_with(typed) {
-        Some(Fit::Start)
-    } else {
-        within(word, typed, typos_allowed(typed)).then_some(Fit::Typo)
-    }
+    fit_as_typed(word, typed)
+        .or_else(|| within(word, typed, typos_allowed(typed)).then_some(Fit::Typo))
 }
 
 /// Short words get no typo, because too many other short words are one change away.
@@ -403,38 +344,40 @@ fn typos_allowed(typed: &str) -> usize {
 fn within(a: &str, b: &str, limit: usize) -> bool {
     #[cfg(any(test, feature = "test-support"))]
     TYPO_CHECKS.with(|checks| checks.set(checks.get() + 1));
-    if limit == 0 {
-        return a == b;
+    if a == b {
+        return true;
     }
-    let (a_len, b_len) = (a.chars().count(), b.chars().count());
-    if a_len.abs_diff(b_len) > limit {
+    if limit == 0 || a.len().abs_diff(b.len()) > limit * 4 {
         return false;
     }
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    // Three rows of the edit table: two rows back, the last row, and this row.
-    let mut before: Vec<usize> = vec![0; b.len() + 1];
-    let mut last: Vec<usize> = (0..=b.len()).collect();
-    let mut row: Vec<usize> = vec![0; b.len() + 1];
-    for i in 1..=a.len() {
-        row[0] = i;
-        let mut least = row[0];
-        for j in 1..=b.len() {
-            let cost = usize::from(a[i - 1] != b[j - 1]);
-            let mut value = (last[j] + 1).min(row[j - 1] + 1).min(last[j - 1] + cost);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                value = value.min(before[j - 2] + 1);
-            }
-            row[j] = value;
-            least = least.min(value);
+
+    // Only the first difference needs a decision. With at most two edits
+    // this visits at most 1 + 4 + 16 branches, even for a pasted long word.
+    fn fits<T: Eq>(a: &[T], b: &[T], left: usize) -> bool {
+        if left == 0 {
+            return a == b;
         }
-        if least > limit {
+        if a.len().abs_diff(b.len()) > left {
             return false;
         }
-        std::mem::swap(&mut before, &mut last);
-        std::mem::swap(&mut last, &mut row);
+        let same = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+        let (a, b) = (&a[same..], &b[same..]);
+        a.is_empty()
+            || b.is_empty()
+            || fits(&a[1..], &b[1..], left - 1)
+            || fits(&a[1..], b, left - 1)
+            || fits(a, &b[1..], left - 1)
+            || (a.get(1) == b.first() && b.get(1) == a.first() && fits(&a[2..], &b[2..], left - 1))
     }
-    last[b.len()] <= limit
+    if a.is_ascii() && b.is_ascii() {
+        fits(a.as_bytes(), b.as_bytes(), limit)
+    } else {
+        fits(
+            &a.chars().collect::<Vec<_>>(),
+            &b.chars().collect::<Vec<_>>(),
+            limit,
+        )
+    }
 }
 
 // Typo comparisons (`within`) on this thread, for a test that a list as typed works out none.
@@ -519,14 +462,14 @@ mod tests {
 
     #[test]
     fn text_needs_each_typed_word_somewhere() {
-        let set = TextWords::new("the smugglers hide in the harbor at night".into());
+        let set = "the smugglers hide in the harbor at night";
         assert_eq!(
-            Typed::new("harbor smugglers").in_text(&set),
+            Typed::new("harbor smugglers").in_text(set),
             Some(Fit::Exact)
         );
-        assert_eq!(Typed::new("smug harb").in_text(&set), Some(Fit::Start));
-        assert_eq!(Typed::new("smuglers").in_text(&set), Some(Fit::Typo));
-        assert_eq!(Typed::new("smugglers castle").in_text(&set), None);
+        assert_eq!(Typed::new("smug harb").in_text(set), Some(Fit::Start));
+        assert_eq!(Typed::new("smuglers").in_text(set), Some(Fit::Typo));
+        assert_eq!(Typed::new("smugglers castle").in_text(set), None);
     }
 
     #[test]
@@ -628,25 +571,25 @@ mod tests {
     fn text_ranks_after_the_name_and_a_typo_in_text_comes_last() {
         let typed = Typed::new("smugglers");
         let text = "the smugglers hide here";
-        let set = TextWords::new(text.into());
+        let set = text;
         assert_eq!(
-            typed.with_text(Some(Rank::typed(2)), &set, 7),
+            typed.with_text(Some(Rank::typed(2)), set, 7),
             Some(Rank::typed(2))
         );
-        assert_eq!(typed.with_text(None, &set, 7), Some(Rank::typed(7)));
+        assert_eq!(typed.with_text(None, set, 7), Some(Rank::typed(7)));
         let typed = Typed::new("hide smugglers");
-        assert_eq!(typed.with_text(None, &set, 7), Some(Rank::typed(8)));
+        assert_eq!(typed.with_text(None, set, 7), Some(Rank::typed(8)));
         assert_eq!(
-            typed.with_text(Some(Rank::typo(0)), &set, 7),
+            typed.with_text(Some(Rank::typo(0)), set, 7),
             Some(Rank::typed(8))
         );
         let typed = Typed::new("smuglers");
         assert_eq!(
-            typed.with_text(Some(Rank::typo(0)), &set, 7),
+            typed.with_text(Some(Rank::typo(0)), set, 7),
             Some(Rank::typo(0))
         );
-        assert_eq!(typed.with_text(None, &set, 7), Some(Rank::typo(1)));
-        assert_eq!(Typed::new("castle").with_text(None, &set, 7), None);
+        assert_eq!(typed.with_text(None, set, 7), Some(Rank::typo(1)));
+        assert_eq!(Typed::new("castle").with_text(None, set, 7), None);
     }
 
     #[test]

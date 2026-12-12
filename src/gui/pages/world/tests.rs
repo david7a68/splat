@@ -1942,7 +1942,9 @@ fn a_heading_link_in_a_sync_copy_stays_in_its_file() {
         let seen = shell
             .texts()
             .into_iter()
-            .find(|(words, bounds)| words.contains(link) && reader.contains(&bounds.center()))
+            .find(|(words, bounds)| {
+                words.contains(link) && !words.contains("[[") && reader.contains(&bounds.center())
+            })
             .unwrap_or_else(|| panic!("{link} is drawn in the reader at {reader:?}"))
             .1;
         shell.click_at(gpui::point(seen.left() + px(5.0), seen.center().y));

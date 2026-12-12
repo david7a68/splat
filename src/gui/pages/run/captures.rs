@@ -1331,19 +1331,25 @@ fn run_lookup() {
     open_lookup(&mut shell);
     shell.press("ctrl-a");
     shell.type_text("wolf");
-    let mut wolves: Vec<(gpui::Pixels, &str)> = kit::probe::names()
-        .into_iter()
-        .filter_map(|name| {
-            let wolf = WOLF_ORDER
-                .iter()
-                .find(|wolf| name.starts_with(&format!("{wolf} · ")))?;
-            let (bounds, view) = kit::probe::find_in_view(&name)?;
-            (bounds.left() > half && view.contains(&bounds.center()))
-                .then_some((bounds.top(), *wolf))
-        })
-        .collect();
-    wolves.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-    let wolves: Vec<&str> = wolves.into_iter().map(|(_, wolf)| wolf).collect();
+    // Body matches now follow the six names, putting the last name behind Show all.
+    let visible_wolves = || {
+        let mut wolves: Vec<(gpui::Pixels, &str)> = kit::probe::names()
+            .into_iter()
+            .filter_map(|name| {
+                let wolf = WOLF_ORDER
+                    .iter()
+                    .find(|wolf| name.starts_with(&format!("{wolf} · ")))?;
+                let (bounds, view) = kit::probe::find_in_view(&name)?;
+                (bounds.left() > half && view.contains(&bounds.center()))
+                    .then_some((bounds.top(), *wolf))
+            })
+            .collect();
+        wolves.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        wolves.into_iter().map(|(_, wolf)| wolf).collect::<Vec<_>>()
+    };
+    assert_eq!(visible_wolves(), WOLF_ORDER[..5], "the first five names");
+    shell.click("id:lookup-show-all");
+    let wolves = visible_wolves();
     assert_eq!(wolves, WOLF_ORDER, "Lookup’s wolves, top to bottom");
     shell.capture("run-lookup__10-lookup-creature-order__1200x800");
 

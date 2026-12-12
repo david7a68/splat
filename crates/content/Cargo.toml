@@ -9,6 +9,11 @@ publish = false
 test-support = []
 
 [dependencies]
+fst = "0.4"
+roaring = "0.11"
+rustc-hash = "2"
+levenshtein_automata = { version = "0.2", features = ["fst_automaton"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
 include_dir = "0.7"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 pulldown-cmark = "0.13"

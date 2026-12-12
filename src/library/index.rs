@@ -3,7 +3,8 @@
 //! words only those notes. A search, a filter, a count and a frame read postings (sorted note
 //! numbers) and never walk every note.
 //!
-//! - the words of each note's name, path and creature facts ([`WordIndex`]), for the search;
+//! - the readable text, ranked by the shared full-text index;
+//! - the words of each note's name, path and creature facts ([`SearchIndex`]), for the search;
 //! - the notes in the list's order (by name), and each note's row in it;
 //! - each scope's notes, with its section counts and its unreadable counts;
 //! - each scope's notes of each section, and its notes that cannot be read by the kind they seem
@@ -18,14 +19,14 @@
 //!
 //! [`LibraryIndex::find`] is the one search: it compares the sizes of the postings that can hold
 //! every match (the scope, the section, the filter's narrowest fact, the search's narrowest fact
-//! term, the documents its words can be in) before it reads any, reads only the smallest
-//! ([`Postings::read`]), and tests only its notes ([`note`]), with the list's one rule
+//! term). It stops the text search at that bound ([`Postings::narrowest`]) and tests only
+//! the shorter list of notes ([`note`]), with the list's one rule
 //! (`Note::search_rank` and the filters), so its matches and their order are the rule's. Its
 //! answer, [`Found`], is the only way the page gets the list's notes: a count, a row's note and a
 //! note's row.
 use super::{Loaded, Note, Scope, Section};
 use crate::matching::Postings;
-use crate::matching::{Typed, WordIndex, words};
+use crate::matching::{SearchIndex, Typed};
 use splat::content::creature_filter::{Choices, Counts, Facets, FactIndex, Filter, Query};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -134,6 +135,7 @@ struct Place {
     /// Its scopes: all, its owner's, and the campaign's uses when it can use it. None for a
     /// manifest.
     scopes: Vec<Scope>,
+    origin: crate::lookup::Origin,
     /// The kind it seems to be, when it cannot be read.
     unread_kind: Option<Section>,
     /// The kind it seems to be, when it has an error: counted under Cannot be read.
@@ -176,6 +178,10 @@ impl Place {
         Self {
             section,
             scopes,
+            origin: crate::lookup::entry_origin(
+                note.entry.as_ref(),
+                matches!(note.owner, super::Owner::Campaign(_)),
+            ),
             unread_kind: (section == Section::Unreadable).then(|| note.unreadable_kind()),
             unreadable: note.error.is_some().then(|| note.unreadable_kind()),
             package,
@@ -204,7 +210,8 @@ fn texts(note: &Note, facets: Option<&Facets>, add: &mut dyn FnMut(&str)) {
 
 /// See the module's words.
 pub struct LibraryIndex {
-    words: WordIndex,
+    words: SearchIndex,
+    bodies: Arc<crate::body_search::Bodies>,
     facts: FactIndex,
     /// Each note's place, by its number.
     places: Vec<Place>,
@@ -295,13 +302,108 @@ fn number(at: usize) -> u32 {
     u32::try_from(at).expect("fewer than 2^32 notes")
 }
 
+type BodyHits = HashMap<usize, crate::matching::Rank>;
+
+/// A page owns one pending search. Replacing the words or the index drops
+/// the receiver so a late answer cannot select a note in another layout.
+#[derive(Default)]
+pub struct BodySearch {
+    current: Option<PendingText>,
+    // Queue only queries behind one another. Saving a note never waits here.
+    queries: Arc<std::sync::Mutex<()>>,
+}
+
+struct PendingText {
+    revision: crate::design::memo::Revision,
+    words: Arc<str>,
+    answer: std::sync::mpsc::Receiver<BodyHits>,
+}
+
+impl BodySearch {
+    pub fn busy(&self) -> bool {
+        self.current.is_some()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait(&mut self) {
+        if let Some(job) = &mut self.current {
+            crate::state_context::wait_for_answer(&mut job.answer);
+        }
+    }
+
+    /// Show name and fact matches while text results are pending. A frame
+    /// with the same input can keep that list until the worker answers.
+    pub fn find(
+        &mut self,
+        ctx: Option<&crate::state_context::StateContext>,
+        loaded: &Loaded,
+        place: (Scope, Section, Option<Section>),
+        query: &str,
+        filter: &Filter,
+        keep: bool,
+    ) -> Option<Found> {
+        let index = loaded.index();
+        // Search edited prose on the worker, even in a small list.
+        let Some(ctx) = ctx.filter(|_| {
+            !query.is_empty()
+                && (index.order.len() > crate::body_search::INLINE_LIMIT
+                    || index.bodies.has_edits())
+        }) else {
+            self.current = None;
+            return Some(index.find(loaded, place, query, filter));
+        };
+        let hits = self.poll(ctx, index, query);
+        if hits.is_none() && keep {
+            return None;
+        }
+        Some(index.find_with_text(loaded, place, query, filter, hits.unwrap_or_default()))
+    }
+
+    fn poll(
+        &mut self,
+        ctx: &crate::state_context::StateContext,
+        index: &LibraryIndex,
+        query: &str,
+    ) -> Option<BodyHits> {
+        if let Some(job) = &self.current
+            && job.revision == index.revision
+            && job.words.as_ref() == query
+        {
+            let answer = match job.answer.try_recv() {
+                Ok(found) => found,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => BodyHits::new(),
+            };
+            self.current = None;
+            return Some(answer);
+        }
+        let bodies = Arc::clone(&index.bodies);
+        let words = Arc::<str>::from(query);
+        let waiting = Arc::downgrade(&words);
+        let queries = Arc::clone(&self.queries);
+        self.current = Some(PendingText {
+            revision: index.revision,
+            words,
+            answer: ctx.background(move || {
+                let _query = queries.lock().unwrap();
+                // A later key may have replaced this query while the worker waited.
+                let Some(words) = waiting.upgrade() else {
+                    return BodyHits::new();
+                };
+                bodies.search(&Typed::new(&Query::parse(&words).words))
+            }),
+        });
+        None
+    }
+}
+
 impl LibraryIndex {
     /// The index of `loaded`'s notes: one pass over them, and one sort of their numbers.
     pub fn new(loaded: &Loaded) -> Self {
         let notes = &loaded.notes;
         read(notes.len());
         let facets = loaded.facets();
-        let words = WordIndex::new(notes.len(), |at, add| {
+        let words = SearchIndex::new(notes.len(), |at, add| {
             texts(&notes[at], facets[at].as_ref(), add);
         });
         let places: Vec<Place> = notes.iter().map(|note| Place::of(loaded, note)).collect();
@@ -316,6 +418,12 @@ impl LibraryIndex {
         );
         let mut index = Self {
             words,
+            bodies: Arc::new(crate::body_search::Bodies::new(
+                notes
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(at, note)| Some((at, note.owner.root(), note.entry.as_ref()?))),
+            )),
             facts,
             places,
             keys,
@@ -422,7 +530,6 @@ impl LibraryIndex {
         if moved.is_some() {
             self.update_search(last, moved, None);
         }
-        self.words.keep_first(last);
         let (one, two) = (self.rank[at] as usize, self.rank[last] as usize);
         self.order.remove(one.max(two));
         if one != two {
@@ -449,13 +556,12 @@ impl LibraryIndex {
         old: Option<(&Note, Option<&Facets>)>,
         new: Option<(&Note, Option<&Facets>)>,
     ) {
-        let add_texts = |document: Option<(&Note, Option<&Facets>)>, add: &mut dyn FnMut(&str)| {
-            if let Some((note, facets)) = document {
-                texts(note, facets, add);
-            }
-        };
-        self.words
-            .apply(at, |add| add_texts(old, add), |add| add_texts(new, add));
+        if let Some((note, facets)) = new {
+            self.words.replace(at, |add| texts(note, facets, add));
+        } else {
+            self.words.remove_last(at);
+        }
+        Arc::make_mut(&mut self.bodies).change(at, new.and_then(|(note, _)| note.entry.as_ref()));
         self.facts.apply(
             number(at),
             old.and_then(|(_, facts)| facts),
@@ -602,9 +708,26 @@ impl LibraryIndex {
     pub fn find(
         &self,
         loaded: &Loaded,
+        place: (Scope, Section, Option<Section>),
+        query: &str,
+        filter: &Filter,
+    ) -> Found {
+        let words = Query::parse(query).words;
+        let bodies = if words.is_empty() {
+            BodyHits::new()
+        } else {
+            self.bodies.search(&Typed::new(&words))
+        };
+        self.find_with_text(loaded, place, query, filter, bodies)
+    }
+
+    fn find_with_text(
+        &self,
+        loaded: &Loaded,
         (scope, section, unreadable_kind): (Scope, Section, Option<Section>),
         query: &str,
         filter: &Filter,
+        mut bodies: BodyHits,
     ) -> Found {
         // The caller gives the filter in force (`Library::filter`): empty where the list has none.
         let filtering = !filter.is_empty();
@@ -637,30 +760,49 @@ impl LibraryIndex {
         if let Some(facts) = self.facts.term_candidates(&parsed) {
             sources.push(facts);
         }
-        if let Some(words) = self.word_candidates(&parsed.words, &typed) {
-            sources.push(words);
-        }
-        let smallest = sources
-            .into_iter()
-            .min_by_key(Postings::bound)
-            .expect("the scope is a source");
+        let smallest = Postings::narrowest(sources.into_iter().map(Some), |limit| {
+            let mut found = self.words.matching(&typed, true, limit)?;
+            for section in every_section() {
+                if section.label().to_lowercase().contains(&parsed.words)
+                    && let Some(notes) = self.sections.get(&section)
+                {
+                    if found.len() + notes.len() >= limit {
+                        return None;
+                    }
+                    found.extend_from_slice(notes);
+                }
+            }
+            found.sort_unstable();
+            found.dedup();
+            Some(found)
+        })
+        .expect("the scope is a source");
         let facets = loaded.facets();
-        let mut found: Vec<(crate::matching::Rank, crate::lookup::Origin, u32)> = smallest
-            .read()
+        let kept = |i: usize| {
+            let place = &self.places[i];
+            place.scopes.contains(&scope)
+                && (!filtering || facets[i].as_ref().is_some_and(|f| filter.matches(f)))
+                && kind.is_none_or(|kind| place.unread_kind == Some(kind))
+        };
+        let mut found: Vec<_> = smallest
             .iter()
             .filter_map(|&at| {
-                let (i, n) = (at as usize, note(loaded, at));
-                let kept = loaded.in_scope(n, scope)
-                    && (!filtering || facets[i].as_ref().is_some_and(|f| filter.matches(f)))
-                    && kind.is_none_or(|kind| n.unreadable_kind() == kind);
-                let rank = n.search_rank(section, &parsed, &typed, facets[i].as_ref());
-                let origin = crate::lookup::entry_origin(
-                    n.entry.as_ref(),
-                    matches!(n.owner, super::Owner::Campaign(_)),
-                );
-                Some((rank.filter(|_| kept)?, origin, at))
+                let i = at as usize;
+                let rank =
+                    note(loaded, at).search_rank(section, &parsed, &typed, facets[i].as_ref())?;
+                let rank = bodies.remove(&i).map_or(rank, |body| rank.min(body));
+                kept(i).then_some((rank, self.places[i].origin, at))
             })
             .collect();
+        // The text index already ranked these rows. Even for a common word,
+        // applying the scope and facts needs no further reads of the notes.
+        found.extend(bodies.into_iter().filter_map(|(i, rank)| {
+            (kept(i) && parsed.accepts_facts(facets[i].as_ref())).then_some((
+                rank,
+                self.places[i].origin,
+                number(i),
+            ))
+        }));
         let row = |at: u32| self.rank[at as usize];
         if parsed.words.is_empty() {
             // The list's order: by name.
@@ -704,29 +846,6 @@ impl LibraryIndex {
             (section, None) => notes.by_section.get(&section),
         };
         posting.cloned().unwrap_or_else(|| Arc::from([]))
-    }
-
-    /// The postings of the notes whose name, path, section or facts plain `words` can match
-    /// (`search_rank`), not read yet: those the words can match in the name, path and facts
-    /// ([`WordIndex::candidate_postings`]; for words of marks only, the notes with those marks,
-    /// as each word is looked for on its own), and the sections whose label holds the words.
-    /// None with no words.
-    fn word_candidates<'a>(&'a self, phrase: &str, typed: &Typed) -> Option<Postings<'a>> {
-        let mut found = self.words.candidate_postings(typed)?;
-        if words(phrase).next().is_none() {
-            let marks: String = phrase.chars().filter(|c| !c.is_whitespace()).collect();
-            if let Some(holding) = self.words.phrase_postings(&marks) {
-                found = found.and(holding);
-            }
-        }
-        for section in every_section() {
-            if section.label().to_lowercase().contains(phrase)
-                && let Some(notes) = self.sections.get(&section)
-            {
-                found = found.and(Postings::one(notes));
-            }
-        }
-        Some(found)
     }
 }
 
@@ -1102,6 +1221,61 @@ mod tests {
         }
     }
 
+    #[test]
+    fn body_matches_follow_the_note_across_edits_and_swap_remove() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = Owner::Campaign(Campaign::local(Uuid::new_v4(), "Ashen", dir.path()));
+        let make = |name, text: &str| {
+            let mut e = entry(name, "rule");
+            e.body = text.into();
+            e.path = format!("{name}.md");
+            Note::from_entry(e, text.to_owned(), owner.clone())
+        };
+        let mut loaded = Loaded::fixture(vec![make("One", "Oldword"), make("Two", "Keepword")]);
+        let old = Loaded::fixture(loaded.notes.to_vec());
+        let find = |l: &Loaded, scope, q| {
+            l.index()
+                .find(l, (scope, Section::All, None), q, &Filter::default())
+                .notes()
+        };
+        assert_eq!(find(&old, Scope::All, "oldword"), [0]);
+        assert_eq!(find(&loaded, Scope::Campaign, "oldword"), [0]);
+        assert!(find(&loaded, Scope::Builtin, "oldword").is_empty());
+        assert!(find(&loaded, Scope::All, "oldword habitat:forest").is_empty());
+        let edited = make("One", "Paramnesia");
+        let _ = loaded.apply(NoteChange::Edit(0, edited.clone()));
+        // Even a short list can have a large edited body.
+        let mut job = BodySearch::default();
+        let ctx = crate::state_context::StateContext::new();
+        let search = |job: &mut BodySearch, loaded: &Loaded, keep| {
+            job.find(
+                Some(&ctx),
+                loaded,
+                (Scope::All, Section::All, None),
+                "paramneisa",
+                &Filter::default(),
+                keep,
+            )
+            .unwrap()
+        };
+        assert!(
+            search(&mut job, &loaded, false).is_empty() && job.busy(),
+            "edited text must be searched on a worker"
+        );
+        job.wait();
+        assert_eq!(search(&mut job, &loaded, true).notes(), [0]);
+        assert_eq!(find(&loaded, Scope::All, "paramneisa"), [0]);
+        assert!(find(&loaded, Scope::All, "oldword").is_empty());
+        assert_eq!(find(&old, Scope::All, "oldword"), [0]);
+        let _ = loaded.apply(NoteChange::Add(edited));
+        assert_eq!(find(&loaded, Scope::All, "paramnesia"), [0, 2]);
+        let _ = loaded.apply(NoteChange::Remove(0));
+        assert_eq!(find(&loaded, Scope::All, "paramnesia"), [0]);
+        let _ = loaded.apply(NoteChange::Remove(0));
+        assert_eq!(find(&loaded, Scope::All, "keepword"), [0]);
+        assert!(find(&loaded, Scope::All, "paramnesia").is_empty());
+    }
+
     /// The followed `loaded`, held to a new build of its notes: the list's answers (matches,
     /// order, typos, rows), the counts, the filter choices, the Abouts, and the parts kept with
     /// the notes (facts, duplicates, shared paths, problems).
@@ -1387,6 +1561,8 @@ mod tests {
             for at in 0..3 {
                 let mut entry = rare.clone();
                 entry.name = format!("Saltrunner {at}");
+                entry.body =
+                    format!("{}\n\n## Actions\n\nThe tidecaller sings.", entry.body).into();
                 entry.id = Uuid::new_v4();
                 loaded.notes.fixture_mut().push(Note {
                     path: format!("Creatures/Saltrunner {at}.md"),
@@ -1412,6 +1588,16 @@ mod tests {
             coastal.toggle(Facet::Habitat, "Coastal");
             let mut asked = Vec::new();
             for (place, query, filter) in [
+                (
+                    (Scope::All, Section::All, None),
+                    "tidecaller",
+                    Filter::default(),
+                ),
+                (
+                    (Scope::All, Section::All, None),
+                    "tideclaler",
+                    coastal.clone(),
+                ),
                 (
                     (Scope::All, Section::All, None),
                     "saltrun",
@@ -1489,6 +1675,24 @@ mod tests {
             let _ = index.section_counts(Scope::Uses);
             let _ = index.unreadable_counts(Scope::Builtin);
             assert_eq!(NOTES_READ.get(), 0, "a count reads no note");
+            if count == 100_000 {
+                let mut job = BodySearch::default();
+                let ctx = crate::state_context::StateContext::new();
+                let all = (Scope::All, Section::All, None);
+                let filter = Filter::default();
+                for q in ["neverfound", "tidecaller"] {
+                    let interim = job
+                        .find(Some(&ctx), &loaded, all, q, &filter, false)
+                        .unwrap();
+                    assert!(job.busy() && interim.is_empty());
+                }
+                job.wait();
+                let current = job
+                    .find(Some(&ctx), &loaded, all, "tidecaller", &filter, true)
+                    .unwrap();
+                assert_eq!(current.len(), 3);
+                assert!(!job.busy());
+            }
             // A body-only save with the list, subtitles and header already on screen.
             use super::super::{LINKS_CHECKED, SUBTITLED, VALIDATED};
             let lookup = Arc::new(crate::lookup::ContentIndex::default());
@@ -1531,8 +1735,8 @@ mod tests {
             let (link, _) = rows.links.iter().next().unwrap();
             assert_eq!(loaded.issue_note(link, Some(&lookup)), Some(edit));
             assert_eq!(visits(), [0; 4]);
-            // A change of one note reads and splits into words only that note (its old and
-            // new words), and the next search finds it under its new name, reading only it: the
+            // A change of one note reads and splits into words only that note (its new
+            // words), and the next search finds it under its new name, reading only it: the
             // index followed the change, and nothing is built again.
             let at = loaded.notes.len() - 1;
             CHOICES_SORTED.set(0);
@@ -1570,7 +1774,7 @@ mod tests {
             assert_eq!(
                 work,
                 (2, 2),
-                "one change reads one note and splits its old and new words; the search reads it"
+                "one change indexes one row each for metadata and prose, then the search reads it"
             );
             asked.push((work.0, work.1, found.len()));
             // A Remove reads and splits only the note that left and the last note, which takes
@@ -1594,7 +1798,7 @@ mod tests {
                 crate::matching::DOCUMENTS_TOKENISED.replace(0),
             );
             assert!(
-                work.0 <= 3 && work.1 <= 4,
+                work.0 <= 3 && work.1 == 4,
                 "a Remove reads the moved note, and the search a few: {work:?} at {count}"
             );
             asked.push((work.0, work.1, found.len()));

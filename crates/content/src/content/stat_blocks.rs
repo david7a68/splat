@@ -1894,7 +1894,7 @@ fn set_cell(
 
 /// Rejected vitals are display text only. The model still has no numeric value.
 pub fn invalid_vital(entry: &Entry, key: &str) -> Option<String> {
-    if entry.kind != "creature" || numeric(&entry.fields, key).is_some() {
+    if entry.kind != "creature" || entry.stat(key).is_some() {
         return None;
     }
     let (names, _, _) = NUMBER_ROWS.iter().find(|(_, stat, _)| *stat == key)?;
@@ -1934,6 +1934,11 @@ pub fn comparison_body(entry: &Entry) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Model values that can change which printed rows remain in `reading_body`.
+pub fn reading_vitals(entry: &Entry) -> impl Iterator<Item = Option<i64>> {
+    vitals().map(|(_, key, _)| entry.stat(key))
 }
 
 /// Omit model-backed rows and rejected vitals shown in the reader's stat area.
@@ -2008,7 +2013,7 @@ pub fn reading_body(entry: &Entry, body: &str) -> String {
                                 number(raw, key == "initiative")
                             })
                             .ok()
-                            .is_some_and(|n| Some(n) == numeric(&entry.fields, key))
+                            .is_some_and(|n| Some(n) == entry.stat(key))
                     }) {
                         ranges.push(row[0].line_range(body));
                     }

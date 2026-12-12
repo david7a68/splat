@@ -22,7 +22,7 @@ use std::{
 };
 use uuid::Uuid;
 
-use crate::matching::{self, Rank, TextWords, Typed, names_lower_word};
+use crate::matching::{self, Rank, Typed, names_lower_word};
 
 /// Result rows before `Show all`, and the most rows its list shows before it scrolls.
 const RESULTS_SHOWN: usize = 5;
@@ -85,14 +85,14 @@ pub fn names_word(text: &str, name: &str) -> bool {
 /// Something the DM wrote, in lower case and with its words, for search.
 struct WrittenSearch {
     title: String,
-    text: TextWords,
+    text: String,
 }
 
 impl WrittenSearch {
     fn new(written: &Written) -> Self {
         Self {
             title: written.title.to_lowercase(),
-            text: TextWords::new(written.text.to_lowercase()),
+            text: written.text.to_lowercase(),
         }
     }
 
@@ -106,13 +106,54 @@ impl WrittenSearch {
     }
 }
 
-/// What the DM wrote, for search: the notes and their words' index, made together when the
-/// found notes are read (`Lookup::set_written`), so a search ranks only the notes its words can
-/// match.
+/// One reading of the sessions and events owns its search. Opening the
+/// panel needs no index. The first search can build it on the worker.
+#[derive(Default)]
+struct WrittenNotes {
+    notes: Vec<Written>,
+    search: std::sync::OnceLock<WrittenSearches>,
+}
+
+impl std::ops::Deref for WrittenNotes {
+    type Target = [Written];
+    fn deref(&self) -> &Self::Target {
+        &self.notes
+    }
+}
+
+impl WrittenNotes {
+    fn find(&self, index: &ContentIndex, query: &str) -> (Vec<Hit>, bool) {
+        if query.is_empty() {
+            return (Vec::new(), false);
+        }
+        let entries = index.search_typos(query);
+        let written = self.search.get_or_init(|| WrittenSearches::new(self));
+        let typed = Typed::new(query);
+        let mut hits = Vec::new();
+        for hit in merge_hits(&entries, &search_written(written, query)) {
+            if let Hit::Entry(at) = hit {
+                for (n, heading) in index.items[at].headings.iter().enumerate() {
+                    if typed
+                        .name(&heading.to_lowercase())
+                        .is_some_and(|rank| !rank.typo)
+                    {
+                        hits.push(Hit::Heading(at, n));
+                    }
+                }
+            }
+            hits.push(hit);
+        }
+        (
+            hits,
+            !index.names_exactly(query) && !written.has_title(query),
+        )
+    }
+}
+
 #[derive(Default)]
 struct WrittenSearches {
     notes: Vec<WrittenSearch>,
-    words: matching::WordIndex,
+    words: matching::SearchIndex,
     /// Each note's title without regard to ASCII case: whether a typed name is a note's is one
     /// look-up.
     titles: HashSet<String>,
@@ -121,7 +162,7 @@ struct WrittenSearches {
 impl WrittenSearches {
     fn new(written: &[Written]) -> Self {
         let notes: Vec<WrittenSearch> = written.iter().map(WrittenSearch::new).collect();
-        let words = matching::WordIndex::new(notes.len(), |at, add| {
+        let words = matching::SearchIndex::new(notes.len(), |at, add| {
             add(&notes[at].title);
             add(notes[at].text.as_str());
         });
@@ -292,7 +333,7 @@ pub struct Item {
     /// Duplicate World results keep their paths so the DM can choose between equal names.
     duplicate_identity: bool,
     /// For notes and world entries, whose words can also be searched.
-    lower_body: TextWords,
+    lower_body: String,
     /// Typed notes can gain and lose headings in a one-file index update. Keep them
     /// on the note so editing one does not renumber the other search results.
     headings: Vec<String>,
@@ -690,17 +731,18 @@ pub struct ContentIndex {
     session_names: Arc<HashMap<String, String>>,
     /// The items' words, for a search (`search`): made with the items, as the index is made
     /// again on each change of the content.
-    words: matching::WordIndex,
+    words: matching::SearchIndex,
     /// Each campaign file's words and property values, as written (`link_texts`): a note whose
     /// words may name a file is one look-up here, not a read of every note, for a file's rename
     /// (`linking_candidates`).
-    link_words: matching::WordIndex,
+    link_words: matching::LiteralIndex,
+    bodies: Arc<crate::body_search::Bodies>,
     /// The items of each section, by its label in lower case: a search for a section's name
     /// finds its items (`search`).
     sections: Arc<HashMap<String, Vec<usize>>>,
     /// The world notes' words, made from the World list itself (`world`: a document is a place
     /// in it), so the World list's search reads only world notes (`world_groups`).
-    world_words: matching::WordIndex,
+    world_words: matching::LiteralIndex,
     /// The World notes' facts (type, status, tags), by their place in `world`, and the index of
     /// them, made with `world_words`: the World filter's choices and its matches read these,
     /// not the notes (`world_groups_filtered`, `world_choices`).
@@ -1325,11 +1367,9 @@ fn entry_item(entry: Entry, from: ItemSource) -> Item {
         source: Source::Entry,
         // Another name finds a world entry as its words do.
         lower_body: if world {
-            TextWords::new(
-                format!("{} {}", world::aliases(&entry).join(" "), entry.body).to_lowercase(),
-            )
+            crate::body_search::prose(&entry).to_lowercase()
         } else {
-            TextWords::default()
+            String::new()
         },
         lines: if world {
             world::lines::lines(&entry.body, &entry.name, from.session_names)
@@ -1380,7 +1420,7 @@ fn note_items(
         Role::Transcript => "Transcript",
     };
     let lines = world::lines::lines(&note.body, &note.name, session_names);
-    let item = |entry: Entry, subtitle: String, lower_body: TextWords, source: Source| Item {
+    let item = |entry: Entry, subtitle: String, lower_body: String, source: Source| Item {
         lower: entry.name.to_lowercase(),
         subtitle,
         owner: owner.to_owned(),
@@ -1428,10 +1468,7 @@ fn note_items(
     let mut main = item(
         entry,
         subtitle.to_owned(),
-        match note.role {
-            Role::World => TextWords::new(lower_body.to_lowercase()),
-            Role::Session | Role::Transcript => TextWords::unranked(lower_body.to_lowercase()),
-        },
+        lower_body.to_lowercase(),
         Source::Note(note.role),
     );
     main.lines = lines;
@@ -1447,7 +1484,7 @@ fn note_items(
         items.push(item(
             world::note_entry(&path, &name, String::new()),
             format!("Heading in {}", note.name),
-            TextWords::default(),
+            String::new(),
             Source::Heading(main.entry.id, heading),
         ));
     }
@@ -1888,6 +1925,20 @@ impl ContentIndex {
                 .collect(),
         );
         index.index_words();
+        let roots: HashMap<_, _> = modules.iter().map(|m| (m.id, m.path.as_path())).collect();
+        index.bodies = Arc::new(crate::body_search::Bodies::new(
+            index.items.iter().enumerate().filter_map(|(at, item)| {
+                if item.source != Source::Entry || item.entry.kind == "world" {
+                    return None;
+                }
+                let root = match index.folder_of(at) {
+                    Folder::Builtin => None,
+                    Folder::Campaign => Some(campaign?.path.as_path()),
+                    Folder::Package(owner) => Some(*roots.get(&owner)?),
+                };
+                Some((at, root, &item.entry))
+            }),
+        ));
         index.shared_world_names = Arc::new(index.find_shared_world_names());
         index.session_names = Arc::new(session_names);
         let matcher = MentionMatcher::new(&index);
@@ -1947,7 +1998,7 @@ impl ContentIndex {
     /// The search's index of the items' words and sections (`search`), made once with the items.
     fn index_words(&mut self) {
         let items = &self.items;
-        self.words = matching::WordIndex::new(items.len(), |at, add| {
+        self.words = matching::SearchIndex::new(items.len(), |at, add| {
             let item = &items[at];
             if item.searched() {
                 note_words(item, add);
@@ -1959,10 +2010,11 @@ impl ContentIndex {
             }
         });
         self.link_words =
-            matching::WordIndex::new(items.len(), |at, add| link_texts(&items[at], add));
+            matching::LiteralIndex::new(items.len(), |at, add| link_texts(&items[at], add));
         let world = &self.world;
-        self.world_words =
-            matching::WordIndex::new(world.len(), |doc, add| world_words(&items[world[doc]], add));
+        self.world_words = matching::LiteralIndex::new(world.len(), |doc, add| {
+            world_words(&items[world[doc]], add)
+        });
         self.world_facets = world
             .iter()
             .map(|&at| world::facets(&items[at].entry))
@@ -2080,15 +2132,10 @@ impl ContentIndex {
                         next.world_note_changed(at, *item, errors);
                         changed.push(at);
                     } else {
-                        // An ordinary Library entry is indexed by name, which has not changed.
-                        // Only the campaign's rename search also indexes its body and fields.
                         if item.is_campaign_file() {
-                            next.link_words.apply(
-                                at,
-                                |add| link_texts(&next.items[at], add),
-                                |add| link_texts(&item, add),
-                            );
+                            next.link_words.replace(at, |add| link_texts(&item, add));
                         }
+                        Arc::make_mut(&mut next.bodies).change(at, Some(&item.entry));
                         next.items[at] = Arc::new(*item);
                     }
                     // Only the file read here gets a new stamp: another file that changed
@@ -2181,6 +2228,7 @@ impl ContentIndex {
             session_names,
             words,
             link_words,
+            bodies,
             sections,
             world_words,
             world_facets,
@@ -2242,6 +2290,7 @@ impl ContentIndex {
             session_names: session_names.clone(),
             words: words.clone(),
             link_words: link_words.clone(),
+            bodies: bodies.clone(),
             sections: sections.clone(),
             world_words: world_words.clone(),
             world_facets: world_facets.clone(),
@@ -2453,22 +2502,10 @@ impl ContentIndex {
         let doc = self.world.binary_search(&at).expect("a World note");
         // The words a search and the World list find it by.
         if old.searched() {
-            self.words.apply(
-                at,
-                |add| note_words(&old, add),
-                |add| note_words(&item, add),
-            );
+            self.words.replace(at, |add| note_words(&item, add));
         }
-        self.world_words.apply(
-            doc,
-            |add| world_words(&old, add),
-            |add| world_words(&item, add),
-        );
-        self.link_words.apply(
-            at,
-            |add| link_texts(&old, add),
-            |add| link_texts(&item, add),
-        );
+        self.world_words.replace(doc, |add| world_words(&item, add));
+        self.link_words.replace(at, |add| link_texts(&item, add));
         // Its facts, their postings and their counts.
         let facets = world::facets(&item.entry);
         #[allow(
@@ -3522,7 +3559,7 @@ impl ContentIndex {
     /// Creatures by name, best first in the one creature order (M3, `Typed::creature`: the exact
     /// name, then a prefix, then anywhere, then a typo), then by origin, as Lookup and the
     /// encounter editor list them. It ranks only the items the search's words can match
-    /// (`matching::WordIndex::candidates`), never every creature.
+    /// (`matching::SearchIndex::candidates`), never every creature.
     pub fn creatures_matching(&self, query: &str, limit: usize) -> Vec<usize> {
         let query = query.trim().to_lowercase();
         if query.is_empty() {
@@ -3564,18 +3601,14 @@ impl ContentIndex {
             RANKED.with(|ranked| ranked.set(ranked.get() + count));
             let _ = count;
         };
-        let narrowest = [
-            self.world_words.phrase_postings(search),
-            self.world_facts.filter_candidates(filter),
-        ]
-        .into_iter()
-        .flatten()
-        .min_by_key(matching::Postings::bound);
-        let Some(postings) = narrowest else {
+        let Some(docs) =
+            matching::Postings::narrowest([self.world_facts.filter_candidates(filter)], |limit| {
+                self.world_words.containing([search], limit)
+            })
+        else {
             read(self.world.len());
             return self.world_groups_of(search, filter, 0..self.world.len());
         };
-        let docs = postings.read();
         read(docs.len());
         self.world_groups_of(search, filter, docs.iter().map(|&doc| doc as usize))
     }
@@ -3890,38 +3923,44 @@ impl ContentIndex {
     /// ranks in the one creature order (M3: a word and anywhere are one tier); results of one
     /// rank, of any kind, sort by origin and then by name.
     pub fn search(&self, query: &str) -> Vec<usize> {
-        self.search_typos(query)
+        self.search_typos(&query.trim().to_lowercase())
             .into_iter()
             .map(|(at, _)| at)
             .collect()
     }
 
     /// `search`, with true for a result found only with a typo. It ranks only the items the
-    /// search's words can match (`matching::WordIndex`) and those of a section it names.
+    /// search's words can match (`matching::SearchIndex`) and those of a section it names.
     fn search_typos(&self, query: &str) -> Vec<(usize, bool)> {
         let typed = Typed::new(query);
-        let mut candidates = self.words.candidates(&typed);
-        if let Some(section) = self.sections.get(query) {
-            candidates.extend_from_slice(section);
-            candidates.sort_unstable();
-            candidates.dedup();
-        }
-        self.ranked(&typed, query, candidates)
+        let bodies = self.bodies.search(&typed);
+        self.ranked(&typed, query, self.candidates(&typed), bodies)
     }
 
-    /// The note editor's link picker: `search`'s best `best` results, best first, with session
-    /// notes among them (a link may name a session), and how many it found. Each candidate the
-    /// words can match is ranked once, and only the best are sorted: O(candidates + best ·
-    /// log best), never a sort of every match.
-    pub fn search_best(&self, query: &str, best: usize) -> (Vec<usize>, usize) {
-        let typed = Typed::new(query);
-        let mut candidates = self.words.candidates(&typed);
-        if let Some(section) = self.sections.get(query) {
+    fn candidates(&self, typed: &Typed) -> Vec<usize> {
+        let mut candidates = self.words.candidates(typed);
+        if let Some(section) = self.sections.get(typed.phrase()) {
             candidates.extend_from_slice(section);
             candidates.sort_unstable();
             candidates.dedup();
         }
-        let mut found = self.rank(&typed, query, candidates, |item| {
+        candidates
+    }
+
+    /// Pinning and linking pick entries by their names, sections and World
+    /// text. Only the link picker also lists sessions.
+    pub fn pin_candidates(&self, query: &str) -> Vec<usize> {
+        let typed = Typed::new(query);
+        self.ranked(&typed, query, self.candidates(&typed), HashMap::new())
+            .into_iter()
+            .map(|(at, _)| at)
+            .collect()
+    }
+
+    /// Rank once and sort only the best results for the note editor's link picker.
+    pub fn search_best(&self, query: &str, best: usize) -> (Vec<usize>, usize) {
+        let typed = Typed::new(query);
+        let mut found = self.rank(&typed, query, self.candidates(&typed), |item| {
             item.searched() || matches!(item.source, Source::Note(Role::Session))
         });
         let total = found.len();
@@ -3935,8 +3974,13 @@ impl ContentIndex {
 
     /// `search_typos` as it ranked every item: the oracle the indexed search is held to.
     #[cfg(test)]
-    fn search_typos_every(&self, query: &str) -> Vec<(usize, bool)> {
-        self.ranked(&Typed::new(query), query, 0..self.items.len())
+    fn search_typos_every(&self, query: &str, prose: &[(usize, String)]) -> Vec<(usize, bool)> {
+        let typed = Typed::new(query);
+        let bodies = prose
+            .iter()
+            .filter_map(|(i, text)| Some((*i, typed.with_text(None, text, 7)?)))
+            .collect();
+        self.ranked(&typed, query, 0..self.items.len(), bodies)
     }
 
     /// The items of `candidates` that `typed` finds, best first.
@@ -3945,8 +3989,19 @@ impl ContentIndex {
         typed: &Typed,
         query: &str,
         candidates: impl IntoIterator<Item = usize>,
+        mut bodies: HashMap<usize, Rank>,
     ) -> Vec<(usize, bool)> {
         let mut found = self.rank(typed, query, candidates, Item::searched);
+        for (rank, _, at) in &mut found {
+            if let Some(body) = bodies.remove(at) {
+                *rank = (*rank).min(body);
+            }
+        }
+        found.extend(
+            bodies
+                .into_iter()
+                .map(|(at, rank)| (rank, self.items[at].origin(), at)),
+        );
         found.sort_unstable();
         found
             .into_iter()
@@ -3974,7 +4029,12 @@ impl ContentIndex {
                 let name = item.name_rank(typed);
                 let section = || item.section.label().to_lowercase() == query;
                 let name = matching::with_other(name, name.is_none_or(|r| r.typo) && section());
-                let rank = typed.with_text(name, &item.lower_body, 7)?;
+                // A session is only a name candidate for the link picker.
+                let rank = if item.searched() || item.lower_body.contains(query) {
+                    typed.with_text(name, &item.lower_body, 7)?
+                } else {
+                    name?
+                };
                 Some((rank, item.origin(), index))
             })
             .collect()
@@ -4131,6 +4191,7 @@ pub struct Lookup {
     host: Host,
     pub run_open: bool,
     query: panel_view::search_words::SearchWords,
+    search_context: Option<StateContext>,
     index: Option<Arc<ContentIndex>>,
     /// The next index, being read: a load of every file or a follow of `index` (`poll`).
     pending: Option<mpsc::Receiver<Result<ContentIndex, String>>>,
@@ -4144,10 +4205,8 @@ pub struct Lookup {
     current: Option<usize>,
     /// What the DM wrote, read once each time the panel opens. Each reading is a new revision,
     /// which a view of a found note keys what it makes from the words by.
-    written: design::memo::Revised<Vec<Written>>,
+    written: Arc<design::memo::Revised<WrittenNotes>>,
     written_stale: bool,
-    /// `written` prepared for search once, not on each key.
-    written_search: WrittenSearches,
     /// Each found note's place in `written`, by where it lives and its title: Back's trail and
     /// the recent entries find a note in one look-up.
     written_at: HashMap<(WrittenIn, String), usize>,
@@ -4326,7 +4385,7 @@ impl Lookup {
 
     #[cfg(any(test, feature = "test-support"))]
     fn read_in_flight(&self) -> bool {
-        self.pending.is_some() || self.checking.is_some()
+        self.pending.is_some() || self.checking.is_some() || self.query.pending.is_some()
     }
 
     /// Block until the index read and the files check in flight have their results (their
@@ -4335,6 +4394,9 @@ impl Lookup {
     /// counts: when it lands late and finds a change, every page reads again (`files_changed`).
     #[cfg(any(test, feature = "test-support"))]
     pub fn wait_for_load(&mut self) -> bool {
+        if let Some(job) = &mut self.query.pending {
+            crate::state_context::wait_for_answer(&mut job.answer);
+        }
         if let Some(checking) = &mut self.checking {
             crate::state_context::wait_for_answer(checking);
         }
@@ -4358,6 +4420,7 @@ impl Lookup {
 
     /// Load or reload in the background when the active campaign or packages change.
     pub fn poll(&mut self, ctx: &StateContext, campaigns: &Campaigns) {
+        self.search_context = Some(ctx.clone());
         let active = campaigns.active_campaign();
         // At the first poll, show what was written while the app was closed; when the window
         // gets the focus back (`check_files`), what was just written in Obsidian or a file manager.
@@ -4439,6 +4502,7 @@ impl Lookup {
                 _ => self.start_load(ctx, campaigns.modules().to_vec(), active),
             },
         }
+        self.finish_search();
     }
 
     /// Splat wrote these files: the next index takes them in (`poll`).
@@ -4499,18 +4563,22 @@ impl Lookup {
             .reading_written
             .and_then(|at| self.written.get(at))
             .map(|note| note.place.clone());
-        self.written_search = WrittenSearches::new(&written);
         self.written_at = written
             .iter()
             .enumerate()
             .map(|(at, note)| ((note.place.clone(), note.title.clone()), at))
             .collect();
-        self.written = design::memo::Revised::new(written);
+        self.written = Arc::new(design::memo::Revised::new(WrittenNotes {
+            notes: written,
+            search: Default::default(),
+        }));
         self.written_stale = false;
         self.matches = None;
         self.reading_written =
             reading.and_then(|place| self.written.iter().position(|note| note.place == place));
+        self.restart_search();
     }
+
     /// Bold prose opens a unique name, or leaves the choice to the DM in Lookup
     /// (`card::Destination::bold_name`, which its card shows too).
     pub fn open_words(&mut self, words: &str) {
@@ -4967,6 +5035,10 @@ impl Lookup {
 
     /// Show `landing` in the reader, with no step on the trail.
     fn land(&mut self, landing: Landing) {
+        // Back or another explicit choice wins over a pending search.
+        if let Some(job) = &mut self.query.pending {
+            job.open_best = false;
+        }
         self.reader.drop_choice();
         match landing {
             Landing::Entry(position) => {
@@ -5663,6 +5735,11 @@ mod tests {
             assert!(lookup.open && lookup.results_open);
             assert_eq!(lookup.query(), words);
         }
+        // Both words occur in the Trinkets table, on separate rows.
+        assert_eq!(index.items[lookup.current.unwrap()].entry.name, "Trinkets");
+        const MISSING: &str = "Unknown Zyxthraal";
+        lookup.open_words(MISSING);
+        assert_eq!(lookup.match_count(), 0);
         // A missing name is one search, as typed: words that find nothing leave no entry on
         // screen under them.
         assert_eq!(
@@ -5680,9 +5757,9 @@ mod tests {
         lookup.open_words("docket");
         lookup.toggle_trackers();
         assert!(lookup.trackers_shown);
-        lookup.search_from_trackers("Unknown name");
+        lookup.search_from_trackers(MISSING);
         assert!(!lookup.trackers_shown && lookup.results_open);
-        assert_eq!(lookup.query(), "Unknown name");
+        assert_eq!(lookup.query(), MISSING);
         assert_eq!(
             lookup.current, None,
             "Trackers' search that finds nothing shows no old entry"
@@ -5690,7 +5767,7 @@ mod tests {
         // A missing name searches at once in a Lookup that has read no found notes yet (a
         // World link followed before Lookup opened): the found notes' empty index is made as
         // any other and finds nothing.
-        for (words, least) in [("Twin", 2), ("Unknown name", 0)] {
+        for (words, least) in [("Twin", 2), ("Unknown name", 1), (MISSING, 0)] {
             let mut fresh = Lookup {
                 index: Some(index.clone()),
                 ..Default::default()
@@ -5836,14 +5913,6 @@ mod tests {
         fn one(text: String) -> Vec<String> {
             vec![text]
         }
-        fn word_rows(words: &matching::WordIndex) -> Vec<String> {
-            let (words, marks) = words.postings();
-            words
-                .iter()
-                .map(|row| format!("{row:?}"))
-                .chain(marks.iter().map(|row| format!("{row:?}")))
-                .collect()
-        }
         // Every field by name: a new one does not compile until it is compared here or named
         // as one that belongs to one index alone.
         let ContentIndex {
@@ -5898,6 +5967,7 @@ mod tests {
             session_names,
             words,
             link_words,
+            bodies: _,
             sections,
             world_words,
             world_facets,
@@ -6027,10 +6097,10 @@ mod tests {
                 )),
             ),
             ("session_names", sorted(session_names.iter())),
-            ("words", word_rows(words)),
-            ("link_words", word_rows(link_words)),
+            ("words", words.postings()),
+            ("link_words", link_words.postings()),
             ("sections", sorted(sections.iter())),
-            ("world_words", word_rows(world_words)),
+            ("world_words", world_words.postings()),
             ("world_facets", one(format!("{:?}", world_facets))),
             (
                 "world_facts",
@@ -6250,6 +6320,15 @@ mod tests {
                 saved,
                 "package words follow edits"
             );
+            for (snapshot, expected) in [(&index, !saved), (&next, saved)] {
+                assert_eq!(
+                    snapshot
+                        .search("zylvark")
+                        .contains(&snapshot.by_key[creature_key]),
+                    expected,
+                    "each snapshot searches its own package prose"
+                );
+            }
             let fresh = ContentIndex::load(&modules, Some(&campaign)).unwrap();
             assert!(
                 tables(&next) == tables(&fresh),
@@ -6537,6 +6616,10 @@ mod tests {
                         .unwrap()
                 ),
                 "the changed words are found"
+            );
+            assert!(
+                index.world_words.holding_phrase("loud").is_empty(),
+                "the earlier view keeps its words"
             );
             // An image Splat saved, then removed: the image table follows it alone, no note is
             // read, and an embed finds it at once.
@@ -6920,7 +7003,10 @@ mod tests {
         assert_eq!(names("gate mechanics")[0], "Gate Mechanics");
         assert_eq!(names("reliability")[0], "Reliability");
         // A body match comes after every name match. A session note has its own results.
-        assert_eq!(names("quartz"), ["Gate Mechanics"]);
+        assert_eq!(
+            names("quartz"),
+            ["Gate Mechanics", "Necklace of Prayer Beads", "Wall of Ice"]
+        );
         // The link picker finds a session note by its name.
         assert!(
             index
@@ -7498,6 +7584,44 @@ mod tests {
     #[test]
     fn search_ranks_exact_then_prefix_then_word_and_covers_built_in_content() {
         let index = ContentIndex::load(&[], None).unwrap();
+        let octopus = index
+            .items
+            .iter()
+            .position(|item| item.entry.name == "Giant Octopus")
+            .unwrap();
+        let library = crate::library::load(None).unwrap();
+        let at = library
+            .notes
+            .iter()
+            .position(|note| note.name() == "Giant Octopus")
+            .unwrap();
+        for (q, typo) in [("grapple", false), ("ink cloud", false), ("grppled", true)] {
+            assert!(
+                index.search_typos(q).contains(&(octopus, typo)),
+                "Lookup {q}"
+            );
+            let found = library.index().find(
+                &library,
+                (crate::library::Scope::All, presentation::Section::All, None),
+                q,
+                &Default::default(),
+            );
+            let row = found.row_of(at).expect("Library finds the action");
+            assert_eq!(row >= found.typo_from(), typo, "Library {q}");
+        }
+        assert!(
+            index
+                .match_line(octopus, &["grapple".into()])
+                .unwrap()
+                .to_lowercase()
+                .contains("grapple")
+        );
+        assert!(
+            !index
+                .search_best("grapple", usize::MAX)
+                .0
+                .contains(&octopus)
+        );
         let results = index.search("fireball");
         assert_eq!(index.items[results[0]].entry.name, "Fireball");
         let fireball = index.match_line(results[0], &["fireball".into()]);
@@ -7739,7 +7863,7 @@ mod tests {
     /// A World note in memory, as the index keeps one: for a library of any size without files.
     fn note_item(name: &str, body: &str) -> Item {
         let lower = name.to_lowercase();
-        let lower_body = TextWords::new(body.to_lowercase());
+        let lower_body = body.to_lowercase();
         Item {
             entry: world::note_entry(&format!("{name}.md"), name, body.to_owned()),
             lower,
@@ -7925,14 +8049,29 @@ mod tests {
                 typo.swap(at, at + 1);
             }
             queries.push(typo.iter().collect());
-            let mut words = item.lower_body.words();
-            if let Some(word) = words.nth(seed.next(words.len().max(1))) {
+            let mut words: Vec<_> = matching::words(&item.lower_body).collect();
+            words.sort_unstable();
+            words.dedup();
+            if let Some(word) = words.get(seed.next(words.len().max(1))) {
                 queries.push(format!("{word} {}", name.split(' ').next().unwrap_or("")));
             }
         }
         let mut found = 0;
+        let prose: Vec<_> = index
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| {
+                item.source == Source::Entry
+                    && !matches!(
+                        item.entry.kind.as_str(),
+                        "world" | "package" | "campaign" | "reference"
+                    )
+            })
+            .map(|(at, item)| (at, crate::body_search::prose(&item.entry).to_lowercase()))
+            .collect();
         for query in &queries {
-            let every = index.search_typos_every(query);
+            let every = index.search_typos_every(query, &prose);
             assert_eq!(index.search_typos(query), every, "the query {query:?}");
             found += every.len();
         }
@@ -8065,6 +8204,54 @@ mod tests {
                     listed, most,
                     "{search:?}: the World list reads World notes only"
                 );
+            }
+            if notes == 100_000 {
+                let mut panel = Lookup {
+                    index: Some(Arc::new(index)),
+                    search_context: Some(StateContext::new()),
+                    files_checked: true,
+                    ..Default::default()
+                };
+                list.last_mut().unwrap().text = "The old mill".into();
+                panel.set_written(list);
+                assert!(panel.written.search.get().is_none());
+                panel.set_query("wheel");
+                panel.set_query("old mill");
+                panel.set_written(Vec::new());
+                assert!(panel.busy());
+                panel.wait_for_load();
+                panel.finish_search();
+                assert_eq!(
+                    panel.match_count(),
+                    1,
+                    "the earlier session result was discarded"
+                );
+                let at = panel.current.unwrap();
+                assert_eq!(
+                    panel.index.as_ref().unwrap().items[at].entry.name,
+                    "Old Mill"
+                );
+                panel.set_query("wheel");
+                panel.navigate(at + 1);
+                panel.wait_for_load();
+                panel.finish_search();
+                assert_eq!(panel.current, Some(at + 1));
+                assert!(panel.match_count() > 0);
+                // A file refresh while a query is pending replaces the positions
+                // but must still open the best match in the new snapshot.
+                panel.set_query("old mill");
+                panel.index = Some(Arc::new(panel.index.as_ref().unwrap().copy_for_change()));
+                panel.matches = None;
+                panel.finish_search();
+                assert!(panel.busy(), "the pending query follows a file refresh");
+                panel.wait_for_load();
+                panel.finish_search();
+                assert_eq!(panel.current, Some(at));
+                panel.set_query("mill");
+                panel.clear_search();
+                assert!(!panel.busy());
+                panel.finish_search();
+                assert!(panel.current.is_none());
             }
             counts.push(row);
         }
