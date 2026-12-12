@@ -110,7 +110,7 @@ pub(crate) fn on_key(
     Box::new(move |window, cx| handler(&(), window, cx))
 }
 
-/// Thread and answer drafts have no Undo. Enter keeps the draft.
+/// Discarding a draft has no Undo. Enter keeps the draft.
 fn discard_menu(
     id: impl Into<gpui::ElementId>,
     trigger: kit::Button,

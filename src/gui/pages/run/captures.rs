@@ -2496,6 +2496,11 @@ fn live_spellbook() {
             shell.read_run(|run| run.dock_roll.as_ref().unwrap().expression.clone()),
             "1d100"
         );
+        let line = shell.read_run(|run| run.dock_roll.as_ref().unwrap().line());
+        assert!(
+            line.contains("Teleport: 1d100: ["),
+            "one destination roll: {line}"
+        );
         shell.expect_no_target("id:run-transfer", "a destination die is not damage");
         shell.click("Reactions");
         shell.click_starting("Spend Protective Magic");

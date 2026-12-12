@@ -4051,7 +4051,7 @@ impl Reader {
             .is_some_and(|open| !open.field.words.trim().is_empty())
         {
             self.error =
-                Some("Finish or cancel the open Log line before recording a reminder.".into());
+                Some("Finish or discard the open Log line before recording a reminder.".into());
             return;
         }
         self.start_log(key, &item.entry.name, "", LogSource::Reminder(reminder));
@@ -8381,11 +8381,11 @@ mod tests {
                 [Some("Lost the map.".into()), None],
                 "Add closes Lookup's draft only"
             );
-            page.log_cancel(campaign.id, hob);
+            page.discard_log(campaign.id, hob, "Lost the map.");
             assert_eq!(
                 words(&page, &compact),
                 [None, None],
-                "Cancel closes the page's draft"
+                "Discard closes the page's draft"
             );
             assert!(!fs::read_to_string(&path).unwrap().contains("Lost the map."));
         }

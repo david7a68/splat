@@ -3466,6 +3466,12 @@ fn world_log_line_and_the_edit_form_in_lookup() {
     shell.press("escape");
     assert!(shell.lookup_open(), "Escape in the field keeps Lookup open");
     assert!(!log_open(&mut shell), "Escape closes the Log field");
+    shell.type_in("Add to Log", "The bridge is clear.");
+    shell.press("escape");
+    assert!(log_open(&mut shell), "Escape keeps a typed Log line");
+    shell.click("Discard Log line…");
+    shell.press("down enter");
+    assert!(!log_open(&mut shell), "confirmed discard closes the field");
     shell.press("escape");
     let takes = shell.read_app(|app| app.lookup.reader.takes_escape());
     assert!(
@@ -5603,6 +5609,14 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
         shell.click(outcome);
         shell.insert_text("The judge left.");
         shell.capture(&format!("storylines__04-record__{width}x{height}"));
+        shell.press("escape");
+        shell.expect_unclipped("Discard Log line…");
+        shell.click("Discard Log line…");
+        shell.expect_unclipped("Keep draft");
+        shell.expect_unclipped("Discard Log line");
+        shell.capture(&format!("storylines__05-discard__{width}x{height}"));
+        shell.press("enter");
+        shell.click("Log line for The seal");
         shell.press("enter");
         shell.settle();
         let after = std::fs::read_to_string(&path).unwrap();
@@ -5634,7 +5648,7 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
         shell.click(outcome);
         shell.settle();
         assert!(
-            shell.has_text(|text| text.contains("Finish or cancel the open Log line")),
+            shell.has_text(|text| text.contains("Finish or discard the open Log line")),
             "a second attempt explains why the original outcome is still open"
         );
         shell.click("Log and clear");

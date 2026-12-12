@@ -8486,6 +8486,12 @@ fn storylines_from_a_session_task_and_at_the_table() {
         shell.expect_bounds("Log and clear", "the live prompt opens the Log in Lookup");
         shell.insert_text("The seal is intact.");
         shell.capture(&format!("story-prep__03-lookup__{width}x{height}"));
+        shell.press("escape");
+        shell.expect_unclipped("Discard Log line…");
+        shell.press("escape");
+        assert!(!shell.lookup_open(), "the next Escape closes Lookup");
+        shell.click("Lookup");
+        shell.click("Log line for The seal");
         shell.press("enter");
         shell.settle();
         let saved = std::fs::read_to_string(&path).unwrap();

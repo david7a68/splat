@@ -2607,13 +2607,17 @@ take the same widget IDs, so a field below keeps the keyboard when a resize move
 saves `Fight with <name>` with the party and the creature and starts its run; an encounter of that name (or of
 that name with a number) that was never run and holds the same roster starts instead. An NPC with no stat block
 opens the run's made-up form in Arrivals, with the name filled in and the keyboard in HP. `Add to Log` opens one
-`add_field` under the kind line, named `Log line for <name>`, with the placeholder `What happened?` and the
+`add_field` under the kind line, named `Log line for <name>`, with the placeholder
+`Who heard what, and from whom?` or, for a Storyline reminder, `What happened?` and the
 keyboard in it; the line's stamp (`Session 12, Day 3:`, the stamp of a Change at that moment, or the day alone
 when no session is being played) stands before it in `Type::Small` `muted`, on the field's line while the field
 keeps 224 px (the field's width as the form gives it back) and the words it holds fit whole, else above it, so a done scene's long words are never cut. Stamp and field end at the reader's measure
-(`READER_MEASURE`, 488 px), as its rules do. The field has `Add` (key `Enter`) and quiet `Cancel` (key `Esc`), placed
-as every `add_field` places them. Enter or `Add` adds one line at the end of the entry's `## Log` (Splat makes the heading
-when the note has none) and closes the field; Escape or `Cancel` clears and closes it. Its result, `Added to <name>’s Log.`
+(`READER_MEASURE`, 488 px), as its rules do. Enter or `Add` adds one line at the end of the entry's `## Log`
+(Splat makes the heading when the note has none) and closes the field. For a reminder, `Log and clear`
+also clears that reminder. Escape or `Cancel` closes an empty field. With words in the field, Escape
+returns the keyboard to the window and keeps the draft with its source. A second Escape can close Lookup.
+`Discard…` replaces Cancel and offers `Keep draft` first, then `Discard Log line`, in World and Lookup.
+The result of a regular addition, `Added to <name>’s Log.`
 with `Undo Log line`, sits in the pane's message footer, as every World and Lookup result does; Undo removes
 that line only while the file holds what the act wrote, and ends when the entry's text changes or the reader
 shows another entry. A failed read or write is the error of the last action, also in the footer: it names the

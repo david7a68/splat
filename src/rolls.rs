@@ -410,12 +410,14 @@ impl Rolled {
         let natural = self
             .natural_words()
             .map_or_else(String::new, |words| format!(" {words}."));
+        // A plain dice roll already names its dice in the expression.
+        let what = match self.link {
+            RollLink::Dice { .. } => String::new(),
+            _ => format!("{} ", self.what()),
+        };
         format!(
-            "{}{feature}: {} {}{mode}: {faces:?} = {}.{natural}",
-            self.who,
-            self.what(),
-            self.expression,
-            self.total
+            "{}{feature}: {what}{}{mode}: {faces:?} = {}.{natural}",
+            self.who, self.expression, self.total
         )
     }
 }
