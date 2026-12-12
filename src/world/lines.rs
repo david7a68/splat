@@ -344,6 +344,26 @@ fn line(
     })
 }
 
+/// Hide comments before splitting a note into headings, list items and paragraphs.
+/// Questions still need the exact source line. The Log needs the original byte offsets.
+fn visible(body: &str) -> std::borrow::Cow<'_, str> {
+    let comments = crate::note_editor::comments::comments(body);
+    if comments.is_empty() {
+        return body.into();
+    }
+    let mut bytes = body.as_bytes().to_vec();
+    for range in comments {
+        for byte in &mut bytes[range] {
+            if !matches!(*byte, b'\r' | b'\n') {
+                *byte = b' ';
+            }
+        }
+    }
+    String::from_utf8(bytes)
+        .expect("comments cover whole characters")
+        .into()
+}
+
 /// Every line of a note's body. `title` is the note's name, whose heading is not a section. A
 /// link to a session note reads as the session's name (`names`, by lower-case file stem:
 /// `ContentIndex::session_names`), as the reader shows the link.
@@ -375,9 +395,10 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
     let mut open: Open = None;
     let mut fence = false;
     let mut header_row = false;
-    for (number, source) in body.lines().enumerate() {
+    let visible = visible(body);
+    for (number, (source, shown)) in body.lines().zip(visible.lines()).enumerate() {
         // A quote or a callout holds lines too.
-        let mut text = source.trim_start();
+        let mut text = shown.trim_start();
         while let Some(rest) = text.strip_prefix('>') {
             text = rest.trim_start();
         }
@@ -444,10 +465,10 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
         header_row = false;
         if let Some(rest) = list_marker(text) {
             close(&mut found, &mut open, &heading, names);
-            let first = rest
-                .trim_start()
-                .starts_with("[ ] ")
-                .then(|| (number, source.to_owned()));
+            // Never change a bracket hidden before the visible box.
+            let first = (rest.trim_start().starts_with("[ ] ")
+                && source.find('[') == shown.find('['))
+            .then(|| (number, source.to_owned()));
             open = Some((Kind::Item, rest.to_owned(), first));
             continue;
         }
@@ -477,7 +498,8 @@ pub(super) fn log_range(file: &str) -> Option<std::ops::Range<usize>> {
     let mut at = 0;
     // Front matter can hold a `#` comment, which is not a heading.
     let mut front = file.starts_with("---");
-    for (number, line) in file.split_inclusive('\n').enumerate() {
+    let visible = visible(file);
+    for (number, line) in visible.split_inclusive('\n').enumerate() {
         let text = line.trim();
         if front {
             front = number == 0 || text != "---";
@@ -595,6 +617,13 @@ mod tests {
             ["Ira"],
             "only visible links connect notes"
         );
+        let task = "- [ ] Ask [[Ira]]. %% keep me %%";
+        let body = format!("%% Private\n\n- [ ] Ask [[Spy]].\n\n## Log\n%%\n\n{task}\n");
+        let visible = lines(&body, "");
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].link_targets(), ["Ira"]);
+        assert!(!visible[0].in_log());
+        assert_eq!(visible[0].open_box, Some((7, task.into())));
         // Round 28 FC8: a link to a session note reads as the session's name, as the Sessions
         // page gives it, and still links the file; a link with its own words keeps them.
         let names = HashMap::from([("session 1".to_owned(), "Session 1: The Crossing".to_owned())]);
@@ -625,6 +654,11 @@ mod tests {
         assert_eq!(
             add_log(file, "Rebuilt."),
             "---\n# a comment\n---\n# Hob\n\n## **Log**\n\n### Day 2\n\n- Burned.\n- Rebuilt.\n\n## Notes\n\n- Cold.\n"
+        );
+        let hidden = "# Hob\n\n%% Previous notes\n## Log\n- Private.\n%%\n";
+        assert_eq!(
+            add_log(hidden, "Rebuilt."),
+            format!("{hidden}\n## Log\n\n- Rebuilt.\n")
         );
     }
 
