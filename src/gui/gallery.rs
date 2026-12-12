@@ -429,7 +429,8 @@ pub(crate) fn render(
                 )),
         );
     let lists = div()
-        .w(px(320.0))
+        .w(px(200.0))
+        .flex_none()
         .flex()
         .flex_col()
         .child(kit::label("Campaigns", 3))
