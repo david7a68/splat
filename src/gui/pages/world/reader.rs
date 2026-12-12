@@ -2037,8 +2037,8 @@ impl RenderOnce for NoteSections {
 /// A plain note's properties, above its text as Obsidian shows them: a closed `Properties`
 /// section, each property a fact line. Its open state is the note's (its id is in the section's).
 fn properties(host: Host, item: &Item) -> Option<AnyElement> {
-    let shown = crate::world::properties::shown(&item.entry.fields);
-    (item.is_world_note() && !shown.is_empty()).then(|| {
+    let properties = item.properties()?.clone();
+    Some(
         div()
             .pb(theme::S)
             .max_w(theme::READER_MEASURE)
@@ -2047,14 +2047,16 @@ fn properties(host: Host, item: &Item) -> Option<AnyElement> {
                     host.id(format!("world-properties-{}", item.entry.id)),
                     "Properties",
                 )
-                .children(
-                    shown
+                .children_when_open(move |_, _| {
+                    properties
+                        .rows()
                         .iter()
-                        .map(|(name, values)| kit::fact::fact_line(name, values)),
-                ),
+                        .map(|(name, values)| kit::fact::fact_line(name, values).into_any_element())
+                        .collect()
+                }),
             )
-            .into_any_element()
-    })
+            .into_any_element(),
+    )
 }
 
 fn related(
