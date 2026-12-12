@@ -1,61 +1,31 @@
-//! In-memory FTS5 for lists. The durable body cache uses the same tokenizers,
-//! posting queries and spelling dictionary (fts). List positions are local to
-//! a snapshot, so these tables never go to disk.
-use super::{Typed, fts, words};
-use rusqlite::{Connection, Result};
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-};
+//! Transient lists index the four bytes starting at each offset. A short
+//! query reads one range of keys. A longer one intersects the compressed
+//! sets of rows for its keys, then verifies the order on those rows only.
+use super::{Typed, fts::Vocabulary, words};
+use imbl::{OrdMap, Vector};
+use roaring::{MultiOps, RoaringBitmap};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::Arc;
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// Only new text is tokenised. Removing a row needs just its number.
     pub static DOCUMENTS_TOKENISED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static SETS_CHANGED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-struct Store {
-    db: Connection,
-    vocab: fts::Vocabulary,
-    revision: i64,
-}
-
-/// The low 32 bits of a row id are the list position. Clones share the
-/// original rows. Only a position edited while another reader is open needs
-/// a private revision, discarded when its last reader goes away.
-#[derive(Clone)]
+/// Snapshots share unchanged rows and sets. An edit copies only the paths
+/// to changed entries and the affected bitmaps.
+#[derive(Clone, Default)]
 pub struct Index<const RANKED: bool> {
-    store: Arc<Mutex<Store>>,
-    changed: HashMap<u32, Arc<Revision>>,
-    len: usize,
-}
-
-struct Revision {
-    store: std::sync::Weak<Mutex<Store>>,
-    id: i64,
-}
-
-impl Drop for Revision {
-    fn drop(&mut self) {
-        if let Some(store) = self.store.upgrade()
-            && let Ok(store) = store.lock()
-        {
-            let _ = fts::remove(&store.db, self.id);
-        }
-    }
+    rows: Vector<Arc<str>>,
+    sets: OrdMap<u32, Arc<RoaringBitmap>>,
+    vocab: Vocabulary,
 }
 
 pub type SearchIndex = Index<true>;
-/// Literal filters do not need word prefixes or spelling corrections.
 pub type LiteralIndex = Index<false>;
 
-impl<const RANKED: bool> Default for Index<RANKED> {
-    fn default() -> Self {
-        Self::new(0, |_, _| {})
-    }
-}
-
-fn gather(texts: impl FnOnce(&mut dyn FnMut(&str))) -> String {
+fn gather(texts: impl FnOnce(&mut dyn FnMut(&str))) -> Arc<str> {
     #[cfg(any(test, feature = "test-support"))]
     DOCUMENTS_TOKENISED.with(|n| n.set(n.get() + 1));
     let mut text = String::new();
@@ -65,117 +35,148 @@ fn gather(texts: impl FnOnce(&mut dyn FnMut(&str))) -> String {
         }
         text.push_str(field);
     });
-    text
+    text.into()
+}
+
+// Big endian keeps keys with a common prefix together. Pad the end of
+// a row with 0xff, which cannot occur in UTF-8 (even NUL is searchable).
+fn key(bytes: &[u8], pad: u8) -> u32 {
+    let mut buf = [pad; 4];
+    buf[..bytes.len()].copy_from_slice(bytes);
+    u32::from_be_bytes(buf)
+}
+
+fn keys(text: &str) -> impl Iterator<Item = u32> + '_ {
+    let bytes = text.as_bytes();
+    (0..bytes.len()).map(|i| key(&bytes[i..(i + 4).min(bytes.len())], 0xff))
 }
 
 impl<const RANKED: bool> Index<RANKED> {
-    fn insert(db: &Connection, id: i64, text: &str) -> Result<()> {
-        if text.is_empty() {
-            return Ok(());
-        }
-        fts::insert(db, id, text, RANKED)
-    }
-
-    /// Index each document's lower-case fields. Callers check field boundaries
-    /// and apply their own ranking to the returned candidates.
     pub fn new(len: usize, mut texts: impl FnMut(usize, &mut dyn FnMut(&str))) -> Self {
-        let mut db = Connection::open_in_memory().expect("in-memory search");
-        db.execute_batch(fts::SCHEMA).expect("bundled FTS5");
-        let tx = db.transaction().unwrap();
-        for at in 0..len {
-            let text = gather(|add| texts(at, add));
-            Self::insert(&tx, at as i64, &text).unwrap();
-        }
-        tx.commit().unwrap();
+        let mut by_key = FxHashMap::<u32, RoaringBitmap>::default();
+        let rows: Vector<_> = (0..len)
+            .map(|at| {
+                let text = gather(|add| texts(at, add));
+                for key in keys(&text) {
+                    by_key.entry(key).or_default().insert(at as u32);
+                }
+                text
+            })
+            .collect();
         let vocab = if RANKED {
-            fts::Vocabulary::load(&db).unwrap()
+            Vocabulary::new(rows.iter().flat_map(|row| words(row)))
         } else {
-            fts::Vocabulary::default()
+            Vocabulary::default()
         };
         Self {
-            store: Arc::new(Mutex::new(Store {
-                db,
-                vocab,
-                revision: 0,
-            })),
-            changed: HashMap::new(),
-            len,
+            rows,
+            sets: by_key.into_iter().map(|(k, v)| (k, Arc::new(v))).collect(),
+            vocab,
         }
+    }
+
+    pub(super) fn text(&self, at: usize) -> &str {
+        &self.rows[at]
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.rows.len()
     }
 
     /// Replace one document, or remove it when no text is supplied.
     pub fn replace(&mut self, at: usize, texts: impl FnOnce(&mut dyn FnMut(&str))) {
         let text = gather(texts);
+        while self.rows.len() <= at {
+            self.rows.push_back(Arc::from(""));
+        }
+        if self.rows[at] == text {
+            return;
+        }
         let doc = u32::try_from(at).expect("fewer than 2^32 documents");
-        let shared = Arc::strong_count(&self.store) > 1;
-        let mut store = self.store.lock().unwrap();
-        let id = if shared {
-            store.revision += 1;
-            (store.revision << 32) | i64::from(doc)
-        } else {
-            i64::from(doc)
-        };
-        let tx = store.db.transaction().unwrap();
-        if !shared {
-            fts::remove(&tx, id).unwrap();
-        }
-        Self::insert(&tx, id, &text).unwrap();
-        tx.commit().unwrap();
-        if RANKED {
-            store.vocab.add(words(&text).map(str::to_owned).collect());
-        }
-        drop(store);
-        if shared {
-            self.changed.insert(
-                doc,
-                Arc::new(Revision {
-                    store: Arc::downgrade(&self.store),
-                    id,
-                }),
-            );
-        } else {
-            self.changed.remove(&doc);
-        }
-        self.len = self.len.max(at + 1);
-    }
-
-    pub fn keep_first(&mut self, len: usize) {
-        self.len = len;
-    }
-
-    fn current(&self, id: i64) -> Option<u32> {
-        let doc = id as u32;
-        let current = self.changed.get(&doc).map_or(i64::from(doc), |row| row.id);
-        (id == current).then_some(doc)
-    }
-
-    /// Stop at a competing scope or filter's size. None means use that
-    /// smaller list and let the caller test the words on just those rows.
-    fn collect(
-        &self,
-        limit: usize,
-        query: impl FnOnce(&Store, &mut dyn FnMut(i64) -> bool) -> Result<bool>,
-    ) -> Option<Vec<u32>> {
-        if limit == 0 {
-            return None;
-        }
-        let mut found = Vec::new();
-        let store = self.store.lock().unwrap();
-        let complete = query(&store, &mut |id| {
+        let before: FxHashSet<_> = keys(&self.rows[at]).collect();
+        let after: FxHashSet<_> = keys(&text).collect();
+        for &key in before.symmetric_difference(&after) {
             #[cfg(any(test, feature = "test-support"))]
-            super::POSTINGS_READ.with(|n| n.set(n.get() + 1));
-            if let Some(doc) = self.current(id) {
-                found.push(doc);
+            SETS_CHANGED.with(|n| n.set(n.get() + 1));
+            let set = Arc::make_mut(self.sets.entry(key).or_default());
+            if after.contains(&key) {
+                set.insert(doc);
+            } else {
+                set.remove(doc);
+                if set.is_empty() {
+                    self.sets.remove(&key);
+                }
             }
-            found.len() < limit
-        })
-        .expect("valid FTS5 query");
-        if !complete {
+        }
+        if RANKED {
+            self.vocab.add(words(&text));
+        }
+        self.rows[at] = text;
+    }
+
+    /// Remove the last row and all its postings together.
+    pub fn remove_last(&mut self, at: usize) {
+        assert_eq!(self.len(), at + 1);
+        self.replace(at, |_| {});
+        self.rows.pop_back();
+    }
+
+    fn possible(&self, part: &str) -> RoaringBitmap {
+        let bytes = part.as_bytes();
+        if bytes.len() < 4 {
+            return self
+                .sets
+                .range(key(bytes, 0)..=key(bytes, 0xff))
+                .map(|(_, set)| set.as_ref())
+                .union();
+        }
+        bytes
+            .array_windows()
+            .map(|&chunk| {
+                self.sets
+                    .get(&u32::from_be_bytes(chunk))
+                    .map(Arc::as_ref)
+                    .ok_or(())
+            })
+            .intersection()
+            .unwrap_or_default()
+    }
+
+    /// Combine the sets for all words before reading any rows. If a
+    /// filter has fewer rows, let the caller test those instead.
+    fn search<'a>(
+        &self,
+        terms: impl Iterator<Item = (&'a str, usize)>,
+        limit: usize,
+    ) -> Option<Vec<u32>> {
+        let mut checks = Vec::new();
+        let candidates = |(word, edits): (&'a str, usize)| {
+            let mut found = self.possible(word);
+            let mut nearby = self.vocab.nearby(word, edits);
+            nearby.retain(|w| !w.starts_with(word));
+            for w in &nearby {
+                found |= self.possible(w);
+            }
+            if word.len() > 4 || !nearby.is_empty() {
+                checks.push((word, nearby));
+            }
+            found
+        };
+        let found = terms.map(candidates).reduce(|a, b| a & b)?;
+        if found.len() >= limit as u64 {
             return None;
         }
-        found.sort_unstable();
-        found.dedup();
-        Some(found)
+        #[cfg(any(test, feature = "test-support"))]
+        super::POSTINGS_READ.with(|n| n.set(n.get() + found.len() as usize));
+        // Keys can occur out of order. A spelling can also outlive its
+        // last occurrence, so only whole words can supply corrections.
+        let matches = |&i: &u32| {
+            checks.iter().all(|(word, corrections)| {
+                let text = self.text(i as usize);
+                text.contains(word) || corrections.iter().any(|w| super::names_lower_word(text, w))
+            })
+        };
+        Some(found.iter().filter(matches).collect())
     }
 
     pub fn containing<'a>(
@@ -183,14 +184,15 @@ impl<const RANKED: bool> Index<RANKED> {
         parts: impl IntoIterator<Item = &'a str>,
         limit: usize,
     ) -> Option<Vec<u32>> {
-        let mut parts = parts.into_iter().filter(|s| !s.is_empty()).peekable();
-        parts.peek()?;
-        self.collect(limit, |s, mut hit| fts::literals(&s.db, parts, &mut hit))
+        self.search(
+            parts.into_iter().filter(|s| !s.is_empty()).map(|s| (s, 0)),
+            limit,
+        )
     }
 
     pub fn holding_phrase(&self, phrase: &str) -> Vec<usize> {
         if phrase.is_empty() {
-            return (0..self.len).collect();
+            return (0..self.len()).collect();
         }
         self.containing([phrase], usize::MAX)
             .unwrap()
@@ -199,59 +201,35 @@ impl<const RANKED: bool> Index<RANKED> {
             .collect()
     }
 
-    /// Compare the actual postings, including positions of literal trigrams,
-    /// between a followed snapshot and a fresh load.
     #[cfg(any(test, feature = "test-support"))]
     pub fn postings(&self) -> Vec<String> {
-        let store = self.store.lock().unwrap();
-        let mut out = Vec::new();
-        for table in ["terms", "literals"] {
-            store.db.execute_batch(&format!("CREATE VIRTUAL TABLE IF NOT EXISTS temp.{table}_rows USING fts5vocab(main,{table},instance)")).unwrap();
-            let mut stmt = store
-                .db
-                .prepare(&format!("SELECT term,doc,offset FROM {table}_rows"))
-                .unwrap();
-            let mut rows = stmt.query([]).unwrap();
-            while let Some(row) = rows.next().unwrap() {
-                if let Some(doc) = self.current(row.get(1).unwrap()) {
-                    let term: String = row.get(0).unwrap();
-                    let offset: Option<i64> = row.get(2).unwrap();
-                    out.push(format!("{table} {term:?} {doc} {offset:?}"));
-                }
-            }
-        }
+        let mut out: Vec<_> = self
+            .sets
+            .iter()
+            .map(|(k, v)| format!("{k} {:?}", v.iter().collect::<Vec<_>>()))
+            .collect();
         out.sort_unstable();
+        out.extend(self.rows.iter().map(|r| r.to_string()));
         out
     }
 }
 
 impl SearchIndex {
-    /// Library also allows separate fragments across name and fact fields.
+    /// Every match contains each significant word or one of its possible
+    /// corrections. A field can only narrow that set when it checks the rank.
     pub fn matching(&self, typed: &Typed, facts: bool, limit: usize) -> Option<Vec<u32>> {
-        let q = typed.phrase();
-        if q.is_empty() {
-            return None;
+        if !typed.words.is_empty() {
+            self.search(typed.terms(), limit)
+        } else if facts {
+            self.containing(typed.phrase().split(' '), limit)
+        } else {
+            self.containing([typed.phrase()], limit)
         }
-        self.collect(limit, |s, mut hit| {
-            let complete = if facts {
-                fts::literals(
-                    &s.db,
-                    q.split(' ').filter(|part| !part.is_empty()),
-                    &mut hit,
-                )?
-            } else {
-                fts::literals(&s.db, [q], &mut hit)?
-            };
-            if !complete {
-                return Ok(false);
-            }
-            s.vocab.terms(&s.db, typed, false, &mut |id, _| hit(id))
-        })
     }
 
     pub fn candidates(&self, typed: &Typed) -> Vec<usize> {
         match self.matching(typed, false, usize::MAX) {
-            None => (0..self.len).collect(),
+            None => (0..self.len()).collect(),
             Some(found) => found.into_iter().map(|i| i as usize).collect(),
         }
     }
@@ -326,10 +304,10 @@ mod tests {
         typed_words.push(long(&mut seed, 16_384));
         let all: std::collections::BTreeSet<_> =
             texts.iter().flat_map(|text| words(text)).collect();
-        let store = index.store.lock().unwrap();
+
         for typed in typed_words {
             for limit in 1..=2 {
-                let found = store.vocab.nearby(&typed, limit);
+                let found = index.vocab.nearby(&typed, limit);
                 let every = all
                     .iter()
                     .filter(|word| within(word, &typed, limit))
@@ -361,15 +339,48 @@ mod tests {
             Some(vec![1])
         );
         assert_eq!(index.containing(["w"], 1), None);
+        // Every path has "res" and "est" in different places. A search
+        // for "rest" should never need to read the whole package.
+        let paths = SearchIndex::new(1_000, |i, add| add(&format!("bestiary/creatures/{i}")));
+        super::super::POSTINGS_READ.set(0);
+        assert_eq!(
+            paths.matching(&Typed::new("rest"), true, 1_000),
+            Some(vec![])
+        );
+        assert_eq!(super::super::POSTINGS_READ.get(), 0);
+        // A common correction must not exhaust the filter budget before
+        // the other word narrows the search.
+        for q in ["wlof winter", "winter wlof"] {
+            super::super::POSTINGS_READ.set(0);
+            assert_eq!(index.matching(&Typed::new(q), true, 2), Some(vec![1]));
+            assert_eq!(super::super::POSTINGS_READ.get(), 1);
+        }
         let mut next = index.clone();
         next.replace(1, |add| add("otter"));
         assert_eq!(next.holding_phrase("olf"), [0]);
         assert_eq!(next.holding_phrase("otter"), [1]);
         assert_eq!(held("olf"), [0, 1]);
         assert!(held("otter").is_empty());
-        let odd = [" \" ", "a  b", "a\0b", "a\x01b", "🌊🧚", "éé"];
+        // All keys can occur without the phrase. Single-byte keys also
+        // have to cover the last byte of a row and a one-byte row.
+        let odd = [
+            " \" ",
+            "a  b",
+            "a\0b",
+            "a\x01b",
+            "🌊🧚",
+            "éé",
+            "ab bc",
+            "abc",
+            "c",
+            "abcd bcde",
+            "abcde",
+        ];
         let unusual = LiteralIndex::new(odd.len(), |at, add| add(odd[at]));
-        for q in [" ", "  ", "\0", "\x01", "é", "🌊", "\"", "a  b", "a b"] {
+        for q in [
+            " ", "  ", "\0", "\x01", "é", "🌊", "\"", "a  b", "a b", "abc", "c", "b bc", "abcde",
+            "bcde", "🧚",
+        ] {
             let expected: Vec<_> = odd
                 .iter()
                 .enumerate()
@@ -438,8 +449,9 @@ mod tests {
         }
         // The last document taken out.
         texts.pop().expect("a document");
-        index.replace(texts.len(), |_| {});
-        index.keep_first(texts.len());
+        index.replace(texts.len(), |add| add("brass lantern"));
+        index.remove_last(texts.len());
+        assert!(index.holding_phrase("brass lantern").is_empty());
         same_answers(&index, &build(&texts), &typed);
         // A replacement only needs the new text.
         DOCUMENTS_TOKENISED.set(0);
@@ -449,18 +461,20 @@ mod tests {
             let texts: Vec<String> = (0..documents)
                 .map(|at| format!("{} w{at} {}", seed.word(), seed.word()))
                 .collect();
-            let mut index = build(&texts);
-            let before = index.store.lock().unwrap().db.total_changes();
+            let earlier = build(&texts);
+            let mut index = earlier.clone();
+            SETS_CHANGED.set(0);
             index.replace(3, |add| add("quokka narwhal w7"));
-            let first = index.store.lock().unwrap().db.total_changes() - before;
+            let first = SETS_CHANGED.get();
             assert!(first > 0);
+            assert!(earlier.candidates(&Typed::new("narwhal")).is_empty());
             (first, index.candidates(&Typed::new("narwhal")))
         };
         let ((small, found_small), (large, found_large)) = (visits(1_000), visits(16_000));
         assert_eq!((found_small, found_large), (vec![3], vec![3]));
         assert!(
             large <= small + small / 2,
-            "SQLite changes {small} rows at 1,000 documents and {large} at 16,000"
+            "An edit touches {small} sets at 1,000 documents and {large} at 16,000"
         );
     }
 }

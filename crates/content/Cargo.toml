@@ -10,6 +10,9 @@ test-support = []
 
 [dependencies]
 fst = "0.4"
+imbl = "7"
+roaring = "0.11"
+rustc-hash = "2"
 levenshtein_automata = { version = "0.2", features = ["fst_automaton"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 include_dir = "0.7"

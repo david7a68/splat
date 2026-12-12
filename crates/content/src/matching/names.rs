@@ -18,46 +18,30 @@ fn tested(count: usize) {
 }
 
 /// See the module's words. The one way to make one is [`NameList::new`].
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct NameList {
-    /// Each name in lower case, in the list's order.
-    lower: Vec<Box<str>>,
     words: LiteralIndex,
-}
-
-impl Default for NameList {
-    fn default() -> Self {
-        Self::new(std::iter::empty::<&str>())
-    }
 }
 
 impl NameList {
     /// The list of `names`, in their order.
     pub fn new<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
-        let lower: Vec<Box<str>> = names
-            .into_iter()
-            .map(|name| name.to_lowercase().into())
-            .collect();
-        tested(lower.len());
-        let words = LiteralIndex::new(lower.len(), |at, add| add(&lower[at]));
-        Self { lower, words }
+        let names: Vec<_> = names.into_iter().collect();
+        tested(names.len());
+        let words = LiteralIndex::new(names.len(), |at, add| add(&names[at].to_lowercase()));
+        Self { words }
     }
 
     pub fn len(&self) -> usize {
-        self.lower.len()
+        self.words.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.lower.is_empty()
+        self.len() == 0
     }
 
-    /// Replace just the renamed row, including its old spelling.
     pub fn rename(&mut self, place: usize, name: &str) {
-        let lower: Box<str> = name.to_lowercase().into();
-        if self.lower[place] != lower {
-            self.words.replace(place, |add| add(&lower));
-            self.lower[place] = lower;
-        }
+        self.words.replace(place, |add| add(&name.to_lowercase()));
     }
 
     pub fn holding(&self, words: &str) -> Shown {
@@ -159,23 +143,19 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
     }
 
     pub fn put(&mut self, key: K, name: &str) -> bool {
-        let lower: Box<str> = name.to_lowercase().into();
+        let lower = name.to_lowercase();
         let at = if let Some(&at) = self.entries.get(&key) {
-            if self.index.lower[at] == lower {
+            if self.index.words.text(at) == lower {
                 return false;
             }
-            self.index.lower[at] = lower;
             at
         } else {
             let at = self.keys.len();
             self.entries.insert(key.clone(), at);
             self.keys.push(key);
-            self.index.lower.push(lower);
             at
         };
-        self.index
-            .words
-            .replace(at, |add| add(&self.index.lower[at]));
+        self.index.words.replace(at, |add| add(&lower));
         indexed(1);
         self.revision += 1;
         true
@@ -186,17 +166,14 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
             return false;
         };
         self.keys.swap_remove(at);
-        self.index.lower.swap_remove(at);
         let len = self.keys.len();
         if at < len {
             self.entries.insert(self.keys[at].clone(), at);
-            self.index
-                .words
-                .replace(at, |add| add(&self.index.lower[at]));
+            let moved = self.index.words.text(len).to_owned();
+            self.index.words.replace(at, |add| add(&moved));
             indexed(1);
         }
-        self.index.words.replace(len, |_| {});
-        self.index.words.keep_first(len);
+        self.index.words.remove_last(len);
         self.revision += 1;
         true
     }

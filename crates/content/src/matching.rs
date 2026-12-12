@@ -74,30 +74,30 @@ pub fn name_rank(name: &str, query: &str) -> Option<u8> {
         Some(0)
     } else if name.starts_with(query) {
         Some(1)
-    } else if names_lower_word(name, query) {
-        Some(2)
-    } else if name.contains(query) {
-        Some(3)
     } else {
-        None
+        occurrence(name, query)
     }
 }
 
 /// True if lower-case `name` appears in lower-case `text` as whole words. Each place the name
 /// starts counts, also one inside an earlier copy that is not whole words: `a-a` in `xa-a-a`.
 pub fn names_lower_word(text: &str, name: &str) -> bool {
+    occurrence(text, name) == Some(2)
+}
+
+fn occurrence(text: &str, name: &str) -> Option<u8> {
     if name.is_empty() {
-        return false;
+        return None;
     }
     let mut from = 0;
     while let Some(found) = text[from..].find(name) {
         let at = from + found;
         if whole_words_at(text, at..at + name.len()) {
-            return true;
+            return Some(2);
         }
         from = at + text[at..].chars().next().map_or(1, char::len_utf8);
     }
-    false
+    (from != 0).then_some(3)
 }
 
 /// True if the words of `text` in `range` stand alone: no letter or digit just before or just
@@ -249,6 +249,9 @@ impl Typed {
         if self.words.is_empty() {
             return None;
         }
+        if let [typed] = self.words.as_slice() {
+            return name.into_iter().filter_map(|w| matches(w, typed)).min();
+        }
         let name: Vec<&str> = name.into_iter().collect();
         if name.len() < self.words.len() {
             return None;
@@ -264,7 +267,7 @@ impl Typed {
     }
 
     /// A text word may satisfy several typed words. Only candidates selected
-    /// by FTS need this check when several fields share one row.
+    /// by the index need this check when several fields share one row.
     fn in_text(&self, text: &str) -> Option<Fit> {
         if self.words.is_empty() || text.is_empty() {
             return None;
@@ -344,13 +347,13 @@ fn within(a: &str, b: &str, limit: usize) -> bool {
     if a == b {
         return true;
     }
-    if limit == 0 || a.chars().count().abs_diff(b.chars().count()) > limit {
+    if limit == 0 || a.len().abs_diff(b.len()) > limit * 4 {
         return false;
     }
-    let (a, b) = (a.chars().collect::<Vec<_>>(), b.chars().collect::<Vec<_>>());
+
     // Only the first difference needs a decision. With at most two edits
     // this visits at most 1 + 4 + 16 branches, even for a pasted long word.
-    fn fits(a: &[char], b: &[char], left: usize) -> bool {
+    fn fits<T: Eq>(a: &[T], b: &[T], left: usize) -> bool {
         if left == 0 {
             return a == b;
         }
@@ -366,7 +369,15 @@ fn within(a: &str, b: &str, limit: usize) -> bool {
             || fits(a, &b[1..], left - 1)
             || (a.get(1) == b.first() && b.get(1) == a.first() && fits(&a[2..], &b[2..], left - 1))
     }
-    fits(&a, &b, limit)
+    if a.is_ascii() && b.is_ascii() {
+        fits(a.as_bytes(), b.as_bytes(), limit)
+    } else {
+        fits(
+            &a.chars().collect::<Vec<_>>(),
+            &b.chars().collect::<Vec<_>>(),
+            limit,
+        )
+    }
 }
 
 // Typo comparisons (`within`) on this thread, for a test that a list as typed works out none.

@@ -508,7 +508,6 @@ impl LibraryIndex {
         if moved.is_some() {
             self.update_search(last, moved, None);
         }
-        self.words.keep_first(last);
         let (one, two) = (self.rank[at] as usize, self.rank[last] as usize);
         self.order.remove(one.max(two));
         if one != two {
@@ -535,11 +534,11 @@ impl LibraryIndex {
         old: Option<(&Note, Option<&Facets>)>,
         new: Option<(&Note, Option<&Facets>)>,
     ) {
-        self.words.replace(at, |add| {
-            if let Some((note, facets)) = new {
-                texts(note, facets, add);
-            }
-        });
+        if let Some((note, facets)) = new {
+            self.words.replace(at, |add| texts(note, facets, add));
+        } else {
+            self.words.remove_last(at);
+        }
         self.bodies.lock().unwrap().change(
             at,
             old.map(|(note, _)| note),

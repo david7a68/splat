@@ -10,7 +10,7 @@ pub(crate) const INLINE_LIMIT: usize = 4096;
 use crate::{
     content::{self, Entry},
     library::{creature, presentation},
-    matching::{Rank, Typed, words},
+    matching::{Rank, Typed},
 };
 use pulldown_cmark::{Event, Tag, TagEnd};
 use rusqlite::{Connection, OptionalExtension, Result};
@@ -217,10 +217,7 @@ impl Store {
                 tx.prepare_cached("INSERT INTO docs(digest) VALUES(?)")?
                     .execute([key.as_slice()])?;
                 let id = tx.last_insert_rowid();
-                fts::insert(&tx, id, &text, true)?;
-                if !first {
-                    added.extend(words(&text).map(str::to_owned));
-                }
+                fts::insert(&tx, id, &text, (!first).then_some(&mut added))?;
                 id
             };
             positions.insert((id, at));
@@ -239,7 +236,7 @@ impl Store {
         }
         tx.commit()?;
         if !first {
-            self.vocab.add(added);
+            self.vocab.add(added.iter().map(String::as_str));
         }
         Ok(positions)
     }

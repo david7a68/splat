@@ -8,7 +8,7 @@ use std::borrow::Cow;
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// How many document numbers were read out of postings on this thread: a test counts the
-    /// work of both FTS cursors and the scope and fact lists.
+    /// work of both text matches and the scope and fact lists.
     pub static POSTINGS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 

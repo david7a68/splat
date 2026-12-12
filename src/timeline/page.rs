@@ -115,7 +115,7 @@ impl BookView {
     }
 }
 
-/// Timeline search updates the FTS rows whose lower-case fields changed.
+/// Timeline search updates the indexed rows whose lower-case fields changed.
 pub struct EventWords {
     /// The book's revision the kept texts were last compared at.
     seen: design::memo::Revision,

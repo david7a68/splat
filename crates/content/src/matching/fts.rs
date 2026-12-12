@@ -1,10 +1,14 @@
-//! SQLite owns the postings, phrase matching and boolean operations. Expand each
-//! typed word against the dictionary once, including adjacent transpositions.
+//! SQLite FTS5 for cached entry text. Transient lists and cached entries
+//! share the spelling dictionary, including adjacent transpositions.
 use crate::matching::{Rank, Typed, words};
 use fst::{IntoStreamer, Set, SetBuilder, Streamer};
 use levenshtein_automata::LevenshteinAutomatonBuilder as Builder;
 use rusqlite::{Connection, Result, params};
-use std::{collections::BTreeSet, fmt::Write, sync::LazyLock};
+use std::{
+    collections::BTreeSet,
+    fmt::Write,
+    sync::{Arc, LazyLock},
+};
 
 pub const SCHEMA: &str = "
     CREATE VIRTUAL TABLE IF NOT EXISTS terms USING fts5(body, tokenize='ascii',
@@ -31,11 +35,17 @@ fn token(word: &str) -> &str {
     &word[..word.floor_char_boundary(32767)]
 }
 
-pub fn insert(db: &Connection, id: i64, text: &str, ranked: bool) -> Result<()> {
+pub fn insert(
+    db: &Connection,
+    id: i64,
+    text: &str,
+    mut added: Option<&mut BTreeSet<String>>,
+) -> Result<()> {
     let mut terms = String::new();
-    if ranked {
-        for word in words(text).map(token) {
-            write!(terms, "w{word} ").unwrap();
+    for word in words(text).map(token) {
+        write!(terms, "w{word} ").unwrap();
+        if let Some(set) = added.as_deref_mut() {
+            set.insert(word.to_owned());
         }
     }
     // The trigram tokenizer needs three characters. Index individual
@@ -65,14 +75,35 @@ pub fn remove(db: &Connection, id: i64) -> Result<()> {
     Ok(())
 }
 
-type Dictionary = Set<Vec<u8>>;
+type Dictionary = Arc<Set<Vec<u8>>>;
 
 /// The vocabulary at open, plus at most one smaller dictionary per power of
 /// two added words. A single edit never needs to reread the original index.
-#[derive(Default)]
-pub struct Vocabulary(Vec<Dictionary>);
+#[derive(Clone, Default)]
+pub struct Vocabulary {
+    sets: Vec<Dictionary>,
+    // Building an FST for every keystroke costs more than checking a
+    // bounded batch of recent additions against the query.
+    pending: BTreeSet<String>,
+}
 
 impl Vocabulary {
+    pub(super) fn new<'a>(words: impl Iterator<Item = &'a str>) -> Self {
+        let mut words: Vec<_> = words
+            .collect::<rustc_hash::FxHashSet<_>>()
+            .into_iter()
+            .collect();
+        words.sort_unstable();
+        Self::from_set(Set::from_iter(words).expect("sorted words"))
+    }
+
+    fn from_set(set: Set<Vec<u8>>) -> Self {
+        Self {
+            sets: vec![Arc::new(set)],
+            pending: BTreeSet::new(),
+        }
+    }
+
     pub fn load(db: &Connection) -> Result<Self> {
         let mut stmt = db.prepare(
             "SELECT substr(term,2) FROM vocab WHERE term>='w' AND term<'x' ORDER BY term",
@@ -82,24 +113,28 @@ impl Vocabulary {
             set.insert(word?)
                 .map_err(|_| rusqlite::Error::InvalidQuery)?;
         }
-        Ok(Self(vec![set.into_set()]))
+        Ok(Self::from_set(set.into_set()))
     }
 
-    pub fn add(&mut self, words: BTreeSet<String>) {
-        if words.is_empty() {
+    pub fn add<'a>(&mut self, words: impl IntoIterator<Item = &'a str>) {
+        for word in words {
+            if !self.sets.iter().any(|set| set.contains(word)) {
+                self.pending.insert(word.to_owned());
+            }
+        }
+        if self.pending.len() < 128 {
             return;
         }
-        let truncated: BTreeSet<_> = words.iter().map(|w| token(w)).collect();
-        let mut set = Set::from_iter(truncated).expect("sorted words");
-        while self.0.len() > 1 && self.0.last().unwrap().len().ilog2() <= set.len().ilog2() {
-            let prev = self.0.pop().unwrap();
+        let mut set = Set::from_iter(std::mem::take(&mut self.pending)).expect("sorted words");
+        while self.sets.len() > 1 && self.sets.last().unwrap().len().ilog2() <= set.len().ilog2() {
+            let prev = self.sets.pop().unwrap();
             let mut merged = SetBuilder::memory();
             merged
                 .extend_stream(prev.op().add(&set).union())
                 .expect("sorted union");
             set = merged.into_set();
         }
-        self.0.push(set);
+        self.sets.push(Arc::new(set));
     }
 
     // A full automaton for pasted text can be very large. For long words use
@@ -117,7 +152,13 @@ impl Vocabulary {
             Some(start) => builder.build_prefix_dfa(start),
             None => builder.build_dfa(word),
         };
-        for set in &self.0 {
+        out.extend(
+            self.pending
+                .iter()
+                .filter(|w| super::within(w, word, edits))
+                .cloned(),
+        );
+        for set in &self.sets {
             let mut found = set.search(&dfa).into_stream();
             while let Some(key) = found.next() {
                 let term = std::str::from_utf8(key).expect("indexed words are UTF-8");
@@ -135,30 +176,36 @@ impl Vocabulary {
         typed: &Typed,
         mut hit: impl FnMut(i64, Rank),
     ) -> Result<()> {
-        if typed.phrase().is_empty() {
+        let q = typed.phrase();
+        if q.is_empty() {
             return Ok(());
         }
-        literals(db, [typed.phrase()], &mut |id| {
-            hit(id, Rank::typed(7));
-            true
-        })?;
-        self.terms(db, typed, true, &mut |id, rank| {
-            hit(id, rank);
-            true
-        })?;
-        Ok(())
-    }
-
-    // A candidate list needs only the broadest match. For a body, emit the
-    // more precise matches first so the first rank for a row wins.
-    pub(super) fn terms(
-        &self,
-        db: &Connection,
-        typed: &Typed,
-        ranked: bool,
-        hit: &mut impl FnMut(i64, Rank) -> bool,
-    ) -> Result<bool> {
-        let single = words(typed.phrase()).next() == Some(typed.phrase());
+        const TERMS: &str = "SELECT rowid FROM terms WHERE terms MATCH ?";
+        const LITERALS: &str = "SELECT rowid FROM literals WHERE literals MATCH ?";
+        // Emit more precise matches first. A row keeps its first rank.
+        let mut read = |sql: &str, query: String, rank| -> Result<()> {
+            let mut stmt = db.prepare_cached(sql)?;
+            let mut rows = stmt.query([query])?;
+            while let Some(row) = rows.next()? {
+                hit(row.get(0)?, rank);
+            }
+            Ok(())
+        };
+        if q.chars().nth(2).is_none() {
+            let mut key = String::from("s");
+            for c in q.chars() {
+                write!(key, "x{:x}", c as u32).unwrap();
+            }
+            read(TERMS, key, Rank::typed(7))?;
+        } else {
+            read(
+                LITERALS,
+                format!("\"{}\"", literal(q).replace('"', "\"\"")),
+                Rank::typed(7),
+            )?;
+        }
+        // A single word and its prefixes were already found as literals.
+        let single = words(q).next() == Some(q);
         let mut exact = Vec::new();
         let mut prefix = Vec::new();
         let mut fuzzy = Vec::new();
@@ -180,71 +227,13 @@ impl Vocabulary {
             }
             fuzzy.push(format!("({})", choices.join(" OR ")));
         }
-        let mut read = |terms: Vec<String>, rank| {
-            rows(db, TERMS, [terms.join(" AND ")], &mut |id| hit(id, rank))
-        };
-        if ranked
-            && !exact.is_empty()
-            && (!read(exact, Rank::typed(8))? || !read(prefix, Rank::typed(9))?)
-        {
-            return Ok(false);
+        if !exact.is_empty() {
+            read(TERMS, exact.join(" AND "), Rank::typed(8))?;
+            read(TERMS, prefix.join(" AND "), Rank::typed(9))?;
         }
-        if corrected || (!ranked && !single && !fuzzy.is_empty()) {
-            return read(fuzzy, Rank::text_typo());
+        if corrected {
+            read(TERMS, fuzzy.join(" AND "), Rank::text_typo())?;
         }
-        Ok(true)
+        Ok(())
     }
-}
-
-const TERMS: &str = "SELECT rowid FROM terms WHERE terms MATCH ?";
-const LITERALS: &str = "SELECT rowid FROM literals WHERE literals MATCH ?";
-
-/// All the fragments must occur, in any order. A filter can stop the cursor
-/// as soon as its own posting is narrower.
-pub(super) fn literals<'a>(
-    db: &Connection,
-    fragments: impl IntoIterator<Item = &'a str>,
-    hit: &mut impl FnMut(i64) -> bool,
-) -> Result<bool> {
-    let mut short = Vec::new();
-    let mut long = Vec::new();
-    for q in fragments {
-        if q.chars().nth(2).is_none() {
-            let mut key = String::from("s");
-            for c in q.chars() {
-                write!(key, "x{:x}", c as u32).unwrap();
-            }
-            short.push(key);
-        } else {
-            long.push(format!("\"{}\"", literal(q).replace('"', "\"\"")));
-        }
-    }
-    match (short.is_empty(), long.is_empty()) {
-        (true, true) => Ok(false),
-        (false, true) => rows(db, TERMS, [short.join(" AND ")], hit),
-        (true, false) => rows(db, LITERALS, [long.join(" AND ")], hit),
-        (false, false) => rows(
-            db,
-            "SELECT literals.rowid FROM literals JOIN terms ON terms.rowid=literals.rowid
-             WHERE literals MATCH ? AND terms MATCH ?",
-            [long.join(" AND "), short.join(" AND ")],
-            hit,
-        ),
-    }
-}
-
-fn rows(
-    db: &Connection,
-    sql: &str,
-    params: impl rusqlite::Params,
-    hit: &mut impl FnMut(i64) -> bool,
-) -> Result<bool> {
-    let mut stmt = db.prepare_cached(sql)?;
-    let mut rows = stmt.query(params)?;
-    while let Some(row) = rows.next()? {
-        if !hit(row.get(0)?) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
