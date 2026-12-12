@@ -2438,7 +2438,7 @@ dependencies = [
 
 [[package]]
 name = "gpui-kit-assets"
-version = "0.13.0"
+version = "0.13.0+splat.1"
 dependencies = [
  "anyhow",
  "gpui",

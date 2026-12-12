@@ -14,12 +14,14 @@ so the app can start on other Linux distributions.
 Enter the shell before running Cargo, including `cargo metadata`. Nix checks the official
 GPUI crate and the pinned GPUI Kit archive against their SHA-256 hashes and links the patched copies
 under `.devenv/`. The [GPUI patch](../nix/gpui.patch) lets a highlight set a font family and
-exposes the headless platform callbacks below. The [text area patch](../nix/gpui-base.patch)
+exposes the headless platform callbacks below. The [GPUI Kit patch](../nix/gpui-base.patch)
 uses those same families when it measures line breaks. It also exposes Kit's word, line, drag
 and caret functions so the note editor can use them across blocks. It keeps clicks and drags in a
-text area on whole character boundaries. Remove each change when a release includes it.
+text area on whole character boundaries. The patch also resolves the icon directory
+to its Nix store path so a copied build can find it after the seed worktree is gone.
+Remove each change when a release includes it.
 
-When you change the text area patch, increment the `+splat.N` suffix in the patch and in
+When you change a patched Kit crate, increment its `+splat.N` suffix in the patch and in
 `Cargo.lock`. Cargo can reuse the old build because the Nix store gives both copies the same
 file times and the path under `.devenv/` stays the same.
 
@@ -130,20 +132,37 @@ The Sessions tests use the Encounters crate to create saved-run fixtures.
 Party page edits rebuild that page and the desktop. Edits to the shared sheets or
 sync also rebuild the Encounters UI that uses them.
 
-Development and test builds use 16 code-generation units and include file and
-line information in backtraces. They disable incremental compilation by
-default. Set `CARGO_INCREMENTAL=1` to enable it while editing. To see local
-variables in a debugger, pass `--config 'profile.dev.debug=2'` to `cargo run`
-or `--config 'profile.test.debug=2'` to `cargo test`. External dependencies
-keep their optimization level.
+Development builds keep incremental data for the workspace. Tests keep it
+only for the desktop crate. That crate uses 256 code generation units so a
+page edit rebuilds less code. The other workspace crates use 16. Set
+`CARGO_INCREMENTAL=0` for a one-off build to save disk space.
+
+Development builds leave Splat's code unoptimized. Tests use optimization
+level 2 for the desktop, content, character and content UI crates, and
+level 1 for the other libraries. The asset bundle and command-line tools
+stay unoptimized. External dependencies use level 2 in both profiles.
+
+Both profiles include file and line numbers in backtraces. To see local variables
+in a debugger, pass `--config 'profile.dev.debug=2'` to `cargo run` or
+`--config 'profile.test.debug=2'` to `cargo test`.
 
 ### Build in parallel worktrees
 
-1. In the seed worktree, run `devenv shell -- audit-warm`. This builds test
-   binaries and the metadata for the Clippy command that `check` uses.
-2. Copy the seed worktree's `target/` with `cp -a --reflink=always`.
-3. Give each worktree its own build directory to avoid Cargo lock waits.
-   Keep build output on disk. The audit machine uses RAM for `/tmp`.
+Tests enable GPUI's `test-support` feature. Cargo needs a separate build of
+GPUI for the desktop app. Prepare both sets of dependencies once on each
+machine and give each worktree its own copy to avoid Cargo lock waits.
+
+1. In a dedicated seed worktree, run `devenv shell -- audit-warm`. It builds
+   the app and tests, then runs `check` to prepare Clippy's metadata.
+2. In that seed, run `devenv shell -- cargo clean --locked --workspace`.
+   This removes the workspace's own outputs. Otherwise Cargo can reuse code
+   from a different worktree when source files have older timestamps.
+3. From a fresh worktree with no `target/`, run
+   `cp -a --reflink=always /path/to/seed/target .` on a filesystem that
+   supports reflinks. Keep build output on disk. The audit machine uses RAM for `/tmp`.
+4. Run `devenv shell -- cargo build --locked --timings`. With a matching seed,
+   only Splat packages compile. Refresh the seed after changes to the toolchain,
+   dependencies or build profiles.
 
 ## How the app runs
 
