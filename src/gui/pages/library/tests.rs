@@ -1406,12 +1406,15 @@ fn creature_filter() {
     shell.click("Creatures");
     assert_eq!(list_heading(&mut shell), (None, 336));
     shell.click_through(&["Filter creatures", "Habitat"]);
+    shell.screen_reader();
+    assert_eq!(shell.accessible("Button", "Habitat")["expanded"], true);
     // Its values run past the menu's height: the menu scrolls to Underdark.
     scroll_over(&mut shell, "Filter Habitat: Any", px(-400.0));
     shell.click("Filter Habitat: Underdark");
     // A fact's row counts its chosen values; a second press closes it.
     scroll_over(&mut shell, "Filter Habitat: Underdark", px(400.0));
     shell.click("Habitat (1)");
+    assert_eq!(shell.accessible("Button", "Habitat (1)")["expanded"], false);
     assert!(shell.has_target("Filter creatures"));
     assert!(!shell.has_target("Filter Habitat: Underdark"));
     shell.click_through(&["Type", "Filter Type: Aberration"]);

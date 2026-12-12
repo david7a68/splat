@@ -415,6 +415,18 @@ impl Shell {
         })
     }
 
+    /// Read a control from GPUI after `screen_reader`, independently of its test targets.
+    pub(crate) fn accessible(&mut self, role: &str, label: &str) -> serde_json::Value {
+        self.accessibility_tree()["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|node| &node["aria"])
+            .find(|aria| aria["role"] == role && aria["label"] == label)
+            .unwrap_or_else(|| panic!("missing accessible {role} {label:?}"))
+            .clone()
+    }
+
     /// Move the held frame clock on by `by` (`over`): the frame logic's timers that end in that
     /// time come due at the next frame.
     pub(crate) fn advance_clock(&mut self, by: Duration) {

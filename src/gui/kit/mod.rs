@@ -168,7 +168,7 @@ pub use undo_key::{Undo, UndoScope};
 pub use value_block::{HeadingNote, HeadingRow, ValueBlock};
 pub use virtual_list::{measured_column, placed_rows, uniform_column};
 
-use gpui::{IntoElement, ParentElement, SharedString, Styled};
+use gpui::{ParentElement, SharedString, Styled};
 
 pub use gpui_base::{h_flex, v_flex};
 
@@ -231,26 +231,27 @@ pub type OnAct = std::rc::Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>;
 /// A handler of a chosen index (a segment, a drop-down's choice).
 pub type OnIndex = std::rc::Rc<dyn Fn(&usize, &mut gpui::Window, &mut gpui::App)>;
 
-/// Mark an element as a named target, so the test harness can find it by `name`
-/// (`harness::Shell::click`). Kit parts call it with their words and their id; a page calls it
-/// only for a target the kit does not draw. In a normal build it does nothing.
+/// Give a control its role and label in the app. Tests can find it by that same label.
+pub fn named_target<E: gpui::StatefulInteractiveElement + ParentElement>(
+    element: E,
+    role: gpui::Role,
+    label: impl Into<SharedString>,
+) -> E {
+    let label = label.into();
+    target(element.role(role).aria_label(label.clone()), label)
+}
+
+/// A test-only name for bounds and clicks, such as an id or a second name for one control.
+/// Use `named_target` for the control's accessible name.
 #[allow(unused_variables)]
-pub fn target<E: ParentElement>(element: E, name: impl Into<SharedString>) -> E {
+pub fn target<E: ParentElement>(element: E, test_name: impl Into<SharedString>) -> E {
     #[cfg(test)]
-    {
-        let name = name.into();
-        let mut element = element;
-        element.extend(std::iter::once(probe::probe(name).into_any_element()));
-        element
-    }
-    #[cfg(not(test))]
+    let element = element.child(probe::probe(test_name.into()));
     element
 }
 
 /// An element that opens a panel or a section: its expanded state for assistive technology and,
-/// for tests, the same state as the target `<name> (open)`. One function sets both from one
-/// value, so a test of the target reads the state assistive technology gets (the test platform
-/// builds no accessibility tree to read).
+/// for tests, the same state as the target `<name> (open)`.
 pub fn expanded<E: gpui::StatefulInteractiveElement + ParentElement>(
     element: E,
     name: &str,
@@ -272,19 +273,14 @@ pub fn expanded<E: gpui::StatefulInteractiveElement + ParentElement>(
 /// under `#[cfg(test)]`, so a normal build has no probe child and no copy.
 #[cfg(test)]
 pub(crate) fn shown_text<E: ParentElement>(element: E, words: &str) -> E {
-    let mut element = element;
-    let words = SharedString::from(words.to_owned());
-    element.extend(std::iter::once(probe::text(words).into_any_element()));
-    element
+    element.child(probe::text(words.to_owned().into()))
 }
 
 /// Tests only: mark `element` (a dialog's backdrop) as a layer that covers what was painted
 /// before it, for `shown_text`'s records. Its caller calls it under `#[cfg(test)]`.
 #[cfg(test)]
 pub(crate) fn covered<E: ParentElement>(element: E) -> E {
-    let mut element = element;
-    element.extend(std::iter::once(probe::cover().into_any_element()));
-    element
+    element.child(probe::cover())
 }
 
 /// A window closed: what each part kept for it (layers, rows of tabs, panes, targets, Undo keys,
