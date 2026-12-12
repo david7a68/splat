@@ -213,11 +213,8 @@ pub enum JoinAct {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
     Copy(String),
-    Open(String),
+    Edit(std::path::PathBuf),
 }
-
-/// The link that opens a file in Obsidian.
-pub use crate::design::outcome::obsidian_url as obsidian_link;
 
 /// The name and warning icon of a missing link.
 pub fn missing_text(name: &str) -> String {
@@ -1366,7 +1363,7 @@ impl Reader {
                 .get(id)
                 .map(|draft| Effect::Copy(draft.typed().to_owned())),
             FooterAct::TextCopy(id) => self.held.texts.words_of(campaign.id, *id).map(Effect::Copy),
-            FooterAct::OpenEditor(path) => Some(Effect::Open(obsidian_url(path))),
+            FooterAct::OpenEditor(path) => Some(Effect::Edit(path.clone())),
             _ => None,
         };
         let nav = match press.id {
@@ -1424,8 +1421,6 @@ impl Reader {
 
 /// The line a generated NPC's card copies (`Copy the marker`).
 pub const NAMES_MARKER: &str = crate::lookup::NAMES_MARKER;
-
-pub use crate::design::outcome::file_link;
 
 /// The words of a duplicate note's fault (`DuplicateIdentity`).
 pub fn duplicate_words() -> String {

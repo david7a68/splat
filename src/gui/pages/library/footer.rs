@@ -1,7 +1,6 @@
 //! A Library pane's footer: the typed lines (`design::outcome::plain`) drawn by `kit::messages`,
 //! in the footer's one order. A press carries its line's ticket, so it reaches only the entry its
 //! line showed, and goes to `Library::press_footer`.
-pub(super) use crate::design::outcome::{file_link as file_url, obsidian_url};
 use crate::gui::{SplatRoot, kit};
 use crate::library::LibraryPress;
 use crate::library::model::FooterLine;

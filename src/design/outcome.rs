@@ -1401,8 +1401,8 @@ pub const SHOW_FILE: &str = "Show file";
 /// holds the relative path (`Show file: Sessions/Timeline.md`), so two files of one name are
 /// told apart, and its tip shows the whole path on hover and on keyboard focus. A press opens the
 /// file: no id comes back, and the pane's one press is not used. A file that is gone when the
-/// link is pressed opens nothing: the link is locked and says `This file is no longer there.`
-/// until the file is back.
+/// link is pressed opens nothing: the window names the file and says
+/// `This file is no longer there.` Each press checks the path again.
 ///
 /// `new` checks its paths at run time (rung 5, part test): the root must be absolute and the
 /// relative path plain (no root, no `..`). A line that fails shows its path as given and draws no
@@ -1496,11 +1496,6 @@ fn encoded_path(path: &std::path::Path) -> String {
 /// The link that opens a file in Obsidian.
 pub fn obsidian_url(path: &std::path::Path) -> String {
     format!("obsidian://open?path={}", encoded_path(path))
-}
-
-/// The file link used by Show file in the Library and the World reader.
-pub fn file_link(path: &std::path::Path) -> String {
-    format!("file://{}", encoded_path(path))
 }
 
 /// The `file:` URL of an absolute path, by the platform's rules (`url::Url::from_file_path`: a

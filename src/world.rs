@@ -37,7 +37,7 @@ use crate::{
         self,
         outcome::{
             Choice, Fault, FaultMessage, KeptOutcome, MessageChoice, Messages, Notice, Outcome,
-            PaneFrame, Said, Sentence, Severity, UndoStep, Verb, obsidian_url,
+            PaneFrame, Said, Sentence, Severity, UndoStep, Verb,
         },
         reader as style,
     },
@@ -8231,7 +8231,7 @@ mod tests {
     #[test]
     fn obsidian_paths_encode_query_characters_spaces_and_unicode() {
         assert_eq!(
-            obsidian_url(Path::new("/vault/A & B/#é?.md")),
+            design::outcome::obsidian_url(Path::new("/vault/A & B/#é?.md")),
             "obsidian://open?path=/vault/A%20%26%20B/%23%C3%A9%3F.md"
         );
     }
