@@ -46,6 +46,11 @@ impl Sessions {
             Some(SessionPlace::AddTo(session)) => EventTarget::Chosen(*session),
             Some(SessionPlace::Resume(place)) => EventTarget::Playing(place.session),
         };
+        self.remember(choice);
+        self.target(target);
+    }
+
+    fn remember(&mut self, choice: Option<SessionPlace>) {
         if let Some(campaign) = &self.campaign {
             if let Some(choice) = choice {
                 self.places.insert(campaign.id, choice);
@@ -53,7 +58,6 @@ impl Sessions {
                 self.places.remove(&campaign.id);
             }
         }
-        self.target(target);
     }
 
     pub(super) fn target(&mut self, target: EventTarget) {
@@ -115,11 +119,14 @@ impl Sessions {
         if self.resume_offer() != Some(offer) {
             return;
         }
-        // Dismissing yesterday’s only note must not make it the destination.
-        if self.events_to == EventTarget::Latest && self.current().is_none() {
-            self.choose(Some(SessionPlace::AddTo(None)));
-        } else if let Some(campaign) = &self.campaign {
-            self.places.remove(&campaign.id);
+        // Preserve the destination after play, even if a fight owns it for now.
+        let next = self
+            .latest_destination()
+            .is_none()
+            .then_some(SessionPlace::AddTo(None));
+        self.remember(next);
+        if self.events_to == EventTarget::Latest {
+            self.target(self.after_play());
         }
     }
 

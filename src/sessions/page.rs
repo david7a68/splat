@@ -2652,9 +2652,9 @@ impl Sessions {
         // can still take its first one.
         if self.events_to == EventTarget::Latest
             && self.play_lock().is_some()
-            && let Some(id) = self.current()
+            && !self.notes.is_empty()
         {
-            self.target(EventTarget::WhileLive(Some(id)));
+            self.target(EventTarget::WhileLive(self.current()));
         }
         self.timeline_links = None;
         let notes = self.folder_read.notes().to_vec();
@@ -2898,6 +2898,10 @@ impl Sessions {
                 return present.then_some(id);
             }
         }
+        self.latest_destination()
+    }
+
+    fn latest_destination(&self) -> Option<Uuid> {
         let newest = self.notes.first()?;
         // Yesterday's interrupted game is an offer, even if it is still the newest.
         if self

@@ -8448,6 +8448,41 @@ fn resume_play_stays_in_its_campaign_and_respects_live_owners() {
         Some(Some(station))
     );
 
+    let yesterday = |name: &str| {
+        let mut shell = Shell::new(name, Seed::Campaign);
+        new_session_on_page(&mut shell, "Lanterns");
+        shell.click("Details");
+        shell.replace_in("Date", "2025-12-31");
+        shell.click_through(&["Save details", "Play session"]);
+        shell
+    };
+
+    // Dismissing the offer leaves the open fight alone. After Pause, yesterday's
+    // session still needs a deliberate choice before it can take new events.
+    let name = "resume-dismiss-live";
+    let mut shell = yesterday(name);
+    let lanterns = shell.selected_session().unwrap();
+    shell.click("Resume fight");
+    let mut shell = shell.reopen(name);
+    shell.click_through(&["DM screen", "Dismiss"]);
+    assert_eq!(shell.read_app(|app| app.sessions.current()), Some(lanterns));
+    shell.click_through(&["Back to fight", "Run options", "Pause fight"]);
+    if shell.has_target("Close now") {
+        shell.click("Close now");
+    }
+    assert_eq!(shell.read_app(|app| app.sessions.current()), None);
+    let mut shell = shell.reopen(name);
+    assert_eq!(shell.read_app(|app| app.sessions.current()), None);
+
+    // Starting a fight instead of resuming yesterday's session leaves the fight
+    // unassigned, even while the DM prepares the next session.
+    let name = "resume-unassigned";
+    let mut shell = yesterday(name).reopen(name);
+    shell.click("Resume fight");
+    assert_eq!(shell.read_app(|app| app.sessions.current()), None);
+    new_session_on_page(&mut shell, "Tomorrow");
+    assert_eq!(shell.read_app(|app| app.sessions.current()), None);
+
     // A fight begun before any notes existed can still take its first note after a restart.
     let name = "resume-first-note";
     let mut shell = Shell::new(name, Seed::Campaign);
