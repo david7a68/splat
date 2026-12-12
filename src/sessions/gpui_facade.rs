@@ -2610,26 +2610,9 @@ impl Sessions {
         }
     }
 
-    /// The fights and groups of `played`'s plan that are still to come, in the plan's order (the
-    /// DM screen's encounter tile): first the fight played last while it may continue
-    /// (`PlanProjection::continues`), then the planned fights still to come
-    /// (`PlanProjection::planned`), then the planned groups (`planned_groups`), each row made
-    /// by the plan's own builder. The plan is the selected session's draft while `played` is
-    /// selected, else its file (`PlayedPlan`): the selection does not change. A file that
-    /// cannot be read, or that two files claim, gives no rows and its fault, which the tile
-    /// names. Worked out once for each change of what it reads (the session, the played note's
-    /// read, the plan's projection, the saved runs, the open run, Arrivals, the plan's open row
-    /// and its group refusal), so a frame with no change copies nothing, searches no list and
-    /// reads no note.
-    pub fn gv_coming(
-        &mut self,
-        played: Uuid,
-        book: &mut Book,
-        plan: &Plan<'_>,
-        index: Option<&crate::lookup::ContentIndex>,
-    ) -> crate::design::memo::Revised<std::sync::Arc<Coming>> {
-        let session = Some(played);
-        let selected = self.selected == session && self.draft.is_some();
+    /// The DM screen and Arrivals use the open draft or the same checked read of tonight's file.
+    pub(super) fn use_played_draft(&mut self, played: Uuid) -> bool {
+        let selected = self.selected == Some(played) && self.draft.is_some();
         if !selected {
             // The played note's files are found, and the note read, only when the played
             // session or the notes list changed.
@@ -2654,6 +2637,29 @@ impl Sessions {
                 });
             }
         }
+        selected
+    }
+
+    /// The fights and groups of `played`'s plan that are still to come, in the plan's order (the
+    /// DM screen's encounter tile): first the fight played last while it may continue
+    /// (`PlanProjection::continues`), then the planned fights still to come
+    /// (`PlanProjection::planned`), then the planned groups (`planned_groups`), each row made
+    /// by the plan's own builder. The plan is the selected session's draft while `played` is
+    /// selected, else its file (`PlayedPlan`): the selection does not change. A file that
+    /// cannot be read, or that two files claim, gives no rows and its fault, which the tile
+    /// names. Worked out once for each change of what it reads (the session, the played note's
+    /// read, the plan's projection, the saved runs, the open run, Arrivals, the plan's open row
+    /// and its group refusal), so a frame with no change copies nothing, searches no list and
+    /// reads no note.
+    pub fn gv_coming(
+        &mut self,
+        played: Uuid,
+        book: &mut Book,
+        plan: &Plan<'_>,
+        index: Option<&crate::lookup::ContentIndex>,
+    ) -> crate::design::memo::Revised<std::sync::Arc<Coming>> {
+        let session = Some(played);
+        let selected = self.use_played_draft(played);
         let (source, revision) = if selected {
             let projection = self.plan_projection(book, session, plan, index);
             (Ok(Some(projection)), self.plan_projection.revision())

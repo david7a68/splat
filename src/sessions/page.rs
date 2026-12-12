@@ -30,8 +30,10 @@ use crate::{
 use splat::content::links::same_name;
 use splat_campaign::file_batch::owned::{self, Owned};
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 use uuid::Uuid;
@@ -885,6 +887,18 @@ impl DeleteAsk {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum TonightRead {
+    Draft(Uuid, u64),
+    Disk(u64),
+}
+
+struct TonightLinks {
+    read: TonightRead,
+    files: design::memo::Revision,
+    groups: Arc<HashSet<Uuid>>,
+}
+
 #[derive(Default)]
 pub struct Sessions {
     /// `<file> is now a separate session.` and its Undo.
@@ -1169,7 +1183,7 @@ pub struct Sessions {
     /// The path of a group to edit in the plan.
     pub wants_group: Option<String>,
     /// What tonight's note links, kept while another session's note is open.
-    tonight_links: Option<(Uuid, u64, Vec<String>)>,
+    tonight_links: Option<TonightLinks>,
     pub wants_back_to_run: bool,
     /// A saved run to open, to read in full.
     pub wants_saved_run: Option<PathBuf>,
@@ -2701,6 +2715,7 @@ impl Sessions {
         }
         // The draft that was open may have saved the played note: it is read again.
         self.played_plan = None;
+        self.tonight_links = None;
         self.selected = session;
         self.caret_to_show = None;
         self.note_scroll_to_top = true;
@@ -4816,11 +4831,8 @@ impl Sessions {
                 draft.edited();
             }
         }
-        if let Some((.., names)) = &mut self.tonight_links {
-            for name in names.iter_mut().filter(|name| same_name(name, old)) {
-                new.clone_into(name);
-            }
-        }
+        // The rename can change the played session's file while another note is open.
+        self.played_plan = None;
         let kept: Vec<String> = self
             .notes
             .iter()
@@ -4836,26 +4848,51 @@ impl Sessions {
         });
     }
 
-    /// The names tonight's note links, for the run. The note on screen gives its words not yet
+    /// The groups tonight's note links, for the run. The note on screen gives its words not yet
     /// saved. Another session's note on screen does not change what tonight's plan holds.
-    pub fn tonight_links(&mut self) -> Vec<String> {
-        let tonight = self.current();
-        if self.selected == tonight
-            && let (Some(id), Some(draft)) = (tonight, &self.draft)
-            && self
-                .tonight_links
-                .as_ref()
-                .is_none_or(|(kept, seen, _)| (*kept, *seen) != (id, draft.revision()))
+    pub fn tonight_groups(
+        &mut self,
+        files: design::memo::Revision,
+        targets: impl FnOnce() -> Arc<plan::Targets>,
+    ) -> Arc<HashSet<Uuid>> {
+        let Some(id) = self.gv_list_playing() else {
+            return Default::default();
+        };
+        let (read, body) = if self.use_played_draft(id) {
+            let draft = self.draft.as_ref().expect("the played draft is open");
+            (
+                TonightRead::Draft(id, draft.revision()),
+                draft.body.as_str(),
+            )
+        } else {
+            let Some(plan) = &self.played_plan else {
+                return Default::default();
+            };
+            let Ok(body) = plan.body() else {
+                return Default::default();
+            };
+            (TonightRead::Disk(plan.revision()), body)
+        };
+        if let Some(kept) = &self.tonight_links
+            && kept.read == read
+            && kept.files == files
         {
-            // Read once per change of the words, outside code blocks (`linked_names_in`): a
-            // fenced example plans no group.
-            let names = super::linked_names_in(draft.body.as_str(), &draft.body.headings());
-            self.tonight_links = Some((id, draft.revision(), names));
+            return kept.groups.clone();
         }
-        self.tonight_links
-            .as_ref()
-            .filter(|(id, ..)| Some(*id) == tonight)
-            .map_or_else(Vec::new, |(.., names)| names.clone())
+        let names = super::linked_names_in(body, &super::headings(body));
+        let targets = targets();
+        let groups = Arc::new(
+            names
+                .iter()
+                .filter_map(|link| targets.one_group(link))
+                .collect(),
+        );
+        self.tonight_links = Some(TonightLinks {
+            read,
+            files,
+            groups: Arc::clone(&groups),
+        });
+        groups
     }
 
     /// Everything the DM wrote, for Lookup. The open note gives the words not yet saved.

@@ -173,6 +173,8 @@ impl Opening {
     }
 }
 
+pub type PlannedGroups = Arc<std::collections::HashSet<Uuid>>;
+
 pub use splat_content_ui::roster::{FaultKind, GroupMember, MemberFault, RunGroup, grouped_number};
 /// A campaign's groups, as one run sorts them.
 #[derive(Debug, Default)]
@@ -191,7 +193,7 @@ pub struct OfferedGroups {
 pub struct ArrivalOffer {
     /// What the rows and the list were made from: the groups' read, the run's encounter and the
     /// plan's group IDs.
-    made: Option<(crate::design::memo::Revision, Option<Uuid>, Vec<Uuid>)>,
+    made: Option<(crate::design::memo::Revision, Option<Uuid>, PlannedGroups)>,
     /// The groups for this encounter.
     own: Vec<Uuid>,
     /// The groups for any encounter that tonight's plan names.
@@ -227,24 +229,23 @@ impl ArrivalOffer {
         groups: Option<&Arc<Vec<Arc<RunGroup>>>>,
         revision: crate::design::memo::Revision,
         source: Option<Uuid>,
-        planned: &[Uuid],
+        planned: &PlannedGroups,
     ) {
-        if self
-            .made
-            .as_ref()
-            .is_some_and(|(at, from, plan)| *at == revision && *from == source && plan == planned)
-        {
+        if self.made.as_ref().is_some_and(|(at, from, plan)| {
+            *at == revision
+                && *from == source
+                && (Arc::ptr_eq(plan, planned) || (plan.is_empty() && planned.is_empty()))
+        }) {
             return;
         }
-        self.made = Some((revision, source, planned.to_vec()));
+        self.made = Some((revision, source, planned.clone()));
         let offered = groups.map_or_else(OfferedGroups::default, |groups| {
             OfferedGroups::of(groups, source)
         });
-        let in_plan: std::collections::HashSet<_> = planned.iter().copied().collect();
         self.planned = offered
             .any
             .iter()
-            .filter(|group| in_plan.contains(&group.id))
+            .filter(|group| planned.contains(&group.id))
             .map(|group| group.id)
             .collect();
         self.own = offered.own.iter().map(|group| group.id).collect();
@@ -769,8 +770,8 @@ pub struct Run {
     pub scale: Option<Arc<crate::difficulty::Scale>>,
     /// The campaign's creatures that can join a fight, once they have been read.
     pub creatures: Option<crate::design::memo::Revised<Arc<Vec<Arc<RunCreature>>>>>,
-    /// The names linked in tonight's plan. Those groups come first in the panel.
-    pub planned: Vec<Uuid>,
+    /// The groups linked in tonight’s plan. These come first in the panel.
+    pub planned: PlannedGroups,
     pub ad_hoc: ad_hoc::AdHoc,
     /// The total typed beside each group in the panel, until it is used.
     pub group_totals: BTreeMap<Uuid, String>,
@@ -1453,7 +1454,7 @@ impl Run {
             groups: None,
             scale: None,
             creatures: None,
-            planned: Vec::new(),
+            planned: Default::default(),
             ad_hoc: ad_hoc::AdHoc::default(),
             group_totals: BTreeMap::new(),
             party: None,
@@ -12743,11 +12744,11 @@ mod tests {
             Some(group.id),
             "a second pick moves the keyboard"
         );
-        run.planned = vec![group.id];
+        run.planned = Arc::new([group.id].into());
         run.keep_arrival_offer();
         assert_eq!(rows(&run), ["In tonight’s plan 1".to_owned(), name.clone()]);
         assert_eq!(run.arrival_offer.picks().count(), 0);
-        run.planned.clear();
+        run.planned = Default::default();
         run.keep_arrival_offer();
         assert!(
             rows(&run).is_empty(),

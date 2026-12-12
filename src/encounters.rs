@@ -3859,8 +3859,6 @@ pub struct Encounters {
     pub saved_for_plan: Option<Result<String, String>>,
     /// A group's old and new name, for the notes that link it.
     pub renamed_group: Option<(String, String)>,
-    /// The groups linked in tonight's plan, for an open run.
-    pub planned_groups: Vec<Uuid>,
     /// The open group draft goes back to the session's plan when it is saved.
     group_in_plan: bool,
     pub wants_session: Option<Uuid>,
@@ -5956,7 +5954,7 @@ impl Encounters {
     }
     /// What the run reads from this page before the Run page draws: the
     /// campaign's creature names, groups, scale and creatures, and tonight's planned groups.
-    pub fn run_reads(&mut self) {
+    pub fn run_reads(&mut self, planned: crate::encounter_run::PlannedGroups) {
         let Some(run) = &mut self.run else {
             return;
         };
@@ -5966,7 +5964,7 @@ impl Encounters {
             run.creatures = Some(snapshot.run_creatures().clone());
             run.party = Some(Arc::clone(snapshot.run_party()));
         }
-        run.planned.clone_from(&self.planned_groups);
+        run.planned = planned;
     }
     /// The DM closed the run on the Run page: it goes, and the list reads its
     /// runs again.

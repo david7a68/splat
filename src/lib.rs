@@ -1397,7 +1397,12 @@ impl Splat {
         if !self.encounters.has_run() {
             return false;
         }
-        self.encounters.run_reads();
+        let planned = self
+            .sessions
+            .tonight_groups(self.encounters.plan_fights_revision(), || {
+                self.encounters.plan_kept().names
+            });
+        self.encounters.run_reads(planned);
         let party = &self.party;
         let copy = self.encounters.run_copy_label();
         if let Some(run) = self.encounters.run_mut() {
@@ -1709,14 +1714,6 @@ impl Splat {
             }
             Some(_) => {}
             None => self.encounters.forget_plan_refusal(),
-        }
-        let links = self.sessions.tonight_links();
-        self.encounters.planned_groups.clear();
-        if !links.is_empty() {
-            let plan = self.encounters.plan_kept();
-            self.encounters
-                .planned_groups
-                .extend(links.iter().filter_map(|link| plan.names.one_group(link)));
         }
         // The editor's way back belongs to its route: leaving the editor another way ends it.
         if self.page != Page::Encounters {

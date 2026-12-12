@@ -4262,6 +4262,56 @@ mod tests {
             page.notice().map(|notice| notice.words.as_str()),
             Some("Bridge Ambush was not removed: its plan line changed. Try again."),
         );
+        page.add_link_to_plan("[[Group|the wolves]]").unwrap();
+        let arrivals = page.tonight_groups(still, || plan.targets.clone());
+        assert_eq!(
+            *arrivals,
+            [groups[0].id].into(),
+            "Arrivals uses the group file"
+        );
+        page.tonight_groups(still, || panic!("a quiet frame resolved the plan again"));
+        let next = crate::design::memo::Revised::new(()).revision();
+        assert!(
+            page.tonight_groups(next, || targets(&fights, &[]))
+                .is_empty(),
+            "a removed group leaves Arrivals"
+        );
+        assert_eq!(
+            page.tonight_groups(still, || plan.targets.clone()),
+            arrivals
+        );
+        let projection = page.plan_projection(&book, Some(note.id), &plan, None);
+        page.remove_planned_group(
+            "Ash Pack".into(),
+            &projection.planned_groups[0],
+            &plan.targets,
+            &book,
+        );
+        assert_eq!(words(&page), changed, "Remove takes only the group path");
+        assert!(
+            page.tonight_groups(still, || plan.targets.clone())
+                .is_empty(),
+            "the edited note ends the cached offer"
+        );
+        let other = plan_note(dir.path(), 2, "Two", "2026-11-02", "Other words.\n");
+        page.selected = Some(other.id);
+        page.draft = Some(Draft::open(&other.path, other.id).unwrap());
+        assert!(
+            page.tonight_groups(still, || plan.targets.clone())
+                .is_empty()
+        );
+        let text = fs::read_to_string(&note.path).unwrap();
+        fs::write(&note.path, format!("{text}\n- [[Group.md|wolves]]\n")).unwrap();
+        page.played_plan
+            .as_mut()
+            .unwrap()
+            .follow_disk(&mut page.played_reads);
+        assert_eq!(
+            page.tonight_groups(still, || plan.targets.clone()),
+            arrivals,
+            "Arrivals follows tonight’s file while another session is open"
+        );
+        assert_eq!(page.selected, Some(other.id));
     }
 
     /// Review of PR 284, finding 1: the mark is one whole comment and nothing else. The DM's
