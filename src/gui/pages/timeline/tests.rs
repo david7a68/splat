@@ -766,18 +766,7 @@ fn an_uncounted_length_says_why_on_hover() {
 /// M0559, M0560: an event opened again, after another, opens its form at its top.
 #[test]
 fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
-    let mut shell = Shell::sized("timeline-long", Seed::Campaign, 1200.0, 640.0);
-    let ids: Vec<String> = shell.update_app(|app| {
-        let book = &mut app.timeline;
-        (0..60)
-            .map(|at| {
-                let id = book.add(Kind::Event, None);
-                book.event_mut(&id).unwrap().title = format!("Stop {at:02}");
-                id
-            })
-            .collect()
-    });
-    shell.click("Timeline");
+    let (mut shell, ids) = long_timeline("timeline-long", size(px(1200.0), px(640.0)));
     let window = shell.size();
     let row = |shell: &mut Shell, at: usize| shell.bounds(&format!("id:timeline-row-{}", ids[at]));
     let last = row(&mut shell, 59).expect("the last event is drawn");
@@ -1193,15 +1182,18 @@ fn long_timeline_of(
     count: usize,
 ) -> (Shell, Vec<String>) {
     let mut shell = Shell::with_size(name, Seed::Campaign, window);
-    let ids: Vec<String> = shell.update_app(|app| {
+    let ids = shell.update_app(|app| {
         let book = &mut app.timeline;
-        (0..count)
-            .map(|at| {
-                let id = book.add(Kind::Event, None);
-                book.event_mut(&id).unwrap().title = format!("Stop {at:02}");
-                id
-            })
-            .collect()
+        let mut ids = Vec::with_capacity(count);
+        // Build the rows together. Book::add would recalculate all days after every row.
+        book.events_mut().extend((0..count).map(|at| {
+            let mut event = crate::timeline::fixture_event();
+            event.title = format!("Stop {at:02}");
+            ids.push(event.id.clone());
+            event
+        }));
+        book.touch();
+        ids
     });
     shell.click("Timeline");
     (shell, ids)
