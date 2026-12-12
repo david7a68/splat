@@ -9,6 +9,7 @@
 //! the rows' heights for the scenes' fold (`Sessions::note_fold_measure`), and the rows' width
 //! for a planned fight's line, which keeps the party's size while the row has room for it.
 use super::{footer, with_plan};
+use crate::gui::pages::timeline::notes;
 use crate::gui::theme::TypeFace;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::lookup::card::Destination;
@@ -310,8 +311,6 @@ pub(super) fn render(
     });
     let rest_blocked = root.app.plan_rest_blocker();
     let footer = footer::lines("plan-footer", &plan_scope(), lines, on_press, cx);
-    let travel = travel_block(root, window, cx);
-    let fight = fight_block(root, last.width, window, cx);
     let scroll = root.pages.sessions.plan.scroll.clone();
     // A new session is for prep: the keyboard starts at the Add strip's Fight.
     let fight_focus = root
@@ -347,7 +346,7 @@ pub(super) fn render(
             icons,
             carry,
         },
-        Opened { travel, fight },
+        root,
         Measures {
             probes: &probes,
             scroll: &scroll,
@@ -394,12 +393,6 @@ fn pane(
         .into_any_element()
 }
 
-/// What the open rows show besides their fields: a journey's checks, a played fight's block.
-struct Opened {
-    travel: Option<(String, AnyElement)>,
-    fight: Option<(String, AnyElement)>,
-}
-
 /// Where the rows write their measures, the plan's scroll, and the rows' width as last measured.
 struct Measures<'a> {
     probes: &'a Rc<RefCell<Probes>>,
@@ -411,11 +404,13 @@ fn body(
     view: PlanView,
     (orders, focus): (Vec<Option<RowOrder>>, Vec<Option<gpui::FocusHandle>>),
     strip: Strip,
-    mut opened: Opened,
+    root: &mut SplatRoot,
     measures: Measures<'_>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let mut travel = travel_block(root, window, cx);
+    let mut fight = fight_block(root, measures.width, window, cx);
     let probes = measures.probes;
     let heading = plan_heading(&view, cx);
     let carry = strip.carry;
@@ -449,21 +444,18 @@ fn body(
             focus: focus.get(at).cloned().flatten(),
         };
         let element = match row {
-            PlanRow::Event(row) => {
-                let block = opened
-                    .travel
+            PlanRow::Event(mut row) => {
+                let block = travel
                     .take_if(|(journey, _)| *journey == row.id)
-                    .or_else(|| opened.fight.take_if(|(event, _)| *event == row.id))
+                    .or_else(|| fight.take_if(|(event, _)| *event == row.id))
                     .map(|(_, block)| block);
-                event_row(
-                    (at, row),
-                    moves,
-                    block,
-                    (probes, at),
-                    &primary_free,
-                    window,
-                    cx,
-                )
+                let details = row.details.take().map(|details| {
+                    (
+                        event_details(root, &row.id, details, block, window, cx),
+                        (probes, at),
+                    )
+                });
+                event_row(row, moves, details, &primary_free, cx)
             }
             PlanRow::Fight(row) => fight_row(
                 row,
@@ -1167,12 +1159,10 @@ fn primary_or_secondary(
 }
 
 fn event_row(
-    (at, row): (usize, EventRow),
+    row: EventRow,
     moves: RowMoves,
-    checks: Option<AnyElement>,
-    probe: (&Rc<RefCell<Probes>>, usize),
+    details: Option<(AnyElement, DetailsProbe<'_>)>,
     primary_free: &std::cell::Cell<bool>,
-    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -1193,7 +1183,7 @@ fn event_row(
         linked,
         reference,
         rolls,
-        details,
+        details: _,
     } = row;
     let lead = kit::IconButton::new(
         id(format!("plan-event-open-{event}")),
@@ -1324,12 +1314,6 @@ fn event_row(
             cx,
         ));
     }
-    let details = details.map(|details| {
-        (
-            event_details(at, &event, details, checks, window, cx),
-            probe,
-        )
-    });
     row_frame(Some(lead), title, Some(second), actions, details)
 }
 
@@ -1395,11 +1379,11 @@ fn travel_block(
 /// The open event's fields: Title and Notes (or a played fight's lines and Where), a long
 /// rest's ruling, and `Timeline`. A journey's checks come first, under its row.
 fn event_details(
-    _at: usize,
+    root: &mut SplatRoot,
     event: &str,
     details: crate::sessions::page::gpui_facade::EventDetails,
     checks: Option<AnyElement>,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let mut column = kit::v_flex().gap(XS);
@@ -1431,18 +1415,16 @@ fn event_details(
                     act(root, PlanAct::EventTitle(event.clone(), words.to_owned()));
                 }))
         };
-        let notes = {
-            let event = event.to_owned();
-            kit::TextEditor::new(id(format!("plan-event-notes-{event}")), details.notes)
-                .name("Notes on this event")
-                .rows(2)
-                .on_change(kit::on_edit(cx, move |root, words: &str| {
-                    act(root, PlanAct::EventNotes(event.clone(), words.to_owned()));
-                }))
-        };
         column = column
             .child(kit::field("Title", None, None, title))
-            .child(kit::field("Notes", None, None, notes));
+            .child(notes::field(
+                root,
+                event,
+                id(format!("plan-event-notes-{event}")),
+                2,
+                window,
+                cx,
+            ));
         if let Some(restores) = details.rest {
             let status = crate::timeline::page::long_rest_status(restores);
             column = column.child(

@@ -3263,6 +3263,12 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
 }
 
 impl NoteHandle {
+    /// Keep this editor while a file or spelling result belongs to it.
+    pub(crate) fn has_results(&self, window: &Window, cx: &App) -> bool {
+        self.0.read(cx).links_state.has_results()
+            || crate::gui::kit::spelling::result(self.0.entity_id(), window, cx) != (None, None)
+    }
+
     /// A note editor's state. `placeholder` shows in the text area while the note is empty.
     pub fn new(placeholder: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> Self {
         let placeholder = placeholder.into();

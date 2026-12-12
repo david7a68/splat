@@ -53,7 +53,7 @@ pub fn fights_that_keep_hp(
 /// show (the Timeline page and a session's plan). The book is not replaced by a reload, and keeps
 /// its stores over a campaign switch (`Book::open`), so a result outlives both pages and shows
 /// again when its campaign does.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TimelineFile(pub PathBuf);
 
 crate::design::results::result_scope!(TimelineFile, 0: Path);
@@ -109,10 +109,10 @@ impl crate::design::results::Kept for Ruling {
 }
 
 /// One event of one book's file: the owner of that event's last act (`EventAct`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OfEvent {
-    file: TimelineFile,
-    id: String,
+    pub file: TimelineFile,
+    pub id: String,
 }
 
 crate::design::results::result_scope!(OfEvent, file.0: Path);
@@ -581,8 +581,7 @@ pub struct Book {
     /// The events by the run they record, made again only when `revision` moves
     /// (`events_by_run`).
     by_run: crate::design::memo::Memo<crate::design::memo::Revision, EventsByRun>,
-    /// The events by name, for the note editor's link picker, made again only when `revision`
-    /// moves and the picker asks (`event_names`).
+    /// The picker reads the shape and titles. Only a title edit invalidates it among word edits.
     names: crate::design::memo::Memo<crate::design::memo::Revision, std::sync::Arc<EventNames>>,
 }
 
@@ -636,9 +635,6 @@ impl From<&str> for SaveError {
     }
 }
 
-/// The events by their names, for the note editor's link picker: one name index made in one walk
-/// of the events, so a search reads the index and never every event. Kept by the book's
-/// revision (`Book::event_names`); a reader holds it weakly, so an old one is freed.
 /// The Timeline's save state. One enum, so a conflict is always an edit not saved; it moves
 /// only by `Edits::after`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -702,12 +698,13 @@ enum FileRead {
     Gone(String),
 }
 
+/// The link picker searches this index. Readers hold it weakly so old indexes can be freed.
 pub struct EventNames {
     names: splat_content::matching::NameList,
     /// Each event's id, name (`Event::label`), day and link (`reference`), in story order.
     events: Vec<EventName>,
     by_id: std::collections::HashMap<String, usize>,
-    /// Which making this is: a new one for each change of the events.
+    /// A fresh number for each new index.
     serial: u64,
 }
 
@@ -759,7 +756,7 @@ impl EventNames {
         }
     }
 
-    /// Changes whenever the events can have changed.
+    /// Changes whenever event names, links or order can have changed.
     pub fn serial(&self) -> u64 {
         self.serial
     }
@@ -1255,6 +1252,14 @@ impl Book {
         TimelineFile(self.path.clone().unwrap_or_default())
     }
 
+    /// The owner of an event's results in either view.
+    pub fn of_event(&self, id: &str) -> OfEvent {
+        OfEvent {
+            file: self.file(),
+            id: id.to_owned(),
+        }
+    }
+
     /// Events from the file, or merged with it, replace the ones in memory. A change there to
     /// the removal's own session (its event back from outside, say) ends it, as an edit does.
     fn accept_events(&mut self, events: Vec<Event>) {
@@ -1294,10 +1299,7 @@ impl Book {
         let event = self.events[at].clone();
         let label = event.label(self.shape().days()[at]);
         Some(self.results.acts.record_ticketed(EventAct {
-            owner: OfEvent {
-                file: self.file(),
-                id: id.to_owned(),
-            },
+            owner: self.of_event(id),
             event,
             label,
             what,
@@ -1872,12 +1874,12 @@ impl Book {
             return true;
         }
         // An edit is the next act on the event: its last act ends.
-        self.results.acts.owner_changed(&OfEvent {
-            file: self.file(),
-            id: id.to_owned(),
-        });
+        self.results.acts.owner_changed(&self.of_event(id));
         if words_only(&before, after) {
             let title = before.title != after.title;
+            if title {
+                self.names.forget();
+            }
             self.touch_words(WordEdit {
                 at,
                 road: title && after.kind == Kind::Travel,
@@ -1915,15 +1917,15 @@ impl Book {
         }
     }
 
-    /// The events by name, for the link picker: made again only when the events changed.
     /// The events' name index when it is made for the events now; `None` else. O(1): a draw
     /// reads it, and only the link picker's search makes it (`event_names`).
     pub fn event_names_made(&self) -> Option<std::sync::Arc<EventNames>> {
-        self.names.get(self.revision()).cloned()
+        self.names.get(self.shape_revision()).cloned()
     }
 
+    /// A new index only after a change to the shape or a title (`edit_event`).
     pub fn event_names(&mut self) -> std::sync::Arc<EventNames> {
-        let revision = self.revision();
+        let revision = self.shape_revision();
         let events = &self.events;
         self.names
             .get_or(revision, || std::sync::Arc::new(EventNames::new(events)))
@@ -2776,6 +2778,11 @@ mod tests {
         splat_design::frame_clock::set(12.5);
         book.poll(&ctx);
         assert_eq!(read().len(), 22);
+
+        let names = book.event_names();
+        book.edit_event(&id, |event| event.title = "Ford".into());
+        assert_eq!(names.find("Ford", 1).1, 0);
+        assert_eq!(book.event_names().find("Ford", 1).1, 1);
     }
 
     #[test]

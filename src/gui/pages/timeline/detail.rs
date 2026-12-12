@@ -1,6 +1,6 @@
 //! The event header keeps the source session, Copy link, save state and menu with the title.
 //! Session, Where and Notes precede timing and encounter checks in the scrolling form.
-use super::checks;
+use super::{checks, notes};
 use crate::gui::theme::{
     Density, FORM_WIDTH, ICON_SLOT, L, M, READER_MEASURE, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS,
     colors,
@@ -391,6 +391,7 @@ fn form(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
+    let notes = notes::field(root, id, part(id, "notes"), 3, window, cx);
     let book = &root.app.timeline;
     let event = &book.events()[index];
     let starts = book.shape().starts()[index];
@@ -405,19 +406,7 @@ fn form(
     } else {
         form.child(session).child(place)
     };
-    let owner = id.to_owned();
-    form = form.child(kit::field(
-        "Notes",
-        None,
-        None,
-        kit::TextEditor::new(part(id, "notes"), event.notes.clone())
-            .name("Notes on this event")
-            .rows(3)
-            .on_change(kit::on_edit(cx, move |root, words: &str| {
-                let words = words.to_owned();
-                edit(root, &owner, |event| event.notes = words);
-            })),
-    ));
+    form = form.child(notes);
     if !event.result.is_empty() {
         let open = event.run.is_some() && event.run == root.app.timeline_page.open_run;
         form = form.child(kit::field(
