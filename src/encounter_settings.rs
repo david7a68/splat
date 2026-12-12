@@ -1,6 +1,6 @@
 //! Campaign combat folders and the selected rules.
 use crate::{
-    content_workspace::{CampaignDocument, Catalogue, EntryRef},
+    content_workspace::{CampaignDocument, Catalogue, Closure, EntryRef},
     library::note_path,
     persistence::Campaign,
 };
@@ -280,17 +280,20 @@ impl Rules {
 }
 impl Options {
     pub fn load(campaign: &Campaign, catalogue: &Catalogue) -> Result<Self, String> {
-        Self::from_document(campaign, catalogue, &CampaignDocument::load(campaign)?)
+        let document = CampaignDocument::load(campaign)?;
+        let closure = catalogue.closure(&document.selections, campaign.id);
+        Self::from_document(campaign, catalogue, &document, &closure)
     }
 
     pub(crate) fn from_document(
         campaign: &Campaign,
         catalogue: &Catalogue,
         document: &CampaignDocument,
+        closure: &Closure,
     ) -> Result<Self, String> {
         let mut entry = Entry::parse(&document.path, &document.text)?;
         splat::content::list_formats::resolve(&mut entry, catalogue.links(), &document.text);
-        Self::read(&entry, campaign, catalogue, document)
+        Self::read(&entry, campaign, catalogue, closure)
     }
 
     /// The options in the campaign's entry, once its links are resolved. A saved choice that
@@ -299,7 +302,7 @@ impl Options {
         entry: &Entry,
         campaign: &Campaign,
         catalogue: &Catalogue,
-        document: &CampaignDocument,
+        closure: &Closure,
     ) -> Result<Self, String> {
         let folder = match entry
             .fields
@@ -360,8 +363,8 @@ impl Options {
                 return Err("Unsupported initiative group order.".into());
             }
         }
-        result.rules.inspiration_rules = inspiration_rules(campaign, catalogue, document);
-        result.rules.house_rules = house_rule_notes(campaign, catalogue, document);
+        result.rules.inspiration_rules = inspiration_rules(campaign, catalogue, closure);
+        result.rules.house_rules = house_rule_notes(campaign, catalogue, closure);
         result.rules.in_play =
             splat_campaign::trackers::read_in_play(entry.fields.get("splat_in_play"))?;
         result.rules.weigh_for = read_weigh_for(&entry.fields);
@@ -881,9 +884,9 @@ pub fn undo_made_rule(made: &MadeRule) -> Result<(), String> {
 fn house_rule_notes(
     campaign: &Campaign,
     catalogue: &Catalogue,
-    document: &CampaignDocument,
+    closure: &Closure,
 ) -> Vec<(Uuid, String)> {
-    let mut notes: Vec<_> = rules_in_use(campaign, catalogue, document)
+    let mut notes: Vec<_> = rules_in_use(campaign, catalogue, closure)
         .filter(|(_, _, entry)| splat_campaign::trackers::is_house_rule_note(entry))
         .map(|(id, _, entry)| (id, entry.name.clone()))
         .collect();
@@ -896,9 +899,8 @@ fn house_rule_notes(
 fn rules_in_use<'a>(
     campaign: &'a Campaign,
     catalogue: &'a Catalogue,
-    document: &CampaignDocument,
+    closure: &'a Closure,
 ) -> impl Iterator<Item = (Uuid, bool, &'a Entry)> {
-    let closure = catalogue.closure(&document.selections, campaign.id);
     catalogue.entries.iter().filter_map(move |(id, e)| {
         let own = e.private && e.owner == campaign.id;
         (own || closure.direct.contains(id) || closure.required.contains_key(id))
@@ -911,10 +913,10 @@ fn rules_in_use<'a>(
 fn contract_rules<'a>(
     campaign: &'a Campaign,
     catalogue: &'a Catalogue,
-    document: &CampaignDocument,
+    closure: &'a Closure,
     contracts: &'a [&str],
 ) -> impl Iterator<Item = (Uuid, bool, &'a Entry, &'a Value)> {
-    rules_in_use(campaign, catalogue, document).filter_map(|(id, own, entry)| {
+    rules_in_use(campaign, catalogue, closure).filter_map(|(id, own, entry)| {
         if !contracts.contains(&entry.fields.rule_implementation()?.trim()) {
             return None;
         }
@@ -927,16 +929,12 @@ fn contract_rules<'a>(
 pub fn xp_budgets(
     campaign: &Campaign,
     catalogue: &Catalogue,
-    document: &CampaignDocument,
+    closure: &Closure,
 ) -> Option<crate::difficulty::Budgets> {
-    let tables: Vec<_> = contract_rules(
-        campaign,
-        catalogue,
-        document,
-        &[crate::difficulty::CONTRACT],
-    )
-    .filter_map(|(_, own, _, rule)| Some((own, crate::difficulty::Budgets::of_rule(rule)?)))
-    .collect();
+    let tables: Vec<_> =
+        contract_rules(campaign, catalogue, closure, &[crate::difficulty::CONTRACT])
+            .filter_map(|(_, own, _, rule)| Some((own, crate::difficulty::Budgets::of_rule(rule)?)))
+            .collect();
     let only = |own_only: bool| {
         let mut found = tables.iter().filter(|(own, _)| *own || !own_only);
         match (found.next(), found.next()) {
@@ -951,13 +949,13 @@ pub fn xp_budgets(
 fn inspiration_rules(
     campaign: &Campaign,
     catalogue: &Catalogue,
-    document: &CampaignDocument,
+    closure: &Closure,
 ) -> Vec<InspirationRule> {
     let contracts = [
         inspiration::REROLL_CONTRACT,
         inspiration::ADVANTAGE_CONTRACT,
     ];
-    let mut rules: Vec<_> = contract_rules(campaign, catalogue, document, &contracts)
+    let mut rules: Vec<_> = contract_rules(campaign, catalogue, closure, &contracts)
         .filter_map(|(id, _, entry, rule)| {
             let effect = Inspiration::from_rule(rule)?.ok()?;
             Some(InspirationRule {
@@ -1063,7 +1061,8 @@ mod tests {
         entry
             .fields
             .insert("splat_rule_choices".into(), choices.into());
-        let read = Options::read(&entry, &campaign, &catalogue, &document)
+        let closure = catalogue.closure(&document.selections, campaign.id);
+        let read = Options::read(&entry, &campaign, &catalogue, &closure)
             .expect("a choice that is gone does not stop the load")
             .rules;
         assert_eq!(read.inspiration_choice, None);
@@ -1111,7 +1110,8 @@ mod tests {
         let budgets = || {
             let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
             let document = CampaignDocument::load(&campaign).unwrap();
-            xp_budgets(&campaign, &catalogue, &document)
+            let closure = catalogue.closure(&document.selections, campaign.id);
+            xp_budgets(&campaign, &catalogue, &closure)
         };
         let party = |budgets| crate::difficulty::Scale {
             budgets,

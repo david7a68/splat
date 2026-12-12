@@ -3502,6 +3502,16 @@ fn problem_note(
 }
 
 pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
+    let mut notes = source_notes(module)?;
+    notes.sort_by_cached_key(|n| natural_key(n.name()));
+    Ok(Loaded {
+        notes: notes.into(),
+        ..Default::default()
+    })
+}
+
+// A combined catalogue sorts once, after all its sources have arrived.
+fn source_notes(module: Option<&Module>) -> Result<Vec<Note>, String> {
     let mut notes = Vec::new();
     if let Some(module) = module {
         let path = module
@@ -3567,16 +3577,15 @@ pub fn load(module: Option<&Module>) -> Result<Loaded, String> {
             ));
         }
     }
-    notes.sort_by_cached_key(|n| natural_key(n.name()));
-    Ok(Loaded {
-        notes: notes.into(),
-        ..Default::default()
-    })
+    Ok(notes)
 }
 
 /// The whole catalogue: built-in, every package, and the active campaign's own entries.
 pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loaded, String> {
-    let mut all = load(None)?;
+    let mut all = Loaded {
+        notes: source_notes(None)?.into(),
+        ..Default::default()
+    };
     all.owners = modules
         .iter()
         .cloned()
@@ -3596,10 +3605,8 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
             all.load_errors
                 .push((key.clone(), format!("{name}: {error}")));
         }
-        match load(Some(module)) {
-            Ok(package) => {
-                all.notes.0.extend(package.notes.0);
-            }
+        match source_notes(Some(module)) {
+            Ok(notes) => all.notes.0.extend(notes),
             Err(error) => all.load_errors.push((key, format!("{name}: {error}"))),
         }
     }

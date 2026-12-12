@@ -254,6 +254,9 @@ impl EntitySnapshot {
         }
         let mut archived = Vec::new();
         for _ in 0..ATTEMPTS {
+            #[cfg(feature = "test-support")]
+            let saving = campaign_package::saving_to(campaign, destinations);
+            #[cfg(not(feature = "test-support"))]
             let saving = campaign_package::saving();
             let manifest = campaign_package::Manifest::read(&saving, campaign)?;
             let plan = self.plan(campaign, destinations, on_edits, manifest)?;

@@ -269,6 +269,11 @@ pub fn tables_in<'a>(notes: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec
 /// to a note as `[[…]]`. A note in the campaign's index has its links as Markdown links.
 type Headed = (Option<String>, MarkedTable, Vec<Vec<String>>);
 fn marked_tables_under_headings(body: &str) -> Vec<Headed> {
+    // Only a literal HTML comment can supply the marker. An unmarked
+    // table can be offered for marking but never enters this list.
+    if !body.contains(ROLLS_MARKER) {
+        return Vec::new();
+    }
     let mut found = Vec::new();
     let mut marker = None;
     let mut rows: Option<Vec<Vec<String>>> = None;
