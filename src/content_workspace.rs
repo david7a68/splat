@@ -9,7 +9,7 @@ use splat::character::campaign_package;
 pub use splat::content::patch_fields;
 use splat::content::{self, Entry, Reference, uses::UseTarget};
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
@@ -694,12 +694,17 @@ pub fn choose_in_campaign(
 }
 
 pub fn builtin_manifest() -> Entry {
-    let bytes = content::builtin::source_file("Package.md").expect("bundled manifest");
-    Entry::parse(
-        "Package.md",
-        std::str::from_utf8(bytes).expect("UTF-8 manifest"),
-    )
-    .expect("valid manifest")
+    static BUILTIN: std::sync::OnceLock<Entry> = std::sync::OnceLock::new();
+    BUILTIN
+        .get_or_init(|| {
+            let bytes = content::builtin::source_file("Package.md").expect("bundled manifest");
+            Entry::parse(
+                "Package.md",
+                std::str::from_utf8(bytes).expect("UTF-8 manifest"),
+            )
+            .expect("valid manifest")
+        })
+        .clone()
 }
 
 /// Where an import can route definitions for the campaign in this folder. A campaign that cannot
@@ -1446,12 +1451,16 @@ impl Catalogue {
             .map_or_else(|| "Package".to_owned(), |module| module.name.clone())
     }
     pub fn resolve(&self, reference: &Reference) -> Result<Uuid, String> {
-        let id = match reference {
-            Reference::Id(id) => Some(*id),
-            Reference::Key(key) => self.keys.get(key).copied(),
-        };
-        id.filter(|id| self.entries.contains_key(id))
+        self.resolved_entry(reference)
+            .map(|(id, _)| id)
             .ok_or_else(|| format!("Unavailable content: {reference}"))
+    }
+    fn resolved_entry(&self, reference: &Reference) -> Option<(Uuid, &IndexedEntry)> {
+        let id = match reference {
+            Reference::Id(id) => id,
+            Reference::Key(key) => self.keys.get(key)?,
+        };
+        Some((*id, self.entries.get(id)?))
     }
     /// The file to open for repair. Built-in entries have no file on disk.
     pub fn file_path_of(&self, id: Uuid) -> Option<&Path> {
@@ -1950,15 +1959,10 @@ impl Catalogue {
             else {
                 continue;
             };
-            for dep in references.iter().filter_map(|r| self.resolve(r).ok()) {
-                if !result.direct.contains(&dep) {
-                    result
-                        .required
-                        .entry(dep)
-                        .or_default()
-                        .insert(format!("{} ({})", entry.name, entry.path));
-                }
-                queue.push_back(dep);
+            for (dep, _) in references.iter().filter_map(|r| self.resolved_entry(r)) {
+                result.require(dep, &mut queue, || {
+                    format!("{} ({})", entry.name, entry.path)
+                });
             }
         }
         queue.extend(
@@ -1967,40 +1971,38 @@ impl Catalogue {
                 .filter(|(_, e)| e.private && e.owner == campaign)
                 .map(|(id, _)| *id),
         );
-        let mut visited = BTreeSet::new();
+        // Only the campaign's own entries can be queued twice, as both roots and dependencies.
+        let mut visited_private = HashSet::new();
+        let mut groups = BTreeSet::new();
         // One issue for each thing that is missing, however many entries need it.
         let mut missing_packages = BTreeSet::new();
         let mut missing_entries = BTreeMap::<String, MissingDependency>::new();
         while let Some(id) = queue.pop_front() {
-            if !visited.insert(id) {
+            let entry = &self.entries[&id];
+            if entry.private && !visited_private.insert(id) {
                 continue;
             }
-            let entry = &self.entries[&id];
+            if entry.entry.kind == "rule_group" {
+                groups.insert(id);
+            }
             match content::required_references(&entry.entry) {
                 content::Requirements::Unknown(e) => {
                     result.errors.push(format!("{}: {e}", entry.entry.name));
                 }
                 content::Requirements::Known(refs) => {
                     for reference in refs {
-                        match self.resolve(&reference) {
-                            Ok(dep) => {
-                                if !entry.private && self.entries[&dep].private {
+                        match self.resolved_entry(&reference) {
+                            Some((dep, target)) => {
+                                if !entry.private && target.private {
                                     result.errors.push(format!(
                                         "{} requires private campaign content: {}",
-                                        entry.entry.name, self.entries[&dep].entry.name
+                                        entry.entry.name, target.entry.name
                                     ));
                                     continue;
                                 }
-                                if !result.direct.contains(&dep) {
-                                    result
-                                        .required
-                                        .entry(dep)
-                                        .or_insert_with(BTreeSet::new)
-                                        .insert(entry.entry.name.clone());
-                                }
-                                queue.push_back(dep);
+                                result.require(dep, &mut queue, || entry.entry.name.clone());
                             }
-                            Err(_) => match self.missing_package(&reference) {
+                            None => match self.missing_package(&reference) {
                                 Some(package) => {
                                     missing_packages.insert(package);
                                 }
@@ -2092,8 +2094,8 @@ impl Catalogue {
                 content::required_references(&cat.entries[&id].entry)
             {
                 for r in refs {
-                    if let Ok(dep) = cat.resolve(&r)
-                        && cat.entries[&dep].entry.kind == "rule_group"
+                    if let Some((dep, target)) = cat.resolved_entry(&r)
+                        && target.entry.kind == "rule_group"
                         && visit(cat, dep, active, done)
                     {
                         return true;
@@ -2105,11 +2107,8 @@ impl Catalogue {
             false
         }
         let mut done = BTreeSet::new();
-        for id in visited
-            .iter()
-            .filter(|id| self.entries[id].entry.kind == "rule_group")
-        {
-            if visit(self, *id, &mut BTreeSet::new(), &mut done) {
+        for id in groups {
+            if visit(self, id, &mut BTreeSet::new(), &mut done) {
                 result
                     .errors
                     .push("Rule-group dependency cycle. Repair the group references.".into());
@@ -2125,6 +2124,22 @@ pub struct Closure {
     pub direct: BTreeSet<Uuid>,
     pub required: BTreeMap<Uuid, BTreeSet<String>>,
     pub errors: Vec<String>,
+}
+
+impl Closure {
+    // The direct entries start the queue. Add each other dependency at its first
+    // mention, but keep every reason it was needed.
+    fn require(&mut self, id: Uuid, queue: &mut VecDeque<Uuid>, reason: impl FnOnce() -> String) {
+        if !self.direct.contains(&id) {
+            self.required
+                .entry(id)
+                .or_insert_with(|| {
+                    queue.push_back(id);
+                    BTreeSet::new()
+                })
+                .insert(reason());
+        }
+    }
 }
 
 /// The campaign's folder as a load reads it. Saved formats advance once: the load converts each

@@ -3090,10 +3090,11 @@ impl Snapshot {
             .collect();
         creatures.extend(npcs);
         creatures.sort_by_key(|c| (!c.party, c.name.to_lowercase(), c.origin, c.id));
-        let options =
-            crate::encounter_settings::Options::from_document(campaign, &catalogue, &document)?;
+        let options = crate::encounter_settings::Options::from_document(
+            campaign, &catalogue, &document, &closure,
+        )?;
         let scale = crate::difficulty::Scale {
-            budgets: crate::encounter_settings::xp_budgets(campaign, &catalogue, &document),
+            budgets: crate::encounter_settings::xp_budgets(campaign, &catalogue, &closure),
             party: campaign_party(campaign, &catalogue, &creatures),
             stated: options.rules.weigh_for,
         };

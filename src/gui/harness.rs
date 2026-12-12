@@ -879,9 +879,8 @@ impl Shell {
         &mut self,
         update: impl FnOnce(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) -> R,
     ) -> R {
-        let result = self.update_root(update);
-        self.after_action();
-        result
+        let root = self.root.clone();
+        self.in_window(|window, cx| root.update(cx, |root, cx| update(root, window, cx)))
     }
 
     /// Change the root's state in the window, and nothing more.
@@ -900,11 +899,13 @@ impl Shell {
     /// Act in the window as an event does, with no entity held (a kit handle's own act, which
     /// may update the root), then settle. Nothing draws while `act` runs.
     pub(crate) fn in_window<R>(&mut self, act: impl FnOnce(&mut Window, &mut App) -> R) -> R {
-        let result = self
+        let (result, sent) = self
             .cx
-            .update_window(self.window, |_, window, cx| act(window, cx))
+            .update_window(self.window, |_, window, cx| {
+                (act(window, cx), FRAMES.get().drawn)
+            })
             .expect("the window");
-        self.after_action();
+        self.after_dispatch(sent);
         result
     }
 
@@ -1125,6 +1126,15 @@ impl Shell {
             .expect("the window")
     }
 
+    fn after_dispatch(&mut self, sent: u64) {
+        self.finish_frames(Settle::Input { sent, typing: None });
+    }
+
+    fn send_and_settle(&mut self, input: PlatformInput) {
+        let sent = self.dispatch(input);
+        self.after_dispatch(sent);
+    }
+
     /// Press at a place in the window, then settle.
     pub(crate) fn click_at(&mut self, position: gpui::Point<Pixels>) {
         self.click_at_with(position, Modifiers::default());
@@ -1145,8 +1155,7 @@ impl Shell {
         let [down, up] = pointer::click(position, button, modifiers, 1);
         self.dispatch(down);
         self.cx.run_until_parked();
-        let sent = self.dispatch(up);
-        self.finish_frames(Settle::Input { sent, typing: None });
+        self.send_and_settle(up);
     }
 
     /// Files from another program dropped at `at` (`ExternalPaths`), as the platform sends a
@@ -1179,8 +1188,7 @@ impl Shell {
     }
 
     fn file_drop(&mut self, event: gpui::FileDropEvent) {
-        self.dispatch(PlatformInput::FileDrop(event));
-        self.after_action();
+        self.send_and_settle(PlatformInput::FileDrop(event));
     }
 
     /// Press at `from`, move to `to` in a few steps with the button held, and let go (a splitter's
@@ -1222,36 +1230,31 @@ impl Shell {
     /// a frame; the wheel among them; a change of the app's own between two: `Batched`),
     /// then settle.
     pub(crate) fn pointer_batch<E: Into<Batched>>(&mut self, events: Vec<E>) {
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                for part in events {
-                    match part.into() {
-                        Batched::Input(input) => {
-                            window.dispatch_event(input, cx);
-                        }
-                        Batched::Then(change) => change(window, cx),
+        self.in_window(|window, cx| {
+            for part in events {
+                match part.into() {
+                    Batched::Input(input) => {
+                        window.dispatch_event(input, cx);
                     }
+                    Batched::Then(change) => change(window, cx),
                 }
-            })
-            .expect("the window");
-        self.after_action();
+            }
+        });
     }
 
     /// One part of a press with `modifiers` held, then settle: the button goes down at `at`
     /// (`MouseInput::Down`), the pointer moves to `at` with it held (`Move`), leaves the window
     /// (`Exit`), or the button comes up at `at` (`Up`). A test splits a click this way to change things between its parts.
     pub(crate) fn mouse(&mut self, part: MouseInput, at: Point<Pixels>, modifiers: Modifiers) {
-        self.dispatch(part.event(at, modifiers, MouseButton::Left));
-        self.after_action();
+        self.send_and_settle(part.event(at, modifiers, MouseButton::Left));
     }
 
     /// The `count`th press of a quick series (a double press is 2) at `at`: the button goes down
     /// and up with that click count, then settle.
     pub(crate) fn click_at_count(&mut self, at: Point<Pixels>, count: usize) {
-        for input in pointer::click(at, MouseButton::Left, Modifiers::default(), count) {
-            self.dispatch(input);
-        }
-        self.after_action();
+        let [down, up] = pointer::click(at, MouseButton::Left, Modifiers::default(), count);
+        self.dispatch(down);
+        self.send_and_settle(up);
     }
 
     /// Press the right button (down and up) on the middle of the target `name`, scrolled into
@@ -1259,8 +1262,7 @@ impl Shell {
     pub(crate) fn right_click(&mut self, name: &str) {
         let at = self.scroll_into_view(name);
         for input in pointer::click(at, MouseButton::Right, Modifiers::default(), 1) {
-            self.dispatch(input);
-            self.after_action();
+            self.send_and_settle(input);
         }
     }
 
@@ -1309,8 +1311,7 @@ impl Shell {
             modifiers,
             ..Default::default()
         });
-        self.dispatch(input);
-        self.after_action();
+        self.send_and_settle(input);
     }
 
     fn key(&self, text: &str) -> Keystroke {
@@ -1365,26 +1366,23 @@ impl Shell {
             keystroke: keystroke.clone(),
         });
         let root = self.root.clone();
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                root.update(cx, |root, cx| update(root, window, cx));
-                window.dispatch_keystroke(keystroke, cx);
-                window.dispatch_event(up, cx);
-            })
-            .expect("the window");
-        self.after_action();
+        self.in_window(|window, cx| {
+            root.update(cx, |root, cx| update(root, window, cx));
+            window.dispatch_keystroke(keystroke, cx);
+            window.dispatch_event(up, cx);
+        });
     }
 
     /// Put the key `keystroke` down (as GPUI writes it), without letting it up, then settle.
     pub(crate) fn key_down(&mut self, keystroke: &str) {
-        self.dispatch_key(self.key(keystroke));
-        self.after_action();
+        let sent = self.dispatch_key(self.key(keystroke));
+        self.after_dispatch(sent);
     }
 
     /// Let the key `keystroke` up (the end of `key_down`), then settle.
     pub(crate) fn key_up(&mut self, keystroke: &str) {
-        self.release_key(self.key(keystroke));
-        self.after_action();
+        let sent = self.release_key(self.key(keystroke));
+        self.after_dispatch(sent);
     }
 
     /// Type words into the focused field, one character at a time.

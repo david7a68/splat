@@ -1829,8 +1829,22 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
     // Small folders are often already being read on a worker. Avoid a round
     // trip through the shared pool for a handful of notes. Keep traversal order.
     let parse = |(path, text): &(&String, &Arc<str>)| {
-        let source = SharedText::from(Arc::clone(text));
-        Entry::read_text(path, text, Some(&source))
+        let read = || {
+            let source = SharedText::from(Arc::clone(text));
+            Entry::read_text(path, text, Some(&source))
+        };
+        #[cfg(not(feature = "test-support"))]
+        {
+            read()
+        }
+        #[cfg(feature = "test-support")]
+        {
+            // Each test has its own files. Share only the parse of the
+            // same relative path and bytes, before resolving any links.
+            static RECENT: crate::memo::Memo<Result<Entry, Failed>> = crate::memo::Memo::new(128);
+            work::entry_work(work::EntryWork::Compare);
+            RECENT.get_or(&[path.as_bytes(), text.as_bytes()], read)
+        }
     };
     let parsed: Vec<_> = if files.len() < 32 {
         files.iter().map(parse).collect()
@@ -1982,8 +1996,14 @@ mod read_cache {
     pub(super) fn keep(key: Key, folder: Arc<Folder>) {
         if let Ok(mut cache) = CACHE.lock() {
             let cache = cache.get_or_insert_with(HashMap::new);
-            if cache.len() >= LIMIT && !cache.contains_key(&key) {
-                cache.clear();
+            if cache.len() >= LIMIT
+                && !cache.contains_key(&key)
+                && let Some(oldest) = cache
+                    .iter()
+                    .min_by_key(|(_, folder)| folder.generation)
+                    .map(|(key, _)| key.clone())
+            {
+                cache.remove(&oldest);
             }
             cache.insert(key, folder);
         }
