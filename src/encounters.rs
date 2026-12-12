@@ -11174,6 +11174,10 @@ mod tests {
             saved.downed.is_empty() && saved.standing.is_empty(),
             "no neutral award or unknown XP in session rewards"
         );
+        assert_eq!(run.state.participants[0].hp(), Some(0));
+        let line = "XP 0 · no foe at 0 HP";
+        assert_eq!(run.rewards().xp_words(), line);
+        assert_eq!(saved.xp_line(), (line.to_owned(), 0, 0));
         drop(run);
         page.draft = None;
         page.snapshot = Some(Snapshot::load(&campaign, &[]).unwrap());

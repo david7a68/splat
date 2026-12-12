@@ -11687,7 +11687,7 @@ mod tests {
             (
                 vec![],
                 vec![Some(200); 3],
-                ("XP 0 · no creature at 0 HP · 3 still stood (XP 600)", 0),
+                ("XP 0 · no foe at 0 HP · 3 still stood (XP 600)", 0),
             ),
         ] {
             let awards = loot::Rewards {
@@ -12796,6 +12796,7 @@ mod tests {
         );
         let dir = tempfile::tempdir().unwrap();
         let campaign = stored(&mut run, dir.path());
+        run.play(Command::AddGroup(allies.clone(), Some(12)));
         let mut reopened = close_and_reopen(&mut run, campaign);
         // Even a later edit to the reusable group cannot change the run's sides.
         Arc::make_mut(&mut watch).sides.set("watch", true);
@@ -12807,6 +12808,12 @@ mod tests {
             "the saved run keeps both sides"
         );
         reopened.undo();
+        assert_eq!(
+            preview(&mut reopened, &watch),
+            (1000, 200),
+            "Undo of the allies keeps the watch neutral"
+        );
+        reopened.undo();
         assert!(
             reopened.state.sides.is_empty(),
             "Undo removes the joining sides"
@@ -12816,7 +12823,7 @@ mod tests {
             (2400, 1800),
             "Undo lets the edited group bring its own choices"
         );
-        run.undo();
+        run = reopened;
         run.set_groups(Arc::new(vec![group.clone(), allies.clone()]));
         // FK3, SK3 (iter-29 G129): after a made-up creature joins, its XP is not known; every
         // joining group keeps its fight, with no word and whose XP it is.
@@ -13264,11 +13271,23 @@ mod tests {
         let mut run = started();
         let campaign = stored(&mut run, dir.path());
         let path = run.path().unwrap().to_path_buf();
-        let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         for p in saved["state"]["participants"].as_array().unwrap() {
             assert!(p.get("changes").is_none() && p.get("added_from").is_none());
         }
+        // A custom side in a former run stays hostile even if a neutral group joins it.
+        assert!(saved["state"].get("sides").is_none());
+        saved["state"]["participants"][1]["side"] = "watch".into();
+        fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
         let reopened = Run::open(&path, campaign).unwrap();
+        let mut group = splat::content::sides::Sides::default();
+        group.set("watch", false);
+        assert_eq!(
+            reopened.state.sides.joining("watch", &group),
+            splat::content::sides::Role::Foe,
+            "a former run keeps its existing foes"
+        );
         assert!(
             reopened
                 .state

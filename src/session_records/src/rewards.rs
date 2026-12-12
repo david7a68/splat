@@ -169,7 +169,7 @@ impl Rewards {
         let known = self.downed.len() as u64 - downed.unknown;
         // Round 27 FM4: with nothing counted, the line says so in words, not `XP 0 for 0 at 0 HP`.
         let mut line = if known == 0 && downed.unknown == 0 {
-            "XP 0 · no creature at 0 HP".to_owned()
+            "XP 0 · no foe at 0 HP".to_owned()
         } else if known == 0 {
             "XP 0".to_owned()
         } else {
