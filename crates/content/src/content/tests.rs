@@ -83,8 +83,16 @@ fn directory_keeps_readable_entries_skips_hidden_files_and_names_unreadable_note
         std::fs::write(temp.path().join(hidden).join("Wolf.md"), &wolf).unwrap();
     }
     std::fs::write(temp.path().join("Latin.md"), [0xff, 0xfe]).unwrap();
+    // A folder must read an outside edit even if this path was just checked
+    // when generating a sheet.
+    let checked = Entry::parse_generated("Wolf.md", &format!("{wolf}\nEarlier pack.")).unwrap();
     let (entries, errors) = read_directory(temp.path()).unwrap();
     assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].id, checked.id);
+    assert_eq!(
+        entries[0].body,
+        Entry::parse("Wolf.md", &wolf).unwrap().body
+    );
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].path, "Latin.md");
     assert!(errors[0].message.contains("UTF-8"));

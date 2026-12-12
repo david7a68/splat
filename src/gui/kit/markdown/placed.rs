@@ -1242,6 +1242,13 @@ impl PlacedRows {
             }
         });
         let fresh = CHECK_EVERY_ROW.get().then(|| {
+            // Between checks an ordinary frame draws only nearby rows. GPUI
+            // keeps shaped lines while a layout holds them, so the next check
+            // need not shape the same offscreen words again. Each row still
+            // gets a new element and its own layout at the current width.
+            let mut text = self.draw.kept.read(cx).checked_text.take();
+            text.clear();
+            self.draw.checking_text.replace(Some(text));
             let mut sum = layout.height(Slot::Hole);
             let covered = layout
                 .hole
@@ -1251,6 +1258,12 @@ impl PlacedRows {
                 let mut element = row_element(&self.draw, &self.rows[at], Some(width), window, cx);
                 sum += element.layout_as_root(available(width), window, cx).height;
             }
+            let text = self
+                .draw
+                .checking_text
+                .take()
+                .expect("checking row heights");
+            self.draw.kept.read(cx).checked_text.set(text);
             sum
         });
         let built = STOP_ROWS
