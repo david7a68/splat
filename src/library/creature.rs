@@ -150,6 +150,20 @@ pub fn has_stats(entry: &Entry) -> bool {
     entry.kind == "creature" && entry.fields.contains_key("splat_stats")
 }
 
+/// A styled creature's visible rules, without the stat rows or generated data blocks.
+pub fn section_prose<'a>(
+    entry: &Entry,
+    section: &presentation::ReadingSection<'a>,
+) -> std::borrow::Cow<'a, str> {
+    if section.title == "Source text" {
+        rules_prose(entry, section.body).into()
+    } else if section.body.contains("<!-- splat:") {
+        authored_prose(section.body).into()
+    } else {
+        section.body.into()
+    }
+}
+
 /// Remove only source rows represented by the styled values. Unknown prose stays.
 pub fn rules_prose(entry: &Entry, source: &str) -> String {
     let identity = size(entry)

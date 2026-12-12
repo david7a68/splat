@@ -6751,7 +6751,7 @@ mod tests {
                 words.push((*label).into());
             }
             words.extend(bar.draft_reason.clone());
-            words.extend(bar.reasons.iter().cloned());
+            words.extend(bar.duplicate_reason.clone());
             let line = &view.file_line;
             words.push(format!("{} {}", line.status.0, line.status.1));
             if let Some((_, relative)) = &line.file {

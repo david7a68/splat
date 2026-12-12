@@ -4,13 +4,15 @@ use super::{footer, forms};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{Density, L, S, SCROLL_BAR_WIDTH, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
-use crate::library::model::{EmptyList, ListMove, ListView};
+use crate::library::model::{EmptyList, ListMove, ListView, Section, SectionRow};
 use crate::lookup::ContentIndex;
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, ScrollStrategy,
     SharedString, Styled, Window, div, prelude::*, px,
 };
 use std::sync::Arc;
+
+const BROWSE_HELP: &str = "Choosing a section clears the search.";
 
 /// The scope drop-down (`Library::scope_menu`): what the catalogue shows. Choosing here never
 /// changes the active campaign.
@@ -35,31 +37,39 @@ fn scope_menu(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement
     }))
 }
 
-/// A section row: its label, and its count at the right.
-fn section_row(
-    id: ElementId,
-    label: &'static str,
-    count: Option<usize>,
-    selected: bool,
-) -> kit::Row {
+/// The header already shows the total for a group with only one row. All entries keeps
+/// the page total in its accessible name.
+fn section_row(id: ElementId, row: &SectionRow, show_count: bool) -> kit::Row {
     let c = colors();
-    kit::Row::new(id, label)
+    let name = if row.section == Section::All {
+        let count = crate::design::count(row.count, "", "");
+        SharedString::from(format!("{} {count}", row.label))
+    } else {
+        row.label.into()
+    };
+    kit::Row::new(id, name)
         .height(Density::Read.row())
-        .selected(selected)
+        .selected(row.selected)
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .ty(if selected { Type::Strong } else { Type::Body })
-                .text_color(if selected { c.text } else { c.muted })
+                .ty(if row.selected {
+                    Type::Strong
+                } else {
+                    Type::Body
+                })
+                .text_color(if row.selected { c.text } else { c.muted })
                 .truncate()
-                .child(label),
+                .child(row.label),
         )
-        .children(count.map(|count| {
-            // Named by its words, so a test finds the grouped count.
-            let words = crate::design::count(count, "", "");
-            kit::target(kit::secondary_text(words.clone()).flex_none(), words)
-        }))
+        .when(show_count, |item| {
+            let count = crate::design::count(row.count, "", "");
+            item.child(kit::target(
+                kit::secondary_text(count.clone()).flex_none(),
+                count,
+            ))
+        })
 }
 
 /// The package's About row.
@@ -117,6 +127,11 @@ pub(super) fn sections_column(
         .size_full()
         .gap(XS)
         .child(div().pr(SCROLL_BAR_WIDTH).child(scope_menu(root, cx)))
+        .when(list.searching, |column| {
+            column
+                .child(kit::label("Browse", 0).pt(S))
+                .child(kit::help(BROWSE_HELP))
+        })
         .child(
             div()
                 .flex_1()
@@ -225,9 +240,8 @@ fn sections_list(
                 rows.push(
                     section_row(
                         ElementId::Name(format!("library-section-{group_at}-{row_at}").into()),
-                        row.label,
-                        row.painted.then_some(row.count),
-                        row.selected,
+                        row,
+                        group.rows.len() > 1,
                     )
                     .listed(keys.listed())
                     .on_click(press(at))
@@ -299,8 +313,8 @@ pub(super) fn entries_column(
             .section_choices
             .iter()
             .map(|(section, label)| match section {
-                crate::library::model::Section::All => "All",
-                crate::library::model::Section::Characters => "Characters",
+                Section::All => "All",
+                Section::Characters => "Characters",
                 _ => label,
             });
         column = column.child(
@@ -311,10 +325,8 @@ pub(super) fn entries_column(
                 .when(!sections.is_empty(), |line| {
                     line.child(
                         div().flex_1().min_w_0().child(
-                            // While a search lists the whole scope or About is open, no section
-                            // is chosen: the control says `Section`, faint.
                             kit::Dropdown::new("library-section", "Section", labels, chosen)
-                                .placeholder("Section")
+                                .placeholder(if list.searching { "Browse" } else { "Section" })
                                 .on_select(cx.listener(move |root, at: &usize, _, cx| {
                                     if let Some(section) = sections.get(*at) {
                                         root.app.library.choose_section(*section, None);
@@ -353,13 +365,18 @@ pub(super) fn entries_column(
         root.app.library.set_search("");
     });
     column = column.child(kit::search_line(field, clear));
+    if compact && list.searching {
+        column = column.child(kit::help(BROWSE_HELP).pt(XS));
+    }
     if compact && list.about.is_some() {
         column = column.child(sections_list(root, list, false, window, cx));
     }
+    // Anchor the filter menu at the start of the list, independent of the result count.
+    let mut heading = kit::wrapping_row().gap_x(S).gap_y(XS).pt(XS);
     if let Some((facts, entries)) = list.filter_bar {
         let library = &root.app.library;
-        column = column.child(
-            div().pt(XS).child(
+        heading = heading.child(
+            div().min_w_0().child(
                 kit::FilterBar::new(
                     "library-filter",
                     &library.filter(),
@@ -378,12 +395,10 @@ pub(super) fn entries_column(
             ),
         );
     }
-    match list.heading {
-        Some((title, count)) => {
-            column = column.child(kit::group_heading(title, count, false));
-        }
-        None => column = column.child(kit::gap(XS)),
+    if let Some((title, count)) = list.heading {
+        heading = heading.child(kit::label(title, count).flex_none());
     }
+    column = column.child(heading);
     if list.close_names {
         column = column.child(kit::text(
             Type::Body,

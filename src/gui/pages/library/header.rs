@@ -1,7 +1,7 @@
 //! The Library's header (`show`'s title line): the title and its count, `New entry`, the
 //! `Packages` menu and the issues count with its menu; then the line a page with no campaign
 //! shows under it.
-use crate::gui::theme::{Density, L, LINE_GAP, READER_MEASURE, S, Type, XL, XS, colors};
+use crate::gui::theme::{Density, READER_MEASURE, S, XL, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::ContentIndex;
 use gpui::{
@@ -131,41 +131,22 @@ pub(super) fn render(
             .into_any_element(),
         );
     }
-    // The shared title line (M0327-M0329): the title and its count, then the actions after
-    // them, as `TitleLine::page` places them.
-    let mut title = kit::flex_row()
-        .items_baseline()
-        .gap(S + XS)
-        .flex_none()
-        .child(kit::text(Type::Title, c.text, "Library").whitespace_nowrap());
-    if let Some(context) = header.context {
-        title = title.child(kit::secondary_text(context).whitespace_nowrap());
-    }
-    let mut column = kit::v_flex()
-        .w_full()
-        .flex_none()
-        .child(
-            kit::wrapping_row()
-                .min_h(Density::Scan.control())
-                .gap(S)
-                .child(title)
-                .children(actions),
-        )
-        .child(kit::rule().mt(LINE_GAP))
-        .child(kit::gap(L));
-    if let Some((words, action)) = header.no_campaign {
+    let mut column = kit::page_header("Library", header.context.map(Into::into), actions);
+    if let Some(action) = header.no_campaign {
         column = column.child(
             kit::wrapping_row()
                 .gap(S)
-                .child(kit::secondary_text(crate::Page::Library.says(Some(&words))))
+                .pb(S)
+                .child(kit::secondary_text(crate::Page::Library.purpose()))
                 .child(
-                    kit::Button::primary("library-no-campaign", action)
+                    kit::Button::quiet("library-no-campaign", action)
                         .density(Density::Read)
+                        .line_start()
                         .on_click(kit::clicked(cx, |root| {
                             root.app.library.ask_for_settings();
                         })),
                 ),
         );
     }
-    column.child(kit::gap(XS)).into_any_element()
+    column.into_any_element()
 }

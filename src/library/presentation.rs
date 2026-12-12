@@ -662,6 +662,40 @@ fn joins_across_break(left: &str, right: &str, words: &std::collections::HashSet
         && (!words.contains(&left) || !words.contains(&right))
 }
 
+/// The reader and Lookup both leave the stat block and printed record out of the prose.
+pub fn reading_body<'a>(entry: Option<&Entry>, body: &'a str) -> std::borrow::Cow<'a, str> {
+    match entry {
+        Some(entry) if super::creature::has_stats(entry) => {
+            super::creature::without_vitals(entry, body).into()
+        }
+        Some(entry) if matches!(entry.kind.as_str(), "spell" | "item") => {
+            splat::content::stat_blocks::reading_body(entry, body).into()
+        }
+        _ => body.into(),
+    }
+}
+
+/// Sections in the entry reader and in a Lookup result. Leave out empty stat sections and
+/// the sheet's placeholder for personal notes.
+pub fn entry_sections<'a>(
+    entry: Option<&Entry>,
+    body: &'a str,
+    name: &str,
+) -> Vec<ReadingSection<'a>> {
+    reading_sections(body, name)
+        .into_iter()
+        .filter(|section| {
+            if entry.is_some_and(|e| ["creature", "spell", "item"].contains(&e.kind.as_str()))
+                && overview_markdown(section.body).trim().is_empty()
+            {
+                return false;
+            }
+            section.title != "Personal notes"
+                || section.body.trim() != "This section is kept when the sheet refreshes."
+        })
+        .collect()
+}
+
 /// Split at real Markdown headings; headings in fenced examples remain content.
 /// Keep custom prose and tables; omit reserved storage and empty reading sections.
 pub fn reading_sections<'a>(body: &'a str, name: &str) -> Vec<ReadingSection<'a>> {

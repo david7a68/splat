@@ -781,6 +781,59 @@ impl Item {
             .as_ref()
     }
 
+    /// A package or campaign entry uses the reader's prose, including its summary, and
+    /// World's plain words for links and table cells. Read only up to the matching section.
+    fn entry_match_line(&self, terms: &[String]) -> Option<String> {
+        use crate::library::{creature, reader};
+        let entry = &self.entry;
+        let line_in = |markdown: &str| {
+            let visible = markdown
+                .lines()
+                .filter(|line| !presentation::hidden_provenance_line(line))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let prose = splat::content::uses::without_comments(&visible);
+            let lines = world::lines::lines(&prose, &entry.name, &HashMap::new());
+            matching::match_line(lines.iter().map(Line::words), terms)
+        };
+        let reading = self.reading();
+        if let Some(line) = reading.and_then(|reading| line_in(&reading.summary)) {
+            return Some(line);
+        }
+        // A %% comment can span headings. Keep HTML markers until the reader
+        // has used them to exclude generated tables and source data.
+        let visible = crate::note_editor::comments::without_comments(&entry.body);
+        let body = presentation::reading_body(Some(entry), &visible);
+        let sections = presentation::entry_sections(Some(entry), &body, &entry.name);
+        let styled = reading.is_none() && creature::supports(entry, &sections);
+        sections.into_iter().find_map(|section| {
+            let source = section.title == "Source text";
+            let prose = if styled {
+                creature::section_prose(entry, &section)
+            } else {
+                if section.body.contains("<!-- splat:")
+                    || (source
+                        && (reading.is_some()
+                            || reader::represented_item_source(entry, section.body)))
+                {
+                    return None;
+                }
+                section.body.into()
+            };
+            if prose.trim().is_empty() {
+                return None;
+            }
+            if !source
+                && section.title != "Overview"
+                && !section.title.eq_ignore_ascii_case(&entry.name)
+                && let Some(line) = matching::match_line([&section.title], terms)
+            {
+                return Some(line);
+            }
+            line_in(&prose)
+        })
+    }
+
     /// How the name fits a search. A creature ranks in the one
     /// creature order (M3, `Typed::creature`), as every creature search ranks it; every other
     /// kind keeps its word tiers.
@@ -3516,30 +3569,16 @@ impl ContentIndex {
         self.world_groups_of(search, filter, 0..self.world.len())
     }
 
-    /// The words around the first place `terms` are in an item's text (`matching::match_line`),
-    /// never its title again. A World note's text is the lines its reader shows (no comment, no
-    /// front matter), so a note that shows none has no line; a package entry's is its body. It
-    /// reads this one item; a result list asks only for the rows it draws, and keeps the answer.
+    /// One drawn row, kept with its search. The reader's words explain the match. The title,
+    /// hidden data and comments never stand in for those words.
     pub fn match_line(&self, position: usize, terms: &[String]) -> Option<String> {
         #[cfg(any(test, feature = "test-support"))]
         MATCH_LINES.with(|read| read.set(read.get() + 1));
         let item = &self.items[position];
-        let name = item.entry.name.trim();
         if item.entry.kind == "world" || item.is_world_note() {
-            // The reader's lines hold no title heading (`world::lines::lines`).
-            matching::match_line(item.lines.iter().map(Line::words), terms)
-        } else {
-            matching::match_line(
-                item.entry.body.lines().filter(|line| {
-                    !(line.starts_with('#')
-                        && line
-                            .trim_start_matches('#')
-                            .trim()
-                            .eq_ignore_ascii_case(name))
-                }),
-                terms,
-            )
+            return matching::match_line(item.lines.iter().map(Line::words), terms);
         }
+        item.entry_match_line(terms)
     }
 
     /// Why World found a note. A title needs no explanation and hidden markup stays hidden.
@@ -7442,6 +7481,15 @@ mod tests {
         let index = ContentIndex::load(&[], None).unwrap();
         let results = index.search("fireball");
         assert_eq!(index.items[results[0]].entry.name, "Fireball");
+        let fireball = index.match_line(results[0], &["fireball".into()]);
+        let goblin = index.match_line(index.search("goblin warrior")[0], &["goblin".into()]);
+        assert!(
+            fireball.is_none()
+                && goblin
+                    .as_deref()
+                    .is_some_and(|line| line.contains("goblin takes")),
+            "show the creature’s action and leave a title-only match quiet: {fireball:?}, {goblin:?}"
+        );
         let wolves = index.search("wolf");
         assert_eq!(index.items[wolves[0]].entry.name, "Wolf");
         assert!(wolves.len() > 1);
@@ -7718,6 +7766,25 @@ mod tests {
         );
         index.index_words();
         index
+    }
+
+    #[test]
+    fn a_result_shows_the_readable_table_row() {
+        let index = index_of(vec![entry_item(
+            "Forest",
+            "# Forest\n\n<!-- secret\nWolf -->\n\n%% Wolf %%\n\n\
+             %%\n## Wolf secret\nHidden words.\n%%\n\n\
+             | Roll | Visitor |\n| --- | --- |\n| 4 | **Wolf** |\n\n\
+             > [!note]- Splat data (edit in Splat)\n> reason: import\n\n\
+             ## Generated\n\n<!-- splat:rolls key=forest dice=1d6 -->\n\nImport record.\n",
+        )]);
+        assert_eq!(
+            (
+                index.match_line(0, &["wolf".into()]),
+                index.match_line(0, &["import".into()])
+            ),
+            (Some("4 · Wolf".into()), None)
+        );
     }
 
     /// #1016: the indexed search gives every query the list that ranking every item gives, in

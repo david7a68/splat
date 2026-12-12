@@ -66,29 +66,8 @@ impl EntryText {
     ) -> Self {
         #[cfg(test)]
         crate::library::view::entry_work(crate::library::view::EntryWork::Text);
-        let body: String = if let Some(entry) = entry.filter(|entry| creature::has_stats(entry)) {
-            creature::without_vitals(entry, body)
-        } else if let Some(entry) =
-            entry.filter(|entry| ["spell", "item"].contains(&entry.kind.as_str()))
-        {
-            splat::content::stat_blocks::reading_body(entry, body)
-        } else {
-            body.to_owned()
-        };
-        let sections: Vec<_> = presentation::reading_sections(&body, name)
-            .into_iter()
-            .filter(|section| {
-                if entry.is_some_and(|e| ["creature", "spell", "item"].contains(&e.kind.as_str()))
-                    && presentation::overview_markdown(section.body)
-                        .trim()
-                        .is_empty()
-                {
-                    return false;
-                }
-                section.title != "Personal notes"
-                    || section.body.trim() != "This section is kept when the sheet refreshes."
-            })
-            .collect();
+        let body = presentation::reading_body(entry, body);
+        let sections = presentation::entry_sections(entry, &body, name);
         let styled =
             entry.filter(|entry| reading.is_none() && creature::supports(entry, &sections));
         let content = match styled {

@@ -721,12 +721,10 @@ pub fn file_messages<'f, A: 'static>(
         && let Some(error) = book.retry_message()
     {
         messages.outcome(
-            FaultMessage::new(&FileFault::NotSaved(as_sentence(error))).choice(
-                Choice::new(
-                    MessageChoice::Choice("Try to save again"),
-                    wrap(FileAct::SaveAgain),
-                ),
-            ),
+            FaultMessage::new(&FileFault::NotSaved(as_sentence(error))).choice(Choice::new(
+                MessageChoice::Choice("Try to save again"),
+                wrap(FileAct::SaveAgain),
+            )),
         );
     }
     // The flags, one warning each, with the file's line (its path, `Edit in Obsidian` and `Show

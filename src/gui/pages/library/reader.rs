@@ -9,7 +9,7 @@ use crate::gui::theme::{
     Density, HAIRLINE_WIDTH, L, M, READER_MEASURE, S, Type, TypeExt, XS, colors,
 };
 use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::library::model::{ReaderView, ToolbarOwner};
+use crate::library::model::{ReaderAct, ReaderView, ToolbarOwner};
 use crate::library::view::NoLinks;
 use crate::lookup::ContentIndex;
 use gpui::{
@@ -237,7 +237,13 @@ fn toolbar(
             (button, used)
         })
         .collect::<Vec<_>>();
-    if used > room {
+    // Reserve More even on a wide reader. Delete is always last, apart from frequent actions.
+    if used > room
+        || bar
+            .actions
+            .iter()
+            .any(|(_, act, _)| *act == ReaderAct::Delete)
+    {
         room -= reserve;
     }
     for ((button, end), &(label, act, ref blocked)) in buttons.into_iter().zip(&bar.actions) {
@@ -250,14 +256,17 @@ fn toolbar(
                     .reader_act(&owner, label, act, &app.campaigns, index.as_ref());
             }
         });
-        if end <= room {
+        if act != ReaderAct::Delete && end <= room {
             line = line.child(button.blocked(blocked.clone()).on_click(press));
         } else {
-            items.push(
-                kit::MenuItem::new(label)
-                    .blocked(blocked.clone())
-                    .on_click(press),
-            );
+            let item = kit::MenuItem::new(label)
+                .blocked(blocked.clone())
+                .on_click(press);
+            items.push(if act == ReaderAct::Delete {
+                item.destructive()
+            } else {
+                item
+            });
         }
     }
     if !items.is_empty() {
@@ -272,7 +281,7 @@ fn toolbar(
         .children(
             bar.draft_reason
                 .iter()
-                .chain(&bar.reasons)
+                .chain(&bar.duplicate_reason)
                 .cloned()
                 .map(kit::secondary_text),
         )
@@ -683,7 +692,7 @@ fn read_body(
         },
         Rc::new(NoLinks),
     )
-    .wide_tables()
+    .library()
     // The Library draws no value block above the entry.
     .empty_value_block(false)
     .on_open(move |link, window, cx| open(link, window, cx))

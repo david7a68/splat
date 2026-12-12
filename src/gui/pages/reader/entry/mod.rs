@@ -34,7 +34,7 @@ pub use text::EntryText;
 
 use crate::design::memo::{Memo, Revision};
 use crate::gui::kit;
-use crate::gui::theme::{L, M, READER_MEASURE, Type, XXL, colors};
+use crate::gui::theme::{L, M, READER_MEASURE, Type, XL, XXL, colors};
 use crate::library::spells::Resolved;
 use crate::library::view::{Links, Origin, RunValues};
 use crate::library::{class, presentation};
@@ -168,9 +168,16 @@ pub struct EntryView {
     landing: Option<kit::markdown::Landing>,
     /// The pane's find: the entry's prose marks its matches (`find`).
     find: Option<kit::FindHandle>,
-    wide: bool,
+    layout: Layout,
     /// The caller's element in place of the drawn sections (`text`).
     text: Option<AnyElement>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layout {
+    Reader,
+    WideTables,
+    Library,
 }
 
 impl EntryView {
@@ -202,7 +209,7 @@ impl EntryView {
             jump: None,
             landing: None,
             find: None,
-            wide: false,
+            layout: Layout::Reader,
             text: None,
         }
     }
@@ -255,7 +262,13 @@ impl EntryView {
     /// Let the entry's tables take the parent's whole width while its prose and stat block keep
     /// the reader's measure.
     pub fn wide_tables(mut self) -> Self {
-        self.wide = true;
+        self.layout = Layout::WideTables;
+        self
+    }
+
+    /// At the desk the Library can fit two reading columns beside its lists.
+    pub fn library(mut self) -> Self {
+        self.layout = Layout::Library;
         self
     }
 
@@ -399,7 +412,7 @@ pub(super) struct Out<'w> {
     /// The pane's find (`EntryView::find`).
     pub find: Option<kit::FindHandle>,
     /// Tables may pass the measure: every other part keeps it itself.
-    pub wide: bool,
+    layout: Layout,
     items: Vec<AnyElement>,
     count: usize,
     /// The app, for the focus handles of the view's controls (`Out::keyboard`).
@@ -484,9 +497,32 @@ impl Out<'_> {
         }
     }
 
+    /// Keep one scroll and Tab order. The rules wrap below the stat block as soon as
+    /// the Library cannot fit both columns at their full measure.
+    fn stat_columns(&mut self, start: usize, split: usize) {
+        let column = |parts| {
+            kit::v_flex()
+                .w(READER_MEASURE)
+                .max_w_full()
+                .min_w_0()
+                .children(parts)
+        };
+        let actions = column(self.items.split_off(split));
+        let stats = column(self.items.split_off(start));
+        self.items.push(
+            kit::flex_row()
+                .flex_wrap()
+                .items_start()
+                .gap_x(XL)
+                .child(stats)
+                .child(actions)
+                .into_any_element(),
+        );
+    }
+
     /// A part at the reader's measure.
     pub fn push(&mut self, element: impl IntoElement) {
-        let element = if self.wide {
+        let element = if self.layout != Layout::Reader {
             div()
                 .w_full()
                 .max_w(READER_MEASURE)
@@ -565,7 +601,7 @@ impl Out<'_> {
         let mut markdown = markdown
             .document(self.document.clone())
             .entry(self.name.clone());
-        if self.wide {
+        if self.layout != Layout::Reader {
             markdown = markdown.wide_tables();
         }
         if let Some(handle) = &self.jump {
@@ -734,7 +770,7 @@ impl EntryView {
             jump: self.jump.clone(),
             landing: self.landing.clone(),
             find: self.find.clone(),
-            wide: self.wide,
+            layout: self.layout,
             items: Vec::new(),
             count: 0,
         };
@@ -782,7 +818,9 @@ impl EntryView {
         // Rules text keeps its measure in a wide side panel too.
         kit::v_flex()
             .w_full()
-            .when(!self.wide, |column| column.max_w(READER_MEASURE))
+            .when(self.layout == Layout::Reader, |column| {
+                column.max_w(READER_MEASURE)
+            })
             .relative()
             .child(kit::markdown::select::body(self.id, out.document.clone()))
             .children(out.items)
@@ -810,6 +848,15 @@ fn content(
         let summary = out.markdown(id, summary);
         out.push_prose(summary);
     }
+    let start = out.items.len();
+    let has_stats = match &text.content {
+        text::Content::Styled(_) => true,
+        text::Content::Common { stat_head, .. } => *stat_head,
+    };
+    if has_stats && let Some(entry) = entry {
+        stat_block::stat_head(out, entry, values);
+    }
+    let after_stats = out.items.len();
     match (&text.content, entry, spells) {
         (text::Content::Styled(sections), Some(entry), Some(resolved)) => {
             let mut spells = SpellLinks {
@@ -820,20 +867,18 @@ fn content(
                 next_cast: 0,
                 shown: Vec::new(),
             };
-            stat_block::show(out, entry, sections, values, &mut spells);
+            stat_block::show(out, sections, values, &mut spells);
         }
-        (text::Content::Common { stat_head, parts }, _, _) => {
+        (text::Content::Common { parts, .. }, _, _) => {
             // A creature the DM wrote has no source text to style. Its numbers still lead; the
             // reader adds no lead gap after the stat head.
-            let mut lead_gap = lead_gap;
-            if *stat_head && let Some(entry) = entry {
-                stat_block::stat_head(out, entry, values);
-                lead_gap = false;
-            }
-            details::draw(out, parts, reading.is_some(), lead_gap);
+            details::draw(out, parts, reading.is_some(), lead_gap && !has_stats);
         }
         // `build` resolves the spells of every styled entry.
         (text::Content::Styled(_), _, _) => {}
+    }
+    if out.layout == Layout::Library && start < after_stats && after_stats < out.items.len() {
+        out.stat_columns(start, after_stats);
     }
     if let Some(entry) = entry.filter(|entry| class::lists_features(entry)) {
         details::class_features(out, entry, links);

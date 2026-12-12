@@ -2017,7 +2017,11 @@ impl Book {
         if !self.not_saved() || !self.event_unsaved(id) {
             return None;
         }
-        Some(self.retry_message().unwrap_or("Timeline changed on disk.").to_owned())
+        Some(
+            self.retry_message()
+                .unwrap_or("Timeline changed on disk.")
+                .to_owned(),
+        )
     }
 
     /// Why the file cannot be read, or that it went: the book then saves nothing by itself.

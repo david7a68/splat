@@ -1941,20 +1941,11 @@ fn the_lookup_tile_is_the_windows_lookup() {
             .expect("the best match opens in the tile");
         assert_eq!(lookup_place(&mut shell), Place::Tile);
         crate::gui::pages::reader::entry::assert_quiet_frame(&mut shell, "the Lookup tile");
-        // #1013: each creation action that starts a line stands at the text edge, also one that
-        // wrapped there (`kit::button::line`); on one line they stand `S` apart.
+        // The short creation actions stand S apart even in the half-window tile.
         let npc = shell.expect_bounds("New NPC “Goblin”", "New NPC");
         let location = shell.expect_bounds("New location “Goblin”", "New location");
-        if location.top() > npc.top() {
-            assert_eq!(
-                location.left(),
-                npc.left(),
-                "a wrapped action starts its line where the first does"
-            );
-        } else {
-            assert_eq!(location.left(), npc.right() + crate::gui::theme::S);
-            assert!(window.0 > 960.0, "at 960 × 1080 the line wraps");
-        }
+        assert_eq!(location.top(), npc.top());
+        assert_eq!(location.left(), npc.right() + crate::gui::theme::S);
         shell.capture(&format!("screen-lookup__02-entry-focused__{suffix}"));
         // A second entry: the title line holds Back, with its word, and Back goes back.
         let other = shell.read_app(|app| {
