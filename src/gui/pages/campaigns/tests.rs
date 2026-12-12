@@ -27,13 +27,13 @@ fn link_and_folder() {
     // The tab is the campaign's for the session: another campaign opens on its own (Packages
     // first, then the one the DM chose there), and this one comes back on Link and folder.
     let first = shell.read_app(|app| app.campaigns.active_id().expect("a campaign"));
-    let other = shell.read_app(|app| {
+    let (other, other_name) = shell.read_app(|app| {
         app.campaigns
             .all()
             .iter()
             .find(|campaign| campaign.id != first)
+            .map(|c| (c.id, c.name.clone()))
             .expect("a second campaign")
-            .id
     });
     let open = |shell: &mut Shell, id: uuid::Uuid| {
         shell.update_and_notify(|root| root.app.campaigns.choose(Some(id)));
@@ -45,6 +45,28 @@ fn link_and_folder() {
     assert_eq!(open(&mut shell, other), CampaignTab::RunSettings);
     assert_eq!(open(&mut shell, first), CampaignTab::Link);
     let active = shell.campaign();
+    // An edit of a different campaign belongs to Settings.
+    shell.click("Settings");
+    let edit_other = format!("id:campaign-edit-{other}");
+    shell.click(&edit_other);
+    shell.replace_in(&format!("id:campaign_name-{other}"), "Leave this draft");
+    shell.click("Campaign");
+    let details_shown = shell.has_target("Save details");
+    shell.press("ctrl-s");
+    let saved_other = shell.read_app(|app| {
+        app.campaigns
+            .all()
+            .iter()
+            .find(|c| c.id == other)
+            .unwrap()
+            .name
+            .clone()
+    });
+    assert_eq!(
+        (details_shown, saved_other),
+        (false, other_name),
+        "Link and folder must neither show nor save the other campaign's draft"
+    );
     shell.click("id:link-edit-details");
     assert_eq!(
         shell.read_app(|app| app.campaigns.editing()),
@@ -134,6 +156,15 @@ fn link_and_folder() {
     // Offline, the link's help leads to the account in Settings (iter1-C).
     shell.click("id:link-open-settings");
     assert_eq!(shell.page(), Page::Settings);
+    shell.click(&edit_other);
+    assert_eq!(
+        shell.read_app(|app| (
+            app.campaigns.editing(),
+            app.campaigns.form_words().0.to_owned()
+        )),
+        (Some(other), "Leave this draft".to_owned()),
+        "saving the active campaign kept the other campaign's details"
+    );
 }
 
 /// Packages: the list and the chosen package; a box changes the choices (Unsaved), and Discard

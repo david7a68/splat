@@ -386,15 +386,16 @@ pub(crate) enum CampaignSave {
 /// open, unchanged form does not take the key from the folder the DM edits. The add form takes
 /// Enter instead.
 pub(crate) fn campaign_save(root: &SplatRoot) -> CampaignSave {
-    let editing = root.app.campaigns.editing().is_some();
+    let campaigns = &root.app.campaigns;
     match root.app.page {
         crate::Page::Settings
-            if root.app.settings_tab == crate::SettingsTab::Account && editing =>
+            if root.app.settings_tab == crate::SettingsTab::Account
+                && campaigns.editing().is_some() =>
         {
             CampaignSave::Details
         }
         crate::Page::Campaign if root.app.campaign_tab() == crate::CampaignTab::Link => {
-            if editing && !root.app.campaigns.form_unchanged() {
+            if campaigns.editing_active() && !campaigns.form_unchanged() {
                 CampaignSave::Details
             } else if !root.app.sessions.folder_unsaved()
                 && let Some(kind) = root.app.encounters.edited_folder()
@@ -423,9 +424,9 @@ pub(crate) fn save_details_key(root: &mut SplatRoot) -> bool {
 fn editing_in_place(root: &SplatRoot) -> bool {
     let campaigns = &root.app.campaigns;
     root.app.page == crate::Page::Campaign
+        && campaigns.editing_active()
         && campaigns.active_campaign().is_some_and(|active| {
-            campaigns.editing() == Some(active.id)
-                && active.path == std::path::Path::new(campaigns.form_words().1.trim())
+            active.path == std::path::Path::new(campaigns.form_words().1.trim())
         })
 }
 

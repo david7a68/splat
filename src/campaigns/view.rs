@@ -26,22 +26,26 @@ impl Campaigns {
         self.editing
     }
 
+    /// Only the active campaign's details belong on Link and folder.
+    pub fn editing_active(&self) -> bool {
+        self.editing.is_some() && self.editing == self.active_id()
+    }
+
     /// The import form is open (for any remote campaign).
     pub fn import_open(&self) -> bool {
         self.remote.is_some()
     }
 
-    /// `Edit details` of `campaign`: its details form opens with its saved name and folder; the
-    /// add form's words wait for it. `focus`: the name field takes the keyboard (Link and folder).
+    /// Resume this campaign's edits over its latest saved values. On Link and folder,
+    /// the name field takes the keyboard.
     pub fn start_edit(&mut self, campaign: &Campaign, focus: bool) {
-        self.hold_add();
+        self.hold_form();
         self.editing = Some(campaign.id);
         self.end_discard();
-        if focus {
-            self.focus_name = true;
-        }
-        self.name = campaign.name.clone();
-        self.path = campaign.path.to_string_lossy().into_owned();
+        self.focus_name = focus;
+        let (name, path) = self.held_details.remove(&campaign.id).unwrap_or_default();
+        self.name = name.unwrap_or_else(|| campaign.name.clone());
+        self.path = path.unwrap_or_else(|| campaign.path.to_string_lossy().into_owned());
     }
 
     /// `Remove…` on a row: the confirm dialog opens.
@@ -86,7 +90,6 @@ impl Campaigns {
             .map(<[u8]>::to_vec);
         match self.persist(data) {
             Ok(()) => {
-                self.clear_form();
                 // The result of registering a removed campaign ends with it, and its Undo.
                 self.results.owner_changed(&super::FormResult::Added);
                 let written = self

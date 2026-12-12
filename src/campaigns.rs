@@ -136,6 +136,9 @@ thread_local! {
     pub static MODULE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// A details draft overrides only the name or folder the DM changed.
+type DetailEdits = (Option<String>, Option<String>);
+
 pub struct Campaigns {
     store: Option<Store>,
     data: UserData,
@@ -146,6 +149,7 @@ pub struct Campaigns {
     held_manifests: std::cell::RefCell<std::collections::BTreeMap<Uuid, (String, String)>>,
     writable: bool,
     editing: Option<Uuid>,
+    held_details: std::collections::BTreeMap<Uuid, DetailEdits>,
     focus_name: bool,
     form_open: bool,
     add_name: String,
@@ -201,6 +205,7 @@ impl Campaigns {
             held_manifests: Default::default(),
             writable,
             editing: None,
+            held_details: Default::default(),
             focus_name: false,
             form_open: false,
             add_name: String::new(),
@@ -227,22 +232,24 @@ impl Campaigns {
         }
         const ADD: &str = "campaign-add";
         const IMPORT: &str = "campaign-import";
-        if let Some((name, path)) = drafts.restore::<(String, String)>(ADD)
-            && !self
-                .data
-                .campaigns
-                .iter()
-                .any(|c| c.path == std::path::Path::new(path.trim()) && c.name == name.trim())
-        {
-            self.name = name;
-            self.path = path;
-            self.focus_name = true;
-        }
-        let (name, path) = if self.editing.is_some() || self.remote.is_some() {
-            (&self.add_name, &self.add_path)
+        // A pending Add can return after a failed reload while another form owns the fields.
+        let adding = self.editing.is_none() && self.remote.is_none();
+        let (name, path) = if adding {
+            (&mut self.name, &mut self.path)
         } else {
-            (&self.name, &self.path)
+            (&mut self.add_name, &mut self.add_path)
         };
+        if let Some((saved_name, saved_path)) = drafts.restore::<(String, String)>(ADD)
+            && name.is_empty()
+            && path.is_empty()
+            && !self.data.campaigns.iter().any(|c| {
+                c.path == std::path::Path::new(saved_path.trim()) && c.name == saved_name.trim()
+            })
+        {
+            *name = saved_name;
+            *path = saved_path;
+            self.focus_name |= adding;
+        }
         drafts.keep(
             ADD,
             (!name.is_empty() || !path.is_empty()).then_some((name, path)),
@@ -280,36 +287,31 @@ impl Campaigns {
             let Ok(id) = Uuid::parse_str(&key[PREFIX.len()..]) else {
                 continue;
             };
-            if !drafts.is_open(&key) {
-                if self.editing.is_some() || self.remote.is_some() {
-                    continue;
-                }
-                let Some(saved) = self.data.campaigns.iter().find(|c| c.id == id).cloned() else {
-                    continue;
-                };
-                let Some((name, path)) = drafts.restore::<(Option<String>, Option<String>)>(&key)
-                else {
-                    continue;
-                };
-                self.start_edit(&saved, false);
-                if let Some(name) = name {
-                    self.name = name;
-                }
-                if let Some(path) = path {
-                    self.path = path;
+            if let Some(fields) = drafts.restore(&key)
+                && self.editing != Some(id)
+            {
+                self.held_details.entry(id).or_insert(fields);
+                if self.editing.is_none()
+                    && self.remote.is_none()
+                    && let Some(saved) = self.data.campaigns.iter().find(|c| c.id == id).cloned()
+                {
+                    self.start_edit(&saved, false);
                 }
             }
-            if self.editing != Some(id) || self.details_unchanged() {
+            if self.editing != Some(id) && !self.held_details.contains_key(&id) {
                 drafts.keep::<()>(&key, None);
             }
         }
-        if let Some((id, name, path)) = self.details_edits() {
-            drafts.keep(&format!("{PREFIX}{id}"), Some((name, path)));
+        for (id, fields) in &self.held_details {
+            drafts.keep(&format!("{PREFIX}{id}"), Some(fields));
+        }
+        if let Some(id) = self.editing {
+            drafts.keep(&format!("{PREFIX}{id}"), self.details_edits());
         }
     }
 
-    /// Keep the local Add in its own place while details or import borrows the two controls.
-    fn hold_add(&mut self) {
+    /// Keep the current form's edits before another form takes the name and folder fields.
+    fn hold_form(&mut self) {
         if let Some(remote) = self.remote.take() {
             self.imports.insert(
                 remote.id,
@@ -318,7 +320,12 @@ impl Campaigns {
                     std::mem::take(&mut self.path),
                 ),
             );
-        } else if self.editing.is_none() {
+        } else if let Some(id) = self.editing {
+            if let Some((name, path)) = self.details_edits() {
+                let fields = (name.map(str::to_owned), path.map(str::to_owned));
+                self.held_details.insert(id, fields);
+            }
+        } else {
             self.add_name = std::mem::take(&mut self.name);
             self.add_path = std::mem::take(&mut self.path);
         }
@@ -327,7 +334,7 @@ impl Campaigns {
     /// `Add…` on a remote campaign: the import form opens for it, with a folder Splat proposes
     /// and the name field taking the keyboard.
     pub fn begin_import(&mut self, id: &str, name: &str) {
-        self.hold_add();
+        self.hold_form();
         self.end_discard();
         self.editing = None;
         self.remote = Some(ImportForm {
@@ -367,7 +374,7 @@ impl Campaigns {
 
     pub(crate) fn pause_import(&mut self) {
         if self.remote.is_some() {
-            self.hold_add();
+            self.hold_form();
             self.clear_form();
         }
     }
@@ -508,6 +515,13 @@ impl Campaigns {
     }
 
     fn replace_data(&mut self, data: UserData) {
+        // Remove and Undo register can take the form's owner out of the list.
+        if let Some(id) = self.editing
+            && !data.campaigns.iter().any(|c| c.id == id)
+        {
+            self.hold_form();
+            self.clear_form();
+        }
         if self.data.modules != data.modules {
             self.module_positions = index_modules(&data.modules);
         }
@@ -681,6 +695,12 @@ impl Campaigns {
                         self.writable = false;
                         return;
                     }
+                    // Compare with the old values before taking the new ones from disk.
+                    if let Some(id) = self.editing
+                        && let Some(saved) = data.campaigns.iter().find(|c| c.id == id)
+                    {
+                        self.start_edit(saved, false);
+                    }
                     self.replace_data(data);
                     self.error = (!self.manifest_errors.is_empty()).then(|| {
                         self.manifest_errors
@@ -690,7 +710,6 @@ impl Campaigns {
                             .join("\n")
                     });
                     self.writable = true;
-                    self.clear_form();
                 }
                 Err(error) => {
                     self.error = Some(error);
@@ -1096,7 +1115,9 @@ impl Campaigns {
         };
         let locked =
             blocked.or((!self.writable).then_some("Reload valid campaign settings first."));
-        if let Some(editing) = self.editing
+        let form_shown = list || self.editing_active();
+        if form_shown
+            && let Some(editing) = self.editing
             && let Some(shown) = self.results.get(&FormResult::Discarded(editing))
         {
             messages.kept(shown.outcome(frame, |_| {
@@ -1167,7 +1188,7 @@ impl Campaigns {
         }
         if let Some(error) = &self.error {
             let mut fault = FaultMessage::new(&NotDone::words(error));
-            if error.contains("registered at another folder") {
+            if form_shown && error.contains("registered at another folder") {
                 let reason = locked
                     .or(self.name.trim().is_empty().then_some("Type a name first."))
                     .and_then(Sentence::outside);
@@ -1259,13 +1280,13 @@ impl Campaigns {
     }
 
     /// Save, the close guard and recovery all use the same comparison.
-    fn details_edits(&self) -> Option<(Uuid, Option<&str>, Option<&str>)> {
+    fn details_edits(&self) -> Option<(Option<&str>, Option<&str>)> {
         let id = self.editing?;
         let saved = self.data.campaigns.iter().find(|c| c.id == id)?;
         let name = (self.name.trim() != saved.name).then_some(self.name.as_str());
         let path =
             (std::path::Path::new(self.path.trim()) != saved.path).then_some(self.path.as_str());
-        (name.is_some() || path.is_some()).then_some((id, name, path))
+        (name.is_some() || path.is_some()).then_some((name, path))
     }
 
     fn details_unchanged(&self) -> bool {
@@ -1684,11 +1705,47 @@ mod tests {
         campaigns.set_form_name("Changed name");
         campaigns.recover(&mut drafts, &account);
         drafts.restart();
-        let mut campaigns = Campaigns::open_at(settings);
+        let mut campaigns = Campaigns::open_at(settings.clone());
         campaigns.recover(&mut drafts, &account);
         assert_eq!(campaigns.editing(), Some(campaign.id));
         assert_eq!(campaigns.name, "Changed name");
         assert_eq!(campaigns.active_campaign().unwrap(), campaign);
+        campaigns.set_form_path("An unfinished folder");
+        campaigns.reload_from_disk();
+        assert_eq!(
+            campaigns.form_words(),
+            ("Changed name", "An unfinished folder")
+        );
+        // A failed reload leaves recovery waiting. When the file is readable again,
+        // the pending Add must not write into the open details form.
+        campaigns.recover(&mut drafts, &account);
+        drafts.finish();
+        let valid = std::fs::read(&settings).unwrap();
+        std::fs::write(&settings, "{").unwrap();
+        campaigns.reload_from_disk();
+        assert!(!campaigns.writable());
+        campaigns.recover(&mut drafts, &account);
+        drafts.finish();
+        std::fs::write(&settings, valid).unwrap();
+        campaigns.reload_from_disk();
+        campaigns.recover(&mut drafts, &account);
+        assert_eq!(
+            campaigns.form_words(),
+            ("Changed name", "An unfinished folder")
+        );
+        // Import borrows both fields. The details and the local Add keep their own words.
+        campaigns.begin_import("34", "Other campaign");
+        campaigns.recover(&mut drafts, &account);
+        campaigns.cancel_import();
+        campaigns.recover(&mut drafts, &account);
+        drafts.restart();
+        let mut campaigns = Campaigns::open_at(settings);
+        campaigns.recover(&mut drafts, &account);
+        assert_eq!(campaigns.editing(), Some(campaign.id));
+        assert_eq!(
+            campaigns.form_words(),
+            ("Changed name", "An unfinished folder")
+        );
         campaigns.cancel_form();
         assert_eq!(campaigns.form_words(), ("An unfinished Add", ""));
         campaigns.cancel_form();

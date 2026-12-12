@@ -40,7 +40,7 @@ pub(super) fn render(
         Some(campaign.id),
         root.app.blocked_switch(),
     );
-    let identity = if root.app.campaigns.editing().is_some() {
+    let identity = if root.app.campaigns.editing_active() {
         ValueBlock::new(HeadingRow::new("Details"), true)
             .field(campaign_list::details_form(root, cx))
             .end()
