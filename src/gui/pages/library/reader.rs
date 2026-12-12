@@ -99,9 +99,15 @@ pub(crate) fn dismiss_more(root: &SplatRoot, window: &mut Window, cx: &mut gpui:
     }
 }
 
+fn current(root: &SplatRoot, owner: &ToolbarOwner) -> bool {
+    root.app.page == crate::Page::Library
+        && root.app.library.toolbar_owner().as_ref() == Some(owner)
+}
+
 /// Keep Back in the same place when the source label changes.
 fn toolbar_mode(
     view: &ReaderView,
+    owner: ToolbarOwner,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> (kit::Segmented, gpui::Pixels) {
@@ -111,8 +117,10 @@ fn toolbar_mode(
         ["Read", bar.source_label],
         usize::from(bar.source),
     )
-    .on_select(kit::on_edit(cx, |root, at: &usize| {
-        root.app.library.set_source(*at == 1);
+    .on_select(kit::on_edit(cx, move |root, at: &usize| {
+        if current(root, &owner) {
+            root.app.library.set_source(*at == 1);
+        }
     }));
     let reserved = mode
         .width(window)
@@ -139,7 +147,7 @@ fn toolbar(
     if unsaved {
         room -= S + kit::measure::width(window, Type::Body, icons::DRAFT);
     }
-    let (mode, reserved) = toolbar_mode(view, window, cx);
+    let (mode, reserved) = toolbar_mode(view, owner.clone(), window, cx);
     let mut line = kit::h_flex()
         .relative()
         .w_full()
@@ -166,9 +174,7 @@ fn toolbar(
                     .checked(source == bar.source)
                     .blocked(bar.mode_blocked.clone())
                     .on_click(kit::clicked(cx, move |root| {
-                        if root.app.page == crate::Page::Library
-                            && root.app.library.toolbar_owner().as_ref() == Some(&owner)
-                        {
+                        if current(root, &owner) {
                             root.app.library.set_source(source);
                         }
                     })),
@@ -201,8 +207,11 @@ fn toolbar(
         } else {
             back()
         };
-        let go = cx.listener(|root, _, window, cx| {
-            crate::gui::places::step(root, crate::history::Step::Back, window, cx);
+        let owner = owner.clone();
+        let go = cx.listener(move |root, _, window, cx| {
+            if current(root, &owner) {
+                crate::gui::places::step(root, crate::history::Step::Back, window, cx);
+            }
         });
         room -= S + button.width(window);
         let remaining = if extras { reserve } else { px(0.) };

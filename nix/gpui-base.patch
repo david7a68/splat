@@ -100,7 +100,7 @@
 +                        });
 +                        let start = families.partition_point(|(r, _)| r.end <= at);
 +                        for (r, family) in &families[start..] {
-+                            if r.start >= end { break; }
++                            if at >= end || r.start >= end { break; }
 +                            if at < r.start {
 +                                push(r.start - at, font.clone());
 +                                at = r.start;
