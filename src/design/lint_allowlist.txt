@@ -22,6 +22,8 @@ src/world/lines.rs fact-owner 1
 # header's lengths written through the handle that measured the file (1); the character cache, the
 # device id, the UI state and the processing settings are outside every campaign folder, and so
 # is a GUI test process's cache folder in the temp folder (`gui/harness.rs`: made, swept; #1043).
+# The GUI tests also create two outputs under artifacts/screenshots/gpui, outside the
+# campaign. The harness streams each PNG and the layout probe writes captures.jsonl.
 # Texts::write: the one World write of a note with no draft. write_note is write_note_bytes with its
 # bytes dropped (one guarded write, its Undo record unused). Each allow of the Library writers'
 # ban stands on the one statement that calls them (#1028): `ContentEdits::apply_checked` and the
@@ -45,7 +47,8 @@ src/content_workspace.rs ban-allow 6
 src/encounter_run/view.rs ban-allow 1
 src/encounters.rs ban-allow 4
 src/encounters/groups.rs ban-allow 1
-src/gui/harness.rs ban-allow 2
+src/gui/harness.rs ban-allow 3
+src/gui/kit/probe/layout.rs ban-allow 1
 src/hermetic.rs ban-allow 1
 src/library.rs ban-allow 5
 src/library/catalogue.rs ban-allow 3
@@ -68,13 +71,15 @@ src/world/texts.rs ban-allow 1
 # system Trash: its new records, a record that a refused move takes back, its probe's own file) and
 # the writers outside every campaign folder (the character cache, the device id, the UI state and
 # its lock, the processing settings, a GUI test process's cache folder: its lock file, its rename
-# into place, its removal by the next process).
+# into place, its removal by the next process). The GUI test outputs above each open one file
+# for writing, the capture PNG in the harness and the report in the layout probe.
 crates/campaign/src/file_batch.rs raw-write 12
 crates/campaign/src/file_batch/owned.rs raw-write 2
 crates/campaign/src/file_batch/trash.rs raw-write 3
 crates/campaign/src/file_batch/wav.rs raw-write 1
 crates/character/src/character/cache.rs raw-write 4
-src/gui/harness.rs raw-write 3
+src/gui/harness.rs raw-write 4
+src/gui/kit/probe/layout.rs raw-write 1
 src/hermetic.rs raw-write 1
 src/processing/settings.rs raw-write 1
 src/ui_state.rs raw-write 2
