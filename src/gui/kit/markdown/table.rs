@@ -58,8 +58,12 @@ pub(crate) fn insertion(key: &str) -> Option<Insert> {
         .map(|(how, _, _)| how)
 }
 
-fn cell_menu(id: ElementId, cell: Cell, editor: &Editor, rectangular: bool) -> menu::LayerMenu {
-    let mut layer = menu::LayerMenu::new(id);
+pub(crate) fn cell_menu(
+    mut layer: menu::LayerMenu,
+    cell: Cell,
+    editor: &Editor,
+    rectangular: bool,
+) -> menu::LayerMenu {
     for (how, key, label) in INSERTIONS {
         let blocked = match how {
             Insert::Above if cell.row == 0 => Some("The header must stay first."),
@@ -396,7 +400,7 @@ pub(super) fn draw(
     laid: &Laid,
     matched: Option<usize>,
     source: Option<(&super::source::Recorder, &super::source::BlockSource)>,
-    (editor, area): (Option<&Editor>, Option<AnyElement>),
+    (editor, area, spelling): (Option<&Editor>, Option<AnyElement>, bool),
     (window, cx): (&Window, &App),
 ) -> AnyElement {
     let c = colors();
@@ -451,8 +455,14 @@ pub(super) fn draw(
             let cell = grid.cell(row, position);
             let active = editor.active == Some(cell);
             let id = menu_id(editor.owner, cell);
-            let popup = menu::is_open(&id, window, cx)
-                .then(|| cell_menu(id.clone(), cell, editor, laid.rectangular));
+            let popup = menu::is_open(&id, window, cx).then(|| {
+                cell_menu(
+                    menu::LayerMenu::new(id.clone()),
+                    cell,
+                    editor,
+                    laid.rectangular,
+                )
+            });
             let mut root = flex_row()
                 .relative()
                 .group(CELL_GROUP)
@@ -561,6 +571,7 @@ pub(super) fn draw(
                         words.clone(),
                         at,
                         row * table.columns.len() + position,
+                        spelling,
                     ));
                     #[cfg(test)]
                     let shown = super::super::shown_text(shown, &words);
@@ -577,6 +588,7 @@ pub(super) fn draw(
                     words.clone(),
                     at,
                     row * table.columns.len() + position,
+                    spelling,
                 ));
                 #[cfg(test)]
                 let shown = super::super::shown_text(shown, &words);

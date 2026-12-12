@@ -24,6 +24,7 @@ use std::ops::Range;
 
 /// A source's decorations and the byte where each section heading ends.
 pub(crate) struct SourceStyle {
+    pub(crate) skip_spelling: Vec<Range<usize>>,
     /// The base face for text outside a code run.
     pub(crate) prose: Type,
     pub(crate) decorations: Vec<TextDecoration>,
@@ -86,6 +87,13 @@ fn style_from(text: &str, start: usize) -> SourceStyle {
     } else {
         Type::Prose
     };
+    let skip_spelling = shown
+        .clone()
+        .filter(|(_, look)| {
+            look.markup || look.folded || matches!(look.role, Role::InlineCode | Role::CodeBlock)
+        })
+        .map(|(range, _)| range.start.saturating_sub(start)..range.end - start)
+        .collect();
     let decorations = shown
         .filter_map(|(range, look)| {
             let face = match look.role {
@@ -128,6 +136,7 @@ fn style_from(text: &str, start: usize) -> SourceStyle {
         .filter_map(|rule| rule.checked_sub(start))
         .collect();
     SourceStyle {
+        skip_spelling,
         prose,
         decorations,
         rules,

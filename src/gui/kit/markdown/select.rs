@@ -530,14 +530,19 @@ pub(super) fn record(
 
 /// Delegate the entire layout and paint to GPUI's normal text element. Keep its real
 /// layout only inside a reader, so hit testing never has to shape a second copy.
-pub(crate) struct Label(SharedString, Option<(usize, usize)>);
+pub(crate) struct Label(SharedString, Option<(usize, usize)>, bool);
 
 pub(crate) fn label(words: impl Into<SharedString>) -> Label {
-    Label(words.into(), None)
+    Label(words.into(), None, false)
 }
 
-pub(super) fn cell(words: impl Into<SharedString>, block: usize, index: usize) -> Label {
-    Label(words.into(), Some((block, index)))
+pub(super) fn cell(
+    words: impl Into<SharedString>,
+    block: usize,
+    index: usize,
+    spelling: bool,
+) -> Label {
+    Label(words.into(), Some((block, index)), spelling)
 }
 
 impl Element for Label {
@@ -580,6 +585,19 @@ impl Element for Label {
         cx: &mut App,
     ) {
         record(&self.0, layout, self.1, window, cx);
+        if self.2 {
+            source::spell_layout(
+                layout,
+                &self.0,
+                bounds,
+                |_| false,
+                window,
+                cx,
+                |_, bounds, window| {
+                    kit::spelling::underline(bounds, window);
+                },
+            );
+        }
         self.0
             .paint(id, inspector, bounds, layout, paint, window, cx);
     }

@@ -3596,6 +3596,17 @@ words. Only the rows in view are drawn.
 
 Notes are Markdown in the campaign folder. Store exactly what was typed so Obsidian reads the same text.
 
+The note editor and Read mark a possible spelling error with a wavy line in the error colour.
+In the editor, right-click the word or put the caret in it and press Shift+F10. Choose a
+suggestion to replace that occurrence. Ctrl+Z undoes the correction. In a table, the same
+menu also has the cell actions. **Add to campaign words** accepts the word across the campaign.
+The last addition has its own Undo until the list changes or the campaign closes.
+
+Use US English. Accept World, creature and character names and aliases, party names and the
+words in registered reference packages, including the built-in rules. Follow changes to those
+sources without copying their words into the [campaign word list](obsidian-file-layouts.md#campaign-words).
+Check only visible prose. Skip code, link destinations, addresses, dice and identifiers.
+
 The session note's Write view and the template editor each show one document (`NoteEditor`). Every block is drawn as the Reader draws it, in
 written spacing: each source line keeps its line, a blank line is a line of space, a comment (`<!-- -->`, or
 Obsidian's `%% %%`) is one muted mark. The parse decides which lines are blank, not their characters: a line in no paragraph, heading,

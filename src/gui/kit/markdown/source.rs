@@ -1234,3 +1234,123 @@ pub(super) fn control<E: InteractiveElement>(element: E, presses: Option<&Rc<Pre
 pub(super) fn position(record: impl Fn(Bounds<Pixels>) + 'static) -> impl IntoElement {
     crate::gui::kit::on_prepaint(move |bounds, _, _| record(bounds))
 }
+
+/// Use actual line positions after wrapping. Placement builds extra rows above and below
+/// the viewport, and a single paragraph can be taller than the viewport.
+pub(super) fn spell_layout(
+    layout: &TextLayout,
+    text: &str,
+    clip: Bounds<Pixels>,
+    skip: impl Fn(&Range<usize>) -> bool,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+    mut draw: impl FnMut(Range<usize>, Bounds<Pixels>, &mut gpui::Window),
+) {
+    let visible = clip
+        .intersect(&window.content_mask().bounds)
+        .intersect(&layout.bounds());
+    if visible.is_empty() || text.is_empty() {
+        return;
+    }
+    let height = layout.line_height();
+    let mut top = layout.bounds().top();
+    let mut base = 0;
+    for line in layout.line_layouts() {
+        if top >= visible.bottom() || base >= text.len() {
+            break;
+        }
+        // Jump straight to the visible wraps. GPUI's position_for_index walks every
+        // earlier wrap and glyph, which is costly near the end of a long paragraph.
+        let wraps = line.wrap_boundaries();
+        let row_start = |row: usize| match row {
+            0 => 0,
+            _ => wraps.get(row - 1).map_or(line.len(), |wrap| {
+                line.runs()[wrap.run_ix].glyphs[wrap.glyph_ix].index
+            }),
+        };
+        let x = |at: usize| {
+            let runs = line.runs();
+            let run = runs.partition_point(|run| run.glyphs.last().is_none_or(|g| g.index < at));
+            runs.get(run)
+                .and_then(|run| run.glyphs.get(run.glyphs.partition_point(|g| g.index < at)))
+                .map_or(line.unwrapped_layout.width, |glyph| glyph.position.x)
+        };
+        let first = ((visible.top() - top) / height).max(0.) as usize;
+        let end = (((visible.bottom() - top) / height).ceil() as usize).min(wraps.len() + 1);
+        let shown = base + row_start(first)..base + row_start(end);
+        let bad = crate::gui::kit::spelling::check(text, shown, &skip, window, cx);
+        for row in first..end {
+            let start = row_start(row);
+            let stop = row_start(row + 1);
+            let left = layout.bounds().left() - x(start);
+            let y = top + height * row as f32;
+            let next = bad.partition_point(|word| word.end <= base + start);
+            for word in bad[next..]
+                .iter()
+                .take_while(|word| word.start < base + stop)
+            {
+                let from = left + x(word.start.max(base + start) - base);
+                let to = left + x(word.end.min(base + stop) - base);
+                let bounds =
+                    Bounds::new(point(from, y), size(to - from, height)).intersect(&visible);
+                if !bounds.is_empty() {
+                    draw(word.clone(), bounds, window);
+                }
+            }
+        }
+        top += line.size(height).height;
+        base += line.len() + 1;
+    }
+}
+
+impl Presses {
+    pub(super) fn spelling(
+        &self,
+        draw: &super::Draw,
+        marks: &crate::gui::kit::spelling::Marks,
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) {
+        for hit in self.hits.borrow().iter() {
+            let HitKind::Words(layout, text, map) = &hit.kind else {
+                continue;
+            };
+            let super::Block::Paragraph(paragraph) = &draw.blocks[hit.block] else {
+                continue;
+            };
+            let looks = &paragraph.words.looks;
+            spell_layout(
+                layout,
+                text,
+                hit.bounds,
+                |word| {
+                    let at = looks.partition_point(|(range, _)| range.end <= word.start);
+                    looks.get(at).is_some_and(|(_, look)| {
+                        look.icon || look.role == crate::gui::theme::Type::Mono
+                    })
+                },
+                window,
+                cx,
+                |word, bounds, window| {
+                    let source = super::found::exact_source(map, text, word, &draw.words);
+                    marks.draw(bounds, source, None, window);
+                },
+            );
+        }
+        for hit in self.editable.borrow().values().flatten() {
+            spell_layout(
+                &hit.layout,
+                &hit.words,
+                hit.visible,
+                |_| false,
+                window,
+                cx,
+                |word, bounds, window| {
+                    let source =
+                        super::found::exact_source(&hit.map, &hit.words, word, &draw.words);
+                    marks.draw(bounds, source, Some(hit.cell), window);
+                },
+            );
+        }
+    }
+}

@@ -111,6 +111,7 @@ pub(super) struct Note {
     seated: Option<(Seat, Revision)>,
     /// The text the decorations and section rules were made from.
     styled: SharedString,
+    pub(super) skip_spelling: Vec<Range<usize>>,
     /// The face the text area wraps this prose in, from the same styles as its decorations.
     pub(super) prose: Type,
     /// Where each section heading of the seat's text ends.
@@ -144,6 +145,7 @@ impl Note {
             placeholder_shown: false,
             seated: None,
             styled: SharedString::default(),
+            skip_spelling: Vec::new(),
             prose: Type::Prose,
             rules: Rc::default(),
             words: SharedString::default(),
@@ -660,6 +662,7 @@ impl Note {
             },
             &text,
         );
+        self.skip_spelling = style.skip_spelling;
         self.styled = text;
         self.prose = style.prose;
         self.rules = Rc::new(style.rules);
