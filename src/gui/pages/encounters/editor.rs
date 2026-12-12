@@ -1478,13 +1478,12 @@ pub(super) fn results_columns(
             width
         }
     };
-    // Reserve a second action only for searches that need one.
-    let mut action = button_width(window, "Add").max(
-        kit::measure::width(window, Type::Small, "In roster") + crate::gui::theme::ICON_SLOT + S,
-    );
-    if add.has_unavailable {
-        action += S + kit::measure::width(window, Type::Strong, "Open in World") + S * 2.0;
-    }
+    // The widest action: `Add`, blocked, with the quiet `Open in World` beside it
+    // (`creature_actions_width`), so a row whose action changes keeps the column where it was.
+    let action = button_width(window, "Add")
+        + S
+        + kit::measure::width(window, Type::Strong, "Open in World")
+        + S * 2.0;
     // The results keep the scroll bar's lane whether or not the bar shows.
     let room = room - crate::gui::theme::SCROLL_BAR_WIDTH;
     if widest + L + action > room + px(0.5) {

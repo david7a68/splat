@@ -525,6 +525,7 @@ fn encounter_run_small() {
         redo.intersect(&next).is_empty(),
         "Redo is clear of Next turn: {redo:?} {next:?}"
     );
+    shell.click("Conditions for this participant");
     shell.capture("encounter-run__08b-redo__960x640");
 
     // The Keys panel lists the run's key table first at the narrowest window (the app's keys

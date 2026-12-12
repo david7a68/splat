@@ -655,7 +655,12 @@ fn a_new_encounter_is_built_saved_and_removed() {
     shell.settle();
     assert!(
         shell.shows_text("Fight after: XP 200 · Low"),
-        "the preview includes the creature"
+        "the preview includes the creature: {:?}",
+        shell
+            .texts()
+            .into_iter()
+            .filter(|(s, _)| s.contains("Fight after"))
+            .collect::<Vec<_>>()
     );
     shell.capture("encounter-build__03a-xp-preview__1200x800");
     // Row 8: a result says its XP beside its CR, and the results can go by challenge rating,
