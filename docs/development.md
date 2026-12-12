@@ -96,7 +96,7 @@ lease as for any other build (`local-compile.sh <label> -- …`).
 | Path | Contents |
 | --- | --- |
 | `crates/assets` | Bundled assets |
-| `assets/spelling` | US English dictionary from [LibreOffice](https://github.com/LibreOffice/dictionaries/tree/master/en). Keep the affix file, word list and [licence notices](../assets/spelling/README_en_US.txt) together. |
+| `assets/spelling` | English Hunspell dictionaries from [LibreOffice](https://github.com/LibreOffice/dictionaries/tree/master/en). Keep each region’s affix file, word list and licence notice (`README_en_*.txt`) together. |
 | `crates/content` | Content and search ranking |
 | `crates/character` | Character data and rules |
 | `crates/execution` | Rules execution |

@@ -3819,7 +3819,12 @@ suggestion to replace that occurrence. Ctrl+Z undoes the correction. In a table,
 menu also has the cell actions. **Add to campaign words** accepts the word across the campaign.
 The last addition has its own Undo until the list changes or the campaign closes.
 
-Use US English. Accept World, creature and character names and aliases, party names and the
+Use the computer’s language preferences when Splat starts. For each language, try the installed
+regional dictionary, the matching built-in dictionary, then an installed language-wide dictionary.
+Splat includes Australian, British, Canadian, South African and US English. If nothing matches,
+use US English. Restart Splat after changing the computer’s language or installing a dictionary.
+
+Accept World, creature and character names and aliases, party names and the
 words in registered reference packages, including the built-in rules. Follow changes to those
 sources without copying their words into the [campaign word list](obsidian-file-layouts.md#campaign-words).
 Check only visible prose. Skip code, link destinations, addresses, dice and identifiers.
