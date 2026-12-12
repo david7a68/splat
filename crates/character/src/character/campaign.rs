@@ -230,7 +230,6 @@ impl EntitySnapshot {
     /// every read and refusal of a save, and no write.
     pub(super) fn can_follow(
         &self,
-        saving: &campaign_package::Saving,
         campaign: &Path,
         destinations: &Destinations,
         manifest: &campaign_package::Manifest,
@@ -239,14 +238,8 @@ impl EntitySnapshot {
         if !campaign.is_absolute() || !campaign.is_dir() {
             return Err("Campaign folder is unavailable; character copy was not saved.".into());
         }
-        self.plan(
-            saving,
-            campaign,
-            destinations,
-            OnEdits::Stop,
-            Some(manifest),
-        )
-        .map(drop)
+        self.plan(campaign, destinations, OnEdits::Stop, manifest.clone())
+            .map(drop)
     }
     fn publish_in(
         &self,
@@ -262,31 +255,40 @@ impl EntitySnapshot {
         let mut archived = Vec::new();
         for _ in 0..ATTEMPTS {
             let saving = campaign_package::saving();
-            let plan = self.plan(&saving, campaign, destinations, on_edits, None)?;
+            let manifest = campaign_package::Manifest::read(&saving, campaign)?;
+            let plan = self.plan(campaign, destinations, on_edits, manifest)?;
             if self.write(&saving, campaign, plan, scope, &mut archived)? {
                 return Ok(archived);
             }
         }
         Err("A campaign character copy kept changing during the save. The next refresh tries again.".into())
     }
-    /// Every read and every refusal of a save. `planned` stands for the manifest on disk.
+    /// Plan a save against the manifest on disk or the one Apply is about to commit.
     fn plan(
         &self,
-        saving: &campaign_package::Saving,
         campaign: &Path,
         destinations: &Destinations,
         on_edits: OnEdits,
-        planned: Option<&campaign_package::Manifest>,
+        manifest: campaign_package::Manifest,
     ) -> Result<Plan, CampaignCopyError> {
         let root = campaign.join("Characters").join("D&D Beyond");
         let mut staged = Vec::new();
-        let routed = campaign_package::route(
-            saving,
-            campaign,
-            destinations,
-            self.content_notes()?,
-            planned,
-        )?;
+        let path = self.path_record(campaign);
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if !metadata.is_file() => {
+                return Err(format!(
+                    "{} must be a file. Move it aside and try again.",
+                    path.display()
+                )
+                .into());
+            }
+            Err(e) if e.kind() != ErrorKind::NotFound => {
+                return Err(splat_content::file_fault::on_read(&path)(e).into());
+            }
+            _ => {}
+        }
+        let routed =
+            campaign_package::route(manifest, campaign, destinations, self.content_notes()?)?;
         let character_path = self.current_campaign_path(campaign)?;
         for (path, markdown) in &routed.notes {
             let mut path = path.clone();
@@ -801,11 +803,10 @@ mod tests {
     fn routed_notes(record: &EntitySnapshot, campaign: &Path) -> Vec<(PathBuf, String)> {
         let notes = record.content_notes().unwrap();
         campaign_package::route(
-            &campaign_package::saving(),
+            campaign_package::Manifest::read(&campaign_package::saving(), campaign).unwrap(),
             campaign,
             &Destinations::default(),
             notes,
-            None,
         )
         .unwrap()
         .notes
