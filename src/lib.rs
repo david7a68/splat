@@ -860,6 +860,8 @@ impl Splat {
             Some(
                 "Review your sheet changes in Party before changing campaigns. Splat cannot keep a local copy.",
             )
+        } else if self.party.sheet_actions().next().is_some() {
+            Some("Wait for D&D Beyond to confirm the sheet action before changing campaigns.")
         } else if self.rests.waiting() {
             // Its answer holds a sheet of this campaign's party, for this campaign's folder.
             Some("Wait for D&D Beyond to answer the rest to change campaigns.")
@@ -974,6 +976,12 @@ impl Splat {
         if self.party.by_hand.dirty() {
             items.push((
                 "A character on the Party page has unsaved changes.".to_owned(),
+                CloseWork::Page(Page::Party),
+            ));
+        }
+        for name in self.party.sheet_actions() {
+            items.push((
+                format!("D&D Beyond has not confirmed the sheet action for {name}. If you close now, check the sheet before trying again."),
                 CloseWork::Page(Page::Party),
             ));
         }

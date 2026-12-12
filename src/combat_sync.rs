@@ -684,7 +684,9 @@ fn exchange(
 ) -> Result<Outcome, String> {
     let mut remote = transport.read()?;
     let mut problems = BTreeMap::new();
-    if !read_only && let Some(baseline) = baseline {
+    // The DM may have kept a value in Splat only. Regaining permission
+    // calls for a comparison in accept(), never a write on this read.
+    if let Some(baseline) = baseline.filter(|last| !read_only && last.can_edit) {
         for (key, target) in desired {
             if baseline.groups.get(key) == Some(target)
                 || remote.groups.get(key) == Some(target)
@@ -1739,6 +1741,11 @@ impl CombatSync {
                 self.desired.write().insert(key.clone(), value.clone());
             } else if local.as_ref() == Some(value) {
                 self.blocked.remove(key);
+            } else if self.read_only() && outcome.remote.can_edit {
+                self.blocked.insert(
+                    key.clone(),
+                    "This sheet is editable again. Choose which values to keep.".into(),
+                );
             } else if previous.get(key) != Some(value)
                 && previous.get(key) != local.as_ref()
                 && sent.get(key) != Some(value)
@@ -2191,6 +2198,37 @@ mod tests {
                 );
             }
             assert_eq!(party.pending_sheets().count(), 2);
+
+            // Keep in Splat only. Whether the next read runs automatically
+            // or by Check now, permission alone cannot send the edit.
+            party.choose(b.to_owned());
+            let owner = party.selected_owner().unwrap();
+            let sync = party.editor_mut(owner).unwrap();
+            sync.keep_local("hp");
+            assert_eq!(sync.state(), SyncState::ReadOnly);
+            if first == b {
+                sync.check_now();
+            }
+            assert!(party.can_discard(owner));
+            party.choose(a.to_owned());
+            let writable = simulated_sheet(b.parse().unwrap(), 62, 2, true);
+            ctx.set(NETWORK.with((REMOTE_CAMPAIGN, b)), Fake::new(writable));
+            tick(&mut party);
+            let wire = release(b);
+            assert!(wire.writes.is_empty(), "the DM chose to keep this locally");
+            assert!(!party.can_discard(owner));
+            tick(&mut party);
+            assert_eq!(party.combat_for(b).unwrap().conflict_keys(), ["hp"]);
+            party.choose(b.to_owned());
+            party.editor_mut(owner).unwrap().keep_local("hp");
+            ctx.set(NETWORK.with((REMOTE_CAMPAIGN, b)), wire);
+            tick(&mut party);
+            let wire = release(b);
+            assert_eq!(wire.writes.len(), 1);
+            assert_eq!(wire.writes[0].body["removedHitPoints"], 14);
+            tick(&mut party);
+            assert!(!party.combat_for(b).unwrap().pending_changes());
+            assert_eq!(party.combat_for(a).unwrap().conflict_keys(), ["hp"]);
         }
     }
 

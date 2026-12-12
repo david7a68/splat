@@ -1058,6 +1058,14 @@ fn party_sync_editor() {
                 "a step left the sheet where it was"
             );
             assert_ne!(saves(&mut shell), failures, "the wheel up stepped it");
+        } else {
+            shell.click("Take short rest");
+            assert!(shell.read_app(|app| {
+                app.campaign_lock(true)
+                    .is_some_and(|why| why.contains("sheet"))
+            }));
+            shell.press("ctrl-q");
+            assert!(shell.has_text(|words| words.contains("sheet action")));
         }
     }
     // A member made by hand beside the linked ones (each row's HP source, sync per member).
@@ -1250,6 +1258,10 @@ fn party_sync_editor_edits() {
     shell.click("Decrease Current HP");
     assert_eq!(values(&mut shell, "hp", "removedHitPoints"), 5);
     assert!(shell.read_app(|app| app.party.combat().unwrap().dirty()));
+    shell.expect_no_target(
+        "Review sheet changes",
+        "an ordinary write keeps the editor still",
+    );
     shell.click("Increase Temporary HP");
     assert_eq!(values(&mut shell, "hp", "temporaryHitPoints"), 6);
     // Up and Down in a stepper's well step it, as + and − do.
@@ -1459,6 +1471,7 @@ fn party_sheet_review() {
         assert!(shell.shows_text("HP: 57/62 HP, 5 temporary HP"));
         assert!(shell.shows_text("HP: 58/62 HP, 6 temporary HP"));
         shell.expect_unclipped(&format!("Open Combat sync for {second}"));
+        assert!(!shell.has_text(|text| text.starts_with("D&D Beyond campaign ")));
         shell.capture(&format!("party-sheet-review__02-both__{w}x1080"));
         shell.click(&format!("Open Combat sync for {second}"));
         assert!(shell.has_target("Sync this sheet with D&D Beyond"));
@@ -1471,15 +1484,38 @@ fn party_sheet_review() {
         shell.expect_unclipped("Discard changes");
         shell.capture(&format!("party-sheet-review__03-offline__{w}x1080"));
         shell.click("Keep changes");
+        shell.expect_unclipped("Connect D&D Beyond");
+        shell.click("Connect D&D Beyond");
+        assert_eq!(shell.page(), Page::Settings);
         // Recover over the same local files with no session. A still needs a
         // choice after permission changes. Its reply cannot end B's edit.
         let mut shell = shell.restart(&name, crate::gui::harness::Exit::Crash);
         shell.click("Party");
         assert_eq!(shell.read_app(|app| app.party.pending_sheets().count()), 2);
         shell.click("Review sheet changes");
+        shell.expect_unclipped("Back to the party");
+        shell.click("Session");
+        shell.expect_unclipped("Sheet changes");
+        shell.click("Sheet changes");
+        assert_eq!(shell.page(), Page::Party);
+        // An empty offline cache does not prove a character left the party.
+        shell.wait_until("the cache has settled", |root| {
+            !root.app.party.reader.loading()
+        });
+        shell.update_app(|app| app.party.reader.sheets.clear());
+        assert!(shell.read_app(|app| {
+            let sheets = app.party.pending_sheets().collect::<Vec<_>>();
+            sheets.len() == 2
+                && sheets
+                    .iter()
+                    .all(|sheet| sheet.advice.starts_with("Connect"))
+        }));
         assert!(shell.shows_text("HP: 57/62 HP, 5 temporary HP"));
         assert!(shell.shows_text("HP: 58/62 HP, 6 temporary HP"));
         shell.update_app(|app| app.settings.simulate(Account::Connected));
+        shell.wait_until("the party is available again", |root| {
+            root.app.party.reader.sheets.contains_key(&a)
+        });
         shell.click(&format!("Open Combat sync for {first}"));
         shell.update_app(|app| {
             let id = a.parse::<u64>().unwrap();
@@ -1548,6 +1584,7 @@ fn party_sheet_campaigns() {
         shell.update_app(|app| app.campaigns.link(None).unwrap());
         shell.click("Review sheet changes");
         assert!(shell.shows_text("HP: 57/62 HP, 5 temporary HP"));
+        assert!(shell.shows_text("Link the original D&D Beyond campaign to compare these values."));
         shell.capture(&format!("party-sheet-campaigns__01-unlinked__{w}x1080"));
         let cache = crate::hermetic::character_cache().unwrap();
         cache.save(other, &record).unwrap();

@@ -320,21 +320,42 @@ impl CombatSync {
         let Some(sheet) = self.remote.as_ref().filter(|_| self.enabled) else {
             return;
         };
-        self.recover_rest_for(drafts, owner, sheet.id);
+        self.keep_rest(drafts, &format!("{owner}/rest/{}", sheet.id), None);
     }
 
-    /// A Party sheet keeps its identity when a stop puts the live read away.
-    pub(crate) fn recover_rest_for(
+    /// A stopped Party sheet still owns its draft. Older drafts name only
+    /// the character. Claim one once, after reading that character here.
+    pub(crate) fn recover_party_rest(
         &mut self,
         drafts: &mut splat_content::recovery::Drafts,
-        owner: &str,
+        campaign: u64,
         id: u64,
     ) {
-        let key = format!("{owner}/rest/{id}");
-        if self.rest_form.is_none() {
-            self.rest_form = drafts.restore(&key);
+        let live = self.enabled && self.remote.as_ref().is_some_and(|sheet| sheet.id == id);
+        if live || self.preparing_rest() {
+            self.keep_rest(
+                drafts,
+                &format!("party/{campaign}/rest/{id}"),
+                live.then_some(id),
+            );
         }
-        drafts.keep(&key, self.rest_form.as_ref());
+    }
+
+    fn keep_rest(
+        &mut self,
+        drafts: &mut splat_content::recovery::Drafts,
+        key: &str,
+        legacy_character: Option<u64>,
+    ) {
+        if self.rest_form.is_none() {
+            self.rest_form = drafts.restore(key).or_else(|| {
+                let old = format!("party/rest/{}", legacy_character?);
+                let form = drafts.restore(&old)?;
+                drafts.keep::<()>(&old, None);
+                Some(form)
+            });
+        }
+        drafts.keep(key, self.rest_form.as_ref());
     }
 
     fn changed_dice(&self) -> Option<&'static str> {
@@ -725,7 +746,17 @@ mod tests {
         sync = read(true);
         sync.recover_rest(&mut drafts, "run");
         assert!(matches!(sync.rest(), Rest::Choose { .. }));
-        sync.recover_rest(&mut drafts, "party");
+        // A different character and a stopped sync cannot claim the old form.
+        let mut other = read(true);
+        other.remote.as_mut().unwrap().id = 8;
+        other.recover_party_rest(&mut drafts, 11, 8);
+        assert!(!other.preparing_rest());
+        sync.stop();
+        sync.recover_party_rest(&mut drafts, 11, 7);
+        assert!(!sync.preparing_rest());
+        sync = read(true);
+        sync.recover_party_rest(&mut drafts, 11, 7);
+        assert!(drafts.keys("party/rest/").is_empty());
         assert!(matches!(sync.action, super::super::ActionState::Idle));
         let Rest::Short {
             dice,
@@ -740,11 +771,27 @@ mod tests {
         assert!(reset_max_hp_bonus);
         sync.remote.as_mut().unwrap().hit_dice[0].used = 5;
         assert!(sync.take_rest().is_err(), "the sheet has fewer dice now");
-        sync.cancel_rest();
-        sync.recover_rest(&mut drafts, "party");
+        // Relink this local folder. The same character has a different rest
+        // in the second campaign, even across a restart and Cancel in the first.
         drafts.restart();
-        sync.recover_rest(&mut drafts, "party");
+        let mut second = read(true);
+        second.recover_party_rest(&mut drafts, 22, 7);
+        assert!(!second.preparing_rest());
+        second.open_rest(true);
+        second.recover_party_rest(&mut drafts, 22, 7);
+        drafts.restart();
+        sync = read(true);
+        sync.recover_party_rest(&mut drafts, 11, 7);
+        assert!(matches!(sync.rest(), Rest::Short { dice, .. } if dice[0].1.value == 4));
+        sync.cancel_rest();
+        sync.recover_party_rest(&mut drafts, 11, 7);
+        drafts.restart();
+        sync.recover_party_rest(&mut drafts, 11, 7);
         assert!(matches!(sync.rest(), Rest::Choose { .. }));
+        second = read(true);
+        second.recover_party_rest(&mut drafts, 22, 7);
+        assert!(matches!(second.rest(), Rest::Long { .. }));
+        assert!(matches!(second.action, super::super::ActionState::Idle));
         sync.open_rest(true);
         sync.set_rest_exhaustion(false);
         assert!(matches!(

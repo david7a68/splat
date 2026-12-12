@@ -203,7 +203,7 @@ pub(crate) fn render(
             .min_h_0()
             .child(div().flex_1().min_h_0().child(body))
             .children(faults.collect::<Vec<_>>())
-            .children(root.app.party.unconfirmed().then(|| {
+            .children(root.app.party.needs_sheet_review().then(|| {
                 kit::h_flex().child(
                     Button::quiet("party-review", "Review sheet changes")
                         .line_start()

@@ -303,6 +303,15 @@ fn status_slot(
             })),
         );
     }
+    // On an offline restart there was no connection to lose, so no Sync stopped notice.
+    if !app.party.connected() && !app.party.sync_stopped && app.party.unconfirmed() {
+        let status = kit::Status::new(icons::DRAFT, "Sheet changes", colors().document.unsaved);
+        slot = slot.child(
+            kit::status_link("rail-sheet-changes", status)
+                .hint("Review unconfirmed sheet changes in Party")
+                .on_click(kit::clicked(cx, super::pages::party::review_changes)),
+        );
+    }
     if app.any_unsaved_edits() {
         slot = slot.child(world_drafts(root, window, cx));
     }

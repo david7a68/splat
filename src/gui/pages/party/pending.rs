@@ -14,24 +14,32 @@ pub(super) enum Review {
 
 pub(super) fn pane(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let mut changes = kit::v_flex().gap(L).pt(S).max_w(READER_MEASURE);
-    for sheet in root.app.party.pending_sheets() {
+    let sheets: Vec<_> = root.app.party.pending_sheets().collect();
+    let mut names = std::collections::HashMap::new();
+    for sheet in &sheets {
+        *names.entry(sheet.name.clone()).or_insert(0) += 1;
+    }
+    for sheet in sheets {
         let owner = sheet.owner;
         let id = |part| {
             ElementId::Name(
                 format!("party-review-{part}-{}-{}", owner.campaign, owner.character).into(),
             )
         };
+        let can_open = root.app.party.can_open(owner);
         let mut row = kit::v_flex()
             .gap(XS)
             .child(kit::text(Type::Heading, colors().text, sheet.name.clone()))
-            .child(kit::secondary_text(format!(
-                "D&D Beyond campaign {} · Character {}",
-                owner.campaign, owner.character
-            )))
+            .children((!can_open || names[&sheet.name] > 1).then(|| {
+                kit::secondary_text(format!(
+                    "D&D Beyond campaign {} · Character {}",
+                    owner.campaign, owner.character
+                ))
+            }))
             .children(sheet.values.into_iter().map(kit::body_text))
             .child(kit::help(sheet.advice));
         let mut actions = kit::wrapping_row().gap(S);
-        if root.app.party.can_open(owner) {
+        if can_open {
             actions = actions.child(
                 kit::Button::secondary(id("open"), "Open Combat sync")
                     .name(format!("Open Combat sync for {}", sheet.name))
@@ -73,13 +81,22 @@ pub(super) fn pane(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement 
     kit::v_flex()
         .size_full()
         .child(
-            kit::h_flex().child(
-                kit::Button::quiet("party-review-back", "Back to the party")
-                    .line_start()
-                    .on_click(kit::clicked(cx, |root| {
-                        root.pages.party.review = Review::Closed
-                    })),
-            ),
+            kit::wrapping_row()
+                .gap(S)
+                .child(
+                    kit::Button::quiet("party-review-back", "Back to the party")
+                        .line_start()
+                        .on_click(kit::clicked(cx, |root| {
+                            root.pages.party.review = Review::Closed
+                        })),
+                )
+                .children((!root.app.party.connected()).then(|| {
+                    kit::Link::new("party-review-connect", "Connect D&D Beyond").on_click(
+                        kit::clicked(cx, |root| {
+                            root.app.party_page.wants_settings = true;
+                        }),
+                    )
+                })),
         )
         .child(kit::text(
             Type::Section,

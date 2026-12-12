@@ -23,11 +23,15 @@ pub fn prompt(
         crate::gui::kit::refresh_next_frame(window);
         return div().into_any_element();
     }
-    let only_party = items
-        .iter()
-        .all(|(_, work)| matches!(work, CloseWork::PartySync))
-        && app.recovery.campaign.is_some()
-        && app.recovery.error().is_none();
+    let saved_party = app.recovery.campaign.is_some()
+        && app.recovery.error().is_none()
+        && items
+            .iter()
+            .any(|(_, work)| matches!(work, CloseWork::PartySync));
+    let only_party = saved_party
+        && items
+            .iter()
+            .all(|(_, work)| matches!(work, CloseWork::PartySync));
     let only_sync = matches!(items.as_slice(), [(_, CloseWork::Sync { .. })]);
     let conflict = app.encounters.run().and_then(|run| run.strip().conflict);
     let only_run_unsaved = matches!(items.as_slice(), [(_, CloseWork::Run)]);
@@ -107,7 +111,9 @@ pub fn prompt(
             "Unsaved changes",
             "Keep editing",
             "Discard and close",
-            if sync_loss {
+            if saved_party {
+                "Closing keeps the Party sheet edits on this computer. Other unsaved changes will be lost."
+            } else if sync_loss {
                 "Finish sync before closing to keep your changes to the sheet."
             } else if can_save {
                 "Save and close, keep editing, or close and lose these changes."

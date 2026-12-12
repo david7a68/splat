@@ -87,12 +87,9 @@ impl Party {
         }
         let mut edits = Vec::new();
         for (&owner, sheet) in &mut self.linked {
-            if sheet.sync.preparing_rest() || (owner.available(&self.reader) && sheet.sync.ready())
-            {
-                sheet
-                    .sync
-                    .recover_rest_for(drafts, "party", owner.character);
-            }
+            sheet
+                .sync
+                .recover_party_rest(drafts, owner.campaign, owner.character);
             if let Some(values) = sheet.sync.sheet_edits() {
                 edits.push(Draft {
                     campaign: owner.campaign,
@@ -222,14 +219,38 @@ impl Party {
             .any(|sheet| sheet.sync.pending_changes())
     }
 
+    /// A rest or restore is sent once. Its reply cannot follow a campaign switch.
+    pub fn sheet_actions(&self) -> impl Iterator<Item = &str> {
+        self.linked
+            .values()
+            .filter(|sheet| sheet.sync.awaiting_action())
+            .map(|sheet| sheet.name.as_str())
+    }
+
+    /// A normal write on the selected sheet already has a status in Combat sync.
+    /// Keep the editor still while its reply is on the way.
+    pub fn needs_sheet_review(&self) -> bool {
+        let selected = self
+            .selected_owner()
+            .filter(|_| self.by_hand.form.is_none());
+        self.linked.iter().any(|(&owner, sheet)| {
+            sheet.sync.pending_changes()
+                && (Some(owner) != selected || sheet.sync.state() != SyncState::Pending)
+        })
+    }
+
     pub fn pending_sheets(&self) -> impl Iterator<Item = PendingSheet> {
         self.linked.iter().filter_map(|(&owner, sheet)| {
             let sync = &sheet.sync;
             let edits = sync.sheet_edits()?;
-            let advice = if !owner.available(&self.reader) {
-                "This sheet is no longer in the linked party. Keep these values for reference."
+            let advice = if self.reader.remote_campaign().and_then(|id| id.parse().ok())
+                != Some(owner.campaign)
+            {
+                "Link the original D&D Beyond campaign to compare these values."
             } else if !self.connected {
                 "Connect in Settings to compare these values with the sheet."
+            } else if !owner.available(&self.reader) {
+                "This sheet is unavailable. Refresh the party to check it."
             } else if !sync.enabled {
                 "Turn on sync for this sheet to compare the values."
             } else if sync.read_only() {
@@ -254,7 +275,9 @@ impl Party {
 
     pub fn can_discard(&self, owner: SheetOwner) -> bool {
         self.linked.get(&owner).is_some_and(|sheet| {
-            (!sheet.sync.enabled || sheet.sync.read_only()) && sheet.sync.pending_changes()
+            !sheet.sync.busy()
+                && (!sheet.sync.enabled || sheet.sync.read_only())
+                && sheet.sync.pending_changes()
         })
     }
 
