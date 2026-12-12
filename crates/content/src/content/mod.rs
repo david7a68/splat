@@ -1784,6 +1784,8 @@ pub fn file_reading(name: &str, text: &str) -> (bool, Vec<Diagnostic>) {
 
 /// [`read_directory`], shared: later reads of unchanged notes return the same `Folder`.
 pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
+    #[cfg(any(test, feature = "test-support"))]
+    work::walk_folder();
     // Pages name some folders by their canonical path. Both names share one reading.
     let key = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     // Pages often read the same folder at the same time. The later ones wait and reuse it.

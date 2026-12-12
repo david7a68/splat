@@ -2825,6 +2825,50 @@ fn an_encounters_own_groups() {
     shell.capture("encounter-owned-groups__10-move-to-from-the-menu-button__960x1040");
     shell.press("escape");
     shell.expect_no_target(search, "Escape closed it");
+
+    // A sync can move the first file after the list arrived. Keep the next card editable.
+    for (width, height) in [(960, 1040), (960, 1080), (1200, 800), (1200, 1800)] {
+        let mut shell = Shell::sized(
+            "encounter-waves",
+            Seed::OwnedGroups,
+            width as f32,
+            height as f32,
+        );
+        let root = shell.campaign().path;
+        let first = "Encounter Groups/First.md";
+        let reserve = root.join("Encounter Groups/Shrine Reserve.md");
+        let text = std::fs::read_to_string(&reserve).unwrap();
+        let id = splat::content::file_id(&text).named().unwrap();
+        let earlier = text
+            .replace(&id.to_string(), &crate::hermetic::new_uuid().to_string())
+            .replace("Shrine Reserve", "First");
+        std::fs::write(root.join(first), &earlier).unwrap();
+        ready(&mut shell);
+        reload(&mut shell);
+        std::fs::rename(root.join(first), root.join("Moved.md")).unwrap();
+        open_encounter(&mut shell, "Shrine of Cinders");
+        assert!(
+            shell.has_text(|words| words.contains(first)),
+            "the footer names the missing wave"
+        );
+        let name = "Group name: Shrine Reserve";
+        shell.scroll_into_view(name);
+        shell.expect_unclipped(name);
+        shell.capture(&format!(
+            "encounter-waves__01-moved-group__{width}x{height}"
+        ));
+        shell.replace_in(name, "Rearguard");
+        shell.click("Save encounter");
+        assert!(
+            std::fs::read_to_string(&reserve)
+                .unwrap()
+                .contains("Rearguard")
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("Moved.md")).unwrap(),
+            earlier
+        );
+    }
 }
 
 fn loot(shell: &mut Shell) -> Vec<String> {

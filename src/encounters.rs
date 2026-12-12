@@ -921,6 +921,9 @@ struct Draft {
     pending_move: Option<String>,
     /// Whether those groups have been read. A new encounter has none to read.
     groups_read: bool,
+    /// Each file skipped at open. These belong to this editor, independent of a Save or Undo.
+    #[serde(skip)]
+    group_faults: Vec<EncounterFault>,
     /// The group that takes what the search adds, by its path. With none, the roster does.
     add_to: Option<String>,
     /// A group just made, whose name takes the keyboard.
@@ -983,6 +986,7 @@ impl Draft {
             deleted_groups: Vec::new(),
             pending_move: None,
             groups_read: true,
+            group_faults: Vec::new(),
             add_to: None,
             focus_group: None,
             reveal_group: false,
@@ -1035,6 +1039,7 @@ impl Draft {
             deleted_groups: Vec::new(),
             pending_move: None,
             groups_read: false,
+            group_faults: Vec::new(),
             add_to: None,
             focus_group: None,
             reveal_group: false,
@@ -1156,16 +1161,22 @@ impl Draft {
             .map(|group| empty_group_words(&group.name()))
     }
     /// Read this encounter's own groups, once the campaign has been read.
-    fn read_groups(&mut self, root: &std::path::Path, snapshot: &Snapshot) -> Result<(), String> {
+    fn read_groups(&mut self, root: &std::path::Path, snapshot: &Snapshot) {
         self.groups_read = true;
-        for group in snapshot
-            .groups
-            .iter()
-            .filter(|group| group.encounter == Some(self.id))
-        {
-            self.groups.push(GroupDraft::open(root, &group.path)?);
+        for group in snapshot.groups.for_encounter(self.id) {
+            match GroupDraft::open(root, &group.path, Some(snapshot)) {
+                Ok(draft) if draft.id() == group.id && draft.belongs_to(self.id) => {
+                    self.groups.push(draft);
+                }
+                Ok(_) => self.group_faults.push(EncounterFault::FileWarning(format!(
+                    "{} changed since the list was read. Reload the list to see its group.",
+                    group.path
+                ))),
+                Err(error) => self
+                    .group_faults
+                    .push(EncounterFault::FileFlag(error, Tone::Error)),
+            }
         }
-        Ok(())
     }
     /// The group that takes what the search adds, if the DM chose one.
     /// The adds go to a group of this encounter that the DM chose (`target_group`).
@@ -1279,13 +1290,14 @@ impl Draft {
         if let Some(reason) = &self.pending_move {
             return Err(reason.clone().into());
         }
+        let snapshot = self.check_now(campaign, modules)?;
+        let files = disk::Files::for_save(&campaign.path, &snapshot)?;
         self.recovery.check(
-            &campaign.path,
+            &files,
             &mut self.path,
             self.baseline.as_deref(),
             ("encounter", &self.name),
         )?;
-        let snapshot = self.check_now(campaign, modules)?;
         if self.baseline.is_none() {
             let folder = CombatFolder::Encounters
                 .note_directory(campaign, snapshot.saved_options.encounter_folder.as_str())?;
@@ -1300,16 +1312,15 @@ impl Draft {
         for (index, group) in self.groups.iter_mut().enumerate() {
             if group.dirty() {
                 let old_path = group.path().to_owned();
-                group.check_disk(campaign)?;
-                if !group.has_file() {
-                    group.choose_path(campaign, &snapshot, &reserved_paths)?;
-                }
+                let checked = group.prepare_path(campaign, &snapshot, &files, &reserved_paths);
+                // A move changes the path even if the moved file also changed on disk.
                 if self.add_to.as_deref() == Some(old_path.as_str()) {
                     self.add_to = Some(group.path().to_owned());
                 }
                 if self.focus_group.as_deref() == Some(old_path.as_str()) {
                     self.focus_group = Some(group.path().to_owned());
                 }
+                checked?;
                 reserved_paths.insert(group.path().to_owned());
                 let text = group
                     .checked(&snapshot, campaign, Some(self.id))
@@ -1321,7 +1332,7 @@ impl Draft {
             }
         }
         for group in &self.deleted_groups {
-            group.check_delete(campaign)?;
+            group.check_delete(campaign, &files)?;
         }
         // Each was checked against what is saved, and these are saved together.
         let mut names = BTreeSet::from([content::links::fold(self.name.trim())]);
@@ -2006,8 +2017,9 @@ impl CreatureEditor {
             self.saved = self.fields.clone();
             return Ok(warning);
         }
+        let folder = splat::content::read_folder(root)?;
         self.recovery.check(
-            root,
+            &disk::Files::new(root, &folder),
             &mut self.path,
             Some(&self.baseline),
             ("creature", &self.fields.name),
@@ -2878,6 +2890,9 @@ struct Snapshot {
     /// page turns this into `runs_unread` when it has seen this campaign's folder hold runs.
     runs_missing: Option<crate::encounter_run::RunFolderFault>,
     groups: groups::GroupList,
+    /// Group notes resolve links within the campaign first. A built-in creature can have
+    /// the same file name as a campaign creature. Share this index across all the editors.
+    group_links: content::formats::Readable,
     /// Each file of a campaign group whose id two files claim (`groups::claimed`): only the
     /// plan lists them, so a line names the files; nothing can add or edit one.
     /// What a Session plan can name of the groups (`groups::plan_offer`): resolved by id first.
@@ -3233,6 +3248,12 @@ impl Snapshot {
         let mut snapshot = Self {
             revision: Uuid::new_v4(),
             groups,
+            group_links: content::formats::Readable::new(
+                catalogue
+                    .campaign_files
+                    .iter()
+                    .flat_map(|folder| &folder.entries),
+            ),
             plan_groups,
             known_creature_names,
             claimed_paths: catalogue
@@ -4974,7 +4995,7 @@ impl Encounters {
             return PlanOpen::Refused(reason);
         }
         self.clear_notice();
-        match GroupDraft::open(&active.path, path) {
+        match GroupDraft::open(&active.path, path, self.snapshot.as_ref()) {
             Ok(draft) => {
                 if self
                     .group_draft
@@ -6789,6 +6810,9 @@ impl Encounters {
             // typed tone (R41).
             messages.outcome(FaultMessage::new(&reason));
         }
+        for fault in self.draft.iter().flat_map(|draft| &draft.group_faults) {
+            messages.outcome(FaultMessage::new(fault));
+        }
         // The encounter file's flags last, one fault each; the last one says what to do and
         // holds the file's line with its links.
         if let Some(unread) = unread {
@@ -7389,17 +7413,19 @@ impl Encounters {
         self.clear_notice();
         match action {
             ListAction::BackToRun => self.go_to_run = true,
-            ListAction::OpenGroup(path) => match GroupDraft::open(&active.path, &path) {
-                Ok(draft) => {
-                    self.search.clear();
-                    self.group_in_plan = false;
-                    self.group_draft = Some(draft);
-                    self.expanded = None;
-                    self.error = None;
-                    self.message = None;
+            ListAction::OpenGroup(path) => {
+                match GroupDraft::open(&active.path, &path, self.snapshot.as_ref()) {
+                    Ok(draft) => {
+                        self.search.clear();
+                        self.group_in_plan = false;
+                        self.group_draft = Some(draft);
+                        self.expanded = None;
+                        self.error = None;
+                        self.message = None;
+                    }
+                    Err(e) => self.fail(e),
                 }
-                Err(e) => self.fail(e),
-            },
+            }
             ListAction::RemoveGroup(path) => {
                 self.remove_note(active, campaigns, &path, "encounter_group");
             }

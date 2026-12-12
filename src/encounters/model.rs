@@ -1425,9 +1425,8 @@ impl Encounters {
         if !self.reading.busy()
             && let (Some(snapshot), Some(draft)) = (&self.snapshot, self.draft.as_mut())
             && !draft.groups_read
-            && let Err(e) = draft.read_groups(&active.path, snapshot)
         {
-            self.fail(e);
+            draft.read_groups(&active.path, snapshot);
         }
         // A frame here follows an input (GPUI draws on a change), so the edit epoch moves.
         self.refresh_validation_error(true);
