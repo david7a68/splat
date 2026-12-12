@@ -1642,9 +1642,10 @@ mod tests {
         let asks = crate::rolls::ASKS.with(|n| n.get());
         let lift = place(&mut shell, "+6");
         shell.click_at_with(lift, key);
-        let rolled = shell
-            .read(|root| crate::rolls::plain::preview_words(&root.ctx, "Gate Mechanics", &[&dice]));
-        assert!(rolled.is_none(), "the editor rolled nothing: {rolled:?}");
+        assert!(
+            shell.read_app(|app| app.number_preview.is_none()),
+            "the editor rolled nothing"
+        );
         assert_eq!(crate::rolls::ASKS.with(|n| n.get()), asks);
         // A wrapped link starts after the repeated indent. Only its letters are a target.
         let wrapped = format!("   [[Verori|{}]]", "home country ".repeat(30));

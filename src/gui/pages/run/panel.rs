@@ -460,7 +460,7 @@ fn death_saves(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> impl Int
                                 occurrence: None,
                                 mode: Mode::Normal,
                                 roller: Some(index),
-                                entry: name.clone(),
+                                entry: rolls::RollSource::text(&name),
                                 inspired: false,
                             });
                         })),
@@ -886,7 +886,7 @@ fn chip_click(
                 link: link.clone(),
                 occurrence,
                 roller: Some(row),
-                entry: entry.clone(),
+                entry: rolls::RollSource::text(&entry),
                 inspired: false,
             });
         }

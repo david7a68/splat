@@ -863,6 +863,13 @@ impl Shell {
         self.click(&name);
     }
 
+    /// The accessible name under an attack tile includes its dice and total.
+    pub(crate) fn attack_preview(&mut self, attack: &str) -> Option<String> {
+        self.own_frame();
+        let label = format!(", {attack}: to hit ");
+        kit::probe::first_name(|name| name.contains(&label))
+    }
+
     pub(crate) fn update_app<R>(&mut self, update: impl FnOnce(&mut crate::Splat) -> R) -> R {
         self.update(|root, _, _| update(&mut root.app))
     }

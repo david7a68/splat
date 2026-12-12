@@ -2424,7 +2424,18 @@ fn links_to_a_heading(level: &str) {
     shell.click_at(gpui::point(dice.left() + px(8.0), dice.top() + px(10.0)));
     assert!(
         shell
-            .read(|root| crate::rolls::plain::preview_words(&root.ctx, "Gate Warden", &[&check]))
+            .read(|root| {
+                assert_eq!(
+                    root.app.number_preview.as_ref().unwrap().1.entry,
+                    "Gate Warden"
+                );
+                let source = crate::rolls::RollSource::file(
+                    "Gate Warden",
+                    crate::lookup::Folder::Campaign,
+                    crate::lookup::NoteFile::new(warden, "NPCs/Gate Warden.md"),
+                );
+                crate::rolls::plain::preview_words(&root.ctx, &source, &[&check])
+            })
             .is_some(),
         "the dice link rolled for Gate Warden"
     );

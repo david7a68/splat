@@ -5,6 +5,7 @@ use crate::gui::theme::{
     Density, ICON_SLOT, L, LIST_MEASURE, M, MIN_TARGET, READER_MEASURE, S, Type, XS, colors,
 };
 use crate::gui::{SplatRoot, icons};
+use crate::rolls::RollSource;
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*, px,
@@ -382,8 +383,8 @@ fn numeral(
             crate::design::signed(bonus),
             Type::Numeral,
             link(bonus),
+            RollSource::sheet(record),
         )
-        .entry(record.definition.splat_name.clone())
         .roller(reader.roller)
         .into_any_element(),
         None => kit::text(Type::Numeral, colors().text, "—")
@@ -455,9 +456,9 @@ fn overview(
                     value,
                     Type::Numeral,
                     d20(D20::Check, bonus, ability),
+                    RollSource::sheet(record),
                 )
                 .score(label)
-                .entry(record.definition.splat_name.clone())
                 .roller(reader.roller)
                 .into_any_element(),
                 None => tile(label, value),
@@ -994,7 +995,6 @@ fn attack_tiles(
     else {
         return (0, div().into_any_element());
     };
-    let name = &record.definition.splat_name;
     // Number before filtering so a tile retains its position in the full list.
     let chips: Vec<_> = attacks
         .into_iter()
@@ -1020,7 +1020,7 @@ fn attack_tiles(
     let tiles = tiles::tile_row(
         &"party-attack-tiles".into(),
         Some(&ctx),
-        name,
+        &RollSource::sheet(record),
         (presses, Vec::new()),
         &shown,
         None,

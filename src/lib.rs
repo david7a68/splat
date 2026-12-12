@@ -1582,7 +1582,7 @@ impl Splat {
         {
             run.concentrate_on(caster, &spell);
         }
-        let Some(ask) = rolls::take_ask(ctx) else {
+        let Some(ask) = rolls::take_ask(ctx, campaign) else {
             return;
         };
         self.number_preview = match self

@@ -3,11 +3,13 @@
 //! save, a skill) also roll. A right-click on a tile or a number chooses how its d20 rolls. A
 //! roll changes nothing: in a run it goes to the Log, and its damage goes into Amount.
 use crate::design::{self};
+use crate::lookup::{Folder, NoteFile};
 use crate::state_context::{Slot, StateContext};
 use splat::content::dice_text::{self, D20, DamagePart, RollLink};
 use splat::execution::dice::{Dice, Random, Roll};
 use splat::memo::Memo;
 use std::sync::Arc;
+use uuid::Uuid;
 
 /// How a d20 or a damage roll is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +42,50 @@ pub enum Intent {
     Action,
 }
 
+/// What the DM pressed. Names are for the rail and the roll's words only.
+#[derive(Clone, Debug)]
+pub struct RollSource {
+    name: Arc<str>,
+    owner: Option<Owner>,
+}
+
+#[derive(Clone, Debug, Hash)]
+enum Owner {
+    /// A by-hand member is a campaign file. A sync copy can have the same note id.
+    File(Folder, NoteFile),
+    /// The linked sheet on Party, independent of a saved copy of its contents.
+    Sheet(Uuid),
+}
+
+impl RollSource {
+    pub fn file(name: &str, folder: Folder, file: NoteFile) -> Self {
+        Self {
+            name: name.into(),
+            owner: Some(Owner::File(folder, file)),
+        }
+    }
+
+    pub fn sheet(record: &crate::character::EntitySnapshot) -> Self {
+        Self {
+            name: record.definition.splat_name.as_str().into(),
+            owner: Some(Owner::Sheet(record.definition.splat_id)),
+        }
+    }
+
+    /// A Run snapshot rolls for its row. Other text without a file rolls only in the rail.
+    pub fn text(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            owner: None,
+        }
+    }
+
+    fn outcome_slot(&self, ctx: &StateContext) -> Option<Slot<Outcome>> {
+        let owner = self.owner.as_ref()?;
+        Some(Slot::new("roll_preview_outcome").with((ctx.get(CAMPAIGN), owner)))
+    }
+}
+
 /// A press on a rollable number, waiting for whoever owns the dice.
 #[derive(Clone, Debug)]
 pub struct Ask {
@@ -50,7 +96,7 @@ pub struct Ask {
     /// The run row whose stat block or sheet was drawn, if any.
     pub roller: Option<usize>,
     /// The entry or character the number is in.
-    pub entry: String,
+    pub entry: RollSource,
     /// The roller expends inspiration for advantage, by a rule that gives it before the roll.
     pub inspired: bool,
 }
@@ -66,14 +112,18 @@ const INSPIRED: Slot<bool> = Slot::new("roll_inspired");
 /// The preview's own dice.
 const PREVIEW: Slot<Random> = Slot::new("roll_preview_random");
 
-/// An entry's last preview.
-fn outcome_slot(entry: &str) -> Slot<Outcome> {
-    Slot::new("roll_preview_outcome").with(entry)
-}
+/// Even the same package can be read in two campaigns in this window.
+const CAMPAIGN: Slot<Uuid> = Slot::new("roll_preview_campaign");
 
 /// The press of this frame, for the run or the preview stream.
-pub fn take_ask(ctx: &StateContext) -> Option<Ask> {
-    ctx.take(ASK)
+pub fn take_ask(ctx: &StateContext, campaign: Option<Uuid>) -> Option<Ask> {
+    let ask = ctx.take(ASK);
+    if ctx.get(CAMPAIGN) != campaign {
+        ctx.put(CAMPAIGN, campaign);
+        // A press left by the previous campaign must not roll here.
+        return None;
+    }
+    ask
 }
 
 /// A Cast press on a spell tile with no roll, by the run row drawn now (`roller`); the run
@@ -103,7 +153,13 @@ pub fn set_inspired(ctx: &StateContext, inspired: bool) {
 /// A press on a rollable number in the reader, with the keys
 /// held: Shift rolls a d20 with advantage, Ctrl with disadvantage, as a click here does. The ask
 /// waits in `ctx` for whoever owns the dice ([`take_ask`]).
-pub fn ask_pressed(ctx: &StateContext, entry: &str, link: &RollLink, shift: bool, command: bool) {
+pub fn ask_pressed(
+    ctx: &StateContext,
+    entry: &RollSource,
+    link: &RollLink,
+    shift: bool,
+    command: bool,
+) {
     ask(
         ctx,
         entry,
@@ -123,7 +179,7 @@ thread_local! {
 /// The control names its entry at the press, independent of draw order.
 fn ask(
     ctx: &StateContext,
-    entry: &str,
+    entry: &RollSource,
     link: RollLink,
     occurrence: Option<SpellOccurrence>,
     mode: Mode,
@@ -139,7 +195,7 @@ fn ask(
             occurrence,
             mode,
             roller,
-            entry: entry.to_owned(),
+            entry: entry.clone(),
             inspired: false,
             intent,
         },
@@ -904,11 +960,18 @@ pub fn preview(ctx: &StateContext, ask: &Ask) -> Option<NumberPreview> {
             .map_or(1, |since| since.as_nanos() as u64);
         Random::seeded(seed)
     });
-    let outcome = make(&ask.entry, &ask.link, ask.mode, (0, 0), None, &mut random);
+    let outcome = make(
+        &ask.entry.name,
+        &ask.link,
+        ask.mode,
+        (0, 0),
+        None,
+        &mut random,
+    );
     ctx.set(PREVIEW, random);
     let outcome = outcome.ok()?;
     let preview = (ask.intent == Intent::Number).then(|| NumberPreview {
-        entry: ask.entry.clone(),
+        entry: ask.entry.name.to_string(),
         total: [&outcome.first, &outcome.damage]
             .into_iter()
             .flatten()
@@ -917,13 +980,10 @@ pub fn preview(ctx: &StateContext, ask: &Ask) -> Option<NumberPreview> {
             .join(" · "),
         detail: outcome.lines().join("\n"),
     });
-    ctx.set(outcome_slot(&ask.entry), outcome);
+    if let Some(slot) = ask.entry.outcome_slot(ctx) {
+        ctx.set(slot, outcome);
+    }
     preview.filter(|p| !p.total.is_empty())
-}
-
-/// An entry's last preview, for its action line.
-fn preview_outcome(ctx: &StateContext, entry: &str) -> Option<Outcome> {
-    ctx.get(outcome_slot(entry))
 }
 
 /// The run's armed action, for the tiles to mark it and say what can follow.
@@ -1275,6 +1335,53 @@ mod tests {
                 when: None,
             }],
         }
+    }
+
+    #[test]
+    fn preview_belongs_to_one_file_even_with_a_duplicate_id() {
+        let ctx = StateContext::new();
+        let member = Uuid::from_u128(1);
+        let file = NoteFile::new(member, "Characters/Ash.md");
+        let ash = RollSource::file("Ash", Folder::Campaign, file.clone());
+        let link = attack();
+        plain::ask_pressed_at(&ctx, &ash, &link, None, false, false);
+        preview(&ctx, &take_ask(&ctx, None).unwrap());
+        let shown = |source: &RollSource| plain::preview_parts(&ctx, source, &[&link]);
+        let original = shown(&ash).expect("the member rolled");
+        let renamed = RollSource::file("Ash the Bold", Folder::Campaign, file.clone());
+        assert_eq!(shown(&renamed).as_ref(), Some(&original));
+        for other in [
+            RollSource::file(
+                "Ash",
+                Folder::Campaign,
+                NoteFile::new(member, "Characters/Ash copy.md"),
+            ),
+            RollSource::file(
+                "Ash",
+                Folder::Campaign,
+                NoteFile::new(Uuid::from_u128(2), file.path()),
+            ),
+            RollSource::file("Ash", Folder::Package(member), file.clone()),
+            RollSource::text("Ash"),
+        ] {
+            assert_eq!(shown(&other), None, "{other:?} owns no roll");
+            ask_pressed(
+                &ctx,
+                &other,
+                &RollLink::d20(D20::Check, 2, "Strength"),
+                false,
+                false,
+            );
+            let number = preview(&ctx, &take_ask(&ctx, None).unwrap()).unwrap();
+            assert_eq!(number.entry, "Ash");
+            assert_eq!(shown(&ash).as_ref(), Some(&original));
+        }
+        assert!(plain::preview_parts(&StateContext::new(), &ash, &[&link]).is_none());
+        let mut changed = link.clone();
+        if let RollLink::D20 { bonus, .. } = &mut changed {
+            *bonus += 1;
+        }
+        assert!(plain::preview_parts(&ctx, &ash, &[&changed]).is_none());
     }
 
     #[test]
@@ -1684,7 +1791,7 @@ pub mod plain {
     /// A press on a tile or a dice link, with the keys held and the spell it casts, if any.
     pub fn ask_pressed_at(
         ctx: &StateContext,
-        entry: &str,
+        entry: &RollSource,
         link: &RollLink,
         occurrence: Option<SpellOccurrence>,
         shift: bool,
@@ -1726,13 +1833,15 @@ pub mod plain {
     /// with its dice in hover, then its natural words.
     pub fn preview_parts(
         ctx: &StateContext,
-        entry: &str,
+        entry: &RollSource,
         links: &[&RollLink],
     ) -> Option<Vec<PreviewPart>> {
         if roller(ctx).is_some() {
             return None;
         }
-        let outcome = preview_outcome(ctx, entry).filter(|o| links.contains(&&o.link))?;
+        let outcome = ctx
+            .get(entry.outcome_slot(ctx)?)
+            .filter(|o| links.contains(&&o.link))?;
         Some(outcome_parts(&outcome))
     }
 
@@ -1761,24 +1870,18 @@ pub mod plain {
         parts
     }
 
-    /// Outside a run, the last preview's result under the tiles that rolled it: its totals,
-    /// each part's words, joined by a muted dot.
+    /// The words drawn by the same check as the tiles.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn preview_words(
         ctx: &StateContext,
-        entry: &str,
+        entry: &RollSource,
         links: &[&RollLink],
     ) -> Option<Vec<String>> {
-        if roller(ctx).is_some() {
-            return None;
-        }
-        let outcome = preview_outcome(ctx, entry).filter(|o| links.contains(&&o.link))?;
-        let mut parts = Vec::new();
-        for rolled in [&outcome.first, &outcome.damage].into_iter().flatten() {
-            parts.push(rolled.headline());
-            if let Some(words) = rolled.natural_words() {
-                parts.push(words.to_owned());
-            }
-        }
-        Some(parts)
+        Some(
+            preview_parts(ctx, entry, links)?
+                .into_iter()
+                .map(|part| part.words)
+                .collect(),
+        )
     }
 }

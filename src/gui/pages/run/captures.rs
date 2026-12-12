@@ -387,10 +387,34 @@ fn run_rolls() {
         shell.press("escape");
     }
 
+    // The same Bite in Lookup belongs to the package. The run keeps its dice and Log.
+    select(&mut shell, ATTACKER);
+    let fight = |run: &Run| {
+        (
+            run.log_len(),
+            serde_json::to_value(&run.state.random).unwrap(),
+        )
+    };
+    let before = shell.read_run(fight);
+    open_lookup(&mut shell);
+    shell.update_app(|app| {
+        app.lookup
+            .open_id(crate::fixtures::module_entry_id("cinder_wolf"))
+    });
+    shell.click("Bite");
+    let beside = shell.attack_preview("Bite").expect("Lookup previews Bite");
+    shell.scroll_into_view(&beside);
+    shell.expect_unclipped(&beside);
+    assert_eq!(shell.read_run(fight), before);
+    assert!(shell.read_run(|run| run.armed.is_none()));
+    shell.capture("run-rolls__11c-lookup-preview__1200x800");
+    shell.click("id:nav-lookup");
+    shell.expect_no_target(&beside, "a participant never shows a reader preview");
     reader_drags(&mut shell);
 
     // 11: outside a run, a tile previews its attack and damage.
     library_entry(&mut shell, "Cinder Wolf");
+    shell.expect_unclipped(&beside);
     shell.click_starting("Bite");
     let preview = shell
         .texts()

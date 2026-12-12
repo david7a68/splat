@@ -18,6 +18,11 @@ pub(crate) fn tab_to_entry(shell: &mut Shell, name: &str) {
     assert_eq!(bounds.intersect(&view), bounds, "the entry is visible");
 }
 
+fn selected_sheet(root: &crate::gui::SplatRoot) -> crate::rolls::RollSource {
+    let party = &root.app.party;
+    crate::rolls::RollSource::sheet(party.sheet(party.selected_sheet().unwrap()).unwrap())
+}
+
 fn party(name: &str) -> Shell {
     let mut shell = Shell::new(name, Seed::Campaign);
     shell.click("Party");
@@ -160,7 +165,7 @@ fn list_and_sheet() {
             tab_to_entry(&mut shell, "Dagger");
             shell.press("enter");
             assert!(shell.read(|root| {
-                crate::rolls::plain::preview_words(&root.ctx, "Iselle Marrowind", &[&link])
+                crate::rolls::plain::preview_words(&root.ctx, &selected_sheet(root), &[&link])
                     .is_some()
             }));
             shell.capture("party__04b-attack-preview__1200x800");
@@ -199,8 +204,12 @@ fn list_and_sheet() {
             let reader = &root.app.party.reader;
             let sheet = reader.sheet(reader.selected.as_ref().unwrap()).unwrap();
             let attacks = splat_party::party::sheet_chips(sheet);
-            crate::rolls::plain::preview_words(&root.ctx, "Iselle Marrowind", &[&attacks[1].link])
-                .is_some()
+            crate::rolls::plain::preview_words(
+                &root.ctx,
+                &selected_sheet(root),
+                &[&attacks[1].link],
+            )
+            .is_some()
         }),
         "the second tile keeps its roll"
     );
@@ -350,6 +359,45 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
             "only Iselle’s feature is open"
         );
     }
+    // Same name and attack on two linked sheets. Only the character id distinguishes them.
+    let [first, second] = shell.update_app(|app| {
+        let [first, second] = [1, 2].map(|at| app.party.reader.members[at].id.clone());
+        let original = app.party.sheet(&first).unwrap();
+        let mut copy = app.party.sheet(&second).unwrap().clone();
+        copy.definition
+            .splat_name
+            .clone_from(&original.definition.splat_name);
+        copy.character
+            .attacks
+            .clone_from(&original.character.attacks);
+        app.party.reader.members[2]
+            .name
+            .clone_from(&copy.definition.splat_name);
+        app.party.take_read(second.clone(), copy);
+        [first, second].map(|id| format!("id:party-member-{id}"))
+    });
+    shell.click_through(&[&first, "Actions", "Dagger"]);
+    let dagger = shell
+        .attack_preview("Dagger")
+        .expect("the first sheet rolled");
+    shell.click(&second);
+    shell.expect_bounds("Dagger", "the other sheet has the same attack");
+    assert_eq!(
+        shell.attack_preview("Dagger"),
+        None,
+        "the second sheet has not rolled"
+    );
+    shell.click("Dagger");
+    let other = shell
+        .attack_preview("Dagger")
+        .expect("the second sheet rolled");
+    assert_ne!(dagger, other);
+    shell.click(&first);
+    shell.expect_unclipped(&dagger);
+    shell.capture("party-disclosures__03-first-dagger__1200x800");
+    shell.click(&second);
+    shell.expect_unclipped(&other);
+    shell.capture("party-disclosures__04-second-dagger__1200x800");
 }
 
 /// A campaign with no link asks to link it, and the press opens Campaign → Link and folder.
@@ -1573,8 +1621,9 @@ fn sheet_numbers_roll() {
     );
     shell.click_at(score.center());
     let strength = RollLink::d20(D20::Check, check, "Strength");
-    let rolled =
-        shell.read(|root| crate::rolls::plain::preview_words(&root.ctx, &name, &[&strength]));
+    let rolled = shell.read(|root| {
+        crate::rolls::plain::preview_words(&root.ctx, &selected_sheet(root), &[&strength])
+    });
     assert!(rolled.is_some(), "the press made a preview roll for {name}");
     shell.expect_unclipped(&rolled.unwrap()[0]);
     shell.capture("party-rolls__02-check__1200x800");
@@ -1612,7 +1661,7 @@ fn sheet_numbers_roll() {
     shell.press("enter");
     let link = RollLink::d20(D20::Skill, bonus, "Survival");
     let result = shell
-        .read(|root| crate::rolls::plain::preview_words(&root.ctx, &name, &[&link]))
+        .read(|root| crate::rolls::plain::preview_words(&root.ctx, &selected_sheet(root), &[&link]))
         .expect("Enter previews Survival");
     shell.expect_unclipped(&result[0]);
     assert_eq!(

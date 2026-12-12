@@ -9,6 +9,8 @@
 //! and compares none: the documents know their words by their address.
 use super::{Source, details, stat_block};
 use crate::library::{creature, presentation};
+use crate::lookup::NoteFile;
+use crate::rolls::RollSource;
 use gpui::SharedString;
 use splat::content::{Entry, Reading};
 
@@ -17,6 +19,9 @@ pub struct EntryText {
     pub(super) entry: Option<Entry>,
     pub(super) name: SharedString,
     pub(super) source: Source,
+    /// The file links resolve from, and the source shared by all its roll controls.
+    pub(super) document: Option<NoteFile>,
+    pub(super) rolls: RollSource,
     pub(super) reading: Option<Reading>,
     /// A reading's summary.
     pub(super) summary: Option<SharedString>,
@@ -80,7 +85,7 @@ impl EntryText {
                     parts: details::plan(
                         entry,
                         &sections,
-                        source.builtin,
+                        source.is_builtin(),
                         reading.is_some(),
                         stat_head,
                     ),
@@ -119,7 +124,14 @@ impl EntryText {
         let summary = reading
             .as_ref()
             .map(|reading| SharedString::from(reading.summary.clone()));
+        let document = entry.map(NoteFile::of);
+        let rolls = match (source.folder, &document) {
+            (Some(folder), Some(file)) => RollSource::file(name, folder, file.clone()),
+            _ => RollSource::text(name),
+        };
         Self {
+            document,
+            rolls,
             entry: entry.cloned(),
             name: name.to_owned().into(),
             source,

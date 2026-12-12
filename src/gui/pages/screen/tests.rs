@@ -2818,6 +2818,69 @@ fn entry_tile_shows_its_pins_as_tabs() {
     }
 }
 
+/// One pin is a package creature. The other is a member made by hand with the same name
+/// and actions. The Lookup tile and a pin share a result only for the same file.
+#[test]
+fn pinned_rolls_follow_the_file_in_lookup() {
+    for window in SIZES {
+        let mut shell = at(&sized("screen-preview", window), window);
+        playing(&mut shell);
+        shell.expect_index();
+        let wolf = crate::fixtures::module_entry_id("cinder_wolf");
+        let pin = pin_of(&mut shell, "Cinder Wolf");
+        let body = shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            index.items[index.position(wolf).unwrap()]
+                .entry
+                .body
+                .clone()
+        });
+        let (path, mut note) = splat_party::members::new_note(&splat_party::members::Form {
+            name: "Cinder Wolf".into(),
+            level: "1".into(),
+            armor_class: "13".into(),
+            max_hp: "22".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        note.push_str(&body);
+        let member = splat::content::Entry::parse(&path, &note).unwrap().id;
+        fs::write(shell.campaign().path.join(path), note).unwrap();
+        shell.reload_index(Some(member));
+        let hand = serde_json::json!({ "entry": member, "name": "Cinder Wolf" });
+        write_screen(&mut shell, &entries_screen(&[pin, hand], 6, 12));
+        shell.click("Bite");
+        let original = shell
+            .attack_preview("Bite")
+            .expect("the package pin rolled");
+        shell.press("alt-1 ctrl-tab");
+        shell.expect_bounds("Bite", "the member has the same action");
+        assert_eq!(
+            shell.attack_preview("Bite"),
+            None,
+            "the member has not rolled"
+        );
+        shell.click("Bite");
+        let other = shell.attack_preview("Bite").expect("the member rolled");
+        assert_ne!(other, original);
+        shell.click("Edit in Lookup");
+        assert_eq!(crate::gui::kit::probe::find_all(&other).len(), 2);
+        shell.update_app(|app| app.lookup.open_id(wolf));
+        shell.expect_unclipped(&other);
+        shell.expect_unclipped(&original);
+        shell.capture(&format!(
+            "screen-preview__01-pin-and-lookup__{}",
+            dims(window)
+        ));
+        shell.press("alt-1 ctrl-tab");
+        assert_eq!(crate::gui::kit::probe::find_all(&original).len(), 2);
+        shell.update_app(|app| app.lookup.open_id(member));
+        shell.expect_unclipped(&original);
+        shell.expect_unclipped(&other);
+        shell.capture(&format!("screen-preview__02-swapped__{}", dims(window)));
+    }
+}
+
 /// A link in the entry tile's Reader: a plain press opens it in Lookup (the Lookup tile on this
 /// grid, else the side panel), and Ctrl with the press on an entry pinned already shows its tab.
 #[test]

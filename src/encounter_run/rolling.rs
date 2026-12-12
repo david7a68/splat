@@ -2106,7 +2106,7 @@ mod tests {
             occurrence: None,
             mode: Mode::Normal,
             roller: Some(roller),
-            entry: "Guard".into(),
+            entry: rolls::RollSource::text("Guard"),
             inspired: false,
         }
     }

@@ -553,7 +553,7 @@ fn entry_text(
                 Some(entry),
                 reading,
                 &item.entry.body,
-                crate::gui::pages::reader::entry::Source::of_item(item),
+                crate::gui::pages::reader::entry::Source::of_item(&index, at),
             )
         },
         links,

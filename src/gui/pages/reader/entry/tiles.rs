@@ -10,7 +10,7 @@ use crate::gui::theme::{
     HAIRLINE_WIDTH, RADIUS_CONTROL, READER_MEASURE, S, Type, TypeExt, XS, colors,
 };
 use crate::rolls::plain::{self, TileView};
-use crate::rolls::{Chip, SpellOccurrence};
+use crate::rolls::{Chip, RollSource, SpellOccurrence};
 use crate::state_context::StateContext;
 use gpui::{
     AnyElement, ElementId, InteractiveElement, IntoElement, ParentElement,
@@ -35,7 +35,7 @@ pub enum Press {
 pub fn tile_row(
     id: &ElementId,
     ctx: Option<&StateContext>,
-    entry: &str,
+    entry: &RollSource,
     (tiles, keys): (Vec<(TileView, Press)>, Vec<super::Keyboard>),
     chips: &[Chip],
     on_open: Option<OnOpen>,
@@ -58,7 +58,7 @@ pub fn tile_row(
                     super::parts::child(id, format!("tile-{at}")),
                     (view, keys),
                     press,
-                    (ctx.cloned(), entry.to_owned()),
+                    (ctx.cloned(), entry.clone()),
                     on_open.clone(),
                 )
             }),
@@ -146,7 +146,7 @@ fn tile(
     id: ElementId,
     (view, keys): (TileView, Option<super::Keyboard>),
     press: Press,
-    (ctx, entry): (Option<StateContext>, String),
+    (ctx, entry): (Option<StateContext>, RollSource),
     on_open: Option<OnOpen>,
 ) -> AnyElement {
     let c = colors();

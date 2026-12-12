@@ -73,7 +73,7 @@ pub(super) fn render(
                 Source {
                     path: shared.path.clone(),
                     owner: OWNER.to_owned(),
-                    builtin: false,
+                    folder: None,
                 },
             )
         },
