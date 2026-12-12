@@ -976,6 +976,50 @@ pub fn validate_identity(entry: &Entry, later_id: bool, later_key: bool, report:
     }
 }
 
+/// Validation of a note's own fields. The catalogue that resolves the
+/// references can change even when the fields are still the same.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct FieldChecks {
+    errors: Vec<String>,
+    targets: Vec<Reference>,
+}
+
+fn check_fields(fields: &Mapping) -> FieldChecks {
+    let mut checks = FieldChecks::default();
+    let mut required_fields: Vec<_> = fields
+        .iter()
+        .filter(|(key, _)| key.as_str().is_some_and(|key| key.starts_with("splat_")))
+        .collect();
+    // Provenance is optional: deleting the original must not invalidate a copy.
+    // These removals keep Mapping::remove's order: the last field takes the gap.
+    for name in ["splat_optional", "splat_reading", "splat_origin"] {
+        if let Some(at) = required_fields
+            .iter()
+            .position(|(key, _)| key.as_str() == Some(name))
+        {
+            required_fields.swap_remove(at);
+        }
+    }
+    if let Some(origin) = field(fields, "splat_origin")
+        && let Err(msg) = references(origin, &mut Vec::new())
+    {
+        checks.errors.push(msg);
+    }
+    if let Some(optional) = field(fields, "splat_optional")
+        && let Err(msg) = references(optional, &mut Vec::new())
+    {
+        checks.errors.push(msg);
+    }
+    // The fields are named splat_*, so the top level is never a reference itself.
+    if let Err(msg) = required_fields
+        .into_iter()
+        .try_for_each(|(_, value)| references(value, &mut checks.targets))
+    {
+        checks.errors.push(msg)
+    }
+    checks
+}
+
 /// Check one file against the same catalogue as a full validation. The caller keeps the
 /// identity, key and namespace checks, which belong to the catalogue rather than its bodies.
 pub fn validate_contents<'a>(
@@ -990,43 +1034,16 @@ pub fn validate_contents<'a>(
         })
     };
     for &e in entries {
-        let mut refs = Vec::new();
-        e.fields.inspect(|fields| {
-            let mut required_fields: Vec<_> = fields
-                .iter()
-                .filter(|(key, _)| key.as_str().is_some_and(|key| key.starts_with("splat_")))
-                .collect();
-            // Provenance is optional: deleting the original must not invalidate a copy.
-            // These removals keep Mapping::remove's order: the last field takes the gap.
-            for name in ["splat_optional", "splat_reading", "splat_origin"] {
-                if let Some(at) = required_fields
-                    .iter()
-                    .position(|(key, _)| key.as_str() == Some(name))
-                {
-                    required_fields.swap_remove(at);
-                }
-            }
-            if let Some(origin) = field(fields, "splat_origin")
-                && let Err(msg) = references(origin, &mut Vec::new())
-            {
-                error(&e.path, msg);
-            }
-            if let Some(optional) = field(fields, "splat_optional")
-                && let Err(msg) = references(optional, &mut Vec::new())
-            {
-                error(&e.path, msg);
-            }
-            // The fields are named splat_*, so the top level is never a reference itself.
-            if let Err(msg) = required_fields
-                .into_iter()
-                .try_for_each(|(_, value)| references(value, &mut refs))
-            {
-                error(&e.path, msg)
-            }
-        });
-        refs.extend(e.inventory.iter().map(|r| r.item.clone()));
-        for r in refs {
-            if resolve(&r).is_none() {
+        let checks = e.fields.validation();
+        for message in &checks.errors {
+            error(&e.path, message.clone());
+        }
+        for r in checks
+            .targets
+            .iter()
+            .chain(e.inventory.iter().map(|row| &row.item))
+        {
+            if resolve(r).is_none() {
                 error(&e.path, format!("Unresolved reference {r:?}"))
             }
         }
@@ -1809,14 +1826,17 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
             _ => None,
         })
         .collect();
-    // Parallel parsing preserves traversal order for entries and diagnostics.
-    let parsed: Vec<_> = files
-        .par_iter()
-        .map(|(path, text)| {
-            let source = SharedText::from(Arc::clone(text));
-            Entry::read_text(path, text, Some(&source))
-        })
-        .collect();
+    // Small folders are often already being read on a worker. Avoid a round
+    // trip through the shared pool for a handful of notes. Keep traversal order.
+    let parse = |(path, text): &(&String, &Arc<str>)| {
+        let source = SharedText::from(Arc::clone(text));
+        Entry::read_text(path, text, Some(&source))
+    };
+    let parsed: Vec<_> = if files.len() < 32 {
+        files.iter().map(parse).collect()
+    } else {
+        files.par_iter().map(parse).collect()
+    };
     let mut entries = Vec::new();
     let mut errors = walked.clone();
     let mut known = Vec::new();
@@ -1837,8 +1857,7 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         .enumerate()
         .map(|(at, (path, _, _))| (path.clone(), at))
         .collect();
-    let catalogue = entries.clone();
-    let readable = formats::Readable::new(&catalogue);
+    let readable = formats::Readable::new(&entries);
     // A broken note is known only when it names what it requires by id (`Entry::whole`): it
     // needs no link resolved, so its reading costs nothing per readable note.
     for entry in &mut entries {
@@ -1846,7 +1865,6 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         list_formats::resolve(entry, &readable, source);
     }
     drop(readable);
-    drop(catalogue);
     let broken: std::collections::BTreeMap<String, Entry> = known
         .into_iter()
         .map(|entry| (entry.path.clone(), entry))

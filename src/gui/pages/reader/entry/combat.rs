@@ -173,7 +173,7 @@ pub(super) fn section(out: &mut Out<'_>, title: &str) {
                     refresh = true;
                 }
                 if refresh {
-                    window.on_next_frame(|window, _| window.refresh());
+                    crate::gui::kit::refresh_next_frame(window);
                 }
             },
             |_, _, _, _| {},

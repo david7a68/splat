@@ -591,7 +591,7 @@ impl RenderOnce for NoteEditor {
                 move |_, _, window, cx| {
                     let moved = state.update(cx, |state, cx| state.after_paint(cx));
                     if moved {
-                        window.on_next_frame(|window, _| window.refresh());
+                        crate::gui::kit::refresh_next_frame(window);
                     }
                 },
             )
