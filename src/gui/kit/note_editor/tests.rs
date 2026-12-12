@@ -7520,12 +7520,23 @@ fn a_quiet_frame_does_nothing() {
     let unfolded = (read() - before.0, prepares() - before.1);
     assert_eq!(unfolded.0, 0, "no fold: a typed letter reads no heading");
     shell.press("ctrl-shift-[");
-    let tonight = NOTE.find("## Tonight").unwrap() + "## Tonight".len();
+    let heading = NOTE.find("## Tonight").unwrap();
+    let tonight = heading + "## Tonight".len();
     assert_eq!(
         pair.state(&mut shell, Which::Note).1,
         tonight..tonight,
         "Tonight is folded"
     );
+    // Linux GPUI reports the shifted symbol without a Shift modifier.
+    #[cfg(target_os = "linux")]
+    {
+        let owner = pair.draft.borrow().snapshot().folds;
+        let folded = || owner.read(|folds| folds.is_folded(heading));
+        shell.press("ctrl-}");
+        assert!(!folded(), "Ctrl+}} opens Tonight");
+        shell.press("ctrl-{");
+        assert!(folded(), "Ctrl+{{ folds Tonight");
+    }
     pair.note.set_caret_now(&mut shell, 0);
     let before = (read(), prepares());
     shell.type_text("y");
@@ -8432,6 +8443,22 @@ fn tab_from_the_open_block_reaches_the_links_beside_it() {
             Some(format!("{FOCUSED}{link}")),
             "{key} from the open block goes to the link beside it"
         );
+    }
+    // The stops either side of the folded words are neither the first nor last in
+    // the note. Empty headings put them beyond each other's visible rows.
+    let folded = format!(
+        "Lead.\n\n[Before](https://example.com/b)\n\n## First\n\n[Inside](https://example.com/i)\n\n### Child\n\nWords.\n\n{}## Next\n\n[After](https://example.com/a)\n",
+        "## Empty\n\n".repeat(100)
+    );
+    pair.reset_note_at(&mut shell, &folded, 0);
+    for (keys, stop) in [
+        ("tab tab", "Section: First"),
+        ("enter tab", "Section: Next"),
+        ("shift-tab", "Section: First"),
+        ("space tab", "Inside"),
+    ] {
+        shell.press(keys);
+        assert_eq!(focused(), Some(format!("{FOCUSED}{stop}")), "after {keys}");
     }
 }
 
