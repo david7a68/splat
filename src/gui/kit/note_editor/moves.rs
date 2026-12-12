@@ -953,7 +953,7 @@ impl NoteState {
             });
         }
         if matches!(fit, AreaFit::Waiting(_)) {
-            window.on_next_frame(|window, _| window.refresh());
+            crate::gui::kit::refresh_next_frame(window);
         }
         Frame {
             input: self.note.input().clone(),

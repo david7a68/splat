@@ -713,6 +713,9 @@ pub fn destinations(root: &Path, modules: &[Module]) -> campaign_package::Destin
     let Some(document) = document else {
         return Default::default();
     };
+    if modules.is_empty() {
+        return campaign_package::Destinations::new(document.campaign.id, Vec::new());
+    }
     // A partial selection also enables what its entries require. A sheet's own references do not
     // count, or a note the DM deselected would stay selected by the sheet that uses it.
     let partial = document
@@ -1581,19 +1584,11 @@ impl Catalogue {
         Ok(catalogue)
     }
 
-    /// `folders` are the modules' folders as read, then the campaign's.
-    fn build(
-        modules: &[Module],
-        campaign: Option<&Campaign>,
-        neighbours: BTreeMap<String, String>,
-        folders: &[Result<Arc<content::Folder>, String>],
-    ) -> Result<Self, String> {
+    // The immutable bundled package is identical in every test window. Only
+    // the empty catalogue with that package can be shared across campaigns.
+    fn with_builtin() -> Result<Self, String> {
         let mut result = Self {
             namespaces: BTreeSet::from(["dnd2024".to_owned()]),
-            neighbours,
-            campaign_files: campaign
-                .and(folders.last())
-                .and_then(|read| read.as_ref().ok().cloned()),
             ..Self::default()
         };
         let builtin = builtin_manifest();
@@ -1610,6 +1605,28 @@ impl Catalogue {
             entries: ids,
             private: false,
         });
+        Ok(result)
+    }
+
+    /// `folders` are the modules' folders as read, then the campaign's.
+    fn build(
+        modules: &[Module],
+        campaign: Option<&Campaign>,
+        neighbours: BTreeMap<String, String>,
+        folders: &[Result<Arc<content::Folder>, String>],
+    ) -> Result<Self, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        let mut result = {
+            static BUILTIN: std::sync::OnceLock<Result<Catalogue, String>> =
+                std::sync::OnceLock::new();
+            BUILTIN.get_or_init(Self::with_builtin).clone()?
+        };
+        #[cfg(not(any(test, feature = "test-support")))]
+        let mut result = Self::with_builtin()?;
+        result.neighbours = neighbours;
+        result.campaign_files = campaign
+            .and(folders.last())
+            .and_then(|read| read.as_ref().ok().cloned());
         for (module, read) in modules.iter().zip(folders) {
             let (mut entries, errors, folder) = match read {
                 Ok(folder) => (folder.entries.clone(), folder.errors.clone(), folder),
@@ -1778,9 +1795,8 @@ impl Catalogue {
                 });
             }
         }
-        let list_entries: Vec<_> = result.entries.values().map(|e| e.entry.clone()).collect();
         // One index for the load: each link is a lookup, not a read of every entry (#1087).
-        let readable = content::formats::Readable::new(&list_entries);
+        let readable = content::formats::Readable::new(result.entries.values().map(|e| &e.entry));
         for indexed in result.entries.values_mut() {
             let source = result
                 .files

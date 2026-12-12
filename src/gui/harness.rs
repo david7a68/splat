@@ -206,7 +206,7 @@ pub(crate) mod pointer {
 enum Settle {
     Quiet,
     Action,
-    Input(u64),
+    Input { sent: u64, typing: Option<u64> },
 }
 
 /// The app in a headless window.
@@ -480,26 +480,40 @@ impl Shell {
 
     /// GPUI draws a dirty window as the input's effects end. An isolated
     /// editor can use that frame once its controls and text are in place.
-    fn type_and_settle(&mut self, input: impl FnOnce(&mut Self)) {
+    fn type_and_settle(&mut self, input: impl FnOnce(&mut Self) -> u64) {
         let before = FRAMES.get().drawn;
-        input(self);
-        self.finish_frames(Settle::Input(before));
+        let sent = input(self);
+        self.finish_frames(Settle::Input {
+            sent,
+            typing: Some(before),
+        });
     }
 
     fn finish_frames(&mut self, frames: Settle) {
         self.cx.run_until_parked();
-        let painted = matches!(frames, Settle::Input(before) if FRAMES.get().drawn > before)
-            && self.read(|root| {
-                root.pages.reader.isolated && kit::probe::drawn() == Some(root.probe_window)
-            });
+        // A dispatch can draw before delivering the event. Count only a
+        // draw of this window after the handler returned. Page actions still
+        // need a following frame for scrolls and changes made during layout.
+        let first = match frames {
+            Settle::Quiet => (1, 1),
+            Settle::Input { sent, typing }
+                if self.read(|root| kit::probe::drawn() == Some(root.probe_window)) =>
+            {
+                let drawn = FRAMES.get().drawn;
+                if typing.is_some_and(|before| drawn > before)
+                    && self.read(|root| root.pages.reader.isolated)
+                {
+                    (0, 1)
+                } else if drawn > sent {
+                    (1, 4)
+                } else {
+                    (2, 4)
+                }
+            }
+            _ => (2, 4),
+        };
         for pass in 0..=10 {
-            // A page can schedule a scroll during paint without changing any
-            // probes until the next draw. Always give it that next draw.
-            let (minimum, maximum) = match frames {
-                Settle::Quiet if pass == 0 => (1, 1),
-                Settle::Input(_) if pass == 0 && painted => (0, 1),
-                _ => (2, 4),
-            };
+            let (minimum, maximum) = if pass == 0 { first } else { (2, 4) };
             for frame in 0..maximum {
                 if frame >= minimum && !kit::probe::layout_changed() {
                     break;
@@ -1102,12 +1116,13 @@ impl Shell {
         self._home.path()
     }
 
-    fn dispatch(&mut self, input: PlatformInput) {
+    fn dispatch(&mut self, input: PlatformInput) -> u64 {
         self.cx
             .update_window(self.window, |_, window, cx| {
                 window.dispatch_event(input, cx);
+                FRAMES.get().drawn
             })
-            .expect("the window");
+            .expect("the window")
     }
 
     /// Press at a place in the window, then settle.
@@ -1127,11 +1142,11 @@ impl Shell {
         button: MouseButton,
         modifiers: Modifiers,
     ) {
-        for input in pointer::click(position, button, modifiers, 1) {
-            self.dispatch(input);
-            self.cx.run_until_parked();
-        }
-        self.after_action();
+        let [down, up] = pointer::click(position, button, modifiers, 1);
+        self.dispatch(down);
+        self.cx.run_until_parked();
+        let sent = self.dispatch(up);
+        self.finish_frames(Settle::Input { sent, typing: None });
     }
 
     /// Files from another program dropped at `at` (`ExternalPaths`), as the platform sends a
@@ -1311,16 +1326,17 @@ impl Shell {
         }
     }
 
-    fn dispatch_key(&mut self, keystroke: Keystroke) {
+    fn dispatch_key(&mut self, keystroke: Keystroke) -> u64 {
         self.cx
             .update_window(self.window, |_, window, cx| {
                 window.dispatch_keystroke(keystroke, cx);
+                FRAMES.get().drawn
             })
-            .expect("the window");
+            .expect("the window")
     }
 
-    fn release_key(&mut self, keystroke: Keystroke) {
-        self.dispatch(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }));
+    fn release_key(&mut self, keystroke: Keystroke) -> u64 {
+        self.dispatch(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }))
     }
 
     /// Press keys, as GPUI writes them: `"ctrl-k"`, `"escape"`, `"tab shift-tab"`. Each key goes
@@ -1332,7 +1348,7 @@ impl Shell {
             self.type_and_settle(|shell| {
                 shell.dispatch_key(key.clone());
                 shell.cx.run_until_parked();
-                shell.release_key(key);
+                shell.release_key(key)
             });
         }
     }
@@ -1374,10 +1390,12 @@ impl Shell {
     /// Type words into the focused field, one character at a time.
     pub(crate) fn type_text(&mut self, words: &str) {
         self.type_and_settle(|shell| {
+            let mut sent = FRAMES.get().drawn;
             for character in words.chars() {
-                shell.dispatch_key(Self::text_key(character.to_string()));
+                sent = shell.dispatch_key(Self::text_key(character.to_string()));
                 shell.cx.run_until_parked();
             }
+            sent
         });
     }
 

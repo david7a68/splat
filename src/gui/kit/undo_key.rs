@@ -288,7 +288,7 @@ pub fn end_frame(page: FocusHandle) -> impl IntoElement {
             });
             if moved {
                 // A refresh while drawing is lost: ask for it in the next frame's turn.
-                window.on_next_frame(|window, _| window.refresh());
+                crate::gui::kit::refresh_next_frame(window);
             }
             window.on_mouse_event(|event: &gpui::MouseDownEvent, phase, window, cx| {
                 // A press on a menu or a dialog is not a press on the page: the scope stays

@@ -276,7 +276,7 @@ impl Landing {
         ) == Act::Scroll
         {
             column.set_offset(point(offset.x, to));
-            window.on_next_frame(|window, _| window.refresh());
+            crate::gui::kit::refresh_next_frame(window);
         }
         drop(pending);
         self.schedule(window, cx);

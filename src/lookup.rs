@@ -610,24 +610,24 @@ pub struct ContentIndex {
     /// to present or back. Body patches keep this comparison available to late readers.
     changed_links: Option<(u64, Arc<HashSet<String>>)>,
     usable: Option<imbl::HashSet<Uuid>>,
-    package_owners: imbl::HashMap<Uuid, Uuid>,
-    by_id: imbl::HashMap<Uuid, usize>,
-    by_key: imbl::HashMap<String, usize>,
+    package_owners: Arc<HashMap<Uuid, Uuid>>,
+    by_id: Arc<HashMap<Uuid, usize>>,
+    by_key: Arc<HashMap<String, usize>>,
     /// The files that have each key and each id, one item for each file, in item order
     /// (headings are no files). A sync conflict's copy is a second file with one key and one
     /// id; `by_key` and `by_id` hold only the last, so only these say whether one file has it.
-    key_files: imbl::HashMap<String, Vec<usize>>,
-    id_files: imbl::HashMap<Uuid, Vec<usize>>,
+    key_files: Arc<HashMap<String, Vec<usize>>>,
+    id_files: Arc<HashMap<Uuid, Vec<usize>>>,
     spells: Arc<Vec<usize>>,
     creatures: Arc<Vec<usize>>,
     /// Lower-case file stems and paths in the campaign, as Obsidian finds a link's target.
-    files: imbl::HashMap<String, Vec<usize>>,
+    files: Arc<HashMap<String, Vec<usize>>>,
     /// Every name a note link can use for an item, in item order: its lower-case name, file
     /// stem and path, and its aliases. Headings are not link names.
-    link_names: imbl::HashMap<String, Vec<usize>>,
+    link_names: Arc<HashMap<String, Vec<usize>>>,
     /// Every item by its lower-case name, in item order: a bold name opens the one item of its
     /// words (`card::Destination::bold_name`).
-    by_lower: imbl::HashMap<String, Vec<usize>>,
+    by_lower: Arc<HashMap<String, Vec<usize>>>,
     /// Different for each index this process loads, so a cache of its answers can tell when
     /// the index changed.
     generation: u64,
@@ -697,7 +697,7 @@ pub struct ContentIndex {
     link_words: matching::WordIndex,
     /// The items of each section, by its label in lower case: a search for a section's name
     /// finds its items (`search`).
-    sections: imbl::HashMap<String, Vec<usize>>,
+    sections: Arc<HashMap<String, Vec<usize>>>,
     /// The world notes' words, made from the World list itself (`world`: a document is a place
     /// in it), so the World list's search reads only world notes (`world_groups`).
     world_words: matching::WordIndex,
@@ -1605,6 +1605,8 @@ impl ContentIndex {
         // between them has no stamp, so the next files check follows it again (`FilesSeen`).
         let stamps_before = walk_stamps(modules, campaign);
         let catalogue = Catalogue::load(modules, campaign)?;
+        let document =
+            campaign.and_then(|c| crate::content_workspace::CampaignDocument::load(c).ok());
         let usable = campaign.map(|campaign| {
             let mut usable: HashSet<_> = catalogue
                 .entries
@@ -1612,7 +1614,7 @@ impl ContentIndex {
                 .filter(|entry| entry.private)
                 .map(|entry| entry.entry.id)
                 .collect();
-            if let Ok(document) = crate::content_workspace::CampaignDocument::load(campaign) {
+            if let Some(document) = &document {
                 let closure = catalogue.closure(&document.selections, campaign.id);
                 usable.extend(closure.direct);
                 usable.extend(closure.required.keys().copied());
@@ -1632,8 +1634,9 @@ impl ContentIndex {
             }
         };
         let builtin = catalogue.modules.first().map(|module| module.id);
-        let timeline_folder =
-            campaign.and_then(|campaign| crate::session_notes::folder(campaign).ok());
+        let timeline_folder = document
+            .as_ref()
+            .and_then(|doc| crate::session_notes::folder_of(doc).ok());
         let sessions_folder = timeline_folder.clone().or_else(|| {
             campaign.map(|campaign| campaign.path.join(crate::session_notes::DEFAULT_FOLDER))
         });
@@ -1746,11 +1749,13 @@ impl ContentIndex {
             timeline_folder,
             modules: modules.to_vec(),
             usable: usable.map(|ids| ids.into_iter().collect()),
-            package_owners: catalogue
-                .entries
-                .iter()
-                .map(|(id, entry)| (*id, entry.owner))
-                .collect(),
+            package_owners: Arc::new(
+                catalogue
+                    .entries
+                    .iter()
+                    .map(|(id, entry)| (*id, entry.owner))
+                    .collect(),
+            ),
             duplicate_world: catalogue
                 .duplicate_world()
                 .map(|entry| {
@@ -1785,16 +1790,28 @@ impl ContentIndex {
         {
             index.spelling.change(&record.entry, true, true);
         }
+        // A patch keeps each item's identity and position (`follow_step`). Build the
+        // maps once per load and share them whole with every patch.
+        let by_id = Arc::make_mut(&mut index.by_id);
+        let by_lower = Arc::make_mut(&mut index.by_lower);
+        let by_key = Arc::make_mut(&mut index.by_key);
+        let id_files = Arc::make_mut(&mut index.id_files);
+        let key_files = Arc::make_mut(&mut index.key_files);
+        let link_names = Arc::make_mut(&mut index.link_names);
+        let file_names = Arc::make_mut(&mut index.files);
+        by_id.reserve(items.len());
+        by_lower.reserve(items.len());
+        id_files.reserve(items.len());
+        link_names.reserve(items.len());
         for (position, item) in items.iter().enumerate() {
             item.spelling(&mut index.spelling, true);
-            index.by_id.insert(item.entry.id, position);
-            index
-                .by_lower
+            by_id.insert(item.entry.id, position);
+            by_lower
                 .entry(item.lower.clone())
                 .or_default()
                 .push(position);
             if let Some(key) = &item.entry.key {
-                index.by_key.insert(key.clone(), position);
+                by_key.insert(key.clone(), position);
             }
             if !matches!(item.source, Source::Heading(..)) {
                 // One item for each file: a file read twice is one file.
@@ -1806,9 +1823,9 @@ impl ContentIndex {
                         files.push(position);
                     }
                 };
-                add(index.id_files.entry(item.entry.id).or_default());
+                add(id_files.entry(item.entry.id).or_default());
                 if let Some(key) = &item.entry.key {
-                    add(index.key_files.entry(key.clone()).or_default());
+                    add(key_files.entry(key.clone()).or_default());
                 }
             }
             if item.entry.kind == "spell" {
@@ -1821,18 +1838,18 @@ impl ContentIndex {
             if !heading {
                 // The names a link opens it by: the one rule (`links::names_of`).
                 for name in splat::content::links::names_of(&item.entry) {
-                    push_once(index.link_names.entry(name).or_default(), position);
+                    push_once(link_names.entry(name).or_default(), position);
                 }
             }
             if item.private && !heading {
                 let [stem, path] = item.file_keys();
-                index.files.entry(stem).or_default().push(position);
+                file_names.entry(stem).or_default().push(position);
                 if item.entry.path.contains('/') {
-                    index.files.entry(path).or_default().push(position);
+                    file_names.entry(path).or_default().push(position);
                 }
                 for alias in world::aliases(&item.entry) {
                     push_once(
-                        index.files.entry(alias.to_lowercase()).or_default(),
+                        file_names.entry(alias.to_lowercase()).or_default(),
                         position,
                     );
                 }
@@ -1968,11 +1985,12 @@ impl ContentIndex {
                 .flat_map(|item| exact_names(&item.entry.name))
                 .collect(),
         );
-        self.sections.clear();
+        let sections = Arc::make_mut(&mut self.sections);
+        sections.clear();
         for (at, item) in items.iter().enumerate() {
             if item.searched() {
                 let label = item.section.label().to_lowercase();
-                self.sections.entry(label).or_default().push(at);
+                sections.entry(label).or_default().push(at);
             }
         }
     }
@@ -4344,17 +4362,18 @@ impl Lookup {
         // At the first poll, show what was written while the app was closed; when the window
         // gets the focus back (`check_files`), what was just written in Obsidian or a file manager.
         if !self.files_checked {
-            let campaign = active.clone();
-            let modules = campaigns.modules().to_vec();
-            let index = self.index.clone();
-            self.checking = Some(ctx.background(move || {
-                // Against the index on screen when the check started: a later index followed
-                // its own writes, so a file found here again is only read once more.
-                index.map_or(Changed::Nothing, |index| {
+            // There is nothing to compare on the first load. A new check
+            // always replaces any older one, even after the index went away.
+            self.checking = self.index.clone().map(|index| {
+                let campaign = active.clone();
+                let modules = campaigns.modules().to_vec();
+                ctx.background(move || {
+                    // Against the index on screen when the check started: a later index followed
+                    // its own writes, so a file found here again is only read once more.
                     let now = walk_stamps(&modules, campaign.as_ref());
                     index.files_changed(&index.files_seen.changed(&now))
                 })
-            }));
+            });
         }
         self.files_checked = true;
         if let Some(changed) = self.checking.as_ref().and_then(|rx| rx.try_recv().ok()) {

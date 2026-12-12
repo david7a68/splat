@@ -182,6 +182,14 @@ pub fn wrapping_row() -> gpui::Div {
     flex_row().flex_wrap().items_center()
 }
 
+/// Request a redraw after layout. The harness can draw the new layout
+/// without firing unrelated display callbacks or advancing the clock.
+pub(crate) fn refresh_next_frame(window: &gpui::Window) {
+    #[cfg(test)]
+    probe::REDRAW.set(true);
+    window.on_next_frame(|window, _| window.refresh());
+}
+
 /// An overlay that measures its parent during layout without taking up space of its own.
 pub(crate) fn on_prepaint(
     observe: impl FnOnce(gpui::Bounds<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) + 'static,
@@ -246,7 +254,7 @@ pub fn named_target<E: gpui::StatefulInteractiveElement + ParentElement>(
 #[allow(unused_variables)]
 pub fn target<E: ParentElement>(element: E, test_name: impl Into<SharedString>) -> E {
     #[cfg(test)]
-    let element = element.child(probe::probe(test_name.into()));
+    let element = element.child(probe::Mark::Target(test_name.into()));
     element
 }
 
@@ -273,14 +281,14 @@ pub fn expanded<E: gpui::StatefulInteractiveElement + ParentElement>(
 /// under `#[cfg(test)]`, so a normal build has no probe child and no copy.
 #[cfg(test)]
 pub(crate) fn shown_text<E: ParentElement>(element: E, words: &str) -> E {
-    element.child(probe::text(words.to_owned().into()))
+    element.child(probe::Mark::Text(words.to_owned().into()))
 }
 
 /// Tests only: mark `element` (a dialog's backdrop) as a layer that covers what was painted
 /// before it, for `shown_text`'s records. Its caller calls it under `#[cfg(test)]`.
 #[cfg(test)]
 pub(crate) fn covered<E: ParentElement>(element: E) -> E {
-    element.child(probe::cover())
+    element.child(probe::Mark::Cover)
 }
 
 /// A window closed: what each part kept for it (layers, rows of tabs, panes, targets, Undo keys,
@@ -315,7 +323,7 @@ pub(crate) fn kept_for(id: gpui::WindowId, cx: &gpui::App) -> Vec<&'static str> 
 pub(crate) mod probe {
     pub(crate) mod layout;
 
-    use gpui::{Bounds, IntoElement, Pixels, SharedString};
+    use gpui::{Bounds, Pixels, SharedString};
     use std::cell::RefCell;
 
     thread_local! {
@@ -397,27 +405,88 @@ pub(crate) mod probe {
         })
     }
 
-    /// An invisible child as large as its parent, which notes the parent's words where they
-    /// are painted: the part of its bounds inside the clip that paints it (scroll views, panes).
-    /// Nothing is noted when none of it is inside.
-    pub(super) fn text(words: SharedString) -> impl IntoElement {
-        super::on_paint(move |bounds, window, _| {
-            let seen = bounds.intersect(&window.content_mask().bounds);
-            if seen.size.width > gpui::px(0.0) && seen.size.height > gpui::px(0.0) {
-                PAINTED.with(|painted| {
-                    painted.borrow_mut().push((words.clone(), seen));
-                });
-            }
-        })
+    /// An invisible child filling the parent's inner bounds. A probe needs
+    /// only its name, without a canvas's boxed callbacks or retained style.
+    pub(super) enum Mark {
+        Target(SharedString),
+        Text(SharedString),
+        Cover,
     }
 
-    /// An invisible child as large as its parent, which notes the parent as a cover: text
-    /// painted before it, where it overlaps, is not seen.
-    pub(super) fn cover() -> impl IntoElement {
-        super::on_paint(|bounds, _, _| {
-            // A cover hides only earlier text. Apply it once, leaving later text alone.
-            PAINTED.with_borrow_mut(|painted| painted.retain(|(_, seen)| !bounds.intersects(seen)));
-        })
+    impl gpui::Element for Mark {
+        type RequestLayoutState = ();
+        type PrepaintState = ();
+
+        fn id(&self) -> Option<gpui::ElementId> {
+            None
+        }
+        fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+            None
+        }
+
+        fn request_layout(
+            &mut self,
+            _: Option<&gpui::GlobalElementId>,
+            _: Option<&gpui::InspectorElementId>,
+            window: &mut gpui::Window,
+            cx: &mut gpui::App,
+        ) -> (gpui::LayoutId, ()) {
+            let mut style = gpui::Style {
+                position: gpui::Position::Absolute,
+                ..Default::default()
+            };
+            style.inset.top = gpui::px(0.).into();
+            style.inset.left = gpui::px(0.).into();
+            style.size.width = gpui::relative(1.).into();
+            style.size.height = gpui::relative(1.).into();
+            (window.request_layout(style, [], cx), ())
+        }
+
+        fn prepaint(
+            &mut self,
+            _: Option<&gpui::GlobalElementId>,
+            _: Option<&gpui::InspectorElementId>,
+            bounds: Bounds<Pixels>,
+            _: &mut (),
+            window: &mut gpui::Window,
+            _: &mut gpui::App,
+        ) {
+            if let Self::Target(name) = self {
+                let view = window.content_mask().bounds;
+                TARGETS.with_borrow_mut(|targets| {
+                    targets.push(Target {
+                        name: name.clone(),
+                        bounds,
+                        view,
+                    })
+                });
+            }
+        }
+
+        fn paint(
+            &mut self,
+            _: Option<&gpui::GlobalElementId>,
+            _: Option<&gpui::InspectorElementId>,
+            bounds: Bounds<Pixels>,
+            _: &mut (),
+            _: &mut (),
+            window: &mut gpui::Window,
+            _: &mut gpui::App,
+        ) {
+            match self {
+                Self::Target(_) => (),
+                Self::Text(words) => {
+                    let seen = bounds.intersect(&window.content_mask().bounds);
+                    if seen.size.width > gpui::px(0.0) && seen.size.height > gpui::px(0.0) {
+                        PAINTED.with_borrow_mut(|painted| painted.push((words.clone(), seen)));
+                    }
+                }
+                // A cover hides only earlier text. Leave later text alone.
+                Self::Cover => PAINTED.with_borrow_mut(|painted| {
+                    painted.retain(|(_, seen)| !bounds.intersects(seen))
+                }),
+            }
+        }
     }
 
     /// The text the last frame painted where it is seen: inside its clip and under no later
@@ -450,29 +519,17 @@ pub(crate) mod probe {
         view: Bounds<Pixels>,
     }
 
-    /// An invisible child as large as its parent, which records the parent's bounds and the
-    /// room it can be seen in.
-    pub(super) fn probe(name: SharedString) -> impl IntoElement {
-        super::on_prepaint(move |bounds, window, _| {
-            let view = window.content_mask().bounds;
-            TARGETS.with(|targets| {
-                targets.borrow_mut().push(Target {
-                    name: name.clone(),
-                    bounds,
-                    view,
-                })
-            });
-        })
-    }
-
     // Rotate the buffers instead of copying all the labels on every frame.
     thread_local! {
+        pub(super) static REDRAW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         static LAST_TARGETS: RefCell<Vec<Target>> = const { RefCell::new(Vec::new()) };
         static LAST_PAINTED: RefCell<Vec<(SharedString, Bounds<Pixels>)>> = const { RefCell::new(Vec::new()) };
     }
 
     pub(crate) fn layout_changed() -> bool {
-        TARGETS.with_borrow(|now| LAST_TARGETS.with_borrow(|last| now != last))
+        REDRAW.get()
+            || MOVES.get() > 0
+            || TARGETS.with_borrow(|now| LAST_TARGETS.with_borrow(|last| now != last))
             || PAINTED.with_borrow(|now| LAST_PAINTED.with_borrow(|last| now != last))
     }
 
@@ -480,6 +537,7 @@ pub(crate) mod probe {
     /// frame starts).
     pub(crate) fn clear(window: u64) {
         layout::clear();
+        REDRAW.set(false);
         TARGETS.with(|now| LAST_TARGETS.with(|last| now.swap(last)));
         PAINTED.with(|now| LAST_PAINTED.with(|last| now.swap(last)));
         TARGETS.with_borrow_mut(Vec::clear);

@@ -489,7 +489,7 @@ fn reveal_row(row: gpui::Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let view = popup.scroll.bounds();
     if view.size.height <= px(0.0) {
         // The layer's own place is not known yet: the next frame tries again.
-        window.on_next_frame(|window, _| window.refresh());
+        crate::gui::kit::refresh_next_frame(window);
         return;
     }
     popup.reveal = false;
@@ -612,7 +612,7 @@ pub(super) fn open_from(
         // (`begin_frame`), unless its content took it in the meantime (a field that takes it as
         // it draws).
         state(window, cx).first_stop = true;
-        window.on_next_frame(|window, _| window.refresh());
+        crate::gui::kit::refresh_next_frame(window);
     }
     super::layer::attach(container, id, match_width, move |widest, tallest| {
         frame(layer, content, scroll, focus, widest, tallest)
@@ -1010,7 +1010,7 @@ fn items(menu: &ElementId, items: Vec<MenuItem>, window: &mut Window, cx: &mut A
         if lost {
             // The choice with the keyboard went: no key may act on the one in its place.
             close_layer(window, cx);
-            window.on_next_frame(|window, _| window.refresh());
+            crate::gui::kit::refresh_next_frame(window);
         } else {
             let first = target
                 .and_then(|target| rows.iter().find(|row| row.key == target))
