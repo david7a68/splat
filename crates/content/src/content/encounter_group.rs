@@ -17,6 +17,7 @@ pub struct Member {
 #[derive(Clone, Debug, PartialEq)]
 pub struct EncounterGroup {
     pub side: String,
+    pub sides: super::sides::Sides,
     /// The one encounter this group is for. With none, a run of any encounter offers it.
     pub encounter: Option<Uuid>,
     pub members: Vec<Member>,
@@ -119,7 +120,11 @@ impl EncounterGroup {
         let map = value
             .as_mapping()
             .ok_or("splat_encounter_group must be a mapping")?;
-        only_fields(map, &["side", "encounter", "members"], "This group")?;
+        only_fields(
+            map,
+            &["side", "sides", "encounter", "members"],
+            "This group",
+        )?;
         let side = map
             .get("side")
             .and_then(Value::as_str)
@@ -132,6 +137,12 @@ impl EncounterGroup {
             .ok_or("This group is empty. Add at least one creature.")?;
         Ok(Self {
             side: side.trim().to_owned(),
+            sides: map
+                .get("sides")
+                .map(|v| serde_yaml_ng::from_value(v.clone()))
+                .transpose()
+                .map_err(|e| format!("Invalid group sides: {e}"))?
+                .unwrap_or_default(),
             encounter: map.get("encounter").map(encounter).transpose()?,
             members: members
                 .iter()

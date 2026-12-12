@@ -1,18 +1,109 @@
-//! The Roster's former header, without `Count`, and its one conversion to the current form.
-//! Saved formats are `advance once` (`AGENTS.md`): the reader, the writer and `owned_table` know
-//! only the current header. A campaign's encounter notes of the former form are converted when
-//! the campaign loads (`splat_campaign::roster_former`), each once; after that, a note with the
-//! former header is an ordinary wrong file (`flag`). This module goes when the owner's campaigns
-//! are converted.
-//!
-//! The conversion adds the Count column after Side, each row's cell `1` (the count each row
-//! had), and changes nothing else in the file: not the DM's words, not a row it cannot read.
-//! It runs over the notes that the load read (`content_workspace::read_campaign_folder`; the
-//! reader marks each with `FlagKind::FormerRoster`, so there is no second walk), and it replaces
-//! a file only while the file holds the bytes the load read (`file_batch::write`). A note that
-//! does not convert, or that changed since, stays as it is, named by its own flag; it stops only
-//! itself. The folder is read again only when a note changed.
-use super::{Column, Entry, Flag, FlagKind, owned_table, table};
+//! One-time campaign conversion for roster headers and side declarations.
+//! The reader flags former notes so the load can convert both changes in one
+//! checked write. See `splat_campaign::roster_former`. Keep the roster cells
+//! intact, including any rows that the reader cannot understand.
+use super::super::sides;
+use super::{Column, Entry, Flag, FlagKind, Mapping, Value, owned_table, table};
+
+/// A former setup can contain an implicit empty list. Names alone default
+/// to hostile. A version distinguishes a deliberate empty list on all subsequent loads.
+pub(super) fn read_sides(model: &mut Mapping, flags: &mut Vec<Flag>) {
+    if let Some(version) = model.remove("side_rules") {
+        if version.as_u64() != Some(1) {
+            flags.push(Flag::new(
+                1,
+                "Unknown side rules. Check the encounter data.".into(),
+            ));
+        }
+        return;
+    }
+    if advance_sides(model) {
+        flags.push(Flag::of(
+            FlagKind::FormerSides,
+            1,
+            "The encounter’s side rules need conversion. Reload the campaign.".into(),
+        ));
+    }
+}
+
+fn advance_sides(model: &mut Mapping) -> bool {
+    let Some(sides) = model.get_mut("sides").and_then(Value::as_mapping_mut) else {
+        return false;
+    };
+    let names: Vec<_> = sides
+        .keys()
+        .filter_map(Value::as_str)
+        .filter(|name| sides::custom(name) && sides::encounter(sides, name) == sides::Role::Neutral)
+        .map(str::to_owned)
+        .collect();
+    if names.is_empty() {
+        return false;
+    }
+    for name in names {
+        sides::set(sides, &name, true);
+    }
+    true
+}
+
+/// Patch the sides and their names, even on a note with a broken roster row. Refuse
+/// the write if the conversion changes any other part of the model.
+pub fn convert_sides(path: &str, text: &str) -> Result<String, String> {
+    let before = Entry::parse(path, text)?;
+    let mut fields = Mapping::new();
+    super::super::markdown::read(text, &mut fields)?;
+    let data = fields
+        .entry(Value::from("splat_list_data"))
+        .or_insert_with(|| Value::Mapping(Mapping::new()))
+        .as_mapping_mut()
+        .ok_or("Invalid encounter data.")?;
+    let model = data
+        .entry(Value::from("splat_encounter"))
+        .or_insert_with(|| Value::Mapping(Mapping::new()))
+        .as_mapping_mut()
+        .ok_or("Invalid encounter setup.")?;
+    let sides = before.fields["splat_encounter"]["sides"]
+        .as_mapping()
+        .ok_or("Missing sides.")?;
+    let stored = model
+        .entry(Value::from("sides"))
+        .or_insert_with(|| Value::Mapping(Mapping::new()))
+        .as_mapping_mut()
+        .ok_or("Invalid encounter sides.")?;
+    stored.extend(sides.clone());
+    model.insert("side_rules".into(), 1.into());
+    let names = Value::Sequence(sides.keys().cloned().collect());
+    let text = if super::super::front(text)?.fields.get("splat_sides") == Some(&names) {
+        text.to_owned()
+    } else {
+        super::patch_fields(text, &[("splat_sides", Some(names))])?
+    };
+    let after = super::patch_data(&text, data)?;
+    let checked = Entry::parse(path, &after)?;
+    // Rows without a saved key take their line number, which can move when the
+    // name list grows. Compare their contents independently of that number.
+    let values = |mut entry: Entry| {
+        if let Some(rows) = entry.fields["splat_encounter"]["roster"].as_sequence_mut() {
+            for row in rows {
+                if row["key"]
+                    .as_str()
+                    .is_some_and(|key| key.starts_with("actor_line_"))
+                {
+                    row["key"] = Value::Null;
+                }
+            }
+        }
+        entry.fields.clone()
+    };
+    if checked
+        .flags
+        .iter()
+        .any(|f| f.kind == FlagKind::FormerSides)
+        || *values(checked) != *values(before)
+    {
+        return Err("Could not convert the encounter’s sides.".into());
+    }
+    Ok(after)
+}
 
 /// The former header.
 const HEADER: &[Column] = &[
@@ -139,6 +230,36 @@ mod tests {
             .replace("| enemies | [[Rook]]", "| enemies | 1 | [[Rook]]")
             .replace("| party | [[Rook]]", "| party | 1 | [[Rook]]");
         assert_eq!(new, wanted, "only the Count column is added");
+        let bare = new.replace(
+            "splat_name: Rook",
+            "splat_name: Rook\nsplat_sides: [enemies]",
+        );
+        let bare = Entry::parse("Rook.md", &bare).unwrap();
+        assert_eq!(
+            bare.fields["splat_encounter"]["sides"]["enemies"]["hostile_to"],
+            Value::Sequence(Vec::new()),
+            "a bare built-in never names a missing target"
+        );
+        // A hand-edited roster can omit the party entirely. The conversion keeps
+        // its unread row and creates the side the new hostile target refers to.
+        let custom = new
+            .replace(
+                "splat_name: Rook",
+                "splat_name: Rook\nsplat_sides: {watch: {hostile_to: []}}",
+            )
+            .replace("| party |", "| watch |")
+            .replace("| enemies |", "| watch |");
+        let advanced = convert_sides("Rook.md", &custom).unwrap();
+        let converted = Entry::parse("Rook.md", &advanced).unwrap();
+        let sides = &converted.fields["splat_encounter"]["sides"];
+        assert!(
+            sides.get("party").is_some() && sides["watch"]["hostile_to"][0] == "party",
+            "the party is a declared target"
+        );
+        assert!(
+            advanced.contains("| watch | 1 | [[Rook]] |\n"),
+            "the unread row survives"
+        );
         let entry = Entry::parse("Rook.md", &new).unwrap();
         let roster = entry.fields["splat_encounter"]["roster"]
             .as_sequence()

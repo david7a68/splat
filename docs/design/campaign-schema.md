@@ -192,8 +192,12 @@ splat_encounter_group:
     overrides: {name: Rival Captain, max_hp: {add: 10}}
 ```
 
-`side` is required. Because a run keeps no hostility table, it can be any name, and a
-side the run has not seen uses the "other" mark. `encounter` is optional. With it, the
+`side` is required. It can be any name. Custom sides use the “other” mark.
+The optional group map `sides` gives a custom side’s relation to the party,
+for example `{watch: neutral, rivals: hostile}`. An omitted side is hostile by default.
+A member’s side override selects its own relation. The encounter or run keeps the
+first declaration for a side when another group joins. A run saves its map in
+the fight state and in each Undo step. `encounter` is optional. With it, the
 group belongs to that encounter, a note of the same campaign named by `id` (a `link` can
 sit beside it), and only runs of that encounter offer it. Without it, a run of any
 encounter offers it. A run saves the identity of the encounter it started from. A run
@@ -235,7 +239,11 @@ next round.
 Sides map keys to `{hostile_to: [side_key,...]}`. Treat hostility as directed;
 if both sides are hostile, both declare it. Same-side participants are allies
 unless a source-specific relation says otherwise; different-side participants
-not declared hostile are neutral. Side changes are explicit and do not infer
+not declared hostile are neutral. For XP, Enemies always count as foes. A custom side
+counts if its own `hostile_to` includes `party`. New custom sides start this way.
+The folded encounter data uses `side_rules: 1` to distinguish deliberate neutral
+choices from the former automatic empty lists. Campaign load adds `party` to old
+custom sides once and keeps their other targets. Side changes are explicit and do not infer
 party membership. A strategy selects among legal relations, not name strings.
 
 `containers` is an ordered list `{key, setup: EntryRef}` for standalone container

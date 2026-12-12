@@ -15,7 +15,12 @@ opens a saved fight at its current turn. **Edit** opens the prepared encounter.
    **For later** copies the complete group into this encounter as reinforcements.
    You can edit the copy without changing the original or the starting XP.
 3. Add participants and choose their sides. **Party** and **Enemies** are
-   hostile to each other. Choose **Other…** to name your own side.
+   hostile to each other. Choose **Other…** to name your own side. New sides
+   start with **Hostile to the party** selected. Clear it for a neutral side,
+   such as bystanders. This changes the whole side. Neutral creatures still
+   take turns. They add no difficulty or reward XP.
+   A group supplies the choice for a new side. If the encounter or fight
+   already has that side, its choice applies to everyone who joins it.
 4. Adjust the counts in the roster. Check the XP and difficulty as you go.
    Expand **Party** to see individual party members.
 5. Select **Save encounter**. This writes a Markdown template in the

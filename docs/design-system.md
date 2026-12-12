@@ -2698,7 +2698,12 @@ Open or Close and their menu; Start and Edit stay in that menu.
 
 Party starts folded. Its button shows the member count and the level range when all levels are known.
 Opening it shows each row in its saved place. Keep faults, changes and open forms visible when folded.
-Count each creature on its effective side, including a side set in Changes. If there is a third side,
+Count each creature on its effective side, including a side set in Changes. For a custom side, show
+`Hostile to the party` below the side picker. It starts checked. The choice applies to the whole side
+in the encounter or group. A group supplies the choice only for a side new to the encounter or run.
+Count Enemies and custom sides hostile to Party for difficulty and XP, including survivors and awards.
+A neutral creature keeps its row and turn. The group’s own XP still describes all its creatures.
+If there is a third side,
 use Other participants for the total outside the party. Each creature keeps its own row, count and
 changes even when two rows have the same name. Put read-aloud text and notes together below the rows,
 then sync and repeat options, loot and the encounter’s groups.
@@ -3409,7 +3414,7 @@ made once for each read of the groups or change of the plan (`Run::keep_arrival_
 muted line and New group, which opens Encounters. Each group's first
 line has its draggable name, side, count and XP; then members, Initiative and Add. A blank Initiative field rolls initiative.
 Then `Fight after: XP 450 · Low` (the word in `text`) says what the fight becomes when the group joins: the characters
-who are present against every present creature and the group. R1: it never gives way; the member count, then the side,
+who are present against the present foes and the foes in the group. R1: it never gives way; the member count, then the side,
 then its XP number do (`difficulty::Line::fight_after`), and it never widens the group block or adds a line. The drag
 handle's accessible description says the group's totals, `Adds 400 XP. Fight after: Moderate.`, and its hover adds the
 budget line.

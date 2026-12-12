@@ -1207,6 +1207,13 @@ fn row_form(
         .gap(XS)
         .pb(S)
         .child(side_row)
+        .children(super::common::hostility(
+            root,
+            format!("roster-side:{key}"),
+            None,
+            &form.side,
+            cx,
+        ))
         .child(values)
         .child(kit::help(form.help))
 }

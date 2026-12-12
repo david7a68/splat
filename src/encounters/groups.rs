@@ -20,6 +20,7 @@ use splat::content::{
     encounter_group::{EncounterGroup, MAX_COUNT},
     links::same_name,
     overrides::{Base, Change, MAX_NAME, Overrides, Resolved, same_condition},
+    sides::{self, Role, Sides},
 };
 use std::{fs, sync::Arc};
 use uuid::Uuid;
@@ -98,6 +99,8 @@ pub(super) struct MemberDraft {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct GroupSetup {
     side: String,
+    #[serde(default, skip_serializing_if = "Sides::is_empty")]
+    sides: Sides,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     encounter: Option<EntryRef>,
     members: Vec<MemberDraft>,
@@ -463,6 +466,7 @@ impl GroupDraft {
         let setup = GroupSetup {
             extra: Mapping::new(),
             side: DEFAULT_SIDE.into(),
+            sides: Sides::default(),
             encounter: None,
             members: Vec::new(),
         };
@@ -1265,6 +1269,7 @@ fn resolve_group(
             }
             EncounterGroup {
                 side: setup.side.trim().to_owned(),
+                sides: setup.sides,
                 encounter: setup.encounter.and_then(|reference| reference.id),
                 members: Vec::new(),
             }
@@ -1381,6 +1386,7 @@ fn resolve_group(
         path: entry.path.clone(),
         name: entry.name.clone(),
         side: group.side,
+        sides: group.sides,
         encounter: group.encounter,
         encounter_name: group
             .encounter
@@ -3133,6 +3139,42 @@ mod tests {
         assert_eq!(group.xp, 150, "XP counts each creature, once for each");
         assert!(group.xp_unknown.is_empty());
         assert_eq!(group.side, "rivals");
+
+        // A group brings a side per member. The roster keeps its own decision when
+        // another group names that side. Neither copy changes the reusable group.
+        draft.setup.sides.set("rivals", false);
+        draft.setup.members[1]
+            .overrides
+            .insert("side".into(), "watch".into());
+        draft.save(&campaign, &[]).unwrap();
+        let mut page = Encounters {
+            active: Some(campaign.clone()),
+            draft: Some(Draft::new()),
+            snapshot: Some(Snapshot::load(&campaign, &[]).unwrap()),
+            ..Default::default()
+        };
+        let matches = page.find_groups("Rival team").unwrap();
+        page.add_saved_group(&matches, 0);
+        let xp = |page: &Encounters| {
+            let snapshot = page.snapshot.as_ref().unwrap();
+            super::super::roster_difficulty(
+                &page.draft.as_ref().unwrap().setup,
+                &snapshot.catalogue,
+                &snapshot.known_creature_names,
+                &snapshot.scale,
+                None,
+            )
+            .xp
+        };
+        assert_eq!(xp(&page), 50, "only the watch fights the party");
+        page.set_hostility(None, "rivals", true);
+        page.add_saved_group(&matches, 0);
+        assert_eq!(xp(&page), 300, "the encounter decides for both copies");
+        page.copy_group_for_later(&matches, 0);
+        assert_eq!(
+            page.hostility(Some(view::GroupAt::Owned(0)), "rivals"),
+            Some(false)
+        );
     }
 
     #[test]

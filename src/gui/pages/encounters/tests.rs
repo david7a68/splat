@@ -1859,6 +1859,10 @@ fn the_editors_at_the_smallest_window() {
         Some(false)
     );
     shell.capture("encounter-groups__02-group-editor__960x640");
+    other_side(&mut shell, "id:group-side:", "watch");
+    shell.settle();
+    shell.expect_bounds("Hostile to the party: watch", "a custom side has a choice");
+    shell.capture("encounter-groups__02a-hostile-side__960x640");
 
     // In a wide editor a result's cells as drawn fit beside its Add: a large HP widens its
     // cell, and the AC after it stays inside the facts, before Add, as does the package after
@@ -2017,6 +2021,14 @@ fn a_rows_changes_are_edited_in_its_form() {
     // The open row's `Other…` side keeps the words typed one key at a time: one side, `night watch`,
     // and no side for each letter.
     other_side(&mut shell, "id:roster-side:", "night watch");
+    shell.settle();
+    let hostile =
+        |shell: &mut Shell| shell.read_app(|app| app.encounters.hostility(None, "night watch"));
+    assert_eq!(hostile(&mut shell), Some(true), "new sides start hostile");
+    shell.click("Hostile to the party: night watch");
+    shell.settle();
+    assert_eq!(hostile(&mut shell), Some(false), "the side is now neutral");
+    shell.capture("run-overrides__03a-neutral-side__1200x800");
     let form_sides = shell.update(|root, _, _| {
         let ctx = root.ctx.clone();
         root.app
@@ -2132,6 +2144,9 @@ fn a_members_changes_and_its_replacement() {
         }
     });
     assert_eq!(side, "night watch", "the member's changed side");
+    shell.click("Hostile to the party: night watch");
+    shell.settle();
+    shell.capture("encounter-groups__03a-neutral-member__1200x800");
     other_side(&mut shell, "id:group-side:", "night watch");
     let side = shell.update_app(|app| {
         app.encounters
@@ -2142,6 +2157,14 @@ fn a_members_changes_and_its_replacement() {
         side.as_deref(),
         Some("night watch"),
         "the group's Default side"
+    );
+    assert_eq!(
+        shell.read_app(|app| app.encounters.hostility(
+            Some(splat_encounters_ui::encounters::model::GroupAt::Open),
+            "night watch"
+        )),
+        Some(false),
+        "the group and member share one side"
     );
     shell.click("Done with changes");
     assert!(!shell.has_target("Maximum HP: how it changes"));

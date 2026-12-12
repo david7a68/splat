@@ -218,6 +218,29 @@ pub(super) fn measure() -> Pixels {
     theme::LIST_MEASURE
 }
 
+/// The side owns the choice, including when a row overrides its default side.
+pub(super) fn hostility(
+    root: &SplatRoot,
+    id: String,
+    group: Option<GroupAt>,
+    side: &str,
+    cx: &mut Context<SplatRoot>,
+) -> Option<kit::Checkbox> {
+    let hostile = root.app.encounters.hostility(group, side)?;
+    let side = side.to_owned();
+    Some(
+        kit::Checkbox::new(
+            ElementId::Name(format!("{id}:hostile").into()),
+            "Hostile to the party",
+            hostile,
+        )
+        .name(format!("Hostile to the party: {side}"))
+        .on_click(kit::clicked(cx, move |root| {
+            root.app.encounters.set_hostility(group, &side, !hostile);
+        })),
+    )
+}
+
 /// A side choice: Party, Enemies, the encounter's other sides and
 /// `Other…`, which opens a field for a new side's name. `id` keys it; `name` names it. The field
 /// keeps the DM's words while they type and takes the keyboard only as it opens; Enter or

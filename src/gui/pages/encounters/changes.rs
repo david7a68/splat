@@ -156,6 +156,26 @@ pub(super) fn form(
             column = column.child(row);
         }
     }
+    let custom = match (&of, &form.side) {
+        (ChangesOf::Row(_), SideView::Row { side, .. }) => Some((None, side)),
+        (
+            ChangesOf::Member(at, _),
+            SideView::Group {
+                side,
+                changed: true,
+            },
+        ) => Some((Some(*at), side)),
+        _ => None,
+    };
+    if let Some((group, side)) = custom {
+        column = column.children(super::common::hostility(
+            root,
+            format!("changes-side:{key}"),
+            group,
+            side,
+            cx,
+        ));
+    }
     if let Some(conditions) = &form.conditions {
         column = column
             .child(kit::gap(S))
