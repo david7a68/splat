@@ -314,6 +314,8 @@ python3 scripts/gui_review.py artifacts/screenshots/gpui --before artifacts/scre
 
 `report.tsv` lists each filename, its result and the sheet or crop to open. A changed image
 gets a before and after pair at actual size around the changed pixels, with 48 px of context.
+When both crops match another pair exactly, they share a preview. The report keeps each
+capture's test name and the coordinates of its change.
 The tool compares decoded pixels, including alpha, so compression changes alone do not count.
 It reports added, missing and resized images separately. Differences are for review.
 Check the originals for placement in the whole window and inspect new or wider menus at

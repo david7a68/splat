@@ -31,27 +31,51 @@ class CaptureReview(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             return result.stderr
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.summary = result.stdout
         report = "layout.tsv" if "--layout-only" in args else "report.tsv"
         with (self.out / report).open() as report:
             return {row["capture"]: row for row in csv.DictReader(report, delimiter="\t")}
 
     def test_compares_decoded_pixels_and_keeps_both_views(self):
         old = Image.new("RGBA", (250, 200), "white")
-        for name in ("rgb", "alpha", "same", "missing", "size"):
+        for name in ("rgb", "shifted", "alpha", "faded", "opaque", "same", "missing", "size"):
             old.save(self.before / f"{name}.png")
         old.convert("RGB").save(self.after / "same.png", compress_level=0)
         old.save(self.after / "added.png")
         old.resize((200, 200)).save(self.after / "size.png")
-        for name, color in [("rgb", (255, 0, 0, 255)), ("alpha", (255, 255, 255, 0))]:
+        # Same red pixel after the edit, but one changed from green instead of white.
+        green = old.copy()
+        green.putpixel((120, 100), (0, 255, 0, 255))
+        green.save(self.before / "green.png")
+        red = (255, 0, 0, 255)
+        # The opaque and transparent changes look alike on the preview background.
+        changes = {"rgb": red, "shifted": red, "green": red, "opaque": (51, 51, 51, 255),
+                   "alpha": (255, 255, 255, 0), "faded": (255, 255, 255, 128)}
+        for name, color in changes.items():
             new = old.copy()
-            new.putpixel((120, 100), color)
+            new.putpixel((80 if name == "shifted" else 120, 100), color)
             new.save(self.after / f"{name}.png")
+        (self.after / "captures.jsonl").write_text("".join(
+            json.dumps(dict(capture=p.name, test=f"gui::{p.stem}")) + "\n"
+            for p in self.after.glob("*.png")
+        ))
 
         rows = self.review("--before", self.before)
         self.assertEqual({key: row["status"] for key, row in rows.items()}, {
             "rgb.png": "changed", "alpha.png": "changed", "same.png": "unchanged",
+            "shifted.png": "changed", "green.png": "changed", "opaque.png": "changed",
+            "faded.png": "changed",
             "added.png": "added", "missing.png": "missing", "size.png": "resized",
         })
+        self.assertEqual(rows["shifted.png"]["view"], rows["rgb.png"]["view"])
+        self.assertEqual(rows["shifted.png"]["test"], "gui::shifted")
+        self.assertEqual(rows["rgb.png"]["test"], "gui::rgb")
+        self.assertEqual(rows["shifted.png"]["details"], "x=80 y=100 w=1 h=1")
+        self.assertEqual(rows["rgb.png"]["details"], "x=120 y=100 w=1 h=1")
+        views = {rows[f"{name}.png"]["view"] for name in changes}
+        self.assertEqual(len(views), 5)
+        self.assertEqual(views, {p.name for p in self.out.glob("pair-*.png")})
+        self.assertIn("5 distinct before/after pairs in 6 changed captures", self.summary)
         self.assertEqual(rows["size.png"]["details"], "250x200 -> 200x200")
         self.assertEqual(rows["alpha.png"]["details"], "x=120 y=100 w=1 h=1")
         with Image.open(self.out / rows["rgb.png"]["view"]) as pair:
@@ -61,6 +85,13 @@ class CaptureReview(unittest.TestCase):
             self.assertEqual(pair.getpixel((8 + 97 + 48, 20 + 48)), (255, 0, 0))
         for name in ("added", "missing", "size"):
             self.assertTrue((self.out / rows[f"{name}.png"]["view"]).is_file())
+
+        # Matching bytes still need to decode successfully.
+        self.out = self.out.parent / "truncated"
+        data = (self.before / "same.png").read_bytes()
+        for folder in (self.before, self.after):
+            (folder / "same.png").write_bytes(data[:len(data) // 2])
+        self.review("--before", self.before, "--filter", "same", success=False)
 
     def test_filter_needs_captures_and_output_must_be_fresh(self):
         for name in ("world", "party", "run"):
