@@ -5383,7 +5383,7 @@ fn drawn_now(pair: &Pair, shell: &mut Shell) -> Option<Drawn> {
             seat,
             stops: pair
                 .note
-                .drawn_stops(cx)
+                .stops_for(crate::gui::kit::markdown::RowStops::Navigation, cx)
                 .into_iter()
                 .map(|(at, x, top, name)| (at, x, top - scroll, name))
                 .collect(),

@@ -3669,13 +3669,23 @@ impl NoteHandle {
             .map(|caret| caret.cursor_bounds())
     }
 
+    /// A drag across a table selects whole rows, even when its cells can be edited.
+    #[cfg(test)]
+    pub(crate) fn drawn_stops(&self, cx: &App) -> Vec<(usize, Pixels, Pixels, (usize, usize))> {
+        self.stops_for(super::super::markdown::RowStops::Selection, cx)
+    }
+
     /// Every caret stop of the drawn document in the last frame, for tests (rule V): a byte,
     /// the x of its caret, the top of its row, and the row's name (its block's source start and
     /// its line in the block: a row's identity across a re-seat, where its y can move). In the
     /// open block, from the text area (a byte on a soft wrap has two stops: the row's end and
     /// the next row's start); elsewhere, from the drawn document.
     #[cfg(test)]
-    pub(crate) fn drawn_stops(&self, cx: &App) -> Vec<(usize, Pixels, Pixels, (usize, usize))> {
+    pub(super) fn stops_for(
+        &self,
+        kind: super::super::markdown::RowStops,
+        cx: &App,
+    ) -> Vec<(usize, Pixels, Pixels, (usize, usize))> {
         let state = self.0.read(cx);
         let model = state.note.read();
         let source = model.source();
@@ -3728,7 +3738,7 @@ impl NoteHandle {
             |at: usize| seat.is_some_and(|seat| seat.start().get() <= at && at <= seat.end().get());
         let drawn: Vec<_> = state
             .probe
-            .rows(super::super::markdown::RowStops::Navigation)
+            .rows(kind)
             .into_iter()
             .filter_map(|row| {
                 let stops: Vec<_> = row
