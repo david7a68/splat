@@ -2006,5 +2006,39 @@ fn list_formats_campaign() {
         list_capture(shell, size, "06-issues-beside-lookup");
         shell.expect_unclipped("3 content issues to repair · 1 affected encounter");
         shell.expect_unclipped("Open Bridge Ambush");
+        // The two repairs name the same file but belong to different member rows.
+        for (at, id, step) in [
+            (
+                0,
+                crate::fixtures::module_entry_id("cinder_wolf"),
+                "07-missing-wolf",
+            ),
+            (
+                1,
+                splat::character::stable_id("visual:group:lost:creature"),
+                "08-missing-member",
+            ),
+        ] {
+            let choices = crate::gui::kit::probe::find_all("Repair Lost Patrol");
+            assert_eq!(choices.len(), 2);
+            shell.click_at(choices[at].center());
+            assert!(shell.library_source_open());
+            list_capture(shell, size, step);
+            let draft = shell.library_draft();
+            let row = draft
+                .lines()
+                .find(|line| line.contains(&id.to_string()))
+                .expect("member row");
+            shell.type_text("x");
+            assert_eq!(
+                shell.library_draft(),
+                draft.replacen(row, &format!("x{row}"), 1),
+                "Repair gives the keyboard to the row for {id}"
+            );
+            shell.press("ctrl-z");
+            assert_eq!(shell.library_draft(), draft);
+            shell.click("Campaign");
+            shell.expect_campaign_content();
+        }
     });
 }

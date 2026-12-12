@@ -1053,7 +1053,7 @@ fn roster_row(
     );
     let action: AnyElement = match &row.repair {
         Some((label, path)) => {
-            let path = path.clone();
+            let repair = crate::requests::LibraryRepair::file(path.clone());
             kit::Button::quiet(
                 ElementId::Name(format!("roster-repair:{key}").into()),
                 *label,
@@ -1061,7 +1061,7 @@ fn roster_row(
             .density(Density::Read)
             .on_click(kit::clicked(cx, move |root| {
                 root.ctx
-                    .set(crate::requests::OPEN_LIBRARY_REPAIR, path.clone());
+                    .set(crate::requests::OPEN_LIBRARY_REPAIR, repair.clone());
             }))
             .into_any_element()
         }

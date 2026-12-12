@@ -1352,16 +1352,19 @@ fn session_recording_states() {
     shell.update_and_notify(|root| root.app.sessions.simulate_recorder_health(Health::Stalled));
     assert!(shell.has_text(|words| words.contains("stopped saving audio")));
     shell.capture("session-recording__38-conflict-stalled__1200x800");
-    let stop = shell.expect_unclipped("Stop recording");
-    assert!(
-        (0..80).any(|_| {
-            shell.press("tab");
-            crate::gui::kit::probe::focused()
-                .is_some_and(|(focus, _)| focus.contains(&stop.center()))
-        }),
-        "Tab reaches Stop without choosing either note"
-    );
-    shell.press("enter");
+    let stop_with_keyboard = |shell: &mut Shell| {
+        let stop = shell.expect_unclipped("Stop recording");
+        assert!(
+            (0..80).any(|_| {
+                shell.press("tab");
+                crate::gui::kit::probe::focused()
+                    .is_some_and(|(focus, _)| focus.contains(&stop.center()))
+            }),
+            "Tab reaches Stop without resolving the note or folder first"
+        );
+        shell.press("enter");
+    };
+    stop_with_keyboard(&mut shell);
     assert!(shell.read_app(|app| !app.sessions.recording() && app.sessions.gv_conflict()));
     let session = shell.selected_session().unwrap();
     let recordings = crate::sessions::list_recordings(outside.path(), session);
@@ -1394,6 +1397,30 @@ fn session_recording_states() {
     shell.capture("session-recording__39-missing-live__1200x800");
     shell.click("Stop recording");
     assert!(!shell.read_app(|app| app.sessions.recording()));
+
+    // Moving the whole folder replaces even the Recordings tab with Choose folder.
+    let mut shell = Shell::new("session-recording-folder", Seed::Campaign);
+    new_session_on_page(&mut shell, "Night watch");
+    shell.update_app(|app| app.processing.simulate_input("table.mic"));
+    shell.click_through(&["Record", "Start recording", "id:session-tabs-Recordings 1"]);
+    let file = session_file(&mut shell);
+    let folder = file.parent().unwrap();
+    std::fs::rename(folder, folder.with_file_name("Moved sessions")).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.refresh());
+    shell.expect_unclipped("Choose folder");
+    shell.expect_unclipped("Stop recording");
+    shell.capture("session-recording__40-folder-moved__1200x800");
+    shell.update_and_notify(|root| root.app.sessions.simulate_recorder_health(Health::Stalled));
+    assert!(shell.has_text(|words| words.contains("stopped saving audio")));
+    shell.expect_no_target("Record again", "the session folder is missing");
+    assert_eq!(crate::gui::kit::probe::find_all("Stop recording").len(), 1);
+    shell.capture("session-recording__41-folder-stalled__1200x800");
+    stop_with_keyboard(&mut shell);
+    assert!(!shell.read_app(|app| app.sessions.recording()));
+    shell.expect_unclipped("Choose folder");
+    assert!(shell.has_text(|words| words.contains("check the Recordings folder")));
+    assert!(!folder.exists());
+    shell.capture("session-recording__42-folder-stopped__1200x800");
 }
 
 #[test]

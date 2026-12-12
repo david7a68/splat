@@ -2137,8 +2137,9 @@ Campaign's header counts chosen entries only. Flags appear once in the content i
 the warning icon and colour before its words (`⚠ 1 content issue to repair`), and it keeps its collapse. Encounters'
 count uses the same helper, words and size. A missing entry counts once even when it is
 the only issue. When encounters have broken references, append their count after the total
-(`3 content issues to repair · 1 affected encounter`). The expanded list names the missing
-entries and offers the repairs. Each flag's
+(`3 content issues to repair · 1 affected encounter`). The expanded list names the owners
+and gives the missing entry’s name when known. For a group or encounter, Repair goes to
+the member row that holds that link, even when two repairs open the same file. Each flag's
 repair choice and file line start at its words. Put `Save selections` directly below the tabs,
 before notices, repairs and review. Its clean state says `Selections saved`. Beside Apply, say
 `Saving selections leaves these changes for review.` If Apply is blocked, show its reason there.
@@ -5864,8 +5865,10 @@ Recordings' live row owns sound state, duration, input help and Stop recording, 
 starts with the time in every live state (`0:00 recorded · Hearing sound`, `0:00 recorded · Silent for over a
 minute`). Stop recording keeps the row's first slot while the recording is live: a stall or silence comes by
 itself, so its Record again and Check the input in Settings go after Stop, and Process comes last. Hide its
-header status only while the live row is on screen. If a conflict or another view hides the
-row, keep Stop recording in the header and the live status visible. A stall uses the banner. A row
+header status only while the live row is on screen. If a conflict, a missing session folder or another view hides the
+row, keep Stop recording in the header and the live status visible. A stall uses the banner. If
+the session folder is missing, offer Stop without Record again. When Splat cannot verify the
+recording, tell the DM to check the moved Recordings folder, including hidden WAV files. A row
 offering Record again owns recording on that tab and omits its repeated session name. Failed, Stopped and
 Cancelled stay in the session list until retry or dismissal. Failures and stops use error icon and colour;
 cancellation uses warning. Keep each stop/failure reason and last job step beside status, even after banner

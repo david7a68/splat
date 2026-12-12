@@ -2150,6 +2150,7 @@ impl Sessions {
             && !self.gv_conflict()
             && !matches!(self.gv_draft_state(), Some(DraftState::Missing { .. }))
             && !self.recordings.is_empty()
+            && !self.folder_missing()
     }
 
     fn stalled_elsewhere(&self) -> Option<&Live> {
@@ -4284,6 +4285,14 @@ impl Sessions {
                 owner: self.of_session(Some(session)),
                 path,
             });
+        } else if tell && self.folder_missing() {
+            self.say_arrived(
+                Tone::Warning,
+                format!(
+                    "Splat could not verify the recording of “{label}”. If you moved the session folder, check the Recordings folder there for WAV files, including hidden files."
+                ),
+                Some(session),
+            );
         } else if tell {
             self.say(
                 Tone::Warning,
@@ -4336,8 +4345,8 @@ impl Sessions {
         tool: crate::recording::Tool,
         input: Option<&str>,
     ) -> Result<(), String> {
-        let Some(folder) = &self.folder else {
-            return Err("No recorder is ready.".to_owned());
+        let Some(folder) = self.folder.as_ref().filter(|folder| folder.is_dir()) else {
+            return Err("Session folder is gone. Choose folder before recording.".to_owned());
         };
         let label = self
             .notes

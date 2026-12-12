@@ -572,7 +572,7 @@ fn issues(
         }
         for (at, (words, repairs)) in issues.missing.into_iter().enumerate() {
             let mut message = Message::new(Tone::Warning, words);
-            for (index, (label, path)) in repairs.into_iter().enumerate() {
+            for (index, (label, repair)) in repairs.into_iter().enumerate() {
                 message = message.action(
                     Button::secondary(
                         ElementId::Name(SharedString::from(format!("content-repair-{at}-{index}"))),
@@ -580,7 +580,7 @@ fn issues(
                     )
                     .on_click(kit::clicked(cx, move |root| {
                         root.ctx
-                            .set(crate::requests::OPEN_LIBRARY_REPAIR, path.clone());
+                            .set(crate::requests::OPEN_LIBRARY_REPAIR, repair.clone());
                     })),
                 );
             }

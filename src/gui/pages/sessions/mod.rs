@@ -30,7 +30,7 @@ use crate::processing::settings::ProcessingSettings;
 use crate::sessions::page::{Plan, Sessions};
 use crate::timeline::Book;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
-use theme::{L, M, S, Type, colors};
+use theme::{L, S, Type, colors};
 // The DM screen's encounter tile reads the plan as the plan does and acts through its acts.
 pub(crate) use plan::act as plan_act;
 
@@ -280,7 +280,7 @@ pub(crate) fn render(
     let sessions = &root.app.sessions;
     let folder_missing = sessions.folder_missing();
     let templates = sessions.gv_templates_shown();
-    let header = header(root, width, window, cx);
+    let header = header(root, width, folder_missing, cx);
     let body = if folder_missing {
         folder_fault(root, cx)
     } else if templates {
@@ -302,13 +302,12 @@ pub(crate) fn render(
 fn header(
     root: &mut SplatRoot,
     width: Pixels,
-    _window: &mut Window,
+    folder_missing: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
     let sessions = &root.app.sessions;
     let templates = sessions.gv_templates_shown();
-    let folder_missing = sessions.folder_missing();
     let (title, count, one, many) = if templates {
         (
             "Templates",
@@ -323,7 +322,7 @@ fn header(
     let in_form = sessions.gv_form_open();
     let empty = sessions.gv_notes().is_empty();
     let locked = sessions.gv_locked();
-    let list_alone = sessions.gv_list_only() && width + rail_and_padding() < px(1500.0);
+    let list_alone = sessions.gv_list_only() && width < TWO_COLUMNS_FROM;
     let mut actions: Vec<AnyElement> = Vec::new();
     if !templates && !in_form && !empty && !folder_missing {
         actions.push(
@@ -347,16 +346,12 @@ fn header(
                 .into_any_element(),
         );
     }
-    if sessions.recording() && (templates || in_form || list_alone || empty) {
-        actions.push(
-            kit::Button::quiet("header-stop-recording", "Stop recording")
-                .icon(icons::STOP_RECORDING)
-                .on_click(kit::clicked(cx, |root| {
-                    let ctx = root.ctx.clone();
-                    root.app.sessions.gv_stop_recording(&ctx);
-                }))
-                .into_any_element(),
-        );
+    if sessions.recording()
+        && (folder_missing || templates || in_form || list_alone || (empty && !locked))
+        && let Some(stop) =
+            session::record_control(sessions.gv_record_control(&root.app.processing), cx)
+    {
+        actions.push(stop);
     }
     if !templates {
         actions.push(
@@ -438,11 +433,6 @@ fn header(
         .child(kit::rule().mt(theme::LINE_GAP))
         .child(kit::gap(L))
         .into_any_element()
-}
-
-/// The rail and the page padding, to turn the page's width back into the window's.
-fn rail_and_padding() -> Pixels {
-    theme::RAIL_WIDTH + M * 2.0
 }
 
 /// The session folder cannot be used: the page says why, with `Choose folder`.

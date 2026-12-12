@@ -17,9 +17,21 @@ pub const CLICKED_READER_DOCUMENT: Slot<Option<crate::lookup::NoteFile>> =
 /// Use a package's entry in the campaign: the package and the entry.
 pub const USE_PACKAGE_ENTRY: Slot<(Uuid, Uuid)> = Slot::new("use_package_entry");
 
-/// Open a file that needs repair: in the World page when it is a campaign note, else in the
-/// Library.
-pub const OPEN_LIBRARY_REPAIR: Slot<PathBuf> = Slot::new("open_library_repair");
+/// A repair may identify one missing member among several in the same file.
+#[derive(Clone)]
+pub struct LibraryRepair {
+    pub path: PathBuf,
+    pub link: Option<(crate::content::Reference, String)>,
+}
+
+impl LibraryRepair {
+    pub fn file(path: PathBuf) -> Self {
+        Self { path, link: None }
+    }
+}
+
+/// Open a World note in World and other files in Library.
+pub const OPEN_LIBRARY_REPAIR: Slot<LibraryRepair> = Slot::new("open_library_repair");
 
 /// Show an encounter's NPC on the World page.
 pub const REVEAL_ENCOUNTER_NPC: Slot<Uuid> = Slot::new("reveal_encounter_npc");

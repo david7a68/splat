@@ -1062,13 +1062,7 @@ impl Sessions {
         use crate::design::Tone;
         use plain::ChoiceForm as Kind;
         let primary_owner = self.banner_primary_owner(settings, run_open);
-        let stalled = self.stalled_elsewhere().map(|live| {
-            format!(
-                "The recording of “{}” stopped saving audio. The first {} are kept. Record again starts a new file.",
-                live.label,
-                super::spoken_length(live.recorder.seconds())
-            )
-        });
+        let stalled = self.stalled_elsewhere();
         if stalled.is_none()
             && self
                 .alerts
@@ -1079,16 +1073,27 @@ impl Sessions {
             return None;
         }
         let mut messages = Vec::new();
-        if let Some(words) = stalled {
-            let session = self.live.as_ref().map(|live| live.session);
-            let here = self.on_page && self.selected == session;
-            let record = if primary_owner == Some(usize::MAX) {
-                Kind::Primary
+        if let Some(live) = stalled {
+            let mut choices = Vec::new();
+            let words = if self.folder_missing() {
+                format!(
+                    "The recording of “{}” stopped saving audio. Stop recording and check the session folder.",
+                    live.label
+                )
             } else {
-                Kind::Choice
+                let record = if primary_owner == Some(usize::MAX) {
+                    Kind::Primary
+                } else {
+                    Kind::Choice
+                };
+                choices.push(choice("Record again", record, BannerAct::StalledRecord));
+                format!(
+                    "The recording of “{}” stopped saving audio. The first {} are kept. Record again starts a new file.",
+                    live.label,
+                    super::spoken_length(live.recorder.seconds())
+                )
             };
-            let mut choices = vec![choice("Record again", record, BannerAct::StalledRecord)];
-            if !here {
+            if !self.on_page || self.selected != Some(live.session) {
                 choices.push(choice(
                     "Open the session",
                     Kind::Choice,
@@ -1115,11 +1120,12 @@ impl Sessions {
             let missing_input =
                 alert.can_record && (settings.input_missing() || alert.missing_input());
             let words = if alert.word == "Recording stopped" {
-                format!(
-                    "{} {}",
-                    alert.words,
+                let recovery = if self.folder_missing() {
+                    "Check the session folder before recording again."
+                } else {
                     super::recording_recovery(missing_input)
-                )
+                };
+                format!("{} {recovery}", alert.words)
             } else {
                 alert.words.clone()
             };
@@ -1134,7 +1140,7 @@ impl Sessions {
             };
             let here =
                 self.on_page && self.selected == Some(alert.session) && self.tab == Tab::Recordings;
-            let can_record = alert.can_record && self.live.is_none();
+            let can_record = alert.can_record && self.live.is_none() && !self.folder_missing();
             #[derive(PartialEq)]
             enum Primary {
                 Input,

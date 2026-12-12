@@ -2533,7 +2533,7 @@ impl CampaignContent {
                 if press == ContentPress::OpenManifest(id) {
                     ctx.set(
                         crate::requests::OPEN_LIBRARY_REPAIR,
-                        module.path.join(&path),
+                        crate::requests::LibraryRepair::file(module.path.join(&path)),
                     );
                     return;
                 }

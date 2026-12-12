@@ -206,8 +206,8 @@ pub struct Issues {
     pub shown: bool,
     /// Other errors, in their words.
     pub errors: Vec<String>,
-    /// Missing dependencies: their words, then each owner's repair (`Repair X`, its file).
-    pub missing: Vec<(String, Vec<(String, std::path::PathBuf)>)>,
+    /// Missing dependencies, with one repair per owner of the missing link.
+    pub missing: Vec<(String, Vec<(String, crate::requests::LibraryRepair)>)>,
     /// Campaign entries that need something gone, each a way to open it.
     pub affected: Vec<(Uuid, String)>,
 }
@@ -453,7 +453,13 @@ impl CampaignContent {
                         let path = catalogue.file_path_of(*id)?;
                         Some((
                             format!("Repair {}", catalogue.entries[id].entry.name),
-                            path.to_path_buf(),
+                            crate::requests::LibraryRepair {
+                                path: path.to_path_buf(),
+                                link: issue
+                                    .target
+                                    .clone()
+                                    .map(|target| (target, issue.message.clone())),
+                            },
                         ))
                     })
                     .collect();

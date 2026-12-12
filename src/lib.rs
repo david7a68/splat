@@ -1693,7 +1693,9 @@ impl Splat {
             self.notes_give_way();
             self.lookup.open_creature_result(id);
         }
-        if let Some(path) = ctx.take(requests::OPEN_LIBRARY_REPAIR) {
+        if let Some(requests::LibraryRepair { path, link }) =
+            ctx.take(requests::OPEN_LIBRARY_REPAIR)
+        {
             if crate::world::repair_in_world(&path)
                 && let Some(campaign) = self.campaigns.active_campaign()
                 && let Ok(relative) = path.strip_prefix(&campaign.path)
@@ -1704,7 +1706,7 @@ impl Splat {
                 );
                 self.page = Page::World;
             } else {
-                self.library.repair_file_link(path, None);
+                self.library.repair_file_link(path, link);
                 self.page = Page::Library;
             }
         }
