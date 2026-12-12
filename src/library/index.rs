@@ -210,7 +210,7 @@ fn texts(note: &Note, facets: Option<&Facets>, add: &mut dyn FnMut(&str)) {
 /// See the module's words.
 pub struct LibraryIndex {
     words: SearchIndex,
-    bodies: Arc<std::sync::Mutex<crate::body_search::Bodies>>,
+    bodies: Arc<crate::body_search::Bodies>,
     facts: FactIndex,
     /// Each note's place, by its number.
     places: Vec<Place>,
@@ -308,6 +308,8 @@ type BodyHits = HashMap<usize, crate::matching::Rank>;
 #[derive(Default)]
 pub struct BodySearch {
     current: Option<PendingText>,
+    // Queue only queries behind one another. Saving a note never waits here.
+    queries: Arc<std::sync::Mutex<()>>,
 }
 
 struct PendingText {
@@ -340,9 +342,13 @@ impl BodySearch {
         keep: bool,
     ) -> Option<Found> {
         let index = loaded.index();
-        let Some(ctx) = ctx
-            .filter(|_| !query.is_empty() && index.order.len() > crate::body_search::INLINE_LIMIT)
-        else {
+        // Stay on the worker after the first edit. Even a small list can
+        // have an earlier query still indexing the changes it picked up.
+        let Some(ctx) = ctx.filter(|_| {
+            !query.is_empty()
+                && (index.order.len() > crate::body_search::INLINE_LIMIT
+                    || index.bodies.has_edits())
+        }) else {
             self.current = None;
             return Some(index.find(loaded, place, query, filter));
         };
@@ -374,11 +380,12 @@ impl BodySearch {
         let bodies = Arc::clone(&index.bodies);
         let words = Arc::<str>::from(query);
         let waiting = Arc::downgrade(&words);
+        let queries = Arc::clone(&self.queries);
         self.current = Some(PendingText {
             revision: index.revision,
             words,
             answer: ctx.background(move || {
-                let bodies = bodies.lock().unwrap();
+                let _query = queries.lock().unwrap();
                 // A later key may have replaced this query while the worker waited.
                 let Some(words) = waiting.upgrade() else {
                     return BodyHits::new();
@@ -411,12 +418,12 @@ impl LibraryIndex {
         );
         let mut index = Self {
             words,
-            bodies: Arc::new(std::sync::Mutex::new(crate::body_search::Bodies::new(
+            bodies: Arc::new(crate::body_search::Bodies::new(
                 notes
                     .iter()
                     .enumerate()
                     .filter_map(|(at, note)| Some((at, note.owner.root(), note.entry.as_ref()?))),
-            ))),
+            )),
             facts,
             places,
             keys,
@@ -539,11 +546,8 @@ impl LibraryIndex {
         } else {
             self.words.remove_last(at);
         }
-        self.bodies.lock().unwrap().change(
-            at,
-            old.map(|(note, _)| note),
-            new.map(|(note, _)| note),
-        );
+        self.bodies
+            .change(at, new.and_then(|(note, _)| note.entry.as_ref()));
         self.facts.apply(
             number(at),
             old.and_then(|(_, facts)| facts),
@@ -696,7 +700,7 @@ impl LibraryIndex {
         let bodies = if words.is_empty() {
             BodyHits::new()
         } else {
-            self.bodies.lock().unwrap().search(&Typed::new(&words))
+            self.bodies.search(&Typed::new(&words))
         };
         self.find_with_text(loaded, place, query, filter, bodies)
     }
@@ -1224,6 +1228,27 @@ mod tests {
         assert!(find(&loaded, Scope::All, "oldword habitat:forest").is_empty());
         let edited = make("One", "Paramnesia");
         let _ = loaded.apply(NoteChange::Edit(0, edited.clone()));
+        // Even a short list can have pending text to index. Never flush
+        // it on the UI thread.
+        let mut job = BodySearch::default();
+        let ctx = crate::state_context::StateContext::new();
+        let search = |job: &mut BodySearch, loaded: &Loaded, keep| {
+            job.find(
+                Some(&ctx),
+                loaded,
+                (Scope::All, Section::All, None),
+                "paramneisa",
+                &Filter::default(),
+                keep,
+            )
+            .unwrap()
+        };
+        assert!(
+            search(&mut job, &loaded, false).is_empty() && job.busy(),
+            "edited text must be searched on a worker"
+        );
+        job.wait();
+        assert_eq!(search(&mut job, &loaded, true).notes(), [0]);
         assert_eq!(find(&loaded, Scope::All, "paramneisa"), [0]);
         assert!(find(&loaded, Scope::All, "oldword").is_empty());
         assert_eq!(find(&old, Scope::All, "oldword"), [0]);

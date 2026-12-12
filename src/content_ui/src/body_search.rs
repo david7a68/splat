@@ -16,9 +16,9 @@ use pulldown_cmark::{Event, Tag, TagEnd};
 use rusqlite::{Connection, OptionalExtension, Result};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock, Mutex, Weak},
+    sync::{Arc, LazyLock, Mutex, OnceLock, Weak},
 };
 
 /// Keep the words of the reader, including custom tables, without indexing
@@ -264,11 +264,51 @@ impl Source {
     }
 }
 
+// FTS5 can append a batch in one segment when rows arrive in rowid order.
+// A deletion still hides the original text at that position.
+type Pending = BTreeMap<usize, Option<String>>;
+
 #[derive(Default)]
 pub(crate) struct Bodies {
-    sources: HashMap<Root, Source>,
-    // Removing an old position needs no disk read, even if the cache has disappeared.
-    ids: Vec<i64>,
+    sources: Vec<Source>,
+    pending: OnceLock<Mutex<Pending>>,
+    edits: Mutex<Edits>,
+}
+
+// Library saves run on the UI thread. Writing even one row to the shared
+// FTS5 tables can force a large merge. Index only the edited rows here,
+// by Library position. The next load updates the shared cache on a worker.
+#[derive(Default)]
+struct Edits {
+    replaced: HashSet<usize>,
+    index: Option<Store>,
+}
+
+impl Edits {
+    fn apply(&mut self, pending: Pending) -> Result<()> {
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let store = match &mut self.index {
+            Some(store) => store,
+            None => self.index.insert(Store::build(None, &[])?.0),
+        };
+        let tx = store.db.transaction()?;
+        for &at in pending.keys() {
+            if !self.replaced.insert(at) {
+                fts::remove(&tx, at as i64 + 1)?;
+            }
+        }
+        let mut added = BTreeSet::new();
+        for (at, text) in pending {
+            if let Some(text) = text {
+                fts::insert(&tx, at as i64 + 1, &text, Some(&mut added))?;
+            }
+        }
+        tx.commit()?;
+        store.vocab.add(added.iter().map(String::as_str));
+        Ok(())
+    }
 }
 
 fn searchable(entry: &Entry) -> bool {
@@ -288,48 +328,29 @@ impl Bodies {
                     .push((at, entry));
             }
         }
-        let mut bodies = Self::default();
-        for (root, docs) in folders {
-            bodies.include(root, &docs);
-        }
-        bodies
-    }
-
-    fn include(&mut self, root: Root, docs: &[(usize, &Entry)]) {
-        let Ok(source) = Source::load(&root, docs) else {
-            return;
-        };
-        for &(id, at) in &source.positions {
-            if self.ids.len() <= at {
-                self.ids.resize(at + 1, 0);
-            }
-            self.ids[at] = id;
-        }
-        if let Some(existing) = self.sources.get_mut(&root) {
-            existing.positions.extend(source.positions);
-        } else {
-            self.sources.insert(root, source);
+        Self {
+            sources: folders
+                .into_iter()
+                .filter_map(|(root, docs)| Source::load(&root, &docs).ok())
+                .collect(),
+            ..Self::default()
         }
     }
 
-    pub fn change(
-        &mut self,
-        at: usize,
-        old: Option<&crate::library::Note>,
-        new: Option<&crate::library::Note>,
-    ) {
-        if let Some(note) = old
-            && let Some(id) = self.ids.get_mut(at)
-            && let Some(source) = self.sources.get_mut(&note.owner.root().map(Path::to_owned))
-        {
-            source.positions.remove(&(*id, at));
-            *id = 0;
-        }
-        if let Some(note) = new
-            && let Some(entry) = note.entry.as_ref().filter(|e| searchable(e))
-        {
-            self.include(note.owner.root().map(Path::to_owned), &[(at, entry)]);
-        }
+    pub fn change(&self, at: usize, entry: Option<&Entry>) {
+        let text = entry
+            .filter(|e| searchable(e))
+            .map(|e| prose(e).to_lowercase());
+        // Keep only the last change at each position, including a deletion.
+        self.pending
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap()
+            .insert(at, text);
+    }
+
+    pub fn has_edits(&self) -> bool {
+        self.pending.get().is_some()
     }
 
     pub fn search(&self, typed: &Typed) -> HashMap<usize, Rank> {
@@ -337,13 +358,26 @@ impl Bodies {
         if typed.phrase().is_empty() {
             return hits;
         }
-        for source in self.sources.values().filter(|s| !s.positions.is_empty()) {
+        for source in self.sources.iter().filter(|s| !s.positions.is_empty()) {
             let guard = source.store.lock().unwrap();
             if let Some(store) = guard.as_ref() {
                 let _ = store.vocab.search(&store.db, typed, |id, rank| {
                     for &(_, at) in source.positions.range((id, 0)..=(id, usize::MAX)) {
                         hits.entry(at).or_insert(rank);
                     }
+                });
+            }
+        }
+        if let Some(pending) = self.pending.get() {
+            // Only searches take the index lock. Release the queue before
+            // touching SQLite so the next save never waits for a merge.
+            let mut edits = self.edits.lock().unwrap();
+            let batch = std::mem::take(&mut *pending.lock().unwrap());
+            let _ = edits.apply(batch);
+            hits.retain(|at, _| !edits.replaced.contains(at));
+            if let Some(store) = &edits.index {
+                let _ = store.vocab.search(&store.db, typed, |id, rank| {
+                    hits.entry((id - 1) as usize).or_insert(rank);
                 });
             }
         }
@@ -440,5 +474,20 @@ mod tests {
         }
         assert!(text.as_str().contains("afterword"));
         assert!(dir.path().read_dir().unwrap().next().is_none());
+
+        // Library saves run on the UI thread. A write to the shared store can
+        // force SQLite to merge thousands of pages before the save returns.
+        let cache = shared(&Some(dir.path().to_owned()));
+        let writes = || cache.lock().unwrap().as_ref().unwrap().db.total_changes();
+        let before = writes();
+        bodies.change(3, Some(&entry("A violet moon.")));
+        let violet = bodies.search(&Typed::new("violet"));
+        assert_eq!(
+            writes(),
+            before,
+            "an edit must leave the shared cache alone"
+        );
+        assert!(violet.contains_key(&3));
+        assert!(bodies.search(&Typed::new("ink")).is_empty());
     }
 }
