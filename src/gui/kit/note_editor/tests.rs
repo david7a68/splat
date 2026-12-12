@@ -136,6 +136,10 @@ impl TestLinks {
 }
 
 impl super::LinkSource for TestLinks {
+    fn check_host(&self, _: super::BodyRevision, _: &gpui::App) -> Result<(), String> {
+        Ok(())
+    }
+
     fn revision(&self) -> u64 {
         self.notes.len() as u64
     }
@@ -232,6 +236,9 @@ impl super::LinkSource for TestLinks {
         let super::Made::Note(name) = &new.made else {
             return Err("No World in a test.".to_owned());
         };
+        if self.created.borrow().contains(name) {
+            return Err("The file appeared before Create.".to_owned());
+        }
         Ok(self.made(name, super::MadeKind::Note))
     }
 
@@ -10610,6 +10617,42 @@ fn the_link_picker() {
     assert_eq!(words(&pair), "[[Ash Tower", "Undo put the typed words back");
     assert!(links.created.borrow().is_empty(), "Undo removed the note");
     shell.expect_no_target("Undo add “Ash Tower”", "its line went with its Undo");
+    let no_history = |shell: &mut Shell, expected: &str| {
+        shell.update(|_, window, cx| pair.note.focus(window, cx));
+        shell.press("ctrl-z");
+        assert_eq!(words(&pair), expected, "Ctrl+Z cannot link a removed file");
+        shell.press("ctrl-shift-z");
+        assert_eq!(words(&pair), expected, "Redo cannot link a removed file");
+        assert_eq!(pair.draft.borrow().versions.steps(), (0, 0));
+    };
+    no_history(&mut shell, "[[Ash Tower");
+    // The file appears between planning and creating it. No Redo of that failed link, and
+    // the earlier typing stays undoable.
+    pair.reset(&mut shell, Which::Note, "", 0..0, false);
+    shell.type_text("[[Ash Tower");
+    let typed = pair.draft.borrow().versions.steps();
+    assert!(typed.0 > 0);
+    links.created.borrow_mut().push("Ash Tower".to_owned());
+    shell.press("enter");
+    assert!(says(&mut shell, "The file appeared before Create."));
+    shell.press("escape ctrl-shift-z");
+    assert_eq!(
+        words(&pair),
+        "[[Ash Tower",
+        "a failed create leaves no Redo"
+    );
+    assert_eq!(pair.draft.borrow().versions.steps(), typed);
+    // A failed Create also leaves an earlier Redo available.
+    pair.reset(&mut shell, Which::Note, "Ash Tower", 9..9, false);
+    shell.type_text("s");
+    shell.press("ctrl-z ctrl-a ctrl-k");
+    assert_eq!(words(&pair), "Ash Tower");
+    assert_eq!(pair.draft.borrow().versions.steps(), (0, 1));
+    shell.press("enter");
+    assert!(says(&mut shell, "The file appeared before Create."));
+    shell.press("escape ctrl-shift-z");
+    assert_eq!(words(&pair), "Ash Towers", "Redo still owns the suffix");
+    links.created.borrow_mut().clear();
     // Ctrl+K over selected words, then Create: Undo gives the selected words back whole.
     pair.reset(&mut shell, Which::Note, "Met Ash Tower today", 4..13, false);
     shell.press("ctrl-k");
@@ -10722,6 +10765,7 @@ fn the_link_picker() {
         "Undo put the selected words back"
     );
     assert!(links.created.borrow().is_empty(), "Undo removed the image");
+    no_history(&mut shell, "Map: here");
     // A list of local image URIs is one paste, even with escaped names and CRLF.
     let temp = tempfile::tempdir().unwrap();
     let paths = ["Cold Ford.png", "Mill.png"].map(|name| temp.path().join(name));

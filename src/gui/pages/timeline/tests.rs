@@ -68,6 +68,9 @@ fn session_notes_timeline_steps() {
     };
     shell.click_through(&["Session of this event", "No session"]);
     assert_eq!(harvest(&mut shell), None, "No session takes it out");
+    shell.click("Undo change to Session");
+    assert_eq!(harvest(&mut shell), session, "the original session is back");
+    shell.click_through(&["Session of this event", "No session"]);
     shell.type_in("Session of this event", "ash");
     shell.press("enter");
     assert_eq!(
@@ -839,6 +842,72 @@ fn an_open_event_at_the_smallest_window() {
     assert_eq!(now.iter().find(|e| e.id == open).unwrap().notes, "Rested");
     assert!(!dir.join("Ash Tower.md").exists());
     assert!(dir.join("Brook Mill.md").exists());
+
+    // A pending edit keeps the file watcher from reading a sync. Undo must check the event
+    // before it removes the linked file, even though the editor still shows the old link.
+    let path = shell.update_app(|app| {
+        app.timeline.save();
+        app.timeline.path().unwrap().to_owned()
+    });
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("[[Brook Mill]]"));
+    shell.click(field);
+    shell.press("ctrl-end");
+    shell.type_text(" here");
+    let notes = |shell: &mut Shell| {
+        events(shell)
+            .into_iter()
+            .find(|e| e.id == day.id)
+            .unwrap()
+            .notes
+    };
+    let pending = notes(&mut shell);
+    assert_eq!(pending, "Dawn [[Ash Tower [[Brook Mill]] here");
+    let at = shell.scroll_into_view("Undo add “Brook Mill”");
+    let changed = saved.replace("[[Brook Mill]]", "[[Brook Mill|the mill]]");
+    fs::write(&path, &changed).unwrap();
+    shell.click_at(at);
+    shell.settle();
+    assert!(
+        dir.join("Brook Mill.md").exists(),
+        "a changed event keeps the linked note"
+    );
+    assert_eq!(notes(&mut shell), pending);
+    assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+    assert!(
+        shell
+            .visible_words()
+            .any(|line| line.contains("could not verify this event"))
+    );
+
+    // Even if the saved link still matches, the book cannot save its removal
+    // while a failed write waits for a retry. The linked note must stay.
+    use std::os::unix::fs::PermissionsExt;
+    fs::write(&path, saved).unwrap();
+    shell.click(&format!("id:timeline-row-{open}"));
+    shell.click(field);
+    shell.press("ctrl-end");
+    shell.type_text(" [[Elm Hill");
+    shell.press("enter ctrl-s");
+    let linked = dir.join("Elm Hill.md");
+    assert!(linked.exists());
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("[[Elm Hill]]"));
+    let folder = path.parent().unwrap();
+    let writable = fs::metadata(folder).unwrap().permissions();
+    fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
+    shell.type_in("Where", "Old mill");
+    shell.press("ctrl-s");
+    fs::set_permissions(folder, writable).unwrap();
+    assert!(shell.read_app(|app| app.timeline.not_saved()));
+    let before = events(&mut shell);
+    let at = shell.scroll_into_view("Undo add “Elm Hill”");
+    shell.click_at(at);
+    shell.settle();
+    assert!(linked.exists(), "a failed save keeps the linked note");
+    assert_eq!(events(&mut shell), before);
+    assert_eq!(fs::read_to_string(path).unwrap(), saved);
+    shell.expect_no_target("Undo add “Elm Hill”", "the unsafe Undo ended");
 }
 
 /// F9: a journey's encounter checks on Timeline: `Roll for encounters` from its menu, a table,
@@ -924,7 +993,7 @@ fn a_journeys_checks() {
     shell.update_app(|app| {
         let book = &mut app.timeline;
         let day = book.events()[0].id.clone();
-        book.place_after(&journey, &crate::timeline::Place::Start)
+        book.place_with_undo(&journey, &crate::timeline::Place::Start)
             .unwrap();
         book.place_with_undo(&journey, &crate::timeline::Place::After(day))
             .unwrap();
@@ -983,6 +1052,12 @@ fn a_journeys_checks() {
         event(&mut shell).checks.is_empty(),
         "Clear takes the result"
     );
+    // Turning checks off hides the table. Its Undo still belongs to this
+    // event, including on the journey's other page.
+    shell.click(&format!("id:timeline-checks-{journey}-table-button"));
+    shell.click("No checks");
+    assert_eq!(event(&mut shell).checks_table, None);
+    shell.expect_bounds("Undo remove encounter checks", "the table's Undo stays");
     let own = event(&mut shell)
         .own_session()
         .expect("the journey’s session");
@@ -990,8 +1065,11 @@ fn a_journeys_checks() {
     assert_eq!(shell.page(), crate::Page::Sessions);
     assert_eq!(shell.read_app(|app| app.sessions.selected()), Some(own));
 
-    // A note made from the plan can be undone from the same event on Timeline.
     shell.click(&format!("id:plan-event-open-{journey}"));
+    shell.click("Undo remove encounter checks");
+    assert_eq!(event(&mut shell).checks_table.as_deref(), Some("road"));
+    shell.expect_bounds("Enter a roll for Day 1", "the table is back");
+    // A note made from the plan can be undone from the same event on Timeline.
     shell.replace_in("Notes on this event", "[[Ash Tower");
     shell.press("enter");
     assert_eq!(event(&mut shell).notes, "[[Ash Tower]]");
@@ -1077,11 +1155,11 @@ fn a_rolled_checks_result_comes_into_view() {
         label.and_then(|label| shell.bounds(&format!("id:timeline-checks-{journey}-clear-{label}")))
     };
     shell.update(|root, _, cx| {
-        let acts = crate::timeline::page::DetailActs {
-            checks: Some(crate::timeline::checks::Act::Roll(vec![last])),
-            ..Default::default()
-        };
-        super::detail::apply(root, &journey, acts, cx);
+        let action =
+            crate::timeline::page::DetailAct::Checks(crate::timeline::checks::Act::Roll(vec![
+                last,
+            ]));
+        super::detail::apply(root, &journey, action, cx);
     });
     let clear = clear_of(&mut shell).expect("the result's Clear is drawn");
     let window = shell.size();
@@ -1300,7 +1378,7 @@ fn a_long_timeline_opens_at_its_end_and_a_form_at_its_top() {
         at(&ids[40]) + 1,
         "Stop 57 now comes after the second Watch change"
     );
-    // Issue #1153: Place after leaves its result with Undo (`Book::reorder_back`). A word edit
+    // Issue #1153: Place after leaves its result with Undo. A word edit
     // of an unrelated event B keeps it; its Undo puts the story order back, and B's words stay.
     shell.expect_bounds("Undo move Stop 57", "the move's result has its Undo");
     shell.update(|root, _, cx| {
@@ -1830,5 +1908,63 @@ fn list_formats_timeline() {
         });
         shell.click("More actions for Stone bridge");
         list_capture(shell, size, "17-timeline-checks-menu");
+        shell.press("escape");
+
+        // Picking a place is a single field edit. The input keeps the keyboard and its
+        // earlier history, including across the book's autosave.
+        let location = "North ford bridge";
+        crate::world::create_entry(
+            &shell.campaign(),
+            location,
+            &crate::world::WorldType::LOCATION,
+        )
+        .unwrap();
+        shell.update_app(|app| app.lookup.refresh());
+        shell.click("Where");
+        shell.press("ctrl-a");
+        shell.insert_text("North");
+        shell.expect_unclipped(location);
+        list_capture(shell, size, "timeline-location-suggestion");
+        let check_place = |shell: &mut Shell, expected: &str| {
+            shell.advance_clock(std::time::Duration::from_secs(3));
+            shell.settle();
+            let place = |rows: Vec<crate::timeline::Event>| {
+                rows.into_iter()
+                    .find(|event| event.id == "t-f3-road")
+                    .unwrap()
+                    .place
+            };
+            assert_eq!(place(events(shell)), expected, "the event follows Where");
+            let disk = fs::read_to_string(&path).unwrap();
+            assert_eq!(
+                place(crate::timeline::parse(&disk).unwrap()),
+                expected,
+                "autosaved Where"
+            );
+        };
+        shell.click(location);
+        check_place(shell, location);
+        shell.press("ctrl-z");
+        check_place(shell, "North");
+        shell.press("ctrl-z");
+        check_place(shell, "North ford");
+        shell.press("ctrl-shift-z ctrl-shift-z");
+        check_place(shell, location);
+
+        // A reload between a draw and the next key wins, even if it loaded the same
+        // words that Undo would have restored. Redo must not put the old value back.
+        let disk = fs::read_to_string(&path)
+            .unwrap()
+            .replace(location, "North");
+        fs::write(&path, disk).unwrap();
+        shell.update_then_press(
+            |root, _, cx| {
+                root.app.timeline.reload();
+                cx.notify();
+            },
+            "ctrl-z",
+        );
+        shell.press("ctrl-shift-z");
+        check_place(shell, "North");
     });
 }

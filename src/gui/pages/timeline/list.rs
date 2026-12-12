@@ -198,11 +198,8 @@ fn commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
             kit::RowAction::Delete,
             "Remove",
             move |root: &mut SplatRoot, _, cx| {
-                let acts = crate::timeline::page::DetailActs {
-                    removed: true,
-                    ..crate::timeline::page::DetailActs::default()
-                };
-                super::detail::apply(root, &removed, acts, cx);
+                let action = crate::timeline::page::DetailAct::Remove;
+                super::detail::apply(root, &removed, action, cx);
             },
         )
         .blocked(open_run.then_some("This run is open. Close it first."))

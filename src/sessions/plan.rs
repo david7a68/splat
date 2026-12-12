@@ -1783,8 +1783,8 @@ fn write_plan_line(
     }
 }
 
-/// A journey's encounter checks in the plan: what the DM typed, each journey's last result with
-/// its Undo, and the plan line's Undo. The length being typed is the Timeline book's.
+/// A journey's encounter checks in the plan: typed rolls and the plan line's Undo.
+/// The Timeline book owns the length being typed and the journey's last result.
 #[derive(Default)]
 pub(super) struct Travel {
     pub(super) block: checks::State,
@@ -1792,8 +1792,6 @@ pub(super) struct Travel {
     /// changes, the event, its place in the list, and the minute.
     start: Option<(u64, String, Option<usize>, Option<u64>)>,
     pub(super) focus_length: bool,
-    /// Each journey's last Timeline act, by its event. Leaving the page ends them.
-    pub(super) done: checks::Results,
     /// `Plan “<name>”`: the journey, the name and the check it was clicked on, and the note's
     /// Undo, with its order and the refusal of its last Undo. It lasts while the note's words are
     /// what the act left, as every note act's Undo does; a page change keeps it. The one store
@@ -2674,12 +2672,6 @@ impl Rewards {
 }
 
 impl Sessions {
-    /// The DM left the Session page: the journeys' Timeline results and their Undo end. The plan
-    /// line's Undo is the note's, and stays while the note is as the act left it.
-    pub fn left_page(&mut self) {
-        self.travel.done.clear();
-    }
-
     /// The open journey's start on the clock, worked out again only when the Timeline changed
     /// or another journey opened.
     /// Also the open event's place in the list, for `checks::settle_length`.
@@ -3485,10 +3477,8 @@ impl Sessions {
             }
             return;
         }
-        match checks::apply(book, id, &act, plan.tables) {
-            Ok(Some(done)) => self.travel.done.keep(done),
-            Ok(None) => {}
-            Err(error) => self.travel.block.failed(&act, error),
+        if let Err(error) = checks::apply(book, id, &act, plan.tables) {
+            self.travel.block.failed(&act, error);
         }
     }
 
@@ -3890,7 +3880,7 @@ impl Sessions {
         });
         self.plan_messages(frame, &mut messages, book, session, plan, planned_results);
         self.scene_messages(frame, &mut messages, shown);
-        self.moved_lines(frame, &mut messages, pressed(FooterAct::UndoMove));
+        self.moved_lines(book, frame, &mut messages, pressed(FooterAct::UndoMove));
         self.removed_group_message(frame, &mut messages, session);
         // Round 27 FN1, FK3, SK2: rewards results and their fault are the footer's, by fight.
         self.rewards.see(self.draft.as_ref(), session, book);
@@ -4309,7 +4299,7 @@ impl Sessions {
         // The newest Add result of an event of this session (the book ends one at the next act
         // on its event, or when the file changes it): its kept line, made again only when the
         // store, the book or the saved-run facts changed.
-        let added = book.added_shown(|event| event.is_in(session));
+        let added = book.added_in(session);
         let inputs = (book.revision(), plan.saved_runs_revision);
         let notes = &self.notes;
         let view = &mut self.added_view;
@@ -7000,23 +6990,31 @@ mod tests {
         page.gv_press_run_rewards(&add, &mut book, Some(&runs), Some(&changed));
         assert_eq!(read(), before_probe, "never record stale treasure");
         fs::rename(&duplicate, &path).unwrap();
-        book.edit_event(&a, |event| event.move_run_to(other.id));
+        book.edit_event(&a, |event| {
+            event.move_run_to(other.id);
+        });
         press(&mut page, &mut book, &add);
         assert_eq!(read(), before_probe);
         assert_eq!(show(&mut page, &mut book).session, other.label());
-        book.edit_event(&a, |event| event.move_run_to(note.id));
+        book.edit_event(&a, |event| {
+            event.move_run_to(note.id);
+        });
         book.save();
         // An unrelated local edit can keep an old owner visible after a sync.
         let mut outside = Book::default();
         outside.open(Some(&sessions));
         assert!(book.edit_event(&b, |event| event.title = "Waiting edit".into()));
-        assert!(outside.edit_event(&a, |event| event.move_run_to(other.id)));
+        assert!(outside.edit_event(&a, |event| {
+            event.move_run_to(other.id);
+        }));
         outside.save();
         press(&mut page, &mut book, &add);
         assert_eq!(read(), before_probe, "do not trust a stale Timeline owner");
         assert!(book.unsaved() && book.events().iter().any(|e| e.title == "Waiting edit"));
         assert!(show(&mut page, &mut book).notice.is_some());
-        outside.edit_event(&a, |event| event.move_run_to(note.id));
+        outside.edit_event(&a, |event| {
+            event.move_run_to(note.id);
+        });
         outside.save();
         book = outside;
 
@@ -7045,7 +7043,9 @@ mod tests {
         page.gv_plan_press(take_back, &mut book, &plan);
         assert_eq!(fs::read_to_string(&other.path).unwrap(), other_before);
         page.select(Some(note.id));
-        book.edit_event(&a, |event| event.move_run_to(note.id));
+        book.edit_event(&a, |event| {
+            event.move_run_to(note.id);
+        });
         book.save();
 
         // A repaired note may be in the list before its editor opens.
@@ -7507,16 +7507,12 @@ mod tests {
             book.place_with_undo("own-2", &crate::timeline::Place::Start)
                 .expect("a move");
             assert_eq!(book.placed_shown().count(), 1, "the move has its Undo");
-            page.gv_plan_act(
-                crate::sessions::page::gpui_facade::PlanAct::EventTitle(
-                    "own-2".into(),
-                    "Moved here.".into(),
-                ),
-                &mut book,
-                &plan,
-                None,
-                &crate::state_context::StateContext::new(),
-            );
+            assert!(book.replace_text(
+                &book.of_event("own-2"),
+                crate::timeline::EventText::Title,
+                "",
+                "Moved here.",
+            ));
             assert_eq!(
                 book.placed_shown().count(),
                 0,

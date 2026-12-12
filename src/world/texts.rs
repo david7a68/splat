@@ -431,6 +431,19 @@ impl Texts {
         })
     }
 
+    /// World, Lookup and screen tiles all check the same draft before removing a linked file.
+    pub fn can_undo_link(
+        &self,
+        campaign: Uuid,
+        id: Uuid,
+        base: crate::note_editor::history::BodyRevision,
+    ) -> bool {
+        self.store
+            .borrow_mut()
+            .find(campaign, id)
+            .is_some_and(|text| text.draft.can_undo_link(base))
+    }
+
     /// The DM's edit in an editor at `place`, made against the words at `base`: the draft's
     /// one typing history takes it (`NoteBody::edit`, never refused; an edit from older words
     /// is carried). Every view of the note follows the logged change.

@@ -663,7 +663,7 @@ fn day_marks_follow_the_campaigns_day_count() {
 
     // The clock goes back by the Timeline's Undo: a day no longer reached goes away, and a
     // Done stays in the ledger. Forward again, a done day stays done.
-    race.timeline.undo_add(&travel);
+    race.timeline.remove(&travel);
     race.timeline.save();
     race.trackers.follow_clock(clock(&race.timeline));
     let t = &race.trackers;

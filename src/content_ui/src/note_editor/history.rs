@@ -403,6 +403,16 @@ pub enum Edit {
     Exact(Exact),
 }
 
+/// A link or embed and its inverse have different owners. Only insertion is a typing step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkEdit {
+    Insert,
+    /// Undo add removed the file. No typing step may bring its link back.
+    UndoFile,
+    /// The file could not be made. Take back the tentative insert and its selection without Redo.
+    Cancel(Selection),
+}
+
 /// An edit that holds only on the words its view drew (`Edit::Exact`). From older words (the
 /// view was behind: a sync, an own write, another view's edit came first) the draft makes no
 /// change, and the view takes the words from its base: the next frame shows the thing as it is.
@@ -413,13 +423,8 @@ pub enum Exact {
     /// The task box whose `[` is at `at` becomes checked (`done`) or not, as the DM pressed it;
     /// when it already is, or no box is there, nothing changes. The selection stays.
     SetTask { at: usize, done: bool },
-    /// The bytes `range` become `text`, a step of its own with the caret after it: a link the DM
-    /// picked from a list drawn for these bytes (the note editor's link picker).
-    Pick {
-        range: Range<usize>,
-        text: String,
-        before: Selection,
-    },
+    /// A link or embed written or taken back at the exact bytes the picker saw.
+    Pick(LinkEdit, Replacement),
     /// The bytes `range` become `text`, a step of its own with the caret after it: the find's
     /// matches the DM saw drawn on these words, replaced (Ctrl+H, `NoteModel::replace_matches`).
     Replace {
@@ -441,10 +446,10 @@ impl Edit {
     /// The selection the edit leaves, when it states one.
     pub fn after(&self) -> Option<Selection> {
         match self {
-            Self::Replace { after, .. } | Self::Exact(Exact::Table(Replacement { after, .. })) => {
-                Some(*after)
-            }
-            Self::Exact(Exact::Pick { range, text, .. } | Exact::Replace { range, text, .. }) => {
+            Self::Replace { after, .. }
+            | Self::Exact(Exact::Table(Replacement { after, .. }))
+            | Self::Exact(Exact::Pick(_, Replacement { after, .. })) => Some(*after),
+            Self::Exact(Exact::Replace { range, text, .. }) => {
                 let end = range.start + text.len();
                 Some(Selection::of(end..end, false))
             }
@@ -539,11 +544,36 @@ enum Open {
 struct History {
     done: Vec<Step>,
     undone: Vec<Step>,
+    /// A pick is a new branch unless Create fails in this same press. Only its
+    /// immediate cancellation can put the old Redo steps back.
+    before_pick: Option<Vec<Step>>,
 }
 
 impl History {
+    fn pick(&mut self, step: Step, action: LinkEdit) {
+        match action {
+            LinkEdit::Insert => {
+                self.before_pick = Some(std::mem::take(&mut self.undone));
+                self.done.push(step);
+            }
+            LinkEdit::Cancel(_) => {
+                if let Some(undone) = self.before_pick.take()
+                    && self.done.pop().is_some_and(|pick| {
+                        pick.at == step.at && pick.old == step.new && pick.new == step.old
+                    })
+                {
+                    self.undone = undone;
+                } else {
+                    *self = Self::default();
+                }
+            }
+            LinkEdit::UndoFile => *self = Self::default(),
+        }
+    }
+
     /// Record an edit, joining the last step when the rule allows.
     fn record(&mut self, step: Step) {
+        self.before_pick = None;
         self.undone.clear();
         if let Some(last) = self.done.last_mut()
             && let Some(joined) = join(last, &step)
@@ -729,7 +759,8 @@ impl Versions {
     }
 
     /// The DM's edit from a view whose words are revision `base`: one step of the typing
-    /// history by the joining rule. The DM's words are never dropped: an edit from an older
+    /// history by the joining rule, except for a file reversal (`LinkEdit`). The DM's words
+    /// are never dropped: an edit from an older
     /// revision is carried to the words now through the logged changes since (`Change::covering`,
     /// the mapping a view's selection takes), or clipped into the words where the log does not
     /// reach back, and applied there as a step of its own (`carried`).
@@ -776,6 +807,10 @@ impl Versions {
             Selection::of(range, selection.reversed())
         };
         let table = matches!(edit, Edit::Exact(Exact::Table(_)));
+        let link = match &edit {
+            Edit::Exact(Exact::Pick(action, _)) => Some(*action),
+            _ => None,
+        };
         let (range, text, before, after, joining) = match edit {
             Edit::Replace {
                 range,
@@ -811,24 +846,18 @@ impl Versions {
                     made: false,
                 };
             }
-            Edit::Exact(Exact::Table(Replacement {
+            Edit::Exact(Exact::Table(replace) | Exact::Pick(_, replace)) => (
+                replace.range,
+                replace.text,
+                replace.before,
+                replace.after,
+                Joining::Alone,
+            ),
+            Edit::Exact(Exact::Replace {
                 range,
                 text,
                 before,
-                after,
-            })) => (range, text, before, after, Joining::Alone),
-            Edit::Exact(
-                Exact::Pick {
-                    range,
-                    text,
-                    before,
-                }
-                | Exact::Replace {
-                    range,
-                    text,
-                    before,
-                },
-            ) => {
+            }) => {
                 let end = range.start + text.len();
                 let caret = Selection::of(end..end, false);
                 (range, text, before, caret, Joining::Alone)
@@ -944,7 +973,10 @@ impl Versions {
                 }
             }
         };
-        self.history.record(step);
+        match link {
+            Some(action) => self.history.pick(step, action),
+            None => self.history.record(step),
+        }
         let stated = ((carried || restated) && joining != Joining::Task).then_some(after);
         let revision = self.logged(vec![change], stated, WriteKind::Edit);
         Applied {
@@ -1032,9 +1064,14 @@ impl Versions {
 
     /// Apply a history step in the requested direction. Editing resumes a new typing group.
     pub fn step(&mut self, words: &mut String, back: bool) -> Option<Stepped> {
-        let History { done, undone } = &mut self.history;
+        let History {
+            done,
+            undone,
+            before_pick,
+        } = &mut self.history;
         let (from, to) = if back { (done, undone) } else { (undone, done) };
         let mut step = from.pop()?;
+        *before_pick = None;
         let (current, restored, selection) = if back {
             (&step.new, &step.old, step.before)
         } else {

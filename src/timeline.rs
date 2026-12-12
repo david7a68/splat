@@ -5,6 +5,9 @@
 
 #[path = "timeline/checks.rs"]
 pub mod checks;
+#[path = "timeline/rows.rs"]
+mod rows;
+use rows::RowUndo;
 
 use crate::design::icons;
 use crate::stamp::Stamp;
@@ -58,26 +61,28 @@ pub struct TimelineFile(pub PathBuf);
 
 crate::design::results::result_scope!(TimelineFile, 0: Path);
 
-/// `Reloaded. Your version, with <n> events, is gone unless you undo.`: the events a reload
-/// replaced, for `Undo reload`.
+/// Reload discards a draft, including the version it was edited against. Undo can
+/// recover the draft only while the file still holds the replacement.
 pub struct Reloaded {
     file: TimelineFile,
-    events: Vec<Event>,
+    loaded: Vec<u8>,
+    discarded: FailedWrite<Event>,
 }
 
 impl Reloaded {
     /// How many events the reload replaced.
     pub fn count(&self) -> usize {
-        self.events.len()
+        self.discarded.edited.len()
+    }
+
+    fn holds(&self, bytes: Option<&[u8]>) -> bool {
+        bytes == Some(&self.loaded)
     }
 }
 
 impl crate::design::results::Kept for Reloaded {
     type Owner = TimelineFile;
-    // The next edit ends it (`touch`).
-    // Another reload makes a new one (`record`).
-    const ENDS: crate::design::results::Ends =
-        crate::design::results::Ends::UNDO_UNTIL_OWNER_CHANGE;
+    const ENDS: crate::design::results::Ends = crate::design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> TimelineFile {
         self.file.clone()
     }
@@ -85,8 +90,9 @@ impl crate::design::results::Kept for Reloaded {
 
 /// One change of a long rest's full-HP ruling, until the next edit or its Undo.
 pub struct Ruling {
+    row: RowUndo,
     file: TimelineFile,
-    before: Event,
+    before: bool,
     after: Event,
 }
 
@@ -124,6 +130,7 @@ crate::design::results::result_scope!(OfEvent, file.0: Path);
 /// does any other change its Undo cannot put back. Another event's act, a selection, a page
 /// change and a clock leave it.
 pub struct EventAct {
+    row: RowUndo,
     owner: OfEvent,
     /// The event as the act left it.
     event: Event,
@@ -132,16 +139,80 @@ pub struct EventAct {
     what: Act,
 }
 
-/// What the act was.
-pub enum Act {
+/// A field with its own text history. Only these fields can be replaced by typing.
+#[derive(Clone, Copy, Debug)]
+pub enum EventText {
+    Title,
+    Place,
+    Duration,
+    Notes,
+}
+
+impl EventText {
+    fn value(self, event: &mut Event) -> &mut String {
+        match self {
+            Self::Title => &mut event.title,
+            Self::Place => &mut event.place,
+            Self::Duration => &mut event.duration,
+            Self::Notes => &mut event.notes,
+        }
+    }
+}
+
+/// The two choices in the form. Each carries both the value the DM saw and
+/// the one picked. A press from an older view never overwrites newer data.
+#[derive(Clone, Copy)]
+pub enum EventChoice {
+    Kind {
+        from: Kind,
+        to: Kind,
+    },
+    Session {
+        from: Option<Uuid>,
+        to: Option<Uuid>,
+    },
+}
+
+impl EventChoice {
+    fn apply(self, event: &mut Event) -> bool {
+        match self {
+            Self::Kind { from, to } if from != to && event.kind == from => event.kind = to,
+            Self::Session { from, to } if from != to && event.own_session() == from => {
+                event.set_own_session(to)
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn field(self) -> &'static str {
+        match self {
+            Self::Kind { .. } => "Kind",
+            Self::Session { .. } => "Session",
+        }
+    }
+
+    fn reverse(self) -> Self {
+        match self {
+            Self::Kind { from, to } => Self::Kind { from: to, to: from },
+            Self::Session { from, to } => Self::Session { from: to, to: from },
+        }
+    }
+}
+
+/// What the act was. The inverse is recorded by the operation itself.
+enum Act {
+    Choice(EventChoice),
+    Checks(Box<checks::Done>),
+    /// The fight's memberships before Move it here.
+    RunMoved(RunSessions),
     /// `<event> added.` The event was added, on Timeline or in a plan. Its Undo removes it while
     /// it is as the add left it, in the book and in the file (`undo_added`).
     Added,
-    /// `Moved "<event>".` Place after (issue #1153): the story order before the move, and the
-    /// one it left. It stays while the order is the one it left; its Undo is
-    /// `Book::reorder_back`, the one Undo of a reorder (`undo_placed`).
+    /// One event moved. The saved order guards both indices until Undo.
     Placed {
-        before: std::rc::Rc<[String]>,
+        from: usize,
+        to: usize,
         after: std::rc::Rc<[String]>,
     },
 }
@@ -166,7 +237,28 @@ impl EventAct {
     }
 
     pub fn is_placed(&self) -> bool {
-        matches!(self.what, Act::Placed { .. })
+        self.placed_up().is_some()
+    }
+
+    pub fn placed_up(&self) -> Option<bool> {
+        match self.what {
+            Act::Placed { from, to, .. } => Some(to < from),
+            _ => None,
+        }
+    }
+
+    pub fn choice(&self) -> Option<EventChoice> {
+        match self.what {
+            Act::Choice(change) => Some(change),
+            _ => None,
+        }
+    }
+
+    pub fn checks(&self) -> Option<&checks::Done> {
+        match &self.what {
+            Act::Checks(done) => Some(done),
+            _ => None,
+        }
     }
 
     /// Does the act still stand over `events`: its event as it left it, and a move's order as
@@ -177,7 +269,7 @@ impl EventAct {
         }
         event == Some(&self.event)
             && match &self.what {
-                Act::Added => true,
+                Act::Added | Act::Choice(_) | Act::Checks(_) | Act::RunMoved(_) => true,
                 Act::Placed { after, .. } => same_order(events, after),
             }
     }
@@ -224,6 +316,16 @@ pub struct WordEdit {
     pub carry: bool,
 }
 
+/// One pass over the current file's actions per revision. A frame only looks
+/// up the open event, the newest add and the move (normally at most one).
+#[derive(Default)]
+struct ActIndex {
+    events: std::collections::HashMap<String, crate::design::results::Position>,
+    moves: Vec<crate::design::results::Position>,
+    added: Option<OfEvent>,
+    sessions: std::collections::HashMap<Option<Uuid>, OfEvent>,
+}
+
 /// The Timeline's kept results, each kind in its own store, owned by the book's file.
 #[derive(Default)]
 pub struct BookResults {
@@ -238,6 +340,7 @@ pub struct BookResults {
 
 /// One removed event, until its session changes or Undo puts it back.
 pub struct Removal {
+    row: RowUndo,
     file: TimelineFile,
     /// This removal's own identity: a new removal, even of the same event, has another.
     action: u64,
@@ -255,6 +358,13 @@ pub struct Removal {
 }
 
 impl Removal {
+    fn session_matches(&self, events: &[Event]) -> bool {
+        events
+            .iter()
+            .filter(|event| event.is_in(self.event.own_session()))
+            .eq(&self.owned)
+    }
+
     /// Its name where it was.
     pub fn label(&self) -> &str {
         &self.label
@@ -385,6 +495,12 @@ fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
         reads.set((files + 1, size + bytes.len()));
     });
     Ok(bytes)
+}
+
+fn checked_timeline(bytes: &[u8]) -> Result<&str, String> {
+    let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
+    parse(text)?;
+    Ok(text)
 }
 
 /// Take this before the read. Until the file time tick has passed, the same stamp could
@@ -522,6 +638,10 @@ pub fn fixture_event() -> Event {
 pub struct Book {
     /// The Timeline's kept results: a reload, a removal, a ruling.
     pub results: BookResults,
+    // A folder switch makes a fresh Book. Within it the store revision
+    // invalidates all the views together, including those of the plan.
+    act_index:
+        std::cell::RefCell<crate::design::memo::Memo<crate::design::memo::Revision, ActIndex>>,
     /// While a run's update applies, a removal keeps its place (`apply_run_keeping_removal`).
     keep_removal: bool,
     /// While an Undo reads the file first, the events' acts wait for its check (`undo_placed`).
@@ -534,6 +654,8 @@ pub struct Book {
     run_write: bool,
     pub run_open: bool,
     baseline: Option<Vec<u8>>,
+    /// Original blocks queued by Undo, until the next write or reload.
+    restoring: std::collections::HashMap<String, formats::RestoreRow>,
     /// The generated body last written, even while frontmatter is edited elsewhere.
     pending_run: Option<(RunFact, Option<Uuid>, bool, Option<Within>)>,
     /// Another timeline file in the Timeline's folder: the page warns, with its file line.
@@ -918,7 +1040,7 @@ impl BookRevision {
 /// What the book's events give as a whole, made with one walk of them once per change of the
 /// book's shape (`Book::shape`), never per frame or per typed letter: each event's start and
 /// day, the clock now, each event's place by its id, and each session's events.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Shape {
     starts: Vec<Option<u64>>,
     days: Vec<u32>,
@@ -1009,6 +1131,7 @@ impl Book {
     /// Only a stamp taken before a read can describe its bytes. A stat after a write
     /// could already see another writer's file, so a write gives no stamp.
     fn set_baseline(&mut self, bytes: Option<Vec<u8>>, stamp: Option<Stamp>) {
+        self.restoring.clear();
         self.baseline = bytes;
         self.checked = stamp;
         self.revision.advance();
@@ -1091,10 +1214,15 @@ impl Book {
     }
 
     fn load(&mut self, read: Option<std::io::Result<Vec<u8>>>, stamp: Option<Stamp>) {
+        self.restoring.clear();
         self.checked = None;
         self.changes += 1;
         self.revision.advance();
         let file = self.file();
+        let bytes = read.as_ref().and_then(|result| result.as_deref().ok());
+        self.results
+            .reloaded
+            .disk_changed(|undo| undo.file != file || undo.holds(bytes));
         self.results.ruling.owner_changed(&file);
         self.move_edits(EditsMove::Settle);
         self.reordered.clear();
@@ -1108,14 +1236,10 @@ impl Book {
         };
         match read {
             Ok(bytes) => {
-                match std::str::from_utf8(&bytes)
-                    .map_err(|e| e.to_string())
-                    .and_then(parse)
-                {
-                    Ok(_) => {
-                        let text = String::from_utf8_lossy(&bytes);
+                match checked_timeline(&bytes) {
+                    Ok(text) => {
                         let (events, flags) =
-                            formats::parse_with_sessions(&text, &self.session_links);
+                            formats::parse_with_sessions(text, &self.session_links);
                         self.flags = flags;
                         let days = day_numbers(&events);
                         self.link_titles = events
@@ -1204,12 +1328,7 @@ impl Book {
         {
             self.results.removal.owner_changed(&file);
         }
-        // Only this event's act can have changed, and the order did not
-        // (`end_acts_that_changed`).
-        let (events, event) = (&self.events, &self.events[at]);
-        self.results.acts.source_changed(|act| {
-            act.owner.id != event.id || act.stands(&file, events, Some(event))
-        });
+        // `edit` already ended this event's act. No other event or order changed.
         let day = self.shape().days()[at];
         self.follow_link_title(at, day);
     }
@@ -1223,9 +1342,15 @@ impl Book {
         self.results.ruling.owner_changed(&file);
         // The DM's next edit ends a refused Undo's answer, as any act does; the result itself
         // then stays only while its event is as the act left it (`end_acts_that_changed`).
-        self.results
-            .acts
-            .end_refusals(|act| act.owner.file == file, |_| true);
+        let events = &self.events;
+        let shape = &self.revision.made;
+        self.results.acts.end_refusals(
+            |act| act.owner.file == file,
+            |act| {
+                let index = shape.get_or_init(|| std::sync::Arc::new(Shape::new(events)));
+                act.stands(&file, events, index.at.get(act.id()).map(|&at| &events[at]))
+            },
+        );
         self.move_edits(EditsMove::Edit);
         self.results.reloaded.owner_changed(&file);
     }
@@ -1299,6 +1424,7 @@ impl Book {
         let event = self.events[at].clone();
         let label = event.label(self.shape().days()[at]);
         Some(self.results.acts.record_ticketed(EventAct {
+            row: RowUndo::Pending,
             owner: self.of_event(id),
             event,
             label,
@@ -1318,28 +1444,74 @@ impl Book {
         self.results.acts.revision()
     }
 
+    /// A caller can keep a ticket across campaign switches. Only the book owns the result.
+    fn added_entry(
+        &self,
+        ticket: &crate::design::results::Ticket,
+    ) -> Option<crate::design::results::Shown<'_, EventAct>> {
+        self.results
+            .acts
+            .get_by(ticket)
+            .filter(|shown| shown.value().is_added())
+    }
+
+    /// Project a caller's add into a footer of the open campaign, with its original ticket.
+    pub fn added_view(
+        &self,
+        ticket: &crate::design::results::Ticket,
+    ) -> Option<crate::design::results::Shown<'_, EventAct>> {
+        self.added_entry(ticket)
+            .filter(|shown| shown.value().owner.file == self.file())
+    }
+
     /// The add that `ticket` names, while it stands (no newer act on that event and no change
     /// of it): `Some` with the refusal of its last Undo, if any.
     pub fn added_by(
         &self,
         ticket: &crate::design::results::Ticket,
     ) -> Option<Option<crate::design::results::Refusal>> {
-        self.results
-            .acts
-            .get_by(ticket)
-            .filter(|shown| shown.value().is_added())
+        self.added_entry(ticket)
             .map(|shown| shown.refusal().cloned())
     }
 
-    /// The newest Add result in this book's file whose event `wanted` takes, to show.
-    pub fn added_shown(&self, wanted: impl Fn(&Event) -> bool) -> Option<OfEvent> {
-        let file = self.file();
-        self.results
-            .acts
-            .newest_first(&file.0)
-            .map(|shown| shown.value())
-            .find(|act| act.is_added() && wanted(&act.event))
-            .map(|act| act.owner.clone())
+    fn with_act_index<T>(&self, read: impl FnOnce(&ActIndex) -> T) -> T {
+        let acts = &self.results.acts;
+        let revision = acts.revision();
+        let mut memo = self.act_index.borrow_mut();
+        let index = memo.get_or(revision, || {
+            let mut index = ActIndex::default();
+            let file = self.file();
+            for (position, shown) in acts.positions(&file.0) {
+                let act = shown.value();
+                index.events.insert(act.owner.id.clone(), position);
+                if act.is_placed() {
+                    index.moves.push(position);
+                } else if act.is_added() {
+                    index.added.get_or_insert_with(|| act.owner.clone());
+                    for session in act.event.sessions() {
+                        index
+                            .sessions
+                            .entry(session)
+                            .or_insert_with(|| act.owner.clone());
+                    }
+                }
+            }
+            index
+        });
+        read(index)
+    }
+
+    fn event_act(&self, id: &str) -> Option<crate::design::results::Shown<'_, EventAct>> {
+        let position = self.with_act_index(|index| index.events.get(id).copied())?;
+        self.results.acts.at_position(position)
+    }
+
+    pub fn added_shown(&self) -> Option<OfEvent> {
+        self.with_act_index(|index| index.added.clone())
+    }
+
+    pub fn added_in(&self, session: Option<Uuid>) -> Option<OfEvent> {
+        self.with_act_index(|index| index.sessions.get(&session).cloned())
     }
 
     /// `Undo add`, pressed on the result its ticket names: the event goes while it is as the add
@@ -1347,39 +1519,153 @@ impl Book {
     /// the result stays and opens with why, on every page that holds the ticket (Timeline, a
     /// plan, Trackers); the ticket stays for another press. The event's id, when it went.
     pub fn undo_added(&mut self, ticket: &crate::design::results::Ticket) -> Option<String> {
+        self.undo_event(ticket, EventAct::is_added)
+    }
+
+    /// Move it here changes the fight's memberships. The session footer borrows the event's
+    /// result, so a later edit has no second Undo to invalidate.
+    pub fn move_run_to_session(
+        &mut self,
+        run: Uuid,
+        session: Uuid,
+    ) -> Option<crate::design::results::Ticket> {
+        let event = self
+            .events
+            .iter_mut()
+            .find(|event| event.run == Some(run))?;
+        let id = event.id.clone();
+        let previous = event.move_run_to(session);
+        self.touch();
+        self.record_act(&id, Act::RunMoved(previous))
+    }
+
+    pub fn run_move_view(
+        &self,
+        ticket: &crate::design::results::Ticket,
+    ) -> Option<crate::design::results::Shown<'_, EventAct>> {
+        self.results.acts.get_by(ticket).filter(|shown| {
+            shown.value().owner.file == self.file()
+                && matches!(shown.value().what, Act::RunMoved(_))
+        })
+    }
+
+    pub fn undo_run_move(&mut self, ticket: &crate::design::results::Ticket) -> Option<String> {
+        self.undo_event(ticket, |act| matches!(act.what, Act::RunMoved(_)))
+    }
+
+    pub fn choice_shown(&self, id: &str) -> Option<crate::design::results::Shown<'_, EventAct>> {
+        self.event_act(id)
+            .filter(|shown| shown.value().choice().is_some())
+    }
+
+    pub fn undo_choice(&mut self, ticket: crate::design::results::Ticket) {
+        self.undo_event(&ticket, |act| act.choice().is_some());
+    }
+
+    fn record_checks(&mut self, id: &str, done: checks::Done) {
+        self.record_act(id, Act::Checks(Box::new(done)));
+    }
+
+    pub fn checks_done(&self, id: &str) -> Option<crate::design::results::Shown<'_, EventAct>> {
+        self.event_act(id)
+            .filter(|shown| shown.value().checks().is_some())
+    }
+
+    pub fn undo_checks(&mut self, ticket: crate::design::results::Ticket) {
+        if self
+            .undo_event(&ticket, |act| act.checks().is_some())
+            .is_some()
+        {
+            self.save();
+        }
+    }
+
+    /// Only this path can consume a live event action. Check its identity
+    /// before reading the file, and the event and its dependencies afterwards.
+    fn undo_event(
+        &mut self,
+        ticket: &crate::design::results::Ticket,
+        accepts: fn(&EventAct) -> bool,
+    ) -> Option<String> {
         use crate::design::results::{
             Cause, FailedAct, Fallback, File, Kind, Name, Part, Recovery, Refusal, Step, Thing,
         };
-        let on_disk = self.on_disk();
-        let events = &self.events;
-        let (_, id) = self
+        let file = self.file();
+        let act = self.results.acts.get_by(ticket)?.value();
+        if act.owner.file != file || !accepts(act) {
+            return None;
+        }
+        let id = act.id().to_owned();
+        let unchanged = if act.is_placed() {
+            // A move also depends on the order. Take in the whole file, but
+            // keep the ticket until its answer has been put on the result.
+            self.keep_acts = true;
+            let read = self.read_if_changed();
+            self.keep_acts = false;
+            read && self.unreadable().is_none()
+        } else {
+            self.event_unchanged_on_disk(&id)
+        };
+        let row_matches = self
             .results
             .acts
-            .undo_or_refuse_kept(ticket, |added| {
-                let here = added.is_added() && events.contains(&added.event);
-                let saved = on_disk.as_ref().is_none_or(|disk| {
-                    disk.iter()
-                        .find(|event| event.id == added.event.id)
-                        .is_none_or(|event| *event == added.event)
-                });
-                if here && saved {
-                    return Ok(added.event.id.clone());
-                }
-                Err(Refusal::new(
-                    FailedAct::NotRemoved {
-                        what: Thing::new(
-                            Kind::Event,
-                            Name::new(added.label.as_str())
-                                .unwrap_or(Name::fallback(Fallback::ThisEvent)),
-                        ),
-                        from: Name::new(FILE).expect("a file name"),
-                    },
-                    Cause::PartChanged(Part::Event),
-                    Recovery::First(Step::Check(File::Timeline)),
-                ))
-            })
-            .ok()?;
-        self.remove(&id);
+            .get_by(ticket)?
+            .value()
+            .row
+            .matches(self, &id);
+        let at = self.position(&id);
+        let events = &self.events;
+        let result = self.results.acts.undo_or_refuse_kept(ticket, |act| {
+            if unchanged && row_matches && act.stands(&file, events, at.map(|i| &events[i])) {
+                return Ok(());
+            }
+            let name = Name::new(act.label.as_str()).unwrap_or(Name::fallback(Fallback::ThisEvent));
+            let failed = match act.what {
+                Act::Added => FailedAct::NotRemoved {
+                    what: Thing::new(Kind::Event, name),
+                    from: Name::new(FILE).expect("a file name"),
+                },
+                Act::Placed { .. } | Act::RunMoved(_) => FailedAct::NotMovedBack {
+                    what: Thing::new(Kind::Event, name),
+                    within: Name::new(FILE).expect("a file name"),
+                },
+                Act::Choice(_) | Act::Checks(_) => FailedAct::NotUndone { act: name },
+            };
+            let cause = if act.is_placed() {
+                Cause::ChangedAfter(File::Timeline)
+            } else {
+                Cause::PartChanged(Part::Event)
+            };
+            Err(Refusal::new(
+                failed,
+                cause,
+                Recovery::First(Step::Check(File::Timeline)),
+            ))
+        });
+        let Ok((act, ())) = result else {
+            self.end_acts_that_changed();
+            return None;
+        };
+        let at = at?;
+        if act.is_added() {
+            self.restoring
+                .insert(id.clone(), formats::RestoreRow::UndoAdd);
+        } else if !act.is_placed() {
+            act.row.restore(self, &id);
+        }
+        match act.what {
+            Act::Added => {
+                // The inverse of Add is not a new Remove action.
+                self.events.remove(at);
+            }
+            Act::Choice(change) => {
+                change.reverse().apply(&mut self.events[at]);
+            }
+            Act::Checks(done) => done.restore(&mut self.events[at]),
+            Act::RunMoved(previous) => self.events[at].restore_run_sessions(previous),
+            Act::Placed { from, to, .. } => self.move_event(to, from),
+        }
+        self.touch();
         Some(id)
     }
 
@@ -1392,7 +1678,7 @@ impl Book {
         let file = self.file();
         if self.results.removal.get(&file).is_some_and(|shown| {
             let removal = shown.value();
-            self.owned_events(removal.event.own_session()) != removal.owned
+            !removal.session_matches(&self.events)
         }) {
             self.results.removal.owner_changed(&file);
         }
@@ -1410,7 +1696,7 @@ impl Book {
     fn text_for(&self, events: &[Event], source: Option<&str>) -> Result<String, String> {
         if let Some(source) = source {
             parse(source)?;
-            return formats::patch(source, events, &self.session_links, self.run_write);
+            return self.patch_events(source, events);
         }
         render(events, &self.session_links)
     }
@@ -1418,6 +1704,9 @@ impl Book {
     /// Keep outside-only edits; require a choice only for an item edited on both sides.
     fn merged_events(&self, disk: &str, overwrite: bool) -> Result<Vec<Event>, String> {
         parse(disk)?;
+        if !overwrite {
+            self.check_undo_rows(disk)?;
+        }
         let disk = formats::parse_with_sessions(disk, &self.session_links).0;
         Self::merge(&self.saved_events, &self.events, &disk, overwrite)
     }
@@ -1624,7 +1913,8 @@ impl Book {
         let path = self.path.as_ref().ok_or("No campaign is open.")?;
         let disk = fs::read_to_string(path).map_err(|e| FileFault::read(FILE, &e).message())?;
         let events = self.merged_events(&disk, true)?;
-        let draft = self.text_for(&events, Some(&disk))?;
+        // Overwrite starts from the latest source, including its comments.
+        let draft = formats::patch(&disk, &events, &self.session_links, false)?;
         Ok((draft, disk))
     }
 
@@ -1695,6 +1985,7 @@ impl Book {
                 return Err(outcome.words(path).unwrap_or_default().into());
             }
         };
+        self.rows_written(source, &text);
         self.flags = formats::parse_with_sessions(&text, &self.session_links).1;
         self.set_baseline(Some(text.into_bytes()), None);
         self.accept_events(events);
@@ -1858,12 +2149,59 @@ impl Book {
             .filter(|&at| self.events.get(at).is_some_and(|event| event.id == id))
     }
 
+    /// An input owns its history, but a late change is valid only for the
+    /// same file, event and words. The duration draft is shared by both views.
+    pub fn replace_text(
+        &mut self,
+        owner: &OfEvent,
+        field: EventText,
+        before: &str,
+        after: &str,
+    ) -> bool {
+        let Some(at) = self
+            .position(&owner.id)
+            .filter(|_| owner.file == self.file())
+        else {
+            return false;
+        };
+        let event = &self.events[at];
+        if matches!(field, EventText::Duration) && checks::shown(event) {
+            if self.length.words(event) != before {
+                return false;
+            }
+            self.length.type_words(event, after);
+            return true;
+        }
+        if field.value(&mut self.events[at]) != before {
+            return false;
+        }
+        self.edit(&owner.id, |event| after.clone_into(field.value(event)))
+    }
+
+    pub fn choose(&mut self, owner: &OfEvent, change: EventChoice) {
+        let Some(at) = self
+            .position(&owner.id)
+            .filter(|_| owner.file == self.file())
+        else {
+            return;
+        };
+        if change.apply(&mut self.events[at]) {
+            self.touch();
+            self.record_act(&owner.id, Act::Choice(change));
+        }
+    }
+
     /// Change the event `id` with `edit`, as one field of its form: the one path of a form's
     /// edit. A change of its words alone (title, place, notes, result) is a word edit: the
     /// book's shape stays, and only this event's own records follow (`touch_words`). Any other
     /// change touches the book. The event's Place after result ends: an edit is the next act
     /// on it. False when the event is gone.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn edit_event(&mut self, id: &str, edit: impl FnOnce(&mut Event)) -> bool {
+        self.edit(id, edit)
+    }
+
+    fn edit(&mut self, id: &str, edit: impl FnOnce(&mut Event)) -> bool {
         let Some(at) = self.position(id) else {
             return false;
         };
@@ -1956,13 +2294,28 @@ impl Book {
         self.saved_events = events;
     }
 
-    /// Back to the file, keeping what was here for one step of undo.
+    /// Read the replacement before giving up the draft. If the file is missing or
+    /// damaged, the comparison keeps showing the fault and the draft stays open.
     pub fn reload_keeping_undo(&mut self) {
-        let events = self.events.clone();
-        self.reload();
+        let Some(Ok(loaded)) = self.path.as_deref().map(read_file) else {
+            return;
+        };
+        if checked_timeline(&loaded).is_err() {
+            return;
+        }
+        let discarded = FailedWrite {
+            before: std::mem::take(&mut self.saved_events),
+            edited: std::mem::take(&mut self.events),
+            reordered: std::mem::take(&mut self.reordered),
+            retry: None,
+            run_write: false,
+        };
+        self.check_copies(SystemTime::now());
+        self.load(Some(Ok(loaded.clone())), None);
         self.results.reloaded.record(Reloaded {
             file: self.file(),
-            events,
+            loaded,
+            discarded,
         });
     }
 
@@ -1974,11 +2327,38 @@ impl Book {
             .map(|shown| shown.value().count())
     }
 
-    /// `Undo reload`, pressed on the result its ticket names.
+    /// Undo recovers a draft through the same merge as reopening after a crash.
+    /// It never authorizes a write. Outside-only edits belong to both versions.
     pub fn undo_reload(&mut self, ticket: crate::design::results::Ticket) {
-        if let Ok((reloaded, ())) = self.results.reloaded.undo_by(ticket, |_| Ok::<(), ()>(())) {
-            self.events = reloaded.events;
-            self.touch();
+        use crate::design::results::{Cause, FailedAct, File, Recovery, Refusal, Step};
+        let file = self.file();
+        let Some(shown) = self.results.reloaded.get_by(&ticket) else {
+            return;
+        };
+        if shown.value().file != file {
+            return;
+        }
+        let restored = self.results.reloaded.undo_or_refuse(ticket, |undo| {
+            let bytes = read_file(&file.0);
+            if undo.holds(bytes.as_deref().ok()) {
+                return Ok(());
+            }
+            let cause = match bytes {
+                Ok(_) => Cause::Changed(File::Timeline),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Cause::Gone(File::Timeline),
+                Err(_) => Cause::Unreadable(File::Timeline),
+            };
+            Err(Refusal::new(
+                FailedAct::NothingPutBack,
+                cause,
+                Recovery::First(Step::Check(File::Timeline)),
+            ))
+        });
+        if let Ok((undo, ())) = restored {
+            self.restore_failed_write(undo.discarded);
+            if self.conflict() {
+                self.touch();
+            }
         }
     }
 
@@ -2155,8 +2535,51 @@ impl Book {
     /// The events as `Timeline.md` holds them on disk now, when it can be read.
     pub fn on_disk(&self) -> Option<Vec<Event>> {
         let text = fs::read_to_string(self.path.as_ref()?).ok()?;
-        parse(&text).ok()?;
-        Some(formats::parse_with_sessions(&text, &self.session_links).0)
+        self.disk_events(&text)
+    }
+
+    fn disk_events(&self, text: &str) -> Option<Vec<Event>> {
+        parse(text).ok()?;
+        Some(formats::parse_with_sessions(text, &self.session_links).0)
+    }
+
+    /// Before an Undo, check the event against the last read or save, even during a pending
+    /// local edit. A change to another event is safe. A missing file is safe only before
+    /// the first save. A book with no path is in memory only.
+    pub fn event_unchanged_on_disk(&self, id: &str) -> bool {
+        self.unchanged_on_disk(id, |_| true)
+    }
+
+    /// Apply wider dependencies (the session for a removal) to the very
+    /// same read. There is no need to read or parse again if the bytes match.
+    fn unchanged_on_disk(&self, id: &str, also: impl FnOnce(&[Event]) -> bool) -> bool {
+        let Some(path) = self.path() else {
+            return true;
+        };
+        if self.unreadable().is_some() {
+            return false;
+        }
+        let bytes = match read_file(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return error.kind() == std::io::ErrorKind::NotFound && self.baseline.is_none();
+            }
+        };
+        if self.baseline() == Some(bytes.as_slice()) {
+            return true;
+        }
+        let saved = self.saved_at.get(id).map(|&at| &self.saved_events[at]);
+        let original = self
+            .baseline()
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .and_then(|text| formats::original_row(text, id));
+        std::str::from_utf8(&bytes)
+            .ok()
+            .filter(|text| formats::original_row(text, id) == original)
+            .and_then(|text| self.disk_events(text))
+            .is_some_and(|events| {
+                events.iter().find(|event| event.id == id) == saved && also(&events)
+            })
     }
 
     /// A run's fight that was placed in a journey goes after its session's last event, as any
@@ -2182,10 +2605,6 @@ impl Book {
         id
     }
 
-    pub fn undo_add(&mut self, id: &str) {
-        self.remove(id);
-    }
-
     /// A rest added by the DM on either page includes the full-HP ruling.
     pub fn add_long_rest(&mut self, session: Option<Uuid>) -> String {
         let order = self.next_order();
@@ -2206,11 +2625,12 @@ impl Book {
         if event.restores == restores {
             return;
         }
-        let before = event.clone();
+        let before = event.restores;
         event.restores = restores;
         let after = event.clone();
         self.touch();
         self.results.ruling.record(Ruling {
+            row: RowUndo::Pending,
             file: self.file(),
             before,
             after,
@@ -2222,25 +2642,46 @@ impl Book {
             .ruling
             .get(&self.file())
             .map(|shown| shown.value())
-            .filter(|ruling| self.events.contains(&ruling.after))
+            .filter(|ruling| {
+                self.position(&ruling.after.id)
+                    .is_some_and(|at| self.events[at] == ruling.after)
+            })
             .map(|ruling| ruling.after.id.as_str())
+    }
+
+    fn can_put_back(current: bool) -> Result<(), crate::design::results::Refusal> {
+        use crate::design::results::{Cause, FailedAct, File, Part, Recovery, Refusal, Step};
+        current.then_some(()).ok_or_else(|| {
+            Refusal::new(
+                FailedAct::NothingPutBack,
+                Cause::PartChanged(Part::Event),
+                Recovery::First(Step::Check(File::Timeline)),
+            )
+        })
     }
 
     /// `Undo ruling`, pressed on the result its ticket names: the rest as it was, while it is
     /// still as the ruling left it.
     pub fn undo_restores(&mut self, ticket: crate::design::results::Ticket) {
-        let events = &self.events;
-        if let Ok((ruling, ())) = self.results.ruling.undo_by(ticket, |ruling| {
-            if events.contains(&ruling.after) {
-                Ok(())
-            } else {
-                Err(())
-            }
-        }) {
-            let event = self
-                .event_mut(&ruling.before.id)
-                .expect("the unchanged rest");
-            *event = ruling.before;
+        let Some(shown) = self.results.ruling.get_by(&ticket) else {
+            return;
+        };
+        let ruling = shown.value();
+        let id = &ruling.after.id;
+        if ruling.file != self.file() {
+            return;
+        }
+        let current = self.rest_undo_id() == Some(id)
+            && ruling.row.matches(self, id)
+            && self.event_unchanged_on_disk(id);
+        if let Ok((ruling, ())) = self
+            .results
+            .ruling
+            .undo_or_refuse(ticket, |_| Self::can_put_back(current))
+        {
+            ruling.row.restore(self, &ruling.after.id);
+            let at = self.position(&ruling.after.id).expect("the unchanged rest");
+            self.events[at].restores = ruling.before;
             self.touch();
         }
     }
@@ -2248,7 +2689,7 @@ impl Book {
     /// Put event `id` where `place` says: first, or straight after another. The list is the
     /// story's order. Refused with its reason, and nothing moves, when either event is gone (a
     /// sync removed it) or the event would go after itself.
-    pub fn place_after(&mut self, id: &str, place: &Place) -> Result<(), &'static str> {
+    pub fn place_with_undo(&mut self, id: &str, place: &Place) -> Result<(), &'static str> {
         let Some(index) = self.events.iter().position(|event| event.id == id) else {
             return Err("This event is no longer in the timeline. Nothing moved.");
         };
@@ -2265,76 +2706,30 @@ impl Book {
                 if before < index { before + 1 } else { before }
             }
         };
-        let event = self.events.remove(index);
-        self.events.insert(at, event);
         if at != index {
-            self.reordered.insert(id.to_owned());
+            self.move_event(index, at);
+            self.touch();
+            self.record_act(
+                id,
+                Act::Placed {
+                    from: index,
+                    to: at,
+                    after: self.story_order(),
+                },
+            );
         }
-        self.touch();
         Ok(())
     }
 
-    /// The events' ids in story order: what a reorder's Undo keeps (`reorder_back`).
+    fn move_event(&mut self, from: usize, to: usize) {
+        let event = self.events.remove(from);
+        self.reordered.insert(event.id.clone());
+        self.events.insert(to, event);
+    }
+
+    /// The events' ids in story order.
     pub fn story_order(&self) -> std::rc::Rc<[String]> {
         self.events.iter().map(|event| event.id.clone()).collect()
-    }
-
-    /// The Undo of a reorder: the events go back to the story order `before`, only while their
-    /// order is exactly `after`, the order the reorder left. Any other order (an event added,
-    /// removed or moved since, here or in the file) keeps the events and says why.
-    pub fn reorder_back(
-        &mut self,
-        after: &[String],
-        before: &[String],
-    ) -> Result<(), &'static str> {
-        const CHANGED: &str = "The timeline’s order changed since. Nothing moved.";
-        if self.events.len() != after.len()
-            || self
-                .events
-                .iter()
-                .zip(after)
-                .any(|(event, id)| event.id != *id)
-        {
-            return Err(CHANGED);
-        }
-        let place: std::collections::HashMap<&str, usize> = before
-            .iter()
-            .enumerate()
-            .map(|(at, id)| (id.as_str(), at))
-            .collect();
-        if place.len() != self.events.len()
-            || self
-                .events
-                .iter()
-                .any(|event| !place.contains_key(event.id.as_str()))
-        {
-            return Err(CHANGED);
-        }
-        let mut events = std::mem::take(&mut self.events);
-        events.sort_by_key(|event| place[event.id.as_str()]);
-        self.events = events;
-        // Each event that changed its place is the DM's reorder, as `place_after` marks it.
-        for (event, id) in self.events.iter().zip(after) {
-            if event.id != *id {
-                self.reordered.insert(event.id.clone());
-            }
-        }
-        self.touch();
-        Ok(())
-    }
-
-    /// Place after, as the DM's act on the Timeline page: `place_after`, and the move's result
-    /// with its Undo (`Placed`). A new move ends the event's older one, and any other event's,
-    /// as it changes the order they left.
-    pub fn place_with_undo(&mut self, id: &str, place: &Place) -> Result<(), &'static str> {
-        let before = self.story_order();
-        self.place_after(id, place)?;
-        let after = self.story_order();
-        if after != before {
-            // The event's one slot: the move replaces its older act (an add, a move).
-            self.record_act(id, Act::Placed { before, after });
-        }
-        Ok(())
     }
 
     /// The Place after results of this book's file, newest first, to show (`Act::Placed`). A
@@ -2342,57 +2737,19 @@ impl Book {
     pub fn placed_shown(
         &self,
     ) -> impl Iterator<Item = crate::design::results::Shown<'_, EventAct>> {
-        let scope = self.path.as_deref().unwrap_or(Path::new(""));
-        self.results
-            .acts
-            .newest_first(scope)
-            .filter(|shown| shown.value().is_placed())
+        let moves = self.with_act_index(|index| index.moves.clone());
+        moves
+            .into_iter()
+            .filter_map(|position| self.results.acts.at_position(position))
     }
 
     /// `Undo move` of a Place after, pressed on the result its ticket names. First the book
     /// follows the file, by the poll's own path (`read_if_changed`); then the story order
-    /// before the move comes back (`reorder_back`), only while the file holds what Splat read
+    /// before the move comes back only while the file holds what Splat read
     /// and the order is the one the move left. Else the result stays and says why. The event's
     /// id, when it moved back.
     pub fn undo_placed(&mut self, ticket: crate::design::results::Ticket) -> Option<String> {
-        use crate::design::results::{
-            Cause, FailedAct, Fallback, File, Kind, Name, Recovery, Refusal, Step, Thing,
-        };
-        // The acts wait for the check below, so a refusal can say why (`end_acts_that_changed`).
-        self.keep_acts = true;
-        let file_holds = self.read_if_changed();
-        self.keep_acts = false;
-        let events = &self.events;
-        let (_, (id, before, after)) = self
-            .results
-            .acts
-            .undo_or_refuse(ticket, |act| {
-                if let Act::Placed { before, after } = &act.what
-                    && file_holds
-                    && same_order(events, after)
-                {
-                    return Ok((act.owner.id.clone(), before.clone(), after.clone()));
-                }
-                Err(Refusal::new(
-                    FailedAct::NotMovedBack {
-                        what: Thing::new(
-                            Kind::Event,
-                            Name::new(act.label.as_str())
-                                .unwrap_or(Name::fallback(Fallback::ThisEvent)),
-                        ),
-                        within: Name::new(FILE).expect("a file name"),
-                    },
-                    if file_holds {
-                        Cause::ChangedAfter(File::Timeline)
-                    } else {
-                        Cause::Changed(File::Timeline)
-                    },
-                    Recovery::First(Step::Check(File::Timeline)),
-                ))
-            })
-            .ok()?;
-        self.reorder_back(&after, &before).ok()?;
-        Some(id)
+        self.undo_event(&ticket, EventAct::is_placed)
     }
 
     /// One press and one step of undo, not a dialog.
@@ -2412,6 +2769,7 @@ impl Book {
             self.touch();
             // One Undo remove at a time: a newer removal, in any session, replaces it.
             let removal = Removal {
+                row: RowUndo::Pending,
                 file: self.file(),
                 action: REMOVAL_ACTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 index,
@@ -2451,18 +2809,28 @@ impl Book {
     /// The event goes back after the event that was before it, so edits in other sessions since
     /// do not move it. An event that came back another way is not added twice.
     pub fn undo_remove(&mut self, ticket: crate::design::results::Ticket) -> Option<String> {
-        let events = &self.events;
-        // An event that came back another way is not added twice: the entry ends.
-        let (removal, back) = match self.results.removal.undo_by(ticket, |removal| {
-            Ok::<bool, ()>(events.iter().any(|event| event.id == removal.event.id))
-        }) {
-            Ok(done) => done,
-            Err(_) => return None,
-        };
-        let id = removal.event.id.clone();
-        if back {
+        let shown = self.results.removal.get_by(&ticket)?;
+        let gone = shown.value();
+        if gone.file != self.file() {
             return None;
         }
+        let id = gone.event.id.clone();
+        let current = self.position(&id).is_none()
+            && gone.row.matches(self, &id)
+            && gone.session_matches(&self.events)
+            && self.unchanged_on_disk(&id, |disk| {
+                let in_session = |event: &&Event| event.is_in(gone.event.own_session());
+                self.saved_events
+                    .iter()
+                    .filter(in_session)
+                    .eq(disk.iter().filter(in_session))
+            });
+        let (removal, ()) = self
+            .results
+            .removal
+            .undo_or_refuse(ticket, |_| Self::can_put_back(current))
+            .ok()?;
+        removal.row.restore(self, &id);
         let at = match &removal.after {
             None => 0,
             Some(after) => self
@@ -2716,8 +3084,13 @@ impl Book {
         self.events.get(at)
     }
 
-    /// The DM accepts a suggestion from a transcript.
-    pub fn add_marker(&mut self, marker: &Marker, key: &str, session: Option<Uuid>) -> String {
+    /// A transcript suggestion becomes a normal Timeline add. Both views use this one ticket.
+    pub fn add_marker(
+        &mut self,
+        marker: &Marker,
+        key: &str,
+        session: Option<Uuid>,
+    ) -> crate::design::results::Ticket {
         let id = self.add(marker.kind, session);
         let event = self.event_mut(&id).expect("the event just added");
         event.title.clone_from(&marker.title);
@@ -2727,7 +3100,7 @@ impl Book {
         if !marker.at.is_empty() {
             event.notes = format!("Near {} in the recording.", marker.at);
         }
-        id
+        self.record_added(&id).expect("the marker just added")
     }
 
     /// One event, to change: the book's revision moves first, so nothing kept by it (the page's
@@ -3251,7 +3624,7 @@ mod tests {
         timeline.save();
         assert!(!timeline.event_unsaved(&event));
         timeline
-            .place_after(&rest, &Place::After(event.clone()))
+            .place_with_undo(&rest, &Place::After(event.clone()))
             .unwrap();
         assert!(timeline.event_unsaved(&rest));
         assert!(!timeline.event_unsaved(&event));
@@ -3621,10 +3994,10 @@ mod tests {
         book.add(Kind::LongRest, None);
         book.add(Kind::Day, None);
         assert_eq!(day_numbers(&book.events), [0, 1, 1, 2]);
-        book.place_after(&first, &Place::Start).unwrap();
+        book.place_with_undo(&first, &Place::Start).unwrap();
         assert_eq!(day_numbers(&book.events), [1, 1, 1, 2]);
         let order: Vec<_> = book.events.iter().map(|event| event.id.clone()).collect();
-        book.place_after(&first, &Place::Start).unwrap();
+        book.place_with_undo(&first, &Place::Start).unwrap();
         assert_eq!(
             book.events
                 .iter()
@@ -3708,6 +4081,66 @@ mod tests {
         crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Reload);
         assert_eq!(book.events[1].id, rest);
         assert_eq!(book.dropped(), None);
+        // Undo brings back the choice, never permission for the timer or Ctrl+S to
+        // replace the file that caused the conflict.
+        let path = dir.path().join(FILE);
+        book.save_pending();
+        book.save();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            outside,
+            "Undo reload must not write"
+        );
+        assert!(book.conflict());
+
+        // An outside-only addition already there at reload belongs to both sides.
+        let mut other = self::book(dir.path());
+        let road = other.add(Kind::Travel, None);
+        other.save();
+        let with_road = fs::read(&path).unwrap();
+        book.reload_keeping_undo();
+        crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Reload);
+        assert_eq!(book.events[0].title, "Our edit");
+        assert_eq!(book.events[1].id, rest);
+        assert_eq!(book.events[2].id, road);
+        let mut drafts = splat_content::recovery::Drafts::default();
+        book.recover(&mut drafts);
+        drafts.restart();
+        let mut recovered = self::book(dir.path());
+        recovered.recover(&mut drafts);
+        recovered.save_pending();
+        assert!(recovered.conflict());
+        assert_eq!(recovered.events, book.events);
+        assert_eq!(fs::read(&path).unwrap(), with_road);
+
+        // An invalid file is no replacement for a draft.
+        fs::write(&path, "not a timeline").unwrap();
+        book.reload_keeping_undo();
+        assert!(book.conflict() && book.dropped().is_none());
+        assert_eq!(book.events, recovered.events);
+        fs::write(&path, &with_road).unwrap();
+        book.reload_keeping_undo();
+        assert_eq!(book.dropped(), Some(3));
+        // A change after the reload stops Undo even before the next poll.
+        other.edit_event(&road, |event| event.place = "East gate".into());
+        other.save();
+        let synced = fs::read(&path).unwrap();
+        assert_ne!(synced, with_road);
+        crate::timeline::press_footer_undo(&mut book, crate::timeline::TestUndo::Reload);
+        assert!(
+            book.results
+                .reloaded
+                .get(&book.file())
+                .unwrap()
+                .refusal()
+                .is_some()
+        );
+        assert!(!book.unsaved());
+        assert!(book.read_if_changed());
+        assert_eq!(book.dropped(), None, "the new file ends Undo reload");
+        assert_eq!(book.events[0].place, "East gate");
+        book.save();
+        assert_eq!(fs::read(&path).unwrap(), synced);
     }
 
     #[test]
@@ -4066,10 +4499,25 @@ mod tests {
         let path = dir.path().join(FILE);
         let before = fs::read_to_string(&path).unwrap();
         let id = b.add(Kind::ShortRest, None);
+        let ticket = b.record_added(&id).unwrap();
         b.save();
-        b.undo_add(&id);
+        let added = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert_eq!(b.undo_added(&ticket), None);
+        assert!(b.added_by(&ticket).unwrap().is_some());
+        assert!(!path.exists());
+        fs::write(&path, added).unwrap();
+        assert_eq!(b.undo_added(&ticket), Some(id));
         b.save();
-        assert_eq!(fs::read_to_string(&path).unwrap(), format!("{before}\n"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        assert!(b.removed_event().is_none(), "Undo add is not a new removal");
+
+        let first = b.events()[0].id.clone();
+        b.remove(&first);
+        let other = b.add(Kind::Event, Some(Uuid::from_u128(1)));
+        let ticket = b.record_added(&other).unwrap();
+        assert_eq!(b.undo_added(&ticket), Some(other));
+        assert_eq!(press_footer_undo(&mut b, TestUndo::Remove), Some(first));
     }
 
     /// A fight inside a journey that the DM later shortened, or moved before it, follows the
@@ -4492,7 +4940,7 @@ mod tests {
         let rest = book.add(Kind::LongRest, one);
         book.remove(&rest);
         let other = book.add(Kind::Day, two);
-        book.place_after(&other, &Place::Start).unwrap();
+        book.place_with_undo(&other, &Place::Start).unwrap();
         assert_eq!(book.events[0].id, other, "B's edit happened");
         assert_eq!(book.removed(), Some("Long rest"), "B's edit keeps A's Undo");
         assert_eq!(
@@ -4505,6 +4953,56 @@ mod tests {
         book.remove(&rest);
         book.add(Kind::Travel, one);
         assert!(book.removed().is_none(), "A's edit ends it");
+        // A sync can arrive before the next poll. Apply the same session
+        // boundary to a press as to an edit in the app.
+        let dir = tempfile::tempdir().unwrap();
+        let mut saved = self::book(dir.path());
+        let road = saved.add(Kind::Travel, one);
+        saved.event_mut(&road).unwrap().place = "Market".into();
+        let rest = saved.add(Kind::LongRest, one);
+        let ferry = saved.add(Kind::Travel, two);
+        saved.event_mut(&ferry).unwrap().place = "River".into();
+        saved.save();
+        let path = dir.path().join(FILE);
+        let original = fs::read_to_string(&path).unwrap();
+        saved.remove(&rest);
+        saved.save();
+        let removed = fs::read_to_string(&path).unwrap();
+        fs::write(&path, removed.replace("Market", "Mill")).unwrap();
+        assert_eq!(press_footer_undo(&mut saved, TestUndo::Remove), None);
+        assert!(
+            saved
+                .results
+                .removal
+                .get(&saved.file())
+                .unwrap()
+                .refusal()
+                .is_some()
+        );
+        fs::write(&path, removed.replace("River", "Ford")).unwrap();
+        assert_eq!(press_footer_undo(&mut saved, TestUndo::Remove), Some(rest));
+        saved.save();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            original.replace("River", "Ford")
+        );
+
+        // A second removal before the first Undo reaches disk must still own the original.
+        let text =
+            "---\ntimeline_version: 2\n---\n\n- Encounter: **Bridge** ^t-a\n  - Restores: maybe\n";
+        fs::write(&path, text).unwrap();
+        let mut saved = self::book(dir.path());
+        for _ in 0..2 {
+            saved.remove("t-a");
+            saved.save();
+            assert_eq!(
+                press_footer_undo(&mut saved, TestUndo::Remove).as_deref(),
+                Some("t-a")
+            );
+        }
+        saved.save();
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+
         // M0543 (M-P0.28): a run's update in the removal's own session is that session's new
         // state, not an edit: the removal follows it (by its hold), so a later edit in another
         // session keeps the Undo.
@@ -4563,15 +5061,22 @@ mod tests {
         let key = marker.key("night");
         let mut book = Book::default();
         assert!(book.event_of_marker(&key).is_none());
-        let id = book.add_marker(&marker, &key, session);
-        let event = book.event_mut(&id).unwrap();
+        let ticket = book.add_marker(&marker, &key, session);
+        let event = book.event_of_marker(&key).unwrap();
+        let id = event.id.clone();
+        assert_eq!(book.added_view(&ticket).unwrap().value().id(), id);
         assert_eq!(
             (event.kind, event.title.as_str(), event.duration.as_str()),
             (Kind::Travel, "To Emberfall", "3 days")
         );
         assert_eq!(event.notes, "Near 00:10:00 in the recording.");
         // A rename does not bring the offer back, and another event does not answer for it.
-        event.title = "The road".into();
+        book.edit_event(&id, |event| event.title = "The road".into());
+        assert!(book.added_view(&ticket).is_none());
+        assert!(
+            book.undo_added(&ticket).is_none(),
+            "a late press keeps the edit"
+        );
         assert_eq!(
             book.event_of_marker(&key).map(|event| event.id.as_str()),
             Some(id.as_str())
@@ -4579,6 +5084,12 @@ mod tests {
         let other = book.add(Kind::Travel, session);
         book.event_mut(&other).unwrap().title = "To Emberfall".into();
         assert!(book.event_of_marker(&marker.key("another night")).is_none());
+        let next = marker.key("another night");
+        let added = book.add_marker(&marker, &next, session);
+        book.edit_event(&id, |event| event.place = "Ford".into());
+        assert!(book.undo_added(&added).is_some());
+        assert!(book.event_of_marker(&next).is_none());
+        assert_eq!(book.event_of_marker(&key).unwrap().place, "Ford");
     }
 
     #[test]
@@ -4692,13 +5203,13 @@ mod tests {
         let first = book.add(Kind::Day, None);
         let second = book.add(Kind::Day, None);
         let third = book.add(Kind::LongRest, None);
-        book.place_after(&third, &Place::After(first.clone()))
+        book.place_with_undo(&third, &Place::After(first.clone()))
             .unwrap();
         assert_eq!(book.events[1].id, third);
-        book.place_after(&second, &Place::Start).unwrap();
+        book.place_with_undo(&second, &Place::Start).unwrap();
         assert_eq!(book.events[0].id, second);
         // Later in the list: straight after it.
-        book.place_after(&second, &Place::After(third.clone()))
+        book.place_with_undo(&second, &Place::After(third.clone()))
             .unwrap();
         let order = |book: &Book| -> Vec<String> {
             book.events.iter().map(|event| event.id.clone()).collect()
@@ -4707,14 +5218,14 @@ mod tests {
         // After what is gone, or after itself, it is refused with its reason, and nothing moves.
         let changes = book.changes;
         assert_eq!(
-            book.place_after(&second, &Place::After("gone".to_owned())),
+            book.place_with_undo(&second, &Place::After("gone".to_owned())),
             Err("That event is no longer in the timeline. Nothing moved.")
         );
         assert_eq!(
-            book.place_after(&first, &Place::After(first.clone())),
+            book.place_with_undo(&first, &Place::After(first.clone())),
             Err("An event cannot go after itself. Nothing moved.")
         );
-        assert!(book.place_after("gone", &Place::Start).is_err());
+        assert!(book.place_with_undo("gone", &Place::Start).is_err());
         assert_eq!(order(&book), [first.clone(), third, second]);
         assert_eq!(
             book.changes, changes,
@@ -4726,7 +5237,7 @@ mod tests {
         book.record_added(&added);
         book.place_with_undo(&added, &Place::Start).unwrap();
         assert!(
-            book.added_shown(|_| true).is_none() && book.placed_shown().count() == 1,
+            book.added_shown().is_none() && book.placed_shown().count() == 1,
             "one act for the event: its move"
         );
         // An edit of the moved event, by the book's one edit path (the Timeline's form and
@@ -4763,6 +5274,79 @@ mod tests {
         only_b.save();
         let expected = fs::read_to_string(&path).unwrap();
         assert_ne!(expected, text, "the edit of B is in the file");
+        fs::write(&path, text).unwrap();
+        let mut edited = self::book(dir.path());
+        let bridge = edited.of_event("t-fight");
+        let kind = EventChoice::Kind {
+            from: Kind::Encounter,
+            to: Kind::Event,
+        };
+        edited.choose(&bridge, kind);
+        let ticket = edited
+            .choice_shown("t-fight")
+            .unwrap()
+            .ticket_for_caller_test();
+        edited.save();
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("- Major event: **Bridge**")
+        );
+        assert!(edit_b(&mut edited));
+        edited.save();
+        edited.undo_choice(ticket);
+        edited.save();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            expected,
+            "Undo Kind restores Encounter exactly and keeps the edit of B"
+        );
+        edited.choose(&bridge, kind);
+        edited.save();
+        let current = fs::read_to_string(&path).unwrap();
+        let outside = current.replace("**Mill**", "**Windmill**");
+        assert_ne!(outside, current);
+        fs::write(&path, outside).unwrap();
+        let ticket = edited
+            .choice_shown("t-fight")
+            .unwrap()
+            .ticket_for_caller_test();
+        edited.undo_choice(ticket);
+        edited.save();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            expected.replace("**Mill**", "**Windmill**"),
+            "Undo also keeps a sync of B before the next poll"
+        );
+        edited.choose(&bridge, kind);
+        edited.save();
+        let ticket = edited
+            .choice_shown("t-fight")
+            .unwrap()
+            .ticket_for_caller_test();
+        edited.undo_choice(ticket);
+        let current = fs::read_to_string(&path).unwrap();
+        let synced = current.replace("- Major event:", "- MAJOR EVENT:");
+        assert_ne!(synced, current);
+        fs::write(&path, &synced).unwrap();
+        edited.save();
+        assert!(
+            edited.conflict(),
+            "even spelling changed after Undo is protected"
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), synced);
+        assert!(edited.conflict_comparison().is_ok());
+        edited.reload();
+        edited.choose(&bridge, kind.reverse());
+        assert!(edited.choice_shown("t-fight").is_some());
+        assert!(edited.replace_text(&bridge, EventText::Place, "", "North ford"));
+        assert!(edited.choice_shown("t-fight").is_none());
+        assert!(!edited.replace_text(&bridge, EventText::Place, "", "Stale"));
+        assert_eq!(
+            edited.events()[edited.position("t-fight").unwrap()].place,
+            "North ford"
+        );
+
         fs::write(&path, text).unwrap();
         let mut book = self::book(dir.path());
         book.place_with_undo("t-fight", &Place::After("t-mill".into()))

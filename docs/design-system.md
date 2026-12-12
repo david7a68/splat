@@ -277,7 +277,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | File link (`file`) | `OpenFile::Show(path).link(id)` or `OpenFile::Edit(path).link(id)` | Open a file in its usual app or in Obsidian. Pass the path through to the window so it can check the file when the DM presses the link. |
 | Link (`link`) | `Link::new(id, words)` or `link(id, words)` for a move to a place or a web address; `Link::object(id, words, to)` for a link to a campaign or Library object; then `.small()`, `.wrap()`, `.cut()`, `.hint(words)`, `.name(words)`, `.on_click(f)` | A move to another place (a note, a file, a page), never an act that changes data. Accent words, underlined, the focus colour on hover; at least `XL` wide and 24 px high. One line by default; `.wrap()` for words of unknown length (a note's name, a path): in a row it gives way to the row's other parts and wraps there; `.cut()` gives way the same and keeps one line, cut with `…` (a name in a tile's row). A link to an object is a `Link::object`: `to` is its `lookup::card::Destination`, where its press goes, found once by its host, and the link has its card. A middle click on a link to an object opens the object beside, in Lookup, as a page's "open beside" does; `kit::Link` does it for every page, from that one place. A link to a place or a web address has no second place to open in: a middle click on it does nothing |
 | Link card (`link_card`) | `Link::object(id, words, to)`; `Row::object(to, active)` for a row that opens an object (Lookup's results); every note link and bold name the Reader's Markdown draws has one (`Markdown::destinations` for a host with its own rule) | After the pointer rests on a link to an object, or the keyboard stays on it (Tab to it, or an arrow key to a result row), for 500 ms: a raised card under the link (above it near its room's bottom, inside the room, clear of every line of a wrapped link) with the object's name in `Strong`, its kind in muted `Small`, its main facts (a creature's CR, AC, HP and speed; a spell's level, school, casting time, range, duration and concentration; an item's kind and rarity) and its first line, on one line cut with `…`. A link to several notes or to none says so, in the Reader's words. Escape (the first of the window's Escapes, for a card the last frame drew), a press of any button, the pointer leaving, the keyboard moving on, the link going out of view or the window going to the back hides it. It takes no press and no part of Ctrl+F's find. The window owns the card. Its link's host finds the destination once; the card and the press take that one value. No page draws a card of its own |
-| Text field (`field`) | `TextField::new(id, value).placeholder(..).name(..).masked().disabled(bool).width(px).on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`, `.focus(bool)` / `.focus_selected(bool)`, `.text_type(Type)`, `.trailing(element)`, `.search()` | One line. `search()` for a search field: the magnifier in muted at its left, then the words. `trailing` puts a control inside the frame after the words: an editable combo's chevron (the Library's folder fields, `forms::folder_combo`). `text_type(Type::Heading)` for a name that heads its editor. Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words (a field that opens for typing); `focus_selected(true)` takes it with all the words selected (a rename that a press opened). Give either for one frame. `on_escape` stops the press there: the window's Escape does not also run. See [Text fields](#text-fields) |
+| Text field (`field`) | `TextField::new(id, value).placeholder(..).name(..).masked().disabled(bool).width(px).on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`, `.on_replace(cx, f)`, `.suggestions(names)`, `.focus(bool)` / `.focus_selected(bool)`, `.text_type(Type)`, `.trailing(element)`, `.search()` | One line. `search()` for a search field: the magnifier in muted at its left, then the words. `trailing` puts a control inside the frame after the words: an editable combo's chevron (the Library's folder fields, `forms::folder_combo`). `text_type(Type::Heading)` for a name that heads its editor. Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words (a field that opens for typing); `focus_selected(true)` takes it with all the words selected (a rename that a press opened). Give either for one frame. `on_escape` stops the press there: the window's Escape does not also run. See [Text fields](#text-fields) |
 | Editor | `TextEditor::new(id, value).placeholder(..).name(..).rows(n).indent(bool).mono().text_type(Type).markdown_source().fill().focus(bool).handle(&EditorHandle).own_write(bool).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap; a press anywhere in its frame puts the caret in it. Its words are in its type: `Body` by default, `Prose` with `markdown_source()`, `Mono` with `mono()`; `text_type(Type::Prose)` for a note. `EditorHandle::show_words` is the field's own edit and keeps its Undo history; `show_other_words`, or a changed value without `own_write(true)`, ends it. `markdown_source()` styles Markdown where it is typed (`kit::markdown_source`: bold, italic, code in Hack with a fill, faint markup, accent links, a rule under each section heading; a `splat:` mark that Splat wrote is shown raw, faint as markup: folding it needs an editor that can hide text, which gpui-component's cannot do safely). `follow_links(from)` lets a click with Ctrl (Cmd on a Mac) on a link in the words follow it: a note opens in Lookup, a web link in the browser. A link that names nothing and a dice link do nothing (rolls are made in a reader, not in its source); a plain press only places the caret, a press with Shift or Alt also held is the editor's own selection gesture, and a press that moves more than 3 px, leaves the editor or leaves the window follows nothing (a drag that ends on a link only selects). `on_note_link(f)` opens a note link the caller's way (a session note: an event in the Timeline). Give it to every editor of Markdown or notes |
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.select(range, cx)`, `.selection(cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.focus(window, cx)`, `.focused(window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)` | An editor state that the page keeps (in its `State`, by what it edits), to read and place the caret and to write at it. `bounds_at` places a layer at a character |
 | Note editor | `NoteEditor::new(id, NoteSnapshot, NoteLinks).handle(&NoteHandle).name(..).fill().on_note_link(f).document(NoteFile).on_edit(f).on_step(f)`, `.scroll_in(&ScrollHandle)`, `.lands(&Landing)`, `.entry(name)`, `.managed(fn)` | A note or campaign template as one document: every block drawn by the Reader in written spacing, and the block or blocks the selection is in shown as Markdown source in their place, with no box of its own. The caller's draft owns the words, their revision and their one typing history (`NoteBody`); the editor keeps a copy at a revision and follows the draft's `NoteSnapshot` by its logged changes. `on_edit` takes each of the DM's edits to the draft and answers in the same call; `on_step` is Ctrl+Z and Ctrl+Y on the draft's history. A `NoteRead` gives the words shown, the selection and the draft revision they are of; a place kept past one event is the draft's (`Place`). Every editor has the link picker ([Links in a note](#links-in-a-note)): `NoteLinks` is the campaign's notes (`gui::links::note_links`), a required argument, so no host can leave it out. See [Notes and templates](#notes-and-templates). `rows(n)` gives the text a scrolling field of n lines and leaves room for results below it. `scroll_in` puts the note in the caller's page (a reader's pane): no box and no fill, its words at the page's text edge, no room below its last block, and a focus ring around the words while it has the keyboard (`marked_by_caller()` leaves that mark to the caller: a DM screen tile's title rule); the caret comes into the pane's view and PageUp and PageDown scroll the pane. `lands(&landing)` lets the pane's typed jump to a heading land on the note (World's and Lookup's readers). `entry(name)` names the entry a pressed dice number rolls for. `managed(fn)` names the blocks the caller manages (a world entry's Splat data): each is one segment, which the caret opens whole, drawn as one muted `Small` line, `⋯` and its name. World's and Lookup's editors of one world entry are two views of one draft (`world::texts`): one history |
@@ -495,6 +495,10 @@ window's state does not go in one.
   caret or selection. Two live fields never share an id.
 - When the program or another object replaced the field's text, its text Undo is dropped, so another
   object's words never come back through Ctrl+Z.
+- For a field whose owner can change between frames, use `TextField::on_replace(cx, …)`. The owner
+  checks the old words before it takes the new ones. A stale edit ends the field's history.
+  Give completions to `suggestions(names)`. Choosing one replaces the text in one step and gives
+  the keyboard back to the field.
 - A caller does not rewrite the bound text while the field has focus (a trim, a format, a clear). Keep
   the typed words while it has focus and store the cleaned value.
 - A field's own edit of its text (a command typed in it takes its words out, words go in at its caret,
@@ -4523,11 +4527,14 @@ Timeline work.
   own (`LinkHeading::Block`), never a heading of the same words.
 - `Create “words”` plans a World note of the words first (the World's create path; it never writes over a
   file), writes the link, then makes the file. When the file cannot be made, the picker says why and the
-  link is taken back. A made note leaves a line under the editor, `Added “X” to the World and linked it.`,
+  original words and selection return. Redo cannot put the failed link back.
+  A made note leaves a line under the editor, `Added “X” to the World and linked it.`,
   with `Undo add “X”`. The line keeps the edit itself: the words the link replaced and the range it
-  wrote, carried through later edits. Undo is the inverse of that one edit. It acts only while that range
-  holds exactly the link and the file holds the bytes Splat wrote; else it changes nothing and says why.
-  Then it removes the file and puts the replaced words back. It never searches the note for the link.
+  wrote, carried through later edits. Before removing a new note or image, check the editor's revision,
+  the link or embed at that range, the note or event that holds it on disk and the new file's exact
+  bytes. A new World note must also have no unsaved edits. If a check fails, keep both and say why.
+  Undo removes the file, puts the replaced words back and ends the editor's typing history, so neither
+  Ctrl+Z nor Redo can bring back a link to the removed file. Never search the note for the link.
   Each made note has its own line until its Undo; a line whose Undo ended goes with its Dismiss or at the
   next make.
 - Ctrl+V embeds a clipboard image with no words. A list of local image files or one `file://` URL per
@@ -4639,12 +4646,12 @@ the muted `Outside this journey now` until cleared. The table menu lists the tab
 which waits with `Clear the results first.` while a result stands. With several tables the block starts on the
 table of the latest journey with checks, else on `Choose a table`, and `Roll` waits with `Choose a table first.`.
 A journey of more than 31 checks says `This journey has N checks. Split it into shorter journeys to roll them
-here.` Each act's message, with `Undo checks`, `Undo roll` or `Undo clear`, shows on one kept line under the table's
-line (`PlacedResult::show_line`, typed words and Undo): reserved while the block shows, so the message moves nothing; words that do not fit
-beside Undo give up whole words and end in `…`, never inside a word, and keep their whole text on hover. It is kept by its journey's event: it
-lasts while that event is as the act left it, until the DM leaves the page, and an act on another journey
-leaves it. The length being typed has one owner, the Timeline book, whichever page shows the field; leaving
-the page gives it to the journey, as a loss of focus does. The block and its offers are the same on the plan's Travel
+here.` Show the last result under the table with `Undo checks`, `Undo roll` or `Undo clear`.
+Choosing a table offers `Undo change to table`.
+Choosing `No checks` leaves `Undo remove encounter checks` in place of the block. The plan and Timeline
+show the same result from the journey's event. Changing pages or editing another journey keeps it.
+Undo restores only the table and rolls. The Timeline book owns the length being typed on either page.
+Leaving the page gives it to the journey, as a loss of focus does. The block and its offers are the same on the plan's Travel
 row and on Timeline; there, the offer asks the plan of the journey's own session, and after a roll the detail scrolls
 least so that the result and the lines under it are in view. `Plan “<name>”` is a note act through `Draft::apply`
 (`Apply::Now`): it writes `- [[<name>]]` with the hidden mark of the journey and the check (`<!-- splat:check … -->`,
@@ -4877,13 +4884,12 @@ no line of its own. A row moves only within its own part: a drag shows no mark o
 and the first and last rows of a part have no `Move up` or `Move down`. Held over a row, a drag from above marks
 that row's bottom edge and a drag from below its top edge; the drop puts the row there. The keyboard stays on
 the moved row. A move says `Moved “<name>” up.` (or `down`) in the plan's message footer, with `Undo move
-<name>`. The Undo is the record of the move's write: it puts back the note's bytes from before, only while the
-file holds the bytes the move wrote (for an event, the story order from before, only while the order is the
-one the move left). If Undo fails, keep the move and its result. In the plan and on Timeline,
+<name>`. A note move restores the note's earlier bytes only while the file holds the bytes the move wrote.
+For an event, the plan and Timeline show the same move and Undo. Undo restores the story order only
+while the moved event and the order are as the move left them. An edit to another event stays.
+If Undo fails, keep the move and its result. In the plan and on Timeline,
 start the refusal with `Undo failed.`, then name the row that did not move back, the cause and the next step.
-A later move that writes the same file (the note, or the Timeline for
-an event) ends the older moves' Undo for that file, because its bytes are gone; the footer shows only an Undo
-that can work.
+A later move in the same file ends the earlier move's Undo.
 
 Remove from tonight removes one fight or group link (a fight's row removes its own link, at the place the
 row was read from; when that line changed since, nothing is removed and the page says `<name> was not removed:
@@ -4898,11 +4904,13 @@ events, and when combat begins in that session (its event reaches Timeline; open
 session's edit, opening a note, a run's new round and a reload that leaves that session alone keep them. A
 newer removal replaces them. One step gives one result in the plan: after a removal, Delete the saved run
 replaces the removal's message there, and Timeline keeps its Undo remove until the book's removal changes.
-Undo puts the event back after the event that was before it. Plan additions offer Undo add. An Add result
-belongs to its event, and the book keeps it as that event's one act (`Book::results.acts`): the plan (for an event of its session), Trackers (for an add it made) and
-Timeline show the same one, the newest that stands. It stays until the next act on that event in Splat (an
-edit, its ruling, a removal) or a change of the event in `Timeline.md`; another event's change, another
-selection, another session, a page change and the clock leave it. At the press, Undo add looks at the event in
+Undo puts the event back after the event that was before it. The book keeps one result per file and
+event for Add, a move, a change of Kind or Session, or a change to encounter checks (`Book::results.acts`).
+Each view uses that result's ticket. Undo add removes the event without offering Undo remove.
+The plan and Timeline each show the newest Add that still applies. Trackers and Recordings show
+the book's result for an event they added. Each Add stays until the next act on that event or a change
+of that event in `Timeline.md`. Editing another event, changing the selection, session or page, and
+the passage of time leave it. At the press, Undo add looks at the event in
 `Timeline.md`: when it changed there, it removes nothing and says `The event “<label>” was not removed from
 Timeline.md. That event changed on disk. Check Timeline.md first.` until the DM's next edit. Every Add result
 comes from one function: `<event> added to Session 2.` names the session it went to; a restoring long rest
@@ -5001,6 +5009,9 @@ Opening Timeline, following an event link or selecting another event starts the 
 Search and filters leave its position alone.
 
 Put Session and Where side by side at `READER_MEASURE` or wider. Stack them in less space.
+Title, Where and How long use the same field builder on Timeline and in the plan. The file, event id
+and field identify each input. A location suggestion in Where is one text edit, even across a save.
+For the open event, show `Undo change to Session` or `Undo change to Kind` in the list footer.
 The Notes field uses the same note editor here and in the session plan. Both views share the open event’s
 typing history. Keep a closed editor only while it has a result, such as Undo for a new note.
 Loading different words starts a new history.
@@ -5018,8 +5029,7 @@ out of total while filtering; the filter says Major events.
 Added, removed and link-update notices sit in the list column's message footer (`design::Footer`), `S` below
 the last row, pinned at the column's bottom only when the rows fill it (the column is one pane), with the rest ruling's result and the file's flags, duplicate warning, reload result, save error and
 `Timeline.md also changed outside Splat.`, so a result never moves the Add strip, a row or the open form. A
-journey's encounter checks keep their own act's result on one kept line under the table's line, reserved while
-the block shows. Once checks exist, the journey's menu offers `Show encounter checks` to bring
+journey's encounter checks show their result under the table. Once checks exist, the journey's menu offers `Show encounter checks` to bring
 the table back into view. A roll brings its result and actions into view. With one column and an
 event open, the list footer ends the form. Show an unreadable file above the Add strip.
 For a conflict, show the comparison until the DM chooses what to keep. Removing an event counts notes that still link
@@ -5057,16 +5067,23 @@ file to the byte; every other removal is as before.
 
 Version 2 stores event lists and day IDs in comments below headings. Every write renumbers days to the
 displayed clock. File items use Fight and Major event; accept Encounter and Event in any case, with or without
-a colon. Preserve outside prose, unknown properties and event fields. Separate app and outside event edits
+a colon. Preserve outside prose, unknown properties and event fields. Keep the original Markdown of
+an event for Undo. Restore it only if the event still has the words and formatting the action left.
+Separate app and outside event edits
 save together with an info message in the list column, as other results there; same-event edits need a choice. Compare at the first difference, with
-Overwrite before destructive Reload and lose my timeline. Flags name their line (`Line 9: …`) and are warnings in the
+Overwrite before destructive Reload and lose my timeline. Read and check the file before replacing the draft.
+`Undo reload Timeline.md` restores the draft against its original version and keeps unrelated outside edits.
+Where the two edits conflict, show the choice again. A new edit or a change to the loaded file ends this Undo.
+Flags name their line (`Line 9: …`) and are warnings in the
 footer of each pane that shows the events (the Timeline list, a session's plan); the typed file line under the last
 flag holds `Timeline.md` with `Edit in Obsidian` and `Show file`, and a second timeline file is a warning with its
 own file line; a flagged day keeps its Day icon and adds a muted `Small` word after the heading with a warning icon (`⚠ Written as Day 5`). Rail conflicts use warning Timeline changed on disk; write failures
 use error Timeline not saved. Run updates change only the Result line and never convert Timeline.
 The plan and the Timeline count a fight once in each session where it was played. Opening a fight
 to read it leaves those sessions unchanged. **Move it here** moves the whole fight to one session.
-Undo restores its previous sessions.
+Bind the offer to the original fight and destination. Undo restores only its previous sessions.
+A note edit, a change to the fight or a change to the order, timing or session membership ends
+the offer. A change to another event’s words leaves it available.
 
 Copied sessions say `<first file> and <second file> claim to be the same session.` They offer
 Make <file> a separate session with `Undo separate session`. The header names the clock (`Now: Day 1, 00:10`) only once a day sets it. Moved or deleted note drafts
@@ -6054,7 +6071,8 @@ For a warning, the recording row, list hover and accessible name use `Processed,
 On the timeline is a success link for added events and transcript markers. Marker text takes
 its content width, capped at READER_MEASURE. A marker's Add
 result (`<event> added to <session>.` with `Undo add <event>`), from the list or the marked transcript, is in the session
-pane's message footer, newest first among its results; the row keeps On the timeline. One action column
+pane's message footer, newest first among its results. Leaving Recordings closes that view of the result.
+Timeline keeps the event's Undo. The row keeps On the timeline. One action column
 sits an L gap after it. Add and On the timeline align left in that column. Row rules span only the combined width. The After placement line is kept on every marker row, empty until the marker is added, so an Add moves no row below it. It does not affect that column’s width and wraps below the facts.
 
 A marker’s time opens its own line at the top of the text, as far as the scroll permits. The line shows Add
