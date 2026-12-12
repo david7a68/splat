@@ -338,8 +338,8 @@ pub(super) fn toggle_member(root: &mut SplatRoot, at: GroupAt, index: usize) {
     root.pages.encounters.reveal = Some(ChangesOf::Member(at, index));
 }
 
-/// The open form `form` with the reveal a press asked for: drawn in the roster pane's scroll,
-/// the least scroll that shows it whole, or its top when it is taller than the view. The editor
+/// Show the inline count together with the form. For a replacement, show the picker itself
+/// so a long fault above it cannot push it out of view. The editor
 /// ends the reveal once its rows are built (`reveal_drawn`), so it acts in one frame.
 pub(super) fn revealed_form(
     root: &SplatRoot,
@@ -362,8 +362,49 @@ pub(super) fn scroll_owner(root: &mut SplatRoot, group: bool, owner: u128) {
     let state = &mut root.pages.encounters;
     if state.roster_owner != Some((group, owner)) {
         state.roster_owner = Some((group, owner));
+        root.ctx.set(super::editor::PARTY_OPEN, false);
         state
             .roster_scroll
             .set_offset(gpui::point(px(0.0), px(0.0)));
+        super::filter::reset(root);
     }
+}
+
+/// Counts have one range and one keyboard contract in both builders.
+pub(super) fn count_stepper(
+    id: ElementId,
+    name: &str,
+    count: u64,
+    cx: &mut Context<SplatRoot>,
+    change: impl Fn(&mut SplatRoot, u64) + 'static,
+) -> kit::Stepper {
+    kit::Stepper::new(
+        id,
+        format!("How many of {name}"),
+        i64::try_from(count).unwrap_or(i64::MAX),
+        1..=i64::try_from(splat_content::content::encounter_group::MAX_COUNT).unwrap_or(i64::MAX),
+    )
+    .grouped()
+    .on_change(kit::on_edit(cx, move |root, number: &i64| {
+        change(root, u64::try_from(*number).unwrap_or(1));
+    }))
+}
+
+pub(super) fn composition_heading(label: &str, count: usize, cost: Div) -> Div {
+    kit::wrapping_row()
+        .items_center()
+        .justify_between()
+        .gap_x(S)
+        .min_h(theme::Density::Scan.control())
+        .child(
+            kit::h_flex()
+                .gap(S)
+                .child(kit::text(Type::Section, colors().text, label.to_owned()))
+                .child(kit::text(
+                    Type::Numeral,
+                    colors().muted,
+                    crate::design::grouped_number(count),
+                )),
+        )
+        .child(cost)
 }

@@ -2490,13 +2490,15 @@ impl Draft {
             .filter_map(|slot| slot.creature.as_ref()?.id)
     }
 
-    fn party_button(&self, creatures: &[Creature]) -> model::PartyButton {
-        let mut party = creatures.iter().filter(|c| c.party).peekable();
-        if party.peek().is_none() {
+    fn party_button(&self, party: &[Arc<crate::encounter_run::RunCreature>]) -> model::PartyButton {
+        if party.is_empty() {
             model::PartyButton::Add {
                 blocked: Some("No saved party copies yet. Connect to D&D Beyond in Settings."),
             }
-        } else if party.any(|c| !self.roster_ids().any(|id| id == c.id)) {
+        } else if party
+            .iter()
+            .any(|c| !self.roster_ids().any(|id| id == c.entry.id))
+        {
             model::PartyButton::Add { blocked: None }
         } else {
             model::PartyButton::InRoster
@@ -2548,6 +2550,7 @@ struct SearchRanked {
     /// The roster ids this ranking read, compared in place on a repaint.
     on_roster: Vec<Uuid>,
     rows: Arc<Vec<model::ResultRow>>,
+    has_unavailable: bool,
     as_typed: usize,
 }
 
@@ -2558,7 +2561,7 @@ impl SearchRanked {
         snapshot: &Snapshot,
         roster: Option<&Draft>,
     ) -> Self {
-        let listed = |stat: Uuid| snapshot.creatures.iter().any(|c| c.id == stat);
+        let listed = |stat: Uuid| snapshot.creature_by_id(stat).is_some();
         let already = |c: &Creature| {
             roster.is_some_and(|draft| snapshot.already_on_roster_by(draft, c, &listed))
         };
@@ -2612,7 +2615,7 @@ impl SearchRanked {
                 cr(a).total_cmp(&cr(b))
             });
         }
-        let rows = found
+        let rows: Vec<_> = found
             .into_iter()
             .map(|at| {
                 let creature = &list.creatures[at];
@@ -2622,6 +2625,7 @@ impl SearchRanked {
         Self {
             key,
             on_roster,
+            has_unavailable: rows.iter().any(|row| row.unavailable.is_some()),
             rows: Arc::new(rows),
             as_typed,
         }
@@ -3714,6 +3718,7 @@ pub struct Encounters {
     reading: reading::Reading,
     draft: Option<Draft>,
     search: String,
+    group_finder: model::GroupFinder,
     /// The order of Add participants' results.
     result_sort: ResultSort,
     /// The campaign whose run folder this page has seen hold runs, or fail to read (AB1).

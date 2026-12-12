@@ -4,8 +4,9 @@
 //! a view fits the words itself.
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
 use super::*;
+use crate::design::memo::{Memo, Revision};
 use crate::design::outcome::plain::PlainLine;
-use crate::encounter_run::SavedRunInfo;
+use crate::encounter_run::{RunGroup, SavedRunInfo};
 use splat_content::matching::KeyedNames;
 use std::path::PathBuf;
 
@@ -1119,6 +1120,9 @@ pub const MAKE_IT_YOURS: &str = "Make it yours";
 pub const EDIT_OWN_CREATURE: &str = "Edit creature";
 
 pub struct RosterRow {
+    /// The side in play, including a change to the side.
+    pub side: String,
+    pub level: Option<u64>,
     pub key: String,
     pub index: usize,
     pub name: String,
@@ -1149,6 +1153,10 @@ pub struct RosterRow {
 }
 
 impl RosterRow {
+    pub fn party(&self) -> bool {
+        row_count::is_party(&self.side)
+    }
+
     /// The row's title: `1. Wolf`, or `1. 3 × Wolf` for a count, as a group's summary writes one.
     pub fn title(&self) -> String {
         if self.count > 1 {
@@ -1162,8 +1170,6 @@ impl RosterRow {
 /// An open row's fields.
 pub struct RowForm {
     pub side: String,
-    /// How many of the creature: none for a party member, who counts once.
-    pub count: Option<u64>,
     pub sides: Vec<String>,
     pub group: String,
     /// `Starting HP` and `Temp HP`: on with a value, or off; none while D&D Beyond decides them.
@@ -1186,6 +1192,7 @@ pub struct LootView {
 
 /// Add participants, as data.
 pub struct AddView {
+    pub has_unavailable: bool,
     /// The roster these results add to: the page's, handed back to each Add and drop.
     pub roster: Roster,
     pub party: PartyButton,
@@ -1759,7 +1766,7 @@ impl Encounters {
         let (party, adding_to, on_roster) = match roster {
             Roster::Encounter => {
                 let draft = self.draft.as_mut()?;
-                let party = draft.party_button(&snapshot.creatures);
+                let party = draft.party_button(snapshot.run_party());
                 let has_groups = !draft.groups.is_empty();
                 let target = draft.target_group().map(|group| group.name());
                 let on_roster = target.is_none().then_some(&*draft);
@@ -1791,6 +1798,7 @@ impl Encounters {
         }
         let ranked = self.search_ranked.as_ref()?;
         Some(AddView {
+            has_unavailable: ranked.has_unavailable,
             roster,
             party,
             adding_to,
@@ -1836,17 +1844,10 @@ impl Encounters {
             return;
         };
         let missing: Vec<Uuid> = snapshot
-            .creatures
+            .run_party()
             .iter()
-            .filter(|c| {
-                c.party
-                    && !draft
-                        .setup
-                        .roster
-                        .iter()
-                        .any(|slot| slot.creature.as_ref().is_some_and(|r| r.id == Some(c.id)))
-            })
-            .map(|c| c.id)
+            .map(|c| c.entry.id)
+            .filter(|id| !draft.roster_ids().any(|present| present == *id))
             .collect();
         for id in missing {
             draft.add(id, true);
@@ -2049,7 +2050,7 @@ fn roster_row(
         .creature
         .as_ref()
         .and_then(|reference| snapshot.catalogue.unreadable_ref(reference));
-    let creature = resolved.and_then(|id| snapshot.creatures.iter().find(|c| c.id == id));
+    let creature = resolved.and_then(|id| snapshot.creature_by_id(id));
     let synced = live.is_some() && creature.is_some_and(|c| c.synced_sheet());
     let sheet = live
         .zip(creature)
@@ -2076,9 +2077,10 @@ fn roster_row(
         Some(source) => format!("{detail} · {source}"),
         None => detail,
     };
-    let side_icon = if slot.side == "party" {
+    let side_now = slot.side_now().trim();
+    let side_icon = if row_count::is_party(side_now) {
         icons::PARTY
-    } else if slot.side == "enemies" {
+    } else if side_now == "enemies" {
         icons::ENCOUNTERS
     } else {
         icons::GROUP
@@ -2091,7 +2093,7 @@ fn roster_row(
         !(slot.overrides.is_empty()
             || slot.overrides.len() == 1 && snapshot.npc_name_for(entry, &slot.overrides).is_some())
     });
-    let side = design::reader::human_label(&slot.side);
+    let side = design::reader::human_label(side_now);
     let muted = colors().muted;
     let (fault_icon, fault_color) = missing_creature_mark(unreadable);
     let fault_words = unreadable.map_or(MISSING_CREATURE, |note| {
@@ -2138,7 +2140,6 @@ fn roster_row(
         .or_else(|| (changed && !open && !missing).then(|| "Changed".to_owned()));
     let form = (open && !missing).then(|| RowForm {
         side: slot.side.clone(),
-        count: (!row_count::is_party(slot.side_now())).then_some(slot.count()),
         sides: sides.to_vec(),
         group: slot
             .extra
@@ -2170,6 +2171,10 @@ fn roster_row(
         },
     });
     RosterRow {
+        side: side_now.to_owned(),
+        level: definition
+            .and_then(|entry| snapshot.scale.level(entry))
+            .flatten(),
         key: slot.key.clone(),
         index: i,
         name,
@@ -2270,6 +2275,138 @@ impl Encounters {
                 self.filter_choices = Some((key, choices.clone()));
                 choices
             }
+        }
+    }
+}
+
+/// Only groups available to any encounter can be copied into a starting roster. Build their
+/// index once per campaign read and keep the result until the read or search changes.
+#[derive(Default)]
+pub(super) struct GroupFinder {
+    query: Revised<String>,
+    index: Memo<Revision, GroupIndex>,
+    shown: Memo<(Revision, Revision), splat_content::matching::Shown>,
+}
+
+struct GroupIndex {
+    groups: Arc<Vec<Arc<RunGroup>>>,
+    names: splat_content::matching::NameList,
+}
+
+#[derive(Clone)]
+pub struct GroupMatches {
+    read: Revision,
+    groups: Arc<Vec<Arc<RunGroup>>>,
+    shown: splat_content::matching::Shown,
+}
+
+impl GroupMatches {
+    pub fn len(&self) -> usize {
+        self.shown.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.shown.is_empty()
+    }
+
+    fn group(&self, at: usize) -> Option<&RunGroup> {
+        self.groups.get(self.shown.at(at)?).map(Arc::as_ref)
+    }
+
+    pub fn row(&self, at: usize) -> Option<(String, String, Option<String>)> {
+        let group = self.group(at)?;
+        Some((group.name.clone(), group.summary(), group.problem.clone()))
+    }
+}
+
+impl Encounters {
+    pub fn find_groups(&mut self, words: &str) -> Option<GroupMatches> {
+        let read = self.plan_fights_revision();
+        let snapshot = self.snapshot.as_ref()?;
+        let finder = &mut self.group_finder;
+        let index = finder.index.get_or(read, || {
+            let groups: Vec<_> = snapshot.groups.for_any().cloned().collect();
+            let names = splat_content::matching::NameList::new(
+                groups.iter().map(|group| group.name.as_str()),
+            );
+            GroupIndex {
+                groups: Arc::new(groups),
+                names,
+            }
+        });
+        finder.query.set(words.trim().to_lowercase());
+        let shown = finder.shown.get_or((read, finder.query.revision()), || {
+            index.names.holding(&finder.query)
+        });
+        Some(GroupMatches {
+            read,
+            groups: index.groups.clone(),
+            shown: shown.clone(),
+        })
+    }
+
+    /// Copy the members that can join, as Arrivals does. Each member keeps its own changes and
+    /// count. A party slot always brings one, so several allies need separate slots.
+    pub fn add_saved_group(&mut self, matches: &GroupMatches, at: usize) {
+        // The press belongs to the list the DM saw. An outside edit can replace it.
+        if matches.read != self.plan_fights_revision() {
+            return;
+        }
+        let Some(draft) = &mut self.draft else {
+            return;
+        };
+        let Some(group) = matches.group(at).filter(|group| group.problem.is_none()) else {
+            return;
+        };
+        for member in &group.members {
+            let side = member.overrides.side.as_deref().unwrap_or(&group.side);
+            let party = row_count::is_party(side);
+            for _ in 0..if party { member.count } else { 1 } {
+                draft.add(member.entry.id, false);
+                let slot = draft.setup.roster.last_mut().expect("added slot");
+                slot.side.clone_from(&group.side);
+                slot.count = if party {
+                    RowCount::ONE
+                } else {
+                    RowCount::new(member.count)
+                };
+                slot.overrides = member.overrides.to_mapping();
+            }
+        }
+        draft.keep_sides();
+    }
+
+    /// Unlike the general search, the Party tab also lists members already in the fight.
+    pub fn party_choices(&self, words: &str) -> Vec<ResultRow> {
+        let (Some(snapshot), Some(draft)) = (&self.snapshot, &self.draft) else {
+            return Vec::new();
+        };
+        let query = words.trim().to_lowercase();
+        snapshot
+            .run_party()
+            .iter()
+            .filter(|c| c.lower.contains(&query))
+            .filter_map(|c| snapshot.creature_by_id(c.entry.id))
+            .map(|c| ResultRow::of(c, draft.roster_ids().any(|id| id == c.id)))
+            .collect()
+    }
+
+    /// Act on the membership shown by the tab. A stale Add can never remove a row.
+    pub fn set_party_member(&mut self, id: Uuid, include: bool) {
+        let (Some(snapshot), Some(draft)) = (&self.snapshot, &mut self.draft) else {
+            return;
+        };
+        if !snapshot.creature_by_id(id).is_some_and(|c| c.party) {
+            return;
+        }
+        let position =
+            draft.setup.roster.iter().position(|slot| {
+                slot.creature.as_ref().and_then(|reference| reference.id) == Some(id)
+            });
+        match (include, position) {
+            (true, None) => draft.add(id, true),
+            (false, Some(at)) => self.roster_act(RosterAct::Remove(at)),
+            _ => {}
         }
     }
 }

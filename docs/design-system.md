@@ -2622,8 +2622,9 @@ campaign's party; with no party at all, the party that Campaign → Rules and ru
 (`Weigh fights for a stated party`, N characters at level L, saved as `splat_weigh_for_characters` and `splat_weigh_for_level`), which the hover names
 `for a stated party of 4`. It has one form on every line that shows it (`Rating::parts`, drawn with `difficulty::append_form`):
 `XP 1,050 · Moderate (up to 1,125)`. The number in brackets is the word's limit; `Above High` has none
-(`XP 2,400 · Above High`). The editor's `ROSTER 8` heading ends `· XP 1,050 · Moderate (up to 1,125)`; below 760 px
-the tab row ends at its right with the same form. The selected Ready encounter and a planned fight’s row show
+(`XP 2,400 · Above High`). In the editor the Enemies heading shows the number of creatures and the same rating.
+Use NumeralLarge for XP and Heading for the difficulty. Give the budget its own muted line below.
+Below 760 px the tab row ends at its right with the rating. The selected Ready encounter and a planned fight’s row show
 the same form. The list puts XP and the word in separate columns. The word never gives way. Where a line
 has no room (Q-s), `5 party` goes first (it is the same on every row),
 then the limit (`XP 1,050 · Moderate`), then the XP number, then the creature summary from its end, by whole facts
@@ -2677,18 +2678,34 @@ Open or Close and their menu; Start and Edit stay in that menu.
 
 ### Rosters and search
 
+Party starts folded. Its button shows the member count and the level range when all levels are known.
+Opening it shows each row in its saved place. Keep faults, changes and open forms visible when folded.
+Count each creature on its effective side, including a side set in Changes. If there is a third side,
+use Other participants for the total outside the party. Each creature keeps its own row, count and
+changes even when two rows have the same name. Put read-aloud text and notes together below the rows,
+then sync and repeat options, loot and the encounter’s groups.
+
+The Add participants pane has three tabs. Creatures keeps the search, filters (including Habitat),
+Name and CR sort, and the repair actions. Groups searches saved groups available to any encounter.
+Add copies the members that can join to the starting roster with their sides, counts and changes.
+The group stays available to other fights. The encounter’s own groups stay in their frames for later
+arrival. Party lets the DM add one missing member or the whole party. Remove uses the same Undo as the
+roster menu. The other tabs leave the creature query and filters intact. Group editors show only the creature finder.
+
 Creature stats use CR, XP, HP, AC in search, rosters and groups; party rows use HP, AC. NPC search keeps fixed
 CR, XP, HP, AC columns, then `NPC · as Guard`. NPC roster rows put `as Guard` last. The main source has no suffix;
 other sources and campaign-owned entries show source or Campaign, including roster rows; a search result shows
 it after the name, so the stats line keeps its room. `Sort` beside the filter orders results by Name (the
-search's ranking) or by CR, lowest first, with unrated creatures last. A roster row's Count (in its Edit form,
-as a group member's) brings that many of the creature to the fight: its title says `3 × Wolf`, and its
-difficulty and summary count it that many times. A party member counts once and has no Count. A different draft
+search's ranking) or by CR, lowest first, with unrated creatures last. A roster row’s inline Count
+works like a group member’s. When Edit opens a long form, scroll the name and Count into view
+with the first fields. When Replace opens a picker, show the picker even if the fault above it is long.
+A row with a count of three says `3 × Wolf`. The difficulty and summary count it three times.
+A party member counts once and has no Count. A different draft
 starts with empty search. Names use text colour and underline on hover; a creature name opens its stat block,
 with Add as the one result button. Named NPCs say In roster after Add, in the same checked status as Party in
-roster (its check, word and colour). Party members already present say In roster; search is empty when all are
-present. The search keeps its ranking for its view until its words, its filter, the roster or the campaign's read
-changes, so a repaint ranks no creature.
+roster (its check, word and colour). The Party tab shows all saved members and marks those already present In roster.
+The default search omits members already present until the DM searches by name. The search keeps its
+ranking until its words, filter, roster or campaign read changes, so a repaint ranks no creature.
 
 Encounter and group searches include NPCs and add their usable stat block with the existing display-name
 override, without changing the saved encounter format. A missing NPC stat block stays visible with its name,
@@ -2721,7 +2738,7 @@ on and retains names and starting values, with one Undo. In a group's editor, Us
 with Ember Cultist.` with `Undo replacement` in the editor's footer, where Remove's result goes; the newest member result owns
 that line. Undo puts back only the creature, so later edits stay; a move or a removal ends it.
 
-`New creature`, a quiet action under the search in Add participants, makes up a creature that is in no package
+`New creature`, a quiet action beside the heading in Add participants, makes up a creature that is in no package
 (T8): the creature pane opens in Add participants' place, headed `New creature`, with its name taking the keyboard,
 then Hit points, Armor class, Initiative (its bonus, `+2`) and CR (`2`, `1/4`). Its first Save writes it as this
 campaign's creature in `Creatures/` and adds it where Add puts a creature; its XP counts as any creature's does, from
@@ -2765,7 +2782,7 @@ An unread roster row stays visible by participant name and line, with its file l
 
 The encounter editor keeps roster rows, loot and notes within `LIST_MEASURE`, including the scroll content
 and row actions. Add participants sits directly beside that column; extra space stays at the far right.
-Its note says where party members come from in the DM's words: `Party members come from the sheets Splat
+The Party tab says where party members come from in the DM's words: `Party members come from the sheets Splat
 saved last.`
 Notes retain their own width cap. Resizing keeps unsent notes, focus and scroll. Beside the roster, `This campaign’s
 creature` ends its Name field where Save creature ends. Its save row follows the save row rule (`save_row`): the
@@ -2780,9 +2797,9 @@ settings draft is only the fields the DM edited, over the file's values, so a re
 touch; a field that changed in the file too is a conflict, and Save waits with its reason while the draft's warning
 offers `Keep my changes` (Discard takes the file's).
 
-The editor header keeps Save and Start on line one, `L` after the name field (the shared draft head, below in Groups
-and changes); the name field gives up width for them, also beside Lookup at the minimum window. They take a line of
-their own, at the text edge, only when the name would be narrower than `NAME_LEAST` (160 px) beside them. While Save would refuse a
+Both builders start with a back arrow and the destination name. Put Save and the encounter’s Start or
+Resume together at the right of that toolbar. The editable name uses Title on the next line. Keep the
+save state and Discard beside it where they fit. Wrap at narrow widths. While Save would refuse a
 changed draft (a roster row with no creature, or the refusal of the last Save while it still holds), the save row
 says `Invalid` and Save and Ctrl+S are blocked with the cause; otherwise a changed draft says `Unsaved`. A draft whose
 rows match the file again, as after `Undo replacement`, says `No changes`. A Save, also the one a start makes, ends the
@@ -2816,14 +2833,8 @@ says so below Belongs to as a warning `small_message`, not as muted field help.
 
 Member rows and Group notes end at the members column's right edge (at most `LIST_MEASURE`), inside the scroll
 content and anchored left. The column keeps the scroll bar's lane whether or not the bar shows, so no field or
-action moves when a long list starts to scroll. The group editor's header starts with the way back, then the name row. One draft head plan
-(`save_row::head_plan`, layout step 6) places it from the widths only, before it paints. The name field is no wider
-than `FORM_WIDTH` and ends at its owning column's field edge: the members column's, worked out from the same room
-and widths the body draws that column with, never from an earlier frame. Save group follows the field `L` after it
-when both fit (the name keeps at least `NAME_LEAST`); otherwise Save starts on a line of its own at the text edge. The
-encounter editor uses the same rule for Save encounter and Start fight. Save never moves to the far edge of the
-unrelated Add creatures column. Then the save row with the state and Discard at its start and the reasons. The save
-state, Discard and reasons use one plan for every reachable state at that width: each reason is measured beside the
+action moves when a long list starts to scroll. The group editor shares the encounter toolbar, editable title and save state.
+The toolbar ends with Save group. The save state, Discard and reasons use one plan for every reachable state at that width: each reason is measured beside the
 widest state word and Discard, whether or not they show, so a reason takes the row or its reserved line below in
 every state (clean, new, changed, refused, saved), and its arrival chooses no new place and moves no field. Where the
 campaign-switch reason does not fit there, the row says its short form, `Save or discard to switch.` (`Discard to
@@ -2853,8 +2864,8 @@ Bound the editor at `LIST_MEASURE`, anchored left. Below that width, the note st
 below name and action, without an extra item gap, and extend to the menu slot. Order summary parts as side,
 member count, XP, Changed, members. Shorten members first, with full text on hover. Member counts and XP use
 one dot-separated line. Members and XP share one heading. Keep a member summary below search when there are
-members, also in compact editors. Member names and stats sit above Count, Edit and the menu; count stays at
-the left and actions together at the right. Changes stay on one line, such as `Changed · 1 to add by hand`,
+members, also in compact editors. Put Count at the left of each member’s name and stats. Keep Edit and the
+menu together at the right. Changes stay on one line, such as `Changed · 1 to add by hand`,
 until opened. Empty frames use one muted line, no zero count or duplicate search summary. Empty groups block
 Save group with `Add a creature first.`; the save row says `New` for a new group and `Invalid` for a saved one. The save row's reasons
 (`Add a creature first.`, `Save or discard to switch campaign.`) each have one place in the head plan: at the save

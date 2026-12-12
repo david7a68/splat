@@ -1,13 +1,16 @@
-//! The creature filter, as the kit's `FilterBar`: the filter lives in the state context
-//! (`editor::FILTER`), so the roster and a group share it.
+//! Participant sources and the creature filter shared by both builders.
 use super::editor::FILTER;
-use crate::gui::{SplatRoot, kit};
-use gpui::{Context, ElementId, IntoElement, Window};
+use crate::gui::theme::{Density, S, Type, XS, colors};
+use crate::gui::{SplatRoot, icons, kit};
+use crate::state_context::Slot;
+use gpui::{Context, Div, ElementId, IntoElement, ParentElement, Styled, Window, div};
 use splat_content::content::creature_filter::Filter;
+use splat_encounters_ui::encounters::model::{GroupMatches, PartyButton, ResultRow};
+use std::sync::Arc;
 
 /// The facts' choices for the open menu (`Encounters::filter_choices`), shared from frame to
 /// frame.
-pub(super) type Choices = std::sync::Arc<kit::creature_filter::Choices>;
+pub(super) type Choices = Arc<kit::creature_filter::Choices>;
 
 /// The bar's id.
 fn bar_id() -> ElementId {
@@ -33,4 +36,235 @@ pub(super) fn bar(
             root.ctx.set(FILTER, filter.clone());
         },
     ))
+}
+
+#[derive(Clone, Default)]
+enum Source {
+    #[default]
+    Creatures,
+    Groups(String),
+    Party(String),
+}
+
+const SOURCE: Slot<Source> = Slot::new("encounter_participant_source");
+
+pub(super) fn reset(root: &mut SplatRoot) {
+    select_source(root, Source::Creatures);
+}
+
+fn select_source(root: &mut SplatRoot, source: Source) {
+    root.ctx.set(SOURCE, source);
+    root.pages.encounters.results.reset();
+}
+
+/// The other searches have independent words. Creature search, its ranking and its filters
+/// remain as the DM left them when returning from Groups or Party.
+pub(super) fn sources(
+    root: &mut SplatRoot,
+    party: &PartyButton,
+    focus: bool,
+    cx: &mut Context<SplatRoot>,
+) -> (kit::Segmented, Option<Div>) {
+    let source = root.ctx.get(SOURCE).unwrap_or_default();
+    let at = match source {
+        Source::Creatures => 0,
+        Source::Groups(_) => 1,
+        Source::Party(_) => 2,
+    };
+    let tabs = kit::Segmented::keyed(
+        "participant",
+        [
+            ("creatures", "Creatures"),
+            ("groups", "Groups"),
+            ("party", "Party"),
+        ],
+        at,
+    )
+    .on_select(kit::on_edit(cx, |root: &mut SplatRoot, at: &usize| {
+        select_source(
+            root,
+            match at {
+                1 => Source::Groups(String::new()),
+                2 => Source::Party(String::new()),
+                _ => Source::Creatures,
+            },
+        );
+    }));
+    let (name, words, choices) = match source {
+        Source::Creatures => return (tabs, None),
+        Source::Groups(words) => {
+            let matches = root
+                .app
+                .encounters
+                .find_groups(&words)
+                .expect("loaded campaign");
+            ("Find a group", words, ChoicesFor::Groups(matches))
+        }
+        Source::Party(words) => {
+            let rows = root.app.encounters.party_choices(&words);
+            (
+                "Find a party member",
+                words,
+                ChoicesFor::Party(Arc::new(rows)),
+            )
+        }
+    };
+    let count = match &choices {
+        ChoicesFor::Groups(matches) => matches.len(),
+        ChoicesFor::Party(rows) => rows.len(),
+    };
+    let groups = matches!(choices, ChoicesFor::Groups(_));
+    let enter = choices.clone();
+    let keys = kit::Keys::new(
+        count,
+        8,
+        |root: &mut SplatRoot| &mut root.pages.encounters.results,
+        move |root, at, _, cx| {
+            enter.choose(root, at);
+            cx.notify();
+        },
+    );
+    let field = kit::TextField::search_for(
+        name,
+        words,
+        name,
+        format!("{name}…"),
+        cx,
+        move |root: &mut SplatRoot, words| {
+            select_source(
+                root,
+                if groups {
+                    Source::Groups(words.into())
+                } else {
+                    Source::Party(words.into())
+                },
+            );
+        },
+    )
+    .focus_selected(focus);
+    let mut panel = kit::v_flex()
+        .size_full()
+        .gap(S)
+        .child(keys.field(field, cx));
+    if groups {
+        panel = panel.child(kit::help("Add the members who can join to the starting roster. Groups saved for this encounter can join during play."));
+    } else {
+        panel = panel.child(kit::help(splat_encounters_ui::encounters::PARTY_SOURCE));
+        panel = match party {
+            PartyButton::InRoster => panel.child(kit::status(&kit::Status::new(
+                icons::OK,
+                "Party in roster",
+                colors().muted,
+            ))),
+            PartyButton::Add { blocked } => panel
+                .child(
+                    div().flex().child(
+                        kit::Button::secondary("encounter-add-party", "Add party")
+                            .icon(icons::PARTY)
+                            .blocked(*blocked)
+                            .on_click(kit::clicked(cx, |root| root.app.encounters.add_party())),
+                    ),
+                )
+                .children(blocked.map(kit::help)),
+            PartyButton::None => panel,
+        };
+    }
+    if count == 0 {
+        panel = panel.child(kit::secondary_text(if groups {
+            "No groups match."
+        } else {
+            "No party members match."
+        }));
+    } else {
+        let list = keys.fill(
+            "participant-results",
+            name,
+            root,
+            kit::virtual_list::visible_rows(cx, move |_, at, _, cx| choices.row(at, cx)),
+            cx,
+        );
+        panel = panel.child(div().flex_1().min_h_0().child(list));
+    }
+    (tabs, Some(panel))
+}
+
+#[derive(Clone)]
+enum ChoicesFor {
+    Groups(GroupMatches),
+    Party(Arc<Vec<ResultRow>>),
+}
+
+impl ChoicesFor {
+    fn choose(&self, root: &mut SplatRoot, at: usize) {
+        match self {
+            Self::Groups(matches) => root.app.encounters.add_saved_group(matches, at),
+            Self::Party(rows) => {
+                if let Some(row) = rows.get(at).filter(|row| row.unavailable.is_none()) {
+                    root.app.encounters.set_party_member(row.id, !row.in_roster);
+                }
+            }
+        }
+    }
+
+    fn row(&self, at: usize, cx: &mut Context<SplatRoot>) -> Option<Div> {
+        let (name, detail, blocked, present) = match self {
+            Self::Groups(matches) => {
+                let (name, detail, blocked) = matches.row(at)?;
+                (name, detail, blocked, false)
+            }
+            Self::Party(rows) => {
+                let row = rows.get(at)?;
+                (
+                    row.name.clone(),
+                    row.detail.clone(),
+                    row.unavailable.clone(),
+                    row.in_roster,
+                )
+            }
+        };
+        let choices = self.clone();
+        let action = if present {
+            kit::h_flex()
+                .gap(XS)
+                .child(kit::status(&kit::Status::new(
+                    icons::OK,
+                    "In roster",
+                    colors().muted,
+                )))
+                .child(
+                    kit::IconButton::new(
+                        ("participant-remove", at),
+                        icons::REMOVE,
+                        format!("Remove {name} from roster"),
+                    )
+                    .on_click(kit::clicked(cx, move |root| choices.choose(root, at))),
+                )
+        } else {
+            div().flex_none().child(
+                kit::Button::secondary(("participant-add", at), "Add")
+                    .density(Density::Read)
+                    .name(format!("Add {name}"))
+                    .hint(detail.clone())
+                    .blocked(blocked.clone())
+                    .on_click(kit::clicked(cx, move |root| choices.choose(root, at))),
+            )
+        };
+        Some(
+            kit::h_flex()
+                .gap(S)
+                .py(XS)
+                .child(
+                    kit::v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(kit::text::one_line(Type::Strong, colors().text, name))
+                        .child(kit::text::one_line(
+                            Type::Small,
+                            colors().muted,
+                            blocked.unwrap_or(detail),
+                        )),
+                )
+                .child(action),
+        )
+    }
 }

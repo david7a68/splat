@@ -561,6 +561,16 @@ fn a_new_encounter_is_built_saved_and_removed() {
         Some("Ashfall Crossing".to_owned())
     );
     shell.capture("encounter-build__02-new-encounter__1200x800");
+    shell.click("id:participant-party");
+    assert!(shown(&mut shell, "Party in roster"));
+    shell.capture("encounter-build__02b-party-source__1200x800");
+    let party = roster_len(&mut shell);
+    shell.click("Remove Brannoch Vale from roster");
+    shell.expect_bounds("Add Brannoch Vale", "the member can return");
+    assert_eq!(roster_len(&mut shell), party - 1);
+    shell.click("Undo remove Brannoch Vale");
+    assert_eq!(roster_len(&mut shell), party);
+    shell.click("id:participant-creatures");
     // Issue #1149: the creature filter's choices are made once for the campaign read, and a
     // frame where nothing changed shares them while the menu is open.
     shell.click("Filter creatures");
@@ -1066,6 +1076,9 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     // Edit and ⋯ stand `L` after the widest row's facts, all at one x (a measured column), with the
     // spare width after them, not at the column's far edge.
     shell.settle();
+    shell.expect_no_target("Facts of row 1", "the party starts folded");
+    shell.click("id:roster-party");
+    shell.expect_bounds("Facts of row 1", "the first party member is available");
     let edits: Vec<_> = crate::gui::kit::probe::names()
         .into_iter()
         .filter(|name| name.starts_with("id:roster-edit:"))
@@ -1318,6 +1331,13 @@ fn a_group_is_edited_and_saved() {
         "a member's changes stay in one summary until their editor opens",
     );
     shell.capture("encounter-groups__02-group-editor__1200x800");
+    let count = shell.expect_bounds("How many of Rival Captain", "the first member’s count");
+    let edit = shell.expect_bounds("id:member-edit-0", "the first member’s Edit");
+    let facts = shell.expect_bounds("Changed · 1 to add by hand", "the member’s details");
+    assert!(
+        count.top() < facts.bottom() && edit.top() < facts.bottom(),
+        "count and Edit share the member row"
+    );
     let members = shell.read_app(|app| app.encounters.group_members().unwrap_or_default());
     let more = shell.target_starting("Increase How many of");
     shell.click(&more);
@@ -1514,6 +1534,21 @@ fn the_editors_at_the_smallest_window() {
         "Add at {add:?} is under the facts of the name at {name:?}"
     );
     shell.capture("encounter-build__09-saved-roster__960x640");
+    let first = shell.target_starting("Increase How many of");
+    let before = roster_difficulty(&mut shell);
+    shell.click(&first);
+    shell.settle();
+    assert_ne!(
+        roster_difficulty(&mut shell),
+        before,
+        "inline count changes the XP"
+    );
+    shell.click_starting("Decrease How many of");
+    shell.settle();
+    assert_eq!(roster_difficulty(&mut shell), before);
+    shell.click_through(&["Filter creatures", "Habitat"]);
+    shell.capture("encounter-build__09a-habitat__960x640");
+    shell.press("escape escape");
     // A form opened low in a long roster comes into view (M0237): the last row's Edit, pressed
     // where the roster's scroll shows it at its foot, brings its first field whole into the
     // roster's view.
@@ -1548,7 +1583,7 @@ fn the_editors_at_the_smallest_window() {
         field.top() >= view.top() && field.bottom() <= view.bottom(),
         "the opened form’s first field {field:?} is whole in the roster’s view {view:?}"
     );
-    // Row 2: a creature's row has a Count beside its side, as a group's member has; its +
+    // A creature's row has a Count, as a group's member has. Its +
     // makes the row bring two, and the title says so.
     let count = |shell: &mut Shell| {
         shell.update(|root, _, _| {
@@ -1562,7 +1597,7 @@ fn the_editors_at_the_smallest_window() {
     };
     let (one, title) = count(&mut shell);
     assert_eq!(one, 1);
-    shell.click_starting("Increase How many of");
+    shell.click(&format!("id:roster-count:{key}-more"));
     shell.settle();
     let (two, counted) = count(&mut shell);
     assert_eq!(two, 2, "+ counts the row twice");
@@ -1608,6 +1643,11 @@ fn the_editors_at_the_smallest_window() {
         shell.read_app(|app| app.encounters.draft_path().map(str::to_owned)),
         Some("Encounters/Long Copy.md".to_owned())
     );
+    assert!(
+        offset(&mut shell).abs() < 0.5,
+        "B opens at the top before expanding the party"
+    );
+    shell.click("id:roster-party");
     let (first, view) =
         crate::gui::kit::probe::find_in_view("Facts of row 1").expect("B's first row");
     assert!(
@@ -2081,6 +2121,29 @@ fn an_encounters_own_groups() {
     open_encounter(&mut shell, "Shrine of Cinders");
     wait_for_sheets(&mut shell);
     shell.capture("encounter-owned-groups__04-encounter-with-its-groups__1200x800");
+    shell.click("id:participant-groups");
+    shell.expect_bounds("Find a group", "the group search opens in the finder");
+    shell.capture("encounter-owned-groups__04b-group-finder__1200x800");
+    shell.type_in("Find a group", "rival");
+    let before = roster_len(&mut shell);
+    shell.click("Add Rival Team");
+    shell.settle();
+    let rows = roster_lines(&mut shell);
+    assert_eq!(rows.len(), before + 2);
+    assert_eq!(rows[before].0, "Rival Captain");
+    assert!(rows[before].1.contains("HP 43") && rows[before].1.contains("Rivals"));
+    assert_eq!(
+        shell.update(|root, _, _| {
+            root.app
+                .encounters
+                .roster_view(&root.ctx, &root.app.party, true)
+                .unwrap()
+                .rows[before + 1]
+                .count
+        }),
+        2
+    );
+    shell.click("id:participant-creatures");
     // The groups end the roster's column: a tall window shows them whole, so its presses land.
     let mut shell = Shell::sized("encounter-owned-groups", Seed::OwnedGroups, 1200.0, 1800.0);
     // Two encounters of one name in two folders, for Move to.
@@ -2251,6 +2314,12 @@ fn an_encounters_own_groups() {
     let mut shell = Shell::sized("encounter-owned-groups", Seed::OwnedGroups, 960.0, 1040.0);
     ready(&mut shell);
     open_encounter(&mut shell, "Shrine of Cinders");
+    // With a compact roster, show the party and one extra row to put the menu at the foot.
+    shell.click_through(&[
+        "id:roster-party",
+        "More actions for Brannoch Vale",
+        "Duplicate",
+    ]);
     let foot = px(1040.0) - crate::gui::theme::S;
     let button = shell.bounds(&more).expect("the ⋯ button");
     let belongs = crate::gui::kit::probe::find_all("Belongs to")
