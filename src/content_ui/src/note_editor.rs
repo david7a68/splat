@@ -327,6 +327,8 @@ pub type Managed = fn(&str) -> Option<String>;
 pub struct Segment {
     pub text: Range<usize>,
     pub kind: BlockKind,
+    /// Start of the outer item's line, or this segment's own start outside a list.
+    style_start: usize,
     /// A list item's mark: from its marker (`-`, `1.`) to its words, the spaces after the marker
     /// and a task's box among them. The Reader draws it in its own column, so an open seat of
     /// the item starts at its words while the selection does not reach into it (`derived`).
@@ -444,6 +446,7 @@ fn split(source: &str, managed: Option<Managed>) -> Split {
     // The items' marks, in source order, and the item whose first event decides its mark: its
     // marker's byte.
     let mut marks: Vec<Range<usize>> = Vec::new();
+    let mut outer_items: Vec<Range<usize>> = Vec::new();
     let mut item: Option<usize> = None;
     for (event, range) in parse(source) {
         if range.start < skip_to {
@@ -457,6 +460,13 @@ fn split(source: &str, managed: Option<Managed>) -> Split {
         }
         if matches!(event, Event::Start(Tag::Item)) {
             item = Some(range.start);
+            if outer_items
+                .last()
+                .is_none_or(|outer| range.start >= outer.end)
+            {
+                let line = source[..range.start].rfind('\n').map_or(0, |n| n + 1);
+                outer_items.push(line..range.end);
+            }
         }
         let top = depth == 0;
         match event {
@@ -582,6 +592,7 @@ fn split(source: &str, managed: Option<Managed>) -> Split {
     let Starts(starts) = starts;
     // Each item segment takes the mark on its first line: marks come in source order.
     let mut marks = marks.into_iter().peekable();
+    let mut outer_items = outer_items.into_iter().peekable();
     let segments = starts
         .iter()
         .enumerate()
@@ -596,10 +607,16 @@ fn split(source: &str, managed: Option<Managed>) -> Split {
                 BlockKind::Item => marks.next_if(|mark| mark.end <= first_line),
                 _ => None,
             };
+            while outer_items.next_if(|item| item.end <= *start).is_some() {}
+            let style_start = outer_items
+                .peek()
+                .filter(|item| item.contains(start))
+                .map_or(*start, |item| item.start);
             Segment {
                 text,
                 kind: *kind,
                 mark,
+                style_start,
             }
         })
         .collect();
@@ -1186,6 +1203,21 @@ impl NoteModel {
             text: &self.source[seat.range()],
             selection: seat.clip(selection),
         })
+    }
+
+    /// The source to style and the byte where the visible words start. A nested item's
+    /// indentation can mean code without its parent. A cell is edited on its own.
+    pub fn style_source(&self) -> (&str, usize) {
+        let Some(seat) = self.seat() else {
+            return ("", 0);
+        };
+        let range = seat.range();
+        let start = if seat.cell.is_some() {
+            range.start
+        } else {
+            self.segments[owner(&self.segments, range.start)].style_start
+        };
+        (&self.source[start..range.end], range.start - start)
     }
 
     /// The words changed: the segments follow, and the revision moves, so nothing kept from

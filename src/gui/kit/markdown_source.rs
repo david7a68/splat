@@ -68,17 +68,8 @@ pub(crate) fn style(text: &str) -> SourceStyle {
     style_from(text, 0)
 }
 
-/// An open item's mark and quote marks are drawn outside its text area. Read the whole
-/// source for context, then give the area only the looks of its own bytes.
-pub(crate) fn style_after(lead: &str, text: &str) -> SourceStyle {
-    if lead.is_empty() {
-        style(text)
-    } else {
-        style_from(&format!("{lead}{text}"), lead.len())
-    }
-}
-
-fn style_from(text: &str, start: usize) -> SourceStyle {
+/// Parse the enclosing Markdown, then give the text area only the styles from `start` on.
+pub(crate) fn style_from(text: &str, start: usize) -> SourceStyle {
     let c = colors();
     let (runs, rules) = source_looks(text);
     let shown = runs.iter().filter(|(range, _)| range.end > start);
@@ -202,13 +193,13 @@ mod tests {
         // Words read after the start of their line (an open quoted item's `> - `) keep the
         // quote's face, and a text that alone reads as a heading over a rule (`Raven\n- `)
         // has no rule after an item's mark.
-        let quoted = "Quoted words";
+        let quoted = style_from("> - Quoted words", "> - ".len());
         assert_eq!(
-            look_at(&style_after("> - ", quoted), quoted, "words").font_style,
+            look_at(&quoted, "Quoted words", "words").font_style,
             Some(Type::ProseItalic.style()),
             "an item's words in a quote are italic"
         );
-        assert!(style_after("- ", "Raven\n- ").rules.is_empty());
+        assert!(style_from("- Raven\n- ", "- ".len()).rules.is_empty());
     }
 }
 

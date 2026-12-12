@@ -661,23 +661,10 @@ impl Note {
         self.restyle(text, cx);
     }
 
-    /// The decorations and section rules of `text`, set on the text area: read in its place,
-    /// after the start of its first line that the seat does not hold (an open list item's mark).
+    /// Style the open words in their Markdown context.
     fn restyle(&mut self, text: SharedString, cx: &mut Context<NoteState>) {
-        let source = self.model.source();
-        let lead = self.model.seat().map_or("", |seat| {
-            let start = seat.start().get();
-            let line = source[..start].rfind('\n').map_or(0, |newline| newline + 1);
-            &source[line..start]
-        });
-        let style = crate::gui::kit::markdown_source::style_after(
-            if self.model.active_cell().is_some() {
-                ""
-            } else {
-                lead
-            },
-            &text,
-        );
+        let (source, start) = self.model.style_source();
+        let style = crate::gui::kit::markdown_source::style_from(source, start);
         self.skip_spelling = style.skip_spelling;
         self.styled = text;
         self.prose = style.prose;
