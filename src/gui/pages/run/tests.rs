@@ -6,6 +6,7 @@ use crate::Page;
 use crate::encounter_run::{Command, Panel, Phase};
 use crate::fixtures::{GROUP_GOBLINS, RUN, Seed};
 use crate::gui::harness::Shell;
+use crate::gui::theme::{Type, TypeFace as _};
 use gpui::px;
 
 pub(super) fn current_name(shell: &mut Shell) -> Option<String> {
@@ -491,6 +492,12 @@ fn encounter_run_small() {
     // The dock's second line at the smallest window: Amount's refusal, then an attack's offer.
     shell.type_in("Ember Cultist", "5-");
     shell.press("enter");
+    let reason = shell.read_run(|run| run.amount_refusal().unwrap().to_owned());
+    let refusal = shell.expect_unclipped(&reason);
+    assert!(
+        refusal.size.height >= Type::Small.line_px() * 2.0,
+        "the full Amount hint wraps inside the panel: {refusal:?}"
+    );
     shell.capture("encounter-run__05b-amount-refused__960x640");
     shell.press("backspace backspace");
     shell.update_app(|app| {
@@ -803,6 +810,19 @@ fn encounter_run_setup() {
         participant(&mut shell, &a).tag,
         "",
         "Undo takes the tag away"
+    );
+    let ready = shell
+        .text_bounds(|words| words.starts_with("Everyone is ready"))
+        .expect("the ready line");
+    let undo_label = undo(&mut shell);
+    let undo_at = shell.expect_unclipped(&undo_label);
+    let redo_at = shell.expect_unclipped(&format!("Redo: tag on {a}"));
+    shell.capture("encounter-run__13b-setup-undo-redo__1200x800");
+    assert!(
+        ready.bottom() <= undo_at.top()
+            && undo_at.top() == redo_at.top()
+            && undo_at.right() <= redo_at.left(),
+        "Undo and Redo share a row below the ready line: {ready:?} {undo_at:?} {redo_at:?}"
     );
     // A creature group's start, from any of its rows' menu: its initiative score for every
     // row of it, then HP rolled from the stat block's dice, each row its own roll.

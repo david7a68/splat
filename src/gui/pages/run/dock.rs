@@ -85,11 +85,11 @@ pub(super) fn render(
         kit::h_flex()
             .min_h(px(28.0))
             .child(kit::target(
-                div().child(kit::status(&kit::Status::new(
+                kit::status(&kit::Status::new(
                     icons::WARN,
                     reason.to_owned(),
                     c.result.warning,
-                ))),
+                )),
                 reason.to_owned(),
             ))
             .into_any_element()
