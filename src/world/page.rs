@@ -208,9 +208,8 @@ impl crate::world::OfCampaign for Tick {
     }
 }
 
-/// A question that the DM ticked in Open questions, kept for its `Undo tick` by the note's ID
-/// and the line that holds its box.
-#[derive(Clone)]
+/// An answer draft or completed tick, tied to the note and the line that holds its box.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Tick {
     campaign: Uuid,
     note: Uuid,
@@ -233,6 +232,20 @@ pub enum View {
     Problems,
 }
 
+/// Each choice of New keeps its own fields while another form or card is open.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct NewForm {
+    name: String,
+    note_type: String,
+    place: Option<crate::world::SuggestedPlace>,
+}
+
+impl NewForm {
+    fn started(&self) -> bool {
+        !self.name.is_empty() || !self.note_type.is_empty()
+    }
+}
+
 #[derive(Default)]
 pub struct WorldPage {
     search: String,
@@ -246,9 +259,8 @@ pub struct WorldPage {
     new_kind: Option<&'static str>,
     /// A New form that just opened asks once for the keyboard in its Name.
     focus_new_name: bool,
-    new_name: String,
-    new_place: Option<crate::world::SuggestedPlace>,
-    note_type: String,
+    new_form: NewForm,
+    kept_forms: std::collections::BTreeMap<String, NewForm>,
     repair: Option<crate::world::repair::Repair>,
     kept_repairs: Vec<crate::world::repair::Repair>,
     campaign: Option<Uuid>,
@@ -515,25 +527,52 @@ impl WorldPage {
         }
         drafts.keep(splat_content::recovery::key::WORLD_NPC, self.held.held());
 
+        if let Some(tick) = drafts.restore::<Tick>("world-answer")
+            && tick.campaign == campaign.id
+            && self.answer.is_none()
+        {
+            self.answer = Some(tick);
+        }
+        drafts.keep(
+            "world-answer",
+            self.answer.as_ref().filter(|tick| !tick.answer.is_empty()),
+        );
+
+        if let Some(forms) = drafts.restore("world-new-kept")
+            && self.kept_forms.is_empty()
+        {
+            self.kept_forms = forms;
+        }
+        drafts.keep(
+            "world-new-kept",
+            (!self.kept_forms.is_empty()).then_some(&self.kept_forms),
+        );
         if let Some((kind, name, note_type)) =
             drafts.restore::<(Option<String>, String, String)>("world-new")
-            && self.new_name.is_empty()
-            && self.note_type.is_empty()
+            && !self.new_form.started()
         {
-            self.new_kind = match kind.as_deref() {
-                Some("npc") => Some("npc"),
-                Some("location") => Some("location"),
-                Some("note") => Some("note"),
-                _ => None,
+            // An older draft can have no kind, or a Type hidden by switching
+            // to a different kind. Open Note whenever it needs both fields.
+            self.new_kind = Some(match kind.as_deref() {
+                _ if !note_type.is_empty() => "note",
+                Some("npc") => "npc",
+                Some("location") => "location",
+                Some("storyline") => "storyline",
+                _ => "note",
+            });
+            self.new_form = NewForm {
+                name,
+                note_type,
+                place: drafts.restore("world-new-place"),
             };
-            self.new_name = name;
-            self.note_type = note_type;
         }
-        let creating = !self.new_name.is_empty() || !self.note_type.is_empty();
+        let form = &self.new_form;
+        let creating = form.started();
         drafts.keep(
             "world-new",
-            creating.then_some((self.new_kind, &self.new_name, &self.note_type)),
+            creating.then_some((self.new_kind, &form.name, &form.note_type)),
         );
+        drafts.keep("world-new-place", form.place.as_ref().filter(|_| creating));
 
         if let Some(mut repairs) = drafts.restore::<BTreeMap<String, (String, String)>>(
             splat_content::recovery::key::WORLD_REPAIRS,
@@ -639,6 +678,7 @@ impl WorldPage {
         if self.campaign != Some(id) {
             self.campaign = Some(id);
             self.cancel_new();
+            self.kept_forms.clear();
             self.error = None;
             self.answer = None;
             self.show_resolved = false;
@@ -661,7 +701,7 @@ impl WorldPage {
     pub fn reveal(&mut self, campaign: Uuid, id: Uuid) {
         self.set_campaign(campaign);
         self.view = View::Reader;
-        self.new_kind = None;
+        self.hide_new();
         self.error = None;
         self.open_note(id);
     }
@@ -716,7 +756,7 @@ impl WorldPage {
         if self.held.held().is_some() {
             self.view = View::Reader;
             self.keep_repair();
-            self.new_kind = None;
+            self.hide_new();
             self.error = None;
             self.move_held(HeldMove::Show);
         }
@@ -738,7 +778,7 @@ impl WorldPage {
         self.set_campaign(card.campaign);
         self.view = View::Reader;
         self.keep_repair();
-        self.new_kind = None;
+        self.hide_new();
         self.error = None;
         self.lookup_kept = false;
         self.marker_copied.owner_changed(&MarkerSlot);
@@ -763,7 +803,7 @@ impl WorldPage {
             Ok(repair) => {
                 self.repair = Some(repair);
                 self.error = None;
-                self.new_kind = None;
+                self.hide_new();
                 self.leave_card();
             }
             Err(crate::world::repair::OpenError::Words(error)) => self.error = Some(error.into()),
@@ -774,7 +814,7 @@ impl WorldPage {
                     seen: None,
                     again: false,
                 }));
-                self.new_kind = None;
+                self.hide_new();
                 self.leave_card();
             }
         }
@@ -790,10 +830,14 @@ impl WorldPage {
         self.view = View::Reader;
         self.error = None;
         self.keep_repair();
-        self.new_kind = (kind != "generate").then_some(kind);
+        self.hide_new();
         if kind != "generate" {
-            self.new_place =
-                index.and_then(|index| crate::world::SuggestedPlace::of(index, self.selected?));
+            self.new_kind = Some(kind);
+            self.new_form = self.kept_forms.remove(kind).unwrap_or_else(|| NewForm {
+                place: index
+                    .and_then(|index| crate::world::SuggestedPlace::of(index, self.selected?)),
+                ..NewForm::default()
+            });
             self.focus_new_name = true;
             self.leave_card();
         } else if let Some(index) = index {
@@ -1545,7 +1589,7 @@ impl WorldPage {
     pub fn press_check_row(&mut self, view: View) {
         self.view = view;
         self.keep_repair();
-        self.new_kind = None;
+        self.hide_new();
         self.leave_card();
         self.error = None;
     }
@@ -1621,7 +1665,7 @@ impl WorldPage {
         self.show_held();
     }
 
-    /// A choice of New (`note`, `npc`, `location`, `generate`).
+    /// A choice of New (`note`, `npc`, `location`, `storyline`, `generate`).
     pub fn press_new(&mut self, kind: &'static str, index: Option<&ContentIndex>) {
         self.begin_new(kind, index);
     }
@@ -1636,31 +1680,31 @@ impl WorldPage {
             return Some(&held.place.as_ref()?.name);
         }
         let kind = self.new_kind?;
-        if kind == "note" && self.note_type.trim().is_empty() {
+        if kind == "note" && self.new_form.note_type.trim().is_empty() {
             return None;
         }
-        Some(&self.new_place.as_ref()?.name)
+        Some(&self.new_form.place.as_ref()?.name)
     }
 
     pub fn clear_proposed_place(&mut self) {
         if let Some(held) = self.held.card_mut() {
             held.place = None;
         } else {
-            self.new_place = None;
+            self.new_form.place = None;
         }
     }
 
     /// The form's Name and Type words.
     pub fn new_fields(&self) -> (&str, &str) {
-        (&self.new_name, &self.note_type)
+        (&self.new_form.name, &self.new_form.note_type)
     }
 
     pub fn set_new_name(&mut self, words: &str) {
-        words.clone_into(&mut self.new_name);
+        words.clone_into(&mut self.new_form.name);
     }
 
     pub fn set_note_type(&mut self, words: &str) {
-        words.clone_into(&mut self.note_type);
+        words.clone_into(&mut self.new_form.note_type);
     }
 
     /// Whether the New form's Name asked for the keyboard (the form just opened), once.
@@ -1668,13 +1712,21 @@ impl WorldPage {
         std::mem::take(&mut self.focus_new_name)
     }
 
+    fn hide_new(&mut self) {
+        if let Some(kind) = self.new_kind.take() {
+            let form = std::mem::take(&mut self.new_form);
+            if form.started() {
+                self.kept_forms.insert(kind.to_owned(), form);
+            }
+            self.focus_new_name = false;
+        }
+    }
+
     /// The form's Cancel, or Escape in one of its fields.
     pub fn cancel_new(&mut self) {
         self.new_kind = None;
-        self.new_place = None;
+        self.new_form = NewForm::default();
         self.focus_new_name = false;
-        self.new_name.clear();
-        self.note_type.clear();
     }
 
     /// Whether a run is open, so a form's commit is not the screen's primary.
@@ -1687,19 +1739,19 @@ impl WorldPage {
         let Some(kind) = self.new_kind else {
             return;
         };
-        if self.new_name.trim().is_empty() {
+        if self.new_form.name.trim().is_empty() {
             return;
         }
         let kind = match kind {
-            "note" => crate::world::WorldType::from_words(&self.note_type),
+            "note" => crate::world::WorldType::from_words(&self.new_form.note_type),
             "npc" => crate::world::WorldType::NPC,
             "location" => crate::world::WorldType::LOCATION,
             other => crate::world::WorldType::from_words(other),
         };
         let made = crate::world::create_placed(
             campaign,
-            self.new_place.as_ref(),
-            &self.new_name,
+            self.new_form.place.as_ref(),
+            &self.new_form.name,
             &kind,
             "",
         )
@@ -1714,14 +1766,13 @@ impl WorldPage {
                 self.selected = Some(id);
                 self.reveal = Some(id);
                 self.view = View::Reader;
-                self.new_kind = None;
-                // A New form's save leaves a held NPC in its row.
+                // End only the draft that created this note.
                 if self.held.card().is_some() {
                     self.marker_copied.owner_changed(&MarkerSlot);
                     self.move_held(HeldMove::Saved);
+                } else {
+                    self.cancel_new();
                 }
-                self.new_name.clear();
-                self.note_type.clear();
                 self.error = None;
                 // A new note: its file is new to the index.
                 self.reload.add(crate::lookup::Changed::Everything);
@@ -2330,6 +2381,11 @@ mod tests {
     #[test]
     fn iter15_d_ad1_every_path_keeps_a_held_npc() {
         let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("Harbor.md"),
+            note("Harbor.md", "Harbor", "location", ""),
+        )
+        .unwrap();
         let (campaign, index) = held_npc_campaign(dir.path());
         assert_eq!(index.broken_world.len(), 1, "the fixture has a repair");
         let id_of = |name: &str| {
@@ -2345,14 +2401,19 @@ mod tests {
         let mut page = WorldPage::default();
         page.follow_campaign(campaign.id);
         page.refresh(&index, &campaign);
+        page.press_note(id_of("Harbor"));
         page.press_new("generate", Some(&index));
         let npc = held(&page).expect("the generator rolled an NPC");
         let rolled = page.held.card().cloned().unwrap();
         assert!(page.card(&index).is_some(), "the card shows");
 
-        // Restart with a generated card, an incomplete repair kept behind another form,
-        // and the form itself. Applying or discarding one must leave the other two alone.
+        // The card, answer, repair and creation form all have separate drafts.
         let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
+        let rook_path = dir.path().join("NPCs/Rook.md");
+        let original = std::fs::read(&rook_path).unwrap();
+        let question = page.checks().unwrap().questions.iter().next().unwrap();
+        page.start_answer(page.question(&index, question).unwrap());
+        page.answer_words("  The ferryman");
         page.open_repair(&campaign, "Broken.md");
         page.repair_mut()
             .unwrap()
@@ -2367,7 +2428,14 @@ mod tests {
         page.recover(&mut drafts, &campaign, Some(&index));
         assert_eq!(page.new_fields(), ("Mill Crossing", ""));
         assert_eq!(page.new_kind(), Some("location"));
+        assert_eq!(page.proposed_place(), Some("Harbor"));
         page.cancel_new();
+        assert_eq!(
+            page.answer(),
+            Some(("Rook", "Who pays Rook?", "  The ferryman"))
+        );
+        assert_eq!(std::fs::read(&rook_path).unwrap(), original);
+        page.cancel_answer();
         page.open_repair(&campaign, "Broken.md");
         let repair = page.repair_mut().unwrap();
         let view = repair.view(&campaign);
@@ -2383,8 +2451,10 @@ mod tests {
         page = WorldPage::default();
         page.recover(&mut drafts, &campaign, Some(&index));
         assert!(!page.dirty() && page.new_kind().is_none());
+        assert!(page.answer().is_none());
         page.open_held();
         assert_eq!(page.card(&index).unwrap().npc, rolled.npc);
+        assert_eq!(page.proposed_place(), Some("Harbor"));
         page.refresh(&index, &campaign);
 
         type Path<'a> = (&'a str, Box<dyn Fn(&mut WorldPage) -> bool + 'a>);
@@ -2500,6 +2570,42 @@ mod tests {
             "AD1-saved: the held NPC saves to one file, beside the New form's note"
         );
         assert!(held(&page).is_none(), "no row after the save");
+
+        // Saving a card or a storyline must leave the other forms alone.
+        page.press_note(id_of("Harbor"));
+        page.press_new("note", Some(&index));
+        page.set_note_type("Guild");
+        page.press_new("storyline", Some(&index));
+        assert_eq!(page.new_fields(), ("", ""));
+        page.set_new_name("The lost ferry");
+        page.clear_proposed_place();
+        page.recover(&mut drafts, &campaign, Some(&index));
+        drafts.restart();
+        page = WorldPage::default();
+        page.recover(&mut drafts, &campaign, Some(&index));
+        assert_eq!(page.new_kind(), Some("storyline"));
+        assert_eq!(page.proposed_place(), None);
+        page.press_note(id_of("Harbor"));
+        page.press_new("generate", Some(&index));
+        page.set_generated_name("Harbor pilot");
+        page.card_act(CardAct::Save, &campaign, &index);
+        assert!(!page.has_generated());
+        page.press_note(id_of("Harbor"));
+        page.press_new("storyline", Some(&index));
+        assert_eq!(page.new_fields(), ("The lost ferry", ""));
+        assert_eq!(page.proposed_place(), None);
+        page.create(&campaign);
+        assert!(page.new_kind().is_none());
+        page.recover(&mut drafts, &campaign, Some(&index));
+        drafts.restart();
+        page = WorldPage::default();
+        page.recover(&mut drafts, &campaign, Some(&index));
+        page.press_new("note", Some(&index));
+        assert_eq!(page.new_fields(), ("", "Guild"));
+        assert_eq!(page.proposed_place(), Some("Harbor"));
+        page.cancel_new();
+        page.recover(&mut drafts, &campaign, Some(&index));
+        assert!(drafts.is_empty());
     }
 
     /// Every move of the held NPC from every state: the one table of `HeldNpc::step`.

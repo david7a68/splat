@@ -1,7 +1,7 @@
 //! Pending reader work is independent in World and Lookup. Both use the same store
 //! for body text, which World checkpoints once. Restoring a form never invokes its act.
 use super::{
-    Adding, GoneLog, JoinOwner, Reader, SceneSession, StatusDraft, edit::EditDraft, next_order,
+    Adding, GoneLog, JoinOwner, LogSource, Reader, StatusDraft, edit::EditDraft, next_order,
 };
 use crate::{lookup::ContentIndex, persistence::Campaign};
 use splat_content::recovery::Drafts;
@@ -22,7 +22,8 @@ struct ReaderDraft<Form = EditDraft> {
 struct SavedLog {
     name: String,
     words: String,
-    scene: Option<SceneSession>,
+    #[serde(rename = "scene")]
+    source: LogSource,
     check: Option<LogCheck>,
 }
 
@@ -140,7 +141,7 @@ impl Reader {
                 SavedLog {
                     name,
                     words,
-                    scene,
+                    source,
                     check,
                 },
             ) in saved.logs
@@ -160,7 +161,7 @@ impl Reader {
                 if open.field.words.is_empty() {
                     open.field.words = words;
                     open.name = name;
-                    open.scene_session = scene;
+                    open.source = source;
                     open.check = check;
                 }
             }
@@ -191,6 +192,10 @@ impl Reader {
             }
             let line = self.stamped_line(key, words);
             let open = self.held.log_fields.get_mut(&key).expect("open field");
+            let line = match &open.source {
+                LogSource::Reminder(reminder) => reminder.entry(&line),
+                _ => line,
+            };
             if let Some(path) = note_path(id)
                 && open
                     .check
@@ -208,7 +213,7 @@ impl Reader {
                 SavedLog {
                     name: open.name.clone(),
                     words: open.field.words.clone(),
-                    scene: open.scene_session.clone(),
+                    source: open.source.clone(),
                     check: open.check.clone(),
                 },
             );

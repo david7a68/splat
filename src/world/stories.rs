@@ -30,7 +30,7 @@ pub fn group(item: &Item) -> (u8, String) {
         )
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Reminder {
     range: Range<usize>,
     original: String,
@@ -53,12 +53,17 @@ impl Reminder {
         }
         let mut after = before.to_owned();
         after.replace_range(self.range.clone(), "");
+        Ok(lines::add_log(&after, &self.entry(outcome)))
+    }
+
+    /// Recovery checks for the exact line the Log will contain after a save.
+    pub(super) fn entry(&self, outcome: &str) -> String {
         let mut entry = format!("{outcome} · {}", self.link);
         if let Some(at) = block_id_start(&self.original) {
             entry.push(' ');
             entry.push_str(self.original[at..].trim_end());
         }
-        Ok(lines::add_log(&after, &entry))
+        entry
     }
 }
 

@@ -6,14 +6,34 @@ use crate::{
     sessions::page::threads::Edit,
 };
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled};
-use std::collections::HashMap;
+use splat_content::recovery::Drafts;
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 type Key = (Uuid, Uuid, Uuid);
 #[derive(Default)]
 pub(super) struct Fields {
-    drafts: HashMap<Key, String>,
+    drafts: BTreeMap<Key, String>,
     focus: Option<Key>,
+}
+
+impl super::State {
+    pub(crate) fn recover_threads(&mut self, drafts: &mut Drafts, campaign: Uuid) {
+        const KEY: &str = "world-threads";
+        let fields = &mut self.threads.drafts;
+        if let Some(saved) = drafts.restore::<Vec<(Uuid, Uuid, String)>>(KEY) {
+            for (session, entry, words) in saved {
+                fields.entry((campaign, session, entry)).or_insert(words);
+            }
+        }
+        let active: Vec<_> = fields
+            .iter()
+            .filter_map(|(&(owner, session, entry), words)| {
+                (owner == campaign).then_some((session, entry, words))
+            })
+            .collect();
+        drafts.keep(KEY, (!active.is_empty()).then_some(active));
+    }
 }
 
 fn change(root: &mut SplatRoot, index: &ContentIndex, key: Key, edit: Edit) -> bool {

@@ -10,6 +10,11 @@ use std::time::Duration;
 
 #[test]
 fn an_unfinished_session_survives_quit_and_close_until_cancel() {
+    use super::pages::{
+        lookup::tests::{reload, world_entry},
+        sessions::tests::{new_session, session_file},
+    };
+
     const NAME: &str = "unfinished-session";
     let mut shell = Shell::new(NAME, Seed::Campaign);
     shell.click_through(&["Session", "New session"]);
@@ -39,6 +44,51 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     assert!(
         !shell.read_app(|app| app.sessions.gv_form_open()),
         "cancelled work stays cancelled"
+    );
+
+    let ira = world_entry(&mut shell, "NPCs/Ira.md", "Ira", "npc", "");
+    let esen = world_entry(&mut shell, "NPCs/Esen.md", "Esen", "npc", "");
+    shell.show_page(crate::Page::Sessions);
+    new_session(&mut shell, "The crossing");
+    let file = session_file(&mut shell);
+    let before = std::fs::read(&file).unwrap();
+    let show = |shell: &mut Shell, id| {
+        shell.show_page(crate::Page::World);
+        reload(shell, id);
+        shell.update_and_notify(|root| root.app.world_page.press_note(id));
+    };
+    for (id, words) in [(ira, "[[Ira]] owes a chart."), (esen, "[[Esen]] waits.")] {
+        show(&mut shell, id);
+        shell.click("Add thread…");
+        shell.replace_in("Thread", words);
+    }
+    shell.advance_clock(Duration::from_secs(2));
+    shell.settle();
+    shell.update_app(|app| app.recovery.finish_writes(true));
+    let mut shell = shell.restart(NAME, Exit::Crash);
+    show(&mut shell, ira);
+    shell.expect_bounds("Thread", "Ira’s unfinished thread survived the crash");
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        before,
+        "recovery added no task"
+    );
+    shell.click("Save thread");
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("- [ ] [[Ira]] owes a chart.")
+    );
+    let mut shell = shell.reopen(NAME);
+    show(&mut shell, ira);
+    shell.expect_no_target("Thread", "Save retired Ira’s draft");
+    show(&mut shell, esen);
+    shell.expect_bounds("Thread", "saving Ira’s draft kept Esen’s draft");
+    shell.click("Save thread");
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("- [ ] [[Esen]] waits.")
     );
 }
 

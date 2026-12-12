@@ -1870,7 +1870,7 @@ pub fn planned_entry(campaign: &Campaign, name: &str, kind: &WorldType) -> Resul
 }
 
 /// The proposed parent belongs to the creation form (or the held card), never to the selection.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SuggestedPlace {
     pub name: String,
     link: Value,
@@ -3596,7 +3596,9 @@ struct LogField {
 }
 
 /// A draft keeps its source until the DM clears the words or closes the composer.
-#[derive(Default)]
+// Keep the existing draft values for a manual line (null) and a scene (id and link).
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
 enum LogSource {
     #[default]
     Manual,
@@ -8026,6 +8028,14 @@ mod tests {
             played: Some("[[Session 1]]".into()),
             ..Default::default()
         };
+        // The same draft must still target the original reminder after a restart.
+        let story = create_at(&campaign, "The fire", &WorldType::STORYLINE, "").unwrap();
+        let story_path = dir.path().join(&story.relative);
+        let before = story.text.replace(
+            "## Reminders",
+            "## Reminders\n\n- [[Hob]]: Ask about the fire. ^fire",
+        );
+        fs::write(&story_path, &before).unwrap();
         let mut lookup = reader();
         let key = (campaign.id, hob);
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
@@ -8044,11 +8054,27 @@ mod tests {
         lookup.set_status_text("on the run");
         lookup.clear();
         lookup.played = reader().played;
+        let fire = &index.items[index.position(story.id).unwrap()];
+        lookup.open_reminder(campaign.id, fire, fire.reminders[0].clone());
+        lookup.set_log_words(campaign.id, story.id, "Hob saw smoke.");
         lookup.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
         fs::write(&path, &edited).unwrap();
         drafts.restart();
         lookup = reader();
         lookup.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        let prompt = lookup.log_view(fire, &index, &campaign).unwrap();
+        assert_eq!(
+            prompt.reminder.as_deref(),
+            Some("Hob · Ask about the fire.")
+        );
+        assert_eq!(prompt.words, "Hob saw smoke.");
+        assert_eq!(fs::read_to_string(&story_path).unwrap(), before);
+        let _ = lookup.log_enter(fire, &campaign);
+        let saved = fs::read_to_string(&story_path).unwrap();
+        assert!(
+            saved.contains("Hob saw smoke. · [[Hob]] ^fire")
+                && !saved.contains("Ask about the fire")
+        );
         assert_eq!(fs::read_to_string(&path).unwrap(), edited);
         assert_eq!(
             lookup.log_view(item, &index, &campaign).unwrap().words,
@@ -8075,6 +8101,10 @@ mod tests {
         assert!(
             after.log_view(item, &index, &campaign).is_none(),
             "the submitted line cannot return"
+        );
+        assert!(
+            after.log_view(fire, &index, &campaign).is_none(),
+            "a recorded outcome cannot return as a draft"
         );
         after.open_item(other);
         assert_eq!(after.status_field(), Some("on the run"));

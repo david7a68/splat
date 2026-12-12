@@ -33,8 +33,7 @@ pub(crate) struct State {
     plan_focus: Option<gpui::FocusHandle>,
     /// The Read view's column: its links are Tab stops that come into its view.
     read_scroll: gpui::ScrollHandle,
-    /// Read's jump to the line Write's caret was on (`toggle_reading`), and the part of Read's
-    /// words it is in: only that part's reader lands it.
+    /// The jump from Write or the outline. Only the part containing the line lands it.
     read_jump: kit::markdown::PaneJump<Uuid>,
     read_jump_part: usize,
     /// Visibility and source probes for the last layout of Session Read.
@@ -695,20 +694,15 @@ pub(crate) fn toggle_reading(root: &mut SplatRoot, cx: &mut App) {
         }
     } else {
         root.app.sessions.gv_toggle_reading();
-        let place = view
+        if !view
             .zip(caret)
-            .and_then(|(view, caret)| view.read_place(caret));
-        let note = &mut root.pages.sessions.note;
-        match (place, root.app.sessions.gv_selected()) {
-            (Some(ReadPlace { part, at }), Some(session)) => {
-                note.read_jump_part = part;
-                note.read_jump
-                    .ask_line(session, None, at, &note.read_scroll);
-            }
-            // Read opens at its top.
-            _ => note
+            .is_some_and(|(view, byte)| jump_in_read(root, view, byte))
+        {
+            root.pages
+                .sessions
+                .note
                 .read_scroll
-                .set_offset(gpui::point(gpui::px(0.), gpui::px(0.))),
+                .set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
         }
     }
 }
@@ -717,20 +711,35 @@ pub(super) fn jump(root: &mut SplatRoot, byte: usize) {
     if root.app.sessions.gv_reading_note() {
         let index = root.app.lookup.index();
         let beside = root.pages.sessions.note.read_toggle.unwrap_or(false);
-        let place = with_plan(root, |sessions, _, book, plan| {
+        let view = with_plan(root, |sessions, _, book, plan| {
             sessions.gv_read(index.as_deref(), plan, beside, book)
         })
-        .flatten()
-        .and_then(|view| view.read_place(byte));
-        if let (Some(ReadPlace { part, at }), Some(id)) = (place, root.app.sessions.gv_selected()) {
-            let state = &mut root.pages.sessions.note;
-            state.read_jump_part = part;
-            state.read_jump.ask_line(id, None, at, &state.read_scroll);
+        .flatten();
+        if view.is_some_and(|view| jump_in_read(root, view, byte)) {
             return;
         }
         root.app.sessions.gv_toggle_reading();
     }
     root.app.sessions.gv_show_in_write(byte);
+}
+
+fn jump_in_read(root: &mut SplatRoot, view: ReadView, byte: usize) -> bool {
+    let (Some(id), Some(ReadPlace { part, at })) =
+        (root.app.sessions.gv_selected(), view.read_place(byte))
+    else {
+        return false;
+    };
+    // An embed can put the target in a wholly hidden part with no reader to land the jump.
+    let snapshot = &view.snapshot;
+    snapshot.folds.update(|folds| {
+        folds.follow(snapshot);
+        let len = snapshot.words.len();
+        folds.open_at(byte..byte, len, &(0..len));
+    });
+    let note = &mut root.pages.sessions.note;
+    note.read_jump_part = part;
+    note.read_jump.ask_line(id, None, at, &note.read_scroll);
+    true
 }
 
 /// Whether Read's column shows Read's line of the note's byte `at`, from its parts' last layout.

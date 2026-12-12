@@ -473,7 +473,10 @@ fn read_draws_obsidian_constructs() {
         );
         // A heading at the end of a text part has an embed as its first child.
         let across = words
-            .replace("![[Ferry Landing]]", "### Crossing\n\n![[Ferry Landing]]")
+            .replace(
+                "![[Ferry Landing]]",
+                "### Crossing\n\n![[Ferry Landing]]\n\n#### Departure\n\nThe boat leaves at dusk.",
+            )
             .replace(
                 "See [the landing]",
                 "Beyond the river.\n\n## At camp\n\nSee [the landing]",
@@ -528,6 +531,18 @@ fn read_draws_obsidian_constructs() {
             shell.texts()
         );
         shell.press("escape");
+        // Departure occupies a whole part between two embeds. Opening it from the outline
+        // must reveal that part even though it has no visible heading in Read.
+        shell.click_through(&["Scene outline", "Section: Crossing"]);
+        assert!(!drawn(&mut shell, "The boat leaves at dusk."));
+        shell.click("Departure");
+        assert!(
+            drawn(&mut shell, "The boat leaves at dusk."),
+            "an outline jump opens the fold across the embed"
+        );
+        shell.capture(&format!(
+            "session-notes__outline-across-embed__{width}x{height}"
+        ));
         assert_eq!(
             note_words(&mut shell),
             across,

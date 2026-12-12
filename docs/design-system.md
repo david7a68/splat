@@ -2241,6 +2241,10 @@ places with reminders. The story, its linked note and the current scene all offe
 Show up to three reminders in a reader and one in a live scene. **More reminders** and **Next**
 reach the rest. **Log and clear** saves the DM's account and removes only the selected reminder.
 One Undo restores both changes. Changing the party's status leaves reminders alone.
+The DM writes each reminder as a single bullet under `## Reminders`, for example
+`- [[Court]]: Ask about the seal.` Keep these private prompts separate from the party's status.
+An unfinished outcome keeps its original reminder through a restart. Saving it checks that
+the reminder still matches and keeps its block ID on the Log entry.
 Under **Open threads**, a story without a task offers to add a link to the session in play.
 
 When editing a session, **Make storyline…** in the scene outline takes the unchecked task at
@@ -2259,6 +2263,9 @@ write a decision and save it on that task. Each action has its own Undo. **Resol
 **Add to Log** accepts the DM's own account of a discovery and links it to the session in play.
 New typed entries, including generated NPCs, show the suggested place and **Clear place**.
 A held NPC keeps that choice. A plain note has no suggestion.
+Each kind of new note keeps its own draft, even when only Type has been filled in.
+Save or Cancel ends that draft. Unfinished answers stay with their questions.
+An unfinished thread stays with the entry and the session in play when it was started.
 
 The header's New menu lists `Note…`, `NPC…`, `Location…`, `Storyline…` and `Generate NPC`. `…` marks each choice that asks for a
 name before it creates anything; Generate NPC makes its card at once, so it has no mark.
