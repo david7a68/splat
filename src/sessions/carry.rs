@@ -1,7 +1,7 @@
 //! Carry-over (F5 of `docs/design/session-cycle.md`): what the last session left, added to this
 //! session's note in one act with its exact Undo; and an embed of a session note's heading,
 //! which the note editor draws by its target.
-use super::gpui_facade::{NotePreview, PreviewContent};
+use super::gpui_facade::{NotePreview, NotePreviews, PreviewContent};
 use super::{Plan, Sessions, written_prose};
 use crate::note_editor::comments::Commented;
 use crate::{
@@ -756,7 +756,7 @@ pub(super) struct Carries {
     marks: design::Results<CarryOwner, CarryMark>,
     /// The session's previews and their inputs. A folder scan prepares them again, as the
     /// notes that embeds show can change.
-    read: Option<(ReadKey, Arc<[NotePreview]>)>,
+    read: Option<(ReadKey, NotePreviews)>,
     /// Reuse unchanged embed targets between keystrokes. An outside change
     /// invalidates them at the folder scan or a new link index.
     embeds: Option<(EmbedKey, Embeds)>,
@@ -1211,7 +1211,7 @@ impl Sessions {
         model: &super::plan::PlanModel,
         plan: &Plan<'_>,
         beside: bool,
-    ) -> Option<Arc<[NotePreview]>> {
+    ) -> Option<NotePreviews> {
         let revision = self.draft.as_ref()?.body.revision();
         let embed_key = (
             self.selected,
@@ -1226,7 +1226,7 @@ impl Sessions {
         if let Some((seen, items)) = &self.carries.read
             && *seen == key
         {
-            return Some(Arc::clone(items));
+            return Some(items.clone());
         }
         #[cfg(any(test, feature = "test-support"))]
         {
@@ -1314,9 +1314,9 @@ impl Sessions {
             }
         }
         items.sort_by_key(|preview| preview.range.start);
-        let items = Arc::<[NotePreview]>::from(items);
+        let items = NotePreviews::new(Arc::from(items));
         self.carries.embeds = Some((embed_key, embeds));
-        self.carries.read = Some((key, Arc::clone(&items)));
+        self.carries.read = Some((key, items.clone()));
         Some(items)
     }
 

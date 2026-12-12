@@ -202,7 +202,13 @@ struct Held {
 /// frame, a key typed), it refuses the whole request before any edit (`Replaced::Changed`).
 /// Else the document keeps only the ranges that are still a match of the query there, makes
 /// them one edit through its own edit path (one Undo step), and says how many it replaced.
-pub type Replacer = Rc<dyn Fn(&Needle, &[Range<usize>], &str, &mut Window, &mut App) -> Replaced>;
+pub type Replace = Rc<dyn Fn(&Needle, &[Range<usize>], &str, &mut Window, &mut App) -> Replaced>;
+
+#[derive(Clone)]
+pub struct Replacer {
+    pub editor: gpui::EntityId,
+    pub apply: Replace,
+}
 
 /// What a document's replace did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -585,7 +591,7 @@ impl FindHandle {
         let read_only = usize::from(replace.is_none());
         let (done, after) = match (replace, held.at.source.clone()) {
             (Some(replace), Some(range)) => (
-                replace(&query, std::slice::from_ref(&range), &with, window, cx),
+                (replace.apply)(&query, std::slice::from_ref(&range), &with, window, cx),
                 range.start + with.len(),
             ),
             _ => (Replaced::Done(0), held.at.anchor),
@@ -661,7 +667,7 @@ impl FindHandle {
                 .iter()
                 .filter_map(|found| found.source.clone());
             if let Some((last, batch)) = drafts.last_mut()
-                && Rc::ptr_eq(last, &replace)
+                && last.editor == replace.editor
             {
                 batch.extend(ranges);
             } else {
@@ -672,7 +678,7 @@ impl FindHandle {
             let done = if ranges.is_empty() {
                 0
             } else {
-                match replace(&query, &ranges, &with, window, cx) {
+                match (replace.apply)(&query, &ranges, &with, window, cx) {
                     Replaced::Done(done) => done,
                     Replaced::Changed => {
                         told.changed = true;

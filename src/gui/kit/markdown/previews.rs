@@ -1,10 +1,12 @@
 //! Read-only content in an editable note. Each preview replaces whole blocks at
 //! their original source bytes. Its text never enters the draft or its history.
+use crate::design::memo::Revised;
 use crate::lookup::NoteFile;
 use gpui::{App, SharedString, Window};
 use splat_content_ui::note_editor::history::BodyRevision;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// A host supplies previews in source order, with no overlap.
 pub(crate) struct Preview {
@@ -28,14 +30,14 @@ pub(crate) enum PreviewContent {
 #[derive(Clone)]
 pub(crate) struct Previews {
     revision: BodyRevision,
-    items: Rc<[Preview]>,
+    items: Revised<Arc<[Preview]>>,
     input: Option<usize>,
 }
 
 impl PartialEq for Previews {
     fn eq(&self, other: &Self) -> bool {
         self.revision == other.revision
-            && Rc::ptr_eq(&self.items, &other.items)
+            && self.items.revision() == other.items.revision()
             // A quiet frame compares two offsets. Moving to another block
             // changes the parse only when it opens or closes a prompt.
             && (self.input == other.input || self.open_section() == other.open_section())
@@ -43,7 +45,7 @@ impl PartialEq for Previews {
 }
 
 impl Previews {
-    pub(crate) fn new(revision: BodyRevision, items: Rc<[Preview]>) -> Self {
+    pub(crate) fn new(revision: BodyRevision, items: Revised<Arc<[Preview]>>) -> Self {
         Self {
             revision,
             items,

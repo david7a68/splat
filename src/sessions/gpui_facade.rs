@@ -1368,6 +1368,9 @@ impl Sessions {
     }
 }
 
+/// The preview revision follows the draft, the plan and the files shown in embeds.
+pub type NotePreviews = crate::design::memo::Revised<std::sync::Arc<[NotePreview]>>;
+
 /// A replacement drawn over part of the session note. Ranges are in the original
 /// draft. The editor can reveal that range, but never writes the preview to it.
 #[derive(Clone, Debug)]
@@ -1743,7 +1746,7 @@ impl Sessions {
         index: Option<&crate::lookup::ContentIndex>,
         plan: &Plan<'_>,
         beside: bool,
-    ) -> Option<std::sync::Arc<[NotePreview]>> {
+    ) -> Option<NotePreviews> {
         let model = self.plan_model(index, plan);
         self.note_previews(index, &model, plan, beside)
     }

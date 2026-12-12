@@ -3046,7 +3046,7 @@ mod tests {
         ];
         let previews = super::super::Previews::new(
             splat_content_ui::note_editor::history::Versions::new().revision(),
-            previews.into(),
+            crate::design::memo::Revised::new(previews.into()),
         );
         let visual = prepare(
             sample,

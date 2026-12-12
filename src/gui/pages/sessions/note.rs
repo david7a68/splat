@@ -6,14 +6,15 @@
 //! on the page. Every view's edit goes through [`edited`], so the `/` menu follows each.
 use super::NoteView;
 use super::with_plan;
+use crate::design::memo::{Memo, Revised, Revision};
 use crate::gui::{SplatRoot, kit, theme};
-use crate::sessions::page::gpui_facade::{EmbedFrom, NotePreview, PreviewContent};
+use crate::sessions::page::gpui_facade::{EmbedFrom, PreviewContent};
 use gpui::{
     AnyElement, App, Context, ElementId, InputHandler as _, InteractiveElement, IntoElement,
     ParentElement, SharedString, Styled, Window, div,
 };
 use splat_content_ui::note_editor::history::Snapshot;
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 use theme::{HAIRLINE_WIDTH, READER_MEASURE, S};
 use uuid::Uuid;
 
@@ -24,7 +25,7 @@ pub(crate) struct State {
     pub(super) editors: HashMap<(Option<Uuid>, NoteView), kit::NoteHandle>,
     /// The folder this set of editors was checked against. A missing note keeps
     /// its editors until the DM leaves it.
-    checked_notes: Option<crate::design::memo::Revision>,
+    checked_notes: Option<Revision>,
     held_missing: Option<Uuid>,
     /// Words typed while no control has the keyboard (`keys`): the root's interceptor.
     typed_keys: Option<gpui::Subscription>,
@@ -32,7 +33,7 @@ pub(crate) struct State {
     plan_focus: Option<gpui::FocusHandle>,
     /// The session note was drawn in the page. Ctrl+E outside an editor acts only here.
     pub(super) page_visible: bool,
-    previews: Option<PreviewRows>,
+    previews: Memo<Revision, PreviewRows>,
     /// The find bar on the page and the Notes panel, each owned by its session note.
     find: OwnedFind,
     panel_find: OwnedFind,
@@ -607,7 +608,7 @@ fn drawn_editor(
         && !handle.is_source(cx)
         && let Some(items) = previews(root, beside)
     {
-        let targets = Rc::clone(&items.targets);
+        let targets = Arc::clone(&items.targets);
         editor
             .previews(kit::markdown::Previews::new(revision, items.rows.clone()))
             .on_destination(kit::on_edit(
@@ -683,9 +684,8 @@ pub(crate) fn toggle_note_source(root: &mut SplatRoot, window: &mut Window, cx: 
 /// Convert the session's preview data to GPUI strings once per change. The
 /// link target belongs to the file shown at preparation time, even after a rename.
 struct PreviewRows {
-    items: Arc<[NotePreview]>,
-    rows: Rc<[kit::markdown::Preview]>,
-    targets: Rc<HashMap<crate::lookup::NoteFile, EmbedFrom>>,
+    rows: Revised<Arc<[kit::markdown::Preview]>>,
+    targets: Arc<HashMap<crate::lookup::NoteFile, EmbedFrom>>,
 }
 
 fn previews(root: &mut SplatRoot, beside: bool) -> Option<&PreviewRows> {
@@ -694,10 +694,7 @@ fn previews(root: &mut SplatRoot, beside: bool) -> Option<&PreviewRows> {
         sessions.gv_note_previews(index.as_deref(), plan, beside)
     })??;
     let kept = &mut root.pages.sessions.note.previews;
-    if kept
-        .as_ref()
-        .is_none_or(|old| !Arc::ptr_eq(&old.items, &items))
-    {
+    Some(kept.get_or(items.revision(), || {
         use kit::markdown::PreviewContent as Show;
         let mut targets = HashMap::new();
         let rows = items
@@ -725,13 +722,11 @@ fn previews(root: &mut SplatRoot, beside: bool) -> Option<&PreviewRows> {
                 },
             })
             .collect();
-        *kept = Some(PreviewRows {
-            items,
-            rows,
-            targets: Rc::new(targets),
-        });
-    }
-    kept.as_ref()
+        PreviewRows {
+            rows: Revised::new(rows),
+            targets: Arc::new(targets),
+        }
+    }))
 }
 
 /// The file changed on disk during an edit: the draft beside the file, until the DM chooses in

@@ -952,13 +952,17 @@ fn document(
         .when_some(find, |reader, (find, drawn, input)| {
             let replacing = state.clone();
             // The matches this frame reports are of these words: their replace carries them.
-            reader.find(find).find_input(input).replace(Rc::new(
-                move |query, ranges, with, window, cx| {
-                    replacing.update(cx, |state, cx| {
-                        state.replace(&drawn, query, ranges, with, window, cx)
-                    })
-                },
-            ))
+            reader
+                .find(find)
+                .find_input(input)
+                .replace(super::find::Replacer {
+                    editor: replacing.entity_id(),
+                    apply: Rc::new(move |query, ranges, with, window, cx| {
+                        replacing.update(cx, |state, cx| {
+                            state.replace(&drawn, query, ranges, with, window, cx)
+                        })
+                    }),
+                })
         })
         .source_probe(probe)
         .spelling(marks)
