@@ -859,11 +859,9 @@ pub struct Shape {
     days: Vec<u32>,
     now: Option<u64>,
     at: std::collections::HashMap<String, usize>,
-    sessions: std::collections::HashMap<Uuid, Vec<usize>>,
+    sessions: std::collections::HashMap<Option<Uuid>, Vec<usize>>,
     /// The first event with each saved marker key, in story order.
     markers: std::collections::HashMap<String, usize>,
-    /// The events of no session.
-    unowned: Vec<usize>,
     /// The fights played in each journey, by the journey's id (`Within`).
     fights_in: std::collections::HashMap<String, Vec<usize>>,
 }
@@ -876,9 +874,8 @@ impl Shape {
             .iter()
             .map(|start| start.map_or(0, |minute| (minute / DAY) as u32 + 1))
             .collect();
-        let mut sessions: std::collections::HashMap<Uuid, Vec<usize>> =
+        let mut sessions: std::collections::HashMap<Option<Uuid>, Vec<usize>> =
             std::collections::HashMap::new();
-        let mut unowned = Vec::new();
         let mut fights_in: std::collections::HashMap<String, Vec<usize>> =
             std::collections::HashMap::new();
         let mut markers = std::collections::HashMap::new();
@@ -890,14 +887,8 @@ impl Shape {
                     .or_default()
                     .push(at);
             }
-            // The sessions `Event::is_in` counts it in.
-            let own = event.own_session();
-            match own {
-                Some(session) => sessions.entry(session).or_default().push(at),
-                None => unowned.push(at),
-            }
-            if let Some(later) = event.continued_in.filter(|later| Some(*later) != own) {
-                sessions.entry(later).or_default().push(at);
+            for session in event.sessions() {
+                sessions.entry(session).or_default().push(at);
             }
         }
         Self {
@@ -911,7 +902,6 @@ impl Shape {
                 .collect(),
             sessions,
             markers,
-            unowned,
             fights_in,
         }
     }
@@ -938,10 +928,7 @@ impl Shape {
 
     /// The places of the events `Event::is_in(session)` holds, in story order.
     pub fn of_session(&self, session: Option<Uuid>) -> &[usize] {
-        match session {
-            Some(session) => self.sessions.get(&session).map_or(&[], Vec::as_slice),
-            None => &self.unowned,
-        }
+        self.sessions.get(&session).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -3083,10 +3070,9 @@ mod tests {
         e.id = "t-fight".into();
         e.title = "Bridge".into();
         e.set_own_session(Some(first));
-        e.continued_in = Some(second);
+        e.record_play(Some(second), 2);
         e.run = Some(run);
         e.result = "Round 2".into();
-        e.played_order = 2;
         let path = dir.path().join(FILE);
         std::fs::write(
             &path,
@@ -3099,8 +3085,7 @@ mod tests {
         };
         book.open(Some(dir.path()));
         book.run_open = true;
-        book.events[0].set_own_session(Some(second));
-        book.events[0].continued_in = None;
+        book.events[0].move_run_to(second);
         book.touch();
         book.record_run(
             &RunFact {
@@ -3118,9 +3103,11 @@ mod tests {
         assert!(book.error.is_none(), "{:?}", book.error);
         book.reload();
         assert_eq!(book.events[0].own_session(), Some(second));
-        assert_eq!(book.events[0].continued_in, None);
+        assert!(book.events[0].sessions().eq([Some(second)]));
         assert_eq!(book.events[0].result, "Round 3");
-        assert!(std::fs::read_to_string(path).unwrap().contains("DM prose."));
+        let saved = fs::read_to_string(path).unwrap();
+        assert!(!saved.contains(&format!("continued_in={second}")));
+        assert!(saved.contains("DM prose."));
     }
 
     #[test]
@@ -3231,7 +3218,7 @@ mod tests {
         assert!(fights_that_keep_hp(events, Some(Uuid::new_v4()), runs).is_empty());
         let continued = Uuid::new_v4();
         let mut fight = fight.clone();
-        fight.continued_in = Some(continued);
+        fight.record_play(Some(continued), 1);
         assert_eq!(
             fights_that_keep_hp(&[fight], Some(continued), runs),
             ["Bridge Ambush"]
@@ -3833,14 +3820,45 @@ mod tests {
         let (first, later) = (Some(Uuid::new_v4()), Some(Uuid::new_v4()));
         let run = fact(RunState::Running);
         book.record_run(&run, first, true);
-        assert_eq!(book.events[0].continued_in, None);
+        assert!(book.events[0].sessions().eq([first]));
+        book.save();
+        book.reload();
+        assert_eq!(book.shape().of_session(first), &[0]);
         // Opened under the later session, and closed again: nothing was played.
         book.record_run(&run, later, false);
-        assert_eq!(book.events[0].continued_in, None);
+        assert!(book.events[0].sessions().eq([first]));
         assert_eq!(party_state(&book.events, later), PartyState::default());
         book.record_run(&run, later, true);
-        assert_eq!(book.events[0].continued_in, later);
+        assert!(book.events[0].sessions().eq([first, later]));
         assert_eq!(book.events[0].own_session(), first);
+        book.save();
+        book.reload();
+        assert_eq!(book.shape().of_session(later), &[0]);
+        // Opening the fight in a third session leaves the first two alone.
+        let third = Some(Uuid::new_v4());
+        let sessions = [first, later, third];
+        let check = |book: &Book, expected: [bool; 3]| {
+            let shape = book.shape();
+            assert_eq!(sessions.map(|s| book.events[0].is_in(s)), expected);
+            assert_eq!(
+                sessions.map(|s| shape.of_session(s).len()),
+                expected.map(usize::from)
+            );
+        };
+        book.record_change(None, &run, third, None);
+        check(&book, [true, true, false]);
+        // Play one more round. Each session should still show the same fight once.
+        let mut next = run.clone();
+        next.steps += 1;
+        next.round += 1;
+        book.record_change(Some(&run), &next, third, None);
+        check(&book, [true; 3]);
+        book.save();
+        assert!(book.error.is_none(), "{:?}", book.error);
+        book.reload();
+        assert_eq!(book.events.len(), 1);
+        assert_eq!(book.events[0].run, Some(run.id));
+        check(&book, [true; 3]);
     }
 
     #[test]
@@ -4334,7 +4352,7 @@ mod tests {
         // A fight that went on under a later session counts there too.
         let later = Some(Uuid::new_v4());
         assert_eq!(party_state(&events, later), PartyState::default());
-        events.last_mut().unwrap().continued_in = later;
+        events.last_mut().unwrap().record_play(later, 1);
         assert_eq!(party_state(&events, later).fights[0].0, second);
         // Another session's fight, or none, has nothing to say about this one.
         assert_eq!(party_state(&events, None), PartyState::default());

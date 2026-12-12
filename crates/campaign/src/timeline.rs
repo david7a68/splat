@@ -2,6 +2,7 @@
 pub mod formats;
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 pub const FILE: &str = "Timeline.md";
@@ -88,9 +89,9 @@ pub struct Event {
     /// The DM said this long rest brought everyone back to full. It records their ruling.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restores: bool,
-    /// A fight that went on in a later session belongs to that one too.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub continued_in: Option<Uuid>,
+    /// Every later session where the DM played this fight.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    continued_in: BTreeSet<Uuid>,
     /// When this was last played or ruled on, among the others. Zero is before any of them.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub played_order: u64,
@@ -201,7 +202,7 @@ impl Event {
             run: None,
             marker: String::new(),
             restores: false,
-            continued_in: None,
+            continued_in: BTreeSet::new(),
             played_order: 0,
             checks_table: None,
             checks: Vec::new(),
@@ -221,23 +222,39 @@ impl Event {
         self.session = session;
     }
 
+    /// The plan's “Move it here” moves the whole fight, including any continuations.
+    pub fn move_run_to(&mut self, session: Uuid) {
+        self.session = Some(session);
+        self.continued_in.clear();
+    }
+
+    /// Each membership once, even if the DM changes the first session to a later one.
+    /// An event without a first session stays in the unassigned group too.
+    pub fn sessions(&self) -> impl Iterator<Item = Option<Uuid>> + '_ {
+        std::iter::once(self.session).chain(
+            self.continued_in
+                .iter()
+                .copied()
+                .map(Some)
+                .filter(|id| *id != self.session),
+        )
+    }
+
     /// Does this event belong to this session, or go on in it?
     pub fn is_in(&self, session: Option<Uuid>) -> bool {
-        self.session == session || (session.is_some() && self.continued_in == session)
+        self.sessions().any(|id| id == session)
     }
 
     /// Record a fight played again. An already latest fight keeps its place.
     pub fn record_play(&mut self, session: Option<Uuid>, next_order: u64) -> bool {
-        let moved = session.is_some() && !self.is_in(session);
-        if moved {
-            self.continued_in = session;
-        }
+        let added =
+            session != self.session && session.is_some_and(|id| self.continued_in.insert(id));
         // Zero is from a file older than this order, and is never the latest.
         let changed_order = self.played_order == 0 || self.played_order + 1 != next_order;
         if changed_order {
             self.played_order = next_order;
         }
-        moved || changed_order
+        added || changed_order
     }
 
     /// The event's own name: its title, unless that is empty or only says its kind (the plan
