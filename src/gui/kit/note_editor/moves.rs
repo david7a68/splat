@@ -1025,6 +1025,12 @@ impl NoteState {
                 TableEditor {
                     owner: (state.entity_id(), model.revision()),
                     active: model.active_cell(),
+                    words: self.note.words(),
+                    input_height: if model.active_cell().is_some() {
+                        line * self.note.input().read(cx).display_map().display_row_count() as f32
+                    } else {
+                        px(0.)
+                    },
                     reveal: self.note.reveal(),
                     act: std::rc::Rc::new(move |cell, action, window, cx| {
                         state.update(cx, |state, cx| {
@@ -2449,22 +2455,24 @@ impl NoteState {
                         let beside_row = laid
                             .then(|| probe.row_beside(edge, !up, seat.range()))
                             .flatten();
+                        let drawn = beside_row
+                            .as_ref()
+                            .and_then(|row| nearest_stop(model, row, x, back))
+                            .map(|(at, edge)| {
+                                clamped = edge;
+                                at
+                            });
                         if !shift
                             && beside.kind == BlockKind::Table
-                            && let Some(row) = &beside_row
-                            && let Some((cell, at)) =
-                                probe.cell(point(x, (row.top + row.bottom) / 2.))
+                            && let (Some(row), Some(at)) = (&beside_row, drawn)
+                            && let Some((_, left)) = row.stops.iter().find(|stop| stop.0 == at)
+                            && let Some((cell, _)) =
+                                probe.cell(point(*left, (row.top + row.bottom) / 2.))
                             && cell.table == beside.text.start
                             && model.open_cell(cell, at)
                         {
                             return Vertical::Moved(None);
                         }
-                        let drawn = beside_row
-                            .and_then(|row| nearest_stop(model, &row, x, back))
-                            .map(|(at, edge)| {
-                                clamped = edge;
-                                at
-                            });
                         let at = drawn.unwrap_or_else(|| match (beside.kind, up) {
                             (BlockKind::Blank, true) => {
                                 let source = model.source();
@@ -3319,10 +3327,33 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     use Test::{Caret, Head};
     use Toward::{End, Start};
     use gpui_base::actions as base;
-    let frame = take::<super::RowAbove>(frame, state, Key::Table(Some(Insert::Above)));
-    let frame = take::<super::RowBelow>(frame, state, Key::Table(Some(Insert::Below)));
-    let frame = take::<super::ColumnLeft>(frame, state, Key::Table(Some(Insert::Left)));
-    let frame = take::<super::ColumnRight>(frame, state, Key::Table(Some(Insert::Right)));
+    let table = state.clone();
+    let frame = frame.capture_key_down(move |event, window, cx| {
+        let key = &event.keystroke;
+        if super::super::key_table::find(
+            super::KEYS,
+            &key.key,
+            key.modifiers,
+            key.modifiers.secondary(cx),
+        ) != Some(super::NoteKeyAct::Insert)
+            || !table.read(cx).owns_keys(window, cx)
+            || table.read(cx).note.read().active_cell().is_none()
+        {
+            return;
+        }
+        let how = match key.key.as_str() {
+            "up" => Insert::Above,
+            "down" => Insert::Below,
+            "left" => Insert::Left,
+            "right" => Insert::Right,
+            _ => return,
+        };
+        if table.update(cx, |state, cx| {
+            state.input(Input::Key(Key::Table(Some(how))), window, cx)
+        }) {
+            cx.stop_propagation();
+        }
+    });
     let frame = take::<super::TableMenu>(frame, state, Key::Table(None));
     let frame = take::<library::MoveLeft>(frame, state, edge(Start, Caret, Segment));
     let frame = take::<library::MoveRight>(frame, state, edge(End, Caret, Segment));
@@ -3676,7 +3707,8 @@ impl NoteHandle {
                 block.max(seat.start().get()) - seat.start().get(),
             );
             if let Some(caret) = input.range_to_bounds(&(local..local)) {
-                let row = display_row(map, &text, local) - first;
+                let row = display_row(map, &text, local) - first
+                    + model.active_cell().map_or(0, |cell| cell.row);
                 stops.push((at, caret.left(), caret.top(), (block, row)));
             }
             // A soft wrap: the row before ends here too.
@@ -3696,7 +3728,7 @@ impl NoteHandle {
             |at: usize| seat.is_some_and(|seat| seat.start().get() <= at && at <= seat.end().get());
         let drawn: Vec<_> = state
             .probe
-            .rows()
+            .rows(super::super::markdown::RowStops::Navigation)
             .into_iter()
             .filter_map(|row| {
                 let stops: Vec<_> = row
@@ -3743,7 +3775,10 @@ impl NoteHandle {
     /// The drawn document's rows in the last layout, for tests.
     #[cfg(test)]
     pub(crate) fn drawn_rows(&self, cx: &App) -> Vec<DrawnRow> {
-        self.0.read(cx).probe.rows()
+        self.0
+            .read(cx)
+            .probe
+            .rows(super::super::markdown::RowStops::Selection)
     }
 
     /// The list items' drawn marks in the last layout, each with its line's start, for tests.

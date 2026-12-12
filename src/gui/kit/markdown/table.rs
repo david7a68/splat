@@ -31,6 +31,8 @@ type Owner = (EntityId, splat_content_ui::note_editor::Revision);
 pub(crate) struct Editor {
     pub owner: Owner,
     pub active: Option<Cell>,
+    pub words: SharedString,
+    pub input_height: Pixels,
     pub reveal: bool,
     pub act: Act,
 }
@@ -399,6 +401,19 @@ pub(super) fn draw(
         .zip(laid.grid.as_ref())
         .zip(source)
         .map(|((editor, grid), (recorder, _))| (editor, grid, recorder));
+    // A short label can open to many lines of Markdown. The pinned column and
+    // scrolling columns need the same height even when only one contains the input.
+    let height = |row: usize| {
+        let base = laid.heights[row];
+        if let Some((editor, grid, _)) = editing
+            && editor
+                .active
+                .is_some_and(|cell| cell.table == grid.range.start && cell.row == row)
+        {
+            return base.max(editor.input_height + XS * 2. + HAIRLINE_WIDTH);
+        }
+        base
+    };
     // Each cell's bounds, for a find's mark on it (`Presses::tint_found`).
     let place = |row: usize, position: usize, cell: Div| -> Div {
         match source {
@@ -432,10 +447,8 @@ pub(super) fn draw(
                 .group(CELL_GROUP)
                 .w(laid.widths[position])
                 .flex_none()
-                .when(laid.scrolls, |d| d.h(laid.heights[row] - HAIRLINE_WIDTH))
-                .when(!laid.scrolls, |d| {
-                    d.min_h(laid.heights[row] - HAIRLINE_WIDTH)
-                })
+                .when(laid.scrolls, |d| d.h(height(row) - HAIRLINE_WIDTH))
+                .when(!laid.scrolls, |d| d.min_h(height(row) - HAIRLINE_WIDTH))
                 .my(-XS)
                 .items_center()
                 .ty(role)
@@ -483,19 +496,29 @@ pub(super) fn draw(
                     .cloned()
                     .unwrap_or_default();
                 let recorder = recorder.clone();
+                let line = source.and_then(|(_, block)| block.rows.get(row).copied());
+                let start = grid
+                    .words(&editor.words, cell)
+                    .expect("explicit cell")
+                    .start;
                 let shown = body.child(text);
                 #[cfg(test)]
                 let shown = kit::shown_text(shown, &words);
                 root = root
                     .child(shown)
                     .child(super::source::position(move |bounds| {
-                        recorder.editable(super::source::Editable {
-                            bounds,
-                            cell,
-                            layout: layout.clone(),
-                            words: words.clone(),
-                            map: map.clone(),
-                        });
+                        let Some(line) = line else { return };
+                        recorder.editable(
+                            line,
+                            super::source::Editable {
+                                start: super::source::SourceByte(start),
+                                bounds,
+                                cell,
+                                layout: layout.clone(),
+                                words: words.clone(),
+                                map: map.clone(),
+                            },
+                        );
                     }));
             }
             if position == 0 {
@@ -561,12 +584,8 @@ pub(super) fn draw(
     let row = |row: usize, positions: std::ops::Range<usize>| -> Div {
         flex_row()
             .gap(TABLE_GAP)
-            .when(editing.is_none() || laid.scrolls, |d| {
-                d.h(laid.heights[row])
-            })
-            .when(editing.is_some() && !laid.scrolls, |d| {
-                d.min_h(laid.heights[row])
-            })
+            .when(editing.is_none() || laid.scrolls, |d| d.h(height(row)))
+            .when(editing.is_some() && !laid.scrolls, |d| d.min_h(height(row)))
             .py(XS)
             .border_b(HAIRLINE_WIDTH)
             .border_color(c.hairline)

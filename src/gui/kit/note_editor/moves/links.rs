@@ -263,7 +263,7 @@ impl PickerSource<LinkView> for Rows {
                     words: command.word().into(),
                     detail: Some(Detail::Words(
                         if matches!(command, Command::Table(_)) && found.len() > 1 {
-                            "3 × 3 · Type /4x3 to choose a size".into()
+                            "3 × 3 · Set size with /4x3".into()
                         } else {
                             command.hint()
                         },

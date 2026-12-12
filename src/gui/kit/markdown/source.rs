@@ -7,6 +7,7 @@ use gpui::{
     TextLayout, point, px, size,
 };
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -323,7 +324,7 @@ pub(super) struct Presses {
     /// The table cells drawn, by block, row and shown column: a find's match in a cell is marked
     /// on it (`tint_found`).
     cells: RefCell<Vec<CellHit>>,
-    editable: RefCell<Vec<Editable>>,
+    editable: RefCell<HashMap<SourceByte, Vec<Editable>>>,
     control: Cell<bool>,
     ignored: RefCell<Vec<Bounds<Pixels>>>,
     /// Which slots the frame placed, and where.
@@ -340,6 +341,7 @@ pub(super) struct Recorder {
 }
 
 pub(super) struct Editable {
+    pub start: SourceByte,
     pub bounds: Bounds<Pixels>,
     pub cell: splat_content_ui::note_editor::table::Cell,
     pub layout: TextLayout,
@@ -353,7 +355,10 @@ impl Presses {
         position: Point<Pixels>,
     ) -> Option<(splat_content_ui::note_editor::table::Cell, usize)> {
         let editable = self.editable.borrow();
-        let hit = editable.iter().find(|hit| hit.bounds.contains(&position))?;
+        let hit = editable
+            .values()
+            .flatten()
+            .find(|hit| hit.bounds.contains(&position))?;
         let at = if hit.words.is_empty() {
             0
         } else {
@@ -365,8 +370,13 @@ impl Presses {
 }
 
 impl Recorder {
-    pub fn editable(&self, hit: Editable) {
-        self.presses.editable.borrow_mut().push(hit)
+    pub fn editable(&self, line: SourceByte, hit: Editable) {
+        self.presses
+            .editable
+            .borrow_mut()
+            .entry(line)
+            .or_default()
+            .push(hit)
     }
     pub fn control<E: InteractiveElement>(&self, element: E) -> E {
         control(element, Some(&self.presses))
@@ -503,7 +513,7 @@ pub(super) struct DrawnRow {
 impl Hit {
     /// Its rows: a source line's or a block drawn as one give one row; words give a row per
     /// laid-out row.
-    fn rows(&self) -> Vec<DrawnRow> {
+    fn rows(&self, editable: Option<&HashMap<SourceByte, Vec<Editable>>>) -> Vec<DrawnRow> {
         let one = |start: SourceByte| {
             vec![DrawnRow {
                 top: self.bounds.top(),
@@ -513,7 +523,28 @@ impl Hit {
         };
         match &self.kind {
             HitKind::Block => one(self.range.start),
-            HitKind::Row(line, _) => one(line.start),
+            HitKind::Row(line, _) => {
+                let mut rows = one(line.start);
+                // An editable table row has a stop at each visible letter. Keep
+                // whole-row hits for dragging and selection painting.
+                if let Some(cells) = editable.and_then(|map| map.get(&line.start)) {
+                    let stops = &mut rows[0].stops;
+                    stops.clear();
+                    for cell in cells {
+                        if cell.words.is_empty() {
+                            stops.push((cell.start, cell.bounds.left() + crate::gui::theme::XS));
+                        } else {
+                            for row in word_rows(&cell.layout, &cell.words, &cell.map, line) {
+                                stops.extend(row.stops);
+                            }
+                        }
+                    }
+                    if stops.is_empty() {
+                        stops.push((line.start, self.bounds.left()));
+                    }
+                }
+                rows
+            }
             HitKind::Mark { stop: true } => one(self.range.start),
             HitKind::Mark { stop: false } => Vec::new(),
             HitKind::Words(layout, text, map) => word_rows(layout, text, map, &self.range),
@@ -646,8 +677,17 @@ impl Presses {
     }
 
     /// Every row of the drawn document in the last layout, top to bottom (rule V).
-    pub fn rows(&self) -> Vec<DrawnRow> {
-        let mut rows: Vec<DrawnRow> = self.hits.borrow().iter().flat_map(Hit::rows).collect();
+    pub fn rows(&self, stops: super::RowStops) -> Vec<DrawnRow> {
+        let editable = match stops {
+            super::RowStops::Selection => None,
+            super::RowStops::Navigation => Some(self.editable.borrow()),
+        };
+        let mut rows: Vec<DrawnRow> = self
+            .hits
+            .borrow()
+            .iter()
+            .flat_map(|hit| hit.rows(editable.as_deref()))
+            .collect();
         rows.sort_by(|a, b| f32::from(a.top).total_cmp(&f32::from(b.top)));
         rows
     }
@@ -699,7 +739,7 @@ impl Presses {
                 break;
             }
             let block = matches!(hit.kind, HitKind::Block);
-            for row in hit.rows() {
+            for row in hit.rows(Some(&self.editable.borrow())) {
                 let far = past(row.top, row.bottom);
                 if far >= -slack {
                     near = near.min(far);

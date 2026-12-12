@@ -10,7 +10,7 @@ columns. The first row holds the headings. The caret is in the first heading, re
 Tab moves across the headings and then into the first body row.
 
 Use the note's existing `/` picker. Add **Insert table** after **Generate NPC**, with the hint
-“3 × 3 · Type /4x3 to choose a size” Keep the other commands in their current
+“3 × 3 · Set size with /4x3”. Keep the other commands in their current
 order. Enter on a bare slash still ends the line.
 
 | Input | Picker result |
@@ -23,7 +23,8 @@ order. Enter on a bare slash still ends the line.
 Read rows first, then columns. Accept `x`, `X` and `×`. Keep the picker open through
 partial sizes. Show the dimensions in words as the DM types. A small grid in the result
 shows the shape with its header marked. Use the counts alone if the grid would not fit.
-The preview never changes the note. Check both counts and limit the table to 10,000 cells before allocating it. Never round or truncate the requested size.
+The preview never changes the note. Check both counts and limit the table to 10,000 cells
+before allocating it. Never round or truncate the requested size.
 
 Offer this block command only when it occupies a line of its own where ordinary Markdown
 can start a table. Keep the other slash commands available in prose and cells. A fraction,
@@ -43,8 +44,8 @@ Only that cell shows its Markdown. The other watches stay in place. To add a fou
 click anywhere on the strip below the table. Type its name in the new row.
 
 Keep the Reader's type, row rules and scroll position. Allow for the buttons when fitting
-columns. Draw a focus ring inside the active cell. Opening a cell keeps the column widths. Wrap longer text within its column as
-you type. Widen a column for a word that cannot fit. Fit the columns again when leaving
+columns. Draw a focus ring inside the active cell. Opening a cell keeps the column widths.
+Wrap longer text within its column as you type. Widen a column for a word that cannot fit. Fit the columns again when leaving
 the table. Keep the active cell in view.
 
 ## Add a row or column
@@ -67,7 +68,8 @@ between Second and Third. The top-left cell has two buttons side by side after i
 The last heading and last first-column cell give the same result as the matching strip.
 
 Show the buttons only while the pointer is inside their cell, including over a button.
-Keep the strips visible while the pointer is over the table or its controls, or a cell has keyboard focus. The bottom-right corner stays empty. A click must
+Keep the strips visible while the pointer is over the table or its controls, or a cell has keyboard focus.
+The bottom-right corner stays empty. A click must
 start and end on the same control. Dragging a selection across a control inserts nothing.
 Read has no insertion controls.
 

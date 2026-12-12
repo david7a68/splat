@@ -708,10 +708,6 @@ gpui::actions!(
         /// Ctrl+Shift+] in a note: the folded section of the heading at the caret opens.
         OpenSection,
         TableMenu,
-        ColumnRight,
-        ColumnLeft,
-        RowBelow,
-        RowAbove,
     ]
 );
 
@@ -723,10 +719,7 @@ pub enum NoteKeyAct {
     Nest,
     Unnest,
     TableMenu,
-    ColumnRight,
-    ColumnLeft,
-    RowBelow,
-    RowAbove,
+    Insert,
 }
 
 /// The key context of a note editor, its words and its text area.
@@ -735,24 +728,9 @@ const NOTE_EDITOR: &str = "NoteEditor";
 /// A note's own keys (the context `NoteEditor`), as the Keys panel lists them.
 pub const KEYS: &[super::KeyRow<NoteKeyAct>] = &[
     super::KeyRow {
-        action: NoteKeyAct::RowAbove,
-        chords: &[super::Chord::CtrlAlt("up")],
-        words: "Insert a row above in a table",
-    },
-    super::KeyRow {
-        action: NoteKeyAct::RowBelow,
-        chords: &[super::Chord::CtrlAlt("down")],
-        words: "Insert a row below in a table",
-    },
-    super::KeyRow {
-        action: NoteKeyAct::ColumnLeft,
-        chords: &[super::Chord::CtrlAlt("left")],
-        words: "Insert a column to the left in a table",
-    },
-    super::KeyRow {
-        action: NoteKeyAct::ColumnRight,
-        chords: &[super::Chord::CtrlAlt("right")],
-        words: "Insert a column to the right in a table",
+        action: NoteKeyAct::Insert,
+        chords: &[super::Chord::CtrlAltArrows],
+        words: "Insert a table row or column in that direction",
     },
     super::KeyRow {
         action: NoteKeyAct::TableMenu,
@@ -772,7 +750,7 @@ pub const KEYS: &[super::KeyRow<NoteKeyAct>] = &[
     super::KeyRow {
         action: NoteKeyAct::Nest,
         chords: &[super::Chord::Plain("tab"), super::Chord::Ctrl("]")],
-        words: "In a list item: nest it under the item above (Escape, then Tab, moves on)",
+        words: "Nest a list item. Escape then Tab leaves the note.",
     },
     super::KeyRow {
         action: NoteKeyAct::Unnest,
@@ -788,10 +766,8 @@ pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
         KEYS,
         |key| {
             let action: Box<dyn Action> = match key {
-                NoteKeyAct::RowAbove => Box::new(RowAbove),
-                NoteKeyAct::RowBelow => Box::new(RowBelow),
-                NoteKeyAct::ColumnLeft => Box::new(ColumnLeft),
-                NoteKeyAct::ColumnRight => Box::new(ColumnRight),
+                // The note reads the arrow to choose the insertion direction.
+                NoteKeyAct::Insert => return Vec::new(),
                 NoteKeyAct::TableMenu => Box::new(TableMenu),
                 NoteKeyAct::Fold => Box::new(FoldSection),
                 NoteKeyAct::Open => Box::new(OpenSection),

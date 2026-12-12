@@ -755,7 +755,23 @@ impl Pair {
                     model.source().to_owned(),
                     model.seat(),
                     model.selection().map(|selection| {
-                        splat_content_ui::note_editor::seat(model.source(), selection)
+                        let block = splat_content_ui::note_editor::seat(model.source(), selection);
+                        if let Some(cell) = model.active_cell() {
+                            let table = model.table_at(block.start().get()).expect("cell in table");
+                            let words = table.words(model.source(), cell).expect("explicit cell");
+                            assert!(
+                                words.start <= selection.range().start
+                                    && selection.range().end <= words.end
+                            );
+                            let mut fresh =
+                                splat_content_ui::note_editor::NoteModel::new(model.source());
+                            fresh.set_selection(selection);
+                            fresh.resume_cell();
+                            assert_eq!(fresh.active_cell(), Some(cell));
+                            fresh.seat().expect("seat for the selected cell")
+                        } else {
+                            block
+                        }
                     }),
                 )
             });
@@ -10875,5 +10891,26 @@ fn table_cells_in_a_note_with_the_mouse() {
         shell.press("shift-f10");
         shell.click("Edit table as source");
         assert_eq!(active(&mut shell), None);
+
+        // The fixed column and the scrolling columns must grow together when the
+        // Markdown behind a short link wraps to several lines in the text area.
+        let wide = format!(
+            "Tonight\n\n| Post | {} |\n| --- | --- |\n| [Gate](https://example.org/long/destination/behind/a/short/label) | East |\n| Next | West |",
+            "Destination".repeat(20)
+        );
+        pair.reset_note_at(&mut shell, &wide, 0);
+        shell.settle();
+        let gate = at(&mut shell, "Gate");
+        shell.click_at(gate);
+        shell.press("end");
+        shell.settle();
+        shell.capture(&format!("note-table__05-wide__{width}x800"));
+        assert_eq!(active(&mut shell), Some((1, 0)));
+        let caret = shell.update(|_, _, cx| pair.note.drawn_caret(cx).expect("link caret"));
+        let next = shell.text_bounds(|s| s == "Next").expect("next row");
+        let west = shell.text_bounds(|s| s == "West").expect("scrolling row");
+        assert_eq!(next.top(), west.top(), "both halves of the row line up");
+        assert!(caret.bottom() <= next.top(), "link fits above the next row");
+        assert_eq!(pair.note_words.borrow().as_str(), wide);
     }
 }

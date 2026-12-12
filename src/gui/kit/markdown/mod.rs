@@ -320,13 +320,24 @@ impl SourceProbe {
         })
     }
 
-    /// Every row of the drawn document in the last layout, top to bottom.
-    pub fn rows(&self) -> Vec<DrawnRow> {
+    /// A cross-block selection covers whole table rows. Vertical navigation also
+    /// needs the individual caret positions inside those rows.
+    pub fn rows(&self, stops: RowStops) -> Vec<DrawnRow> {
         let Some(presses) = self.0.borrow().clone() else {
             return Vec::new();
         };
-        presses.rows().into_iter().map(DrawnRow::from).collect()
+        presses
+            .rows(stops)
+            .into_iter()
+            .map(DrawnRow::from)
+            .collect()
     }
+}
+
+#[derive(Clone, Copy)]
+pub enum RowStops {
+    Selection,
+    Navigation,
 }
 
 /// One row of the drawn document (rule V: a vertical move goes to the next row of the one
