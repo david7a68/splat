@@ -68,7 +68,10 @@ impl NoteState {
                 state.update(cx, |state, cx| state.fold_press(line, open, window, cx));
             }),
             on_open: Rc::new(move |bytes, window, cx| {
-                opens.update(cx, |state, cx| state.open_at(bytes, window, cx));
+                let opens = opens.clone();
+                window.defer(cx, move |window, cx| {
+                    opens.update(cx, |state, cx| state.open_at(bytes, window, cx));
+                });
             }),
         }
     }

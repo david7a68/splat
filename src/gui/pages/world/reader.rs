@@ -2016,7 +2016,7 @@ impl ReadNote {
             self.hidden = Some((revision, hidden.clone()));
             hidden
         });
-        kit::markdown::HeadingFolds::read(&self.snapshot, hidden, false, |byte| byte)
+        kit::markdown::ReadSections::new(self.snapshot.clone()).part(hidden, false, |byte| byte)
     }
 }
 

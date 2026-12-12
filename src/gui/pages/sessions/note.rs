@@ -8,7 +8,7 @@
 use super::NoteView;
 use super::with_plan;
 use crate::gui::{SplatRoot, kit, theme};
-use crate::sessions::page::gpui_facade::{ReadPart, ReadPlace, ReadView};
+use crate::sessions::page::gpui_facade::{LineAt, ReadPart, ReadPlace, ReadView};
 use gpui::{
     AnyElement, App, Context, ElementId, InputHandler as _, InteractiveElement, IntoElement,
     ParentElement, SharedString, Styled, Window, div,
@@ -776,6 +776,53 @@ enum PartFold {
 }
 
 impl PartFold {
+    /// Map the draft's ranges to a single part. Only nonblank lines have
+    /// source positions. Each text part has at least one such line.
+    fn text(
+        lines: &[LineAt],
+        len: usize,
+        hidden: &[&splat_content_ui::note_editor::folds::Fold],
+    ) -> Self {
+        use crate::design::memo::Revised;
+        use std::rc::Rc;
+        let start = lines[0].note;
+        let last = lines[lines.len() - 1].note;
+        if let Some(fold) = hidden.first()
+            && fold.body.start <= start
+            && last < fold.body.end
+        {
+            // The first line may be in an unrelated child. Open only
+            // this parent and let the visible part find the exact match.
+            return PartFold::Hidden(fold.body.start);
+        }
+        let local = |at| {
+            if at < start {
+                return 0;
+            }
+            lines
+                .get(lines.partition_point(|line| line.note < at))
+                .map_or(len, |line| line.read)
+        };
+        let ranges = hidden
+            .iter()
+            .take_while(|fold| fold.line.start <= last)
+            .filter_map(|fold| {
+                // A heading removed with an empty section or the plan
+                // must not give its arrow state to the following line.
+                let line = if fold.line.start < start {
+                    0
+                } else {
+                    let at = lines
+                        .binary_search_by_key(&fold.line.start, |line| line.note)
+                        .ok()?;
+                    lines[at].read
+                };
+                Some((line, local(fold.body.start)..local(fold.body.end)))
+            })
+            .collect();
+        PartFold::Text(Rc::new(Revised::new(ranges)), Default::default())
+    }
+
     fn probe(&self) -> Option<&kit::markdown::SourceProbe> {
         match self {
             Self::Text(_, probe) => Some(probe),
@@ -786,8 +833,6 @@ impl PartFold {
 
 impl ReadFolds {
     fn of<'a>(view: &ReadView, kept: &'a mut Option<Self>) -> &'a Self {
-        use crate::design::memo::Revised;
-        use std::rc::Rc;
         view.snapshot.folds.update(|folds| {
             folds.follow(&view.snapshot);
             let key = (view.revision, folds.revision());
@@ -818,42 +863,7 @@ impl ReadFolds {
                             };
                         }
                     };
-                    let start = lines[0].note;
-                    let last = lines[lines.len() - 1].note;
-                    if let Some(fold) = from(start).first()
-                        && fold.body.start <= start
-                        && last < fold.body.end
-                    {
-                        // The first line may be in an unrelated child. Open only
-                        // this parent and let the visible part find the exact match.
-                        return PartFold::Hidden(fold.body.start);
-                    }
-                    let local = |at| {
-                        if at < start {
-                            return 0;
-                        }
-                        lines
-                            .get(lines.partition_point(|line| line.note < at))
-                            .map_or(words.len(), |line| line.read)
-                    };
-                    let ranges = from(start)
-                        .iter()
-                        .take_while(|fold| fold.line.start <= last)
-                        .filter_map(|fold| {
-                            // A heading removed with an empty section or the plan
-                            // must not give its arrow state to the following line.
-                            let line = if fold.line.start < start {
-                                0
-                            } else {
-                                let at = lines
-                                    .binary_search_by_key(&fold.line.start, |line| line.note)
-                                    .ok()?;
-                                lines[at].read
-                            };
-                            Some((line, local(fold.body.start)..local(fold.body.end)))
-                        })
-                        .collect();
-                    PartFold::Text(Rc::new(Revised::new(ranges)), Default::default())
+                    PartFold::text(lines, words.len(), from(lines[0].note))
                 })
                 .collect();
             *kept = Some(Self {
@@ -907,7 +917,7 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
             .shown(root.app.sessions.gv_selected().as_ref());
         let read = Read {
             folds: ReadFolds::of(&view, &mut note.read_folds),
-            snapshot: view.snapshot,
+            sections: kit::markdown::ReadSections::new(view.snapshot),
             scroll: note.read_scroll.clone(),
             find: find.clone(),
             landing: (note.read_jump_part, note.read_jump.landing().clone()),
@@ -946,7 +956,7 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
 
 /// What each of Read's documents is drawn with.
 struct Read<'a> {
-    snapshot: Snapshot,
+    sections: kit::markdown::ReadSections,
     folds: &'a ReadFolds,
     scroll: gpui::ScrollHandle,
     find: kit::FindHandle,
@@ -984,13 +994,13 @@ fn parts(
                             .find(find)
                             .on_note(link);
                     let (hidden, probe) = match folded {
-                        PartFold::Hidden(at) => return Some(document.folded(&read.snapshot, *at)),
+                        PartFold::Hidden(at) => return Some(document.folded(&read.sections, *at)),
                         PartFold::Text(hidden, probe) => (hidden, probe),
                         PartFold::Inset => unreachable!("a text part is never an embed"),
                     };
-                    document = document.source_probe(probe).heading_folds(
-                        kit::markdown::HeadingFolds::read(
-                            &read.snapshot,
+                    document = document
+                        .source_probe(probe)
+                        .heading_folds(read.sections.part(
                             hidden.clone(),
                             at + 1 < count || summary_follows,
                             move |at| {
@@ -999,8 +1009,7 @@ fn parts(
                                     .saturating_sub(1)]
                                 .note
                             },
-                        ),
-                    );
+                        ));
                     if read.landing.0 == first + at {
                         document = document.lands(&read.landing.1);
                     }
@@ -1030,7 +1039,7 @@ fn parts(
                     .find(find)
                     .on_note(link);
                     if let PartFold::Hidden(at) = folded {
-                        return Some(document.folded(&read.snapshot, *at));
+                        return Some(document.folded(&read.sections, *at));
                     }
                     kit::markdown::embedded(
                         {

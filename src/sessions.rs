@@ -1448,7 +1448,9 @@ pub fn without_own_heading(body: &str, note: &Note) -> String {
     {
         lines.next();
     }
-    lines.collect::<String>().trim_start().to_owned()
+    // Leading spaces on the first nonblank line are Markdown. Keep the
+    // line's start so Read and Write use the same byte for its heading.
+    lines.skip_while(|line| line.trim().is_empty()).collect()
 }
 
 /// A note's headings with something under them, for reading. A template leaves headings the
@@ -5099,6 +5101,11 @@ mod tests {
         };
         let body = "# Session 2: Bridge\n\n2026-11-01, The Marches\n\n## What happened\n";
         assert_eq!(without_own_heading(body, &note), "## What happened\n");
+        let indented = body.replace("## What happened", "  ## What happened");
+        assert_eq!(
+            without_own_heading(&indented, &note),
+            "  ## What happened\n"
+        );
         // A heading the DM wrote stays, and so does a date line under it.
         let own = "# Our night\n\n2026-11-01\n";
         assert_eq!(without_own_heading(own, &note), own);

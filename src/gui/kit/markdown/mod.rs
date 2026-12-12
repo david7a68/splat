@@ -1013,7 +1013,7 @@ pub(crate) struct HeadingFolds {
     pub continues: bool,
     pub on_press: OnHeadingFold,
     /// The find's matches or a jump's target in hidden rows: the folds that hold these bytes
-    /// open (asked after the frame, once for each set of matches and folds).
+    /// open after the frame.
     pub on_open: OnOpenFolds,
 }
 
@@ -1024,19 +1024,54 @@ impl HeadingFolds {
             .last()
             .is_some_and(|(_, body)| at < body.end)
     }
+}
 
-    /// Read uses the same owner as Write. The displayed bytes can differ from
-    /// the draft's, so each part maps a press or match back to the source line.
-    pub(crate) fn read(
-        snapshot: &Snapshot,
+/// All parts of one reader share a single batch of matches per frame.
+/// A query matching many folded embeds visits the fold list only once.
+#[derive(Clone)]
+pub(crate) struct ReadSections {
+    snapshot: Snapshot,
+    points: Rc<std::cell::RefCell<Vec<usize>>>,
+}
+
+impl ReadSections {
+    pub(crate) fn new(snapshot: Snapshot) -> Self {
+        Self {
+            snapshot,
+            points: Default::default(),
+        }
+    }
+
+    fn reveal(&self, bytes: impl IntoIterator<Item = usize>, window: &mut Window, cx: &mut App) {
+        let mut pending = self.points.borrow_mut();
+        let first = pending.is_empty();
+        pending.extend(bytes);
+        if first && !pending.is_empty() {
+            let owner = self.clone();
+            window.defer(cx, move |window, _| {
+                let snapshot = owner.snapshot;
+                let len = snapshot.words.len();
+                if snapshot.folds.update(|folds| {
+                    folds.at() == Some(snapshot.revision)
+                        && folds.open_points(owner.points.take(), len, &(0..len))
+                }) {
+                    window.refresh();
+                }
+            });
+        }
+    }
+
+    /// A part maps each press and match back to a line of the draft.
+    pub(crate) fn part(
+        &self,
         hidden: HiddenSections,
         continues: bool,
         to_note: impl Fn(usize) -> usize + Clone + 'static,
-    ) -> Self {
-        let press = snapshot.clone();
+    ) -> HeadingFolds {
+        let press = self.snapshot.clone();
         let line_at = to_note.clone();
-        let search = snapshot.clone();
-        Self {
+        let search = self.clone();
+        HeadingFolds {
             hidden,
             continues,
             on_press: Rc::new(move |at, open, _, _| {
@@ -1051,20 +1086,10 @@ impl HeadingFolds {
                     }
                 });
             }),
-            on_open: Rc::new(move |bytes, window, _| {
-                reveal(&search, bytes.into_iter().map(&to_note), window);
+            on_open: Rc::new(move |bytes, window, cx| {
+                search.reveal(bytes.into_iter().map(&to_note), window, cx);
             }),
         }
-    }
-}
-
-/// Find and jumps can reach a part hidden by an earlier heading.
-fn reveal(snapshot: &Snapshot, bytes: impl Iterator<Item = usize>, window: &mut Window) {
-    let len = snapshot.words.len();
-    if snapshot.folds.update(|folds| {
-        folds.at() == Some(snapshot.revision) && folds.open_points(bytes.collect(), len, &(0..len))
-    }) {
-        window.refresh();
     }
 }
 
@@ -1665,8 +1690,7 @@ impl Markdown {
                 }
             }
             if !inside.is_empty() {
-                let on_open = folds.on_open.clone();
-                window.defer(cx, move |window, cx| on_open(inside, window, cx));
+                (folds.on_open)(inside, window, cx);
             }
         }
         hidden
@@ -1804,8 +1828,8 @@ impl Markdown {
 
     /// A complete session part under a heading in another part. Search the
     /// same prepared blocks as a visible reader, without drawing any controls.
-    pub(crate) fn folded(self, snapshot: &Snapshot, at: usize) -> AnyElement {
-        FoldedPart(self, snapshot.clone(), at).into_any_element()
+    pub(crate) fn folded(self, sections: &ReadSections, at: usize) -> AnyElement {
+        FoldedPart(self, sections.clone(), at).into_any_element()
     }
 
     /// The document's find parts, flattened: what its parent reports for it.
@@ -1831,11 +1855,11 @@ impl Markdown {
 /// Keep the reader under the same parent while hidden, so callout state
 /// survives closing the section. The placeholder takes no space in the column.
 #[derive(IntoElement)]
-struct FoldedPart(Markdown, Snapshot, usize);
+struct FoldedPart(Markdown, ReadSections, usize);
 
 impl RenderOnce for FoldedPart {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self(document, snapshot, at) = self;
+        let Self(document, sections, at) = self;
         if let Some(find) = &document.find
             && find.query().is_some()
         {
@@ -1847,9 +1871,7 @@ impl RenderOnce for FoldedPart {
                 find.report(&id, found, None, window, cx);
             }
             if matched {
-                window.defer(cx, move |window, _| {
-                    reveal(&snapshot, std::iter::once(at), window)
-                });
+                sections.reveal([at], window, cx);
             }
         } else {
             // Keep its controls without parsing or drawing the hidden words.
@@ -2231,10 +2253,7 @@ impl RenderOnce for Markdown {
                         .as_ref()
                         .map(|source| source.start)
                 });
-                let on_open = folds.on_open.clone();
-                window.defer(cx, move |window, cx| {
-                    on_open(at.into_iter().collect(), window, cx)
-                });
+                (folds.on_open)(at.into_iter().collect(), window, cx);
                 jump.opening = true;
             }
             jump
