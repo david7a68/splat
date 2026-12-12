@@ -4486,6 +4486,9 @@ footer of each pane that shows the events (the Timeline list, a session's plan);
 flag holds `Timeline.md` with `Edit in Obsidian` and `Show file`, and a second timeline file is a warning with its
 own file line; a flagged day keeps its Day icon and adds a muted `Small` word after the heading with a warning icon (`⚠ Written as Day 5`). Rail conflicts use warning Timeline changed on disk; write failures
 use error Timeline not saved. Run updates change only the Result line and never convert Timeline.
+The plan and the Timeline count a fight once in each session where it was played. Opening a fight
+to read it leaves those sessions unchanged. **Move it here** moves the whole fight to one session.
+Undo restores its previous sessions.
 
 Copied sessions say `<first file> and <second file> claim to be the same session.` They offer
 Make <file> a separate session with `Undo separate session`. The header names the clock (`Now: Day 1, 00:10`) only once a day sets it. Moved or deleted note drafts

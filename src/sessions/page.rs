@@ -4416,8 +4416,7 @@ impl Sessions {
             .iter_mut()
             .find(|event| event.run == Some(run))?;
         let before = event.clone();
-        event.set_own_session(Some(session));
-        event.continued_in = None;
+        event.move_run_to(session);
         book.touch();
         let open_run = self.open_run.clone();
         let name = open_run.as_ref().map_or("Fight", |(name, _)| name.as_str());
@@ -7880,11 +7879,12 @@ mod tests {
         let mut book = Book::default();
         book.add(Kind::Encounter, Some(old));
         book.events_mut()[0].run = Some(run);
-        book.events_mut()[0].continued_in = Some(new);
+        book.events_mut()[0].record_play(Some(new), 1);
+        book.events_mut()[0].record_play(Some(Uuid::from_u128(4)), 2);
         let before = book.events().to_vec();
         page.move_run_to_session(&mut book, run, new);
         assert_eq!(book.events()[0].own_session(), Some(new));
-        assert_eq!(book.events()[0].continued_in, None);
+        assert!(book.events()[0].sessions().eq([Some(new)]));
         // The act's result is kept in its store, owned by this campaign's page.
         assert!(page.moves.get(&page.page()).is_some());
         // The footer's own Undo, by its ticket. M0483: the Undo names the run it moves back.

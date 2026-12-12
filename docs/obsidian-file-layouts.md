@@ -128,6 +128,12 @@ Splat stores days and events in the Markdown body. The day ID goes in a
 `%% splat id=… %%` comment below its heading. The event ID goes at the end of
 its list item.
 
+For a fight, `session` is the first session. The `continued_in` field lists
+the other session IDs, separated by commas without spaces. A single ID
+already forms a list of one, so existing files need no rewrite. The value
+`none` means an empty list. The list on the Result line takes precedence
+over an older comment below it.
+
 ## Encounters and groups
 
 Saved encounters use a roster table. Encounter groups use a member table.
