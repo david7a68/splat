@@ -271,6 +271,7 @@ fn rows(run: &Run, wide: bool, cx: &mut Context<SplatRoot>) -> impl IntoElement 
                 div()
                     .flex_1()
                     .min_w_0()
+                    .when(wide, |name| name.max_w(roster::NAME_LIMIT))
                     .pl(theme::S)
                     .overflow_hidden()
                     .child(kit::label("PARTICIPANTS", run.state.participants.len())),
@@ -402,6 +403,7 @@ fn row(
         .justify_center()
         .flex_1()
         .min_w_0()
+        .when(wide, |name| name.max_w(roster::NAME_LIMIT))
         .min_h(Density::Scan.control())
         .px(theme::S)
         .cursor_pointer()

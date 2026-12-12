@@ -3185,8 +3185,10 @@ Bloodied and 0 HP visible. A row may grow to hold the words it needs. A disabled
 in the header. When linked rows differ, the disabled rows say Sync off. Keep sheet failures and conflicts
 visible until resolved. Fit a short fight to the available height and reduce the padding as the fight grows.
 When it no longer fits, scroll the roster independently of the card. Build only nearby rows.
-Give the live card the usual side panel width by default. On wide screens, leave the extra space for
-names, HP and conditions. The DM can still drag the splitter and keep that width.
+Give the live card the usual side panel width by default. In setup and live play, limit the wide
+name column to 432 px (24 times the regular name size). This keeps AC, PP and HP near the name
+even on a full 4K screen. Give the remaining room to conditions in play.
+The DM can still drag the splitter and keep that width.
 
 Setup reserves initiative, Absent and menu columns on the name line, centred on initiative. Only NPC rows
 reserve Roll, before initiative, so party names use that room and all initiative fields stay aligned. Reserve
@@ -3208,7 +3210,8 @@ including temporary HP. In a smaller space, HP and AC move under the name and PP
 An off Absent toggle in setup uses muted text and no fill, and keeps the frame's padding, so its icon and word keep one x on and off. Setup rows stay in place. Once all present rows
 have initiative, a muted ordinal follows each field, also while the last field has focus. It updates with
 totals or tie rulings, and the ready line
-names who goes first. Setup names its Undo action. Unread-row warnings sit below the setup header, in the notice place.
+names who goes first. Put Undo and Redo beside Add to fight below this line. Let the actions wrap
+as a group when space is short. Setup names its Undo action. Unread-row warnings sit below the setup header, in the notice place.
 Each setup row that came from an unread line marks it first on its detail line, in the warning tone: `⚠ Line 20 not
 read`. Their file actions follow on the same line when they fit. Begin combat says `Fix the unread row first.` below its blocked button; the
 row menu opens Correct. A setup row's menu says what each choice does: `Correct…`, `Heal…` and `Change NPC and roll
@@ -3316,6 +3319,7 @@ damage, Shift+Enter heals and T gives temporary HP. Condition opens the conditio
 Effect act on this participant. Return from the list or corrections to the same participant. The stat block
 or sheet scrolls between these controls and the dice. Keep a changed or missing snapshot notice visible.
 When Lookup or Notes takes the side column, keep the controls and compact actions under the roster.
+Allow the reason for refusing an amount to wrap across the available width.
 
 Pin Dice, Roll and the most recent standalone roll below the reader. Only a damage roll offers to copy
 its total to an empty Amount. A new roll clears a copied total and keeps a typed amount. Copying a total

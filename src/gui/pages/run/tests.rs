@@ -922,10 +922,26 @@ fn encounter_run_setup() {
     small.click("Log");
     assert_eq!(small.read_run(|run| run.panel), Panel::Log);
     drop(small);
-    let mut wide = Shell::sized("encounter-run-wide", Seed::Campaign, 1920.0, 1080.0);
-    start(&mut wide, "Encounters/Shrine of Cinders.md");
-    wide.capture("encounter-run__12-run-setup__1920x1080");
-    drop(wide);
+    for (w, h) in [(3840, 2160), (1920, 1080)] {
+        let mut wide = Shell::sized("encounter-run-wide", Seed::Campaign, w as f32, h as f32);
+        start(&mut wide, "Encounters/Shrine of Cinders.md");
+        if w == 3840 {
+            // A saved narrow panel leaves most of a full screen to the roster.
+            wide.update(|_, _, cx| {
+                crate::gui::kit::edge::set_column_width("run_setup_panel", Some(480.0), cx);
+                cx.notify();
+            });
+        }
+        wide.capture(&format!("encounter-run__12-run-setup__{w}x{h}"));
+        let setup = wide.expect_unclipped("Iselle Marrowind").size.width;
+        open_saved(&mut wide, RUN);
+        wide.capture(&format!("encounter-run__12e-live-columns__{w}x{h}"));
+        let live = wide.expect_unclipped("Name of Iselle Marrowind").size.width;
+        assert!(
+            setup.max(live) <= px(432.0),
+            "keep AC beside the names at {w} px, setup {setup:?}, live {live:?}"
+        );
+    }
     shell.click(&format!("Initiative score ({score})"));
     assert!(
         group(&mut shell).iter().all(|p| p.initiative == Some(score)
