@@ -115,27 +115,14 @@ impl BookView {
     }
 }
 
-/// The events' words for Search (`splat_content::matching::WordIndex`), so a search reads the
-/// events its words can match and not every event. It is made only when Search has words, and
-/// kept by the searched words themselves, not by the book's revision: at a new revision, one
-/// pass compares each event's searched texts with the kept ones (as the list's filter read
-/// them before), and an event whose words changed joins `changed`, whose events every search
-/// reads. So an edit of a title or of a field that is not searched makes nothing again. The
-/// index is made again only when the events were added, removed or moved, or more than
-/// `CHANGED_MOST` events changed.
+/// Timeline search updates the FTS rows whose lower-case fields changed.
 pub struct EventWords {
     /// The book's revision the kept texts were last compared at.
     seen: design::memo::Revision,
     /// Each event's searched texts, in lower case, as they are now.
     texts: Vec<[Box<str>; 5]>,
-    /// The index of the texts as they were when it was made.
-    words: splat_content::matching::WordIndex,
-    /// The events whose texts changed since the index was made, sorted.
-    changed: Vec<usize>,
+    words: splat_content::matching::LiteralIndex,
 }
-
-/// The most changed events a search reads beside the index's; past it, the index is made again.
-const CHANGED_MOST: usize = 64;
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -154,7 +141,7 @@ impl EventWords {
             .zip(days)
             .map(|(event, day)| searched_texts(event, *day).map(|text| text.to_lowercase().into()))
             .collect();
-        let words = splat_content::matching::WordIndex::new(texts.len(), |at, add| {
+        let words = splat_content::matching::LiteralIndex::new(texts.len(), |at, add| {
             for text in &texts[at] {
                 add(text);
             }
@@ -163,7 +150,6 @@ impl EventWords {
             seen: book.revision(),
             texts,
             words,
-            changed: Vec::new(),
         }
     }
 
@@ -195,23 +181,13 @@ impl EventWords {
                 .all(|(text, kept)| text.chars().flat_map(char::to_lowercase).eq(kept.chars()));
             if !same {
                 words.texts[at] = now.map(|text| text.to_lowercase().into());
-                if let Err(place) = words.changed.binary_search(&at) {
-                    words.changed.insert(place, at);
-                }
+                words.words.replace(at, |add| {
+                    for text in &words.texts[at] {
+                        add(text);
+                    }
+                });
             }
         }
-        if words.changed.len() > CHANGED_MOST {
-            *kept = Some(Self::make(book, days));
-        }
-    }
-
-    /// The events that can hold `words`: the index's, and every changed event.
-    fn candidates(&self, words: &str) -> Vec<usize> {
-        let mut found = self.words.holding_phrase(words);
-        found.extend_from_slice(&self.changed);
-        found.sort_unstable();
-        found.dedup();
-        found
     }
 }
 
@@ -280,7 +256,7 @@ impl ListView {
         // With words, only the events they can match; with none, every event the filters let
         // through, which is the list.
         let candidates = match event_words {
-            Some(event_words) if !words.is_empty() => event_words.candidates(&words),
+            Some(event_words) if !words.is_empty() => event_words.words.holding_phrase(&words),
             _ => (0..book.events().len()).collect(),
         };
         let rows = candidates

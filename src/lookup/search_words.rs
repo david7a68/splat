@@ -13,7 +13,7 @@ pub struct SearchWords {
 
 pub(in crate::lookup) struct Pending {
     pub generation: u64,
-    pub answer: std::sync::mpsc::Receiver<Vec<(usize, bool)>>,
+    pub answer: std::sync::mpsc::Receiver<(Vec<Hit>, bool)>,
     pub open_best: bool,
 }
 

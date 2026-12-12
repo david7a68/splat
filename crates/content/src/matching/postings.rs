@@ -8,7 +8,7 @@ use std::borrow::Cow;
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// How many document numbers were read out of postings on this thread: a test counts the
-    /// work, not the time. `Postings::read` is the one way to read them.
+    /// work of both FTS cursors and the scope and fact lists.
     pub static POSTINGS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -43,11 +43,17 @@ impl<'a> Postings<'a> {
         }
     }
 
-    /// These postings and `other`'s: the documents of either.
-    pub fn and(mut self, other: Postings<'a>) -> Self {
-        self.lists.extend(other.lists);
-        self.unordered |= other.unordered;
-        self
+    /// Stop a text search at the size of the narrowest available filter.
+    /// The caller checks both the words and the filter on the shorter list.
+    pub fn narrowest(
+        filters: impl IntoIterator<Item = Option<Self>>,
+        search: impl FnOnce(usize) -> Option<Vec<u32>>,
+    ) -> Option<Cow<'a, [u32]>> {
+        let filter = filters.into_iter().flatten().min_by_key(Self::bound);
+        let limit = filter.as_ref().map_or(usize::MAX, Self::bound);
+        search(limit)
+            .map(Cow::Owned)
+            .or_else(|| filter.map(|p| p.read()))
     }
 
     /// At least as many as the documents, from the lists' lengths only (a document in two lists

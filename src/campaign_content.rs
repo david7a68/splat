@@ -135,7 +135,7 @@ pub struct Snapshot {
     /// Each package's entry names, in its entry order, for the search (`view::entry_ids`): made
     /// with the snapshot, in the background load, so a search reads only the entries its words
     /// can match and a draw makes nothing. A reload makes a new snapshot, and them with it.
-    entry_words: std::collections::HashMap<Uuid, splat_content::matching::WordIndex>,
+    entry_words: std::collections::HashMap<Uuid, splat_content::matching::LiteralIndex>,
     /// What could open each chosen package's entries, as this load saw them (`Uses::members`).
     members: Vec<(Uuid, Arc<[UseTarget]>)>,
 }
@@ -300,8 +300,8 @@ impl Needed {
 fn entry_words(
     catalogue: &Catalogue,
     package: &crate::content_workspace::ModuleIndex,
-) -> splat_content::matching::WordIndex {
-    splat_content::matching::WordIndex::new(package.entries.len(), |at, add| {
+) -> splat_content::matching::LiteralIndex {
+    splat_content::matching::LiteralIndex::new(package.entries.len(), |at, add| {
         if let Some(entry) = catalogue.entries.get(&package.entries[at]) {
             #[cfg(any(test, feature = "test-support"))]
             view::NAMES_READ.with(|read| read.set(read.get() + 1));

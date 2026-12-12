@@ -4,7 +4,7 @@
 //! numbers) and never walk every note.
 //!
 //! - the readable text, ranked by the shared full-text index;
-//! - the words of each note's name, path and creature facts ([`WordIndex`]), for the search;
+//! - the words of each note's name, path and creature facts ([`SearchIndex`]), for the search;
 //! - the notes in the list's order (by name), and each note's row in it;
 //! - each scope's notes, with its section counts and its unreadable counts;
 //! - each scope's notes of each section, and its notes that cannot be read by the kind they seem
@@ -19,14 +19,14 @@
 //!
 //! [`LibraryIndex::find`] is the one search: it compares the sizes of the postings that can hold
 //! every match (the scope, the section, the filter's narrowest fact, the search's narrowest fact
-//! term, the documents its words can be in) before it reads any, reads only the smallest
-//! ([`Postings::read`]), and tests only its notes ([`note`]), with the list's one rule
+//! term). It stops the text search at that bound ([`Postings::narrowest`]) and tests only
+//! the shorter list of notes ([`note`]), with the list's one rule
 //! (`Note::search_rank` and the filters), so its matches and their order are the rule's. Its
 //! answer, [`Found`], is the only way the page gets the list's notes: a count, a row's note and a
 //! note's row.
 use super::{Loaded, Note, Scope, Section};
 use crate::matching::Postings;
-use crate::matching::{Typed, WordIndex, words};
+use crate::matching::{SearchIndex, Typed};
 use splat::content::creature_filter::{Choices, Counts, Facets, FactIndex, Filter, Query};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -209,7 +209,7 @@ fn texts(note: &Note, facets: Option<&Facets>, add: &mut dyn FnMut(&str)) {
 
 /// See the module's words.
 pub struct LibraryIndex {
-    words: WordIndex,
+    words: SearchIndex,
     bodies: Arc<std::sync::Mutex<crate::body_search::Bodies>>,
     facts: FactIndex,
     /// Each note's place, by its number.
@@ -396,7 +396,7 @@ impl LibraryIndex {
         let notes = &loaded.notes;
         read(notes.len());
         let facets = loaded.facets();
-        let words = WordIndex::new(notes.len(), |at, add| {
+        let words = SearchIndex::new(notes.len(), |at, add| {
             texts(&notes[at], facets[at].as_ref(), add);
         });
         let places: Vec<Place> = notes.iter().map(|note| Place::of(loaded, note)).collect();
@@ -535,13 +535,11 @@ impl LibraryIndex {
         old: Option<(&Note, Option<&Facets>)>,
         new: Option<(&Note, Option<&Facets>)>,
     ) {
-        let add_texts = |document: Option<(&Note, Option<&Facets>)>, add: &mut dyn FnMut(&str)| {
-            if let Some((note, facets)) = document {
+        self.words.replace(at, |add| {
+            if let Some((note, facets)) = new {
                 texts(note, facets, add);
             }
-        };
-        self.words
-            .apply(at, |add| add_texts(old, add), |add| add_texts(new, add));
+        });
         self.bodies.lock().unwrap().change(
             at,
             old.map(|(note, _)| note),
@@ -743,13 +741,23 @@ impl LibraryIndex {
         if let Some(facts) = self.facts.term_candidates(&parsed) {
             sources.push(facts);
         }
-        if let Some(words) = self.word_candidates(&parsed.words, &typed) {
-            sources.push(words);
-        }
-        let smallest = sources
-            .into_iter()
-            .min_by_key(Postings::bound)
-            .expect("the scope is a source");
+        let smallest = Postings::narrowest(sources.into_iter().map(Some), |limit| {
+            let mut found = self.words.matching(&typed, true, limit)?;
+            for section in every_section() {
+                if section.label().to_lowercase().contains(&parsed.words)
+                    && let Some(notes) = self.sections.get(&section)
+                {
+                    if found.len() + notes.len() >= limit {
+                        return None;
+                    }
+                    found.extend_from_slice(notes);
+                }
+            }
+            found.sort_unstable();
+            found.dedup();
+            Some(found)
+        })
+        .expect("the scope is a source");
         let facets = loaded.facets();
         let kept = |i: usize| {
             let place = &self.places[i];
@@ -758,7 +766,6 @@ impl LibraryIndex {
                 && kind.is_none_or(|kind| place.unread_kind == Some(kind))
         };
         let mut found: Vec<_> = smallest
-            .read()
             .iter()
             .filter_map(|&at| {
                 let i = at as usize;
@@ -820,29 +827,6 @@ impl LibraryIndex {
             (section, None) => notes.by_section.get(&section),
         };
         posting.cloned().unwrap_or_else(|| Arc::from([]))
-    }
-
-    /// The postings of the notes whose name, path, section or facts plain `words` can match
-    /// (`search_rank`), not read yet: those the words can match in the name, path and facts
-    /// ([`WordIndex::candidate_postings`]; for words of marks only, the notes with those marks,
-    /// as each word is looked for on its own), and the sections whose label holds the words.
-    /// None with no words.
-    fn word_candidates<'a>(&'a self, phrase: &str, typed: &Typed) -> Option<Postings<'a>> {
-        let mut found = self.words.candidate_postings(typed)?;
-        if words(phrase).next().is_none() {
-            let marks: String = phrase.chars().filter(|c| !c.is_whitespace()).collect();
-            if let Some(holding) = self.words.phrase_postings(&marks) {
-                found = found.and(holding);
-            }
-        }
-        for section in every_section() {
-            if section.label().to_lowercase().contains(phrase)
-                && let Some(notes) = self.sections.get(&section)
-            {
-                found = found.and(Postings::one(notes));
-            }
-        }
-        Some(found)
     }
 }
 
@@ -1652,8 +1636,8 @@ mod tests {
                 assert_eq!(current.len(), 3);
                 assert!(!job.busy());
             }
-            // A change of one note reads and splits into words only that note (its old and
-            // new words), and the next search finds it under its new name, reading only it: the
+            // A change of one note reads and splits into words only that note (its new
+            // words), and the next search finds it under its new name, reading only it: the
             // index followed the change, and nothing is built again.
             let at = loaded.notes.len() - 1;
             CHOICES_SORTED.set(0);
@@ -1690,8 +1674,8 @@ mod tests {
             );
             assert_eq!(
                 work,
-                (2, 2),
-                "one change reads one note and splits its old and new words; the search reads it"
+                (2, 1),
+                "one change splits only the new words and the search reads the changed note"
             );
             asked.push((work.0, work.1, found.len()));
             // A Remove reads and splits only the note that left and the last note, which takes
@@ -1715,7 +1699,7 @@ mod tests {
                 crate::matching::DOCUMENTS_TOKENISED.replace(0),
             );
             assert!(
-                work.0 <= 3 && work.1 <= 4,
+                work.0 <= 3 && work.1 <= 2,
                 "a Remove reads the moved note, and the search a few: {work:?} at {count}"
             );
             asked.push((work.0, work.1, found.len()));

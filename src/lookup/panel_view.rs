@@ -1,10 +1,7 @@
 //! Lookup's panel acts and reads, free of any toolkit, for the GPUI panel
 //! (`src/gui/pages/lookup/`).
 #![warn(deprecated)]
-use super::{
-    Hit, Landing, Lookup, Matches, RESULTS_LISTED, merge_hits, rows_shown, search_written,
-    typed_name,
-};
+use super::{Hit, Landing, Lookup, Matches, RESULTS_LISTED, rows_shown, typed_name};
 use crate::history::Step;
 use crate::world;
 use uuid::Uuid;
@@ -95,25 +92,21 @@ impl Lookup {
                 .is_none_or(|found| found.query != query)
         {
             if !query.is_empty()
-                && index.items.len() > crate::body_search::INLINE_LIMIT
+                && index.items.len() + self.written.len() > crate::body_search::INLINE_LIMIT
                 && let Some(ctx) = &self.search_context
             {
                 if self.query.pending.is_none() {
                     self.matches = None;
                     let words = query.clone();
+                    let written = self.written.clone();
                     self.query.pending = Some(search_words::Pending {
                         generation: index.generation(),
-                        answer: ctx.background(move || index.search_typos(&words)),
+                        answer: ctx.background(move || written.find(&index, &words)),
                         open_best: false,
                     });
                 }
             } else {
-                let entries = if query.is_empty() {
-                    Vec::new()
-                } else {
-                    index.search_typos(&query)
-                };
-                self.keep_matches(query.clone(), entries);
+                self.keep_matches(query.clone(), self.written.find(&index, &query));
             }
         }
         query
@@ -131,29 +124,20 @@ impl Lookup {
             self.query.pending = None;
             return;
         }
-        let entries = match job.answer.try_recv() {
+        let answer = match job.answer.try_recv() {
             Ok(hits) => hits,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => Vec::new(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => (Vec::new(), false),
         };
         let open_best = job.open_best;
         self.query.pending = None;
-        self.keep_matches(self.query.trim().to_lowercase(), entries);
+        self.keep_matches(self.query.trim().to_lowercase(), answer);
         if open_best {
             self.open_best();
         }
     }
 
-    fn keep_matches(&mut self, query: String, entries: Vec<(usize, bool)>) {
-        let index = self.index.as_ref().unwrap();
-        let hits = if query.is_empty() {
-            Vec::new()
-        } else {
-            merge_hits(&entries, &search_written(&self.written_search, &query))
-        };
-        let new_name = !query.is_empty()
-            && !index.names_exactly(&query)
-            && !self.written_search.has_title(&query);
+    fn keep_matches(&mut self, query: String, (hits, new_name): (Vec<Hit>, bool)) {
         self.matches = Some(Matches {
             made: super::next_made(),
             query: query.clone(),

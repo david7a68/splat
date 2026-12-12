@@ -189,7 +189,12 @@ fn encounter_list() {
     // from one index of the rows' names: a key tests only the names its words can be in, never
     // each of the 600 rows (200 encounters, 200 groups and 200 runs), and the frame after it,
     // with nothing changed, searches nothing.
-    let tested = || splat_content::matching::NAMES_TESTED.with(|tested| tested.replace(0));
+    let tested = || {
+        (
+            splat_content::matching::NAMES_TESTED.replace(0),
+            splat_content::matching::POSTINGS_READ.replace(0),
+        )
+    };
     shell.type_in("Search encounters, groups and runs by name", "group 1");
     // The search leaves no run, so Groups' heading is in view.
     shell.click_starting("Groups ");
@@ -199,11 +204,12 @@ fn encounter_list() {
     work();
     shell.type_text("9");
     let visited = work().visited;
-    let names = tested();
+    let (names, postings) = tested();
+    assert_eq!(names, 0, "the index answers without rereading names");
     assert!(
-        (1..=150).contains(&names),
-        "a key of the search tests the names its words can be in, not a quarter of the rows: \
-         {names} of 600"
+        (1..=150).contains(&postings),
+        "a key of the search reads only the matching postings: \
+         {postings} of 600"
     );
     // The rows the column lists, in view or not.
     let lists = |shell: &mut Shell, name: &str| {
@@ -231,7 +237,7 @@ fn encounter_list() {
     shell.frame_cost(1);
     assert_eq!(
         tested(),
-        0,
+        (0, 0),
         "a frame where nothing changed searches nothing"
     );
     // A quiet frame of the ledger makes only the blocks in view, measures no row, lists no

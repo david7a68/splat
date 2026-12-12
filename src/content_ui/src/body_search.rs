@@ -1,7 +1,7 @@
 //! A disposable full-text index for each source folder and the built-in books.
 //! Library and Lookup can hold different snapshots. Rows are immutable while
 //! either is open. Each snapshot maps only its own rows to its own positions.
-mod fts;
+use crate::matching::fts;
 
 /// A book-sized list can answer inline. Larger searches can return tens of
 /// thousands of postings for a single keystroke and run on a worker.
@@ -108,7 +108,7 @@ type Documents<'a> = Vec<(usize, &'a Entry)>;
 #[cfg(not(any(test, feature = "test-support")))]
 fn cache_path(root: Option<&Path>) -> Option<PathBuf> {
     let dirs = directories::ProjectDirs::from("", "", "splat")?;
-    let dir = dirs.cache_dir().join("search-v1");
+    let dir = dirs.cache_dir().join("search-v2");
     if root.is_some_and(|p| dir.starts_with(p)) {
         return None;
     }
@@ -184,6 +184,9 @@ impl Store {
         db.execute_batch(
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-8192;",
         )?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS docs(id INTEGER PRIMARY KEY, digest BLOB UNIQUE)",
+        )?;
         db.execute_batch(fts::SCHEMA)?;
         let mut store = Self {
             db,
@@ -214,7 +217,7 @@ impl Store {
                 tx.prepare_cached("INSERT INTO docs(digest) VALUES(?)")?
                     .execute([key.as_slice()])?;
                 let id = tx.last_insert_rowid();
-                fts::insert(&tx, id, &text)?;
+                fts::insert(&tx, id, &text, true)?;
                 if !first {
                     added.extend(words(&text).map(str::to_owned));
                 }
@@ -228,13 +231,9 @@ impl Store {
             for row in all.query_map([], |row| row.get::<_, i64>(0))? {
                 let id = row?;
                 if positions.range((id, 0)..=(id, usize::MAX)).next().is_none() {
-                    for sql in [
-                        "DELETE FROM terms WHERE rowid=?",
-                        "DELETE FROM literals WHERE rowid=?",
-                        "DELETE FROM docs WHERE id=?",
-                    ] {
-                        tx.prepare_cached(sql)?.execute([id])?;
-                    }
+                    fts::remove(&tx, id)?;
+                    tx.prepare_cached("DELETE FROM docs WHERE id=?")?
+                        .execute([id])?;
                 }
             }
         }
@@ -358,7 +357,6 @@ impl Bodies {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::matching::TextWords;
 
     fn entry(text: &str) -> Entry {
         let mut entry = content::definitions::entries()
@@ -409,7 +407,7 @@ mod tests {
         );
         let dir = tempfile::tempdir().unwrap();
         let bodies = Bodies::new(std::iter::once((3, Some(dir.path()), &note)));
-        let text = TextWords::new(prose(&note).to_lowercase());
+        let text = prose(&note).to_lowercase();
         for q in [
             "ink cloud",
             "grpaple",
