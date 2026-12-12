@@ -695,6 +695,9 @@ fn current_scene_keeps_rolls_with_their_session() {
         let rolled = result().expect("the first session shows its roll");
         assert!(rolled.contains("17"), "{rolled}");
         shell.capture(&format!("scene-rolls__01-rolled__{}", dims(window)));
+        // Enter cleared the field. Leave a different roll unfinished for the next visit.
+        shell.click("Your roll for Trip");
+        shell.type_text("12");
         shell.click("End play");
         new_session(&mut shell, "Downstream");
         shell.update_app(|app| app.sessions.gv_note_set(NOTE));
@@ -712,6 +715,10 @@ fn current_scene_keeps_rolls_with_their_session() {
         shell.update_and_notify(|root| root.app.sessions.select(Some(first)));
         shell.click("Play session");
         assert_eq!(result(), Some(rolled), "the first session keeps its result");
+        shell.click("Your roll for Trip");
+        shell.press("enter");
+        let submitted = result().expect("the first session keeps its typed roll");
+        assert!(submitted.contains("12"), "{submitted}");
         let bounds = tile_box(&mut shell, "book");
         let table = shell.expect_bounds(markdown::TABLE, "the scene table");
         assert!(
