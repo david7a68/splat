@@ -413,7 +413,7 @@ fn details(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                 let noun = if words == 1 { "word" } else { "words" };
                 let menu = kit::MenuButton::icon(
                     "session-outline",
-                    kit::IconButton::new("session-outline-button", icons::OUTLINE, "Outline")
+                    kit::IconButton::new("session-outline-button", icons::DOCUMENT, "Outline")
                         .hint("Outline and word count"),
                 )
                 .heading(format!(

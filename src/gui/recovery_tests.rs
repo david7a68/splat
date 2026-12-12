@@ -11,7 +11,7 @@ use std::time::Duration;
 #[test]
 fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     use super::pages::{
-        lookup::tests::{reload, world_entry},
+        lookup::tests::world_entry,
         sessions::tests::{new_session, session_file},
     };
 
@@ -54,7 +54,7 @@ fn an_unfinished_session_survives_quit_and_close_until_cancel() {
     let before = std::fs::read(&file).unwrap();
     let show = |shell: &mut Shell, id| {
         shell.show_page(crate::Page::World);
-        reload(shell, id);
+        shell.reload_index(Some(id));
         shell.update_and_notify(|root| root.app.world_page.press_note(id));
     };
     for (id, words) in [(ira, "[[Ira]] owes a chart."), (esen, "[[Esen]] waits.")] {

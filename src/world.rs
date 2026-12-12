@@ -2191,7 +2191,7 @@ fn set_value(
     let mut after = fields::patch(text, key, stored)?;
     if let Some(stamp) = stamp.filter(|_| matches!(key, "in" | "home" | "part_of" | "status")) {
         let words = log_words(index, key, before.as_ref(), shown);
-        after = lines::add_log(&after, &format!("{stamp}: {words}"));
+        after = lines::add_log(&after, &format!("{stamp}: {words}"))?;
     }
     Ok(ValueSet {
         before,
@@ -4385,7 +4385,7 @@ impl Reader {
                     .map(|field| &field.source)
                 {
                     Some(LogSource::Reminder(reminder)) => reminder.record(before, &line),
-                    _ => Ok(lines::add_log(before, &line)),
+                    _ => lines::add_log(before, &line),
                 },
             )?;
             written.change(

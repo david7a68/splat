@@ -385,6 +385,12 @@ fn list_tools(mut shell: Shell, size: &str) {
     }
     // The filter: Status: Missing keeps the missing keeper only.
     shell.click_through(&["Filter notes", "Status"]);
+    let status = shell.expect_bounds("Status", "the open filter");
+    let search = shell.expect_bounds("Search the world", "the World list");
+    assert!(
+        status.right() <= search.right() - crate::gui::theme::SCROLL_BAR_WIDTH,
+        "the filter must stay clear of the list's scroll bar and splitter"
+    );
     shell.capture(&format!("world-list__02-filter-menu__{size}"));
     shell.click("Filter Status: Missing");
     // Escape closes the open fact, then the menu.
@@ -4908,7 +4914,7 @@ fn world_continuity() {
             "the promise travelled"
         );
         shell.show_page(Page::World);
-        reload(&mut shell, Some(hall));
+        shell.reload_index(Some(hall));
         let show = |shell: &mut Shell, id| {
             shell.update_and_notify(|root| root.app.world_page.press_note(id));
             shell.settle();
@@ -5025,7 +5031,7 @@ fn world_continuity() {
             saved.contains("A gull stole the key.") && saved.contains(&format!("- [x] {task}")),
             "completion keeps the live draft: {saved}"
         );
-        reload(&mut shell, None);
+        shell.reload_index(None);
         for id in [keeper, pilot] {
             show(&mut shell, id);
             shell.expect_no_target(complete, "the old promise stays behind");
@@ -5047,7 +5053,7 @@ fn world_continuity() {
         shell.click("Add to Log");
         shell.insert_text("[[Ira]] heard from [[Esen]] that the lantern is gone.");
         shell.press("enter");
-        reload(&mut shell, None);
+        shell.reload_index(None);
         show(&mut shell, keeper);
         assert!(
             shell.read_app(|app| {
@@ -5114,7 +5120,7 @@ fn world_continuity() {
                 .contains("- [x] Who owns the light? The pilots do."),
             "the answer stays on its own task"
         );
-        reload(&mut shell, None);
+        shell.reload_index(None);
         shell.click_starting("Undo answer");
         assert!(
             std::fs::read_to_string(&hall_file)
@@ -5161,7 +5167,7 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
         );
         let path = shell.campaign().path.join(file);
         shell.show_page(Page::World);
-        reload(&mut shell, Some(story));
+        shell.reload_index(Some(story));
         shell.click("Storylines");
         shell.settle();
         assert_eq!(
@@ -5173,7 +5179,7 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
         shell.click("Change status");
         shell.capture(&format!("storylines__02-status__{width}x{height}"));
         shell.click("Set aside");
-        until(&mut shell, "status changed", |root| {
+        shell.wait_until("status changed", |root| {
             root.app.lookup.index().is_some_and(|i| {
                 crate::world::status(&i.items[i.position(story).unwrap()].entry) == "set aside"
             })
@@ -5184,7 +5190,7 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
         shell.click("Storyline…");
         shell.type_text("The debt");
         shell.click("Create storyline");
-        until(&mut shell, "the new lead opens", |root| {
+        shell.wait_until("the new lead opens", |root| {
             let Some(id) = root.app.world_page.selected() else {
                 return false;
             };
@@ -5217,7 +5223,7 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
             after.contains("The judge left. · [[Court]]") && !after.contains("might warn"),
             "recorded outcome replaces the cue: {after}"
         );
-        until(&mut shell, "the reminder leaves the place", |root| {
+        shell.wait_until("the reminder leaves the place", |root| {
             root.app
                 .lookup
                 .index()
@@ -5226,7 +5232,7 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
         shell.click("Undo add Log line");
         shell.settle();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
-        until(&mut shell, "Undo restored the cue", |root| {
+        shell.wait_until("Undo restored the cue", |root| {
             root.app
                 .lookup
                 .index()
@@ -5250,7 +5256,7 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
                 .contains("An old answer.")
         );
         shell.click("Undo add Log line");
-        until(&mut shell, "the cue returns after Undo", |root| {
+        shell.wait_until("the cue returns after Undo", |root| {
             root.app
                 .lookup
                 .index()

@@ -346,7 +346,7 @@ fn line(
 
 /// Hide comments before splitting a note into headings, list items and paragraphs.
 /// Questions still need the exact source line. The Log needs the original byte offsets.
-fn visible(body: &str) -> std::borrow::Cow<'_, str> {
+pub(super) fn visible(body: &str) -> std::borrow::Cow<'_, str> {
     let comments = crate::note_editor::comments::comments(body);
     if comments.is_empty() {
         return body.into();
@@ -495,15 +495,12 @@ pub(super) fn log_range(file: &str) -> Option<std::ops::Range<usize>> {
     // The level of the last Log heading, and where its section ends.
     let mut log = None;
     let mut end = file.len();
-    let mut at = 0;
-    // Front matter can hold a `#` comment, which is not a heading.
-    let mut front = file.starts_with("---");
-    let visible = visible(file);
-    for (number, line) in visible.split_inclusive('\n').enumerate() {
+    let (front, body) = crate::session_notes::split_note(file).unwrap_or(("", file));
+    let mut at = front.len();
+    let visible = visible(body);
+    for line in visible.split_inclusive('\n') {
         let text = line.trim();
-        if front {
-            front = number == 0 || text != "---";
-        } else if text.starts_with("```") || text.starts_with("~~~") {
+        if text.starts_with("```") || text.starts_with("~~~") {
             fence = !fence;
         } else if !fence && let Some((level, heading)) = heading_words(text) {
             // The Log ends at the next heading of its own level or above.
@@ -522,10 +519,20 @@ pub(super) fn log_range(file: &str) -> Option<std::ops::Range<usize>> {
 
 /// A file with one more line in its Log. The Log is the last heading unless the DM put it
 /// elsewhere, and Splat makes it when the note has none.
-pub fn add_log(file: &str, words: &str) -> String {
+pub fn add_log(file: &str, words: &str) -> Result<String, String> {
     let newline = if file.contains("\r\n") { "\r\n" } else { "\n" };
     let entry = format!("- {words}{newline}");
-    match log_range(file) {
+    let log = log_range(file);
+    let at = log.as_ref().map_or(file.len(), |range| range.end);
+    if file.contains("%%") {
+        let body = crate::session_notes::split_note(file).map_or(file, |(_, body)| body);
+        let offset = at - (file.len() - body.len());
+        // Include the next byte so a comment ending exactly at EOF stays closed.
+        if crate::note_editor::comments::Commented::of(&format!("{body}\n")).holds(offset) {
+            return Err("Close the unfinished comment with %% before adding to the Log.".into());
+        }
+    }
+    Ok(match log {
         Some(std::ops::Range { end, .. }) => {
             let kept = file[..end].trim_end();
             let rest = &file[end..];
@@ -550,7 +557,7 @@ pub fn add_log(file: &str, words: &str) -> String {
             let kept = file.trim_end();
             format!("{kept}{newline}{newline}## {LOG}{newline}{newline}{entry}")
         }
-    }
+    })
 }
 
 /// What the subject is: the first paragraph, when the note starts with one.
@@ -652,12 +659,12 @@ mod tests {
         // A new line goes after the Log's own headings, and the next section stays below.
         let file = "---\n# a comment\n---\n# Hob\n\n## **Log**\n\n### Day 2\n\n- Burned.\n\n## Notes\n\n- Cold.\n";
         assert_eq!(
-            add_log(file, "Rebuilt."),
+            add_log(file, "Rebuilt.").unwrap(),
             "---\n# a comment\n---\n# Hob\n\n## **Log**\n\n### Day 2\n\n- Burned.\n- Rebuilt.\n\n## Notes\n\n- Cold.\n"
         );
         let hidden = "# Hob\n\n%% Previous notes\n## Log\n- Private.\n%%\n";
         assert_eq!(
-            add_log(hidden, "Rebuilt."),
+            add_log(hidden, "Rebuilt.").unwrap(),
             format!("{hidden}\n## Log\n\n- Rebuilt.\n")
         );
     }
@@ -684,12 +691,13 @@ mod tests {
         let made = add_log(
             "---\na: 1\n---\n\n# Hob\n\nGoblin.\n",
             "[[Session 1]], Day 1: Status alive → dead.",
-        );
+        )
+        .unwrap();
         assert_eq!(
             made,
             "---\na: 1\n---\n\n# Hob\n\nGoblin.\n\n## Log\n\n- [[Session 1]], Day 1: Status alive → dead.\n"
         );
-        let second = add_log(&made, "[[Session 2]]: Status dead → risen.");
+        let second = add_log(&made, "[[Session 2]]: Status dead → risen.").unwrap();
         assert!(
             second.ends_with("dead.\n- [[Session 2]]: Status dead → risen.\n"),
             "{second}"
@@ -697,7 +705,7 @@ mod tests {
         // A Log the DM put in the middle keeps the heading after it, and code holds no heading.
         let middle = "# Hob\n\n## Log\n\n- One.\n\n```\n## Log\n```\n\n## Notes\n\nKeep.\n";
         assert_eq!(
-            add_log(middle, "Two."),
+            add_log(middle, "Two.").unwrap(),
             "# Hob\n\n## Log\n\n- One.\n\n```\n## Log\n```\n- Two.\n\n## Notes\n\nKeep.\n"
         );
         let found = lines(&second, "Hob");
@@ -709,7 +717,7 @@ mod tests {
                 == 2
         );
         assert_eq!(
-            add_log("# Hob\r\n", "One."),
+            add_log("# Hob\r\n", "One.").unwrap(),
             "# Hob\r\n\r\n## Log\r\n\r\n- One.\r\n"
         );
     }

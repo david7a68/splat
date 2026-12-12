@@ -412,7 +412,8 @@ pub fn decide_file(
     }
     let mut decided = crate::session_notes::ticked(question, true);
     if !answer.is_empty() {
-        let end = decided.trim_end();
+        let visible = super::lines::visible(&decided);
+        let end = visible.trim_end();
         let end = crate::note_draft::headings::block_id_start(end)
             .map_or(end.len(), |at| end[..at].trim_end().len());
         decided.insert_str(end, &format!(" {answer}"));
@@ -609,6 +610,17 @@ mod tests {
         assert_eq!(decide_file(body, at, short, "The guild.", true), None);
         let extended = "- [x] Who pays Rook The guild.\n  to open the gate?\n";
         assert_eq!(decide_file(extended, at, short, "The guild.", false), None);
+        let private = "- [ ] Who pays Rook? ^rook %% private\nMore details\n%%\n";
+        let first = private.lines().next().unwrap();
+        let saved = decide_file(private, 0, first, "The guild.", true).unwrap();
+        assert_eq!(
+            saved,
+            "- [x] Who pays Rook? The guild. ^rook %% private\nMore details\n%%\n"
+        );
+        assert_eq!(
+            decide_file(&saved, 0, first, "The guild.", false).as_deref(),
+            Some(private)
+        );
         let body = body.replace("gate?", "gate? ^gate");
         let question = question.replace("gate?", "gate? ^gate");
         let answered = decide_file(&body, at, &question, "The guild.", true).unwrap();

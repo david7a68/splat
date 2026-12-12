@@ -2296,6 +2296,7 @@ fn related(
         _ => cache.insert(Connections::new(item, index)),
     };
     let facts = view.visible.clone();
+    let mut empty = view.count == 0 && facts.recent.is_empty();
     let mut column = kit::v_flex().max_w(theme::READER_MEASURE);
     if view.count > 1 {
         let page = view.page;
@@ -2372,6 +2373,7 @@ fn related(
         {
             let questions = checks.questions.on(at);
             if !questions.is_empty() {
+                empty = false;
                 column = column.child(kit::heading(kit::Heading::Section("Open questions"), false));
                 for (at, question) in questions.iter().take(8).enumerate() {
                     column = column.child(kit::body_text(question.words.clone()));
@@ -2396,7 +2398,15 @@ fn related(
                 }
             }
         }
-        column = column.children(super::threads::render(root, item, index, cx));
+        if let Some(threads) = super::threads::render(root, item, index, cx) {
+            empty = false;
+            column = column.child(threads);
+        }
+    }
+    if empty && host == Host::World && root.pages.world.separate_connections {
+        return kit::secondary_text("No connections yet.")
+            .pt(theme::S)
+            .into_any_element();
     }
     if !facts.recent.is_empty() {
         column = column.child(kit::heading(kit::Heading::Section("Recent play"), false));

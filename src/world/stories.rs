@@ -53,7 +53,7 @@ impl Reminder {
         }
         let mut after = before.to_owned();
         after.replace_range(self.range.clone(), "");
-        Ok(lines::add_log(&after, &self.entry(outcome)))
+        lines::add_log(&after, &self.entry(outcome))
     }
 
     /// Recovery checks for the exact line the Log will contain after a save.
@@ -198,6 +198,12 @@ mod tests {
         assert!(updated.starts_with(&format!("{start}{end}")));
         assert!(updated.contains("No answer. · [[Places/Court|Court]]"));
         assert!(read(&updated).is_empty());
+        assert!(
+            found[0]
+                .record(&format!("{file}\n%% unfinished\n"), "Late")
+                .is_err(),
+            "recording must not clear the reminder if the outcome would be hidden"
+        );
         let nested = format!(
             "{start}- A list\n  - [[Court]]: Child.\n- Keep this.\n\n> - [[Court]]: Quoted.\n"
         );

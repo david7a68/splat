@@ -776,6 +776,11 @@ fn plan_scenes_and_their_fold() {
             })
         };
         assert_eq!(folded(&mut shell), None, "{name}: the scenes fit the plan");
+        // A lead wider than its slot lost its left edge to the plan's scroll mask.
+        shell.expect_unclipped("Open: Warden Ostrel");
+        shell.expect_unclipped("Done: The miller is the informer");
+        let fight = shell.target_starting("id:plan-fight-open-");
+        shell.expect_unclipped(&fight);
         shell.capture(&format!(
             "session-plan-scenes__01-scenes-in-the-plan__{name}"
         ));
@@ -8214,7 +8219,7 @@ fn planner_and_play_keep_different_places() {
 
 #[test]
 fn storylines_from_a_session_task_and_at_the_table() {
-    use crate::gui::pages::lookup::tests::{reload, world_entry};
+    use crate::gui::pages::lookup::tests::world_entry;
     for (width, height) in [(960, 1080), (1200, 800), (1920, 1080)] {
         let mut shell = Shell::sized("story-prep", Seed::Campaign, width as f32, height as f32);
         world_entry(&mut shell, "Places/Court.md", "Court", "location", "");
@@ -8230,7 +8235,7 @@ fn storylines_from_a_session_task_and_at_the_table() {
         text.push_str("\n## Reminders\n\n- [[Court]]: A clerk might warn the judge.\n- [[Court]]: Check the wax. ^wax\n");
         std::fs::write(&path, &text).unwrap();
         new_session_on_page(&mut shell, "The writ");
-        reload(&mut shell, story);
+        shell.reload_index(Some(story));
         let original = "## Garden\n\nGo to [[Court]].\n\n## River\n\nNo clerk. `[[Court]]` %% [[Court]] %%\n\n## Open threads\n\n- [ ] Return the lantern to [[Court]].  ^lamp-1\n";
         set_note(&mut shell, original);
         shell.click("Scene outline");

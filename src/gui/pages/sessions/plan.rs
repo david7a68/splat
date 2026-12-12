@@ -847,6 +847,9 @@ fn bridge_icon(kind: Kind) -> &'static str {
     crate::timeline::kind_icon(kind)
 }
 
+/// The lead holds a whole control at the scroll edge, including its hit area.
+const LEAD: Pixels = Density::Read.control();
+
 /// One row: a lead (chevron, box or icon), its title and second line, and its actions at the
 /// right; a rule under it.
 fn row_frame(
@@ -867,24 +870,23 @@ fn row_frame(
         .child(
             kit::flex_row()
                 .items_start()
-                .gap(S)
                 .child(
                     div()
-                        .w(theme::ICON_SLOT)
+                        .w(LEAD)
                         .flex_none()
                         .flex()
                         .justify_center()
                         .pt(XS)
                         .children(lead),
                 )
-                .child(div().flex_1().min_w_0().child(title))
+                .child(div().flex_1().min_w_0().mr(S).child(title))
                 .child(kit::h_flex().gap(S).flex_none().children(actions)),
         )
-        .children(second.map(|second| div().pl(theme::ICON_SLOT + S).child(second)))
+        .children(second.map(|second| div().pl(LEAD).child(second)))
         .children(details.map(|(details, (probes, at))| {
             // The open row's details, which the fold counts apart from the closed row.
             probed(
-                div().pl(theme::ICON_SLOT + S).pt(S).child(details),
+                div().pl(LEAD).pt(S).child(details),
                 probes,
                 move |probe, bounds| {
                     if let Some(details) = probe.details.get_mut(at) {
@@ -1467,8 +1469,8 @@ fn fight_block(
         }
         FightBlockView::Ended { cells, path, log } => (cells, path, log),
     };
-    // The details' room: the rows' width, less the row's lead and its gap.
-    let room = width.map_or(theme::FORM_WIDTH, |width| width - theme::ICON_SLOT - S);
+    // The details use the full row after the lead.
+    let room = width.map_or(theme::FORM_WIDTH, |width| width - LEAD);
     let words = |cell: &crate::sessions::page::gpui_facade::FightCell| {
         let known = |n: Option<i64>| n.map_or_else(|| "?".to_owned(), |n| n.to_string());
         (
@@ -1596,7 +1598,7 @@ fn fight_row(
     // every row).
     let with_party = match (&row.roster_with_party, width) {
         (Some(with_party), Some(width)) => {
-            let room = width - theme::ICON_SLOT - S;
+            let room = width - LEAD;
             let form: String = row
                 .difficulty
                 .iter()
@@ -1919,8 +1921,8 @@ fn log_keeps_rows(window: &Window, plain: &str, width: Option<Pixels>) -> bool {
     let Some(width) = width else {
         return false;
     };
-    // The words' room beside the action place: the row less its lead, and the gaps.
-    let room = width - theme::ICON_SLOT - S * 2.0;
+    // Leave room for the lead and the gap before the actions.
+    let room = width - LEAD - S;
     let menu = Density::Read.control();
     let log = measure::width(window, Type::Strong, "Add to Log") + S * 2.0;
     let breaks = |action: Pixels| measure::breaks(window, Type::Body, plain, room - action);

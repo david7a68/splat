@@ -399,6 +399,8 @@ pub(super) fn render(
     };
     kit::v_flex()
         .size_full()
+        .relative()
+        .child(kit::layer::room_start(theme::SCROLL_BAR_WIDTH))
         .child(
             // Clear beside the field while it holds words, as in Library and Lookup.
             kit::h_flex()
@@ -464,6 +466,7 @@ pub(super) fn render(
                 cx,
             )
         }))
+        .child(kit::layer::room_end())
         .into_any_element()
 }
 

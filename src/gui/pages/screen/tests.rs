@@ -2751,7 +2751,7 @@ fn entry_tile_links_open_in_lookup() {
         {"id":"other","col":6,"row":0,"cols":6,"rows":8,"tabs":[{"id":"due","kind":"due"}]}
     ]}]});
     write_screen(&mut shell, &same.to_string());
-    shell.wait_for_index();
+    shell.expect_index();
     shell.click("tab Setting");
     let link = link_at(&mut shell);
     shell.click_at(link);
