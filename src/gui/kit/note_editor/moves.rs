@@ -1175,16 +1175,13 @@ impl NoteState {
         if self.shown != Some(self.showing()) || !self.probe.settled() {
             return Answer::NotYet;
         }
-        let model = self.note.read();
-        match byte_at(
-            model,
+        byte_at(
+            self.note.read(),
             &self.probe,
             self.note.input().read(cx),
             (position, self.scroll.bounds()),
-        ) {
-            Some(hit) => Answer::At(hit),
-            None => Answer::Nothing,
-        }
+        )
+        .map_or(Answer::Nothing, Answer::At)
     }
 
     /// Whether `position` is in the open block's text area's text bounds (`input_bounds`): the
@@ -1735,8 +1732,7 @@ impl NoteState {
             Answer::At(_) | Answer::Nothing => Some(self.showing()),
             Answer::NotYet => None,
         };
-        let held = self.note.hold(answer.hit(), window, cx, |model| {
-            let head = answer.hit().and_then(|hit| model.carry(&hit.at));
+        let held = self.note.hold(answer.hit(), window, cx, |model, head| {
             hold_to(model, &grip, head)
         });
         if held.is_none() {
@@ -1804,12 +1800,9 @@ impl NoteState {
                 paints: paints + 1,
             };
         }
-        self.note.hold(answer.hit(), window, cx, |model| {
-            if let Answer::At(head) = answer
-                && let Some(head) = model.carry(&head.at)
-                && model.holding()
-            {
-                hold_to(model, &grip, Some(head));
+        self.note.hold(answer.hit(), window, cx, |model, head| {
+            if model.holding() && head.is_some() {
+                hold_to(model, &grip, head);
             }
         });
         self.end_hold(window, cx);
@@ -2641,33 +2634,20 @@ fn press_grip(
         2 => Some(SelectionUnit::Word),
         _ => Some(SelectionUnit::Line),
     };
-    let grip = if let Some(unit) = unit {
-        match unit_range(unit, model, at) {
-            Some(range) => Grip {
-                selection: model.select(range, false),
-                unit: Some(unit),
-            },
-            None => Grip {
-                selection: model.caret(at.get()),
-                unit: None,
-            },
-        }
-    } else {
-        let selection = if shift {
+    let (selection, unit) = match unit {
+        Some(unit) => match unit_range(unit, model, at) {
+            Some(range) => (model.select(range, false), Some(unit)),
+            None => (model.caret(at.get()), None),
+        },
+        None if shift => {
             let anchor = model
                 .selection()
                 .map_or(model.window().start(), |s| s.anchor);
-            let (anchor, head) = (anchor.get(), at.get());
-            model.select(anchor.min(head)..anchor.max(head), head < anchor)
-        } else {
-            model.caret(at.get())
-        };
-        Grip {
-            selection,
-            unit: None,
+            (Selection { anchor, head: at }, None)
         }
+        None => (model.caret(at.get()), None),
     };
-    Some((model.stamp(grip), model.stamp(at)))
+    Some((model.stamp(Grip { selection, unit }), model.stamp(at)))
 }
 
 /// The hold a drag makes from its press's selection (`grip`): the model's held selection (the
@@ -2684,12 +2664,14 @@ fn hold_to(model: &mut NoteModel, grip: &Stamped<Grip>, head: Option<NoteByte>) 
     let selection = match head {
         None => held,
         Some(head) => {
-            let original = grip.unit.map(|_| grip.selection.range());
-            let offset = match grip.unit {
-                None => head.get(),
-                Some(unit) => unit.snap(grip.selection.range(), head.get(), |at| {
+            let (offset, original) = if let Some(unit) = grip.unit {
+                let range = grip.selection.range();
+                let offset = unit.snap(range.clone(), head.get(), |at| {
                     unit_range(unit, model, model.byte(at))
-                }),
+                });
+                (offset, Some(range))
+            } else {
+                (head.get(), None)
             };
             let (range, reversed) = TextareaState::extend_selection_range(
                 held.range(),

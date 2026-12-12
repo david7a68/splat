@@ -30,7 +30,7 @@ use gpui::{AppContext as _, Context, Entity, EntityInputHandler as _, SharedStri
 use gpui_component::input::{InputEdit, InputEditsEvent, Rope, TextareaState};
 use splat_content_ui::note_editor::history::{Edit, Joining};
 use splat_content_ui::note_editor::{
-    NoteModel, PartRule, Revision, Seat, Selection, Stamped, Taken, ViewSelection,
+    NoteByte, NoteModel, PartRule, Revision, Seat, Selection, Stamped, Taken, ViewSelection,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -258,12 +258,13 @@ impl Note {
         pointer: Option<Hit>,
         window: &mut Window,
         cx: &mut Context<NoteState>,
-        act: impl FnOnce(&mut NoteModel) -> R,
+        act: impl FnOnce(&mut NoteModel, Option<NoteByte>) -> R,
     ) -> R {
         not_painting();
         let before = (self.model.revision(), self.model.selection());
         self.take_view(window, cx);
-        let result = act(&mut self.model);
+        let head = pointer.and_then(|hit| self.model.carry(&hit.at));
+        let result = act(&mut self.model, head);
         self.after(pointer, before, window, cx);
         result
     }
@@ -632,13 +633,10 @@ impl Note {
         }
         // Two clicks can have the same byte on opposite sides of a wrap.
         // Only the head the pointer actually hit can inherit that side.
-        let affinity = pointer
-            .filter(|hit| {
-                self.model
-                    .selection()
-                    .is_some_and(|selection| self.model.stamp(selection.head) == hit.at)
-            })
-            .map(|hit| hit.line_end);
+        let affinity = pointer.and_then(|hit| {
+            let head = self.model.selection()?.head;
+            (self.model.stamp(head) == hit.at).then_some(hit.line_end)
+        });
         if reseat || selection != wanted || affinity.is_some() {
             let (range, reversed) = (wanted.range(), wanted.reversed());
             self.input.update(cx, |input, cx| {
