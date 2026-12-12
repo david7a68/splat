@@ -783,6 +783,62 @@ fn an_open_event_at_the_smallest_window() {
     shell.right_click(&format!("id:timeline-row-{open}"));
     shell.expect_bounds("Remove", "the row’s menu is open");
     shell.capture("timeline__row-menu__960x640");
+    shell.press("escape");
+
+    // An event link is drawn as its label and opens the other event.
+    let day = events(&mut shell)
+        .into_iter()
+        .find(|e| e.kind == Kind::Day)
+        .unwrap();
+    shell.click("Notes on this event");
+    let words = format!("See [[Timeline#^{}|First morning]].", day.id);
+    shell.insert_text(&words);
+    shell.click(&format!("id:timeline-row-{}", day.id));
+    shell.type_in("Notes on this event", "Dawn");
+    shell.click(&format!("id:timeline-row-{open}"));
+    shell.expect_bounds("First morning", "the event link shows its label");
+    shell.capture("timeline__event-link__960x640");
+    shell.click("First morning");
+    assert_eq!(selected(&mut shell), Some(day.id.clone()));
+    shell.click("Notes on this event");
+    shell.press("ctrl-z");
+    let now = events(&mut shell);
+    assert_eq!(now.iter().find(|e| e.id == day.id).unwrap().notes, "Dawn");
+    assert_eq!(now.iter().find(|e| e.id == open).unwrap().notes, words);
+
+    // Each new note has its own result below the text, even in a short form.
+    let field = "Notes on this event";
+    let height = shell.expect_bounds(field, "the day's notes").size.height;
+    shell.press("ctrl-end");
+    for name in ["Ash Tower", "Brook Mill"] {
+        shell.type_text(&format!(" [[{name}"));
+        shell.press("enter");
+        shell.expect_bounds(&format!("Undo add “{name}”"), "the new note has Undo");
+    }
+    let notes = shell.expect_bounds(field, "both results leave room to type");
+    assert_eq!(notes.size.height, height);
+    assert!(
+        shell
+            .expect_bounds("Undo add “Ash Tower”", "below Notes")
+            .top()
+            >= notes.bottom()
+    );
+    shell.capture("timeline__new-notes__960x640");
+    let dir = shell.read_app(|app| app.campaigns.active_campaign().unwrap().path.join("Notes"));
+    assert!(dir.join("Ash Tower.md").exists());
+    shell.click(&format!("id:timeline-row-{open}"));
+    shell.expect_no_target("Undo add “Ash Tower”", "the result belongs to the day");
+    shell.replace_in(field, "Rested");
+    shell.click(&format!("id:timeline-row-{}", day.id));
+    shell.click("Undo add “Ash Tower”");
+    let now = events(&mut shell);
+    assert_eq!(
+        now.iter().find(|e| e.id == day.id).unwrap().notes,
+        "Dawn [[Ash Tower [[Brook Mill]]"
+    );
+    assert_eq!(now.iter().find(|e| e.id == open).unwrap().notes, "Rested");
+    assert!(!dir.join("Ash Tower.md").exists());
+    assert!(dir.join("Brook Mill.md").exists());
 }
 
 /// F9: a journey's encounter checks on Timeline: `Roll for encounters` from its menu, a table,
@@ -806,6 +862,16 @@ fn a_journeys_checks() {
     crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "The Crossing");
     crate::gui::pages::sessions::tests::plan_travel_on_new_day(&mut shell);
     let journey = events(&mut shell).last().unwrap().id.clone();
+    let event = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            app.timeline
+                .events()
+                .iter()
+                .find(|e| e.id == journey)
+                .cloned()
+                .unwrap()
+        })
+    };
     // Type continuously in each editor. Read the file before leaving the
     // field, closing, or taking a capture (which flushes pending writes).
     let check_notes = |shell: &mut Shell, letter: &str| {
@@ -827,9 +893,46 @@ fn a_journeys_checks() {
                 letter.repeat(interval * 20)
             );
         }
+        // Both views of the event use the note editor. One Undo takes back a
+        // picked link as a whole, and the book saves its Markdown.
+        shell.press("ctrl-a");
+        shell.type_text("See [[");
+        shell.expect_bounds("Link picker", "event notes offer campaign links");
+        let indexes = || crate::timeline::EVENT_NAMES_MADE.with(std::cell::Cell::get);
+        let before = indexes();
+        shell.type_text("cinder wolf");
+        assert_eq!(
+            indexes(),
+            before,
+            "typing in Notes keeps the event name index"
+        );
+        shell.press("enter");
+        assert_eq!(event(shell).notes, "See [[Cinder Wolf]]");
+        shell.press("ctrl-z");
+        assert_eq!(event(shell).notes, "See [[cinder wolf");
+        shell.press("ctrl-shift-z");
+        assert_eq!(event(shell).notes, "See [[Cinder Wolf]]");
+        shell.advance_clock(std::time::Duration::from_secs(3));
+        shell.settle();
+        let saved = crate::timeline::parse(&fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(
+            saved.iter().find(|e| e.id == journey).unwrap().notes,
+            "See [[Cinder Wolf]]"
+        );
     };
+    // A plan edit ends the event's Place after Undo, just as a Timeline edit does.
+    shell.update_app(|app| {
+        let book = &mut app.timeline;
+        let day = book.events()[0].id.clone();
+        book.place_after(&journey, &crate::timeline::Place::Start)
+            .unwrap();
+        book.place_with_undo(&journey, &crate::timeline::Place::After(day))
+            .unwrap();
+        assert_eq!(book.placed_shown().count(), 1);
+    });
     shell.click("Travel");
     check_notes(&mut shell, "x");
+    assert_eq!(shell.read_app(|app| app.timeline.placed_shown().count()), 0);
     shell.click("Travel");
     shell.click("Timeline");
     shell.update_and_notify(|root| root.app.timeline_page.select(Some(journey.clone())));
@@ -843,19 +946,17 @@ fn a_journeys_checks() {
             && notes.bottom() <= shell.size().height,
         "open the session from the header and read notes before timing and checks"
     );
+    shell.expect_bounds("Cinder Wolf", "the link from the plan is drawn on Timeline");
+    shell.capture("timeline__event-link__1200x800");
+    // Undo the plan's link from Timeline, even after autosave.
+    shell.click("Notes on this event");
+    shell.press("ctrl-z");
+    assert_eq!(event(&mut shell).notes, "See [[cinder wolf");
+    shell.press("ctrl-shift-z");
+    assert_eq!(event(&mut shell).notes, "See [[Cinder Wolf]]");
     check_notes(&mut shell, "y");
     shell.click("More actions for Travel");
     shell.click("Roll for encounters");
-    let event = |shell: &mut Shell| {
-        shell.read_app(|app| {
-            app.timeline
-                .events()
-                .iter()
-                .find(|e| e.id == journey)
-                .cloned()
-                .unwrap()
-        })
-    };
     shell.expect_bounds("Undo checks", "its result has its Undo");
     // Several tables: the DM chooses one.
     if event(&mut shell).checks_table.as_deref() == Some("") {
@@ -888,6 +989,15 @@ fn a_journeys_checks() {
     shell.click("Open this session");
     assert_eq!(shell.page(), crate::Page::Sessions);
     assert_eq!(shell.read_app(|app| app.sessions.selected()), Some(own));
+
+    // A note made from the plan can be undone from the same event on Timeline.
+    shell.click(&format!("id:plan-event-open-{journey}"));
+    shell.replace_in("Notes on this event", "[[Ash Tower");
+    shell.press("enter");
+    assert_eq!(event(&mut shell).notes, "[[Ash Tower]]");
+    shell.click(&format!("id:plan-event-timeline-{journey}"));
+    shell.click("Undo add “Ash Tower”");
+    assert_eq!(event(&mut shell).notes, "[[Ash Tower");
 }
 
 /// The Add strip keeps Fight and Long rest on its line; when the line has no room for every

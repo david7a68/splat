@@ -1971,7 +1971,6 @@ pub struct EventRow {
 /// An open event's details (a simple form of the plan's open row).
 pub struct EventDetails {
     pub title: String,
-    pub notes: String,
     pub place: String,
     /// A played fight's lines, as the Timeline says them.
     pub fight: Option<String>,
@@ -2326,7 +2325,6 @@ pub enum PlanAct {
     ReadEntry(Uuid),
     OpenEventOnTimeline(String),
     EventTitle(String, String),
-    EventNotes(String, String),
     EventPlace(String, String),
     RestRuling(String, bool),
     RollForEncounters(String),
@@ -2417,7 +2415,6 @@ impl Sessions {
             }
             let details = open.then(|| EventDetails {
                 title: event.title.clone(),
-                notes: event.notes.clone(),
                 place: event.place.clone(),
                 fight: event
                     .run
@@ -3156,9 +3153,6 @@ impl Sessions {
             // event's last act (`Book::edit_event`), as the Timeline's form does.
             PlanAct::EventTitle(id, words) => {
                 book.edit_event(&id, |event| event.title = words);
-            }
-            PlanAct::EventNotes(id, words) => {
-                book.edit_event(&id, |event| event.notes = words);
             }
             PlanAct::EventPlace(id, words) => {
                 book.edit_event(&id, |event| event.place = words);

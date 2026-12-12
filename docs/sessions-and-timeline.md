@@ -177,6 +177,8 @@ in place too.
 - Open an event in the plan to edit **Title** and **Notes**, or follow
   **Timeline** to edit **How long** and **Where**. A new plan event starts closed
   and uses its kind as its title. A new Timeline event opens with **Title** focused.
+- In **Notes** on either page, type `[[` to link to a note or event. Select a
+  link to follow it. While you edit its Markdown, use Ctrl+Enter to follow it.
 - Use **Place after** to set the order. A Day shows only its start time.
 - Use **Adds to** to choose a session. New events and fights go to the newest
   session by default. A fight adds its event when combat begins.
