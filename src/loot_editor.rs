@@ -2,25 +2,236 @@
 //! The add field takes the typed words with Enter, and offers the campaign's roll tables and
 //! Library items while the DM types. A roll names its table from a list, so a key that no
 //! table has shows on its row before play.
-#![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
 use crate::roll_table::Table;
-use crate::state_context::StateContext;
+use crate::state_context::{Slot, StateContext};
 use splat::content::loot::{Loot, MAX_ROLLS};
 use std::sync::Arc;
 
 pub use splat_campaign::loot::{Item, Sources};
 
-/// The most suggestions of each kind under the add field.
+use crate::matching::{NameList, Postings, Shown, WordIndex, name_rank};
+use splat_content::content::creature_filter::{Choices, FactIndex, Filter, Query, choices};
+use splat_content::dice::Random;
+use std::collections::HashMap;
+
+/// The most table suggestions under the quick field.
 pub const MOST_TABLES: usize = 4;
-const MOST_ITEMS: usize = 6;
+
 pub const NO_SEPARATOR: &str =
     "Use one row for each item. A ; separates items in the roster table.";
 
-/// Tables, then items, that match what the DM typed. `Roll` before a word looks for tables
-/// only.
-pub fn matching<'a>(sources: &'a Sources, typed: &str) -> (Vec<&'a Table>, Vec<&'a Item>) {
+/// Search the same usable items and marked tables as a run. The window shares one index
+/// between all its open lists. Results are kept separately for each field.
+pub struct Catalogue {
+    generation: u64,
+    pub sources: Arc<Sources>,
+    pub choices: Choices,
+    tables: NameList,
+    by_key: HashMap<String, usize>,
+    by_name: HashMap<String, Option<usize>>,
+    by_link: HashMap<String, usize>,
+    words: WordIndex,
+    facts: FactIndex,
+    all: Arc<Vec<usize>>,
+}
+
+pub fn catalogue(ctx: &StateContext) -> Option<Arc<Catalogue>> {
+    const INDEX: Slot<Arc<Catalogue>> = Slot::new("loot_catalogue");
+    let content = ctx.get(crate::requests::LINK_INDEX)?;
+    let generation = content.generation();
+    if let Some(index) = ctx.get(INDEX)
+        && index.generation == generation
+    {
+        return Some(index);
+    }
+    let index = Arc::new(Catalogue::new(content.loot_sources(), generation));
+    ctx.set(INDEX, index.clone());
+    Some(index)
+}
+
+fn folded(name: &str) -> String {
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+        .replace('’', "'")
+}
+
+fn without_price(name: &str) -> Option<&str> {
+    let (title, price) = name.strip_suffix(')')?.rsplit_once(" (")?;
+    let (amount, unit) = price.split_once(' ')?;
+    (matches!(unit, "gp" | "sp" | "cp" | "pp" | "ep")
+        && amount.replace(',', "").parse::<u64>().is_ok())
+    .then_some(title)
+}
+
+impl Catalogue {
+    fn new(sources: Arc<Sources>, generation: u64) -> Self {
+        let items = &sources.items;
+        let mut all: Vec<_> = (0..items.len()).collect();
+        all.sort_by_key(|&i| &items[i].lower);
+        let mut by_name = HashMap::new();
+        let mut by_link = HashMap::new();
+        // Full titles take precedence over titles with a price left off. A second match
+        // makes a plain description ambiguous, even when a filter hides one item.
+        let mut aliases = HashMap::new();
+        for (i, item) in items.iter().enumerate() {
+            let name = folded(&item.name);
+            if let Some(title) = without_price(&name) {
+                aliases
+                    .entry(title.to_owned())
+                    .and_modify(|hit| *hit = None)
+                    .or_insert(Some(i));
+            }
+            by_name
+                .entry(name)
+                .and_modify(|hit| *hit = None)
+                .or_insert(Some(i));
+            by_link.insert(item.link.clone(), i);
+        }
+        for (title, hit) in aliases {
+            by_name.entry(title).or_insert(hit);
+        }
+        Self {
+            generation,
+            tables: NameList::new(sources.tables.iter().map(|t| t.key.as_str())),
+            by_key: sources
+                .tables
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (t.key.clone(), i))
+                .collect(),
+            by_name,
+            by_link,
+            words: WordIndex::new(items.len(), |i, add| {
+                add(&items[i].lower.replace('’', "'"));
+                for text in items[i].facts.texts() {
+                    add(&text.to_lowercase());
+                }
+            }),
+            facts: FactIndex::new(
+                items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| (i as u32, &item.facts)),
+            ),
+            choices: choices(items.iter().map(|item| &item.facts)),
+            all: Arc::new(all),
+            sources,
+        }
+    }
+
+    /// A key lookup costs the same for every visible row of the editor.
+    pub fn table(&self, key: &str) -> Option<&Table> {
+        self.sources.tables.get(*self.by_key.get(key)?)
+    }
+
+    /// A link always wins over a matching display name, even if it no longer works.
+    pub fn item(&self, line: &str) -> Option<&Item> {
+        let at = self.by_link.get(line).copied().or_else(|| {
+            if shown(line).is_some() {
+                return None;
+            }
+            *self.by_name.get(&folded(line))?
+        })?;
+        self.sources.items.get(at)
+    }
+
+    fn find_items(&self, typed: &str, filter: &Filter) -> Arc<Vec<usize>> {
+        let query = Query::parse(&typed.replace('’', "'"));
+        let Some(posting) = [
+            self.words.phrase_postings(&query.words),
+            self.facts.filter_candidates(filter),
+            self.facts.term_candidates(&query),
+        ]
+        .into_iter()
+        .flatten()
+        .min_by_key(Postings::bound) else {
+            return self.all.clone();
+        };
+        let items = &self.sources.items;
+        let mut matches: Vec<_> = posting
+            .read()
+            .iter()
+            .map(|&i| i as usize)
+            .filter(|&i| {
+                let item = &items[i];
+                filter.matches(&item.facts)
+                    && query.matches_facts(&item.facts)
+                    && query.words_in(&item.lower.replace('’', "'"), &item.facts)
+            })
+            .collect();
+        matches.sort_by_key(|&i| {
+            (
+                name_rank(&items[i].lower, &query.words).unwrap_or(4),
+                &items[i].lower,
+            )
+        });
+        Arc::new(matches)
+    }
+
+    pub fn search(&self, ctx: &StateContext, key: &str, typed: &str, filter: &Filter) -> Matches {
+        const LAST: Slot<Matches> = Slot::new("loot_matches");
+        let slot = LAST.with(key);
+        if let Some(last) = ctx.get(slot)
+            && last.generation == self.generation
+            && last.typed == typed
+            && &last.filter == filter
+        {
+            return last;
+        }
+        let (tables_only, query) = table_query(typed);
+        let found = Matches {
+            typed: typed.to_owned(),
+            filter: filter.clone(),
+            generation: self.generation,
+            tables: Arc::new(self.tables.holding(&query)),
+            items: if tables_only {
+                Arc::default()
+            } else {
+                self.find_items(typed, filter)
+            },
+        };
+        ctx.set(slot, found.clone());
+        found
+    }
+}
+
+#[derive(Clone)]
+pub struct Matches {
+    generation: u64,
+    typed: String,
+    filter: Filter,
+    pub tables: Arc<Shown>,
+    pub items: Arc<Vec<usize>>,
+}
+
+/// Preview dice belong to this window and have no connection to a running fight.
+pub fn draw(ctx: &StateContext, table: &Table, count: u32) -> Result<Vec<(i64, String)>, String> {
+    const DICE: Slot<Random> = Slot::new("loot_preview_dice");
+    let mut random = ctx
+        .get(DICE)
+        .unwrap_or_else(|| Random::seeded(crate::hermetic::now()));
+    let roll = table.roll(None)?;
+    let results = (0..count)
+        .map(|_| {
+            let (value, words) = roll.draw(&mut random)?;
+            Ok((
+                value,
+                table
+                    .linked_words(value)
+                    .map(str::to_owned)
+                    .unwrap_or(words),
+            ))
+        })
+        .collect();
+    ctx.set(DICE, random);
+    results
+}
+
+fn table_query(typed: &str) -> (bool, String) {
     let lower = typed.trim().to_lowercase();
-    let (tables_only, query) = match lower.strip_prefix("roll") {
+    match lower.strip_prefix("roll") {
         Some(rest) if rest.is_empty() || rest.starts_with(' ') => {
             let rest = rest.trim();
             // `roll 2× gems` looks for `gems`.
@@ -31,31 +242,52 @@ pub fn matching<'a>(sources: &'a Sources, typed: &str) -> (Vec<&'a Table>, Vec<&
             (true, rest.to_owned())
         }
         _ => (false, lower),
-    };
-    let tables = sources
-        .tables
-        .iter()
-        .filter(|table| table.key.to_lowercase().contains(&query))
-        .take(MOST_TABLES)
-        .collect();
-    let items = if tables_only || query.is_empty() {
-        Vec::new()
+    }
+}
+
+pub const MAX_QTY: u32 = 999_999;
+
+/// Several links on one line are a description. Giving the first the whole
+/// line as an alias would drop the words between it and the last.
+pub fn single_target(line: &str) -> Option<&str> {
+    let target = link_target(line)?;
+    (!line.trim().strip_suffix("]]")?.contains("]]")).then_some(target)
+}
+
+/// Keep counts in ordinary Markdown words, in the alias of an item link so the
+/// run and the session note still show the count and keep the exact target.
+pub fn quantity(line: &str) -> (u32, String) {
+    let target = single_target(line);
+    let text = if target.is_some() {
+        shown(line).unwrap_or(line)
     } else {
-        let mut found: Vec<(u8, &Item)> = sources
-            .items
-            .iter()
-            .filter_map(|item| {
-                crate::matching::name_rank(&item.lower, &query).map(|rank| (rank, item))
-            })
-            .collect();
-        found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
-        found
-            .into_iter()
-            .take(MOST_ITEMS)
-            .map(|(_, item)| item)
-            .collect()
+        line
     };
-    (tables, items)
+    if let Some((digits, reward)) = text.split_once("× ")
+        && let Ok(n) = digits.parse::<u32>()
+        && (2..=MAX_QTY).contains(&n)
+        && !reward.is_empty()
+    {
+        return (
+            n,
+            match target {
+                Some(key) if key == reward => format!("[[{key}]]"),
+                Some(key) => format!("[[{key}|{reward}]]"),
+                None => reward.to_owned(),
+            },
+        );
+    }
+    (1, line.to_owned())
+}
+
+pub fn with_quantity(n: u32, line: &str) -> String {
+    if n == 1 || line.trim().is_empty() {
+        return line.to_owned();
+    }
+    if let Some(key) = single_target(line) {
+        return format!("[[{key}|{n}× {}]]", shown(line).unwrap_or(key));
+    }
+    format!("{n}× {line}")
 }
 
 /// The campaign's sources, from the index every page shares. The index keeps them, so they
@@ -104,8 +336,6 @@ pub fn plain(line: &str) -> String {
 
 pub const NO_TABLES: &str =
     "No roll tables yet. In a World note, select Add to roll tables under a table.";
-
-pub const ROLL_MENU: &str = "Roll on a table";
 
 /// The count typed after `Roll`, such as 2 in `Roll 2× ge`.
 fn typed_count(typed: &str) -> Option<u32> {
@@ -162,21 +392,54 @@ mod tests {
                 lower: "potion of healing".into(),
                 link: "[[Potion of Healing]]".into(),
                 detail: "Potion".into(),
+                source: "Book".into(),
+                facts: splat_content::content::creature_filter::Facets::from_values([(
+                    splat_content::content::creature_filter::Facet::Rarity,
+                    "Common".into(),
+                )]),
             }],
         }
     }
 
     #[test]
     fn typed_words_find_tables_and_items_and_roll_finds_tables_only() {
-        let sources = sources();
-        let (tables, items) = matching(&sources, "po");
-        assert!(tables.is_empty());
-        assert_eq!(items[0].name, "Potion of Healing");
-        let (tables, items) = matching(&sources, "Roll 2× ge");
-        assert_eq!(tables[0].key, "gems");
-        assert!(items.is_empty());
-        let (tables, _) = matching(&sources, "roll");
-        assert_eq!(tables.len(), 2);
+        use splat_content::content::creature_filter::Facet;
+        let ctx = StateContext::new();
+        let mut source = sources();
+        let mut other = source.items[0].clone();
+        other.link = "[[elsewhere|Potion of Healing]]".into();
+        other.facts = Default::default();
+        source.items.push(other);
+        let catalog = Catalogue::new(Arc::new(source), 1);
+        let mut filter = Filter::default();
+        let hits = catalog.search(&ctx, "a", "po", &filter);
+        assert!(hits.tables.is_empty());
+        assert_eq!(hits.items.len(), 2);
+        assert!(
+            catalog.item("Potion of Healing").is_none(),
+            "duplicate names must stay plain"
+        );
+        filter.toggle(Facet::Rarity, "Common");
+        let filtered = catalog.search(&ctx, "a", "po", &filter);
+        assert_eq!(&*filtered.items, &[0], "only a matching rarity qualifies");
+        crate::matching::POSTINGS_READ.set(0);
+        let again = catalog.search(&ctx, "a", "po", &filter);
+        assert_eq!(again.items, filtered.items);
+        assert_eq!(crate::matching::POSTINGS_READ.get(), 0, "reuse the search");
+        assert_eq!(
+            catalog
+                .item("[[elsewhere|Potion of Healing]]")
+                .unwrap()
+                .source,
+            "Book"
+        );
+        let hits = catalog.search(&ctx, "a", "Roll 2× ge", &filter);
+        assert_eq!(
+            catalog.sources.tables[hits.tables.at(0).unwrap()].key,
+            "gems"
+        );
+        assert!(hits.items.is_empty());
+        assert_eq!(catalog.search(&ctx, "a", "roll", &filter).tables.len(), 2);
     }
 
     #[test]
@@ -220,6 +483,13 @@ mod tests {
             Some("Potion of Healing")
         );
         assert_eq!(shown("[[Potion]]"), Some("Potion"));
+        for words in ["[[potion|Potion of Healing]]", "[[Potion]]", "A pearl"] {
+            assert_eq!(
+                quantity(&with_quantity(4, words)),
+                (4, words.to_owned()),
+                "quantity and target survive"
+            );
+        }
         assert_eq!(
             shown("[Potion](splat:dnd2024:items/potion)"),
             Some("Potion")

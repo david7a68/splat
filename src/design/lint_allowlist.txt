@@ -178,7 +178,7 @@ src/gui/rail.rs dropdown-from-data 1
 # key list's mark made by hand, or a page's own column of rows). The named exceptions:
 # - Campaign → Packages' review of a change (`packages.rs` 1): a measured column of the rows of
 #   one review, each with its own controls; a small list, not one the DM picks from.
-# - An encounter's loot suggestions (`loot.rs` 1): the add field's Up, Down and Enter choose
+# - An encounter's loot suggestions (`loot/items.rs` 1): the add field's Up, Down and Enter choose
 #   them, and the field keeps the keyboard.
 # - The run's Arrivals panel (`run/panel.rs` 1): a measured column of its form and its groups,
 #   each group a block with its own controls (Add, a count, a drag handle); no row is picked.
@@ -187,7 +187,7 @@ src/gui/rail.rs dropdown-from-data 1
 # - A DM screen tile's rows (`screen/tile.rs` 4): Row::steady, two columns of rows whose arrows
 #   and row focus are the tile's, per window.
 src/gui/pages/campaigns/packages.rs list-row-by-hand 1
-src/gui/pages/encounters/loot.rs list-row-by-hand 1
+src/gui/pages/encounters/loot/items.rs list-row-by-hand 1
 src/gui/pages/run/panel.rs list-row-by-hand 1
 src/gui/pages/screen/settings.rs list-row-by-hand 1
 src/gui/pages/screen/tile.rs list-row-by-hand 4

@@ -2244,6 +2244,17 @@ fn an_encounters_own_groups() {
     shell.expect_no_target(search, "Escape closed it");
 }
 
+fn loot(shell: &mut Shell) -> Vec<String> {
+    shell.update(|root, _, _| {
+        root.app
+            .encounters
+            .roster_view(&root.ctx, &root.app.party, false)
+            .expect("a roster is open")
+            .loot
+            .lines
+    })
+}
+
 /// The encounter's loot: Enter adds typed words; `roll` offers the campaign's tables, and a
 /// table makes a roll line; Remove has an Undo.
 #[test]
@@ -2259,18 +2270,36 @@ fn the_encounters_loot_list() {
         "the loot sources are read"
     );
     open_encounter(&mut shell, crate::fixtures::RUN);
-    let loot = |shell: &mut Shell| {
-        shell.update(|root, _, cx| {
-            let ctx = root.ctx.clone();
-            let _ = cx;
-            root.app
-                .encounters
-                .roster_view(&ctx, &root.app.party, false)
-                .map(|roster| roster.loot.lines)
-                .unwrap_or_default()
-        })
-    };
     let before = loot(&mut shell);
+    shell.click("Generate loot for the encounter");
+    shell.type_in("Find a roll table", "gem");
+    shell.click("Choose gems");
+    shell.click("Increase loot rolls");
+    shell.click("Roll now");
+    shell.click("Reroll result 1");
+    shell.click("Reroll result 1");
+    shell.capture("run-loot__07-preview__1200x1400");
+    assert_eq!(loot(&mut shell), before, "a preview leaves the draft alone");
+    shell.click("Add to loot");
+    let found = loot(&mut shell);
+    assert_eq!(
+        found.len(),
+        before.len() + 2,
+        "both results joined the list"
+    );
+    // The dice give 4, 3, 3, 3, 2. Rerolling both twice would leave a 2.
+    // Rerolling just the first keeps the second, even with identical words.
+    assert_eq!(
+        &found[before.len()..],
+        ["A smoky quartz (50 gp)", "A smoky quartz (50 gp)"]
+    );
+    shell.click("Undo add loot");
+    assert_eq!(loot(&mut shell), before);
+    shell.click("Save rolls for play");
+    assert_eq!(loot(&mut shell).last().unwrap(), "Roll 2× gems");
+    shell.click("Undo add loot");
+    shell.click("Generate loot for the encounter");
+    assert_eq!(loot(&mut shell), before);
     shell.type_in("Add loot to the encounter", "120 gp in a locked coffer");
     shell.press("enter");
     let added = loot(&mut shell);
@@ -2394,6 +2423,63 @@ fn the_encounters_loot_list() {
         !offered(&mut shell).is_empty(),
         "the words stay, with their other suggestions"
     );
+}
+
+/// The item browser fits the narrow editor. Its link opens the same item
+/// the list keeps, including when a quantity changes the displayed name.
+#[test]
+fn browse_loot_sources() {
+    for (width, height) in [(960, 1080), (1200, 1400)] {
+        let mut shell = Shell::sized("loot-sources", Seed::Loot, width as f32, height as f32);
+        ready(&mut shell);
+        reads_done(&mut shell);
+        open_encounter(&mut shell, crate::fixtures::RUN);
+        shell.click("Generate loot for the encounter");
+        shell.click("Choose gems");
+        shell.click("Roll now");
+        shell.scroll_into_view("Add to loot");
+        shell.capture(&format!("loot-sources__00-preview__{width}x{height}"));
+        shell.click("Add item to the encounter");
+        shell.click("Filter loot by rarity");
+        shell.capture(&format!("loot-sources__01-rarity__{width}x{height}"));
+        shell.click_starting("Uncommon (");
+        shell.type_in("Add loot to the encounter", "Veilglass");
+        shell.expect_no_target(
+            "Add Veilglass Lantern to loot",
+            "the package gives the lantern no rarity",
+        );
+        shell.click("Filter loot by rarity");
+        shell.click("Clear rarity");
+        shell.click("Increase loot quantity");
+        shell.scroll_into_view("Add Veilglass Lantern to loot");
+        shell.capture(&format!("loot-sources__02-found__{width}x{height}"));
+        shell.click("Add Veilglass Lantern to loot");
+        let lines = loot(&mut shell);
+        let line = lines.last().expect("an item in the draft");
+        assert_eq!(
+            splat_encounters_ui::loot_editor::shown(line),
+            Some("2× Veilglass Lantern"),
+            "the quantity is part of the saved link"
+        );
+        shell.click("Add item to the encounter");
+        shell.click("Save encounter");
+        let note = shell
+            .campaign()
+            .path
+            .join(format!("Encounters/{}.md", crate::fixtures::RUN));
+        assert_eq!(
+            splat_content::content::loot::items(&std::fs::read_to_string(note).unwrap()),
+            lines,
+            "the saved encounter keeps the displayed item's quantity and target"
+        );
+        shell.click("Open Veilglass Lantern in Lookup");
+        shell.capture(&format!("loot-sources__03-linked__{width}x{height}"));
+        assert_eq!(
+            shell.lookup_entry_name().as_deref(),
+            Some("Veilglass Lantern"),
+            "the selected source opens in Lookup"
+        );
+    }
 }
 
 /// Every Markdown file under `folder`.

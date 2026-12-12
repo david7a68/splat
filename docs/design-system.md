@@ -2871,7 +2871,7 @@ row's end while there is room beside the widest state word and Discard, else a l
 are reserved whether or not their reason shows, so the first edit or the first member moves no field.
 
 A change form (group member or roster slot) has one right edge: Display name, Note, the Other effect field with its
-Add, and the Loot field end at one x. `Roll on a table` follows the Loot field. The press that opens the form puts the keyboard in Display
+Add, and the Loot field end at one x. The loot actions sit above the field. The press that opens the form puts the keyboard in Display
 name with its words selected, so the DM types at once. Escape in Display name, Note or Other effect closes the form,
 as Done does.
 
@@ -2925,23 +2925,22 @@ above and `L` below. Changed Speed uses stat-table label and value columns.
 
 ### Loot lists
 
-One editor holds an encounter's loot and a creature's loot in its Changes, from `loot_editor::show`. Each line is
-a row with a `row_menu` Remove and `Removed <line>.`, a success message, with `Undo remove loot`. A text line edits in place. A Library
-item shows its name, the book icon and muted `Library item`. A roll shows the dice icon, `Roll`, a `number_field`
-count, `×` and the table as a `menu_button`, then muted dice and note, or a `Cannot roll` warning status with its
-reason. The add field is `design::add_field`, the one field for typed words that join a list: an `InlineCreate`
-form of one field, its hint inside it in place of a caption, which shows only with its actions
-(`add_field(id, name, hint).actions(word!("Add"), word!("Cancel")).show(ui, state)`). `Add` (bordered, key `Enter`)
-and then quiet `Cancel` (key `Esc`) are on the form's action line under the field (`actions_under`), so the field
-keeps the whole room; in a narrow column `Cancel` wraps under `Add` at the text edge. Suggestions go under the action
-line; Escape lets go of a chosen one first. So the DM sees how to finish, and the form's keys and input-method guard are the
-one form's. Enter or `Add` adds; Escape or `Cancel` clears the words and the caller closes the field. Keys only,
-with no actions, is `add_field(id, name, hint).keys_only(beside_width, beside)`: its field is its owner's (`FieldId`,
-so focus and text history follow the owner, not the place) and its line keeps one `Read` row's height. Only the two flows that this section and the run's Effect
-describe use it. The loot list's field, which stays open, has keys only: no button, Enter
-adds, Escape clears the chosen suggestion, or the words when none is chosen, and the field stays open after Enter where several
-lines follow each other, as loot lines do. Suggestions under it, `ROLL TABLES` then `ITEMS`, are chosen
-only by arrows then Enter, or a click. `Roll on a table` beside the field lists every table. A creature's list
+One editor holds the encounter’s loot and each creature’s loot in Changes. Each row starts with a quantity.
+Ordinary words edit in place. A unique item name opens its entry in Lookup. An explicit link keeps its own
+target, even when another item has the same name. The row menu edits a linked description or removes a row.
+The list keeps Undo for its last addition, replacement or removal until its lines change. A quantity above
+one is part of the words (`2× A pearl`) or the visible name of a wiki link. The target stays intact.
+
+The quick field takes a description on Enter. Suggestions under it show roll tables, then items. Up and
+Down choose a suggestion, Enter or a click adds it, and Escape lets go of a choice before clearing the words.
+`Add item` opens the item search with a quantity and a Rarity menu. It lists the campaign’s usable items.
+The name opens the source, and the plus sign adds its link. The DM can also add their words as text.
+
+`Generate` finds the campaign’s marked roll tables by key. Choose a table to see its file, dice and possible
+results. `Roll now` tries the table on separate dice. The DM can reroll one result or all of them, clear the
+preview, add its results, or save the rolls for play. A deferred roll shows its count, table and dice. Its
+table button changes the choice, and `Roll now` previews a replacement. The draft changes only on acceptance.
+A missing or faulty table says why it cannot roll. A creature's list
 refuses `;`, with the reason beside the field. Its Changes link stays one word, `Loot`, and names any key with no
 table. In a run, a standing creature's card has one muted `Loot · …` line, and the list opens at 0 HP. A note link opens its item in Lookup from both the card and the results, including links rolled
 on a table. Each occurrence has its own keyboard target. A result

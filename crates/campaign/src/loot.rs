@@ -10,6 +10,8 @@ pub struct Item {
     /// The line a loot list keeps: a link that Splat and Obsidian both follow.
     pub link: String,
     pub detail: String,
+    pub source: String,
+    pub facts: splat_content::content::creature_filter::Facets,
 }
 
 /// What the editor can offer. Built once for each load of the campaign's index.

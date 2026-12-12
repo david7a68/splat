@@ -1,0 +1,379 @@
+//! The quick field keeps its arrows and Enter. Add item also lets the DM browse,
+//! filter by actual rarity, inspect a source, or add the typed description.
+use super::*;
+use splat_content_ui::lookup::card::Destination;
+
+struct Suggestion {
+    id: String,
+    line: String,
+    title: String,
+    detail: String,
+    table: bool,
+}
+
+impl List {
+    pub(super) fn reward(
+        &self,
+        id: &str,
+        line: &str,
+        catalog: &Catalogue,
+        cx: &mut Context<SplatRoot>,
+    ) -> Div {
+        let item = catalog.item(line);
+        let link = item.map_or(line, |item| &item.link);
+        let target = loot_editor::single_target(link);
+        let label = target
+            .and_then(|_| loot_editor::shown(line))
+            .unwrap_or(line)
+            .to_owned();
+        let mut row = kit::h_flex().gap(S).flex_1().min_w_0();
+        if let Some(target) = target
+            && let Some(index) = kit::markdown::link_index_of(cx)
+            && let to @ Destination::Object { .. } = index.note_link(target, None)
+        {
+            let source = item.map(|item| item.source.clone());
+            row = row.child(
+                div().flex_1().min_w_0().child(
+                    kit::Link::object(self.id(id), label.clone(), Some(to.clone()))
+                        .name(format!("Open {label} in Lookup"))
+                        .wrap()
+                        .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+                            root.app.lookup.open_destination(&to);
+                        })),
+                ),
+            );
+            if let Some(source) = source {
+                row = row.child(kit::secondary_text(source).truncate());
+            }
+        } else {
+            row = row.child(kit::body_text(label));
+        }
+        row
+    }
+
+    fn suggestions(
+        &self,
+        state: &LootState,
+        catalog: &Catalogue,
+        root: &SplatRoot,
+    ) -> (Vec<Suggestion>, usize) {
+        let typed = state.add.trim();
+        let browse = state.mode == Mode::Items;
+        if !browse && typed.is_empty() {
+            return (vec![], 0);
+        }
+        let filter = if browse {
+            state.filter.clone()
+        } else {
+            Filter::default()
+        };
+        let found = catalog.search(&root.ctx, &self.key, typed, &filter);
+        let mut rows = Vec::new();
+        if !browse {
+            let times = loot_editor::typed_times(typed);
+            for i in 0..found.tables.len().min(loot_editor::MOST_TABLES) {
+                let table = &catalog.sources.tables[found.tables.at(i).unwrap()];
+                rows.push(Suggestion {
+                    id: table.key.clone(),
+                    table: true,
+                    line: Loot::Roll {
+                        times,
+                        key: table.key.clone(),
+                    }
+                    .line(),
+                    title: if times == 1 {
+                        table.key.clone()
+                    } else {
+                        format!("{times} × {}", table.key)
+                    },
+                    detail: table
+                        .fault()
+                        .unwrap_or_else(|| format!("{} · {}", table.dice, table.path)),
+                });
+            }
+        }
+        let start = if browse {
+            page_start(state.item_page, found.items.len())
+        } else {
+            0
+        };
+        for &at in found.items.iter().skip(start).take(PAGE) {
+            let item = &catalog.sources.items[at];
+            rows.push(Suggestion {
+                id: item.link.clone(),
+                table: false,
+                line: item.link.clone(),
+                title: item.name.clone(),
+                detail: if browse {
+                    item.detail
+                        .strip_suffix(&format!(" · {}", item.source))
+                        .unwrap_or(&item.detail)
+                        .to_owned()
+                } else {
+                    item.detail.clone()
+                },
+            });
+        }
+        (rows, found.items.len())
+    }
+
+    fn submit(&self, picked: Option<String>, enter: bool) -> impl Fn(&mut SplatRoot) + 'static {
+        let list = self.clone();
+        move |root| {
+            let state = list.state(root).clone();
+            let choice = picked
+                .clone()
+                .or_else(|| enter.then(|| state.highlight.clone()).flatten());
+            if let Some(line) = &choice
+                && !loot_editor::catalogue(&root.ctx).is_some_and(|index| {
+                    list.suggestions(&state, &index, root)
+                        .0
+                        .iter()
+                        .any(|row| &row.line == line)
+                })
+            {
+                list.state(root).highlight = None;
+                return;
+            }
+            list.change(root, |lines, state| {
+                let typed = state.add.trim();
+                if choice.is_none() && loot_editor::too_many(typed) {
+                    state.reason = Some(format!("One line rolls at most {MAX_ROLLS} times."));
+                    return;
+                }
+                let mut line = choice.unwrap_or_else(|| typed.to_owned());
+                if line.is_empty() {
+                    return;
+                }
+                if state.mode == Mode::Items {
+                    line = loot_editor::with_quantity(state.quantity.unwrap_or(1), &line);
+                }
+                if list.add(lines, state, vec![line], None) {
+                    state.add.clear();
+                    state.quantity = None;
+                    state.highlight = None;
+                    state.item_page = 0;
+                }
+            })
+        }
+    }
+
+    fn rarity(
+        &self,
+        state: &LootState,
+        catalog: &Catalogue,
+        cx: &mut Context<SplatRoot>,
+    ) -> impl IntoElement {
+        let count = state.filter.count();
+        let label = if count == 0 {
+            "Rarity".into()
+        } else {
+            format!("Rarity ({count})")
+        };
+        let mut menu = kit::MenuButton::new(
+            self.id("rarity"),
+            kit::Button::quiet(self.id("rarity-open"), label)
+                .name("Filter loot by rarity")
+                .icon_after(icons::DOWN)
+                .selected(count > 0),
+        );
+        if count > 0 {
+            menu = menu.item(kit::MenuItem::new("Clear rarity").on_click(kit::clicked(
+                cx,
+                self.update(|s| {
+                    s.filter = Filter::default();
+                    s.item_page = 0;
+                    s.highlight = None;
+                }),
+            )));
+        }
+        if let Some(options) = catalog.choices.get(&Facet::Rarity) {
+            for (rarity, n) in options {
+                let value = rarity.clone();
+                menu = menu.item(
+                    kit::MenuItem::new(format!("{rarity} ({n})"))
+                        .checked(state.filter.is_chosen(Facet::Rarity, rarity))
+                        .on_click(kit::clicked(
+                            cx,
+                            self.update(move |s| {
+                                s.filter.toggle(Facet::Rarity, &value);
+                                s.item_page = 0;
+                                s.highlight = None;
+                            }),
+                        )),
+                );
+            }
+        } else {
+            menu = menu.item(
+                kit::MenuItem::new("No items have a rarity.")
+                    .blocked(Some("No items have a rarity.")),
+            );
+        }
+        menu
+    }
+
+    pub(super) fn items(
+        &self,
+        name: &str,
+        state: &LootState,
+        catalog: Option<&Catalogue>,
+        root: &SplatRoot,
+        cx: &mut Context<SplatRoot>,
+    ) -> Div {
+        let browse = state.mode == Mode::Items;
+        let (rows, total) =
+            catalog.map_or_else(Default::default, |c| self.suggestions(state, c, root));
+        let list = self.clone();
+        let field = kit::TextField::new(self.id("add"), state.add.clone())
+            .name(format!("Add loot to {name}"))
+            .placeholder("Find an item or type your own")
+            .on_change(kit::on_edit(cx, move |root, words: &str| {
+                let s = list.state(root);
+                s.add = words.to_owned();
+                s.highlight = None;
+                s.reason = None;
+                s.item_page = 0;
+            }))
+            .on_enter(super::super::editor::on_key(cx, self.submit(None, true)))
+            .on_escape(super::super::editor::on_key(
+                cx,
+                self.update(|s| {
+                    if s.highlight.take().is_none() {
+                        s.add.clear();
+                        s.item_page = 0;
+                        s.reason = None;
+                    }
+                }),
+            ));
+        let lines: Vec<_> = rows.iter().map(|row| row.line.clone()).collect();
+        let list = self.clone();
+        let field = div()
+            .flex_1()
+            .min_w_0()
+            .capture_key_down(cx.listener(move |root, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.modifiers.modified() || lines.is_empty() {
+                    return;
+                }
+                let state = list.state(root);
+                let at = state
+                    .highlight
+                    .as_ref()
+                    .and_then(|line| lines.iter().position(|l| l == line));
+                let next = match event.keystroke.key.as_str() {
+                    "down" => Some(at.map_or(0, |i| (i + 1).min(lines.len() - 1))),
+                    "up" => at.and_then(|i| i.checked_sub(1)),
+                    _ => return,
+                };
+                state.highlight = next.map(|i| lines[i].clone());
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .child(field);
+        let mut block = kit::v_flex().gap(XS);
+        let mut input = kit::h_flex().gap(S).child(field);
+        if browse && let Some(catalog) = catalog {
+            input = input.child(self.rarity(state, catalog, cx));
+        }
+        block = block.child(input);
+        if browse {
+            let list = self.clone();
+            block = block.child(
+                kit::wrapping_row()
+                    .gap(S)
+                    .child(kit::secondary_text("Qty"))
+                    .child(
+                        kit::Stepper::new(
+                            self.id("quantity"),
+                            "loot quantity",
+                            i64::from(state.quantity.unwrap_or(1)),
+                            1..=i64::from(loot_editor::MAX_QTY),
+                        )
+                        .well(XXL + L + S)
+                        .on_change(kit::on_edit(cx, move |root, n: &i64| {
+                            list.state(root).quantity = Some(*n as u32)
+                        })),
+                    )
+                    .child(
+                        kit::Button::secondary(self.id("manual"), "Add as text")
+                            .blocked(
+                                state
+                                    .add
+                                    .trim()
+                                    .is_empty()
+                                    .then_some("Type a description first."),
+                            )
+                            .on_click(kit::clicked(cx, self.submit(None, false))),
+                    ),
+            );
+            if rows.is_empty() {
+                block = block.child(kit::help(
+                    "No items match. You can add your own description.",
+                ));
+            }
+        }
+        let mut previous = None;
+        for row in rows {
+            let kind = if row.table { "table" } else { "item" };
+            if previous != Some(kind) {
+                previous = Some(kind);
+                block = block.child(kit::label(
+                    if row.table { "Roll tables" } else { "Items" },
+                    if browse { total } else { 0 },
+                ));
+            }
+            let selected = state.highlight.as_ref() == Some(&row.line);
+            let id = ElementId::Name(format!("loot-suggest-{kind}:{}:{}", self.key, row.id).into());
+            if browse && let Some(catalog) = catalog {
+                block = block.child(
+                    kit::h_flex()
+                        .gap(S)
+                        .child(
+                            kit::v_flex()
+                                .min_w_0()
+                                .flex_1()
+                                .child(self.reward(
+                                    &format!("read:{}", row.id),
+                                    &row.line,
+                                    catalog,
+                                    cx,
+                                ))
+                                .child(kit::secondary_text(row.detail).truncate()),
+                        )
+                        .child(
+                            kit::IconButton::new(
+                                id,
+                                icons::ADD,
+                                format!("Add {} to loot", row.title),
+                            )
+                            .toggled(selected)
+                            .on_click(kit::clicked(cx, self.submit(Some(row.line), false))),
+                        ),
+                );
+            } else {
+                block = block.child(
+                    kit::Row::new(id, row.title.clone())
+                        .height(Density::Read.control())
+                        .grows()
+                        .listed(kit::Listed::by_hand())
+                        .selected(selected)
+                        .child(kit::body_text(row.title).truncate())
+                        .child(kit::secondary_text(row.detail).truncate())
+                        .on_click(kit::clicked(cx, self.submit(Some(row.line), false))),
+                );
+            }
+        }
+        if browse {
+            block = block.child(self.pages(
+                "items",
+                page_start(state.item_page, total),
+                total,
+                |s, p| {
+                    s.item_page = p;
+                    s.highlight = None
+                },
+                cx,
+            ));
+        }
+        block
+    }
+}
