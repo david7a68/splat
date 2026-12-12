@@ -1209,6 +1209,20 @@ mod tests {
         let mut huge = Filter::default();
         huge.toggle(Facet::Size, "Huge");
         let filters = [Filter::default(), forest, huge];
+        // An edit without a move must update an already visible subtitle. Later structural
+        // changes discard the cache, so compare immediately, before the mixed sequence.
+        let editable = loaded
+            .notes
+            .iter()
+            .position(|n| n.owner.editable() && n.entry.is_some() && !n.is_manifest())
+            .unwrap();
+        let _ = loaded.subtitles();
+        loaded.edit(editable, |note| {
+            let body = "# A different heading\n";
+            note.text = crate::design::memo::Revised::new(body.to_owned().into());
+            note.entry.as_mut().unwrap().body = body.into();
+        });
+        same_as_new(&loaded, &uses, &scopes, &filters);
         let mut templates: Vec<Entry> = FACTS.iter().map(|facts| creature("x", facts)).collect();
         templates.extend(["spell", "rule"].map(|kind| entry("x", kind)));
         let words = ["zephyr", "wolf", "winter", "ash", "Wolf"];
@@ -1495,9 +1509,18 @@ mod tests {
             };
             visits();
             loaded.edit(edit, |note| {
-                note.entry.as_mut().unwrap().body = "See [[No such rule]].".into();
+                let body = "# A different heading\n\nSee [[No such rule]].";
+                note.text = crate::design::memo::Revised::new(body.to_owned().into());
+                note.entry.as_mut().unwrap().body = body.into();
             });
-            let _ = &loaded.subtitles()[edit];
+            assert!(
+                loaded.subtitles()[edit].contains(super::super::HEADING_DIFFERS),
+                "the changed heading marks its row"
+            );
+            assert!(
+                loaded.has_problem(&loaded.notes[edit]),
+                "the changed heading marks its file"
+            );
             let rows = loaded.issue_rows(Some(&lookup));
             assert_eq!(rows.links.notes(), [(edit, 1)]);
             assert_eq!(visits(), [1, 1, 1, 0], "one body edit at {count}");

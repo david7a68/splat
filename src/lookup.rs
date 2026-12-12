@@ -1996,7 +1996,9 @@ impl ContentIndex {
         let Some(root) = root else {
             return FullLoad("the owner changed");
         };
-        let file = root.join(path);
+        let Ok(file) = crate::library::note_path(root, path) else {
+            return FullLoad("the file is no longer inside its registered folder");
+        };
         // A nested package or two registrations can put one file under two owners.
         if self
             .campaign
@@ -6011,6 +6013,23 @@ mod tests {
                 }
             );
             index = followed;
+        }
+        // A folder walk ignores symbolic links. A file replaced by one has left the
+        // package even if following the link would give the same words as before.
+        #[cfg(unix)]
+        {
+            let other = tempfile::tempdir().unwrap();
+            let moved = other.path().join("Beast.md");
+            std::fs::rename(&beast_file, &moved).unwrap();
+            std::os::unix::fs::symlink(moved, &beast_file).unwrap();
+            let checked = Arc::new(index).checked().unwrap();
+            assert!(
+                !checked.by_key.contains_key(creature_key),
+                "a symbolic link is not a package file"
+            );
+            assert!(
+                tables(&checked) == tables(&ContentIndex::load(&modules, Some(&campaign)).unwrap())
+            );
         }
     }
 
