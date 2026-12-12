@@ -1,4 +1,5 @@
 import csv
+from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
@@ -62,12 +63,18 @@ class CaptureReview(unittest.TestCase):
             self.assertTrue((self.out / rows[f"{name}.png"]["view"]).is_file())
 
     def test_filter_needs_captures_and_output_must_be_fresh(self):
-        for name in ("world", "party"):
-            Image.new("RGB", (50, 50), "red").save(self.after / f"{name}.png")
-        self.assertIn("no PNG", self.review("--filter", "absent", success=False))
-        rows = self.review("--filter", "world")
-        self.assertEqual(set(rows), {"world.png"})
+        for name in ("world", "party", "run"):
+            Image.new("RGB", (960, 640), "red").save(self.after / f"{name}.png")
+        self.assertIn("no PNG", self.review("--filter", "world", "--filter", "absent", success=False))
+        rows = self.review("--filter", "world", "--filter", "party", "--columns", "2")
+        self.assertEqual(set(rows), {"world.png", "party.png"})
         sheet = self.out / rows["world.png"]["view"]
+        with Image.open(sheet) as image:
+            self.assertEqual(image.width, 1620)
+        self.assertEqual((self.out / "captures.sha256").read_text().splitlines(), [
+            f"{sha256(path.read_bytes()).hexdigest()}  {path}"
+            for path in (self.after / "party.png", self.after / "world.png")
+        ])
         original = sheet.read_bytes()
         self.review(success=False)
         self.assertEqual(sheet.read_bytes(), original)

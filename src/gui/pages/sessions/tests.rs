@@ -459,7 +459,6 @@ fn read_draws_obsidian_constructs() {
                 "Beyond the river.\n\n## At camp\n\nSee [the landing]",
             );
         set_note(&mut shell, &across);
-        shell.settle();
         let gate = "An iron gate on the north road.";
         assert!(drawn(&mut shell, gate) && drawn(&mut shell, "Beyond the river."));
         shell.click("Section: Crossing");

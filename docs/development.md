@@ -276,8 +276,14 @@ either filter. Each test runs once even if both filters match.
 Pillow on the machine where you view them. Use a new output directory each time.
 
 ```sh
-python3 scripts/gui_review.py artifacts/screenshots/gpui --filter session-plan --out /tmp/plan-review
+python3 scripts/gui_review.py artifacts/screenshots/gpui --filter session-plan --filter session-find --columns 2 --out /tmp/plan-review
 ```
+
+Repeat `--filter` to combine groups. Each filter must match a filename or test name.
+Each image appears once. Use `--columns 2` for larger previews or omit it for six across.
+To check the same images after another run, from the same directory run
+`sha256sum --quiet -c /tmp/plan-review/captures.sha256`. This checks the exact files you
+reviewed. It does not detect added captures or prove the tests ran again.
 
 For a quick clipping check, run this after a test that wrote captures. The filter accepts
 part of a filename or a Rust test name. Omit it to review the whole run.

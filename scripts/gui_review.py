@@ -96,11 +96,11 @@ def compare(before, after, output):
     return "changed", f"x={x} y={y} w={end_x - x} h={end_y - y}"
 
 
-def sheets(entries, out):
+def sheets(entries, out, columns):
     """Keep only one sheet and one source image in memory at a time."""
-    columns, rows = 6, 7
-    cells = columns * rows
-    width, height = 270, 216
+    cells = columns * (columns + 1)
+    width = 1620 // columns
+    height = 48 + width * 2 // 3
     for start in range(0, len(entries), cells):
         page = entries[start:start + cells]
         count = (len(page) + columns - 1) // columns
@@ -111,7 +111,7 @@ def sheets(entries, out):
             row["view"] = filename
             x, y = i % columns * width, i // columns * height
             label = path.stem if row["status"] == "capture" else f"{row['status']} {path.stem}"
-            lines = fill(label, 41, break_on_hyphens=False)
+            lines = fill(label, (width - 8) // 7, break_on_hyphens=False)
             draw.multiline_text((x + 4, y + 2), lines, fill="white", spacing=1)
             with Image.open(path) as image:
                 image.thumbnail((width - 8, height - 48))
@@ -119,22 +119,25 @@ def sheets(entries, out):
         board.save(out / filename)
 
 
-def review(after, out, before=None, match="", layout_only=False):
+def review(after, out, before=None, filters=(), layout_only=False, columns=6):
     current = captures(after, require_manifest=layout_only)
     previous = captures(before) if before is not None else {}
     # A test can change its name, or one folder can predate the manifest.
-    names = sorted(name for name in previous.keys() | current.keys()
-                   if match in name or any(match in (run.get(name, {}).get("test") or "")
-                                           for run in (previous, current)))
-    if not names:
-        raise ValueError(f"no PNG captures matched {match!r}")
+    names = set()
+    for match in filters or [""]:
+        found = {name for name in previous.keys() | current.keys()
+                 if match in name or any(match in (run.get(name, {}).get("test") or "")
+                                         for run in (previous, current))}
+        if not found:
+            raise ValueError(f"no PNG captures matched {match!r}")
+        names.update(found)
     out.mkdir(parents=True, exist_ok=False)
     if (after / "captures.jsonl").exists():
         layout_report(after, {n: current[n] for n in names if n in current}, out)
     if layout_only:
         return
     rows, previews = [], []
-    for name in names:
+    for name in sorted(names):
         old = before / name if name in previous else None
         new = after / name if name in current else None
         view = details = ""
@@ -153,7 +156,13 @@ def review(after, out, before=None, match="", layout_only=False):
         if status in ("capture", "added", "missing", "resized"):
             previews.append((new or old, row))
 
-    sheets(previews, out)
+    sheets(previews, out, columns)
+    # Agents often recheck the same set after rebasing without keeping a second copy.
+    with (out / "captures.sha256").open("w", encoding="utf-8") as checks:
+        for name in sorted(names & current.keys()):
+            path = after / name
+            digest = sha256(path.read_bytes()).hexdigest()
+            checks.write(f"{digest}  {path}\n")
     report = out / "report.tsv"
     with report.open("w", encoding="utf-8", newline="") as file:
         writer = csv.DictWriter(file, ("status", "capture", "view", "details", "test"), delimiter="\t")
@@ -171,10 +180,12 @@ def main():
     mode.add_argument("--before", type=Path, help="compare with this earlier capture folder")
     mode.add_argument("--layout-only", action="store_true", help="only crop possible layout faults")
     parser.add_argument("--out", required=True, type=Path, help="new folder for images and report.tsv")
-    parser.add_argument("--filter", default="", help="only filenames or test names containing this text")
+    parser.add_argument("--filter", action="append", help="filename or test substring, repeat to combine groups")
+    parser.add_argument("--columns", type=int, choices=range(1, 7), default=6,
+                        help="images per row, fewer for larger previews (default 6)")
     args = parser.parse_args()
     try:
-        review(args.after, args.out, args.before, args.filter, args.layout_only)
+        review(args.after, args.out, args.before, args.filter, args.layout_only, args.columns)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
 
