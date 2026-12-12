@@ -1520,6 +1520,21 @@ impl Catalogue {
     /// Every page builds this catalogue from the same folders, often at the same time.
     /// The last one built is reused while its inputs are unchanged.
     pub fn load(modules: &[Module], campaign: Option<&Campaign>) -> Result<Arc<Self>, String> {
+        let folders = modules
+            .iter()
+            .map(|module| content::read_folder(&module.path))
+            .chain(campaign.map(|campaign| read_campaign_folder(&campaign.path)))
+            .collect();
+        Self::from_folders(modules, campaign, folders)
+    }
+
+    /// The Library already has a reading of each folder. Resolve its selections
+    /// against those same notes, including any errors from that read.
+    pub(crate) fn from_folders(
+        modules: &[Module],
+        campaign: Option<&Campaign>,
+        folders: Vec<Result<Arc<content::Folder>, String>>,
+    ) -> Result<Arc<Self>, String> {
         type Folders = Vec<Result<Arc<content::Folder>, String>>;
         type Key = (
             Vec<Module>,
@@ -1559,11 +1574,6 @@ impl Catalogue {
         };
         let mut built = BUILT[lane].lock().unwrap_or_else(PoisonError::into_inner);
         let neighbours = neighbouring_packages(modules);
-        let folders: Folders = modules
-            .iter()
-            .map(|module| content::read_folder(&module.path))
-            .chain(campaign.map(|campaign| read_campaign_folder(&campaign.path)))
-            .collect();
         if let Some((_, catalogue)) = built.iter().find(|((m, c, n, f), _)| {
             m.as_slice() == modules
                 && c.as_ref() == campaign
@@ -2157,6 +2167,13 @@ pub fn read_campaign_folder(root: &Path) -> Result<Arc<content::Folder>, String>
 
 fn campaign_manifest(root: &Path, expected: Option<Uuid>) -> Result<Option<Entry>, String> {
     let folder = content::read_folder(root)?;
+    campaign_manifest_in(&folder, expected)
+}
+
+fn campaign_manifest_in(
+    folder: &content::Folder,
+    expected: Option<Uuid>,
+) -> Result<Option<Entry>, String> {
     let (entries, errors) = (&folder.entries, &folder.errors);
     if !errors.is_empty() && !entries.iter().any(|e| e.kind == "campaign") {
         return Err(errors
@@ -2355,8 +2372,16 @@ impl CampaignDocument {
     }
 
     pub fn load(campaign: &Campaign) -> Result<Self, String> {
+        let folder = content::read_folder(&campaign.path)?;
+        Self::from_folder(campaign, &folder)
+    }
+
+    pub(crate) fn from_folder(
+        campaign: &Campaign,
+        folder: &content::Folder,
+    ) -> Result<Self, String> {
         let (path, baseline, text) = if let Some(manifest) =
-            campaign_manifest(&campaign.path, Some(campaign.id))?
+            campaign_manifest_in(folder, Some(campaign.id))?
         {
             if manifest.id != campaign.id {
                 return Err(format!(
