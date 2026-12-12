@@ -4269,7 +4269,7 @@ mod tests {
         page.add_link_to_plan("[[Group|the wolves]]").unwrap();
         let arrivals = page.tonight_groups(still, || plan.targets.clone());
         assert_eq!(
-            *arrivals,
+            **arrivals,
             [groups[0].id].into(),
             "Arrivals uses the group file"
         );
@@ -4281,8 +4281,8 @@ mod tests {
             "a removed group leaves Arrivals"
         );
         assert_eq!(
-            page.tonight_groups(still, || plan.targets.clone()),
-            arrivals
+            **page.tonight_groups(still, || plan.targets.clone()),
+            **arrivals
         );
         let projection = page.plan_projection(&book, Some(note.id), &plan, None);
         page.remove_planned_group(
@@ -4311,8 +4311,8 @@ mod tests {
             .unwrap()
             .follow_disk(&mut page.played_reads);
         assert_eq!(
-            page.tonight_groups(still, || plan.targets.clone()),
-            arrivals,
+            **page.tonight_groups(still, || plan.targets.clone()),
+            **arrivals,
             "Arrivals follows tonight’s file while another session is open"
         );
         assert_eq!(page.selected, Some(other.id));

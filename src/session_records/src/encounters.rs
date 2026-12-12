@@ -2,6 +2,10 @@ use crate::encounter_run::SavedRunInfo;
 use splat_content::content::links::fold;
 use uuid::Uuid;
 
+/// The group IDs in tonight's note. Arrivals shares one version until the note or files change.
+pub type PlannedGroups =
+    splat_design::ownership::Revised<std::sync::Arc<std::collections::HashSet<Uuid>>>;
+
 /// A campaign file link. Keep the path stable when the display name changes.
 pub fn file_link(path: &str, name: &str) -> Result<String, String> {
     if path.contains(['#', '|', '[', ']', '\n', '\r']) {

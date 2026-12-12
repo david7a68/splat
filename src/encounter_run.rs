@@ -173,7 +173,7 @@ impl Opening {
     }
 }
 
-pub type PlannedGroups = Arc<std::collections::HashSet<Uuid>>;
+pub use splat_session_records::encounters::PlannedGroups;
 
 pub use splat_content_ui::roster::{FaultKind, GroupMember, MemberFault, RunGroup, grouped_number};
 /// A campaign's groups, as one run sorts them.
@@ -193,7 +193,11 @@ pub struct OfferedGroups {
 pub struct ArrivalOffer {
     /// What the rows and the list were made from: the groups' read, the run's encounter and the
     /// plan's group IDs.
-    made: Option<(crate::design::memo::Revision, Option<Uuid>, PlannedGroups)>,
+    made: Option<(
+        crate::design::memo::Revision,
+        Option<Uuid>,
+        crate::design::memo::Revision,
+    )>,
     /// The groups for this encounter.
     own: Vec<Uuid>,
     /// The groups for any encounter that tonight's plan names.
@@ -231,14 +235,11 @@ impl ArrivalOffer {
         source: Option<Uuid>,
         planned: &PlannedGroups,
     ) {
-        if self.made.as_ref().is_some_and(|(at, from, plan)| {
-            *at == revision
-                && *from == source
-                && (Arc::ptr_eq(plan, planned) || (plan.is_empty() && planned.is_empty()))
-        }) {
+        let inputs = (revision, source, planned.revision());
+        if self.made == Some(inputs) {
             return;
         }
-        self.made = Some((revision, source, planned.clone()));
+        self.made = Some(inputs);
         let offered = groups.map_or_else(OfferedGroups::default, |groups| {
             OfferedGroups::of(groups, source)
         });
@@ -12744,7 +12745,7 @@ mod tests {
             Some(group.id),
             "a second pick moves the keyboard"
         );
-        run.planned = Arc::new([group.id].into());
+        run.planned = PlannedGroups::new(Arc::new([group.id].into()));
         run.keep_arrival_offer();
         assert_eq!(rows(&run), ["In tonight’s plan 1".to_owned(), name.clone()]);
         assert_eq!(run.arrival_offer.picks().count(), 0);

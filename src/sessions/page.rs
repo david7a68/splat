@@ -29,8 +29,8 @@ use crate::{
 };
 use splat::content::links::same_name;
 use splat_campaign::file_batch::owned::{self, Owned};
+use splat_session_records::encounters::PlannedGroups;
 use std::{
-    collections::HashSet,
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -896,7 +896,7 @@ enum TonightRead {
 struct TonightLinks {
     read: TonightRead,
     files: design::memo::Revision,
-    groups: Arc<HashSet<Uuid>>,
+    groups: PlannedGroups,
 }
 
 #[derive(Default)]
@@ -1184,6 +1184,7 @@ pub struct Sessions {
     pub wants_group: Option<String>,
     /// What tonight's note links, kept while another session's note is open.
     tonight_links: Option<TonightLinks>,
+    no_groups: PlannedGroups,
     pub wants_back_to_run: bool,
     /// A saved run to open, to read in full.
     pub wants_saved_run: Option<PathBuf>,
@@ -4854,9 +4855,9 @@ impl Sessions {
         &mut self,
         files: design::memo::Revision,
         targets: impl FnOnce() -> Arc<plan::Targets>,
-    ) -> Arc<HashSet<Uuid>> {
+    ) -> PlannedGroups {
         let Some(id) = self.gv_list_playing() else {
-            return Default::default();
+            return self.no_groups.clone();
         };
         let (read, body) = if self.use_played_draft(id) {
             let draft = self.draft.as_ref().expect("the played draft is open");
@@ -4866,10 +4867,10 @@ impl Sessions {
             )
         } else {
             let Some(plan) = &self.played_plan else {
-                return Default::default();
+                return self.no_groups.clone();
             };
             let Ok(body) = plan.body() else {
-                return Default::default();
+                return self.no_groups.clone();
             };
             (TonightRead::Disk(plan.revision()), body)
         };
@@ -4881,16 +4882,16 @@ impl Sessions {
         }
         let names = super::linked_names_in(body, &super::headings(body));
         let targets = targets();
-        let groups = Arc::new(
+        let groups = PlannedGroups::new(Arc::new(
             names
                 .iter()
                 .filter_map(|link| targets.one_group(link))
                 .collect(),
-        );
+        ));
         self.tonight_links = Some(TonightLinks {
             read,
             files,
-            groups: Arc::clone(&groups),
+            groups: groups.clone(),
         });
         groups
     }
