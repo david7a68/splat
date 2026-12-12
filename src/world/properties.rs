@@ -4,6 +4,43 @@
 //! in a closed `Properties` section. Front matter that does not parse is an ordinary state: the
 //! note opens, and the reader names the fault (`Properties::Unread`).
 use serde_yaml_ng::{Mapping, Value};
+use splat::content::Fields;
+use std::sync::{Arc, OnceLock};
+
+/// One plain note's front matter, shared with the next reading only when
+/// its words match. A failed parse belongs to the same revision.
+#[derive(Debug)]
+pub struct Cached {
+    front: Box<str>,
+    pub(crate) fields: Fields,
+    pub(crate) error: Option<String>,
+    rows: OnceLock<Vec<(String, Vec<String>)>>,
+}
+
+impl Cached {
+    pub(crate) fn read(front: &str, previous: Option<&Arc<Self>>) -> Arc<Self> {
+        if let Some(known) = previous.filter(|known| known.front.as_ref() == front) {
+            return Arc::clone(known);
+        }
+        let properties = Properties::read(Some(front));
+        let error = properties.unread_words();
+        let fields = match properties {
+            Properties::Read(map) => map.into(),
+            _ => Fields::default(),
+        };
+        Arc::new(Self {
+            front: front.into(),
+            fields,
+            error,
+            rows: OnceLock::new(),
+        })
+    }
+
+    /// Only the open section needs the formatted values.
+    pub fn rows(&self) -> &[(String, Vec<String>)] {
+        self.rows.get_or_init(|| shown(&self.fields))
+    }
+}
 
 /// What a plain note's front matter holds, as the index read it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -37,6 +74,11 @@ fn unread_words(line: Option<usize>) -> String {
     )
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static PARSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Properties {
     /// The properties of a note whose front matter (its fences included, as `split_note`
     /// gives it) is `front`.
@@ -50,6 +92,8 @@ impl Properties {
             .map_or("", |(_, rest)| rest)
             .trim_end_matches(['\r', '\n']);
         let inner = inner.strip_suffix("---").unwrap_or(inner);
+        #[cfg(test)]
+        PARSED.set(PARSED.get() + 1);
         match serde_yaml_ng::from_str::<Value>(inner) {
             Ok(Value::Null) => Self::None,
             Ok(Value::Mapping(map)) if map.is_empty() => Self::None,

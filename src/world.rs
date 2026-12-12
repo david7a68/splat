@@ -88,7 +88,7 @@ pub struct PlainNote {
     pub role: Role,
     pub body: String,
     /// A World note's front matter, as Splat read it (`properties`). Other roles keep none.
-    pub properties: properties::Properties,
+    pub(crate) properties: Option<Arc<properties::Cached>>,
 }
 
 #[derive(Default)]
@@ -313,7 +313,12 @@ fn transcript_name(path: &Path) -> Option<String> {
 /// The plain note at `path` as a scan reads it: None for a file that is not one (an image, a
 /// Splat file, a recording's other files). The one reading of a plain note, for the scan of the
 /// campaign and for one changed file (`ContentIndex::followed`).
-pub fn plain_note(root: &Path, sessions_folder: &Path, path: &Path) -> Option<PlainNote> {
+pub(crate) fn plain_note(
+    root: &Path,
+    sessions_folder: &Path,
+    path: &Path,
+    before: Option<&ContentIndex>,
+) -> Option<PlainNote> {
     let file_name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_lowercase())
@@ -358,17 +363,17 @@ pub fn plain_note(root: &Path, sessions_folder: &Path, path: &Path) -> Option<Pl
             (stem, role)
         }
     };
-    let properties = if role == Role::World {
-        properties::Properties::read(front)
-    } else {
-        properties::Properties::None
-    };
+    let path = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let properties = front.filter(|_| role == Role::World).map(|front| {
+        let previous = before.and_then(|index| index.plain_properties(&path));
+        properties::Cached::read(front, previous)
+    });
     Some(PlainNote {
-        path: path
-            .strip_prefix(root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/"),
+        path,
         name,
         role,
         body: body.to_owned(),
@@ -377,6 +382,14 @@ pub fn plain_note(root: &Path, sessions_folder: &Path, path: &Path) -> Option<Pl
 }
 
 pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
+    scan_after(root, sessions_folder, None)
+}
+
+pub(crate) fn scan_after(
+    root: &Path,
+    sessions_folder: &Path,
+    before: Option<&ContentIndex>,
+) -> Scan {
     let mut scan = Scan::default();
     let mut files = Vec::new();
     walk(root, &mut files);
@@ -414,7 +427,8 @@ pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
             scan.images.add(&place, path.clone());
             continue;
         }
-        scan.notes.extend(plain_note(root, sessions_folder, &path));
+        scan.notes
+            .extend(plain_note(root, sessions_folder, &path, before));
     }
     scan
 }

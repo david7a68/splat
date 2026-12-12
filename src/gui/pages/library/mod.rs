@@ -87,6 +87,7 @@ pub(crate) fn reading(root: &SplatRoot) -> Option<crate::library::model::Reading
 /// Library arm after `library.show`), handled after the page draws.
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<SplatRoot>) {
     if root.app.page != Page::Library {
+        root.app.library.cancel_link_check();
         return;
     }
     let app = &mut root.app;

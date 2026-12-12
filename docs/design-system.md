@@ -1941,10 +1941,13 @@ files in <folder>/ separate entries`) says in a help line under it which encount
 rename and its result belong to the renamed entry: they show only in its reader, stay hidden while another entry is
 open, and end on its next link update or saved edit (a saved edit ends the earlier offer whatever it offers), on
 Undo, or when a file the update wrote changes on disk. An offer is checked again on every load and before its write:
-its entry still has the new name, and neither name names another entry, or it goes and writes nothing. Just before
+its entry still has the new name, and neither name names another entry, or it goes and writes nothing.
+The Library uses its index to count links and select the files to check. While a worker checks
+the folders and prepares the changes, Update waits and says why. Leaving the entry, changing
+the catalogue or starting a draft cancels the check. The offer stays while it still applies. Just before
 the write, Splat reads the entry's own file from disk; if it no longer has the new name, the update writes nothing
 and says `No links were changed. This entry changed on disk since it was renamed. Reload from disk, then rename it
-again.` Each linking file must still hold what was read, or nothing is written.
+again.` Each linking file must still hold what was read. Splat skips a changed file and names it.
 Undo restores only the files that update wrote, so another entry's link update stays. After Undo the links say the
 old name again, so the offer comes back in the result's place; pressing it again is a new update with its own Undo.
 An `L` gap separates choices. Name the folder when filenames match. Making an entry separate also sets
@@ -2182,7 +2185,8 @@ one-line rows. A plain note's `Give this note a type` section says what a type g
 `A type adds the fields for that kind of note, such as an NPC's place and stat block. Its text stays the same.` How Splat stores the type waits in Technical details at the end of the section. Help
 under a field or section (`design::help`) wraps at the reader measure. A plain note's properties (its front matter,
 which Splat does not write) wait in a closed `Properties` quiet section above its text, one fact line each
-(`kit::fact::fact_line`); its open state is the note's. Properties that do not parse are a warning line that names
+(`kit::fact::fact_line`). Its open state is the note's. The reader formats values only when the section opens.
+The index reuses the parse while the note's front matter stays the same. Properties that do not parse are a warning line that names
 the line, and the note's text still shows. Help
 text states the purpose in the DM's words; file formats and field names go to Technical details. Typed names that match show each filename on the second line. Copied typed notes remain
 visible with duplicate warnings. A duplicate NPC still has its existing name-only roster override; its
