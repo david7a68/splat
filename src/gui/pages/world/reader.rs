@@ -21,7 +21,7 @@ use uuid::Uuid;
 const LABEL_COLUMN: f32 = 104.0;
 
 /// The widest value column.
-const VALUE_COLUMN: gpui::Pixels = px(240.0);
+pub(super) const VALUE_COLUMN: gpui::Pixels = px(240.0);
 
 /// A handler that acts on the note `id` with the host's reader, its item, the notes and the
 /// campaign; the `Nav` an act returns goes to the host.
@@ -1370,6 +1370,14 @@ fn missing(name: &str) -> impl IntoElement {
         ))
 }
 
+/// Both readers and their edit forms use the same label column.
+pub(super) fn value_label(label: &str) -> gpui::Div {
+    div()
+        .w(px(LABEL_COLUMN))
+        .flex_none()
+        .child(kit::secondary_text(label.to_owned()))
+}
+
 /// A labelled value: the muted label column, the value, then its Change `L` after it.
 fn value_row(
     label: &str,
@@ -1379,12 +1387,7 @@ fn value_row(
 ) -> impl IntoElement {
     kit::wrapping_row()
         .min_h(theme::Density::Scan.row())
-        .child(
-            div()
-                .w(px(LABEL_COLUMN))
-                .flex_none()
-                .child(kit::secondary_text(label.to_owned())),
-        )
+        .child(value_label(label))
         .child(div().flex_none().w(width).child(value))
         .when_some(change, |row, change| {
             row.child(div().flex_none().pl(theme::L).child(change))
@@ -1481,8 +1484,8 @@ pub(super) fn picker(
         kit::picker::open(picker_id.clone(), window, cx);
     } else if key != "part_of" && !kit::menu::is_open(&picker_id, window, cx) {
         // Its search closed with no choice (Escape, a press outside): so does the picker, and
-        // its trigger with it. The picker gives the keyboard back to the row's Change (or
-        // Choose), which opened it.
+        // its trigger with it. The picker gives the keyboard back to the Change button or edit row
+        // that opened it.
         reader.escape();
         window.refresh();
         return div().into_any_element();
