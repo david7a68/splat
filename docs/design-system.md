@@ -2416,7 +2416,8 @@ returns to the previous note or list of questions with its search and filters.
 
 **Open questions** shows the source of each task. The DM can tick the box or choose **Answer**,
 write a decision and save it on that task. Each action has its own Undo. **Resolved** shows checked tasks.
-Keep one unfinished answer. **All questions** returns to the lists. Above each list, show the
+Keep one unfinished answer. **All questions** and Escape return to the lists and keep any
+words the DM typed. Above each list, show the
 source, the question and **Resume answer**. Only **Save answer** ticks the question with the
 draft. The DM can still tick other questions.
 **Add to Log** accepts the DM's own account of a discovery and links it to the session in play.
@@ -2426,8 +2427,9 @@ Each kind of new note keeps its own draft, even when only Type has been filled i
 Opening a note hides the form and keeps its fields. Save or Cancel ends the draft.
 An unfinished thread stays with the entry and the session in play when it was started.
 When that session is out of play, show the draft with the session name and **Copy thread**
-on the entry. **Discard…** asks before removing that draft. **Keep draft** has the keyboard
-first. Neither action changes the session notes or the current session's draft.
+on the entry. Escape leaves the current thread field and keeps its words.
+For any thread or unfinished answer, **Discard…** asks before removing that draft.
+**Keep draft** has the keyboard first. Discard changes no other draft or campaign note.
 
 Show **New** once, in the empty state or in the header. Its menu lists `Note…`, `NPC…`,
 `Location…`, `Storyline…` and `Generate NPC`. The ellipsis marks a choice that asks for a name.
@@ -2840,8 +2842,10 @@ Reload from disk. One footer holds the results and Undo across both panes.
 
 In progress comes first, with Resume on each paused run. Ready to run, Groups and History are tabs.
 Each tab counts the matches in that section, including zero. When the unfinished runs would take the
-whole view, the tabs stay with the search. Groups keep their encounter headings. History keeps its
-session headings. A run folder fault gives both reasons even with History closed. An unreadable file
+whole view, the tabs stay with the search. Groups keep their encounter headings. When encounters share
+a name, Ready, the group headings and their details show the same folder or file as Belongs to.
+History keeps its session headings. A run folder fault gives both reasons even with History closed.
+An unreadable file
 appears beside In progress and in History, outside the run counts.
 
 The search finds encounters, groups and runs by name in any case. It reads the name index and selects
@@ -3588,7 +3592,8 @@ current values.`
 ### Rolls
 
 In the live card, read the stat block as a single document. The shortcuts jump within it, and the
-active section has an underline. Show AC, rollable initiative and movement together. Keep a movement
+active section has an underline. Spending a use keeps the section and its counter in place.
+Scrolling away moves the underline. Show AC, rollable initiative and movement together. Keep a movement
 label with its distance. Each ability has one target for its name, score and modifier. Separate the
 numbers by 6 px. Put saves, skills and printed details in a disclosure.
 
@@ -3871,6 +3876,9 @@ titles name the unfinished session.
 
 When closing the run or Splat would lose sheet edits, name each character and the affected values.
 Include edits awaiting a first read or write, even if sync has stopped or a conflict is open.
+Use the same rule on Party. On reconnect, keep a changed resource that has disappeared from
+the sheet as a conflict. Do not send an update to a missing resource. A sheet with a pending
+edit waits for review before a rest changes its values.
 Offer `Connect to sync` or `Review conflict` where applicable. Only saved values can wait for the next sync. If a
 copy cannot keep the edits or an unfinished draft, `Save as a new run` leaves the run open.
 
@@ -3903,7 +3911,9 @@ right. Each heading comes from the draft's Markdown parse. Its linked notes sit
 under it. Ignore links in comments and code examples in the outline and live reminders.
 Selecting a heading brings that point into Read or Write. **Heading** inserts a sibling
 after the selected heading and its children. Without a selection it adds a heading at the end.
-The up and down buttons exchange whole sibling sections. Each change is one text step in the
+The up and down buttons exchange whole sibling sections. After an insert or move, the editor
+selects the heading. Tab back to the outline and the keyboard follows that same heading, even
+when two headings share a name. Each change is one text step in the
 draft, with the same autosave and Undo as typing. **Scene** adds a task to the plan. Only Markdown
 headings supply the live section menu.
 
@@ -4858,8 +4868,9 @@ muted `N more` names the rest, with HP, in hover and its accessible name. `N mor
 focus shows the same list as hover. Hover shows the full name in `Strong`, then one fact to a muted `Small` line: HP, AC and DC, passive scores, conditions, and the
 source. A manual member's final line says `Made by hand`. Only linked sheets show a fetch time.
 Keep the source of the current HP with the HP in either case. Say `after the long rest` for
-restored HP until that member fights again. If only some members still use the rest, the
-group status says `HP sources vary by character` or `Mixed HP`.
+restored HP until that member fights again. If only some members still use the rest, or if an
+open fight and earlier fights both supply HP, the group status says
+`HP sources vary by character` or `Mixed HP`.
 Hover fill and the 2 px focus ring use `RADIUS_CONTROL`. Tab reaches each visible member and
 shows the same facts as hover. Click, Enter or Space opens the member on [Party](#party).
 
@@ -5500,6 +5511,8 @@ drag targets, swaps and removal controls.
 
 When a tile already holds the entry, its centre offers **Select existing tab**. Show `Already
 pinned` with the grid and tile before confirmation. A drag to the centre offers the same action.
+On the DM screen, reveal the destination tile once, even for an existing tab. When Enter
+confirms a centre choice, give that tile the keyboard.
 On another page, confirm the selection there with the entry, grid and tile number. Clear that
 message when the page or layout changes. Selecting a tab keeps the last layout Undo and writes
 nothing to `DM screen.json`. Another tile can have its own copy.
@@ -5785,7 +5798,8 @@ while the form has changes. Opening a member from the list, Session bar or DM sc
 same check as `Add a character`. If an edit blocks the switch, keep the form open and say
 `Save or discard this character first.` This guidance leaves the last Save error visible.
 When a note changes outside Splat, refresh a clean form with the row. Keep a changed form
-and name the affected file. A note with two
+and name the affected file. If Save finds a changed note, keep its path and recovery advice
+in the error even after a blocked switch. A note with two
 classes shows its class and level read-only, with `<name> has two classes. Edit them in the note.`
 under them. While two notes hold the character (a sync conflict), Save refuses with `Two notes hold
 <name>. Keep one and delete the other, then save.`, and the values and both files stay. Discard puts the saved values back and says `Draft discarded.` with
@@ -5960,8 +5974,9 @@ remembered on two lines with full hover and accessible text. Settings states rec
 Campaigns share one action column. Campaign add forms close on success. Messages follow campaign
 rows below their heading. Add campaign sits after Browse… on the Folder line, with quiet Cancel
 and the reason below. Explain that an existing `Campaign.md` sets the name and `Edit details`
-can change it. The `Add campaign` command opens the local form and focuses Name. Keep any
-unfinished import. In the stacked layout, when signed out with existing campaigns, follow
+can change it. Keep `Add campaign` available when `Add from D&D Beyond` is collapsed.
+The command opens the local form and focuses Name. Keep any unfinished import.
+In the stacked layout, when signed out with existing campaigns, follow
 the open add form with `To import from D&D Beyond, connect your account first.` At first launch
 the account's own invitation follows the form, so omit the extra hint.
 Keep name and folder edits separately for each campaign, even when Add, import or another campaign

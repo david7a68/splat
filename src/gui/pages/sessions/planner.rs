@@ -1,5 +1,6 @@
 //! The outline and the live reader are views of the session draft. Only an explicit
 //! play action changes the session that receives notes and events.
+use crate::gui::kit::RowIds;
 use crate::gui::{
     SplatRoot, icons, kit,
     theme::{self, Density, L, S, Type, XS, colors},
@@ -58,6 +59,10 @@ impl State {
         if self.model.as_ref().is_none_or(|m| m.revision != s.revision) {
             self.error = None;
             let model = Outline::new(id, s);
+            let before = self
+                .model
+                .as_ref()
+                .and_then(|old| old.find(self.chosen.as_ref()));
             // Follow a rename through the editor's log. A deleted heading has no
             // place to follow. Moving a section keeps its name and subtree.
             if let Some(old) = &self.model
@@ -98,6 +103,13 @@ impl State {
                         *scene = Some(model.scene(at));
                     }
                 }
+            }
+            // Position keys belong to this note. Undo can also move a heading
+            // without going through the outline buttons.
+            if self.model.as_ref().is_some_and(|old| old.session != id)
+                || before != model.find(self.chosen.as_ref())
+            {
+                self.outline.reset();
             }
             self.model = Some(Rc::new(model));
         }
@@ -305,6 +317,7 @@ fn change(
     let at = h.starting_at(start).unwrap();
     let model = state.outline(id, &s);
     state.chosen = Some(model.scene(at));
+    state.outline.reset();
     state.error = None;
     let range = h.as_slice()[at].text.clone();
     if sessions.gv_reading_note() {
@@ -546,8 +559,13 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             }
         },
     )
-    .start_at(at.map(|j| format!("heading-{j}")))
     .rows(move |_| index.clone(), |_, _| Vec::new());
+    if keys.active(root).is_none()
+        && let Some(at) = at
+        && let Some(row) = model.index.row_of(&format!("heading-{at}"))
+    {
+        keys.set_active(root, row);
+    }
     let row_keys = keys.clone();
     let list = keys.fill(
         "outline-scroll",

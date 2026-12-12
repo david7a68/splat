@@ -447,14 +447,21 @@ impl BelongsRow {
             Some(templates?.first_with_id(id)?)
         };
         let Self { name, detail, .. } = Self::choice(templates, open, row)?;
-        let extra = match &detail {
-            Some(BelongsDetail::File(path)) => {
-                design::layout::picker_folder(path, &name).unwrap_or(path)
-            }
-            Some(BelongsDetail::Unsaved) => "Not saved yet",
-            None => return Some(name),
-        };
-        Some(format!("{name} · {extra}"))
+        Some(match detail {
+            Some(BelongsDetail::File(path)) => Self::with_file(&name, &path),
+            Some(BelongsDetail::Unsaved) => format!("{name} · Not saved yet"),
+            None => name,
+        })
+    }
+
+    /// The ledger has no open draft. Use the actual file even if a sync copy shares its id.
+    pub(crate) fn saved_label(templates: &Templates, row: &Template) -> Option<String> {
+        (templates.named_count(&row.name) > 1).then(|| Self::with_file(&row.name, &row.path))
+    }
+
+    fn with_file(name: &str, path: &str) -> String {
+        let extra = design::layout::picker_folder(path, name).unwrap_or(path);
+        format!("{name} · {extra}")
     }
 }
 

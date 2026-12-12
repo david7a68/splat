@@ -238,6 +238,8 @@ pub struct RunRow {
 pub struct ReadyRow {
     pub path: String,
     pub name: String,
+    /// Only a duplicate has a file in its displayed name. Search still indexes the note name.
+    search_name: Option<String>,
     pub detail: String,
     /// The difficulty's form after the detail: each part with whether it is the word.
     pub form: Vec<(String, bool)>,
@@ -324,7 +326,7 @@ impl LedgerSearch {
         let ready = ledger.ready.iter().enumerate().map(|(at, row)| {
             (
                 RowKey::Encounter(row.path.clone()),
-                row.name.as_str(),
+                row.search_name.as_deref().unwrap_or(&row.name),
                 LedgerRow::Ready(at),
             )
         });
@@ -863,9 +865,11 @@ fn ready_rows(
                 None => (detail, Vec::new()),
             };
             let difficulty = (!row.unfinished_run).then_some(&template.difficulty);
+            let label = BelongsRow::saved_label(templates, template);
             ReadyRow {
                 path: template.path.clone(),
-                name: template.name.clone(),
+                search_name: label.as_ref().map(|_| template.name.clone()),
+                name: label.unwrap_or_else(|| template.name.clone()),
                 detail,
                 form,
                 budgets: difficulty
@@ -932,13 +936,15 @@ fn group_sets(snapshot: &Snapshot, blocked: Option<&'static str>) -> Vec<GroupSe
             rows: any,
         });
     }
-    for (id, name) in snapshot.encounter_choices() {
+    for template in snapshot.templates.iter() {
         let own: Vec<_> = snapshot
             .groups
-            .for_encounter(id)
+            .for_encounter(template.id)
             .map(|group| row(group))
             .collect();
         if !own.is_empty() {
+            let label = BelongsRow::saved_label(&snapshot.templates, template);
+            let name = label.as_deref().unwrap_or(&template.name);
             sets.push(GroupSet {
                 title: format!("For {name}"),
                 rows: own,

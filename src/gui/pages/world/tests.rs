@@ -5059,7 +5059,14 @@ fn world_unfinished_answers_and_threads_after_play() {
         shell.click("Add thread…");
         let thread = "[[Ira]] owes a chart.";
         shell.replace_in("Thread", thread);
+        shell.press("escape");
+        shell.expect_bounds("Thread", "Escape leaves the unfinished task in place");
         shell.click("Open questions");
+        shell.click("Answer Who sent Ira?");
+        shell.insert_text("A false lead");
+        shell.click("Discard answer draft…");
+        shell.press("down enter");
+        shell.expect_no_target("Resume answer", "the answer was discarded");
         shell.click("Answer Who sent Ira?");
         shell.insert_text("  The ferryman");
         shell.click("All questions");
@@ -5086,6 +5093,13 @@ fn world_unfinished_answers_and_threads_after_play() {
         shell.capture(&format!("{NAME}__02-no-play__{width}x{height}"));
         shell.click("Open questions");
         shell.click("Resume answer");
+        shell.press("escape");
+        shell.click("Resume answer");
+        shell.click("Discard answer draft…");
+        shell.expect_unclipped("Keep draft");
+        shell.expect_unclipped("Discard answer draft");
+        shell.capture(&format!("{NAME}__05-answer-discard__{width}x{height}"));
+        shell.press("enter");
         assert!(shell.read_app(
             |app| app.world_page.answer() == Some(("Ira", "Who sent Ira?", "  The ferryman"))
         ));
@@ -5120,6 +5134,22 @@ fn world_unfinished_answers_and_threads_after_play() {
         let discard = shell.target_starting("Discard thread draft from Session 1");
         shell.click("Add thread…");
         let current = "[[Ira]] mends the sail.";
+        shell.replace_in("Thread", current);
+        let active = shell.target_starting("Discard thread draft from Session 2");
+        shell.click(&active);
+        shell.expect_unclipped("Keep draft");
+        shell.expect_unclipped("Discard thread draft");
+        shell.capture(&format!("{NAME}__06-active-discard__{width}x{height}"));
+        shell.press("enter");
+        shell.click("Thread");
+        shell.press("ctrl-a ctrl-c");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(current));
+        shell.click(&active);
+        shell.press("down enter");
+        shell.expect_no_target("Thread", "only the current draft was discarded");
+        shell.click(&old);
+        assert_eq!(shell.clipboard_text().as_deref(), Some(thread));
+        shell.click("Add thread…");
         shell.replace_in("Thread", current);
         shell.expect_unclipped(&discard);
         shell.click(&discard);

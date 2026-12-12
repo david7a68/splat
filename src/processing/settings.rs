@@ -1572,7 +1572,9 @@ mod tests {
             assert!(!failed.saved && !failed.held && failed.remove.is_some());
             assert_eq!(
                 failed.not_kept.as_deref(),
-                Some("Could not remove the key.")
+                Some(
+                    "Could not remove the key. The key may still be saved. Try removing it again."
+                )
             );
             assert!(key_in_use(&settings, slot).is_none());
             settings.remove_key(slot, &ctx);

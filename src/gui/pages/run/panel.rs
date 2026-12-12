@@ -161,7 +161,7 @@ pub(super) fn render(
         if panel == Panel::Reference && !(run.sheet.is_some() && run.sheet_for == Some(index)) {
             let scroll = root.pages.run.panel_scroll(&body_id(run, panel, index));
             let mut reading = root.pages.run.card.borrow_mut();
-            reading.select(run.id(), &p.key, run.revision.revision());
+            reading.select(run.id(), p, run.revision.revision());
             top = top.children(reading.shortcuts(&scroll, |name| {
                 kit::Button::quiet(ElementId::Name(format!("run-jump-{name}").into()), name)
             }));

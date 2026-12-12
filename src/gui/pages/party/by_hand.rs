@@ -154,6 +154,7 @@ pub(super) fn pane(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<
     }
     column = match &draft.prompt {
         Prompt::None => column,
+        Prompt::Changed(words) if draft.error.as_ref() == Some(words) => column,
         Prompt::Stay => column.child(kit::Message::new(kit::Tone::Info, SAVE_OR_DISCARD)),
         Prompt::Changed(words) => {
             column.child(kit::Message::new(kit::Tone::Warning, words.clone()))

@@ -1745,7 +1745,7 @@ impl ByHand {
         let Some(draft) = &mut self.form else {
             return;
         };
-        draft.prompt = Prompt::None;
+        let prompt = std::mem::take(&mut draft.prompt);
         if let Some(reason) = disputed {
             draft.error = Some(reason);
             return;
@@ -1765,7 +1765,14 @@ impl ByHand {
                 reason = "a party member’s note, not a world note"
             )]
             let wrote = crate::library::write_note(&root, &path, baseline.as_deref(), &text);
-            wrote.map(|entry| entry.id)
+            match wrote {
+                Err(error) if error == crate::library::NOTE_CHANGED.as_str() => Err(match prompt {
+                    Prompt::Changed(words) => words,
+                    // The note changed after the folder read.
+                    _ => format!("{path} changed. Check the note before discarding your edits."),
+                }),
+                other => other.map(|entry| entry.id),
+            }
         });
         match written {
             Ok(id) => {

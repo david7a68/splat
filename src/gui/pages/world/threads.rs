@@ -55,6 +55,28 @@ fn add(root: &mut SplatRoot, index: &ContentIndex, key: Key) {
     }
 }
 
+fn discard_thread(key: Key, words: &str, label: &str, cx: &Context<SplatRoot>) -> kit::MenuButton {
+    let (campaign, id, session) = key;
+    let control = |name: &str| {
+        gpui::ElementId::Name(format!("world-thread-{name}-{campaign}-{id}-{session}").into())
+    };
+    let expected = words.to_owned();
+    super::discard_menu(
+        control("confirm"),
+        kit::Button::quiet(control("discard"), "Discard…")
+            .name(format!("Discard thread draft from {label}")),
+        format!("Discard the draft from {label}?"),
+        "Discard thread draft",
+        cx,
+        move |root| {
+            let drafts = &mut root.pages.world.threads.drafts;
+            if drafts.get(&key) == Some(&expected) {
+                drafts.remove(&key);
+            }
+        },
+    )
+}
+
 pub(super) fn render(
     root: &mut SplatRoot,
     item: &Item,
@@ -82,35 +104,19 @@ pub(super) fn render(
         kit::v_flex().child(kit::heading(kit::Heading::Section("Open threads"), false));
     for (&key, words) in pending {
         let (_, _, session) = key;
-        let control = |name: &str| {
-            gpui::ElementId::Name(format!("world-thread-{name}-{campaign}-{id}-{session}").into())
-        };
+        let copy_id = format!("world-thread-copy-{campaign}-{id}-{session}");
         let label = root
             .app
             .sessions
             .gv_note_of(session)
             .map_or_else(|| "Unavailable session".to_owned(), |note| note.label());
         let text = words.clone();
-        let copy = kit::Button::secondary(control("copy"), "Copy thread")
+        let copy = kit::Button::secondary(gpui::ElementId::Name(copy_id.into()), "Copy thread")
             .name(format!("Copy thread from {label}"))
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
             }));
-        let discard = kit::MenuButton::new(
-            control("confirm"),
-            kit::Button::quiet(control("discard"), "Discard…")
-                .name(format!("Discard thread draft from {label}")),
-        )
-        .heading(format!("Discard the draft from {label}?"))
-        .item(kit::MenuItem::new("Keep draft").on_click(|_, _, _| {}))
-        .item(
-            kit::MenuItem::new("Discard thread draft")
-                .rule_before()
-                .destructive()
-                .on_click(kit::clicked(cx, move |root| {
-                    root.pages.world.threads.drafts.remove(&key);
-                })),
-        );
+        let discard = discard_thread(key, words, &label, cx);
         column = column
             .child(kit::secondary_text(format!("Draft · {label}")))
             .child(kit::body_text(words.clone()))
@@ -172,24 +178,18 @@ pub(super) fn render(
                     .on_enter(on_key(cx, move |root, _, index, _, _| {
                         add(root, index, key)
                     }))
-                    .on_escape(on_key(cx, move |root, _, _, _, _| {
-                        root.pages.world.threads.drafts.remove(&key);
+                    .on_escape(on_key(cx, |root, _, _, window, cx| {
+                        window.focus(&root.focus, cx);
                     })),
             )
             .child(
                 kit::wrapping_row()
-                    .gap(theme::S)
-                    .child(
-                        kit::Button::quiet("world-thread-cancel", "Cancel")
-                            .line_start()
-                            .on_click(kit::clicked(cx, move |root| {
-                                root.pages.world.threads.drafts.remove(&key);
-                            })),
-                    )
+                    .gap(theme::L)
                     .child(
                         kit::Button::secondary("world-thread-save", "Save thread")
                             .on_click(act(cx, move |root, _, index, _, _| add(root, index, key))),
-                    ),
+                    )
+                    .child(discard_thread(key, words, &threads.label, cx)),
             );
     } else {
         let link = index.link_to(at);

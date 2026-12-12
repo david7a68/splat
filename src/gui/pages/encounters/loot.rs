@@ -53,7 +53,7 @@ pub struct LootState {
     #[serde(skip_serializing)]
     count: Option<(usize, String)>,
     #[serde(skip)]
-    before_count: Option<String>,
+    before_count: Option<(String, u32)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     invalid_counts: BTreeMap<usize, String>,
     #[serde(skip)]
@@ -557,8 +557,11 @@ impl List {
                             };
                             // Never save the valid prefix of an invalid number (2 in 25).
                             let Some(n) = valid_count(words, max) else {
-                                if let Some(before) = s.before_count.take() {
+                                if let Some((before, original)) = s.before_count.take() {
                                     *line = before;
+                                    if editing {
+                                        s.editing = Some((at, original));
+                                    }
                                 }
                                 s.count = None;
                                 s.invalid_counts.insert(at, words.to_owned());
@@ -566,7 +569,11 @@ impl List {
                             };
                             s.invalid_counts.remove(&at);
                             s.count = Some((at, words.to_owned()));
-                            s.before_count.get_or_insert_with(|| line.clone());
+                            s.before_count.get_or_insert_with(|| (line.clone(), qty));
+                            // A recovered blank description cannot carry the quantity in its text.
+                            if editing {
+                                s.editing = Some((at, n));
+                            }
                             *line = match Loot::parse(line) {
                                 Loot::Roll { key, .. } => Loot::Roll { times: n, key }.line(),
                                 Loot::Text(_) => {

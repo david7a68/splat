@@ -2740,6 +2740,35 @@ fn an_encounters_own_groups() {
         saved.contains(&second.to_string()),
         "the group belongs to the second Watch Post by its id: {saved}"
     );
+    // The saved ledger keeps the destination distinct even with another reward pending.
+    shell.update(|root, _, _| {
+        use splat_encounters_ui::encounters::{Story, model::Body};
+        let app = &mut root.app;
+        let story = Story {
+            events: app.timeline.run_events(),
+            sessions: &|| app.sessions.links(),
+            planned: app.sessions.planned(),
+            revision: None,
+        };
+        let body = app.encounters.ledger_data(&story);
+        let Body::Ledger(ledger) = body.as_ref() else {
+            panic!("the campaign has a ledger")
+        };
+        for side in ["North", "South"] {
+            let label = format!("Watch Post · Encounters/{side}");
+            assert!(
+                ledger.ready.iter().any(|row| row.name == label),
+                "missing {label}"
+            );
+        }
+        let owner = format!("For Watch Post · Encounters/{folder}");
+        assert!(
+            ledger.groups.iter().any(
+                |set| set.title == owner && set.rows.iter().any(|row| row.name == "Ash Hounds")
+            ),
+            "Ash Hounds belongs to {owner}"
+        );
+    });
     // Move to's picker at the smallest window: its layer stays clear of the window's edge.
     let mut shell = Shell::sized("encounter-owned-groups", Seed::OwnedGroups, 960.0, 1080.0);
     ready(&mut shell);
@@ -3022,6 +3051,23 @@ fn the_encounters_loot_list() {
     shell.click("Undo remove loot");
     shell.type_in("the encounter loot line 2", "silver bells");
     assert_eq!(loot(&mut shell), ["Roll gems", "2× silver bells"]);
+    // A recovered blank description has no line on which to store the count.
+    shell.press("ctrl-a backspace");
+    shell = shell.reopen("run-loot");
+    ready(&mut shell);
+    reads_done(&mut shell);
+    assert_eq!(loot(&mut shell), ["Roll gems", ""]);
+    let quantity = "Quantity for the encounter loot line 2";
+    shell.replace_in(quantity, "4");
+    shell.click("Add loot to the encounter");
+    shell.click(quantity);
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("4"));
+    shell.press("ctrl-a");
+    shell.type_text("5000000");
+    shell.press("escape");
+    shell.type_in("the encounter loot line 2", "copper bells");
+    assert_eq!(loot(&mut shell), ["Roll gems", "4× copper bells"]);
     // The arrow keys choose a suggestion: Down from the field takes the first, Down the next, Up
     // the one before; Enter adds the chosen one, not the words. The lines the suggestions add, top
     // to bottom: a table's roll, an item's link.

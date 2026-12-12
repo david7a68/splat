@@ -2505,9 +2505,25 @@ fn live_spellbook() {
         shell.expect_bounds("10d6", "level five");
         capture(&mut shell, "08-lich");
         shell.click("Legendary");
-        shell.click_starting("Spend Legendary actions");
+        shell.expect_unclipped("Active section: Legendary");
+        let spend = shell.expect_unclipped("Spend Legendary actions · 3 of 3 left");
+        shell.click_at(spend.center());
         assert_eq!(left(&mut shell, lich, "Legendary actions"), 2);
         capture(&mut shell, "09-legendary");
+        shell.expect_unclipped("Active section: Legendary");
+        let next = shell.expect_unclipped("Spend Legendary actions · 2 of 3 left");
+        assert_eq!(
+            next.top(),
+            spend.top(),
+            "spending keeps the counter in place"
+        );
+        shell.scroll(
+            next.center(),
+            gpui::ScrollDelta::Lines(point(0.0, 1000.0)),
+            gpui::Modifiers::default(),
+        );
+        shell.settle();
+        shell.expect_unclipped("Active section: Stats");
         on_run(&mut shell, |run| run.select(dragon));
         capture(&mut shell, "10-dragon");
         shell.click_starting("Spend Legendary Resistance");

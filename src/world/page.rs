@@ -222,7 +222,7 @@ impl crate::world::OfCampaign for Tick {
 }
 
 /// An answer draft or completed tick, tied to the note and the line that holds its box.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Tick {
     campaign: Uuid,
     note: Uuid,
@@ -982,6 +982,21 @@ impl WorldPage {
         if let Some(tick) = &mut self.answer {
             words.clone_into(&mut tick.answer);
         }
+    }
+
+    pub fn answer_draft(&self) -> Option<&Tick> {
+        self.answer.as_ref()
+    }
+
+    pub fn leave_answer(&mut self) {
+        if self
+            .answer
+            .as_ref()
+            .is_some_and(|tick| tick.answer.is_empty())
+        {
+            self.answer = None;
+        }
+        self.press_check_row(View::Questions);
     }
 
     pub fn cancel_answer(&mut self) {

@@ -313,6 +313,7 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
     };
     let grid = p.grid.grid_key();
     let tile = z.tile.as_ref().and_then(|id| p.grid.tile_key(id));
+    let centre = tile.clone().filter(|_| z.side == Side::Tab);
     let kind = p.kind.clone();
     let new_id = TileId(crate::hermetic::new_uuid().to_string());
     let new = || Tile::new(new_id.clone(), z.place, kind.clone());
@@ -369,7 +370,6 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
             cx.notify();
         }
         Ok(result) => {
-            let created = matches!(result, screen::Committed::Written);
             if root.app.page != crate::Page::Screen
                 && !matches!(result, screen::Committed::Unchanged)
             {
@@ -381,9 +381,17 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
                 && let Some(id) = root.app.campaigns.active_id()
             {
                 super::show_grid(root, id, grid.grid());
-                if created {
-                    root.pages.screen.grid(grid.grid()).reveal = Some(new_id);
-                }
+                // A centre selects a tab in an existing tile, even when no write was needed.
+                let destination = if let Some(key) = centre {
+                    if window.last_input_was_keyboard() {
+                        let focus = root.pages.screen.tile(&key, cx).focus.clone();
+                        window.focus(&focus, cx);
+                    }
+                    key.tile().clone()
+                } else {
+                    new_id
+                };
+                root.pages.screen.grid(grid.grid()).reveal = Some(destination);
             }
         }
     }

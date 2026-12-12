@@ -3050,6 +3050,25 @@ fn entry_tile_links_open_in_lookup() {
         same.to_string(),
         "the original pin still owns Undo"
     );
+
+    // On a tall grid a repeat pin can select a tab below the visible rows.
+    let mut deep: serde_json::Value = serde_json::from_slice(&held).unwrap();
+    deep["grids"][0]["tiles"][1]["row"] = 16.into();
+    let deep = deep.to_string();
+    write_screen(&mut shell, &deep);
+    shell.expect_index();
+    shell.press("alt-2");
+    shell.click("tab Due");
+    shell.press("alt-1");
+    shell.click("tab Lookup");
+    shell.update_app(|app| app.lookup.open_id(verori));
+    let grid = shell.expect_bounds("screen-grid", "the page scroll");
+    assert!(tile_box(&mut shell, "other").top() >= grid.bottom());
+    shell.click_through(&["Pin to DM screen", "Select existing tab in Due +1"]);
+    shell.press("enter");
+    shell.expect_unclipped("Tab actions for Verori");
+    assert_eq!(path.read_to_string().unwrap(), deep);
+    shell.capture("screen-entries-links__04-reveal-existing__1920x1080");
 }
 
 /// Tabs that do not fit at a narrow span scroll sideways: `›` while there is more after, `‹`

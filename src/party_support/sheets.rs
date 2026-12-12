@@ -108,7 +108,7 @@ impl Party {
         if self.combat.enabled {
             self.sync_stopped = false;
         }
-        if visible || self.combat.busy() || self.combat.dirty() {
+        if visible || self.combat.busy() || self.combat.pending_changes() {
             self.combat.tick(ctx, session, self.epoch, &campaign, &id);
         }
         if self.combat.updated {
@@ -183,14 +183,19 @@ impl Party {
     /// Why a sheet action for `id` cannot go now, from the Party page's sync of that sheet
     /// while it is the selected one: a change on its way, a conflict, a read running.
     pub fn sync_holds(&self, id: &str) -> Option<&'static str> {
-        if self.reader.selected.as_deref() != Some(id) || !self.combat.enabled {
+        if self.reader.selected.as_deref() != Some(id) {
             return None;
+        }
+        if !self.combat.enabled {
+            return self
+                .unconfirmed()
+                .then_some("Turn on sync in Party to review the unsent changes.");
         }
         if self.combat.state() == crate::combat_sync::SyncState::Conflict {
             Some("Settle the conflicts first.")
         } else if self.combat.busy() {
             Some("Wait for the current sheet read.")
-        } else if self.combat.dirty() {
+        } else if self.unconfirmed() {
             Some("Wait until your changes reach D&D Beyond.")
         } else {
             None
@@ -231,7 +236,7 @@ impl Party {
 
     /// A change made on this page has not reached D&D Beyond.
     pub fn unconfirmed(&self) -> bool {
-        self.combat.unconfirmed()
+        self.combat.pending_changes()
     }
 
     pub fn connected(&self) -> bool {
@@ -381,12 +386,14 @@ impl Party {
         let mixed = glances
             .iter()
             .any(|glance| Some(glance.hp_from) != strongest);
-        if glances
-            .iter()
-            .any(|glance| glance.hp_from == HpFrom::LongRest)
-        {
+        let has = |source| glances.iter().any(|glance| glance.hp_from == source);
+        if has(HpFrom::LongRest) || (strongest == Some(HpFrom::Fight) && has(HpFrom::Tonight)) {
             return crate::party_bar::Source {
-                icon: icons::LONG_REST,
+                icon: if mixed {
+                    icons::PARTY
+                } else {
+                    icons::LONG_REST
+                },
                 word: if mixed {
                     "HP sources vary by character".to_owned()
                 } else {

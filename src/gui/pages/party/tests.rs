@@ -518,6 +518,12 @@ fn a_party_made_by_hand() {
             (draft.error.clone(), draft.form.level.clone())
         });
         let save_error = error.expect("Save says why");
+        assert!(
+            save_error.contains(path)
+                && save_error.contains("Discard to see the current note")
+                && shell.shows_text(&save_error),
+            "the failure names the changed file and how to inspect it: {save_error}"
+        );
         assert_eq!(level, "4", "the DM's value stays");
         // A new form waits for the unsaved one: the values stay, and the form says why.
         shell.click("Add a character");
@@ -1464,6 +1470,20 @@ fn party_bar_holds_through_a_fight() {
         assert_eq!(
             party.glance_source(&glances).word,
             "From the open fight, else as each sheet says"
+        );
+        // A member sitting this fight out can still have HP from an earlier one.
+        let mut glances = glances;
+        let earlier = glances
+            .iter_mut()
+            .find(|glance| glance.hp_from != HpFrom::Fight)
+            .unwrap();
+        earlier.hp = Some(5);
+        earlier.hp_from = HpFrom::Tonight;
+        assert!(earlier.facts()[0].ends_with(HpFrom::Tonight.words()));
+        let source = party.glance_source(&glances);
+        assert_eq!(
+            (source.word.as_str(), source.short),
+            ("HP sources vary by character", "Mixed HP")
         );
     });
     let widths = |shell: &mut Shell| {

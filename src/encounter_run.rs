@@ -4105,15 +4105,14 @@ impl Run {
             .map(|p| p.name.clone())
             .collect()
     }
-    fn sync_pending(sync: &crate::combat_sync::CombatSync) -> bool {
-        sync.unconfirmed() || sync.unsent_only_here()
-    }
     /// The names of characters with sync changes not yet confirmed.
     pub fn pending_sync_names(&self) -> Vec<String> {
-        self.sync_names(Self::sync_pending)
+        self.sync_names(crate::combat_sync::CombatSync::pending_changes)
     }
     pub fn pending_sync(&self) -> bool {
-        self.syncs.values().any(Self::sync_pending)
+        self.syncs
+            .values()
+            .any(crate::combat_sync::CombatSync::pending_changes)
     }
     /// How many participants have a conflict to settle.
     pub fn conflict_count(&self) -> usize {
@@ -4523,7 +4522,7 @@ impl Run {
             // What the run recorded is its result. A later change to a sheet is not part of it.
             // A sync with work to finish stays until it is done.
             self.syncs
-                .retain(|_, sync| !sync.enabled || Self::sync_pending(sync));
+                .retain(|_, sync| !sync.enabled || sync.pending_changes());
         } else if self.connected && self.keep_party_synced {
             self.start_party_sync(linked);
         }

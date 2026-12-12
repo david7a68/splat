@@ -943,6 +943,14 @@ fn signed_in_remote_list_and_link() {
     add_from_switcher(&mut shell);
     assert!(shell.read_app(|app| app.campaigns.form_words() == ("Local draft", "")));
     shell.click("Add Salt Road from D&D Beyond");
+    // Folding a partial import leaves the local Add command and both drafts available.
+    shell.click("Add from D&D Beyond");
+    shell.expect_unclipped("Add campaign");
+    shell.click("Add campaign");
+    assert!(shell.read_app(|app| !app.campaigns.import_open()));
+    assert!(shell.read_app(|app| app.campaigns.form_words() == ("Local draft", "")));
+    shell.click_through(&["Add from D&D Beyond", "Add Salt Road from D&D Beyond"]);
+    assert!(shell.read_app(|app| app.campaigns.form_words().0 == "Partial import"));
     // The link picker: a campaign another local campaign links is blocked, with its reason.
     shell.click_through(&["Campaign", "Link and folder"]);
     let (choices, current) = shell.read_app(|app| {

@@ -8279,6 +8279,30 @@ fn planner_and_play_keep_different_places() {
         set_note(&mut shell, &repeated);
         shell.settle();
         shell.click("Move section down");
+        // The editor keeps the keyboard to rename the moved heading. When we tab
+        // back, the outline must follow the same Tower past its namesake.
+        let note = note_handle(&mut shell);
+        assert!(shell.in_window(|window, cx| note.focused(window, cx)));
+        let outline = shell.expect_bounds("Session outline", "the outline stays open");
+        let mark = (0..20)
+            .find_map(|_| {
+                shell.press("shift-tab");
+                shell
+                    .bounds("Keyboard row")
+                    .filter(|row| outline.contains(&row.center()))
+            })
+            .expect("Shift+Tab reaches the outline");
+        let moved = shell.expect_bounds("Tower · 2 of 2", "the moved Tower");
+        assert!(moved.contains(&mark.center()), "the ring follows the move");
+        shell.press("enter");
+        let at = note_words(&mut shell)
+            .find("Tower\n\nWatch the hill.")
+            .unwrap();
+        assert_eq!(
+            shell.inspect(|cx| note.caret(cx)),
+            at,
+            "Enter opens the moved Tower"
+        );
         shell.click("Return to play");
         assert!(
             shell

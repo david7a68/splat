@@ -508,6 +508,7 @@ fn checks(
         if view == View::Answer
             && let Some((owner, question, words)) = page.answer()
         {
+            let draft = page.answer_draft().cloned();
             column = column
                 .child(kit::text(theme::Type::Display, c.text, "Answer"))
                 .child(kit::secondary_text(owner.to_owned()))
@@ -524,7 +525,7 @@ fn checks(
                             root.app.world_page.save_answer(index, campaign)
                         }))
                         .on_escape(on_key(cx, |root, _, _, _, _| {
-                            root.app.world_page.cancel_answer()
+                            root.app.world_page.leave_answer()
                         })),
                 )
                 .child(
@@ -534,13 +535,8 @@ fn checks(
                             kit::Button::quiet("world-answer-list", "All questions")
                                 .line_start()
                                 .on_click(kit::clicked(cx, |root| {
-                                    root.app.world_page.press_check_row(View::Questions)
+                                    root.app.world_page.leave_answer()
                                 })),
-                        )
-                        .child(
-                            kit::Button::quiet("world-answer-cancel", "Cancel").on_click(
-                                kit::clicked(cx, |root| root.app.world_page.cancel_answer()),
-                            ),
                         )
                         .child(
                             kit::Button::secondary("world-answer-save", "Save answer")
@@ -548,7 +544,23 @@ fn checks(
                                 .on_click(act(cx, |root, campaign, index, _, _| {
                                     root.app.world_page.save_answer(index, campaign)
                                 })),
-                        ),
+                        )
+                        .when(!words.is_empty(), |row| {
+                            row.child(super::discard_menu(
+                                "world-answer-confirm",
+                                kit::Button::quiet("world-answer-discard", "Discard…")
+                                    .name("Discard answer draft…"),
+                                "Discard this answer?",
+                                "Discard answer draft",
+                                cx,
+                                move |root| {
+                                    let page = &mut root.app.world_page;
+                                    if page.answer_draft() == draft.as_ref() {
+                                        page.cancel_answer();
+                                    }
+                                },
+                            ))
+                        }),
                 );
             return pane("world-answer", footer, column);
         }

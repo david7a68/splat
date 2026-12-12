@@ -110,6 +110,26 @@ pub(crate) fn on_key(
     Box::new(move |window, cx| handler(&(), window, cx))
 }
 
+/// Thread and answer drafts have no Undo. Enter keeps the draft.
+fn discard_menu(
+    id: impl Into<gpui::ElementId>,
+    trigger: kit::Button,
+    heading: impl Into<gpui::SharedString>,
+    action: &'static str,
+    cx: &Context<SplatRoot>,
+    discard: impl Fn(&mut SplatRoot) + 'static,
+) -> kit::MenuButton {
+    kit::MenuButton::new(id, trigger)
+        .heading(heading)
+        .item(kit::MenuItem::new("Keep draft").on_click(|_, _, _| {}))
+        .item(
+            kit::MenuItem::new(action)
+                .rule_before()
+                .destructive()
+                .on_click(kit::clicked(cx, discard)),
+        )
+}
+
 /// The Undo scope of the page's right side (the open note, the forms, the checks): its results
 /// and its controls share it, whichever view it shows (`kit::undo_key`).
 pub(super) fn detail_scope() -> kit::UndoScope {
