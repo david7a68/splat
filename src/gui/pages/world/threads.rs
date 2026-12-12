@@ -19,6 +19,21 @@ pub(super) struct Fields {
 }
 
 impl super::State {
+    pub(super) fn thread_protects(
+        &self,
+        campaign: Uuid,
+        target: &crate::world::creation::Target,
+    ) -> bool {
+        self.threads
+            .drafts
+            .iter()
+            .any(|(&(owner, entry, _), words)| {
+                owner == campaign
+                    && !words.is_empty()
+                    && (entry == target.id || target.linked("", words))
+            })
+    }
+
     pub(crate) fn recover_threads(&mut self, drafts: &mut Drafts, campaign: Uuid) {
         const KEY: &str = "world-threads";
         let fields = &mut self.threads.drafts;

@@ -3941,6 +3941,16 @@ impl Sessions {
         self.draft.as_ref().is_some_and(|draft| draft.unsaved())
     }
 
+    pub fn draft_links_to(&self, root: &Path, target: &crate::world::creation::Target) -> bool {
+        self.draft.iter().chain(&self.template_draft).any(|draft| {
+            draft.unsaved()
+                && target.linked(
+                    &crate::world::indexed_path(root, &draft.path),
+                    draft.body.as_str(),
+                )
+        })
+    }
+
     fn leave_form(&mut self) {
         if let Some(form) = self.form.take()
             && form.changed()

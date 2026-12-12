@@ -18,6 +18,7 @@ use gpui::{
 pub(super) fn render(
     root: &mut SplatRoot,
     position: usize,
+    width: gpui::Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -39,6 +40,9 @@ pub(super) fn render(
     let lines = {
         let frame = PaneFrame::new();
         let mut messages = Messages::new();
+        app.world_page
+            .creations
+            .messages(&frame, &mut messages, item, &index, &app.lookup.reader);
         app.lookup
             .reader
             .footer(&frame, &mut messages, item, &index, Some(&campaign));
@@ -50,16 +54,23 @@ pub(super) fn render(
         );
         messages.into_plain()
     };
-    let footer = super::super::screen::embedded_results(
-        root,
-        window,
-        cx,
-        ("lookup-reader-footer", id.as_u128() as u64),
-        lines,
-        kit::messages::handler(cx, move |root, press, _, cx| {
-            footer_press(root, press, Some(id), cx);
-        }),
-    );
+    let footer_id = ("lookup-reader-footer", id.as_u128() as u64);
+    let press = kit::messages::handler(cx, move |root, press, _, cx| {
+        footer_press(root, press, Some(id), cx);
+    });
+    let footer = if root.app.page == crate::Page::Screen {
+        super::super::screen::embedded_results(root, window, cx, footer_id, lines, press)
+    } else {
+        kit::messages::lines_in(
+            footer_id,
+            &root.pages.lookup.undo_scope(),
+            lines,
+            root.pages.lookup.jump.footer_room(width),
+            window,
+            cx,
+            press,
+        )
+    };
     // The open action's lock, once above the entry, from the text edge (ruling R35).
     let lock = root
         .app
@@ -207,6 +218,10 @@ fn footer_press(
     open: Option<uuid::Uuid>,
     cx: &mut Context<SplatRoot>,
 ) {
+    if let FooterAct::UndoCreation(id) = press.id {
+        root.undo_creation(id, press.ticket, cx);
+        return;
+    }
     if press.id == FooterAct::Trackers {
         root.app.trackers.undo_remove(press.ticket);
         cx.notify();

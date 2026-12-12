@@ -242,6 +242,8 @@ fn world_list_and_new_npc() {
     assert!(shell.read_app(|app| app.world_page.new_kind().is_none()));
     assert!(shell.read_app(|app| app.world_page.selected().is_some()));
     shell.capture("world__04-world-new-note-created__1200x800");
+    let undo = undo_words(crate::design::outcome::Verb::Make, "Watchkeeper");
+    shell.expect_unclipped(&undo);
     // A note just made, with nothing written in it, waits to be written: no suggestion.
     assert_eq!(
         suggestions(&mut shell),
@@ -276,10 +278,14 @@ fn world_list_and_new_npc() {
     assert!(!title(&mut shell), "another note's title has none");
     shell.click_starting("Watchkeeper · ");
     assert!(title(&mut shell), "the title has the mark again");
+    shell.click(&undo);
+    assert!(file.exists() && title(&mut shell));
+    assert!(shell.has_text(|text| text.contains("unsaved changes")));
     shell.click("Save status");
     shell.reload_index(None);
     assert!(!marked(&mut shell), "Save clears the row's mark");
     assert!(!title(&mut shell), "and the title's");
+    shell.expect_no_target(&undo, "Save ended the creation result");
     for (window, label) in [
         (size(px(960.0), px(1080.0)), "960x1080"),
         (size(px(1920.0), px(1080.0)), "1920x1080"),
@@ -337,6 +343,27 @@ fn world_list_and_new_npc() {
         });
         assert!(!row_shown(&mut shell, "The guild"));
         assert!(row_shown(&mut shell, "The crossing"));
+        // Undo in Lookup belongs to the first note. The second note and its
+        // unsaved Log in World both stay, even across the index refresh.
+        let campaign = shell.campaign();
+        shell.update_app(|app| {
+            app.world_page
+                .reader
+                .open_log(campaign.id, story, "The crossing", "Keep my line")
+        });
+        look_up(&mut shell, "The guild");
+        let undo = undo_words(crate::design::outcome::Verb::Make, "The guild");
+        shell.expect_unclipped(&undo);
+        shell.capture(&format!("world-first__03-lookup-undo__{label}"));
+        shell.click(&undo);
+        shell.settle();
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            assert!(index.position(custom).is_none());
+            assert!(index.position(story).is_some());
+            assert!(app.world_page.reader.unsaved(story));
+            assert_eq!(app.world_page.selected(), Some(story));
+        });
     }
 }
 
@@ -1002,11 +1029,30 @@ fn world_held_npc_row_discard_and_undo() {
     shell.click_through(&["Reroll all", "Reroll manner"]);
     shell.expect_no_target(undo, "a change of the card ends its Undo");
     shell.replace_in("NPC name", "Wren Hallow");
+    let saved = held(&mut shell);
     shell.click("Save NPC");
     assert!(
         shell.campaign().path.join("People/Wren Hallow.md").exists(),
         "Save NPC writes the DM's name"
     );
+    shell.settle();
+    let undo = undo_words(crate::design::outcome::Verb::Make, "Wren Hallow");
+    shell.expect_unclipped(&undo);
+    shell.capture("world-held-npc__07-saved__1200x800");
+    shell.click(&undo);
+    assert!(!shell.campaign().path.join("People/Wren Hallow.md").exists());
+    assert_eq!(held(&mut shell), saved);
+    shell.expect_no_target(&undo, "one Undo restores the card");
+    shell.capture("world-held-npc__08-restored__1200x800");
+    shell.click("Save NPC");
+    shell.settle();
+    shell.click_through(&["New ▾", "Generate NPC"]);
+    shell.replace_in("NPC name", "A newer card");
+    let newer = held(&mut shell);
+    look_up(&mut shell, "Wren Hallow");
+    shell.click(&undo);
+    assert!(!shell.campaign().path.join("People/Wren Hallow.md").exists());
+    assert_eq!(held(&mut shell), newer);
 }
 
 /// A round trip: a note re-read after a disk edit, a new faction note, an edit with a typed status

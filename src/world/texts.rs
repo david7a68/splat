@@ -724,6 +724,17 @@ impl Texts {
         }
     }
 
+    /// Do these shared drafts still need the newly made note?
+    pub(super) fn protects(&self, target: &super::creation::Target, campaign: Uuid) -> bool {
+        self.store.borrow().texts.iter().any(|text| {
+            text.campaign == campaign
+                && text.draft.unsaved()
+                && (text.id == target.id
+                    || text.relative == target.path
+                    || target.linked(&text.relative, text.draft.body.as_str()))
+        })
+    }
+
     /// The drafts with words the file does not hold, in this campaign: their note, file and
     /// words (the guards count them; the footer names those whose note is not editable now).
     pub fn unsaved(&self, campaign: Uuid) -> Vec<(Uuid, String, String)> {

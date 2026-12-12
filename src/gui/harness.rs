@@ -1650,6 +1650,11 @@ const BACKGROUND_READS: &[BackgroundRead] = &[
             root.app.lookup.wait_for_load();
         },
     },
+    // Removing a newly made note also checks for references off the UI thread.
+    BackgroundRead {
+        busy: |root| root.app.world_page.creations.checking(),
+        wait: |root| root.app.world_page.creations.wait(),
+    },
     // A reader's file rename checks the files on its own thread; the frame after writes them.
     BackgroundRead {
         busy: |root| {

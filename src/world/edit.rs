@@ -700,6 +700,37 @@ impl Reader {
             || self.held.texts.unsaved_at(id, self.place())
     }
 
+    /// An Undo of New must also keep links the DM has not saved yet, including
+    /// a value chosen on another note's hidden Edit form.
+    pub(super) fn protects(&self, target: &super::creation::Target, campaign: Uuid) -> bool {
+        let linked = |id, words: &str| id == target.id || target.linked("", words);
+        self.unsaved(target.id)
+            || self.other_types.contains_key(&target.id)
+            || self.adding.keys().any(|(_, id)| *id == target.id)
+            || self.edits.values().any(|draft| {
+                draft.campaign == campaign
+                    && draft.dirty()
+                    && (draft.path == target.path
+                        || target.linked(&draft.path, &draft.now.status)
+                        || draft
+                            .now
+                            .place
+                            .iter()
+                            .chain(&draft.now.home)
+                            .chain(&draft.now.creature)
+                            .chain(&draft.now.groups)
+                            .any(|value| target.field(value)))
+            })
+            || self.held.log_fields.iter().any(|((owner, id), open)| {
+                *owner == campaign && !open.field.words.is_empty() && linked(*id, &open.field.words)
+            })
+            || self
+                .status_drafts
+                .values()
+                .any(|draft| target.linked("", &draft.words))
+            || (self.status_unsaved_now() && target.linked("", &self.status))
+    }
+
     /// The open note's Status field holds words that differ from its status.
     pub(super) fn status_unsaved_now(&self) -> bool {
         self.status_editing && self.status.trim() != self.status_start

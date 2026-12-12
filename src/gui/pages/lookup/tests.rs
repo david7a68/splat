@@ -319,6 +319,25 @@ fn search_open_and_back() {
         npc,
         "a new location keeps the unsaved NPC"
     );
+    let undo = |name: &str| {
+        crate::design::outcome::UndoStep::of(crate::design::outcome::Verb::Make, name).label()
+    };
+    shell.settle();
+    shell.expect_unclipped(&undo("Qorvax Wharf"));
+    shell.capture("run-lookup__04c-location__1200x800");
+    shell.click(&undo("Qorvax Wharf"));
+    assert!(!campaign.join("Locations/Qorvax Wharf.md").exists());
+    shell.update_app(|app| app.lookup.show_card());
+    assert_eq!(held(&mut shell), after);
+    shell.click("id:lookup-save-npc");
+    shell.settle();
+    let path = campaign.join("NPCs").join(format!("{}.md", after.name));
+    assert!(path.exists());
+    shell.click(&undo(&after.name));
+    assert!(!path.exists());
+    assert_eq!(held(&mut shell), after);
+    shell.expect_unclipped("id:lookup-save-npc");
+    shell.capture("run-lookup__04d-restored__1200x800");
     // A read of the content that fails says so, with Retry, and Retry reads it again.
     shell.update_app(|app| app.lookup.stop_reading());
     assert!(shell.read_app(|app| app.lookup.error().is_some()));
@@ -592,6 +611,36 @@ fn nothing_found_offers_new_entries() {
             shell.capture("lookup-new__02-long-name__960x1080");
         }
     }
+    shell.click(&format!("New NPC “{name}”"));
+    shell.settle();
+    let campaign = shell.campaign();
+    let path = campaign.path.join(format!("NPCs/{name}.md"));
+    let undo =
+        crate::design::outcome::UndoStep::of(crate::design::outcome::Verb::Make, name).label();
+    let id = shell.read_app(|app| app.lookup.current_id().unwrap());
+    shell.update_app(|app| {
+        app.world_page
+            .reader
+            .open_log(campaign.id, id, name, "Keep my line")
+    });
+    shell.expect_unclipped(&undo);
+    shell.click(&undo);
+    assert!(path.exists() && shell.read_app(|app| app.world_page.reader.unsaved(id)));
+    assert!(shell.has_text(|words| words.contains("unsaved changes")));
+    let title = shell
+        .texts()
+        .into_iter()
+        .find_map(|(words, bounds)| (words == name).then_some(bounds))
+        .expect("the new NPC's title");
+    assert!(title.right() <= edge, "the whole title fits: {title:?}");
+    shell.capture("lookup-new__03-undo-refused__960x1080");
+    shell.update_app(|app| {
+        app.world_page
+            .reader
+            .discard_log(campaign.id, id, "Keep my line")
+    });
+    shell.click(&undo);
+    assert!(!path.exists());
 }
 
 /// A World entry of `kind` at `path` in the open campaign.

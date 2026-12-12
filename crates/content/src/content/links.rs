@@ -5,6 +5,9 @@
 use super::{Entry, Reference};
 use uuid::Uuid;
 
+/// A Markdown link to another note.
+pub const NOTE_LINK: &str = "splat-note:";
+
 /// A link's inside (the words between `[[` and `]]`) as its target and its shown words: split at
 /// the first `|`. In a Markdown table the bar is written `\|` (`escaped`), so the target's last
 /// `\` is the escape, not a letter of it. The one split of every reader and writer of links.

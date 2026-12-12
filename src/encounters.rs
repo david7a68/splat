@@ -5467,6 +5467,17 @@ impl Encounters {
             "Encounter"
         }
     }
+    pub fn draft_links_to(&self, target: &crate::world::creation::Target) -> bool {
+        self.draft.as_ref().is_some_and(|draft| {
+            draft.dirty()
+                && (draft.roster_ids().any(|id| id == target.id)
+                    || target.linked(&draft.path, draft.body.as_str()))
+        }) || self
+            .group_draft
+            .as_ref()
+            .is_some_and(|draft| draft.links_to(target))
+    }
+
     pub fn draft_dirty(&self) -> bool {
         self.encounter_dirty() || self.creature_dirty()
     }

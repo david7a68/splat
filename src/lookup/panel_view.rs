@@ -457,12 +457,16 @@ impl Lookup {
     }
 
     /// `New NPC “…”` (`kind` `npc`) or `New location “…”` (`location`).
-    pub fn create_named(&mut self, kind: &world::WorldType) {
+    pub fn create_named(
+        &mut self,
+        kind: &world::WorldType,
+        creations: &mut world::creation::Creations,
+    ) {
         let (Some(campaign), Some(name)) = (self.campaign.clone(), self.new_name()) else {
             return;
         };
-        let made = world::create_entry(&campaign, &name, kind);
-        self.made(made);
+        let made = world::create_made(&campaign, &name, kind, "");
+        self.made(made.map(|made| creations.record(&campaign, made, None)));
     }
 
     fn made(&mut self, made: Result<Uuid, String>) {
@@ -557,15 +561,36 @@ impl Lookup {
     }
 
     /// `Save` on the card.
-    pub fn save_generated(&mut self) {
-        let (Some(campaign), Some(npc)) = (self.campaign.clone(), self.held.get().cloned()) else {
+    pub fn save_generated(&mut self, creations: &mut world::creation::Creations) {
+        let (Some(campaign), Some(npc)) = (self.campaign.clone(), self.held.get()) else {
             return;
         };
-        let made = world::create_generated(&campaign, &npc);
-        if made.is_ok() {
-            self.held.end(super::HeldEnd::Saved);
+        let made = world::create_made(&campaign, &npc.name, &world::WorldType::NPC, &npc.details());
+        let result = made.map(|made| {
+            let card = self.take_card(campaign.id, super::HeldEnd::Saved);
+            creations.record(
+                &campaign,
+                made,
+                card.map(world::creation::SavedCard::Lookup),
+            )
+        });
+        self.made(result);
+    }
+
+    /// Undo may come from World, or after the DM has opened another note or card.
+    pub fn creation_undone(&mut self, id: Uuid, card: Option<super::GeneratedCard>) {
+        let open = self.current_id() == Some(id);
+        if open {
+            self.current = None;
         }
-        self.made(made);
+        if let Some(card) = card.filter(|_| !self.held.is_held() && self.discarded_name().is_none())
+        {
+            self.held.hold(card.npc);
+            self.generator_problems = card.problems;
+            self.generator_sources = card.sources;
+            self.generated_shown = open;
+        }
+        self.refresh();
     }
 
     /// `Discard` on the card. Its Undo brings the NPC back (`undo_discard_generated`).
@@ -593,16 +618,17 @@ impl Lookup {
         let Some(campaign) = self.campaign.clone() else {
             return;
         };
-        self.open_world_names =
-            self.held
-                .end(super::HeldEnd::ToWorld)
-                .map(|npc| super::GeneratedCard {
-                    campaign: campaign.id,
-                    npc,
-                    problems: std::mem::take(&mut self.generator_problems),
-                    sources: std::mem::take(&mut self.generator_sources),
-                });
+        self.open_world_names = self.take_card(campaign.id, super::HeldEnd::ToWorld);
         self.create_error = None;
+    }
+
+    fn take_card(&mut self, campaign: Uuid, end: super::HeldEnd) -> Option<super::GeneratedCard> {
+        self.held.end(end).map(|npc| super::GeneratedCard {
+            campaign,
+            npc,
+            problems: std::mem::take(&mut self.generator_problems),
+            sources: std::mem::take(&mut self.generator_sources),
+        })
     }
 
     /// The row `<name> ✎ Unsaved NPC · Show`: its card comes back.

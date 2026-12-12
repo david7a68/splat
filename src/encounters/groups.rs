@@ -755,6 +755,16 @@ impl GroupDraft {
         )
     }
 
+    pub(super) fn links_to(&self, target: &crate::world::creation::Target) -> bool {
+        self.dirty()
+            && (self
+                .setup
+                .members
+                .iter()
+                .any(|member| member.creature.id == Some(target.id))
+                || target.linked(&self.path, self.notes.as_str()))
+    }
+
     pub(super) fn dirty(&self) -> bool {
         self.baseline.is_none()
             || self.name != self.saved_name

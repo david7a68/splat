@@ -236,7 +236,7 @@ pub(crate) fn view(
     }
     let body = match lookup.showing() {
         Showing::Written(at) => written(root, at, &query, cx),
-        Showing::Entry(position) => super::entry::render(root, position, window, cx),
+        Showing::Entry(position) => super::entry::render(root, position, width, window, cx),
         Showing::Generated | Showing::Choice | Showing::Nothing => {
             let help = query.is_empty().then(|| {
                 kit::help(match host {
@@ -755,7 +755,9 @@ fn creation(
                     .mark(mark)
                     .density(Density::Read)
                     .on_click(kit::clicked(cx, move |root| {
-                        root.app.lookup.create_named(&kind);
+                        root.app
+                            .lookup
+                            .create_named(&kind, &mut root.app.world_page.creations);
                     })),
             );
         }
@@ -872,7 +874,9 @@ fn card(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                 Some(
                     save.density(Density::Read)
                         .on_click(kit::clicked(cx, |root| {
-                            root.app.lookup.save_generated();
+                            root.app
+                                .lookup
+                                .save_generated(&mut root.app.world_page.creations);
                         })),
                 ),
                 Some(
