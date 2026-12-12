@@ -898,7 +898,10 @@ struct Held {
 }
 
 /// How far a press may move and still be a click on a control (a drag past it selects).
-const CLICK_SLOP: Pixels = px(3.0);
+fn within_click(start: gpui::Point<Pixels>, end: gpui::Point<Pixels>) -> bool {
+    let delta = end - start;
+    delta.x.abs().max(delta.y.abs()) <= px(3.0)
+}
 
 /// A left press on `control`: the document holds it, with the words it was pressed in.
 fn hold(kept: &Entity<Prepared>, control: Control, event: &gpui::MouseDownEvent, cx: &mut App) {
@@ -913,7 +916,7 @@ fn hold(kept: &Entity<Prepared>, control: Control, event: &gpui::MouseDownEvent,
 
 /// Whether a left release over `control` acts: only when it ends the press held on this control
 /// in this same generation of the words (a new link index between them does not count), within
-/// `CLICK_SLOP` of the press. The held press is gone after any release over a control.
+/// the click distance of the press. The held press is gone after any release over a control.
 fn release(
     kept: &Entity<Prepared>,
     control: Control,
@@ -923,10 +926,9 @@ fn release(
     kept.update(cx, |kept, _| {
         let held = kept.held.take();
         held.is_some_and(|held| {
-            let (at, now) = (held.origin, event.position);
             held.control == control
                 && held.generation == kept.words_from.generation()
-                && (now.x - at.x).abs().max((now.y - at.y).abs()) <= CLICK_SLOP
+                && within_click(held.origin, event.position)
         })
     })
 }

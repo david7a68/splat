@@ -11,12 +11,28 @@ use gpui::{
 use std::ops::Range;
 use std::rc::Rc;
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct Line {
     text: SharedString,
     before: char,
     // Padding and icons have a place in the layout, but no words to copy.
     added: Vec<Range<usize>>,
+}
+
+impl Line {
+    fn append(&self, range: Range<usize>, to: &mut String) {
+        let mut left = range.start;
+        for gap in &self.added {
+            if gap.end <= left || gap.start >= range.end {
+                continue;
+            }
+            if left < gap.start {
+                to.push_str(&self.text[left..gap.start]);
+            }
+            left = gap.end.min(range.end);
+        }
+        to.push_str(&self.text[left..range.end]);
+    }
 }
 
 /// The first line of each block and one past the last. A table is in row order even when
@@ -81,7 +97,7 @@ impl Document {
 
 #[derive(Clone, PartialEq)]
 enum Part {
-    Label(SharedString),
+    Label(Line),
     Markdown(Rc<Document>, Range<usize>),
 }
 
@@ -232,59 +248,34 @@ impl Press {
         let range = self.range(head)?;
         let mut result = String::new();
         for part in range.start.part..=range.end.part {
-            let mut add = |line: usize, text: &str, separator: char, added: &[Range<usize>]| {
-                let at = Place {
+            let (lines, mut selected) = match &self.parts[part] {
+                Part::Label(label) => (std::slice::from_ref(label), 0..1),
+                Part::Markdown(doc, lines) => (doc.lines.as_slice(), lines.clone()),
+            };
+            if part == range.start.part {
+                selected.start = range.start.line;
+            }
+            if part == range.end.part {
+                selected.end = range.end.line + 1;
+            }
+            for line in selected {
+                let words = &lines[line];
+                let start = Place {
                     part,
                     line,
                     byte: 0,
                 };
                 let end = Place {
-                    byte: text.len(),
-                    ..at
+                    byte: words.text.len(),
+                    ..start
                 };
-                if end < range.start || at > range.end {
-                    return;
+                if start > range.start {
+                    result.push(words.before);
                 }
-                if at > range.start {
-                    result.push(separator);
-                }
-                let mut left = at.max(range.start).byte;
-                let right = end.min(range.end).byte;
-                for gap in added {
-                    if gap.end <= left || gap.start >= right {
-                        continue;
-                    }
-                    if left < gap.start {
-                        result.push_str(&text[left..gap.start]);
-                    }
-                    left = gap.end.min(right);
-                }
-                let last = &text[left..right];
-                if matches!(self.parts[part], Part::Label(_)) {
-                    // The type ramp tracks capitals with a hair space.
-                    result.extend(last.chars().filter(|c| *c != '\u{200a}'));
-                } else {
-                    result.push_str(last);
-                }
-            };
-            match &self.parts[part] {
-                Part::Label(words) => add(0, words, '\n', &[]),
-                Part::Markdown(doc, lines) => {
-                    let first = if part == range.start.part {
-                        range.start.line
-                    } else {
-                        lines.start
-                    };
-                    let end = if part == range.end.part {
-                        range.end.line + 1
-                    } else {
-                        lines.end
-                    };
-                    for i in first..end {
-                        let line = &doc.lines[i];
-                        add(i, &line.text, line.before, &line.added);
-                    }
-                }
+                words.append(
+                    start.max(range.start).byte..end.min(range.end).byte,
+                    &mut result,
+                );
             }
         }
         (!result.is_empty()).then_some(result)
@@ -344,9 +335,7 @@ impl State {
                     Cancelled
                 }
             }
-            (Pressed(p), Event::Move(at) | Event::Up(at))
-                if (at - p.origin).magnitude() <= f64::from(f32::from(super::CLICK_SLOP)) =>
-            {
+            (Pressed(p), Event::Move(at) | Event::Up(at)) if super::within_click(p.origin, at) => {
                 if matches!(event, Event::Up(_)) {
                     Idle
                 } else {
@@ -487,23 +476,23 @@ pub(super) fn record(
     cx: &mut App,
 ) {
     let state = state(window, cx);
-    if state.stack.is_empty() {
-        return;
-    }
-    // A label with an ellipsis can end at a different UTF-8 byte from the
-    // original. Map clicks only against the text that GPUI actually shaped.
-    let truncated;
-    let words = if layout.len() == words.len() {
-        words
-    } else {
-        truncated = SharedString::from(layout.text());
-        &truncated
-    };
-    let (reader, part, line) = match state.stack.last_mut() {
+    // A label with an ellipsis may have different UTF-8 boundaries, even
+    // when the ellipsis takes exactly the bytes of the last few letters.
+    let (reader, part, line, words) = match state.stack.last_mut() {
         Some(Scope::Entry(reader)) => {
             let parts = &mut state.readers[*reader].parts;
-            parts.push(Part::Label(words.clone()));
-            (*reader, parts.len() - 1, 0)
+            let words = SharedString::from(layout.text());
+            // The type ramp tracks capitals with a hair space.
+            let added = words
+                .match_indices('\u{200a}')
+                .map(|(i, space)| i..i + space.len())
+                .collect();
+            parts.push(Part::Label(Line {
+                text: words.clone(),
+                before: '\n',
+                added,
+            }));
+            (*reader, parts.len() - 1, 0, words)
         }
         Some(Scope::Markdown { reader, part, next }) => {
             let Part::Markdown(doc, _) = &state.readers[*reader].parts[*part] else {
@@ -519,7 +508,7 @@ pub(super) fn record(
             if at.is_none() {
                 *next = (line + 1 < doc.starts[block + 1]).then_some((block, cell + 1));
             }
-            (*reader, *part, line)
+            (*reader, *part, line, words.clone())
         }
         _ => return,
     };
@@ -532,7 +521,7 @@ pub(super) fn record(
                 byte: 0,
             },
             layout: layout.clone(),
-            words: words.clone(),
+            words,
             seen,
         });
     }
@@ -631,12 +620,60 @@ fn paint(state: &State, window: &mut Window) {
         if from >= to {
             continue;
         }
-        let origin = hit.layout.bounds().origin;
-        for rect in super::words::line_boxes(&hit.layout, from.byte..to.byte, &hit.words, origin) {
-            let area = Bounds::new(rect.origin + origin, rect.size).intersect(&hit.seen);
-            if area.size.width > px(0.) && area.size.height > px(0.) {
-                window.paint_quad(gpui::fill(area, crate::gui::theme::colors().selection));
+        hit.highlight(from.byte..to.byte, window);
+    }
+}
+
+impl Hit {
+    /// The full rows between the ends already have their edges in GPUI's wrap
+    /// boundaries. Only a partial row needs to look up a character. Never walk
+    /// the characters of a long selected paragraph on each frame.
+    fn highlight(&self, bytes: Range<usize>, window: &mut Window) {
+        let mut origin = self.layout.bounds().origin;
+        let height = self.layout.line_height();
+        let mut base = 0;
+        for line in self.layout.line_layouts() {
+            let layout = &line.unwrapped_layout;
+            let ends = line
+                .wrap_boundaries()
+                .iter()
+                .map(|wrap| {
+                    let glyph = &line.runs()[wrap.run_ix].glyphs[wrap.glyph_ix];
+                    (base + glyph.index, glyph.position.x)
+                })
+                .chain([(base + line.len(), layout.width)]);
+            let (mut start, mut x) = (base, px(0.));
+            for (end, right) in ends {
+                if start >= bytes.end {
+                    return;
+                }
+                if end > bytes.start
+                    && origin.y + height > self.seen.top()
+                    && origin.y < self.seen.bottom()
+                {
+                    let left = if start < bytes.start {
+                        layout.x_for_index(bytes.start - base)
+                    } else {
+                        x
+                    };
+                    let edge = if end > bytes.end {
+                        layout.x_for_index(bytes.end - base)
+                    } else {
+                        right
+                    };
+                    let rect = Bounds::new(
+                        gpui::point(origin.x + left - x, origin.y),
+                        gpui::size(edge - left, height),
+                    )
+                    .intersect(&self.seen);
+                    if rect.size.width > px(0.) {
+                        window.paint_quad(gpui::fill(rect, crate::gui::theme::colors().selection));
+                    }
+                }
+                origin.y += height;
+                (start, x) = (end, right);
             }
+            base += line.len() + 1;
         }
     }
 }

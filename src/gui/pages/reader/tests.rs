@@ -2164,7 +2164,7 @@ fn a_quiet_sectioned_entry_lays_out_the_rows_near_the_view() {
             "## Room {n}\n\nA room on the way to [the ford {n}](https://example.com/ford).\n\n"
         )).collect();
         let words = crate::design::memo::Revised::new(()).revision();
-        show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
+        let scroll = show_scrolled(&mut shell, f32::from(READER_MEASURE), move |column| {
             EntryView::of_words(
                 "rooms",
                 words,
@@ -2181,6 +2181,19 @@ fn a_quiet_sectioned_entry_lays_out_the_rows_near_the_view() {
             kit::markdown::LAYOUTS.get() - before
         };
         samples.push(words(&mut shell, 2) - words(&mut shell, 1));
+
+        // The middle rows have never been painted. A drag still copies them once,
+        // including the section headings and the links' visible words.
+        let first = line(&mut shell, "Room 0");
+        shell.hold_and_move(gpui::point(first.left(), first.center().y), first.center());
+        scroll.set_offset(gpui::point(px(0.), -scroll.max_offset().y));
+        shell.settle();
+        let last = line(&mut shell, &format!("Room {}", count - 1));
+        shell.release(gpui::point(last.left(), last.center().y));
+        let expected: String = (0..count - 1)
+            .map(|n| format!("Room {n}\nA room on the way to the ford {n}.\n"))
+            .collect();
+        assert_eq!(copy(&mut shell), expected);
     }
     assert!(
         samples[0] == samples[1] && samples[1] < 60,
