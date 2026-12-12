@@ -1757,13 +1757,19 @@ impl Encounters {
             Ok(()) => {
                 let name = draft.name.trim().to_owned();
                 let linkable = draft.setup.encounter.is_none();
+                let saved_path = draft.path.clone();
                 self.saved = true;
                 self.error = None;
                 self.message = Some("Group saved.".into());
                 self.stamp_kept(super::KeptResult::Saved);
 
                 match old_name {
-                    None if self.group_in_plan && linkable => self.saved_for_plan = Some(name),
+                    None if self.group_in_plan && linkable => {
+                        self.saved_for_plan = Some(splat_session_records::encounters::file_link(
+                            &saved_path,
+                            &name,
+                        ))
+                    }
                     Some(old)
                         if was_linkable
                             && old.trim() != name
@@ -2646,8 +2652,8 @@ mod tests {
         encounters.save_group_draft(&ctx, &campaign, &[]);
         let path = "Encounter Groups/Ash Pack.md".to_owned();
         assert_eq!(
-            encounters.saved_for_plan.take().as_deref(),
-            Some("Ash Pack")
+            encounters.saved_for_plan.take(),
+            Some(Ok("[[Encounter Groups/Ash Pack|Ash Pack]]".into()))
         );
         assert!(encounters.group_draft.is_none());
 

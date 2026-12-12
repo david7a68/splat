@@ -7,18 +7,17 @@ use crate::sessions::spliced::{Splicer, Splices};
 use crate::{
     content_workspace::patch_fields,
     design::{self},
-    encounter_run::RunGroup,
-    encounters::PlanFight,
     sessions::{
         ActFault, Headings, Kind, Note, NoteUndo, body_of, headings, list_recordings,
         properties_yaml, section_text, split_note, task_parts, ticked,
     },
     timeline::Book,
 };
+#[cfg(test)]
+use crate::{encounter_run::RunGroup, encounters::PlanFight};
 use design::results::{Cause, FailedAct, Fallback, File, Name, Recovery, Refusal, Step};
 use serde::Deserialize;
 use serde_yaml_ng::Value;
-use splat::content::links::{fold, same_name};
 use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
 use uuid::Uuid;
 
@@ -192,14 +191,13 @@ impl Source {
         let text = fs::read_to_string(&note.path)
             .map_err(|_| format!("Splat cannot read {name}’s note."))?;
         let body = body_of(&text);
-        let mut played: BTreeMap<String, usize> = BTreeMap::new();
-        // A fight whose run is still unfinished (paused) is still to come; it keeps `Resume`.
-        let paused = |run: Uuid| plan.saved_runs.unfinished_with_id(run).is_some();
-        for event in book.events() {
-            if event.is_in(Some(note.id)) && event.run.is_some_and(|run| !paused(run)) {
-                *played.entry(fold(&event.title)).or_default() += 1;
-            }
-        }
+        let played = super::plan::played_in(
+            book.events(),
+            Some(note.id),
+            &plan.targets,
+            plan.saved_runs,
+            true,
+        );
         // The note's headings, read once for every section below.
         let found = headings(body);
         Ok(Self {
@@ -208,7 +206,7 @@ impl Source {
             link: note.link(),
             processed: processed_recap(folder, note.id),
             written: written_prose(body, &found).is_some(),
-            plan: to_come(body, &found, plan.fights, plan.groups, played),
+            plan: to_come(body, &found, &plan.targets, played),
             // A code block is one thread, copied whole; a ticked line stays behind.
             threads: section_units(body, &found, threads_heading(body, &found))
                 .filter(|unit| match unit {
@@ -245,9 +243,8 @@ pub(super) fn processed_recap(folder: &Path, session: Uuid) -> Option<String> {
 fn to_come(
     body: &str,
     found: &Headings,
-    fights: &[PlanFight],
-    groups: &[Arc<RunGroup>],
-    mut played: BTreeMap<String, usize>,
+    targets: &super::plan::Targets,
+    mut played: BTreeMap<Uuid, usize>,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     for entry in crate::sessions::plan_entries_in(body, found) {
@@ -259,14 +256,12 @@ fn to_come(
                 None => continue,
             },
         };
-        let names: Vec<String> = entry.links.iter().map(|link| link.name.clone()).collect();
-        let keep = if super::plan::is_fight_line(&entry, fights, groups) {
+        let keep = if entry.is_fight_line(targets) {
             let mut waiting = false;
-            for name in &names {
-                if let Some(fight) = fights.iter().find(|fight| same_name(&fight.name, name)) {
-                    waiting |= super::plan::take_played(&mut played, &fight.name);
-                } else {
-                    waiting |= groups.iter().any(|group| same_name(&group.name, name));
+            for link in &entry.links {
+                let found = targets.resolve(&link.name);
+                if found != crate::resolved::Resolved::None {
+                    waiting |= super::plan::take_played(&mut played, targets, &found);
                 }
             }
             waiting
@@ -1489,13 +1484,15 @@ impl Sessions {
         {
             return offers;
         }
-        let offers = super::has_written_text(&super::compact_plan_for_reading(
-            &crate::note_editor::comments::without_comments(&self.note_body()),
-            plan.fights,
-            plan.groups,
-            &model.scene_lines(),
-            beside,
-        ));
+        let offers = super::has_written_text(
+            &super::compact_plan(
+                &crate::note_editor::comments::without_comments(&self.note_body()),
+                &plan.targets,
+                &model.scene_lines(),
+                beside,
+            )
+            .0,
+        );
         self.carries.offers = Some((key, offers));
         offers
     }
@@ -1568,13 +1565,8 @@ impl Sessions {
             }
             _ => (body, Splices::default()),
         };
-        let (mut compact, summary_at, plan_cut) = super::compact_plan(
-            &marked,
-            plan.fights,
-            plan.groups,
-            &model.scene_lines(),
-            beside,
-        );
+        let (mut compact, summary_at, plan_cut) =
+            super::compact_plan(&marked, &plan.targets, &model.scene_lines(), beside);
         let written = super::has_written_text(&compact);
         // The summary's place, from the range the compacting gave: the mark stands there while
         // the words are prepared, and Read splits at it. The note's words do not hold the mark,
@@ -1685,7 +1677,7 @@ mod tests {
 
     fn fight(name: &str) -> PlanFight {
         PlanFight::unprepared(
-            uuid::Uuid::nil(),
+            uuid::Uuid::new_v4(),
             name.into(),
             format!("Encounters/{name}.md"),
         )
@@ -1748,6 +1740,7 @@ mod tests {
         let still = STILL.with(|still| *still);
         let saved_runs = &crate::saved_runs::SavedRuns::new(saved_runs.to_vec());
         let plan = Plan {
+            targets: super::super::plan::targets(fights, &[]),
             fights,
             fight_of_run: &crate::encounters::fight_of_run(fights),
             saved_runs,
@@ -2038,6 +2031,22 @@ mod tests {
             fight("Shrine of Cinders"),
             fight("Ashfall"),
         ];
+        let group = Arc::new(RunGroup::empty(
+            Uuid::from_u128(72),
+            "Groups/Ash Pack.md".into(),
+            "Ash Pack".into(),
+        ));
+        let paths = "## Plan for tonight\n\n- [ ] [[Encounters/Bridge Ambush|the bridge]]\n- [[Groups/Ash Pack.md|wolves]]\n";
+        assert_eq!(
+            to_come(
+                paths,
+                &headings(paths),
+                &super::super::plan::targets(&fights, &[group]),
+                BTreeMap::new()
+            ),
+            paths.lines().skip(2).collect::<Vec<_>>(),
+            "Carry over keeps fight and group paths"
+        );
         // The played fight stays out; the paused one carries, and keeps its `Resume`.
         let source = with_runs(&fights, &[paused()], |plan| {
             Source::read(&last, dir.path(), plan, &played(last.id)).unwrap()

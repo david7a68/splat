@@ -2241,8 +2241,6 @@ pub enum PlanAct {
     SceneLinkFailed(String),
     SceneAdd,
     SceneCancel,
-    /// A fight or group from the Add menus, by name.
-    PlanName(String),
     NewFight,
     NewGroup,
     ToggleEvent(String),
@@ -2537,7 +2535,7 @@ impl Sessions {
         day: Option<String>,
         session: Option<Uuid>,
     ) -> FightRow {
-        let running = plan.open_run.is_some() && plan.open_encounter == Some(fight.name.as_str());
+        let running = plan.open_run.is_some() && plan.open_encounter == Some(fight.id);
         let saved = super::plan::planned_saved_run(fight).cloned();
         FightRow {
             position,
@@ -2612,26 +2610,9 @@ impl Sessions {
         }
     }
 
-    /// The fights and groups of `played`'s plan that are still to come, in the plan's order (the
-    /// DM screen's encounter tile): first the fight played last while it may continue
-    /// (`PlanProjection::continues`), then the planned fights still to come
-    /// (`PlanProjection::planned`), then the planned groups (`planned_groups`), each row made
-    /// by the plan's own builder. The plan is the selected session's draft while `played` is
-    /// selected, else its file (`PlayedPlan`): the selection does not change. A file that
-    /// cannot be read, or that two files claim, gives no rows and its fault, which the tile
-    /// names. Worked out once for each change of what it reads (the session, the played note's
-    /// read, the plan's projection, the saved runs, the open run, Arrivals, the plan's open row
-    /// and its group refusal), so a frame with no change copies nothing, searches no list and
-    /// reads no note.
-    pub fn gv_coming(
-        &mut self,
-        played: Uuid,
-        book: &mut Book,
-        plan: &Plan<'_>,
-        index: Option<&crate::lookup::ContentIndex>,
-    ) -> crate::design::memo::Revised<std::sync::Arc<Coming>> {
-        let session = Some(played);
-        let selected = self.selected == session && self.draft.is_some();
+    /// The DM screen and Arrivals use the open draft or the same checked read of tonight's file.
+    pub(super) fn use_played_draft(&mut self, played: Uuid) -> bool {
+        let selected = self.selected == Some(played) && self.draft.is_some();
         if !selected {
             // The played note's files are found, and the note read, only when the played
             // session or the notes list changed.
@@ -2656,6 +2637,29 @@ impl Sessions {
                 });
             }
         }
+        selected
+    }
+
+    /// The fights and groups of `played`'s plan that are still to come, in the plan's order (the
+    /// DM screen's encounter tile): first the fight played last while it may continue
+    /// (`PlanProjection::continues`), then the planned fights still to come
+    /// (`PlanProjection::planned`), then the planned groups (`planned_groups`), each row made
+    /// by the plan's own builder. The plan is the selected session's draft while `played` is
+    /// selected, else its file (`PlayedPlan`): the selection does not change. A file that
+    /// cannot be read, or that two files claim, gives no rows and its fault, which the tile
+    /// names. Worked out once for each change of what it reads (the session, the played note's
+    /// read, the plan's projection, the saved runs, the open run, Arrivals, the plan's open row
+    /// and its group refusal), so a frame with no change copies nothing, searches no list and
+    /// reads no note.
+    pub fn gv_coming(
+        &mut self,
+        played: Uuid,
+        book: &mut Book,
+        plan: &Plan<'_>,
+        index: Option<&crate::lookup::ContentIndex>,
+    ) -> crate::design::memo::Revised<std::sync::Arc<Coming>> {
+        let session = Some(played);
+        let selected = self.use_played_draft(played);
         let (source, revision) = if selected {
             let projection = self.plan_projection(book, session, plan, index);
             (Ok(Some(projection)), self.plan_projection.revision())
@@ -2914,17 +2918,11 @@ impl Sessions {
                 .then(|| crate::timeline::LENGTH_HELP.to_owned())
         });
         let projection = self.plan_projection(book, self.selected, plan, index);
-        let known = plan
-            .fights
-            .iter()
-            .map(|fight| fight.name.clone())
-            .chain(plan.groups.iter().map(|group| group.name.clone()))
-            .collect();
         let coming = projection
             .planned
             .iter()
             .chain(&projection.planned_groups)
-            .map(|planned| planned.name.clone())
+            .filter_map(|planned| planned.found.one().copied())
             .collect();
         Some(TravelView {
             id: open,
@@ -2933,7 +2931,10 @@ impl Sessions {
             length,
             help,
             focus_length: std::mem::take(&mut self.travel.focus_length),
-            plan: super::plan::JourneyPlan::of(known, coming),
+            plan: super::plan::JourneyPlan {
+                targets: plan.targets.clone(),
+                coming,
+            },
         })
     }
 
@@ -3015,7 +3016,6 @@ impl Sessions {
                 self.scenes.field = None;
                 self.scenes.link_error = None;
             }
-            PlanAct::PlanName(name) => self.add_to_plan(&name),
             PlanAct::NewFight => self.wants_new_fight = true,
             PlanAct::NewGroup => {
                 self.wants_new_group = true;
@@ -3045,7 +3045,12 @@ impl Sessions {
                 self.remove_planned_fight((position, name), book, &projection.planned);
             }
             PlanAct::EditEncounter(id) => self.wants_edit_encounter = Some(id),
-            PlanAct::RemoveGroup(_, name) => self.remove_planned_group(name, book),
+            PlanAct::RemoveGroup(position, name) => {
+                let projection = self.plan_projection(book, session, plan, index);
+                if let Some(row) = projection.planned_groups.get(position) {
+                    self.remove_planned_group(name, row, &plan.targets, book);
+                }
+            }
             PlanAct::EditGroup(path) => {
                 self.wants_group = Some(path);
                 self.group_session = self.selected;
