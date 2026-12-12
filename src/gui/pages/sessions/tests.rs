@@ -14,9 +14,8 @@ use gpui::{px, size};
 const TITLE: &str = "Ash on the Road";
 const SMALL: (f32, f32) = (960.0, 640.0);
 
-/// Wait for the campaign's encounters to load (a background read), so the plan has its fights:
-/// on the read's own result, never a clock.
-fn wait_for_fights(shell: &mut Shell) {
+/// The plan shows the fights loaded during setup.
+fn expect_fights(shell: &mut Shell) {
     assert!(
         shell.update_app(|app| !app.encounters.plan_kept().fights.is_empty()),
         "the campaign's fights are read"
@@ -160,7 +159,7 @@ fn session_notes_main_states() {
     shell.block_campaign_drafts();
     shell.click("Session");
     // Wait for the campaign's paused fight to be available in Encounters.
-    wait_for_fights(&mut shell);
+    expect_fights(&mut shell);
     shell.capture("session-notes__01-sessions-empty__1200x800");
     shell.click("New session");
     shell.capture("session-notes__02-session-form__1200x800");
@@ -574,7 +573,7 @@ fn session_notes_small_window() {
 fn plain_evening_states() {
     let mut shell = Shell::new("plain-evening", Seed::Plain);
     shell.click("Session");
-    wait_for_fights(&mut shell);
+    expect_fights(&mut shell);
     shell.capture("plain-evening__01-session-tonight__1200x800");
     shell.click("Road to the ford");
     shell.capture("plain-evening__02-session-tonight: Travel row open__1200x800");
@@ -710,7 +709,7 @@ fn plan_scenes_and_their_fold() {
         }
         std::fs::write(&keep_file, keep_words).expect("the Keep's longer note");
         shell.reload_index(Some(warden));
-        wait_for_fights(&mut shell);
+        expect_fights(&mut shell);
         new_session_on_page(&mut shell, "The Crossing");
         set_plan_text(&mut shell, scenes);
         if shell.has_target("id:session-tabs-Plan") {
@@ -889,7 +888,7 @@ fn plan_add_reveals_its_row() {
 fn plain_evening_small_window() {
     let mut shell = Shell::sized("plain-evening", Seed::Plain, SMALL.0, SMALL.1);
     shell.click("Session");
-    wait_for_fights(&mut shell);
+    expect_fights(&mut shell);
     shell.capture("plain-evening__01-session-tonight__960x640");
 }
 
@@ -898,7 +897,7 @@ fn session_recording_states() {
     let mut shell = Shell::new("session-recording", Seed::Campaign);
     shell.click("Session");
     // Wait for the campaign's paused fight to be available in Encounters.
-    wait_for_fights(&mut shell);
+    expect_fights(&mut shell);
     new_session(&mut shell, "The Bridge");
     shell.update_app(|app| app.processing.simulate_input("table.mic"));
     shell.click("Record");
@@ -1391,7 +1390,7 @@ fn recording_banner_priority() {
     let mut shell = Shell::new("recording-banner-priority", Seed::Campaign);
     shell.click("Session");
     // Wait for the campaign's paused fight to be available in Encounters.
-    wait_for_fights(&mut shell);
+    expect_fights(&mut shell);
     // The first session's processing fails while the DM is there...
     new_session(&mut shell, "Failed processing");
     shell.update_and_notify(|root| {
@@ -2331,7 +2330,7 @@ fn plan_order(shell: &mut Shell) {
         ),
     );
     shell.update_app(|app| app.sessions.flush());
-    wait_for_fights(shell);
+    expect_fights(shell);
     let path = note_path(shell);
     let start = read(&path);
     assert!(start.contains(plan), "the plan as written: {start}");
@@ -2707,7 +2706,7 @@ fn plan_add_and_undo() {
     // A run list read again at once (a plan's Delete or its Undo reads it before the next
     // poll) reaches the plan in the same frame: its kept copy is not the old list. The saved
     // runs are read with the campaign's fights, so they are read first.
-    wait_for_fights(&mut shell);
+    expect_fights(&mut shell);
     shell.update(|root, _, _| {
         let campaign = root
             .app
@@ -5472,7 +5471,7 @@ fn travel_checks_in_the_plan() {
         .unwrap();
         app.lookup.refresh();
     });
-    wait_for_fights(&mut shell);
+    expect_fights(&mut shell);
     new_session_on_page(&mut shell, "The Crossing");
     plan_travel_on_new_day(&mut shell);
     let journey = timeline_events(&mut shell).last().unwrap().id.clone();
@@ -5855,7 +5854,7 @@ fn more_fights(shell: &mut Shell, count: usize) {
 fn plan_fight_picker_search() {
     let mut shell = Shell::new("session-plan", Seed::Campaign);
     new_session_on_page(&mut shell, TITLE);
-    wait_for_fights(&mut shell);
+    expect_fights(&mut shell);
     // The picker's work, counted from before an open: an open searches once, and a settled
     // redraw with the menu open searches nothing and asks only for the rows in view. Two
     // fights, then eleven.
@@ -6098,7 +6097,7 @@ fn plan_fight_picker_search() {
     let mut shell = Shell::sized("session-plan", Seed::Groups, 960.0, 1080.0);
     shell.click("Session");
     new_session(&mut shell, TITLE);
-    wait_for_fights(&mut shell);
+    expect_fights(&mut shell);
     shell.click("id:plan-add-fight-button");
     shell.capture("session-plan__05-fight-menu__960x1080");
     shell.press("escape");
@@ -6120,7 +6119,7 @@ fn plan_group_assembly() {
     assert!(shell.encounter_editor_open());
     let encounter = shell.read_app(|app| app.encounters.roster_names());
     new_session_on_page(&mut shell, "The Crossing");
-    wait_for_fights(&mut shell);
+    expect_fights(&mut shell);
     shell.click_through(&["id:plan-add-group-button", "New group"]);
     assert!(shell.read_app(|app| app.encounters.group_open_in_plan()));
     assert_eq!(shell.page(), crate::Page::Sessions);
@@ -6774,7 +6773,7 @@ fn note_frame_keeps_its_dragged_width() {
 /// At 960, the note on its own tab: Record ends where the note does.
 #[test]
 fn note_tab_title_line_ends_at_the_note() {
-    let mut shell = Shell::sized("session-note-tab", Seed::Campaign, 960.0, 640.0);
+    let mut shell = Shell::small("session-note-tab", Seed::Campaign);
     new_session_on_page(&mut shell, TITLE);
     shell.click("id:session-tabs-Note");
     let record = shell.expect_bounds("Record this session", "Record");

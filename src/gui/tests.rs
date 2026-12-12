@@ -52,7 +52,7 @@ fn the_shell_at_its_sizes() {
     assert_eq!(shell.size(), size(px(1200.0), px(800.0)));
     super::pages::encounters::tests::ready(&mut shell);
     shell.capture("gpui-shell__01-encounters__1200x800");
-    let mut shell = Shell::sized("gpui-shell", Seed::Campaign, 960.0, 640.0);
+    let mut shell = Shell::small("gpui-shell", Seed::Campaign);
     assert_eq!(shell.size(), size(px(960.0), px(640.0)));
     super::pages::encounters::tests::ready(&mut shell);
     shell.capture("gpui-shell__01-encounters__960x640");

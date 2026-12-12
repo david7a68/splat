@@ -686,7 +686,7 @@ fn quick_actions_notices_and_amounts() {
 /// The panel at the smallest window, with the race in play.
 #[test]
 fn trackers_at_the_smallest_window() {
-    let mut shell = Shell::sized("trackers-small", Seed::Campaign, 960.0, 640.0);
+    let mut shell = Shell::small("trackers-small", Seed::Campaign);
     race_in_play(&mut shell);
     the_race_session(&mut shell);
     shell.press("ctrl-t");

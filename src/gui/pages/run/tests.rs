@@ -480,7 +480,7 @@ fn encounter_run_live() {
 /// The live run at the smallest window.
 #[test]
 fn encounter_run_small() {
-    let mut shell = Shell::sized("encounter-run", Seed::Campaign, 960.0, 640.0);
+    let mut shell = Shell::small("encounter-run", Seed::Campaign);
     open_saved(&mut shell, RUN);
     shell.update_app(|app| {
         if let Some(run) = app.encounters.run_mut() {
@@ -1496,7 +1496,7 @@ fn run_sync_conflict() {
          conflict {conflict:?} and Undo {undo:?}"
     );
     // The same panel at 960x640.
-    let mut small = Shell::sized("run-sync-conflict", Seed::Campaign, 960.0, 640.0);
+    let mut small = Shell::small("run-sync-conflict", Seed::Campaign);
     signed_in_run(&mut small);
     small.update(|root, _, _| {
         root.app.encounters.simulate_sync_conflict("Brannoch Vale");

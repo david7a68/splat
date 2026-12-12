@@ -110,7 +110,7 @@ fn library_browse() {
         "the built-in source takes no typing"
     );
     assert!(!shell.library_dirty());
-    let mut shell = Shell::sized("library-browse", Seed::Empty, 960.0, 640.0);
+    let mut shell = Shell::small("library-browse", Seed::Empty);
     library(&mut shell);
     search(&mut shell, "dragon");
     open_row(&mut shell, "Adult Black Dragon · ");
@@ -461,7 +461,7 @@ const THIRD_WORDS: &str = "Cloth wears out in a week. ";
 
 #[test]
 fn library_author_small() {
-    let mut shell = Shell::sized("library-author", Seed::Campaign, 960.0, 640.0);
+    let mut shell = Shell::small("library-author", Seed::Campaign);
     library(&mut shell);
     scope(&mut shell, "Ashen Marches");
     shell.click("Ash Exposure · Rule");
@@ -1325,7 +1325,7 @@ fn open_found(shell: &mut Shell, name: &str) {
 /// a flagged spell cell and an item's facts (scenario `stat-formats`).
 #[test]
 fn stat_formats() {
-    let mut shell = Shell::sized("stat-formats", Seed::Formats, 960.0, 640.0);
+    let mut shell = Shell::small("stat-formats", Seed::Formats);
     library(&mut shell);
     open_found(&mut shell, "Slate Wolf");
     shell.capture("stat-formats__01-schema-2-creature-library__960x640");

@@ -321,12 +321,20 @@ fn library_browse() {
 - `Shell::new(name, Seed)` builds the fixture of that seed (`fixtures::World`). Use
   `Shell::with_size(name, seed, size(px(w), px(h)))` for another window size: a window cannot change
   size after it opens. Use `Shell::over(app, tempdir, size)` for a `Splat` that you built.
-- `update(|root, window, cx| …)` changes state as a test's setup. `read(|root| …)` reads it. `settle()`
-  runs frames until the app is idle. It also waits, on each one's own result, for the app's reads on
-  their own threads that are in flight: one list of them (`BACKGROUND_READS` in `src/gui/harness.rs`:
-  the party's sheets, Lookup's content index and its check of the files). A new read whose result changes
-  what a page shows goes on that list. `wait(Duration)` moves the clock on (timers, the poll).
-  `new_index_in_one_frame()` lands a new content index in exactly one frame, with no settle after it.
+- Read state with `read(|root| …)`, `read_app(|app| …)` or `inspect(|cx| …)` for GPUI entities.
+  These read the current frame without drawing or running tasks.
+- Use `update(|root, window, cx| …)` to change state during setup. It calls `settle()` before it
+  returns, as do ordinary input helpers such as `click`, `press` and `type_text`. Call `settle()`
+  yourself only for a change outside those helpers, such as setting a scroll offset directly,
+  or to check what a quiet frame does.
+- `settle()` runs pending tasks, draws a follow-up frame and waits for the reads in
+  `BACKGROUND_READS` in `src/gui/harness.rs`. It draws again for their results. Add a new read
+  that changes what a page shows to that list. For other jobs use `wait_until` with the result
+  you need. Use `wait(Duration)` to advance the clock for timers.
+- `expect_index()` checks that the content index is ready. After editing fixture files,
+  `reload_index(Some(id))` checks that a new index contains the note. Use `None` to check
+  only that the index changed. `new_index_in_one_frame()` delivers a new index in exactly
+  one frame with no settle after it.
 - `display_frame(time)` advances the test clock and sends one platform display signal. A callback
   queued by a callback waits for the next signal. `close_window()` presses the platform close button
   and returns whether the window closed. A draft can veto the close.

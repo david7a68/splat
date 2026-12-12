@@ -516,7 +516,7 @@ fn add_name_rule_remove_and_save() {
 /// The open event at the smallest window: two columns still fit beside the rail.
 #[test]
 fn an_open_event_at_the_smallest_window() {
-    let mut shell = Shell::sized("timeline-small", Seed::Campaign, 960.0, 640.0);
+    let mut shell = Shell::small("timeline-small", Seed::Campaign);
     shell.click("Timeline");
     first_day(&mut shell);
     shell.click("Add Long rest");
@@ -627,7 +627,7 @@ fn the_add_strip_shares_more_when_short() {
     wide.click("Timeline");
     assert!(wide.bounds("Add Day").is_some(), "every kind fits at 1200");
     assert!(wide.bounds("More Add actions").is_none());
-    let mut shell = Shell::sized("timeline-add-strip", Seed::Campaign, 960.0, 640.0);
+    let mut shell = Shell::small("timeline-add-strip", Seed::Campaign);
     shell.click("Timeline");
     shell.press("ctrl-k");
     assert!(shell.lookup_open(), "Lookup beside the page");

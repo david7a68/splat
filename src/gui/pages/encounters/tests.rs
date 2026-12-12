@@ -30,10 +30,6 @@ fn reads_done(shell: &mut Shell) {
     );
 }
 
-fn small(name: &str, seed: Seed) -> Shell {
-    Shell::sized(name, seed, 960.0, 640.0)
-}
-
 /// The list: In progress, Ready to run, Groups and History, at both sizes.
 #[test]
 fn encounter_list() {
@@ -378,7 +374,7 @@ fn encounter_list() {
         "a task line that starts with the fight's path link plans it"
     );
     shell.capture("encounter-build__01b-search-and-plans__1200x800");
-    let mut shell = small("encounter-build", Seed::Campaign);
+    let mut shell = Shell::small("encounter-build", Seed::Campaign);
     ready(&mut shell);
     shell.capture("encounter-build__01-encounter-list__960x640");
     // Preview at each size. A selection changes the note and leaves the editor closed.
@@ -537,7 +533,7 @@ fn history_opens_a_run_in_place() {
         "no unfinished run is known"
     );
     assert_eq!(places(&mut shell), (1, 1, 2), "the file is named beside it");
-    let mut narrow = small("encounter-history", Seed::History);
+    let mut narrow = Shell::small("encounter-history", Seed::History);
     ready(&mut narrow);
     let other = unread_run(&mut narrow);
     missing_run(&mut narrow, &other, "Show file", "960x640");
@@ -1615,7 +1611,7 @@ fn a_new_group_needs_a_creature() {
 /// Both editors at the smallest window.
 #[test]
 fn the_editors_at_the_smallest_window() {
-    let mut shell = small("encounter-build", Seed::Campaign);
+    let mut shell = Shell::small("encounter-build", Seed::Campaign);
     ready(&mut shell);
     let edit = shell.target_starting("id:edit:Encounters/");
     shell.click(&edit);
@@ -1866,7 +1862,7 @@ fn the_editors_at_the_smallest_window() {
         empty,
         "the list draws its bar in its lane"
     );
-    let mut shell = small("encounter-groups", Seed::Groups);
+    let mut shell = Shell::small("encounter-groups", Seed::Groups);
     ready(&mut shell);
     open_group(&mut shell, "Rival Team");
     assert_eq!(
@@ -1983,9 +1979,8 @@ fn roster_lines(shell: &mut Shell) -> Vec<(String, String)> {
     })
 }
 
-/// Wait until the party's saved sheets are read (a background read, waited for on its own
-/// result), so the synced party rows can show them.
-fn wait_for_sheets(shell: &mut Shell) {
+/// The synced party rows show the sheets loaded during setup.
+fn expect_sheets(shell: &mut Shell) {
     assert!(
         roster_lines(shell)
             .iter()
@@ -2227,7 +2222,7 @@ fn an_encounters_own_groups() {
     let mut shell = Shell::new("encounter-owned-groups", Seed::OwnedGroups);
     ready(&mut shell);
     open_encounter(&mut shell, "Shrine of Cinders");
-    wait_for_sheets(&mut shell);
+    expect_sheets(&mut shell);
     shell.capture("encounter-owned-groups__04-encounter-with-its-groups__1200x800");
     shell.click("id:participant-groups");
     shell.expect_bounds("Find a group", "the group search opens in the finder");
@@ -2297,7 +2292,7 @@ fn an_encounters_own_groups() {
     });
     ready(&mut shell);
     open_encounter(&mut shell, "Shrine of Cinders");
-    wait_for_sheets(&mut shell);
+    expect_sheets(&mut shell);
     // Gap 11: the party's rows read the sheets the harness shares (`HP 58/62`).
     let rows = roster_lines(&mut shell);
     assert!(

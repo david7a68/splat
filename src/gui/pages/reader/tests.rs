@@ -329,12 +329,9 @@ fn a_note_link_opens_its_note_in_lookup() {
     // A new index (a saved note, a sync) makes the document again: the link keeps its target in
     // the very frame the index lands in, and a press held across the landing opens its note at
     // the release.
-    let generation = |shell: &mut Shell| {
-        shell.read_app(|app| app.lookup.index().map(|index| index.generation()))
-    };
-    let old = generation(&mut shell);
+    let old = shell.index_generation();
     shell.new_index_in_one_frame();
-    assert_ne!(generation(&mut shell), old, "a new index landed");
+    assert_ne!(shell.index_generation(), old, "a new index landed");
     assert_eq!(
         shell.bounds("The home country"),
         Some(link),
@@ -344,9 +341,9 @@ fn a_note_link_opens_its_note_in_lookup() {
     use crate::gui::harness::MouseInput::{Down, Up};
     let none = gpui::Modifiers::default();
     shell.mouse(Down, link.center(), none);
-    let old = generation(&mut shell);
+    let old = shell.index_generation();
     shell.new_index_in_one_frame();
-    assert_ne!(generation(&mut shell), old, "a new index landed");
+    assert_ne!(shell.index_generation(), old, "a new index landed");
     shell.settle();
     shell.mouse(Up, link.center(), none);
     assert!(
@@ -2736,6 +2733,10 @@ fn a_request_lives_through_incomplete_frames() {
         pane_ask("Ford", &scroll);
         root.pages.reader.preview = Some(preview);
     });
+    // Exercise all three widths and paint the result at the final width.
+    for _ in frames.get()..4 {
+        shell.settle();
+    }
     let incomplete = kit::markdown::INCOMPLETE_PAINTS.get();
     assert!(
         incomplete >= 2,

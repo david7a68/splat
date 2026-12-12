@@ -625,7 +625,7 @@ fn world_places_change_and_undo() {
     shell.update_app(|app| app.world_page.press_note(rook));
     shell.expect_bounds("Guard", "Rook's stat block shows before the Undo");
     // The app's own path brings the note back after the Undo: no reload by the test.
-    let before = shell.read_app(|app| app.lookup.index().map(|index| index.generation()));
+    let before = shell.index_generation();
     shell.click("Undo change to Stat block");
     shell.wait_until("the Undo's note loads again", |root| {
         root.app.lookup.index().map(|index| index.generation()) != before
@@ -1179,8 +1179,9 @@ fn world_text_is_written_where_it_is_read() {
         "3: no write per key"
     );
     assert!(unsaved(&mut shell), "3: the words wait in the draft");
-    // X3: the background timer runs the frame logic and asks for a draw, and the draw runs it
-    // again; three passes with no draw between: no save, no reload, the same typing history.
+    // X3: each timer pass and draw leaves the file, index and typing history alone.
+    // A reload would already have finished by the time the update returned.
+    let before = shell.index_generation().expect("the content index");
     for _ in 0..3 {
         shell.update(|root, window, cx| {
             root.frame_logic(window, cx);
@@ -1193,7 +1194,7 @@ fn world_text_is_written_where_it_is_read() {
         "X3: the timer saved a note that has the keyboard"
     );
     assert!(
-        !shell.read_app(|app| app.lookup.busy()),
+        !shell.read_app(|app| app.lookup.busy()) && shell.index_generation() == Some(before),
         "X3: no reload while the DM writes"
     );
     shell.press("ctrl-z");

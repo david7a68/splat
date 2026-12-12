@@ -17,10 +17,6 @@ use gpui::{point, px};
 
 const SHRINE: &str = "Encounters/Shrine of Cinders.md";
 
-fn small(name: &str, seed: Seed) -> Shell {
-    Shell::sized(name, seed, 960.0, 640.0)
-}
-
 /// Change the open run, then settle.
 fn on_run<R>(shell: &mut Shell, change: impl FnOnce(&mut Run) -> R) -> R {
     shell.update(|root, _, cx| {
@@ -367,7 +363,7 @@ fn run_rolls() {
     );
     shell.capture("run-rolls__12-library-two-tiles__1200x800");
 
-    let mut shell = small("run-rolls", Seed::Campaign);
+    let mut shell = Shell::small("run-rolls", Seed::Campaign);
     rolls_tiles(&mut shell);
     shell.capture("run-rolls__01-tiles-in-the-stat-block__960x640");
     shell.click_starting("Bite");
@@ -560,7 +556,7 @@ fn run_sync_states() {
     );
     shell.capture("run-sync-states__04-conflict-on-strip__1200x800");
 
-    let mut shell = small("run-sync-states", Seed::Campaign);
+    let mut shell = Shell::small("run-sync-states", Seed::Campaign);
     every_sync_state(&mut shell);
     shell.capture("run-sync-states__01-every-sync-state__960x640");
 }
@@ -832,7 +828,7 @@ fn run_add_creature() {
     assert!(shell.has_target(&add), "Arrivals lists {RIDERS}");
     shell.capture("run-add-creature__11-arrivals-add-waits-for-a-total__1200x800");
 
-    let mut shell = small("run-add-creature", Seed::Groups);
+    let mut shell = Shell::small("run-add-creature", Seed::Groups);
     arrivals_made_up(&mut shell);
     choose_group(&mut shell, "Goblin Wave");
     shell.click(FIELD);
@@ -1024,7 +1020,7 @@ fn run_edge_states() {
     );
     shell.capture("run-edge-states__10-resumed-last-closed-copy__1200x800");
 
-    let mut shell = small("run-edge-states", Seed::Campaign);
+    let mut shell = Shell::small("run-edge-states", Seed::Campaign);
     long_effect(&mut shell);
     shell.capture("run-edge-states__01-long-effect-text__960x640");
 }
@@ -1097,7 +1093,7 @@ fn run_effects() {
     on_run(&mut shell, |run| run.panel = Panel::Log);
     shell.capture("run-effects__05-log__1200x800");
 
-    let mut shell = small("run-effects", Seed::Campaign);
+    let mut shell = Shell::small("run-effects", Seed::Campaign);
     effects_on_its_turn(&mut shell);
     // The sync state notice stays whole on its line, clear of the roster: beside the
     // reminders it once gave way, wrapped and ran over the first row.
@@ -1332,7 +1328,7 @@ fn run_lookup() {
     assert_eq!(wolves, WOLF_ORDER, "Lookup’s wolves, top to bottom");
     shell.capture("run-lookup__10-lookup-creature-order__1200x800");
 
-    let mut shell = small("run-lookup", Seed::Campaign);
+    let mut shell = Shell::small("run-lookup", Seed::Campaign);
     in_the_run(&mut shell);
     open_lookup(&mut shell);
     shell.type_text("fireball");
@@ -1383,7 +1379,7 @@ fn column_resize() {
     open_lookup(&mut shell);
     shell.capture("column-resize__07-lookup-beside-run-rail__1200x800");
 
-    let mut shell = small("column-resize", Seed::Campaign);
+    let mut shell = Shell::small("column-resize", Seed::Campaign);
     open_saved(&mut shell, RUN);
     shell.update(|_, _, cx| {
         kit::edge::set_column_width("run_panel", Some(0.0), cx);
@@ -1551,7 +1547,7 @@ fn run_large_roster() {
     }
     shell.capture("run-large-roster__03-mid-round__1200x800");
 
-    let mut shell = small("run-large-roster", Seed::LargeRosters);
+    let mut shell = Shell::small("run-large-roster", Seed::LargeRosters);
     open_saved(&mut shell, RUN_20);
     assert_eq!(count(&mut shell), 20);
     shell.capture("run-large-roster__02-roster-of-20__960x640");
@@ -1750,7 +1746,7 @@ fn run_absent_player() {
     );
     shell.capture("run-absent-player__05-initiative-set-in-combat__1200x800");
 
-    let mut shell = small("run-absent-player", Seed::Campaign);
+    let mut shell = Shell::small("run-absent-player", Seed::Campaign);
     ready_with_one_absent(&mut shell);
     // In a narrow roster the detail line runs under the row's controls, so Roll and the initiative
     // field never cover it.
@@ -1847,7 +1843,7 @@ fn run_roster_conflict() {
             true,
         ),
     ] {
-        let mut shell = small("run-roster-conflict", Seed::LargeRosters);
+        let mut shell = Shell::small("run-roster-conflict", Seed::LargeRosters);
         open_saved(&mut shell, RUN_12);
         let at = index(&mut shell, "Brannoch Vale");
         on_run(&mut shell, |run| {
@@ -1985,23 +1981,13 @@ fn run_roster_conflict() {
 // ---------------------------------------------------------------------------------------------
 // run-resume, run-no-groups, run-folder-defect, roll-table-author
 
-/// The Encounters page with its campaign read: `settle` waits for each read in flight on its
-/// own result, never a clock.
-fn encounters_ready(shell: &mut Shell) {
-    shell.show_page(Page::Encounters);
-    assert!(
-        shell.read_app(|app| app.encounters.loaded() && !app.encounters.busy()),
-        "the campaign’s encounters are read"
-    );
-}
-
 /// Scenario `run-resume`: from a cold start, Resume on Encounters opens the paused run at the
 /// turn it stopped on, with that participant selected.
 #[test]
 fn run_resume() {
     const INTERRUPTED: &str = "Cinder Wolf 2";
     let mut shell = Shell::new("run-resume", Seed::Campaign);
-    encounters_ready(&mut shell);
+    crate::gui::pages::encounters::tests::ready(&mut shell);
     shell.click("Resume");
     assert_eq!(shell.page(), Page::Run);
     assert_eq!(current_name(&mut shell).as_deref(), Some(INTERRUPTED));

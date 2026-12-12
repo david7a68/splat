@@ -318,6 +318,11 @@ impl Shell {
         Self::sized(name, seed, 1200.0, 800.0)
     }
 
+    /// A compact window for the 960×640 scenarios.
+    pub(crate) fn small(name: &str, seed: Seed) -> Self {
+        Self::sized(name, seed, 960.0, 640.0)
+    }
+
     pub(crate) fn sized(name: &str, seed: Seed, width: f32, height: f32) -> Self {
         Self::with_size(name, seed, size(px(width), px(height)))
     }
@@ -1330,15 +1335,16 @@ impl Shell {
     /// effects end, so a frame can come between the last letter and the key. A field that waits
     /// for the next draw cannot be caught through this input.
     pub(crate) fn type_then_press_unsettled(&mut self, words: &str, keystrokes: &str) {
+        let send = |shell: &mut Self, key: Keystroke| {
+            shell.dispatch_key(key.clone());
+            shell.release_key(key);
+        };
         for character in words.chars() {
-            let key = Self::text_key(character.to_string());
-            self.dispatch_key(key.clone());
-            self.release_key(key);
+            send(self, Self::text_key(character.to_string()));
         }
         for text in keystrokes.split_whitespace() {
             let key = self.key(text);
-            self.dispatch_key(key.clone());
-            self.release_key(key);
+            send(self, key);
         }
         self.settle();
     }
@@ -1424,6 +1430,10 @@ impl Shell {
         started.elapsed() / frames.max(1)
     }
 
+    pub(crate) fn index_generation(&mut self) -> Option<u64> {
+        self.read_app(|app| app.lookup.index().map(|index| index.generation()))
+    }
+
     /// An action settles all reads it starts, including the check of the files.
     #[track_caller]
     pub(crate) fn expect_index(&mut self) {
@@ -1437,7 +1447,7 @@ impl Shell {
     /// the note under test was already in the old index.
     #[track_caller]
     pub(crate) fn reload_index(&mut self, id: Option<uuid::Uuid>) {
-        let before = self.read_app(|app| app.lookup.index().map(|index| index.generation()));
+        let before = self.index_generation();
         self.update_app(|app| app.lookup.refresh());
         assert!(
             self.read_app(|app| app.lookup.index().is_some_and(|index| {
@@ -1454,18 +1464,15 @@ impl Shell {
     /// and the next frame takes it. It fails unless exactly one frame was drawn with the new
     /// index.
     pub(crate) fn new_index_in_one_frame(&mut self) {
-        let generation = |shell: &mut Self| {
-            shell.read(|root| root.app.lookup.index().map(|index| index.generation()))
-        };
-        let old = generation(self);
+        let old = self.index_generation();
         self.update_root(|root, _, _| root.app.lookup.refresh());
         // The frame that starts the read: a quick read lands in it.
         self.draw();
-        if generation(self) == old {
+        if self.index_generation() == old {
             self.update_root(|root, _, _| root.app.lookup.wait_for_load());
             self.draw();
         }
-        assert_ne!(generation(self), old, "a new index landed");
+        assert_ne!(self.index_generation(), old, "a new index landed");
         assert_eq!(
             FRAMES.with(|frames| frames.get().with_index()),
             1,
@@ -1613,11 +1620,21 @@ fn settle_waits_for_the_art_index() {
     // A quiet follow-up pass needs just one full draw, including checking the result.
     let before = FRAMES.get().drawn;
     shell.settle();
-    shell.inspect(|cx| shell.root.read(cx).app.art.busy());
+    assert!(!shell.inspect(|cx| shell.root.read(cx).app.art.busy()));
     assert_eq!(
         FRAMES.get().drawn - before,
         1,
         "one quiet draw after the read"
+    );
+
+    // A session title change asks for another index during routing, after Lookup's poll.
+    let before = shell.index_generation();
+    shell.update_app(|app| app.sessions.wants_index_refresh = true);
+    shell.expect_index();
+    assert_ne!(
+        shell.index_generation(),
+        before,
+        "settle missed a queued index read"
     );
 }
 

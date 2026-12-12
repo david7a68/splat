@@ -77,7 +77,7 @@ fn account_states() {
     shell.capture("settings__14-cookie-help__1200x800");
     shell.click("How to get your sign-in cookie");
     assert!(!shell.read(|root| root.pages.settings.cookie_help_open));
-    let mut shell = Shell::sized("settings", Seed::Campaign, 960.0, 640.0);
+    let mut shell = Shell::small("settings", Seed::Campaign);
     shell.click("Settings");
     shell.update_app(|app| app.settings.simulate(Account::NotConnected));
     shell.capture("settings__01-connect-form__960x640");
