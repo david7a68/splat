@@ -1,4 +1,4 @@
-//! Campaign run location and the selected initiative rule.
+//! Campaign combat folders and the selected rules.
 use crate::{
     content_workspace::{CampaignDocument, Catalogue, EntryRef},
     library::note_path,
@@ -57,23 +57,178 @@ pub struct InspirationRule {
     pub name: String,
     pub effect: Inspiration,
 }
-/// The campaign's run settings, as `Campaign.md` and its initiative rule note hold them: the run
-/// folder and the rules. Each has its own draft and its own Save (issue #1130): the folder on
-/// Link and folder, the rules on Rules and runs.
+/// Keep even a mistyped field for comparison with the next read. The editor
+/// shows a blank for it, but a different mistyped value is still a conflict.
+#[derive(Clone, Debug)]
+pub struct FolderValue {
+    raw: Value,
+    // Check the path on read and on Save, never on a frame.
+    problem: Option<String>,
+}
+
+// A change to a directory on disk is not an edit of Campaign.md.
+impl PartialEq for FolderValue {
+    fn eq(&self, other: &Self) -> bool {
+        self.raw == other.raw
+    }
+}
+
+impl FolderValue {
+    pub fn as_str(&self) -> &str {
+        self.raw.as_str().unwrap_or_default()
+    }
+
+    pub(crate) fn problem(&self) -> Option<&str> {
+        self.problem.as_deref()
+    }
+}
+
+impl From<&str> for FolderValue {
+    fn from(name: &str) -> Self {
+        Self {
+            raw: name.into(),
+            problem: None,
+        }
+    }
+}
+
+/// Each destination on Link and folder has its own draft and writes one property.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CombatFolder {
+    Runs,
+    Encounters,
+    Groups,
+}
+
+impl CombatFolder {
+    pub const ALL: [Self; 3] = [Self::Runs, Self::Encounters, Self::Groups];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Runs => "Run folder",
+            Self::Encounters => "Encounter folder",
+            Self::Groups => "Group folder",
+        }
+    }
+
+    fn default_name(self) -> &'static str {
+        match self {
+            Self::Runs => "Encounter Runs",
+            Self::Encounters => "Encounters",
+            Self::Groups => "Encounter Groups",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Runs => "splat_run_folder",
+            Self::Encounters => "splat_encounter_folder",
+            Self::Groups => "splat_group_folder",
+        }
+    }
+
+    pub(crate) fn value(self, options: &Options) -> &FolderValue {
+        match self {
+            Self::Runs => &options.folder,
+            Self::Encounters => &options.encounter_folder,
+            Self::Groups => &options.group_folder,
+        }
+    }
+
+    /// Only absence means the default. A mistyped setting leaves an empty field
+    /// for repair and blocks creation of that kind of note only.
+    fn note_value(self, entry: &Entry) -> Value {
+        entry
+            .fields
+            .get(self.key())
+            .cloned()
+            .unwrap_or_else(|| self.default_name().into())
+    }
+
+    fn read_note(self, entry: &Entry, campaign: &Campaign) -> FolderValue {
+        let raw = self.note_value(entry);
+        let problem = self
+            .note_directory(campaign, raw.as_str().unwrap_or_default())
+            .err();
+        FolderValue { raw, problem }
+    }
+
+    /// A bad saved setting names the file. An edit refused before Save needs
+    /// only the correction, beside the field.
+    pub(crate) fn note_directory(self, campaign: &Campaign, words: &str) -> Result<String, String> {
+        self.check_directory(campaign, words)
+            .map_err(|why| format!("Campaign.md: {why}"))
+    }
+
+    /// Notes must stay in the part of the campaign the catalogue reads. Accept
+    /// an absolute path inside it, but always give the note a relative path.
+    fn check_directory(self, campaign: &Campaign, words: &str) -> Result<String, String> {
+        let path = Path::new(words.trim());
+        let relative = if path.is_absolute() {
+            path.strip_prefix(&campaign.path).unwrap_or(path)
+        } else {
+            path
+        };
+        let invalid = || {
+            format!(
+                "Choose a visible {} inside the campaign and outside Campaign Package.",
+                self.label().to_lowercase()
+            )
+        };
+        let mut parts = Vec::new();
+        for part in relative.components() {
+            match part {
+                std::path::Component::Normal(name)
+                    if !name.as_encoded_bytes().starts_with(b".") =>
+                {
+                    parts.push(name.to_str().ok_or_else(invalid)?)
+                }
+                std::path::Component::CurDir => (),
+                _ => return Err(invalid()),
+            }
+        }
+        let folder = parts.join("/");
+        if folder.is_empty() || crate::character::campaign_package::in_folder(&folder) {
+            return Err(invalid());
+        }
+        let full = note_path(&campaign.path, &folder)?;
+        match fs::metadata(full) {
+            Ok(meta) if meta.is_dir() => (),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            _ => return Err(invalid()),
+        }
+        Ok(folder)
+    }
+
+    pub(crate) fn new_note_directory(self, campaign: &Campaign) -> Result<String, String> {
+        let document = CampaignDocument::load(campaign)?;
+        let entry = Entry::parse(&document.path, &document.text)?;
+        self.note_directory(
+            campaign,
+            self.note_value(&entry).as_str().unwrap_or_default(),
+        )
+    }
+}
+
+/// The saved combat folders and rules. A settings form writes only its own changes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Options {
-    pub folder: String,
+    pub folder: FolderValue,
+    pub encounter_folder: FolderValue,
+    pub group_folder: FolderValue,
     pub rules: Rules,
 }
 impl Default for Options {
     fn default() -> Self {
         Self {
-            folder: "Encounter Runs".into(),
+            folder: CombatFolder::Runs.default_name().into(),
+            encounter_folder: CombatFolder::Encounters.default_name().into(),
+            group_folder: CombatFolder::Groups.default_name().into(),
             rules: Rules::default(),
         }
     }
 }
-/// How the campaign runs a fight: everything in its run settings but the folder.
+/// How the campaign runs a fight: the rules in its run settings.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rules {
     pub initiative: Initiative,
@@ -123,20 +278,18 @@ impl Rules {
     }
 }
 impl Options {
-    /// These settings as Save writes them, and a read of the file gives them back: the folder
-    /// without its outer spaces (issue #519).
-    pub fn as_saved(&self) -> Self {
-        Self {
-            folder: self.folder.trim().to_owned(),
-            ..self.clone()
-        }
+    pub fn load(campaign: &Campaign, catalogue: &Catalogue) -> Result<Self, String> {
+        Self::from_document(campaign, catalogue, &CampaignDocument::load(campaign)?)
     }
 
-    pub fn load(campaign: &Campaign, catalogue: &Catalogue) -> Result<Self, String> {
-        let document = CampaignDocument::load(campaign)?;
+    pub(crate) fn from_document(
+        campaign: &Campaign,
+        catalogue: &Catalogue,
+        document: &CampaignDocument,
+    ) -> Result<Self, String> {
         let mut entry = Entry::parse(&document.path, &document.text)?;
         splat::content::list_formats::resolve(&mut entry, catalogue.links(), &document.text);
-        Self::read(&entry, campaign, catalogue, &document)
+        Self::read(&entry, campaign, catalogue, document)
     }
 
     /// The options in the campaign's entry, once its links are resolved. A saved choice that
@@ -153,10 +306,12 @@ impl Options {
             .and_then(|v| v.get("directory"))
         {
             Some(v) => v.as_str().ok_or("Run directory must be text.")?.into(),
-            None => "Encounter Runs".into(),
+            None => CombatFolder::Runs.default_name().into(),
         };
         let mut result = Self {
             folder,
+            encounter_folder: CombatFolder::Encounters.read_note(entry, campaign),
+            group_folder: CombatFolder::Groups.read_note(entry, campaign),
             ..Default::default()
         };
         result.directory(campaign)?;
@@ -229,7 +384,7 @@ impl Options {
         Ok(result)
     }
     pub fn directory(&self, campaign: &Campaign) -> Result<PathBuf, String> {
-        run_directory(&self.folder, campaign)
+        run_directory(self.folder.as_str(), campaign)
     }
     /// Existing run files that a folder change would hide, including unreadable saves.
     pub fn runs_left_in(&self, old: &Self, campaign: &Campaign) -> Result<Vec<PathBuf>, String> {
@@ -243,7 +398,12 @@ impl Options {
         campaign: &Campaign,
         baseline: &str,
     ) -> Result<Option<String>, String> {
-        move_runs(&self.folder, &old.folder, campaign, baseline)
+        move_runs(
+            self.folder.as_str(),
+            old.folder.as_str(),
+            campaign,
+            baseline,
+        )
     }
 
     /// Writes the folder and the rules: the rules draft's commit, with the folder as the file
@@ -334,7 +494,10 @@ impl Options {
         }
         let mut fields = vec![
             ("splat_rule_choices", Some(choices.into())),
-            ("splat_run_storage", Some(run_storage(&self.folder)?)),
+            (
+                "splat_run_storage",
+                Some(run_storage(self.folder.as_str())?),
+            ),
         ];
         // The in-play list changes only when a switch changed, so a campaign with no house rule
         // note gains no key.
@@ -465,7 +628,7 @@ pub fn move_runs(
             }
             copied.push((source.clone(), destination, bytes));
         }
-        save_folder(folder, campaign, baseline)
+        save_folder(CombatFolder::Runs, folder, campaign, baseline).map(|(_, warning)| warning)
     })();
     // Each copy and each source goes only while it holds the bytes this move read
     // (`file_batch::write`, the one conditional write).
@@ -539,26 +702,33 @@ fn document_at(campaign: &Campaign, baseline: &str) -> Result<CampaignDocument, 
     Ok(document)
 }
 
-/// Writes the run folder alone (`splat_run_storage`): the run folder draft's commit
-/// (issue #1130). The rules, their note and every other field keep the bytes they have.
-/// Once the manifest names the folder, even a failed sync is a committed write.
+/// Write only this folder's property. The rules, their note and every other field keep the bytes they have.
+/// Return the new baseline and any sync warning. A failed sync is still a committed write.
 pub fn save_folder(
+    kind: CombatFolder,
     folder: &str,
     campaign: &Campaign,
     baseline: &str,
-) -> Result<Option<String>, String> {
-    run_directory(folder, campaign)?;
+) -> Result<(String, Option<String>), String> {
+    let change = match kind {
+        CombatFolder::Runs => {
+            run_directory(folder, campaign)?;
+            ("splat_run_storage", Some(run_storage(folder)?))
+        }
+        CombatFolder::Encounters | CombatFolder::Groups => {
+            kind.check_directory(campaign, folder)?;
+            (kind.key(), Some(Value::String(folder.trim().to_owned())))
+        }
+    };
     let document = document_at(campaign, baseline)?;
-    let text = splat::content::formats::patch_model(
-        &document.text,
-        &[("splat_run_storage", Some(run_storage(folder)?))],
-    )?;
-    crate::file_batch::apply(&[crate::file_batch::Change::text(
+    let text = splat::content::formats::patch_model(&document.text, &[change])?;
+    let warning = crate::file_batch::apply(&[crate::file_batch::Change::text(
         note_path(&campaign.path, &document.path)?,
         document.baseline.as_deref(),
         Some(&text),
     )])
-    .done()
+    .done()?;
+    Ok((text, warning))
 }
 
 /// The campaign's saved choice of inspiration rule, if it still names one of its rules. A
@@ -1073,6 +1243,7 @@ mod tests {
                 },
                 ..Rules::default()
             },
+            ..Options::default()
         };
         options.save(&campaign, &document.text).unwrap();
         let catalogue = Catalogue::load(&[], Some(&campaign)).unwrap();
@@ -1148,5 +1319,28 @@ mod tests {
             ..options
         };
         assert!(invalid.directory(&campaign).is_err());
+        let kind = CombatFolder::Encounters;
+        let baseline = fs::read_to_string(&campaign_md).unwrap();
+        for bad in [
+            "",
+            "../other",
+            ".hidden/A",
+            "Campaign Package/Fights",
+            "/outside",
+            "Campaign.md",
+            "Campaign.md/Fights",
+        ] {
+            assert!(
+                save_folder(kind, bad, &campaign, &baseline).is_err(),
+                "reject {bad:?}"
+            );
+        }
+        assert_eq!(fs::read_to_string(&campaign_md).unwrap(), baseline);
+        let inside = dir.path().join("Combat/Fights");
+        assert_eq!(
+            kind.note_directory(&campaign, inside.to_str().unwrap())
+                .unwrap(),
+            "Combat/Fights"
+        );
     }
 }

@@ -342,15 +342,15 @@ pub(crate) enum CampaignSave {
     Details,
     /// Link and folder's Save folder.
     SessionFolder,
-    /// Link and folder's Save run folder.
-    RunFolder,
+    /// The first changed combat folder on Link and folder.
+    CombatFolder(crate::CombatFolder),
     /// No campaign form on screen.
     Nothing,
 }
 
 /// The owner of Ctrl+S now. On Settings, the details form while it is open on the Account tab
 /// (on another tab it is not on screen). On Link and folder, the details form while it holds
-/// changes, else the run folder while it alone holds changes, else the session folder: an
+/// changes, else the first changed folder in page order, else the session folder: an
 /// open, unchanged form does not take the key from the folder the DM edits. The add form takes
 /// Enter instead.
 pub(crate) fn campaign_save(root: &SplatRoot) -> CampaignSave {
@@ -364,8 +364,10 @@ pub(crate) fn campaign_save(root: &SplatRoot) -> CampaignSave {
         crate::Page::Campaign if root.app.campaign_tab() == crate::CampaignTab::Link => {
             if editing && !root.app.campaigns.form_unchanged() {
                 CampaignSave::Details
-            } else if root.app.encounters.folder_unsaved() && !root.app.sessions.folder_unsaved() {
-                CampaignSave::RunFolder
+            } else if !root.app.sessions.folder_unsaved()
+                && let Some(kind) = root.app.encounters.edited_folder()
+            {
+                CampaignSave::CombatFolder(kind)
             } else {
                 CampaignSave::SessionFolder
             }
@@ -450,7 +452,7 @@ pub(crate) fn details_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
         state = state.waits(why);
     }
     let save = kit::SaveRow::new(crate::SettingsForm::CampaignDetails, "Save details", &state)
-        .key(campaign_save(root) == CampaignSave::Details)
+        .shared_key(campaign_save(root) == CampaignSave::Details)
         .on_save(cx.listener(|root, _, _, cx| {
             commit(root);
             cx.notify();
@@ -489,6 +491,7 @@ pub(crate) fn details_form(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) ->
         )
         .child(kit::help(crate::campaigns::FOLDER_HELP))
         .child(save)
+        .children(focus.then(|| kit::reveal::reveal(kit::reveal::Align::Least)))
         .into_any_element()
 }
 

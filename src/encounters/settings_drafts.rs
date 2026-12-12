@@ -1,10 +1,10 @@
-//! The run settings drafts (issue #1130): the run folder on Link and folder, and the rules on
+//! The run settings drafts (issue #1130): the folders on Link and folder, and the rules on
 //! Rules and runs. A draft is only the fields the DM edited, each with the value the file held
 //! when the edit began, over the file's values. So a read of the campaign brings in what the DM
 //! did not touch, and a field that changed both in the file and in the draft is a conflict that
-//! Save waits on. Both drafts and their commit answers live in one campaign-owned place
+//! Save waits on. All drafts and their commit answers live in one campaign-owned place
 //! (`SettingsDrafts`) for their whole life: a read of the campaign hands nothing over.
-use crate::encounter_settings::{Grouping, Rules};
+use crate::encounter_settings::{CombatFolder, FolderValue, Grouping, Rules};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -17,7 +17,7 @@ struct Edit<T> {
 
 /// One field's draft: the DM's edit, if any, over the file's value.
 #[derive(Clone, Debug, PartialEq)]
-struct Field<T>(Option<Edit<T>>);
+pub(super) struct Field<T>(Option<Edit<T>>);
 
 impl<T> Default for Field<T> {
     fn default() -> Self {
@@ -27,7 +27,7 @@ impl<T> Default for Field<T> {
 
 impl<T: Clone + PartialEq> Field<T> {
     /// The DM's value, over the file's value `file`. A value the file holds is no edit.
-    fn set(&mut self, file: &T, value: T) {
+    pub(super) fn set(&mut self, file: &T, value: T) {
         if value == *file {
             self.0 = None;
             return;
@@ -42,51 +42,29 @@ impl<T: Clone + PartialEq> Field<T> {
             }
         }
     }
-    fn shown<'a>(&'a self, file: &'a T) -> &'a T {
+    pub(super) fn shown<'a>(&'a self, file: &'a T) -> &'a T {
         self.0.as_ref().map_or(file, |edit| &edit.value)
     }
     /// The file changed the field since the edit began, to another value than the DM's.
-    fn conflict(&self, file: &T) -> bool {
+    pub(super) fn conflict(&self, file: &T) -> bool {
         self.0
             .as_ref()
             .is_some_and(|edit| edit.original != *file && edit.value != *file)
     }
     /// A read landed: an edit the file now holds is done. A conflict stays for the DM.
-    fn read(&mut self, file: &T) {
+    pub(super) fn read(&mut self, file: &T) {
         if self.0.as_ref().is_some_and(|edit| edit.value == *file) {
             self.0 = None;
         }
     }
     /// The DM keeps their value over the file's: the edit begins again from it.
-    fn keep_mine(&mut self, file: &T) {
+    pub(super) fn keep_mine(&mut self, file: &T) {
         if let Some(edit) = &mut self.0 {
             edit.original = file.clone();
         }
     }
-    fn is_empty(&self) -> bool {
-        self.0.is_none()
-    }
-}
-
-/// The run folder draft: the DM's words over the folder the file names.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct FolderDraft(Field<String>);
-
-impl FolderDraft {
-    pub(super) fn shown<'a>(&'a self, file: &'a String) -> &'a str {
-        self.0.shown(file)
-    }
-    pub(super) fn set(&mut self, file: &String, words: &str) {
-        self.0.set(file, words.to_owned());
-    }
-    pub(super) fn conflict(&self, file: &String) -> bool {
-        self.0.conflict(file)
-    }
-    pub(super) fn keep_mine(&mut self, file: &String) {
-        self.0.keep_mine(file);
-    }
     pub(super) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.0.is_none()
     }
 }
 
@@ -181,25 +159,80 @@ impl RulesDraft {
     }
 }
 
-/// The open campaign's run settings drafts and each one's last commit answer: the one place
-/// each lives, from the first edit to its Save or Discard, reads of the campaign included. A
-/// commit of one draft does not touch the other or its answer. Another campaign starts empty.
+/// A folder's edit and its results belong to this field through every reload.
+#[derive(Clone, Debug, Default)]
+pub(super) struct FolderState {
+    pub(super) draft: Field<FolderValue>,
+    pub(super) result: FolderResult,
+}
+
+/// Only the last action on this folder can have a result. Both Saved and
+/// Discarded expire when the file no longer holds the value we saw.
+#[derive(Clone, Debug, Default)]
+pub(super) enum FolderResult {
+    #[default]
+    None,
+    Saved(FolderValue, Option<String>),
+    Discarded(FolderValue, Field<FolderValue>),
+    Failed(String),
+}
+
+impl FolderState {
+    pub(super) fn discarded(&self) -> bool {
+        matches!(self.result, FolderResult::Discarded(..))
+    }
+
+    pub(super) fn undo_discard(&mut self) -> bool {
+        let FolderResult::Discarded(_, draft) = &mut self.result else {
+            return false;
+        };
+        self.draft = std::mem::take(draft);
+        self.result = FolderResult::None;
+        true
+    }
+
+    pub(super) fn message(&self) -> Option<&str> {
+        match &self.result {
+            FolderResult::Saved(_, warning) => warning.as_deref(),
+            FolderResult::Failed(error) => Some(error),
+            _ => None,
+        }
+    }
+
+    fn read(&mut self, value: &FolderValue) {
+        self.draft.read(value);
+        let expired = match &self.result {
+            FolderResult::Saved(seen, _) | FolderResult::Discarded(seen, _) => seen != value,
+            FolderResult::Failed(_) => self.draft.is_empty(),
+            FolderResult::None => false,
+        };
+        if expired {
+            self.result = FolderResult::None;
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct SettingsDrafts {
-    pub(super) folder: FolderDraft,
+    folders: [FolderState; CombatFolder::ALL.len()],
     pub(super) rules: RulesDraft,
-    /// The run folder commit's answer: its failure, or the warning of a move that wrote. It
-    /// ends at the next folder commit, edit or discard.
-    pub(super) folder_error: Option<String>,
-    /// The rules commit's answer, by the same rule.
     pub(super) rules_error: Option<String>,
 }
 
 impl SettingsDrafts {
-    /// A read of the campaign landed with these settings: each draft drops the edits the file
-    /// now holds; everything the DM did not edit is the file's.
+    pub(super) fn folder(&self, kind: CombatFolder) -> &FolderState {
+        &self.folders[kind as usize]
+    }
+
+    pub(super) fn folder_mut(&mut self, kind: CombatFolder) -> &mut FolderState {
+        &mut self.folders[kind as usize]
+    }
+
+    /// Drop edits that are now in the file. Keep edits to other fields.
     pub(super) fn read(&mut self, file: &crate::encounter_settings::Options) {
-        self.folder.0.read(&file.folder);
+        for kind in CombatFolder::ALL {
+            self.folder_mut(kind).read(kind.value(file));
+        }
         self.rules.read(&file.rules);
     }
 }

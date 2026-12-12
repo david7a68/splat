@@ -4,6 +4,7 @@
     clippy::disallowed_methods,
     reason = "a test writes its fixtures and outside changes in a temporary folder"
 )]
+use crate::CombatFolder;
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
 use crate::{CampaignTab, Page};
@@ -54,6 +55,11 @@ fn link_and_folder() {
         active.name
     );
     shell.capture("campaign-link__02-edit-details__1200x800");
+    let save = shell.expect_bounds("Save details", "the details form opened");
+    assert!(
+        save.bottom() <= shell.size().height && shell.bounds("id:link-edit-details").is_none(),
+        "show the whole form and prevent Edit details from resetting it"
+    );
     let saved = shell.read_app(|app| app.sessions.folder_text().to_owned());
     shell.type_in("id:session_folder", " more");
     assert!(
@@ -532,6 +538,76 @@ fn run_settings_read(shell: &mut Shell) {
     }));
 }
 
+#[test]
+fn note_folder_keys_and_repair() {
+    for (width, height) in [(960, 1080), (1200, 800), (1920, 1080)] {
+        let size = format!("{width}x{height}");
+        let mut shell = Shell::sized(
+            &format!("folder-keys-{size}"),
+            Seed::Campaign,
+            width as f32,
+            height as f32,
+        );
+        shell.show_page(Page::Campaign);
+        shell.click("Link and folder");
+        run_settings_read(&mut shell);
+        let campaign = shell.campaign();
+        let id = campaign.id;
+        let tab_to = |shell: &mut Shell, name: &str| {
+            for _ in 0..5 {
+                shell.press("tab");
+                let field = shell.expect_bounds(name, "a folder control");
+                if crate::gui::kit::probe::focused()
+                    .is_some_and(|(focus, _)| field.contains(&focus.center()))
+                {
+                    return;
+                }
+            }
+            panic!("Tab did not reach {name}");
+        };
+        shell.click(&format!("id:run_folder-{id}"));
+        tab_to(&mut shell, &format!("id:encounter_folder-{id}"));
+        shell.press("ctrl-a");
+        shell.type_text("Combat/Fights");
+        tab_to(&mut shell, &format!("id:group_folder-{id}"));
+        shell.press("ctrl-a");
+        shell.type_text("../Groups");
+        tab_to(&mut shell, "Save group folder");
+        shell.press("enter");
+        shell.capture(&format!("folder-keys__01-refused__{size}"));
+        assert!(
+            shell.shows_text("Not saved"),
+            "Enter tries only the focused folder"
+        );
+        let manifest = campaign.path.join("Campaign.md");
+        let old = std::fs::read_to_string(&manifest).unwrap();
+        assert!(!old.contains("splat_encounter_folder"));
+        std::fs::write(
+            &manifest,
+            old.replacen(
+                "splat_schema: 2",
+                "splat_schema: 2\nsplat_encounter_folder: Synced",
+                1,
+            ),
+        )
+        .unwrap();
+        shell.update_and_notify(|root| {
+            root.app
+                .encounters
+                .refresh_now(&campaign, root.app.campaigns.modules())
+        });
+        shell.capture(&format!("folder-keys__02-conflict__{size}"));
+        shell.click("Keep my changes");
+        shell.press("ctrl-s");
+        assert!(
+            std::fs::read_to_string(&manifest)
+                .unwrap()
+                .contains("splat_encounter_folder: Combat/Fights")
+        );
+        assert!(shell.read_app(|app| app.encounters.folder_unsaved(CombatFolder::Groups)));
+    }
+}
+
 /// The rules on Rules and runs and the run folder on Link and folder are two drafts (issue
 /// #1130). An edit makes its own form Unsaved; its Discard brings the saved value back with its
 /// own Undo, which puts the edit back and leaves the other draft as it is; each Save writes its
@@ -558,7 +634,12 @@ fn rules_and_runs_discard_and_undo() {
         shell.read_app(|app| app.encounters.run_form().expect("the form").roster_ties)
     };
     let folder = |shell: &mut Shell| {
-        shell.read_app(|app| app.encounters.run_folder().expect("the folder").to_owned())
+        shell.read_app(|app| {
+            app.encounters
+                .folder(CombatFolder::Runs)
+                .expect("the folder")
+                .to_owned()
+        })
     };
     let saved_ties = ties(&mut shell);
     shell.click("Break initiative ties in roster order");
@@ -626,10 +707,12 @@ fn rules_and_runs_discard_and_undo() {
     // stays in the old folder, so Save waits for the warning's choices (ruling M4) and the key
     // writes nothing.
     use crate::gui::pages::settings::campaign_list::{CampaignSave, campaign_save};
-    assert!(shell.read(|root| campaign_save(root) == CampaignSave::RunFolder));
+    assert!(
+        shell.read(|root| campaign_save(root) == CampaignSave::CombatFolder(CombatFolder::Runs))
+    );
     shell.press("ctrl-s");
     assert!(
-        shell.read(|root| root.app.encounters.folder_unsaved()),
+        shell.read(|root| root.app.encounters.folder_unsaved(CombatFolder::Runs)),
         "Save waits for the folder warning's choices"
     );
     // A choice saves the folder. Until the read after it lands, closing still asks for the
@@ -649,7 +732,7 @@ fn rules_and_runs_discard_and_undo() {
     held(&mut shell, true);
     shell.click("Save without moving");
     assert!(
-        shell.read(|root| root.app.encounters.run_folder().is_none()),
+        shell.read(|root| root.app.encounters.folder(CombatFolder::Runs).is_none()),
         "the read after the save is held"
     );
     assert!(
@@ -662,7 +745,7 @@ fn rules_and_runs_discard_and_undo() {
     held(&mut shell, false);
     run_settings_read(&mut shell);
     assert!(
-        !shell.read(|root| root.app.encounters.folder_unsaved()),
+        !shell.read(|root| root.app.encounters.folder_unsaved(CombatFolder::Runs)),
         "the choice saved the run folder"
     );
     assert_eq!(folder(&mut shell), format!("{saved} 2"));
@@ -699,17 +782,81 @@ fn rules_and_runs_discard_and_undo() {
     assert_eq!(ties(&mut shell), !saved_ties, "the rules saved");
     // The new folder holds no run: the folder's change leaves none, and Ctrl+S saves it.
     shell.click("Link and folder");
-    assert!(shell.read(|root| campaign_save(root) == CampaignSave::RunFolder));
+    assert!(
+        shell.read(|root| campaign_save(root) == CampaignSave::CombatFolder(CombatFolder::Runs))
+    );
     shell.press("ctrl-s");
     run_settings_read(&mut shell);
     assert!(
-        !shell.read(|root| root.app.encounters.folder_unsaved()),
+        !shell.read(|root| root.app.encounters.folder_unsaved(CombatFolder::Runs)),
         "Ctrl+S saved the run folder"
     );
     assert_eq!(
         (ties(&mut shell), folder(&mut shell)),
         (!saved_ties, format!("{saved} 2 3")),
         "the file holds both saves"
+    );
+    // A discard belongs to one folder. A save of another survives Undo and the next save.
+    for (field, value) in [
+        ("encounter_folder", "Combat/Encounters"),
+        ("group_folder", "Combat/Groups"),
+    ] {
+        shell.replace_in(&format!("id:{field}-{id}"), value);
+    }
+    shell.capture("campaign-rules__05-note-folders__1200x800");
+    let picture = shell.screenshot();
+    let fill = |shell: &mut Shell, name| {
+        let bounds = shell.expect_bounds(name, "both folders can be saved");
+        picture
+            .get_pixel(
+                f32::from(bounds.left()) as u32 + 4,
+                f32::from(bounds.center().y) as u32,
+            )
+            .0
+    };
+    assert_ne!(
+        fill(&mut shell, "Save encounter folder"),
+        fill(&mut shell, "Save group folder"),
+        "only the first changed folder owns the primary action"
+    );
+    shell.click("id:encounter-folder-discard");
+    shell.press("ctrl-s");
+    run_settings_read(&mut shell);
+    shell.click("Undo discard of encounter folder");
+    shell.capture("campaign-rules__06-folder-undo__1200x800");
+    let folders = |shell: &mut Shell| {
+        shell.read_app(|app| {
+            [CombatFolder::Encounters, CombatFolder::Groups].map(|kind| {
+                (
+                    app.encounters.folder(kind).unwrap().to_owned(),
+                    app.encounters.folder_unsaved(kind),
+                )
+            })
+        })
+    };
+    assert_eq!(
+        folders(&mut shell),
+        [
+            ("Combat/Encounters".into(), true),
+            ("Combat/Groups".into(), false)
+        ],
+        "Undo restores only the encounter folder draft"
+    );
+    shell.click("Save encounter folder");
+    run_settings_read(&mut shell);
+    assert_eq!(
+        folders(&mut shell),
+        [
+            ("Combat/Encounters".into(), false),
+            ("Combat/Groups".into(), false)
+        ]
+    );
+    let manifest = std::fs::read_to_string(campaign.path.join("Campaign.md")).unwrap();
+    assert!(manifest.contains("splat_encounter_folder: Combat/Encounters"));
+    assert!(manifest.contains("splat_group_folder: Combat/Groups"));
+    assert!(
+        campaign.path.join("Encounters/Bridge Ambush.md").is_file(),
+        "saving folders leaves existing notes in place"
     );
 }
 
@@ -1633,10 +1780,14 @@ fn data_integrity() {
     );
     shell.expect_bounds("Save run folder", "with the run folder");
     // The keyboard is in the run folder field: the DM types there at once.
-    let before = shell.read_app(|app| app.encounters.run_folder().map(str::to_owned));
+    let before = shell.read_app(|app| app.encounters.folder(CombatFolder::Runs).map(str::to_owned));
     shell.type_text(" x");
     assert_eq!(
-        shell.read(|root| root.app.encounters.run_folder().map(str::to_owned)),
+        shell.read(|root| root
+            .app
+            .encounters
+            .folder(CombatFolder::Runs)
+            .map(str::to_owned)),
         before.map(|folder| format!("{folder} x")),
         "Choose folder puts the keyboard in the run folder field"
     );
