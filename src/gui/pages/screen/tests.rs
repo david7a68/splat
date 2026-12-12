@@ -5322,6 +5322,34 @@ fn section_tile_states() {
             2,
             "the tile shows the section chosen"
         );
+
+        // Leave room to scroll the grid in either direction behind a long section.
+        write_screen(
+            &mut shell,
+            &sections_file(&[
+                ("road", 0, 0, 6, 4, r#""heading": "What happened""#),
+                ("plan", 0, 30, 6, 2, r#""heading": "Recap""#),
+            ]),
+        );
+        let body = tab_state(&mut shell, "road", |state| state.body.clone());
+        let grid = shell.expect_bounds("screen-grid", "the page scroll");
+        let wheel = |lines| gpui::ScrollDelta::Lines(gpui::point(0.0, lines));
+        let top = body.bounds().top();
+        shell.scroll(grid.center(), wheel(-1.0), Modifiers::default());
+        let view = body.bounds();
+        assert!(view.top() < top, "scrolling outside tiles moves the grid");
+        let at = view.center();
+        shell.scroll(at, wheel(-1.0), Modifiers::default());
+        assert!(body.offset().y < px(0.0), "the wheel scrolls the section");
+        assert_eq!(body.bounds(), view, "the wheel leaves the grid in place");
+        for (direction, end) in [(-1.0, -body.max_offset().y), (1.0, px(0.0))] {
+            let swipe = gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(direction * 4000.0)));
+            shell.scroll(at, swipe, Modifiers::default());
+            assert_eq!(body.offset().y, end, "the swipe reaches the section's end");
+            assert_eq!(body.bounds(), view, "the swipe leaves the grid in place");
+            shell.scroll(at, wheel(direction), Modifiers::default());
+            assert_eq!(body.bounds(), view, "the wheel stops at the section's end");
+        }
     }
 }
 

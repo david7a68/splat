@@ -5212,6 +5212,8 @@ separate tiles.
   handle in Arrange. Leave the saved spans and neighbouring tiles in place.
 - Each grid keeps its own vertical scroll position. Reveal a tile when it takes keyboard focus,
   after adding it or after a keyboard move or resize. Leave the DM free to scroll away.
+  In Play, a wheel or touchpad scroll over a tile stays in that tile, even at either end.
+  Scroll outside the tiles to move the grid. In Arrange, scrolling over a tile moves the grid.
   The grid never scrolls sideways.
 - **Stacked.** In a room narrower than 720 px (a narrow window, or a side panel beside the page) the grid
   shows as one column: every tile at the full width and at its own height, in reading order (by row, then by
