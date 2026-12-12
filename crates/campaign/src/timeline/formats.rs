@@ -18,6 +18,7 @@ struct Row {
     head: Line,
     lines: Vec<Line>,
     missing_id: bool,
+    bad_sessions: Option<usize>,
 }
 fn lines(text: &str) -> Vec<Line> {
     crate::content::layout::content_lines(text)
@@ -53,16 +54,28 @@ fn kind(raw: &str) -> Option<Kind> {
         _ => None,
     }
 }
-fn meta(event: &mut Event, text: &str) {
-    for key in ["session", "run", "continued_in"] {
-        if key == "continued_in" && machine(text, key).as_deref() == Some("none") {
-            event.continued_in = None;
-        }
+fn session_fault(line: usize) -> Flag {
+    Flag::new(line, "Fix continued_in in Timeline.md. Use session IDs separated by commas without spaces, or none.".into())
+}
+
+fn meta(event: &mut Event, line: &Line, bad_sessions: &mut Option<usize>) {
+    let text = &line.text;
+    for (key, target) in [("session", &mut event.session), ("run", &mut event.run)] {
         if let Some(id) = machine(text, key).and_then(|raw| Uuid::parse_str(&raw).ok()) {
-            match key {
-                "session" => event.session = Some(id),
-                "run" => event.run = Some(id),
-                _ => event.continued_in = Some(id),
+            *target = Some(id);
+        }
+    }
+    // A single UUID is already a list of one. Result is read last and replaces the
+    // entire list, including when it clears a stale comment after a move.
+    if let Some(raw) = machine(text, "continued_in") {
+        event.continued_in.clear();
+        if raw != "none" {
+            for id in raw.split(',') {
+                if let Ok(id) = Uuid::parse_str(id) {
+                    event.continued_in.insert(id);
+                } else {
+                    *bad_sessions = Some(line.number);
+                }
             }
         }
     }
@@ -167,6 +180,7 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
                 head: line.clone(),
                 lines: Vec::new(),
                 missing_id,
+                bad_sessions: None,
             });
             active = true;
             child = None;
@@ -188,7 +202,7 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
                 row.event.id = id;
                 row.missing_id = false;
             }
-            meta(&mut row.event, raw);
+            meta(&mut row.event, &line, &mut row.bad_sessions);
             row.lines.push(line);
             continue;
         }
@@ -224,7 +238,7 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
                 row.event.extra.insert(label.into(), unknown_value(value));
                 child = None;
             }
-            meta(&mut row.event, raw);
+            meta(&mut row.event, &line, &mut row.bad_sessions);
             row.lines.push(line);
             continue;
         }
@@ -248,7 +262,10 @@ fn rows(text: &str) -> (Vec<Row>, Vec<Flag>) {
             .iter()
             .find(|l| l.text.trim_start().to_lowercase().starts_with("- result:"))
         {
-            meta(&mut row.event, &line.text);
+            meta(&mut row.event, line, &mut row.bad_sessions);
+        }
+        if let Some(line) = row.bad_sessions {
+            flags.push(session_fault(line));
         }
     }
     let events: Vec<_> = rows.iter().map(|row| row.event.clone()).collect();
@@ -296,6 +313,15 @@ pub fn parse_with_sessions(
     sessions: &BTreeMap<Uuid, String>,
 ) -> (Vec<Event>, Vec<Flag>) {
     let (mut rows, mut flags) = rows(text);
+    resolve_links(rows.iter_mut(), sessions, &mut flags);
+    (rows.into_iter().map(|r| r.event).collect(), flags)
+}
+
+fn resolve_links<'a>(
+    rows: impl Iterator<Item = &'a mut Row>,
+    sessions: &BTreeMap<Uuid, String>,
+    flags: &mut Vec<Flag>,
+) {
     // A repeated name resolves to no session.
     let mut names = HashMap::new();
     for (&id, name) in sessions {
@@ -304,7 +330,7 @@ pub fn parse_with_sessions(
             .and_modify(|only| *only = None)
             .or_insert(Some(id));
     }
-    for row in &mut rows {
+    for row in rows {
         for line in &row.lines {
             let Some((label, value)) = line
                 .text
@@ -335,10 +361,19 @@ pub fn parse_with_sessions(
             }
         }
     }
-    (rows.into_iter().map(|r| r.event).collect(), flags)
 }
 fn clean(text: &str) -> String {
     text.replace(['\r', '\n'], " ")
+}
+fn continuations(event: &Event, terms: &mut Vec<String>) {
+    if !event.continued_in.is_empty() {
+        let ids = event
+            .continued_in
+            .iter()
+            .map(Uuid::to_string)
+            .collect::<Vec<_>>();
+        terms.push(format!("continued_in={}", ids.join(",")));
+    }
 }
 fn machine_line(event: &Event) -> String {
     use base64::Engine;
@@ -346,15 +381,12 @@ fn machine_line(event: &Event) -> String {
     if event.kind == Kind::Day {
         terms.push(format!("id={}", event.id));
     }
-    for (key, id) in [
-        ("session", event.session),
-        ("run", event.run),
-        ("continued_in", event.continued_in),
-    ] {
+    for (key, id) in [("session", event.session), ("run", event.run)] {
         if let Some(id) = id {
             terms.push(format!("{key}={id}"));
         }
     }
+    continuations(event, &mut terms);
     if event.played_order > 0 {
         terms.push(format!("order={}", event.played_order));
     }
@@ -400,9 +432,8 @@ fn result(event: &Event) -> String {
     if event.played_order > 0 {
         terms.push(format!("order={}", event.played_order));
     }
-    if let Some(id) = event.continued_in {
-        terms.push(format!("continued_in={id}"));
-    } else if event.run.is_some() {
+    continuations(event, &mut terms);
+    if event.continued_in.is_empty() && event.run.is_some() {
         terms.push("continued_in=none".into());
     }
     if let Some(id) = event.run {
@@ -568,7 +599,16 @@ pub fn patch(
     sessions: &BTreeMap<Uuid, String>,
     run_only: bool,
 ) -> Result<String, String> {
-    let (old, _) = rows(text);
+    let (mut old, _) = rows(text);
+    // Compare a damaged fight with the session the DM saw. Healthy rows still
+    // compare with the stored ID so that a changed link updates that ID.
+    if old.iter().any(|row| row.bad_sessions.is_some()) {
+        resolve_links(
+            old.iter_mut().filter(|row| row.bad_sessions.is_some()),
+            sessions,
+            &mut Vec::new(),
+        );
+    }
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     let days = day_numbers(events);
@@ -578,7 +618,15 @@ pub fn patch(
         .map(|(event, &day)| (event.id.as_str(), (day, event)))
         .collect();
     for row in &old {
-        let Some(&(day, event)) = by_id.get(row.event.id.as_str()) else {
+        // Never replace a mistyped list with just the IDs we could read.
+        let saved = by_id.get(row.event.id.as_str());
+        if let Some(line) = row.bad_sessions {
+            if saved.is_some_and(|(_, event)| **event == row.event) {
+                continue;
+            }
+            return Err(session_fault(line).message);
+        }
+        let Some(&(day, event)) = saved else {
             edits.push((row.head.range.clone(), String::new()));
             for line in &row.lines {
                 edits.push((line.range.clone(), String::new()));
@@ -604,7 +652,7 @@ pub fn patch(
             let mut e = row.event.clone();
             e.result = event.result.clone();
             e.played_order = event.played_order;
-            e.continued_in = event.continued_in;
+            e.continued_in.clone_from(&event.continued_in);
             e.run = event.run;
             e == *event
         };
@@ -1152,6 +1200,59 @@ mod tests {
         let edited = patch(new, &events, &BTreeMap::new(), true).unwrap();
         // The heading keeps the DM's kind word: the edit is of the result alone.
         assert_eq!(edited, new.replace("Round 1", "Party won"));
+
+        // A run updates only Result. Its list replaces even an older comment below it.
+        let second = Uuid::from_u128(2);
+        let third = Uuid::from_u128(3);
+        let stale = Uuid::from_u128(4);
+        let old = new.replace("Round 1", &format!(
+            "Round 1 %% splat order=1 continued_in={second} %%\n  %% splat continued_in={stale} %%"
+        ));
+        let mut events = parse(&old).0;
+        assert!(events[1].is_in(Some(second)));
+        assert!(!events[1].is_in(Some(stale)));
+        events[1].record_play(Some(third), 2);
+        let after = patch(&old, &events, &BTreeMap::new(), true).unwrap();
+        assert_eq!(
+            after,
+            old.replace(&second.to_string(), &format!("{second},{third}"))
+        );
+        assert_eq!(parse(&after).0, events);
+        let cleared = after.replace(&format!("{second},{third}"), "none");
+        let fight = &parse(&cleared).0[1];
+        assert!(
+            ![second, third, stale]
+                .into_iter()
+                .any(|id| fight.is_in(Some(id)))
+        );
+
+        // A typo does not hide the other sessions or bring back a stale one.
+        let broken = after.replace(
+            &format!("{second},{third}"),
+            &format!("{second},oops,{third}"),
+        );
+        // A hand-edited session link wins over the saved ID, even on the damaged row.
+        let first = Uuid::from_u128(1);
+        let sessions = BTreeMap::from([(stale, "Old".into()), (first, "New".into())]);
+        let broken = broken.replace(
+            "  - weather:",
+            &format!("  - Session: [[New]]\n  %% splat session={stale} %%\n  - weather:"),
+        );
+        let (mut events, flags) = parse_with_sessions(&broken, &sessions);
+        assert_eq!(flags.len(), 1);
+        assert_eq!(events[1].own_session(), Some(first));
+        assert!(events[1].is_in(Some(second)) && events[1].is_in(Some(third)));
+        assert!(!events[1].is_in(Some(stale)));
+        events[0].title = "Dawn".into();
+        assert_eq!(
+            patch(&broken, &events, &sessions, false).unwrap(),
+            broken.replace("Begins", "Dawn")
+        );
+        events[1].result = "Round 2".into();
+        assert_eq!(
+            patch(&broken, &events, &sessions, true).unwrap_err(),
+            flags[0].message
+        );
     }
     #[test]
     fn fmt_f3_timeline_bad_items_duplicates_and_missing_ids_survive() {
