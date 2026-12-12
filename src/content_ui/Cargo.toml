@@ -16,6 +16,8 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 serde = { version = "1", features = ["derive", "rc"] }
 zeroize = "1"
 directories = "6"
+rusqlite = { version = "0.37", features = ["bundled"] }
+sha2 = "0.10"
 serde_json = { version = "1", features = ["raw_value"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 tempfile = "3"

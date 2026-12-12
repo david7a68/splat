@@ -1232,7 +1232,9 @@ names that start with the search, then names that hold it anywhere, in the list'
 before Winter Wolf), then the typed words in any order, then a typo. A short list ranks every match before it takes
 its first five, so the exact name is never left out. In the mixed results of Lookup and Library other kinds keep their
 word tiers (a whole word before a word that only holds the search). After the name tiers come the matches by other
-words (Lookup: section and note text; Library: path, section or creature facts), and results of one tier, of any kind,
+words (section in Lookup, path, section or facts in Library). Both pages then search entry text.
+The literal phrase comes first, then whole words in any order, then word prefixes. A spelling correction
+in a name comes after all matches as typed. A correction in the text comes last. Within a tier, results
 sort by origin and then by name. Creature results keep names close to stats with an `S` gap between
 results. The CR column fits `CR 1/8` plus an `M` gap. Paths shorten before file actions wrap; hover keeps the
 full path.

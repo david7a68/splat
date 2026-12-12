@@ -1,15 +1,13 @@
 //! A list of names in its own order, for a field that keeps the names that hold its words (a
 //! lower-case `contains`): an Add menu's fights or groups, a campaign's needed entries. The
-//! words of the names are indexed once, where the list is made, so a search tests only the names
-//! its words can be in ([`WordIndex::holding_phrase`]), and its answer, [`Shown`], is a count and
-//! a row's place, for a list that draws only the rows in view.
-use super::WordIndex;
+//! index returns the matching positions directly. [`Shown`] gives the count and each row's
+//! place, so a list can draw just the rows in view.
+use super::LiteralIndex;
 use std::sync::Arc;
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// How many names a search tested, and how many a list's index read when it was made: a
-    /// test counts the work, not the time.
+    /// Names indexed at load or checked to verify a substring longer than four bytes.
     pub static NAMES_TESTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -20,103 +18,37 @@ fn tested(count: usize) {
 }
 
 /// See the module's words. The one way to make one is [`NameList::new`].
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct NameList {
-    /// Each name in lower case, in the list's order.
-    lower: Vec<Box<str>>,
-    words: WordIndex,
-    /// The places renamed since the index was made (`rename`): the index holds their old words,
-    /// so a search tests each of them by its new words. At most `MOST_RENAMED`.
-    renamed: std::collections::BTreeSet<u32>,
-}
-
-/// How many renamed places a list keeps beside its index before it makes the index again.
-const MOST_RENAMED: usize = 256;
-
-impl Default for NameList {
-    fn default() -> Self {
-        Self::new(std::iter::empty::<&str>())
-    }
+    words: LiteralIndex,
 }
 
 impl NameList {
     /// The list of `names`, in their order.
     pub fn new<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
-        let lower: Vec<Box<str>> = names
-            .into_iter()
-            .map(|name| name.to_lowercase().into())
-            .collect();
-        tested(lower.len());
-        let words = WordIndex::new(lower.len(), |at, add| add(&lower[at]));
-        Self {
-            lower,
-            words,
-            renamed: std::collections::BTreeSet::new(),
-        }
+        let names: Vec<_> = names.into_iter().collect();
+        tested(names.len());
+        let words = LiteralIndex::new(names.len(), |at, add| add(&names[at].to_lowercase()));
+        Self { words }
     }
 
     pub fn len(&self) -> usize {
-        self.lower.len()
+        self.words.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.lower.is_empty()
+        self.len() == 0
     }
 
-    /// The name at `place` is now `name`: one entry changes, and the index stays as it is
-    /// until `MOST_RENAMED` places differ from it (then it is made again, once).
     pub fn rename(&mut self, place: usize, name: &str) {
-        let lower: Box<str> = name.to_lowercase().into();
-        if self.lower[place] == lower {
-            return;
-        }
-        self.lower[place] = lower;
-        self.renamed
-            .insert(u32::try_from(place).expect("fewer than 2^32 names"));
-        if self.renamed.len() > MOST_RENAMED {
-            let lower = &self.lower;
-            tested(lower.len());
-            self.words = WordIndex::new(lower.len(), |at, add| add(&lower[at]));
-            self.renamed.clear();
-        }
+        self.words.replace(place, |add| add(&name.to_lowercase()));
     }
 
-    /// The names that hold `words` (in lower case, as the field's rule makes them), in the
-    /// list's order; with no words, every name. Words that are one run of letters and digits
-    /// are found whole by the index, so no name it gives is tested; other words test each.
     pub fn holding(&self, words: &str) -> Shown {
-        if words.is_empty() {
-            return Shown {
-                every: self.len(),
-                kept: None,
-            };
-        }
-        let mut runs = super::words(words);
-        let whole = runs.next() == Some(words) && runs.next().is_none();
-        let mut count = 0;
-        let mut holds = |at: u32| {
-            count += 1;
-            self.lower[at as usize].contains(words)
-        };
-        let candidates = self
-            .words
-            .phrase_postings(words)
-            .map(|postings| postings.read().into_owned())
-            .unwrap_or_default();
-        let mut kept: Vec<u32> = candidates
-            .into_iter()
-            .filter(|&at| !self.renamed.contains(&at) && (whole || holds(at)))
-            .collect();
-        // The renamed names, which the index knows by their old words, by their new ones.
-        let found = kept.len();
-        kept.extend(self.renamed.iter().copied().filter(|&at| holds(at)));
-        if kept.len() > found {
-            kept.sort_unstable();
-        }
-        tested(count);
+        let kept = self.words.containing([words], usize::MAX);
         Shown {
             every: self.len(),
-            kept: Some(kept.into()),
+            kept: kept.map(Into::into),
         }
     }
 }
@@ -174,95 +106,76 @@ fn indexed(count: usize) {
     let _ = count;
 }
 
-/// Names by a stable key (a file, a row's id), searched by their words, that follows a change of
-/// one entry in O(1): a read builds the index whole (`new`); `put` and `remove` change one key,
-/// beside the index (`since`) with its old entry left out (`stale`). A search reads the index and
-/// tests the few keys changed since one by one. When the changes since outgrow a quarter of the
-/// index, it is built again from the names now, so a search stays a read of the index.
+/// A dense list of names. Removing a key moves only the last row.
 pub struct KeyedNames<K> {
     index: NameList,
-    /// Each entry's key.
     keys: Vec<K>,
-    /// The entry of each key.
-    entries: std::collections::HashMap<K, u32>,
-    /// Entries whose key has another name now, or is gone.
-    stale: std::collections::HashSet<u32>,
-    /// Keys given a new name, or added, since the build: each one's name in lower case.
-    since: std::collections::HashMap<K, Box<str>>,
-    /// Moves at each change: a search kept by it is good while it is the same.
+    entries: std::collections::HashMap<K, usize>,
     revision: u64,
 }
 
 impl<K: std::hash::Hash + Eq + Clone> Default for KeyedNames<K> {
     fn default() -> Self {
-        Self::new(std::iter::empty::<(K, &str)>())
+        Self::new(std::iter::empty())
     }
 }
 
 impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
-    /// The names `items`, each by its key (a key comes once).
     pub fn new<'a>(items: impl IntoIterator<Item = (K, &'a str)>) -> Self {
-        let (keys, names): (Vec<K>, Vec<&str>) = items.into_iter().unzip();
+        let (keys, names): (Vec<_>, Vec<_>) = items.into_iter().unzip();
         indexed(keys.len());
         let entries = keys
             .iter()
+            .cloned()
             .enumerate()
-            .map(|(at, key)| {
-                (
-                    key.clone(),
-                    u32::try_from(at).expect("fewer than 2^32 names"),
-                )
-            })
+            .map(|(i, k)| (k, i))
             .collect();
         Self {
             index: NameList::new(names),
             keys,
             entries,
-            stale: std::collections::HashSet::new(),
-            since: std::collections::HashMap::new(),
             revision: 0,
         }
     }
 
-    /// Moves at each change of a name.
     pub fn revision(&self) -> u64 {
         self.revision
     }
 
-    /// The name of `key` now, in lower case.
-    fn lower(&self, key: &K) -> Option<&str> {
-        if let Some(name) = self.since.get(key) {
-            return Some(name);
-        }
-        let &entry = self.entries.get(key)?;
-        (!self.stale.contains(&entry)).then(|| &*self.index.lower[entry as usize])
-    }
-
-    /// `key` has the name `name` now. Whether that changed it.
     pub fn put(&mut self, key: K, name: &str) -> bool {
         let lower = name.to_lowercase();
-        if self.lower(&key) == Some(lower.as_str()) {
-            return false;
-        }
+        let at = if let Some(&at) = self.entries.get(&key) {
+            if self.index.words.text(at) == lower {
+                return false;
+            }
+            at
+        } else {
+            let at = self.keys.len();
+            self.entries.insert(key.clone(), at);
+            self.keys.push(key);
+            at
+        };
+        self.index.words.replace(at, |add| add(&lower));
         indexed(1);
-        if let Some(&entry) = self.entries.get(&key) {
-            self.stale.insert(entry);
-        }
-        self.since.insert(key, lower.into());
-        self.changed();
+        self.revision += 1;
         true
     }
 
-    /// `key` is gone. Whether it was there.
     pub fn remove(&mut self, key: &K) -> bool {
-        let mut was = self.since.remove(key).is_some();
-        if let Some(&entry) = self.entries.get(key) {
-            was |= self.stale.insert(entry);
+        let Some(at) = self.entries.remove(key) else {
+            return false;
+        };
+        self.keys.swap_remove(at);
+        let len = self.keys.len();
+        if at < len {
+            self.entries.insert(self.keys[at].clone(), at);
+            let moved = self.index.words.text(len).to_owned();
+            self.index.words.replace(at, |add| add(&moved));
+            indexed(1);
         }
-        if was {
-            self.changed();
-        }
-        was
+        self.index.words.remove_last(len);
+        self.revision += 1;
+        true
     }
 
     /// The names are `items` now: each key's name is put, and a key not among them goes. The
@@ -277,7 +190,6 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
         let gone: Vec<K> = self
             .entries
             .keys()
-            .chain(self.since.keys())
             .filter(|key| !seen.contains(*key))
             .cloned()
             .collect();
@@ -287,46 +199,17 @@ impl<K: std::hash::Hash + Eq + Clone> KeyedNames<K> {
         any
     }
 
-    fn changed(&mut self) {
-        self.revision += 1;
-        if self.since.len() + self.stale.len() > 64.max(self.keys.len() / 4) {
-            let names: Vec<(K, String)> = self
-                .entries
-                .iter()
-                .filter(|(_, entry)| !self.stale.contains(entry))
-                .map(|(key, &entry)| (key.clone(), self.index.lower[entry as usize].to_string()))
-                .chain(
-                    self.since
-                        .iter()
-                        .map(|(key, name)| (key.clone(), name.to_string())),
-                )
-                .collect();
-            let revision = self.revision;
-            *self = Self::new(names.iter().map(|(key, name)| (key.clone(), name.as_str())));
-            self.revision = revision;
-        }
-    }
-
-    /// The keys whose names hold `words` (in lower case, not empty): an index read, and a test of
-    /// each key changed since the build.
-    pub fn holding<'a>(&'a self, words: &'a str) -> impl Iterator<Item = &'a K> + 'a {
+    pub fn holding(&self, words: &str) -> impl Iterator<Item = &K> {
         let found = self.index.holding(words);
-        tested(self.since.len());
         (0..found.len())
             .filter_map(move |row| found.at(row))
-            .filter(|&entry| !self.stale.contains(&(entry as u32)))
-            .map(|entry| &self.keys[entry])
-            .chain(
-                self.since
-                    .iter()
-                    .filter(move |(_, name)| name.contains(words))
-                    .map(|(key, _)| key),
-            )
+            .map(|at| &self.keys[at])
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::DOCUMENTS_TOKENISED;
     use super::*;
 
     #[test]
@@ -364,17 +247,19 @@ mod tests {
             (list.holding("").row_of(4), list.holding("").row_of(5)),
             (Some(4), None)
         );
-        // Words of one run are found whole by the index: no name is tested. Other words test
-        // the names the index gave.
+        // Only matching rows are returned, including for a whole phrase.
         let tests = |list: &NameList, words: &str| {
-            NAMES_TESTED.with(|tested| tested.set(0));
-            let kept = list.holding(words).len();
-            (kept, NAMES_TESTED.with(std::cell::Cell::get))
+            NAMES_TESTED.set(0);
+            super::super::POSTINGS_READ.set(0);
+            let found = list.holding(words);
+            (
+                found.len(),
+                NAMES_TESTED.get(),
+                super::super::POSTINGS_READ.get(),
+            )
         };
-        assert_eq!(tests(&list, "s"), (4, 0));
-        assert_eq!(tests(&list, "the mill").1, 2);
-        // A renamed name is found by its new words, not its old ones, and it is the one name a
-        // search of one run tests.
+        assert_eq!(tests(&list, "s"), (4, 0, 4));
+        assert_eq!(tests(&list, "the mill"), (2, 2, 2));
         let mut list = NameList::new(names);
         list.rename(1, "The Old Bridge");
         let found = |list: &NameList, words: &str| {
@@ -387,14 +272,15 @@ mod tests {
         assert_eq!(found(&list, "bridge"), [1]);
         assert_eq!(found(&list, "old b"), [1]);
         assert_eq!(found(&list, "the"), [0, 1]);
-        assert_eq!(tests(&list, "mill"), (1, 1));
-        // Past `MOST_RENAMED` renamed places the index is made again, and finds the same.
+        assert_eq!(tests(&list, "mill"), (1, 0, 1));
+        // Many edits still touch only the rows that change.
         let many: Vec<String> = (0..300).map(|at| format!("Stop {at}")).collect();
         let mut list = NameList::new(many.iter().map(String::as_str));
-        for at in 0..=MOST_RENAMED {
+        DOCUMENTS_TOKENISED.set(0);
+        for at in 0..=256 {
             list.rename(at, &format!("Camp {at}"));
         }
-        assert!(list.renamed.is_empty(), "the index was made again");
+        assert_eq!(DOCUMENTS_TOKENISED.get(), 257);
         assert_eq!(found(&list, "camp 256"), [256]);
         assert_eq!(found(&list, "stop 256"), [] as [usize; 0]);
         assert_eq!(found(&list, "stop 299"), [299]);

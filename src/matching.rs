@@ -2,7 +2,7 @@ pub use splat_content::matching::*;
 use std::ops::Range;
 
 /// Shown when every result was found only with a typo.
-pub const CLOSE_NAMES: &str = "No name matches as typed. These names are close.";
+pub const CLOSE_NAMES: &str = "No exact matches. These results are close.";
 
 /// The matches of `query` in `text[within]`, in order and not overlapping, ignoring case
 /// (`Needle::matches`). Empty for an empty query.

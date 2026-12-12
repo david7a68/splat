@@ -5,7 +5,15 @@
 1. Open **Library**. The active campaign stays selected.
 2. Use the scope menu to browse what the campaign can use, all entries, one
    package, or **Campaign entries**.
-3. Search by name, path or section. Clear the search to return to the selected section.
+3. Search by name, text, path or section. Clear the search to return to the selected section.
+
+Library and Lookup both search the text of entries. For example, search for
+`ink cloud` to find Giant Octopus. You can type the words in any order.
+Matches with a spelling correction come last.
+
+Splat keeps a search index in its user cache, outside the campaign and package
+folders. You can delete the index with Splat closed. Splat builds it again from
+the Markdown files when you open the app.
 
 The built-in D&D 2024 SRD is read-only. At the end of an entry, open **What
 Splat applies** to see whether Splat applies the entry and the data it reads,

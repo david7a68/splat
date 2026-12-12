@@ -142,8 +142,8 @@ pub struct SessionFolder {
 }
 
 /// The words of each file of the folder as last read, for the list's search: a session's label,
-/// date and the words of its note, in lower case, in a word index (`WordIndex`). A read of one
-/// file changes only that file's words (`WordIndex::apply`), and a file that leaves gives its
+/// date and the words of its note, in lower case, in a word index (`LiteralIndex`). A read of one
+/// file changes only that file's words (`LiteralIndex::replace`), and a file that leaves gives its
 /// place to the next new one, so the index follows a change in O(changed files) and a search
 /// reads the index, never a note.
 #[derive(Default)]
@@ -154,13 +154,10 @@ struct Words {
     paths: Vec<Option<PathBuf>>,
     /// The places of files that left, for the next new file.
     free: Vec<usize>,
-    /// Each place's words as the index holds them: its different words, sorted, one space
-    /// between (what `apply` takes out when the file changes).
+    /// The normalized words avoid work when a file's punctuation or word order alone changes.
     held: Vec<Box<str>>,
-    index: splat_content::matching::WordIndex,
-    /// The places whose words changed since the index last followed them, with the words the
-    /// index holds for each (`settle`).
-    pending: HashMap<usize, Box<str>>,
+    index: splat_content::matching::LiteralIndex,
+    pending: HashSet<usize>,
     /// Changes with each change of the words: the list's search is kept until it does.
     revision: u64,
 }
@@ -189,8 +186,8 @@ impl Words {
         if self.held[place] == held {
             return;
         }
-        let old = std::mem::replace(&mut self.held[place], held);
-        self.pending.entry(place).or_insert(old);
+        self.held[place] = held;
+        self.pending.insert(place);
         self.revision += 1;
     }
 
@@ -199,21 +196,21 @@ impl Words {
         let Some(place) = self.places.remove(path) else {
             return;
         };
-        let old = std::mem::take(&mut self.held[place]);
-        self.pending.entry(place).or_insert(old);
+        self.held[place] = Box::default();
+        self.pending.insert(place);
         self.paths[place] = None;
         self.free.push(place);
         self.revision += 1;
     }
 
     /// The index follows the changed places, one by one: each costs its own words
-    /// (`WordIndex::apply`), whatever the folder's size.
+    /// (`LiteralIndex::replace`), whatever the folder's size.
     fn settle(&mut self) {
         #[cfg(any(test, feature = "test-support"))]
         INDEX_WORK.with(|work| work.set(work.get() + self.pending.len()));
-        for (place, old) in self.pending.drain() {
+        for place in self.pending.drain() {
             let new = &self.held[place];
-            self.index.apply(place, |add| add(&old), |add| add(new));
+            self.index.replace(place, |add| add(new));
         }
     }
 
@@ -222,18 +219,9 @@ impl Words {
     /// for.
     fn holding(&self, search: &str) -> Option<Vec<usize>> {
         let lower = search.to_lowercase();
-        let mut found: Option<Vec<usize>> = None;
-        for run in splat_content::matching::words(&lower) {
-            let places = self.index.holding_phrase(run);
-            found = Some(match found {
-                None => places,
-                Some(before) => before
-                    .into_iter()
-                    .filter(|place| places.binary_search(place).is_ok())
-                    .collect(),
-            });
-        }
-        found
+        self.index
+            .containing(splat_content::matching::words(&lower), usize::MAX)
+            .map(|docs| docs.into_iter().map(|doc| doc as usize).collect())
     }
 }
 

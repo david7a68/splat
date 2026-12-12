@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 pub use splat_campaign::loot::{Item, Sources};
 
-use crate::matching::{NameList, Postings, Shown, WordIndex, name_rank};
+use crate::matching::{LiteralIndex, NameList, Postings, Shown, name_rank};
 use splat_content::content::creature_filter::{Choices, FactIndex, Filter, Query, choices};
 use splat_content::dice::Random;
 use std::collections::HashMap;
@@ -31,7 +31,7 @@ pub struct Catalogue {
     by_key: HashMap<String, usize>,
     by_name: HashMap<String, Option<usize>>,
     by_link: HashMap<String, usize>,
-    words: WordIndex,
+    words: LiteralIndex,
     facts: FactIndex,
     all: Arc<Vec<usize>>,
 }
@@ -104,7 +104,7 @@ impl Catalogue {
                 .collect(),
             by_name,
             by_link,
-            words: WordIndex::new(items.len(), |i, add| {
+            words: LiteralIndex::new(items.len(), |i, add| {
                 add(&items[i].lower.replace('’', "'"));
                 for text in items[i].facts.texts() {
                     add(&text.to_lowercase());
@@ -148,19 +148,17 @@ impl Catalogue {
 
     fn find_items(&self, typed: &str, filter: &Filter) -> Arc<Vec<usize>> {
         let query = Query::parse(&typed.replace('’', "'"));
-        let Some(posting) = [
-            self.words.phrase_postings(&query.words),
-            self.facts.filter_candidates(filter),
-            self.facts.term_candidates(&query),
-        ]
-        .into_iter()
-        .flatten()
-        .min_by_key(Postings::bound) else {
+        let Some(posting) = Postings::narrowest(
+            [
+                self.facts.filter_candidates(filter),
+                self.facts.term_candidates(&query),
+            ],
+            |limit| self.words.containing(query.words.split(' '), limit),
+        ) else {
             return self.all.clone();
         };
         let items = &self.sources.items;
         let mut matches: Vec<_> = posting
-            .read()
             .iter()
             .map(|&i| i as usize)
             .filter(|&i| {

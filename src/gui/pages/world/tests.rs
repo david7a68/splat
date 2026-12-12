@@ -1925,12 +1925,20 @@ fn a_heading_link_in_a_sync_copy_stays_in_its_file() {
     let folder = shell.campaign().path;
     let fill = "Down the bank.\n\n".repeat(70);
     let body = |link: &str| format!("\n[[#Ford|{link}]]\n\n{fill}### Ford\n\nThe ford.\n\n{fill}");
-    // The link as the reader draws it, not a search result's line of the file's words.
+    // Lookup can show the link label as plain text in a result as well as
+    // a clickable link in the reader. Check where the click will land.
     let press = |shell: &mut Shell, link: &str| {
+        let results: Vec<_> = (0..shell.read_app(|app| app.lookup.result_count()))
+            .filter_map(|at| shell.bounds(&format!("id:lookup-result-{at}")))
+            .collect();
         let seen = shell
             .texts()
             .into_iter()
-            .find(|(words, _)| words.contains(link) && !words.contains("[["))
+            .find(|(words, bounds)| {
+                words.contains(link)
+                    && !words.contains("[[")
+                    && !results.iter().any(|row| row.contains(&bounds.center()))
+            })
             .unwrap_or_else(|| panic!("{link} is drawn"))
             .1;
         shell.click_at(gpui::point(seen.left() + px(5.0), seen.center().y));

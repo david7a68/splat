@@ -87,7 +87,7 @@ impl Search {
             let mut seen = std::collections::HashSet::new();
             let words = self.words.trim().to_lowercase();
             if !words.is_empty() {
-                for at in index.search(&words) {
+                for at in index.pin_candidates(&words) {
                     let entry = index.entry_of(at);
                     if seen.insert(index.items[entry].entry.id) {
                         rows.push(entry);
