@@ -1121,10 +1121,7 @@ impl Reader {
 
     /// Escape in the reader: an open picker closes first.
     pub fn escape(&mut self) -> bool {
-        if self.picker.take().is_some() {
-            return true;
-        }
-        false
+        self.picker.take().is_some()
     }
 
     /// The run's place of this NPC, with its initiative, when it is in the fight.

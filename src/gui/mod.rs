@@ -97,14 +97,17 @@ pub fn run() {
             app_id: Some("splat".to_owned()),
             ..Default::default()
         };
-        let opened = cx.open_window(options, |window, cx| {
+        let opening = cx.open_window(options, |window, cx| {
             let root = cx.new(|cx| SplatRoot::new(Splat::default(), window, cx));
             cx.new(|cx| gpui_component::Root::new(root, window, cx))
         });
-        if let Err(error) = opened {
-            eprintln!("Splat could not open its window: {error}");
-            cx.quit();
-        }
+        cx.spawn(async move |cx| {
+            if let Err(error) = opening.await {
+                eprintln!("Splat could not open its window: {error}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -160,7 +163,6 @@ pub(crate) fn window_title(campaign: Option<&str>, page: Page) -> String {
 
 /// Install the GPUI-wide parts: gpui-component, Splat's theme and fonts, and the global keys.
 pub fn init(cx: &mut App) {
-    gpui_component::init(cx);
     theme::install(cx);
     // The app's keys and the page tables GPUI binds, from their rows only (`keys`).
     keys::bind(cx);
