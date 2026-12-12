@@ -23,7 +23,9 @@ pub(super) fn render(
     let c = colors();
     let ready = {
         let crate::gui::SplatRoot { app, ctx, .. } = root;
-        let ready = app.campaign_content.prepare(ctx, &app.campaigns);
+        let ready = app
+            .campaign_content
+            .prepare(ctx, &app.campaigns, app.recovery.drafts_mut());
         if std::mem::take(&mut app.campaign_content.open_run_settings) {
             app.set_campaign_tab(crate::CampaignTab::RunSettings);
         }

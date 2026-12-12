@@ -61,6 +61,7 @@ fn link_and_folder() {
         "show the whole form and prevent Edit details from resetting it"
     );
     let saved = shell.read_app(|app| app.sessions.folder_text().to_owned());
+    shell.block_campaign_drafts();
     shell.type_in("id:session_folder", " more");
     assert!(
         shell.read(|root| root.app.blocked_switch().is_some()),
@@ -140,6 +141,7 @@ fn link_and_folder() {
 #[test]
 fn packages_choose_and_discard() {
     let mut shell = campaign("campaign-content");
+    shell.block_campaign_drafts();
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Packages));
     shell.poll_until(200, |shell| {
         shell.read_app(|app| !app.campaign_content.loading())
@@ -615,6 +617,7 @@ fn note_folder_keys_and_repair() {
 #[test]
 fn rules_and_runs_discard_and_undo() {
     let mut shell = campaign("campaign-rules");
+    shell.block_campaign_drafts();
     shell.click("Rules and runs");
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::RunSettings));
     run_settings_read(&mut shell);
@@ -972,9 +975,10 @@ fn generated_note(path: &str, id: uuid::Uuid, name: &str, notes: &str) -> String
 /// footer; the blocked change stays to review.
 #[test]
 fn packages_review_and_apply() {
+    const NAME: &str = "campaign-content-review";
     const OLD: &str = "Campaign Package/Items/Old Rod.md";
     const KEPT: &str = "Campaign Package/Items/Kept Rod.md";
-    let mut shell = campaign("campaign-content-review");
+    let mut shell = campaign(NAME);
     shell.wait_for_campaign_content();
     let active = shell.campaign();
     std::fs::create_dir_all(active.path.join("Campaign Package/Items")).unwrap();
@@ -1013,11 +1017,14 @@ fn packages_review_and_apply() {
         shell.update_app(|app| app.campaign_content.review().is_none()),
         "no list before a check"
     );
-    shell.update(|root, _, _| {
-        let crate::gui::SplatRoot { app, ctx, .. } = root;
-        app.campaign_content.check_now(ctx, &app.campaigns);
-    });
-    checked(&mut shell);
+    let check = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            let crate::gui::SplatRoot { app, ctx, .. } = root;
+            app.campaign_content.check_now(ctx, &app.campaigns);
+        });
+        checked(shell);
+    };
+    check(&mut shell);
     let review = |shell: &mut Shell| {
         shell.update_app(|app| match app.campaign_content.review() {
             Some(crate::campaign_content::view::Review::List {
@@ -1068,6 +1075,10 @@ fn packages_review_and_apply() {
     shell.capture("campaign-content__19-package-changes-to-review__1200x800");
     // Unticked, Apply has nothing to do; ticked again, it has one change.
     shell.click("Old Rod (item): remove; no current entry uses it");
+    shell = shell.reopen(NAME);
+    shell.click("Campaign");
+    shell.wait_for_campaign_content();
+    check(&mut shell);
     let (_, apply, refusal) = review(&mut shell);
     assert_eq!(
         (apply.as_str(), refusal),

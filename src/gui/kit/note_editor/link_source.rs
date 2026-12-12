@@ -209,6 +209,13 @@ pub trait LinkSource: 'static {
         cx: &mut App,
     ) -> Result<Attached, String>;
 
+    /// One card per host, shared by its editors. Closing the layer keeps the card.
+    fn held_npc(&self) -> Option<Rc<std::cell::RefCell<Generated>>> {
+        None
+    }
+
+    fn keep_npc(&self, _: Option<Rc<std::cell::RefCell<Generated>>>) {}
+
     /// A new NPC from the campaign's tables, or why none was made.
     fn roll_npc(&self) -> Result<Generated, String>;
 

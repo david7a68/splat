@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 #[derive(Clone, PartialEq, Eq)]
 struct Line {
+    row: usize,
     text: SharedString,
     before: char,
     // Padding and icons have a place in the layout, but no words to copy.
@@ -45,13 +46,18 @@ pub(super) struct Document {
 }
 
 impl Document {
-    pub(super) fn new(blocks: &[Block], source: SharedString) -> Self {
+    pub(super) fn new(blocks: &[Block], rows: &[super::Row], source: SharedString) -> Self {
         let mut lines = Vec::new();
         let mut starts = Vec::with_capacity(blocks.len() + 1);
-        for block in blocks {
+        let mut row = 0;
+        for (at, block) in blocks.iter().enumerate() {
+            while rows.get(row).is_some_and(|r| r.blocks.end <= at) {
+                row += 1;
+            }
             starts.push(lines.len());
             let mut cell = |column, text: String| {
                 lines.push(Line {
+                    row,
                     text: text.into(),
                     before: if column == 0 { '\n' } else { '\t' },
                     added: Vec::new(),
@@ -59,6 +65,7 @@ impl Document {
             };
             match block {
                 Block::Paragraph(p) => lines.push(Line {
+                    row,
                     text: p.words.text.clone().into(),
                     before: '\n',
                     added: p
@@ -98,7 +105,7 @@ impl Document {
 #[derive(Clone, PartialEq)]
 enum Part {
     Label(Line),
-    Markdown(Rc<Document>, Range<usize>),
+    Markdown(Rc<Document>, Range<usize>, super::placed::Hidden),
 }
 
 #[derive(Clone, PartialEq)]
@@ -224,7 +231,7 @@ impl Press {
                     .iter()
                     .zip(&reader.parts)
                     .all(|(a, b)| match (a, b) {
-                        (Part::Markdown(old, _), Part::Markdown(new, _)) => {
+                        (Part::Markdown(old, ..), Part::Markdown(new, ..)) => {
                             old.source == new.source
                         }
                         _ => a == b,
@@ -249,9 +256,11 @@ impl Press {
         let mut result = String::new();
         let parts = &self.parts[range.start.part..=range.end.part];
         for (part, item) in (range.start.part..).zip(parts) {
-            let (lines, mut selected) = match item {
-                Part::Label(label) => (std::slice::from_ref(label), 0..1),
-                Part::Markdown(doc, lines) => (doc.lines.as_slice(), lines.clone()),
+            let (lines, mut selected, hidden) = match item {
+                Part::Label(label) => (std::slice::from_ref(label), 0..1, None),
+                Part::Markdown(doc, lines, hidden) => {
+                    (doc.lines.as_slice(), lines.clone(), Some(hidden))
+                }
             };
             if part == range.start.part {
                 selected.start = range.start.line;
@@ -261,6 +270,9 @@ impl Press {
             }
             for line in selected {
                 let words = &lines[line];
+                if hidden.is_some_and(|hidden| hidden.holds(words.row)) {
+                    continue;
+                }
                 let start = Place {
                     part,
                     line,
@@ -428,6 +440,7 @@ pub(super) fn document(
     entry: Option<SharedString>,
     doc: Option<Rc<Document>>,
     blocks: Range<usize>,
+    hidden: super::placed::Hidden,
 ) -> impl IntoElement {
     kit::on_paint(move |bounds, window, cx| {
         let state = state(window, cx);
@@ -445,7 +458,7 @@ pub(super) fn document(
         let parts = &mut state.readers[reader].parts;
         let part = parts.len();
         let lines = doc.starts[blocks.start]..doc.starts[blocks.end];
-        parts.push(Part::Markdown(doc, lines));
+        parts.push(Part::Markdown(doc, lines, hidden.clone()));
         state.stack.push(Scope::Markdown {
             reader,
             part,
@@ -489,6 +502,7 @@ pub(super) fn record(
                 .map(|(i, space)| i..i + space.len())
                 .collect();
             parts.push(Part::Label(Line {
+                row: 0,
                 text: words.clone(),
                 before: '\n',
                 added,
@@ -496,7 +510,7 @@ pub(super) fn record(
             (*reader, parts.len() - 1, 0, words)
         }
         Some(Scope::Markdown { reader, part, next }) => {
-            let Part::Markdown(doc, _) = &state.readers[*reader].parts[*part] else {
+            let Part::Markdown(doc, ..) = &state.readers[*reader].parts[*part] else {
                 return;
             };
             let Some((block, cell)) = at.or(*next) else {

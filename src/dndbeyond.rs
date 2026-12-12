@@ -216,7 +216,7 @@ impl DndBeyond {
             self.pending_link = None;
             self.requested_visible_link = None;
             self.campaigns.clear();
-            local.cancel_import();
+            local.pause_import();
             self.loaded = false;
             self.account = (epoch, connected);
             self.error = None;

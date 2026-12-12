@@ -468,10 +468,8 @@ pub fn lines(body: &str, title: &str, names: &HashMap<String, String>) -> Vec<Li
     found
 }
 
-/// A file with one more line in its Log. The Log is the last heading unless the DM put it
-/// elsewhere, and Splat makes it when the note has none.
-pub fn add_log(file: &str, words: &str) -> String {
-    let newline = if file.contains("\r\n") { "\r\n" } else { "\n" };
+/// The last Log section, excluding the heading. Recovery checks the same section Add writes.
+pub(super) fn log_range(file: &str) -> Option<std::ops::Range<usize>> {
     let mut fence = false;
     // The level of the last Log heading, and where its section ends.
     let mut log = None;
@@ -487,19 +485,26 @@ pub fn add_log(file: &str, words: &str) -> String {
             fence = !fence;
         } else if !fence && let Some((level, heading)) = heading_words(text) {
             // The Log ends at the next heading of its own level or above.
-            if log.is_some_and(|log| level <= log) && end == file.len() {
+            if log.is_some_and(|(log, _)| level <= log) && end == file.len() {
                 end = at;
             }
             if plain(heading).eq_ignore_ascii_case(LOG) {
-                log = Some(level);
+                log = Some((level, at + line.len()));
                 end = file.len();
             }
         }
         at += line.len();
     }
+    log.map(|(_, start)| start..end)
+}
+
+/// A file with one more line in its Log. The Log is the last heading unless the DM put it
+/// elsewhere, and Splat makes it when the note has none.
+pub fn add_log(file: &str, words: &str) -> String {
+    let newline = if file.contains("\r\n") { "\r\n" } else { "\n" };
     let entry = format!("- {words}{newline}");
-    match log {
-        Some(_) => {
+    match log_range(file) {
+        Some(std::ops::Range { end, .. }) => {
             let kept = file[..end].trim_end();
             let rest = &file[end..];
             // The first line of a Log follows a blank line. Later lines follow the list.

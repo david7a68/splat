@@ -576,9 +576,35 @@ fn a_journeys_checks() {
     crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "The Crossing");
     crate::gui::pages::sessions::tests::plan_travel_on_new_day(&mut shell);
     let journey = events(&mut shell).last().unwrap().id.clone();
+    // Type continuously in each editor. Read the file before leaving the
+    // field, closing, or taking a capture (which flushes pending writes).
+    let check_notes = |shell: &mut Shell, letter: &str| {
+        let path = shell.update_app(|app| {
+            app.timeline.save();
+            app.timeline.path().unwrap().to_owned()
+        });
+        shell.click("Notes on this event");
+        shell.press("ctrl-a");
+        for interval in 1..=7 {
+            for _ in 0..20 {
+                shell.type_text(letter);
+                shell.advance_clock(std::time::Duration::from_millis(500));
+            }
+            shell.settle();
+            let saved = crate::timeline::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(
+                saved.iter().find(|e| e.id == journey).unwrap().notes,
+                letter.repeat(interval * 20)
+            );
+        }
+    };
+    shell.click("Travel");
+    check_notes(&mut shell, "x");
+    shell.click("Travel");
     shell.click("Timeline");
     shell.update_and_notify(|root| root.app.timeline_page.select(Some(journey.clone())));
     shell.settle();
+    check_notes(&mut shell, "y");
     shell.click("More actions for Travel");
     shell.settle();
     shell.click("Roll for encounters");
@@ -1360,7 +1386,8 @@ fn narrow_back_keeps_the_list_and_a_short_form_reaches_its_kind() {
 /// place of the row's Enter.
 #[test]
 fn an_open_fights_result_links_back_to_its_run() {
-    let mut shell = Shell::new("timeline-open-fight", Seed::Campaign);
+    const NAME: &str = "timeline-open-fight";
+    let mut shell = Shell::new(NAME, Seed::Campaign);
     crate::gui::pages::run::test_open::open_saved(&mut shell, crate::fixtures::RUN);
     shell.update(|root, _, cx| root.show_page(crate::Page::Timeline, cx));
     shell.settle();
@@ -1382,6 +1409,32 @@ fn an_open_fights_result_links_back_to_its_run() {
         crate::Page::Run,
         "the link's Enter went back to the run"
     );
+
+    // The run file advanced a round, but the first write of its Timeline event
+    // failed. The restored run must find that event before it reports its round.
+    let (run, round) = shell.read_run(|run| (run.id(), run.state.round));
+    shell.update(|root, _, _| {
+        let book = &mut root.app.timeline;
+        let path = book.path().unwrap().to_owned();
+        fs::create_dir(&path).unwrap();
+        assert!(book.edit_event(&event, |e| {
+            e.notes = "The ogre fled.".into();
+            e.result = format!("Round {}", round.saturating_sub(1));
+        }));
+        book.save();
+        fs::remove_dir(&path).unwrap();
+        assert!(book.not_saved());
+        root.checkpoint();
+    });
+    let mut shell = shell.restart(NAME, crate::gui::harness::Exit::Crash);
+    shell.read_app(|app| {
+        let mut fights = app.timeline.events().iter().filter(|e| e.run == Some(run));
+        let restored = fights.next().expect("the fight returns");
+        assert!(fights.next().is_none(), "one event for the open fight");
+        assert_eq!(restored.id, event);
+        assert_eq!(restored.notes, "The ogre fled.");
+        assert_eq!(restored.result, format!("Round {round}"));
+    });
 }
 
 #[test]

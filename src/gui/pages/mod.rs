@@ -39,6 +39,7 @@ pub mod world;
     reason = "each page keeps its GPUI state here; some fields wait for their page"
 )]
 pub struct States {
+    pub(crate) slash_npcs: crate::gui::links::NpcDrafts,
     pub campaigns: campaigns::State,
     pub encounters: encounters::State,
     pub library: library::State,

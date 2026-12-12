@@ -654,7 +654,7 @@ fn text_editor(
     let editor = kit::NoteEditor::new(
         host.id(("world-text", id.as_u128() as u64)),
         view.snapshot.clone(),
-        crate::gui::links::note_links(root, cx),
+        crate::gui::links::note_links(root, cx, crate::gui::links::Host::World(id)),
     )
     .handle(&handle)
     .name("Text")
@@ -2056,6 +2056,48 @@ fn note_words(item: &Item) -> SharedString {
     words.into()
 }
 
+/// Plain notes have no editable draft. Keep a snapshot of exactly the
+/// reader's Markdown for this reader and item revision. Its byte positions
+/// include the rewritten links and section titles.
+struct ReadNote {
+    words: SharedString,
+    snapshot: splat_content_ui::note_editor::history::Snapshot,
+    hidden: Option<(u64, kit::markdown::HiddenSections)>,
+}
+
+impl ReadNote {
+    fn new(item: &Item) -> Self {
+        let words = note_words(item);
+        let snapshot = splat_content_ui::note_editor::history::Versions::new().snapshot(&words);
+        snapshot.folds.update(|folds| folds.follow(&snapshot));
+        Self {
+            words,
+            snapshot,
+            hidden: None,
+        }
+    }
+
+    fn folds(&mut self) -> kit::markdown::HeadingFolds {
+        let hidden = self.snapshot.folds.read(|folds| {
+            let revision = folds.revision();
+            if let Some((seen, hidden)) = &self.hidden
+                && *seen == revision
+            {
+                return hidden.clone();
+            }
+            let ranges: Vec<_> = folds
+                .hidden(&(0..self.words.len()))
+                .into_iter()
+                .map(|fold| (fold.line.start, fold.body.clone()))
+                .collect();
+            let hidden = std::rc::Rc::new(crate::design::memo::Revised::new(ranges));
+            self.hidden = Some((revision, hidden.clone()));
+            hidden
+        });
+        kit::markdown::ReadSections::new(self.snapshot.clone()).part(hidden, false, |byte| byte)
+    }
+}
+
 impl RenderOnce for NoteSections {
     fn render(self, window: &mut Window, cx: &mut gpui::App) -> impl IntoElement {
         let Self {
@@ -2080,10 +2122,15 @@ impl RenderOnce for NoteSections {
         let kept = window.use_keyed_state(
             crate::gui::pages::reader::entry::parts::child(&id, "words"),
             cx,
-            |_, _| crate::design::memo::Memo::<crate::design::memo::Revision, SharedString>::new(),
+            |_, _| None::<(crate::design::memo::Revision, ReadNote)>,
         );
-        let words = kept.update(cx, |kept, _| {
-            kept.get_or(item.revision(), || note_words(item)).clone()
+        let (words, folds) = kept.update(cx, |kept, _| {
+            let revision = item.revision();
+            if kept.as_ref().is_none_or(|(seen, _)| *seen != revision) {
+                *kept = Some((revision, ReadNote::new(item)));
+            }
+            let (_, note) = kept.as_mut().expect("just prepared");
+            (note.words.clone(), note.folds())
         });
         // A note with no sections (only its title) draws no document: no reader of it is painted.
         if words.is_empty() {
@@ -2092,6 +2139,7 @@ impl RenderOnce for NoteSections {
         let mut markdown = kit::markdown::Markdown::new(id, words)
             .spelling(Default::default())
             .sections(kit::markdown::SectionLook::Note, at_top)
+            .heading_folds(folds)
             .document(crate::lookup::NoteFile::of(&item.entry))
             .jump_in(&scroll)
             .when_some(landing.as_ref(), |markdown, landing| {

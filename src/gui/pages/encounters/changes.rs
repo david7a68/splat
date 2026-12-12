@@ -7,7 +7,7 @@ use crate::gui::theme::{Density, FORM_WIDTH, L, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{Context, Div, ElementId, ParentElement, Pixels, Styled, div, px};
 use splat_encounters_ui::encounters::model::{
-    ChangeEdit, ChangeHow, ChangeRowView, ChangesForm, ChangesOf, SideView,
+    ChangeEdit, ChangeHow, ChangeRowView, ChangesForm, ChangesOf, SideView, change_loot_key,
 };
 
 /// A label's width before its field (`LABEL_WIDTH`).
@@ -198,7 +198,7 @@ pub(super) fn form(
         div().max_w(FORM_WIDTH + px(160.0)).child(
             loot::list(
                 root,
-                format!("changes:{key}"),
+                change_loot_key(&key),
                 form.loot_name.clone(),
                 form.loot.clone().into_iter().collect(),
                 LootOwner::Changes(of),

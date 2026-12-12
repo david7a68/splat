@@ -209,6 +209,13 @@ pub(crate) struct Shell {
     _home: tempfile::TempDir,
 }
 
+pub(crate) enum Exit {
+    Close,
+    Quit,
+    /// Drop the window without calling the close handler.
+    Crash,
+}
+
 /// Where captures go: `artifacts/screenshots/gpui/` under the checkout (ignored by git).
 pub(crate) fn capture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("artifacts/screenshots/gpui")
@@ -382,9 +389,23 @@ impl Shell {
     /// was built with), at the same window size: what this computer remembers (`ui_state`) and
     /// the campaigns are read again, as at a restart. The close is the window's close button's
     /// (`should_close`: an edit in its pause is saved), and nothing may be left to lose.
-    pub(crate) fn reopen(mut self, name: &str) -> Self {
+    pub(crate) fn reopen(self, name: &str) -> Self {
+        self.restart(name, Exit::Close)
+    }
+
+    pub(crate) fn restart(mut self, name: &str, exit: Exit) -> Self {
         let window = self.size();
-        assert!(self.close_window(), "the app closes with nothing to lose");
+        match exit {
+            Exit::Close => assert!(self.close_window(), "the app closes with nothing to lose"),
+            Exit::Quit => {
+                self.dispatch_key_down("ctrl-q");
+                assert!(
+                    self.idle_until_closed(Duration::ZERO),
+                    "Ctrl+Q closed the window"
+                );
+            }
+            Exit::Crash => {}
+        }
         let home = std::mem::replace(&mut self._home, tempfile::tempdir().expect("a test folder"));
         drop(self);
         let app = World::existing(&home.path().join(name)).app();
@@ -1296,6 +1317,11 @@ impl Shell {
 
     /// Put the key `keystroke` down (as GPUI writes it), without letting it up, then settle.
     pub(crate) fn key_down(&mut self, keystroke: &str) {
+        self.dispatch_key_down(keystroke);
+        self.settle();
+    }
+
+    fn dispatch_key_down(&mut self, keystroke: &str) {
         let os = self.cx.update(|cx| cx.platform_info().os);
         let keystroke = Keystroke::parse_with_os(keystroke, os)
             .unwrap_or_else(|_| panic!("{keystroke:?} is not a keystroke"));
@@ -1304,7 +1330,6 @@ impl Shell {
                 window.dispatch_keystroke(keystroke, cx);
             })
             .expect("the window");
-        self.settle();
     }
 
     /// Let the key `keystroke` up (the end of `key_down`), then settle.

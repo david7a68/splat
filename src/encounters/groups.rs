@@ -1,7 +1,7 @@
 //! Encounter groups: their notes, their editor, and the overrides form they share with the
 //! roster. A group is prepared here and added to a run from the run's own panel.
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
-use super::{ActFault, Creature, EditorPane, Encounters, FreshRead, Snapshot};
+use super::{ActFault, Creature, EditorPane, Encounters, FreshRead, Snapshot, recovery};
 use crate::design::memo::Revised;
 use crate::design::text_draft::{KeptCompare, TextDraft};
 use crate::state_context::StateContext;
@@ -108,11 +108,36 @@ struct GroupSetup {
     extra: Mapping,
 }
 
+/// The note format deliberately omits member keys. The local draft keeps them so
+/// pending effects and loot follow the same member after reopening.
+mod with_member_ids {
+    use super::*;
+
+    pub(super) fn serialize<S: serde::Serializer>(
+        setup: &GroupSetup,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let keys: Vec<_> = setup.members.iter().map(|member| member.id.0).collect();
+        (setup, keys).serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        de: D,
+    ) -> Result<GroupSetup, D::Error> {
+        let (mut setup, keys) = <(GroupSetup, Vec<Uuid>)>::deserialize(de)?;
+        for (member, key) in setup.members.iter_mut().zip(keys) {
+            member.id = MemberId(key);
+        }
+        Ok(setup)
+    }
+}
+
 /// Why Save group waits on an empty group.
 const EMPTY_REASON: &str = "Add a creature first.";
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct GroupDraft {
+    #[serde(skip)]
     recovery: super::disk::Recovery,
     /// The group's own id (`splat_id`), the same before and after its first save and after a
     /// recovery. Its fields take it as their key; the path changes at the first save.
@@ -123,28 +148,44 @@ pub(super) struct GroupDraft {
     /// (`saved_text`). A failed write, a lost file, an accepted recovery or an outside edit leave
     /// it as it is; Discard and Undo carry it with the draft; it ends with the draft. It is not
     /// `baseline`, which is only the text to compare with the disk.
+    #[serde(with = "recovery::Origin")]
     origin: design::save_row::DraftOrigin,
     baseline: Option<String>,
     source: String,
     /// The line of each readable member in `source`, read when `source` or `flags` change (never
     /// per frame). A fault names its line only while the members match the saved ones (FJ6).
+    #[serde(skip)]
     member_lines: Vec<usize>,
     name: String,
+    #[serde(with = "with_member_ids")]
     setup: GroupSetup,
     /// The group's notes, a document of its own (layout PR 9b).
+    #[serde(
+        serialize_with = "recovery::words",
+        deserialize_with = "recovery::document"
+    )]
     notes: TextDraft,
     saved_name: String,
     saved_setup: GroupSetup,
     /// The saved notes, with their revision (layout PR 9b-C): `dirty` compares two revisions on
     /// a quiet frame.
+    #[serde(
+        serialize_with = "recovery::words",
+        deserialize_with = "recovery::saved"
+    )]
     saved_notes: Revised<String>,
     /// The last answer of the notes' compare with the saved ones.
+    #[serde(skip)]
     same_notes: KeptCompare,
+    #[serde(skip)]
     flags: Vec<splat::content::layout::Flag>,
     /// Member actions since the last footer. Each gets its own ticket when the
     /// page records the results, even if several happened between frames.
+    #[serde(skip)]
     member_new: Vec<MemberUndo>,
+    #[serde(skip)]
     pub(super) drop_refusal: Option<super::model::RefusedDrop>,
+    #[serde(skip)]
     pub(super) results_ended: bool,
     /// This draft's content, as the owner of its member result: a fresh one at each open, kept
     /// by a clone, so a discarded draft and the clean draft that replaces it (same note, same
@@ -152,10 +193,12 @@ pub(super) struct GroupDraft {
     results_key: super::results_key::ResultsKey,
     /// Changes at each edit of the draft (`touch`), and only then; a new draft has its own. Save's
     /// cached check is keyed by it (FN5, review of PR 299).
+    #[serde(skip, default = "next_revision")]
     revision: u64,
     /// Whether the members are the saved ones, worked out once after each change (FJ6); `None`
     /// until then. Editing input (this frame or the one before, as a click's change lands late)
     /// and the events that change the members or the saved ones clear it.
+    #[serde(skip)]
     members_saved: Option<bool>,
 }
 
@@ -476,6 +519,26 @@ pub(super) struct Replaced {
 }
 
 impl GroupDraft {
+    pub(super) fn resume(&mut self, snapshot: &Snapshot) {
+        if let Some((path, text)) = recovery::file(snapshot, self.id)
+            && self.baseline.as_ref() != Some(&text)
+        {
+            if self.write_text(snapshot).as_ref() == Ok(&text) {
+                self.path = path.into();
+                self.saved_text(&text);
+                return;
+            }
+            if self.baseline.is_none() {
+                self.path = path.into();
+                self.baseline = Some(self.source.clone());
+                self.origin = design::save_row::DraftOrigin::Saved;
+            }
+        }
+        if let Ok(entry) = Entry::parse(&self.path, &self.source) {
+            self.flags = entry.flags.clone();
+            self.reread_lines();
+        }
+    }
     pub(super) fn new() -> Self {
         let id = crate::hermetic::new_uuid();
         let name = "New group".to_owned();
@@ -1828,7 +1891,7 @@ impl Encounters {
                     }
                     _ => {}
                 }
-                if self.group_in_plan {
+                if self.group_in_plan && !self.has_staged() {
                     self.close_group_in_plan();
                 }
             }
@@ -1913,10 +1976,10 @@ fn draft_member_summary(draft: &GroupDraft, snapshot: &Snapshot) -> String {
         .join(", ")
 }
 
-/// The key of a member's open changes form and of its fields: its group and its identity in the
-/// draft, never its place among the members.
-fn member_key(path: &str, member: &MemberDraft) -> String {
-    format!("{path}:member_{}", member.id.0)
+/// A member keeps its fields through a move, a restart and the first Save, when
+/// the group gets its path.
+fn member_key(member: &MemberDraft) -> String {
+    format!("member_{}", member.id.0)
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -2127,14 +2190,12 @@ impl Encounters {
             back: super::model::BackLine {
                 word,
                 name: back_name,
-                held: head
-                    .held_by()
-                    .map(|draft| (draft.reason(), draft.short_reason())),
+                held: head.held_by().map(|draft| self.held_reason(draft)),
             },
             save_primary: matches!(state.save_weight(), design::save_row::SaveWeight::Primary),
             save_blocked: state.save_blocked().map(str::to_owned),
             state: (status.icon.to_owned(), status.word.to_owned(), status.color),
-            discard: state.discard_shown(),
+            discard: state.discard_shown() || self.has_staged(),
             empty_reason: empty.then_some(EMPTY_REASON),
             lock_reason: state.lock_reason(),
             elsewhere,
@@ -2578,21 +2639,16 @@ mod tests {
         let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
         draft.add(a);
         draft.add(b);
-        let keys: Vec<String> = draft
-            .setup
-            .members
-            .iter()
-            .map(|member| member_key("g.md", member))
-            .collect();
+        let keys: Vec<String> = draft.setup.members.iter().map(member_key).collect();
         assert_ne!(keys[0], keys[1], "two members, two keys");
         draft.setup.members.swap(0, 1);
         assert_eq!(
-            member_key("g.md", &draft.setup.members[1]),
+            member_key(&draft.setup.members[1]),
             keys[0],
             "A keeps its key"
         );
         assert_eq!(
-            member_key("g.md", &draft.setup.members[0]),
+            member_key(&draft.setup.members[0]),
             keys[1],
             "B keeps its key"
         );
@@ -2601,7 +2657,7 @@ mod tests {
             serde_yaml_ng::from_value(serde_yaml_ng::to_value(&draft.setup).unwrap()).unwrap();
         assert_eq!(read, draft.setup);
         assert_ne!(
-            member_key("g.md", &read.members[0]),
+            member_key(&read.members[0]),
             keys[1],
             "a member read again is new"
         );
@@ -2712,7 +2768,27 @@ mod tests {
         let draft = encounters.group_draft.as_mut().unwrap();
         draft.name = "Ash Pack".into();
         draft.add(scout);
+        let key = member_key(&draft.setup.members[0]);
+        draft.notes = "They join at dawn.".into();
+        encounters.active = Some(campaign.clone());
+        encounters.snapshot = Some(Snapshot::load(&campaign, &[]).unwrap());
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
+        encounters.recover(&mut drafts, |_, _| false);
+        drafts.restart();
+        let mut encounters = Encounters {
+            active: Some(campaign.clone()),
+            snapshot: encounters.snapshot.take(),
+            ..Default::default()
+        };
+        encounters.recover(&mut drafts, |_, _| false);
+        let restored = encounters.group_draft.as_ref().unwrap();
+        assert_eq!(restored.notes.as_str(), "They join at dawn.");
+        assert_eq!(member_key(&restored.setup.members[0]), key);
+        assert!(encounters.group_open_in_plan());
+        assert!(encounters.saved_for_plan.is_none());
         encounters.save_group_draft(&ctx, &campaign, &[]);
+        encounters.recover(&mut drafts, |_, _| false);
+        assert!(drafts.is_empty());
         let path = "Encounter Groups/Ash Pack.md".to_owned();
         assert_eq!(
             encounters.saved_for_plan.take(),

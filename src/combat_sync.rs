@@ -100,19 +100,11 @@ impl SheetAction {
                 hit_dice,
                 reset_max_hp_bonus,
             } => {
+                remote.check_rest_dice(hit_dice)?;
                 let mut used = serde_json::Map::new();
                 for dice in &remote.hit_dice {
                     let spend = hit_dice.get(&dice.class).copied().unwrap_or(0);
-                    if spend < 0 || dice.used + spend > dice.level {
-                        return Err(format!("{} has too few hit dice left.", dice.name));
-                    }
                     used.insert(dice.class.to_string(), (dice.used + spend).into());
-                }
-                if hit_dice
-                    .keys()
-                    .any(|class| !remote.hit_dice.iter().any(|d| d.class == *class))
-                {
-                    return Err("A class is no longer on the sheet.".into());
                 }
                 (
                     Method::POST,
@@ -172,6 +164,24 @@ fn integer(v: &Value, field: &str) -> Result<i64, String> {
         .ok_or_else(|| format!("D&D Beyond returned invalid {field}."))
 }
 impl Remote {
+    /// The sheet may change while a draft is closed, or after Take rest.
+    /// Check the same amounts in the form and just before sending.
+    fn check_rest_dice(&self, hit_dice: &BTreeMap<u64, i64>) -> Result<(), String> {
+        for dice in &self.hit_dice {
+            let spend = hit_dice.get(&dice.class).copied().unwrap_or(0);
+            if !(0..=dice.level - dice.used).contains(&spend) {
+                return Err(format!("{} has too few hit dice left.", dice.name));
+            }
+        }
+        if hit_dice
+            .keys()
+            .any(|class| !self.hit_dice.iter().any(|d| d.class == *class))
+        {
+            return Err("A class is no longer on the sheet.".into());
+        }
+        Ok(())
+    }
+
     /// Each named group whose key starts with `prefix`: its key, its name, and its limit.
     fn named(&self, prefix: &str) -> impl Iterator<Item = (&String, &String, Option<i64>)> {
         self.labels
@@ -944,7 +954,7 @@ fn simulated_sheet(character: u64, max_hp: i64, damage: i64, can_edit: bool) -> 
 }
 
 /// The choices for a rest, in the panel, before it goes.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 enum RestForm {
     Short {
         hit_dice: BTreeMap<u64, i64>,

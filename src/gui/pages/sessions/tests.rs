@@ -173,6 +173,7 @@ fn selected_label(shell: &mut Shell) -> Option<String> {
 #[test]
 fn session_notes_main_states() {
     let mut shell = Shell::new("session-notes", Seed::Campaign);
+    shell.block_campaign_drafts();
     shell.click("Session");
     // Wait for the campaign's paused fight to be available in Encounters.
     wait_for_fights(&mut shell);
@@ -449,7 +450,7 @@ fn read_draws_obsidian_constructs() {
             shown_words(&parts).contains(&gate)
                 && !parts
                     .iter()
-                    .any(|part| matches!(part, ReadPart::Gone(words) if words.contains("Gate"))),
+                    .any(|part| matches!(part, ReadPart::Gone(_, words) if words.contains("Gate"))),
             "a Library entry's embed stays a link: {:?}",
             shown_words(&parts)
         );
@@ -469,6 +470,68 @@ fn read_draws_obsidian_constructs() {
                 && !shown.contains("ferryman lies")
                 && !shown.contains("must not see"),
             "Read hides comments: {shown:?}"
+        );
+        // A heading at the end of a text part has an embed as its first child.
+        let across = words
+            .replace("![[Ferry Landing]]", "### Crossing\n\n![[Ferry Landing]]")
+            .replace(
+                "See [the landing]",
+                "Beyond the river.\n\n## At camp\n\nSee [the landing]",
+            );
+        set_note(&mut shell, &across);
+        shell.settle();
+        let gate = "An iron gate on the north road.";
+        assert!(drawn(&mut shell, gate) && drawn(&mut shell, "Beyond the river."));
+        shell.click("Section: Crossing");
+        shell.capture(&format!("session-notes__folded-embeds__{width}x{height}"));
+        assert!(!drawn(&mut shell, gate), "the embed folds");
+        assert!(
+            !drawn(&mut shell, "Beyond the river."),
+            "the paragraph after the embed folds"
+        );
+        assert!(
+            drawn(&mut shell, "At camp"),
+            "the next heading stays visible"
+        );
+        shell.click("Section: What happened");
+        shell.capture(&format!("session-notes__folded-read__{width}x{height}"));
+        shell.expect_no_target("Section: Crossing", "the parent hides the child heading");
+        shell.press("ctrl-e");
+        assert!(
+            !painted(&mut shell, "Beyond the river."),
+            "Write shares Read’s fold"
+        );
+        let draft = shell.read_app(|app| app.sessions.gv_note_snapshot().unwrap());
+        draft.folds.read(|folds| {
+            assert!(folds.is_folded(across.find("## What happened").unwrap()));
+            assert!(folds.is_folded(across.find("### Crossing").unwrap()));
+        });
+        assert!(
+            painted(&mut shell, "At camp"),
+            "the next section stays visible"
+        );
+        shell.press("ctrl-e");
+        shell.click("Section: What happened");
+        assert!(
+            !drawn(&mut shell, gate) && drawn(&mut shell, "Crossing"),
+            "the child stays folded"
+        );
+        shell.press("ctrl-f");
+        shell.update(|_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("iron gate".into()));
+        });
+        shell.press("ctrl-v");
+        shell.capture(&format!("session-notes__found-in-fold__{width}x{height}"));
+        assert!(
+            drawn(&mut shell, gate) && drawn(&mut shell, "1 of 1"),
+            "Find opens the embedded match: {:?}",
+            shell.texts()
+        );
+        shell.press("escape");
+        assert_eq!(
+            note_words(&mut shell),
+            across,
+            "heading folds leave the note alone"
         );
         // The embed's `From` link opens the note it showed, by its id, in Lookup.
         let from = crate::gui::kit::probe::first_name(|name| {
@@ -498,7 +561,7 @@ fn shown_words(parts: &[crate::sessions::page::gpui_facade::ReadPart]) -> String
     parts
         .iter()
         .map(|part| match part {
-            ReadPart::Words { words, .. } | ReadPart::Gone(words) => words.as_str(),
+            ReadPart::Words { words, .. } | ReadPart::Gone(_, words) => words.as_str(),
             ReadPart::Embed { words, .. } => words.as_str(),
         })
         .collect()
@@ -1522,6 +1585,7 @@ fn close_retries_the_note_and_template() {
 #[test]
 fn form_creates_cancels_and_edits() {
     let mut shell = Shell::new("session-form-flow", Seed::Campaign);
+    shell.block_campaign_drafts();
     shell.click_through(&["Session", "New session"]);
     assert!(shell.read_app(|app| app.sessions.gv_form_open()));
     shell.press("escape");
@@ -2823,6 +2887,7 @@ fn plan_add_and_undo() {
 #[test]
 fn plan_scene_add_and_tick() {
     let mut shell = Shell::new("session-plan-scene", Seed::Campaign);
+    shell.block_campaign_drafts();
     new_session_on_page(&mut shell, TITLE);
     // A new session starts in the plan: Enter opens the Add strip's Fight.
     shell.press("enter");
@@ -5196,8 +5261,17 @@ fn link_picker_in_the_note() {
         std::fs::read_dir(&dir).map(|dir| dir.count())
     );
     assert!(note_words(&mut shell).ends_with(" [[Ash Tower]]"));
+    let resume = "Type /gen to resume the NPC draft.";
+    assert!(
+        shell.shows_text(resume),
+        "making another note keeps the card"
+    );
     // An input method's letters after the `/` land at the caret.
     new_session(&mut shell, "The long thaw");
+    assert!(
+        !shell.shows_text(resume),
+        "another session has its own card"
+    );
     set_note(&mut shell, "Roll 🎲 here.");
     let note = note_handle(&mut shell);
     shell.update(|_, window, cx| {
@@ -5396,6 +5470,46 @@ fn link_picker_in_the_note() {
         listed,
         "Tab with the NPC card open leaves the item in place"
     );
+
+    // The same note has its own card even after a crash. An outside edit can move the place
+    // where the command was. Recovery never makes a file or puts a link at that old place.
+    shell.replace_in("NPC name", "Mey Thistle");
+    shell.update_app(|app| app.sessions.flush());
+    let path = session_file(&mut shell);
+    let outside = format!(
+        "{}\n\nA new trail.",
+        std::fs::read_to_string(&path).unwrap()
+    );
+    shell.advance_clock(std::time::Duration::from_secs(3));
+    shell.settle();
+    std::fs::write(&path, &outside).unwrap();
+    let mut shell = shell.restart("session-slash", crate::gui::harness::Exit::Crash);
+    shell.click("Session");
+    assert_eq!(session_file(&mut shell), path);
+    assert!(
+        shell.shows_text(resume),
+        "the note shows how to resume its card"
+    );
+    shell.capture("session-notes__55-slash-draft__1200x800");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    assert!(!npcs.join("Mey Thistle.md").exists());
+    shell.click("Note text");
+    shell.press("ctrl-end");
+    shell.type_text(" /gen");
+    shell.press("enter");
+    shell.expect_bounds("Save to World", "the DM can resume the draft");
+    assert!(!npcs.join("Mey Thistle.md").exists());
+    shell.press("enter");
+    assert!(npcs.join("Mey Thistle.md").exists());
+    assert!(note_words(&mut shell).contains("A new trail. [[Mey Thistle]]"));
+    assert!(!shell.shows_text(resume), "Save ends the draft");
+    shell.type_text(" /gen");
+    shell.press("enter escape");
+    assert!(shell.shows_text(resume), "Escape hides the card");
+    shell.type_text("/gen");
+    shell.press("enter");
+    shell.click("Discard");
+    assert!(!shell.shows_text(resume), "Discard ends the draft");
 }
 
 /// The event `id` as the Timeline holds it.

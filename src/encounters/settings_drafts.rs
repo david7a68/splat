@@ -5,18 +5,19 @@
 //! Save waits on. All drafts and their commit answers live in one campaign-owned place
 //! (`SettingsDrafts`) for their whole life: a read of the campaign hands nothing over.
 use crate::encounter_settings::{CombatFolder, FolderValue, Grouping, Rules};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
 /// One field the DM edited: what the file held when the edit began, and the DM's value.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Edit<T> {
     original: T,
     value: T,
 }
 
 /// One field's draft: the DM's edit, if any, over the file's value.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Field<T>(Option<Edit<T>>);
 
 impl<T> Default for Field<T> {
@@ -70,7 +71,7 @@ impl<T: Clone + PartialEq> Field<T> {
 
 /// The rules draft: each rule the DM edited, and each house rule note switched, over the
 /// file's rules. The lists of rules and notes are the file's.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct RulesDraft {
     grouping: Field<Grouping>,
     roster_ties: Field<bool>,
@@ -160,9 +161,10 @@ impl RulesDraft {
 }
 
 /// A folder's edit and its results belong to this field through every reload.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct FolderState {
     pub(super) draft: Field<FolderValue>,
+    #[serde(skip)]
     pub(super) result: FolderResult,
 }
 
@@ -212,11 +214,32 @@ impl FolderState {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct SettingsDrafts {
     folders: [FolderState; CombatFolder::ALL.len()],
     pub(super) rules: RulesDraft,
+    #[serde(skip)]
     pub(super) rules_error: Option<String>,
+}
+
+impl super::Encounters {
+    /// Each draft already carries the values the DM edited over. Use the same reconciliation
+    /// after a restart as after a fresh read in this window.
+    pub fn recover_settings(&mut self, drafts: &mut splat_content::recovery::Drafts) {
+        const KEY: &str = splat_content::recovery::key::RUN_SETTINGS;
+        let Some(active) = &self.active else { return };
+        if Some(active.id) != drafts.campaign() {
+            return;
+        }
+        if let Some(mut restored) = drafts.restore::<SettingsDrafts>(KEY) {
+            if let Some(snapshot) = &self.snapshot {
+                restored.read(&snapshot.saved_options);
+            }
+            self.settings = restored;
+        }
+        let edited = self.settings_unsaved() || self.edited_folder().is_some();
+        drafts.keep(KEY, edited.then_some(&self.settings));
+    }
 }
 
 impl SettingsDrafts {
@@ -259,6 +282,46 @@ mod tests {
         assert!(!draft.conflict(&changed));
         // The same rule changed outside to another value: a conflict.
         draft.set_grouping(&changed, Grouping::BySide);
+        // A restart between the edit and the next read preserves its original value,
+        // including independent incomplete folder edits.
+        let campaign = crate::persistence::Campaign::local(note, "Table", "Table");
+        let mut work = splat_content::recovery::Drafts::new(Some(campaign.id));
+        let mut page = super::super::Encounters {
+            active: Some(campaign.clone()),
+            ..Default::default()
+        };
+        page.settings.rules = draft;
+        let folder = CombatFolder::Runs;
+        let file_folder = FolderValue::from("Runs");
+        page.settings
+            .folder_mut(folder)
+            .draft
+            .set(&file_folder, "".into());
+        page.recover_settings(&mut work);
+        work.restart();
+        let mut reopened = super::super::Encounters {
+            active: Some(campaign),
+            ..Default::default()
+        };
+        reopened.recover_settings(&mut work);
+        assert_eq!(
+            reopened
+                .settings
+                .folder(folder)
+                .draft
+                .shown(&file_folder)
+                .as_str(),
+            ""
+        );
+        let mut draft = std::mem::take(&mut reopened.settings.rules);
+        assert!(reopened.folder_unsaved(folder));
+        reopened
+            .settings
+            .folder_mut(folder)
+            .draft
+            .set(&file_folder, file_folder.clone());
+        reopened.recover_settings(&mut work);
+        assert!(work.is_empty());
         let mut both = changed.clone();
         both.initiative.grouping = Grouping::Individual;
         assert!(draft.conflict(&both), "changed on both sides");

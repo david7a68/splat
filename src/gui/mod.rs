@@ -36,6 +36,9 @@ mod links;
 pub mod pages;
 mod places;
 mod rail;
+mod recovery;
+#[cfg(test)]
+mod recovery_tests;
 #[cfg(test)]
 mod tests;
 #[allow(
@@ -290,6 +293,11 @@ impl SplatRoot {
             // key's time before anything the key starts reads it (a timed result's birth).
             if window.window_handle() == this_window {
                 clock.tick_clock();
+                if matches!(event.keystroke.key.as_str(), "enter" | "escape")
+                    || event.keystroke.modifiers.control
+                {
+                    clock.set(recovery::SUBMITTED, ());
+                }
             }
             let keystroke = &event.keystroke;
             if keystroke.key != "escape"
@@ -401,6 +409,8 @@ impl SplatRoot {
         crate::timeline::checks::settle_length(&mut app.timeline, None);
         app.timeline.run_open = app.encounters.has_run();
         app.timeline.save();
+        self.checkpoint();
+        let app = &mut self.app;
         if !app.discard_on_close && !app.unsaved_items().is_empty() {
             app.confirm_close = true;
             // The prompt is the one layer: an open menu or the Keys panel (drawn above dialogs)
@@ -516,6 +526,7 @@ impl SplatRoot {
                 return;
             }
         }
+        self.poll_drafts();
         self.follow_window(window);
         self.remember(cx);
     }
@@ -1210,7 +1221,16 @@ impl Render for SplatRoot {
             // `clock_on_press` for the pointer).
             .capture_key_up({
                 let ctx = self.ctx.clone();
-                move |_, _, _| ctx.tick_clock()
+                move |event, window, _| {
+                    ctx.tick_clock();
+                    // Typing a space is ordinary input. Only a button press
+                    // needs to retire a draft before the next timer tick.
+                    if matches!(event.keystroke.key.as_str(), "space" | "enter")
+                        && !kit::field::typing(window)
+                    {
+                        ctx.set(recovery::SUBMITTED, ());
+                    }
+                }
             })
             .on_action(
                 cx.listener(|root, action: &kit::OpenFile, _, cx| root.open_file(action, cx)),
@@ -1312,6 +1332,7 @@ fn clock_on_press(ctx: StateContext) -> impl IntoElement {
             window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, _, _| {
                 if phase == gpui::DispatchPhase::Capture {
                     up.tick_clock();
+                    up.set(recovery::SUBMITTED, ());
                 }
             });
         },

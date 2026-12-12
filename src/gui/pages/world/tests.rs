@@ -2554,7 +2554,7 @@ fn plain_note_folds_and_embeds() {
             "Vault.md",
             "# Vault\n\n> [!secret]- The vault code\n> Seven, four, nine.\n> The culprit is Ada. \
              %%needle%%\n\n> [!note]- Outer\n> A **brass** lamp.\n>\n> > [!tip]+ Inner\n> > Inner words.\n\n\
-             ![[Ferry Landing]]\n\n![[Gatehouse#Guards]]\n\n![[Riddle#Answer]]\n\n![[Vault]]\n\n\
+             ## Approach\n\n![[Ferry Landing]]\n\n![[Gatehouse#Guards]]\n\n![[Riddle#Answer]]\n\n![[Vault]]\n\n\
              ![[Nowhere]]\n\n![[Twin]]\n\n## Gate\n\nThe vault gate.\n",
         ),
         (
@@ -2694,6 +2694,23 @@ fn plain_note_folds_and_embeds() {
             "{host}: the inner callout stays closed"
         );
         shell.click(outer);
+        shell.press("ctrl-f ctrl-a backspace escape");
+        shell.click("Section: Approach");
+        assert!(
+            !drawn(shell, "An iron gate") && drawn(shell, "The vault gate."),
+            "{host}: only the first section folds"
+        );
+        shell.capture(&format!("world-plain-note__folded-{host}__960x1080"));
+        shell.press("ctrl-f");
+        shell.update(|_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("iron gate".into()));
+        });
+        shell.press("ctrl-v");
+        assert!(
+            drawn(shell, "An iron gate") && drawn(shell, "1 of 1"),
+            "{host}: Find opens a fold for an embed"
+        );
+        shell.press("escape");
         // World's reader leaves it open: Lookup's reader of the note starts as written.
         if host == "World" {
             shell.click(fold);
@@ -2838,6 +2855,11 @@ fn plain_sections_build_their_tab_rows() {
             if sections == 60 {
                 for n in 1..sections {
                     shell.press("tab");
+                    assert!(
+                        focused().is_some_and(|name| name.ends_with(&format!("Section: Room {n}"))),
+                        "{host}: Tab reaches heading {n}"
+                    );
+                    shell.press("tab");
                     let now = focused().unwrap_or_default();
                     assert!(
                         now.ends_with(&format!("the ford {n}")),
@@ -2860,10 +2882,20 @@ fn plain_sections_build_their_tab_rows() {
                 );
             } else {
                 shell.press("tab");
+                assert!(
+                    focused().is_some_and(|name| name.ends_with("Section: Room 1")),
+                    "{host}: Tab reaches the heading"
+                );
+                shell.press("tab");
                 let next = focused().unwrap_or_default();
                 assert!(
                     next.ends_with("the ford 1"),
                     "{host}: Tab to Room 1: {next}"
+                );
+                shell.press("shift-tab");
+                assert!(
+                    focused().is_some_and(|name| name.ends_with("Section: Room 1")),
+                    "{host}: Shift+Tab reaches the heading"
                 );
                 shell.press("shift-tab");
                 let back = focused().unwrap_or_default();
@@ -2871,6 +2903,20 @@ fn plain_sections_build_their_tab_rows() {
                     back.ends_with("the ford 0"),
                     "{host}: Shift+Tab back: {back}"
                 );
+                // Folding with Space keeps the keyboard on the heading.
+                shell.press("tab space tab");
+                assert!(
+                    focused().is_some_and(|name| name.ends_with("Section: Room 2")),
+                    "{host}: Tab skips the folded link"
+                );
+                let first = shell.text_bounds(|text| text == "Room 1").unwrap();
+                let last = shell.text_bounds(|text| text == "Room 2").unwrap();
+                shell.drag(
+                    gpui::point(first.left() + px(0.5), first.center().y),
+                    gpui::point(last.right() - px(0.5), last.center().y),
+                );
+                let copied = crate::gui::pages::reader::tests::copy(shell);
+                assert_eq!(copied, "Room 1\nRoom 2", "{host}: Copy skips hidden words");
             }
         }
         let ((documents, built, rows), (documents_180, built_180, rows_180)) =

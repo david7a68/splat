@@ -4,6 +4,8 @@ use crate::state_context::StateContext;
 mod kept;
 #[path = "library/model.rs"]
 pub mod model;
+#[path = "library/recovery.rs"]
+mod recovery;
 use crate::{
     campaigns::Campaigns,
     content_workspace::CampaignDocument,
@@ -207,6 +209,54 @@ struct LinkCheck {
     answer: mpsc::Receiver<Option<crate::link_rename::PlannedEdits>>,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+enum Form {
+    #[default]
+    Closed,
+    Entry,
+    Packages,
+}
+
+/// The form inputs are the recoverable part. The catalogue, previews, focus
+/// requests and results are all rebuilt by the page.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct NewEntry {
+    name: String,
+    kind: String,
+    folder: String,
+    destination: Option<OwnerKey>,
+    not_used: bool,
+}
+
+impl NewEntry {
+    fn changed(&self) -> bool {
+        !self.name.is_empty()
+            || self.destination.is_some()
+            || self.not_used
+            || (!self.kind.is_empty()
+                && (self.kind != "creature" || self.folder != kind_folder(&self.kind)))
+    }
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Packages {
+    path: String,
+    name: String,
+    folder: Option<PathBuf>,
+    folder_changed: bool,
+    not_used: bool,
+    copy: Option<Module>,
+    copy_name: String,
+    naming: bool,
+    copy_not_used: bool,
+}
+
+impl Packages {
+    fn new_package_changed(&self) -> bool {
+        !self.name.is_empty() || self.folder_changed || self.not_used
+    }
+}
+
 #[derive(Default)]
 pub struct Library {
     link_check: Option<LinkCheck>,
@@ -234,16 +284,12 @@ pub struct Library {
     failure_checks: std::cell::Cell<(usize, usize)>,
     /// Each copied package's registration result, with all its Undo needs, by copy and campaign.
     registrations: design::Results<RegistrationOwner, Registration>,
-    copy_not_used: bool,
     /// Each registration's `Use the copy in encounters` result, by the same owner.
     rosters: design::Results<RegistrationOwner, RostersUse>,
     /// Offers to change links after a rename, each owned by the renamed entry.
     renamed_links: design::Results<LinkOwner, LinkOffer>,
     /// Link updates and the names their links now say, each owned by the renamed entry.
     link_edits: design::Results<LinkOwner, LinkResult>,
-    copied_package: Option<Module>,
-    copy_name: String,
-    copy_name_open: bool,
     /// A save was refused because the file changed. The draft waits for the DM's choice.
     disk_change: Option<DiskChange>,
     /// The note on screen was saved, and has not changed since.
@@ -256,9 +302,8 @@ pub struct Library {
     /// The unregister confirmation's sentence of the campaign's entries that use the package,
     /// read once as it opens (it reads every package from disk).
     unregister_users: Option<String>,
-    new_place: Option<usize>,
     pub content_changed: ContentChanges,
-    /// A package's new name, for the registration.
+    /// A package’s new name, for the registration.
     pub renamed: Option<(Uuid, String)>,
     /// The DM asked to go and add a campaign.
     pub wants_settings: bool,
@@ -268,6 +313,7 @@ pub struct Library {
     /// a number a Remove moved is never read as another note's (`Applied::follow` carries it).
     open_note: Option<model::OpenNote>,
     draft: crate::design::text_draft::TextDraft,
+    checkpoint: Option<recovery::SourceStamp>,
     /// The last answers of the draft's compares (layout PR 9b-C): with its note's saved text, and
     /// with the heading and stat fixes' words. Each by the two revisions it compared.
     same_saved: crate::design::text_draft::KeptCompare,
@@ -287,9 +333,8 @@ pub struct Library {
     section: Section,
     unreadable_kind: Option<Section>,
     error: Option<PageError>,
-    form: bool,
-    path: String,
-    name: String,
+    form: Form,
+    package: Packages,
     pub run_open: bool,
     pub open_world_npc: Option<Uuid>,
     /// `Open in World` or `Open in Encounters`: the app opens the entry there, once.
@@ -301,7 +346,7 @@ pub struct Library {
     repair_link: Option<RepairLink>,
     /// The open draft's broken-link lines, for Edit Markdown's warnings (round 25 FH6).
     broken_lines: Option<BrokenLines>,
-    new_form: bool,
+    new_entry: NewEntry,
     focus_new_name: bool,
     focus_hp: bool,
     /// Edit Markdown opened on an entry: the caret goes to its text, below the properties
@@ -309,17 +354,10 @@ pub struct Library {
     focus_body: bool,
     focus_repair: bool,
     focus_markdown: bool,
-    new_name: String,
-    new_kind: String,
-    new_folder: String,
-    new_not_used: bool,
     /// The New entry form's last create error. It shows in the pane's message footer and ends
     /// when the form closes, the name changes, or an entry is created.
     new_error: Option<PageError>,
-    package_not_used: bool,
     focus_package_name: bool,
-    package_path: Option<PathBuf>,
-    package_folder_changed: bool,
     source: bool,
     reselect: Option<FileId>,
     /// The file the next load opens in place of the open one: an entry an Undo put back.
@@ -850,7 +888,8 @@ impl Library {
     }
     fn register_copy(&mut self, campaigns: &mut Campaigns) -> Result<(), String> {
         let source = self
-            .copied_package
+            .package
+            .copy
             .clone()
             .ok_or("Choose the copied folder first.")?;
         if campaigns
@@ -863,12 +902,13 @@ impl Library {
         // Point 2 of the review: the campaign and the copy's choices in it are recorded also
         // when the registration writes no campaign file, so a later use change shows.
         let campaign = campaigns.active_campaign();
-        let campaign_document = if !self.copy_not_used {
+        let campaign_document = if !self.package.copy_not_used {
             campaign.as_ref().map(CampaignDocument::load).transpose()?
         } else {
             None
         };
-        let copy = crate::content_workspace::PackageCopy::write(&source.path, &self.copy_name)?;
+        let copy =
+            crate::content_workspace::PackageCopy::write(&source.path, &self.package.copy_name)?;
         if let Err(error) = campaigns.register_module(copy.module.clone()) {
             copy.undo()?;
             return Err(error);
@@ -918,9 +958,7 @@ impl Library {
             blocked: false,
             used_by: None,
         });
-        self.copied_package = None;
-        self.copy_name_open = false;
-        self.form = false;
+        self.finish_package_registration();
         self.stale = true;
         self.scope = Scope::All;
         self.content_changed.reload(Some(source.path.clone()));
@@ -1110,7 +1148,7 @@ impl Library {
         campaigns: &Campaigns,
     ) -> Result<Option<crate::content_workspace::ChoiceWrite>, PageError> {
         let (false, Owner::Package(module), Some(campaign)) =
-            (self.new_not_used, owner, campaigns.active_campaign())
+            (self.new_entry.not_used, owner, campaigns.active_campaign())
         else {
             return Ok(None);
         };
@@ -1467,16 +1505,17 @@ impl Library {
         self.unsaved_entry().is_some()
     }
     pub fn form_open(&self) -> bool {
-        self.form || self.new_form || self.confirm_unregister.is_some()
+        self.form != Form::Closed || self.confirm_unregister.is_some()
     }
-    /// A draft in the campaign's own folder must block a campaign switch.
+    fn form_dirty(&self) -> bool {
+        self.new_entry.changed()
+            || !self.package.path.is_empty()
+            || self.package.new_package_changed()
+    }
+
+    /// Both source and forms belong to the current campaign's recovery file.
     pub fn campaign_draft(&self) -> bool {
-        self.dirty()
-            && self
-                .loaded
-                .as_ref()
-                .and_then(|l| self.selected().and_then(|i| l.notes.get(i)))
-                .is_some_and(|n| matches!(n.owner, Owner::Campaign(_)))
+        self.dirty() || self.form_dirty()
     }
     /// Remove's Undo (and the draft it keeps) belongs to the removed entry in the campaign that was
     /// open. The app tells the Library the open campaign on every frame, whichever page shows, so
@@ -1782,7 +1821,7 @@ impl Library {
     /// a load starts, or its result arrives; an edit or a repair another page asked for opens.
     pub fn begin(&mut self, ctx: &StateContext, campaigns: &mut Campaigns) {
         // The New entry form's error ends with the form, however it closed.
-        if !self.new_form {
+        if self.form != Form::Entry {
             self.new_error = None;
         }
         self.end_repair_on_owner_change();
@@ -1924,7 +1963,7 @@ impl Library {
         page_faults(
             &mut messages,
             &[
-                self.new_error.as_ref().filter(|_| self.new_form),
+                self.new_error.as_ref().filter(|_| self.form == Form::Entry),
                 self.error.as_ref(),
             ],
         );
@@ -3444,22 +3483,39 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let other = tempfile::tempdir().unwrap();
         let mut library = Library {
-            path: folder.path().display().to_string(),
-            copied_package: Some(Module {
-                id: Uuid::new_v4(),
-                name: "Copied package".into(),
-                path: folder.path().canonicalize().unwrap(),
-            }),
+            package: Packages {
+                path: folder.path().display().to_string(),
+                copy: Some(Module {
+                    id: Uuid::new_v4(),
+                    name: "Copied package".into(),
+                    path: folder.path().canonicalize().unwrap(),
+                }),
+                ..Default::default()
+            },
             loaded: Some(Loaded::default()),
             ..Default::default()
         };
         let campaigns = Campaigns::default();
         let form = library.package_form_view(&campaigns);
         assert!(form.add_blocked.is_some() && form.copy.is_some());
+        library.toggle_package_form();
+        library.open_copy_name();
+        library.set_copy_name("East Marches");
+        library.set_package_name("High Forest");
+        let mut drafts = splat_content::recovery::Drafts::default();
+        library.recover(&mut drafts, &campaigns);
+        drafts.restart();
+        library = Library::default();
+        library.recover(&mut drafts, &campaigns);
+        let form = library.package_form_view(&campaigns);
+        assert_eq!(form.name, "High Forest");
+        let copy = form.copy.expect("the copied folder survives restart");
+        assert!(library.form == Form::Packages && copy.naming);
+        assert_eq!(copy.name, "East Marches");
         library.set_package_path(&other.path().display().to_string());
         let form = library.package_form_view(&campaigns);
         assert_eq!(form.add_blocked, None);
-        assert!(form.copy.is_none() && library.copied_package.is_none());
+        assert!(form.copy.is_none() && library.package.copy.is_none());
         // Round 28 K4a (the review of PR 341): while the Library loads, Browse waits and says
         // why; once it has loaded, Browse is open again.
         assert_eq!(form.browse_blocked, None);
@@ -3988,6 +4044,7 @@ mod tests {
 
     #[test]
     fn copying_without_a_destination_is_blocked() {
+        use splat_content_ui::copy_dialog::CopyDialog;
         let campaigns = Campaigns::default();
         let places = Places::of(&campaigns);
         assert_eq!(
@@ -4010,6 +4067,36 @@ mod tests {
             closed.create().as_ref().map(|reason| reason.as_str()),
             Some("Open a campaign or add a package to create entries.")
         );
+
+        // A saved choice can disappear before restart. Keep the inputs, then
+        // ask for a new destination, without replaying Create copy.
+        let ctx = StateContext::new();
+        let text = note_text("Watch", "rule", None);
+        let source = crate::content_workspace::CopySource {
+            entry: Entry::parse("Watch.md", &text).unwrap(),
+            text,
+            root: None,
+            campaign: None,
+        };
+        let mut dialog = CopyDialog::new(source, &campaigns, &ctx);
+        let destination = Uuid::new_v4();
+        dialog.prefer_package(destination);
+        dialog.set_name("East gate");
+        dialog.set_folder("Guards");
+        dialog.toggle_used();
+        let mut drafts = splat_content::recovery::Drafts::default();
+        CopyDialog::recover(&mut Some(dialog), &mut drafts, &campaigns, &ctx);
+        drafts.restart();
+        let mut open = None;
+        CopyDialog::recover(&mut open, &mut drafts, &campaigns, &ctx);
+        let dialog = open.unwrap();
+        assert_eq!(dialog.source_name(), "Watch");
+        assert_eq!(dialog.name(), "East gate");
+        assert_eq!(dialog.folder(), "Guards");
+        assert_eq!(dialog.destination(), Some((false, destination)));
+        assert!(!dialog.used() && dialog.plan().is_none() && dialog.completed().is_none());
+        CopyDialog::recover(&mut None, &mut drafts, &campaigns, &ctx);
+        assert!(drafts.is_empty());
     }
 
     #[test]
@@ -4257,12 +4344,23 @@ mod tests {
             ..Default::default()
         };
         library.set_open(Some(selected));
+        let campaigns = Campaigns::default();
+        let mut drafts = splat_content::recovery::Drafts::default();
+        library.recover(&mut drafts, &campaigns);
         fs::create_dir(module.path.join("Moved")).unwrap();
         fs::rename(
             module.path.join("Rule.md"),
             module.path.join("Moved/Rule.md"),
         )
         .unwrap();
+        drafts.restart();
+        let mut recovered = Library {
+            loaded: Some(load(Some(&module)).unwrap()),
+            ..Default::default()
+        };
+        recovered.recover(&mut drafts, &campaigns);
+        assert_eq!(recovered.open_file_id().unwrap().1, "Moved/Rule.md");
+        assert_eq!(recovered.draft_text(), library.draft_text());
         library.refresh_destination(&module.path, &StateContext::new(), &Campaigns::default());
         library.save_selected(true);
         assert!(
@@ -4274,6 +4372,14 @@ mod tests {
                 .unwrap()
                 .contains("My draft.")
         );
+        // A crash after Save, before the next checkpoint.
+        drafts.restart();
+        recovered = Library {
+            loaded: Some(load(Some(&module)).unwrap()),
+            ..Default::default()
+        };
+        recovered.recover(&mut drafts, &campaigns);
+        assert!(!recovered.dirty() && drafts.is_empty());
     }
 
     #[test]
@@ -5437,6 +5543,39 @@ mod tests {
         let manifest = loaded.notes.iter().find(|note| note.is_manifest()).unwrap();
         assert_eq!(manifest.path, "Package.md");
         assert_eq!(manifest.entry.as_ref().unwrap().id, module.id);
+
+        // The two forms in Manage packages are independent. Submit each one
+        // while the other has work, then restart before touching it again.
+        let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
+        let mut drafts = splat_content::recovery::Drafts::default();
+        let mut library = Library::default();
+        library.toggle_package_form();
+        let folder = temp.path().join("books");
+        library.set_package_name("Atlas");
+        library.set_package_folder(&folder.to_string_lossy(), &campaigns);
+        library.toggle_package_used();
+        library.set_package_path(&module.path.to_string_lossy());
+        library.add_package_folder(&mut campaigns);
+        assert_eq!(campaigns.modules()[0].id, module.id);
+        library.recover(&mut drafts, &campaigns);
+        drafts.restart();
+        library = Library::default();
+        library.recover(&mut drafts, &campaigns);
+        let view = library.package_form_view(&campaigns);
+        assert!(library.forms().0 && view.path.is_empty());
+        assert_eq!(view.name, "Atlas");
+        assert_eq!(view.folder, folder.to_string_lossy());
+        assert!(library.package.not_used);
+        library.set_package_path("Another folder");
+        library.create_package(&mut campaigns);
+        assert!(folder.join("atlas/Package.md").is_file());
+        library.recover(&mut drafts, &campaigns);
+        drafts.restart();
+        library = Library::default();
+        library.recover(&mut drafts, &campaigns);
+        let view = library.package_form_view(&campaigns);
+        assert!(library.forms().0 && !view.clear);
+        assert_eq!(view.path, "Another folder");
     }
 
     #[test]
@@ -6287,6 +6426,38 @@ mod tests {
             read > 0 && index::NOTES_READ.get() == read,
             "a quiet frame reads no note of the list"
         );
+
+        // An unfinished repair survives a restart, even when another file has
+        // the same path and UUID, and the campaign file changed on disk.
+        let words = "---\nsplat_kind: [\nMy unfinished repair";
+        library.edit_draft(words);
+        let mut drafts = splat_content::recovery::Drafts::new(Some(shared));
+        library.recover(&mut drafts, &campaigns);
+        let outside = format!("{text}\nOutside edit.\n");
+        for _ in 0..2 {
+            drafts.restart();
+            library = Library::default();
+            library.recover(&mut drafts, &campaigns);
+            let mut changed = notes();
+            changed[1].text = design::memo::Revised::new(outside.clone().into());
+            library.loaded = Some(Loaded::fixture(changed));
+            library.load_key = Some((Some(Uuid::new_v4()), Vec::new()));
+            library.recover(&mut drafts, &campaigns);
+            assert!(
+                !library.dirty(),
+                "the previous catalogue cannot claim this draft"
+            );
+            library.load_key = Some(load_key(&campaigns));
+            library.recover(&mut drafts, &campaigns);
+            assert_eq!(library.selected(), Some(1));
+            assert_eq!(library.draft_text(), words);
+            assert!(library.source_open() && library.disk_changed());
+            assert!(!library.save_allowed(&campaigns));
+        }
+        library.lose_draft();
+        assert_eq!(library.draft_text(), outside);
+        library.recover(&mut drafts, &campaigns);
+        assert!(drafts.is_empty());
     }
 
     #[test]
@@ -6309,8 +6480,64 @@ mod tests {
         let _ = page_words(&mut library, &mut campaigns);
         assert!(campaigns.active_campaign().is_none());
         assert_eq!(library.draft.as_str(), expected);
+        let mut drafts = splat_content::recovery::Drafts::default();
+        library.recover(&mut drafts, &campaigns);
+        drafts.restart();
+        library.discard();
+        library.open_new_entry();
+        assert!(!library.campaign_draft(), "an untouched form has no edits");
+        library.set_new_kind("rule");
+        library.set_new_name("Watch");
+        library.set_new_folder("Home rules");
+        library.toggle_new_used();
+        library.toggle_package_form();
+        library.set_package_name("Next book");
+        library.recover(&mut drafts, &campaigns);
+        drafts.restart();
         campaigns.unregister_module(m.id).unwrap();
         assert!(m.path.join("Package.md").exists());
+        let other = create_module(&temp.path().join("other"), "Other", "other").unwrap();
+        campaigns.register_module(other.clone()).unwrap();
+        let mut library = Library {
+            loaded: Some(load(Some(&other)).unwrap()),
+            ..Default::default()
+        };
+        library.recover(&mut drafts, &campaigns);
+        assert_eq!(library.package_form_view(&campaigns).name, "Next book");
+        library.close_package_form();
+        library.toggle_package_form();
+        assert_eq!(library.package_form_view(&campaigns).name, "Next book");
+        library.clear_package();
+        library.open_new_entry();
+        let view = library.new_entry_view(&campaigns).unwrap();
+        assert_eq!(view.name, "Watch");
+        assert_eq!(view.folder, "Home rules");
+        assert_eq!(view.kind, "rule");
+        assert!(library.form == Form::Entry && library.new_entry.not_used);
+        assert!(view.place.is_none() && view.blocked.is_some());
+        library.create_entry(&campaigns);
+        assert!(!other.path.join("Home rules/Watch.md").exists());
+        library.close_new_entry();
+        library.open_entry(0);
+        library.edit_draft("A second unfinished draft");
+        library.recover(&mut drafts, &campaigns);
+        drafts.restart();
+        library = Library {
+            loaded: Some(load(Some(&other)).unwrap()),
+            ..Default::default()
+        };
+        library.recover(&mut drafts, &campaigns);
+        assert_eq!(library.draft_text(), "A second unfinished draft");
+        library.discard();
+        library.recover(&mut drafts, &campaigns);
+        campaigns.register_module(m.clone()).unwrap();
+        library.loaded = Some(load(Some(&m)).unwrap());
+        library.set_open(None);
+        library.recover(&mut drafts, &campaigns);
+        assert_eq!(library.draft_text(), expected);
+        library.discard();
+        library.recover(&mut drafts, &campaigns);
+        assert!(drafts.is_empty());
     }
 
     #[test]

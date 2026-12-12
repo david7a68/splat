@@ -28,7 +28,7 @@ pub fn dead_keys() -> u64 {
 
 /// The value the key's `Arc` holds: its drop, when the last copy of the draft goes, raises
 /// `dead_keys`.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct Key(Uuid);
 
 impl Drop for Key {
@@ -38,7 +38,7 @@ impl Drop for Key {
 }
 
 /// A draft's results key. A new draft (opened, read again or new) gets a new one.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(super) struct ResultsKey(Arc<Key>);
 
 impl ResultsKey {
@@ -56,7 +56,7 @@ impl ResultsKey {
 }
 
 /// A store entry's watch on its draft's key.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct KeyWatch(Weak<Key>);
 
 impl KeyWatch {

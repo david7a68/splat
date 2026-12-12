@@ -17,7 +17,7 @@ pub use super::forms::{
 pub use super::groups::view::{
     BelongsDetail, BelongsMatches, BelongsRevision, BelongsRow, ChangeEdit, ChangeHow,
     ChangeRowView, ChangesForm, ChangesOf, GroupAt, GroupCard, GroupFields, OwnedAct, OwnedGroups,
-    SideView,
+    SideView, change_loot_key, encounter_loot_key,
 };
 pub use super::groups::{ANY_ENCOUNTER, GroupEdit, GroupView, MemberAct, MemberRow};
 pub use super::results_key::{KeyWatch, dead_keys};
@@ -1373,7 +1373,7 @@ impl Encounters {
                     _ => self.open_run(active, modules),
                 }
                 // A fight started from the session goes back there, not to this editor.
-                if self.from_session.is_some() && self.run.is_some() {
+                if self.from_session.is_some() && self.run.is_some() && !self.has_staged() {
                     self.draft = None;
                     self.from_session = None;
                     self.run_from_session = true;
@@ -1507,7 +1507,7 @@ impl Encounters {
                 name: back_name,
                 held: head
                     .held_by()
-                    .map(|draft| (draft.reason(), draft.short_reason())),
+                    .map(|draft| self.held_reason(draft)),
             },
             save_primary: matches!(
                 state.save_weight(),
@@ -1548,8 +1548,7 @@ impl Encounters {
             start_another: unfinished.as_ref().map(|_| start_blocked),
             run_open: run_blocks && !own_open,
             state: (status.icon.to_owned(), status.word.to_owned(), status.color),
-            discard: state
-                .discard_shown()
+            discard: (state.discard_shown() || self.has_staged())
                 .then(|| creature_dirty.then_some(BLOCKED_BY_CREATURE)),
             lock_reason: state.lock_reason(),
             other_reason: creature_here

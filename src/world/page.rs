@@ -51,7 +51,7 @@ impl From<String> for PageError {
 }
 
 /// A generated NPC with the table facts its card shows.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Held {
     place: Option<Arc<crate::world::SuggestedPlace>>,
     npc: crate::npc_generator::Generated,
@@ -487,6 +487,85 @@ struct BrokenDetail {
 }
 
 impl WorldPage {
+    /// Restoring never creates a note or saves a repair. A held NPC stays in its row
+    /// when the DM was also working on a new note.
+    pub fn recover(
+        &mut self,
+        drafts: &mut splat_content::recovery::Drafts,
+        campaign: &Campaign,
+        index: Option<&ContentIndex>,
+    ) {
+        use std::collections::BTreeMap;
+        if drafts.campaign() != Some(campaign.id) {
+            return;
+        }
+        self.set_campaign(campaign.id);
+        self.reader.recover(
+            drafts,
+            splat_content::recovery::key::WORLD_READER,
+            campaign,
+            index,
+        );
+        self.reader.texts().recover(drafts, campaign);
+        if let Some(held) = drafts.restore::<Held>(splat_content::recovery::key::WORLD_NPC)
+            && !self.has_generated()
+        {
+            self.move_held(HeldMove::Rolled(held));
+            self.leave_card();
+        }
+        drafts.keep(splat_content::recovery::key::WORLD_NPC, self.held.held());
+
+        if let Some((kind, name, note_type)) =
+            drafts.restore::<(Option<String>, String, String)>("world-new")
+            && self.new_name.is_empty()
+            && self.note_type.is_empty()
+        {
+            self.new_kind = match kind.as_deref() {
+                Some("npc") => Some("npc"),
+                Some("location") => Some("location"),
+                Some("note") => Some("note"),
+                _ => None,
+            };
+            self.new_name = name;
+            self.note_type = note_type;
+        }
+        let creating = !self.new_name.is_empty() || !self.note_type.is_empty();
+        drafts.keep(
+            "world-new",
+            creating.then_some((self.new_kind, &self.new_name, &self.note_type)),
+        );
+
+        if let Some(mut repairs) = drafts.restore::<BTreeMap<String, (String, String)>>(
+            splat_content::recovery::key::WORLD_REPAIRS,
+        ) {
+            for open in self.repair.iter_mut().chain(&mut self.kept_repairs) {
+                if let Some(words) = repairs.remove(&open.path)
+                    && !open.dirty()
+                {
+                    *open = crate::world::repair::Repair::from_draft(
+                        campaign,
+                        open.path.clone(),
+                        words,
+                    );
+                }
+            }
+            self.kept_repairs
+                .extend(repairs.into_iter().map(|(path, words)| {
+                    crate::world::repair::Repair::from_draft(campaign, path, words)
+                }));
+        }
+        let repairs: BTreeMap<_, _> = self
+            .repair
+            .iter()
+            .chain(&self.kept_repairs)
+            .filter_map(crate::world::repair::Repair::snapshot)
+            .collect();
+        drafts.keep(
+            splat_content::recovery::key::WORLD_REPAIRS,
+            (!repairs.is_empty()).then_some(repairs),
+        );
+    }
+
     /// All file reads and repair parsing stay behind this generation check.
     fn refresh_checks(
         &mut self,
@@ -560,10 +639,6 @@ impl WorldPage {
         if self.campaign != Some(id) {
             self.campaign = Some(id);
             self.cancel_new();
-            self.new_name.clear();
-            self.note_type.clear();
-            self.new_place = None;
-            self.focus_new_name = false;
             self.error = None;
             self.answer = None;
             self.show_resolved = false;
@@ -1596,6 +1671,10 @@ impl WorldPage {
     /// The form's Cancel, or Escape in one of its fields.
     pub fn cancel_new(&mut self) {
         self.new_kind = None;
+        self.new_place = None;
+        self.focus_new_name = false;
+        self.new_name.clear();
+        self.note_type.clear();
     }
 
     /// Whether a run is open, so a form's commit is not the screen's primary.
@@ -2182,6 +2261,37 @@ mod tests {
         assert!(world.reader.unsaved_edits().is_empty(), "named once");
         world.reader.texts().save_pending();
         assert!(!world.reader.has_unsaved_edits(), "saved");
+
+        // If a different writer got there first, recovery preserves both versions.
+        let path = dir.path().join("NPCs/Rook.md");
+        let original = std::fs::read_to_string(&path).unwrap();
+        let outside = format!("{original}Outside words.\n");
+        std::fs::write(&path, &outside).unwrap();
+        let place = crate::world::texts::Place::Lookup;
+        texts.edited(campaign.id, rook, place, "My words.");
+        texts.save_pending();
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
+        texts.recover(&mut drafts, &campaign);
+        // The file became writable again. If this process dies before the first
+        // retry, the next one must still have the draft.
+        std::fs::write(&path, &original).unwrap();
+        drafts.restart();
+        Reader::default().texts().recover(&mut drafts, &campaign);
+        std::fs::write(&path, &outside).unwrap();
+        drafts.restart();
+        let restored = Reader::default();
+        let texts = restored.texts();
+        texts.recover(&mut drafts, &campaign);
+        let view = texts.view(&campaign, item, place).unwrap();
+        assert!(matches!(
+            view.state,
+            crate::world::texts::TextState::Conflict { .. }
+        ));
+        assert_eq!(&*view.words, "My words.");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), outside);
+        texts.reload(campaign.id, rook).unwrap();
+        texts.recover(&mut drafts, &campaign);
+        assert!(drafts.is_empty());
     }
 
     fn held(page: &WorldPage) -> Option<String> {
@@ -2239,6 +2349,43 @@ mod tests {
         let npc = held(&page).expect("the generator rolled an NPC");
         let rolled = page.held.card().cloned().unwrap();
         assert!(page.card(&index).is_some(), "the card shows");
+
+        // Restart with a generated card, an incomplete repair kept behind another form,
+        // and the form itself. Applying or discarding one must leave the other two alone.
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
+        page.open_repair(&campaign, "Broken.md");
+        page.repair_mut()
+            .unwrap()
+            .set_text("---\nsplat_name: [unfinished");
+        page.press_new("location", Some(&index));
+        page.set_new_name("Mill Crossing");
+        page.recover(&mut drafts, &campaign, Some(&index));
+        let outside = "Repaired by hand.\n";
+        std::fs::write(dir.path().join("Broken.md"), outside).unwrap();
+        drafts.restart();
+        page = WorldPage::default();
+        page.recover(&mut drafts, &campaign, Some(&index));
+        assert_eq!(page.new_fields(), ("Mill Crossing", ""));
+        assert_eq!(page.new_kind(), Some("location"));
+        page.cancel_new();
+        page.open_repair(&campaign, "Broken.md");
+        let repair = page.repair_mut().unwrap();
+        let view = repair.view(&campaign);
+        assert_eq!(view.text, "---\nsplat_name: [unfinished");
+        assert_eq!(view.disk.as_deref(), Some(outside));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("Broken.md")).unwrap(),
+            outside
+        );
+        repair.press_discard();
+        page.recover(&mut drafts, &campaign, Some(&index));
+        drafts.restart();
+        page = WorldPage::default();
+        page.recover(&mut drafts, &campaign, Some(&index));
+        assert!(!page.dirty() && page.new_kind().is_none());
+        page.open_held();
+        assert_eq!(page.card(&index).unwrap().npc, rolled.npc);
+        page.refresh(&index, &campaign);
 
         type Path<'a> = (&'a str, Box<dyn Fn(&mut WorldPage) -> bool + 'a>);
         let paths: Vec<Path> = vec![
@@ -2343,6 +2490,8 @@ mod tests {
         assert!(failed.is_empty(), "{failed:#?}");
 
         page.card_act(CardAct::Save, &campaign, &index);
+        page.recover(&mut drafts, &campaign, Some(&index));
+        assert!(drafts.is_empty(), "Save ends the recovered NPC");
         let mut expected = vec![format!("{npc}.md"), "Tam.md".to_owned()];
         expected.sort();
         assert_eq!(

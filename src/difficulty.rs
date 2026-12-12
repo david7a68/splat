@@ -254,7 +254,7 @@ pub enum Weighed {
 
 /// A party the DM states for weighing fights while the campaign has none yet: `count`
 /// characters at `level` (Campaign → Rules and runs, `splat_weigh_for_characters` and `splat_weigh_for_level`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Stated {
     pub count: u64,
     pub level: u64,

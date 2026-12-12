@@ -2,16 +2,21 @@
 use super::*;
 use splat_campaign::roll_table::Table;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Selection {
     table: Table,
     count: u32,
-    results: Vec<(i64, String)>,
+    /// Some while choosing a table or previewing results. After Add, the
+    /// table is still handy for another roll, but nothing needs recovery.
+    preview: Option<Vec<(i64, String)>>,
     page: usize,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Tables {
+    #[serde(skip)]
     word: String,
+    #[serde(skip)]
     page: usize,
     selected: Option<Selection>,
     // An existing deferred roll is replaced only when the DM accepts the preview
@@ -20,6 +25,30 @@ pub(super) struct Tables {
 }
 
 impl Selection {
+    fn results(&self) -> &[(i64, String)] {
+        self.preview.as_deref().unwrap_or_default()
+    }
+
+    fn resize(
+        &mut self,
+        ctx: &crate::state_context::StateContext,
+        count: u32,
+    ) -> Result<(), String> {
+        // A failed draw must leave the earlier count and the DM's rolls together.
+        let rolled = self.results().len() as u32;
+        if rolled > 0 && count > rolled {
+            self.validate(ctx)?;
+            let more = loot_editor::draw(ctx, &self.table, count - rolled)?;
+            self.preview.get_or_insert_default().extend(more);
+        } else {
+            self.preview
+                .get_or_insert_default()
+                .truncate(count as usize);
+        }
+        self.count = count;
+        Ok(())
+    }
+
     // Check on a press, never scan a table's rows in a frame.
     fn validate(&self, ctx: &crate::state_context::StateContext) -> Result<(), String> {
         if loot_editor::catalogue(ctx)
@@ -35,11 +64,15 @@ impl Selection {
 }
 
 impl Tables {
+    pub(super) fn idle(&self) -> bool {
+        self.replace.is_none() && self.selected.as_ref().is_none_or(|s| s.preview.is_none())
+    }
+
     fn select(&mut self, table: &Table, count: u32) {
         self.selected = Some(Selection {
             table: table.clone(),
             count,
-            results: Vec::new(),
+            preview: Some(Vec::new()),
             page: 0,
         });
     }
@@ -52,11 +85,11 @@ impl Tables {
         if let Some(sel) = &mut self.selected {
             sel.validate(ctx)?;
             if let Some(at) = at {
-                if let Some(row) = sel.results.get_mut(at) {
+                if let Some(row) = sel.preview.as_mut().and_then(|rows| rows.get_mut(at)) {
                     *row = loot_editor::draw(ctx, &sel.table, 1)?.remove(0);
                 }
             } else {
-                sel.results = loot_editor::draw(ctx, &sel.table, sel.count)?;
+                sel.preview = Some(loot_editor::draw(ctx, &sel.table, sel.count)?);
             }
         }
         Ok(())
@@ -120,7 +153,7 @@ impl List {
                     ]
                 } else {
                     let mut rewards = Vec::new();
-                    for (_, line) in &sel.results {
+                    for (_, line) in sel.results() {
                         if line.trim().is_empty() || matches!(Loot::parse(line), Loot::Roll { .. })
                         {
                             state.reason = Some(
@@ -136,7 +169,7 @@ impl List {
                 if list.add(lines, state, rewards, replace) {
                     state.tables.replace = None;
                     if let Some(sel) = &mut state.tables.selected {
-                        sel.results.clear();
+                        sel.preview = None;
                     }
                 }
             });
@@ -208,10 +241,10 @@ impl List {
     ) -> Div {
         let tables = &state.tables;
         let mut panel = kit::v_flex().gap(XS);
-        if catalog.sources.tables.is_empty() {
-            return panel.child(kit::help(loot_editor::NO_TABLES));
-        }
         let Some(sel) = &tables.selected else {
+            if catalog.sources.tables.is_empty() {
+                return panel.child(kit::help(loot_editor::NO_TABLES));
+            }
             return self.pick(state, catalog, cx);
         };
         let table = &sel.table;
@@ -242,7 +275,13 @@ impl List {
             .table(&table.key)
             .is_some_and(|t| t.path == table.path && t.dice == table.dice)
         {
-            return panel.child(reason("The table changed. Choose it again."));
+            return panel
+                .child(reason("The table changed. Choose it again."))
+                .children(
+                    sel.results()
+                        .iter()
+                        .map(|(_, line)| kit::body_text(line.clone())),
+                );
         }
         let list = self.clone();
         let times = kit::Stepper::new(
@@ -257,28 +296,12 @@ impl List {
                 let ctx = root.ctx.clone();
                 let state = list.state(root);
                 if let Some(sel) = &mut state.tables.selected {
-                    sel.count = *value as u32;
-                    if !sel.results.is_empty() {
-                        let count = sel.count as usize;
-                        sel.results.truncate(count);
-                        if sel.results.len() < count {
-                            let more = count - sel.results.len();
-                            match sel
-                                .validate(&ctx)
-                                .and_then(|()| loot_editor::draw(&ctx, &sel.table, more as u32))
-                            {
-                                Ok(results) => sel.results.extend(results),
-                                Err(reason) => {
-                                    sel.results.clear();
-                                    state.reason = Some(reason);
-                                }
-                            }
-                        }
-                    }
+                    state.reason = sel.resize(&ctx, *value as u32).err();
                 }
             },
         ));
-        let roll = if sel.results.is_empty() {
+        let results = sel.results();
+        let roll = if results.is_empty() {
             "Roll now"
         } else {
             "Reroll all"
@@ -305,11 +328,11 @@ impl List {
                     .on_click(kit::clicked(cx, self.accept(true))),
                 ),
         );
-        if !sel.results.is_empty() {
+        if !results.is_empty() {
             panel = panel
                 .child(kit::rule())
-                .child(kit::label("Results", sel.results.len()));
-            for (at, (value, line)) in sel.results.iter().enumerate() {
+                .child(kit::label("Results", results.len()));
+            for (at, (value, line)) in results.iter().enumerate() {
                 panel = panel.child(
                     kit::h_flex()
                         .gap(S)
@@ -344,7 +367,7 @@ impl List {
                             cx,
                             self.update(|state| {
                                 if let Some(sel) = &mut state.tables.selected {
-                                    sel.results.clear()
+                                    sel.preview = None;
                                 }
                             }),
                         )),

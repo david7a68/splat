@@ -992,7 +992,7 @@ pub struct IndexedEntry {
 }
 
 /// The original file of an entry copied into a fight.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct RunSource {
     path: String,
     owner: String,
@@ -2713,6 +2713,7 @@ pub struct CopySource {
     pub root: Option<PathBuf>,
     pub campaign: Option<Campaign>,
 }
+#[derive(Serialize, Deserialize)]
 pub struct CopyPlan {
     pub root: PathBuf,
     pub relative: String,

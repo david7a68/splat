@@ -44,7 +44,7 @@ pub fn patch(text: &str, key: &str, value: Value) -> Result<String, String> {
 
 /// A Part of list the note reader could not read: the line of the value it names, and the
 /// reader's own message, which quotes that value and says how to write it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Unread {
     pub line: usize,
     /// The reader's sentence, with a long value cut around `…` (round 25 FD4).

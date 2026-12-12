@@ -788,6 +788,7 @@ impl Trackers {
     /// Work the values, the notices, the histories and the newest act out of the ledger again.
     fn settle(&mut self) {
         self.state = replay(&self.rules, &self.ledger, &self.today);
+        self.view.end_resolved(&self.ledger);
         self.history = history::rows(&self.rules, &self.ledger, &self.state);
         self.problems = history::problems(&self.rules, &self.state);
         self.settle_result();

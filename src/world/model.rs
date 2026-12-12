@@ -318,7 +318,8 @@ impl Reader {
             .then(|| start_fight(item, index))
             .flatten()
             .filter(|fight| {
-                let form_open = fight.creature.is_none() && self.adding.is_some();
+                let form_open =
+                    fight.creature.is_none() && self.adding.contains_key(&(self.run_owner, id));
                 let elsewhere = self.in_run.contains_key(&id) || editing || form_open;
                 !fight.npc || !elsewhere
             });
@@ -362,7 +363,12 @@ impl Reader {
                                 npc: add.npc,
                             });
                         }
-                        None => self.adding = Some(Adding::new(item, index, self.sides.as_deref())),
+                        None => {
+                            self.adding.insert(
+                                (self.run_owner, id),
+                                Adding::new(item, index, self.sides.as_deref()),
+                            );
+                        }
                     }
                 }
             }
@@ -796,7 +802,7 @@ impl Reader {
             }
             if key == "creature"
                 && reader_field(&item.entry, key).is_none()
-                && self.adding.is_some()
+                && self.adding.contains_key(&(self.run_owner, item.entry.id))
             {
                 continue;
             }
@@ -1118,7 +1124,7 @@ impl Reader {
         index: &ContentIndex,
         campaign: &Campaign,
     ) -> Option<Nav> {
-        if !self.status_unsaved(item) {
+        if !self.status_unsaved(item) || self.edits.contains_key(&item.entry.id) {
             return None;
         }
         let wanted = self.status.trim().to_owned();
@@ -1213,11 +1219,19 @@ impl Reader {
 
     /// `Another type`'s words under `Give this note a type`.
     pub fn other_type(&self) -> &str {
-        &self.other_type
+        self.showing
+            .and_then(|id| self.other_types.get(&id))
+            .map_or("", String::as_str)
     }
 
     pub fn set_other_type(&mut self, words: &str) {
-        words.clone_into(&mut self.other_type);
+        if let Some(id) = self.showing {
+            if words.is_empty() {
+                self.other_types.remove(&id);
+            } else {
+                words.clone_into(self.other_types.entry(id).or_default());
+            }
+        }
     }
 
     /// `Make NPC`, `Make location` or `Make <type>`: the plain note becomes an entry.
@@ -1228,7 +1242,10 @@ impl Reader {
         kind: &crate::world::WorldType,
     ) -> Option<Nav> {
         match make_entry(&self.held.texts, campaign, item, kind) {
-            Ok(id) => self.settle(Go::Reload(id)),
+            Ok(id) => {
+                self.other_types.remove(&item.entry.id);
+                self.settle(Go::Reload(id))
+            }
             Err(error) => {
                 self.error = Some(error);
                 None
@@ -1244,15 +1261,14 @@ impl Reader {
         campaign: Option<&Campaign>,
     ) -> Option<JoinView> {
         let sides = self.sides.as_ref()?;
-        let adding = self.adding.as_ref()?;
+        let adding = self.adding.get(&(self.run_owner, item.entry.id))?;
+        let stat_block = adding.stat_block.and_then(|id| index.position(id));
         let can_save = campaign.is_some() && item.is_private();
         Some(JoinView {
             title: format!("Add {} to the fight", item.entry.name),
-            stat_block: adding
-                .stat_block
-                .map(|at| (at, index.items[at].entry.name.clone())),
+            stat_block: stat_block.map(|at| (at, index.items[at].entry.name.clone())),
             search: adding.search.clone(),
-            matches: if adding.stat_block.is_none() {
+            matches: if stat_block.is_none() {
                 index
                     .creatures_matching(&adding.search, 5)
                     .into_iter()
@@ -1277,24 +1293,27 @@ impl Reader {
         campaign: Option<&Campaign>,
     ) -> Option<Nav> {
         let campaign = campaign.filter(|_| item.is_private());
-        let adding = self.adding.as_mut()?;
+        let owner = (self.run_owner, item.entry.id);
+        let adding = self.adding.get_mut(&owner)?;
         match act {
             JoinAct::Search(words) => adding.search = words,
-            JoinAct::Choose(at) => adding.stat_block = Some(at),
+            JoinAct::Choose(at) => adding.stat_block = Some(index.items[at].entry.id),
             JoinAct::ChangeStatBlock => {
-                if let Some(at) = adding.stat_block.take() {
+                if let Some(at) = adding.stat_block.take().and_then(|id| index.position(id)) {
                     adding.search = index.items[at].entry.name.clone();
                 }
             }
             JoinAct::Save(save) => adding.save = save,
             JoinAct::Side(side) => adding.side = side,
             JoinAct::Initiative(words) => adding.initiative = words,
-            JoinAct::Cancel => self.adding = None,
+            JoinAct::Cancel => {
+                self.adding.remove(&owner);
+            }
             JoinAct::Add => {
                 if campaign.is_none() {
                     adding.save = false;
                 }
-                let stat_block = &index.items[adding.stat_block?].entry;
+                let stat_block = &index.items[index.position(adding.stat_block?)?].entry;
                 let total = match adding.initiative.trim() {
                     "" => None,
                     text => match design::parse_signed(text) {
@@ -1326,7 +1345,7 @@ impl Reader {
                     }
                 }
                 let group = npc_group(&item.entry, stat_block, &side);
-                self.adding = None;
+                self.adding.remove(&owner);
                 return self.settle(Go::Join(Join {
                     group,
                     total,

@@ -59,6 +59,10 @@ impl Stops {
                 folds: paragraph.fold.is_some(),
                 ..Self::default()
             },
+            Block::Section { fold, .. } => Self {
+                folds: fold.is_some(),
+                ..Self::default()
+            },
             Block::Figures(figures, _) => Self {
                 figures: !figures.is_empty(),
                 ..Self::default()

@@ -128,7 +128,8 @@ fn geometry_at(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Geometry {
 /// `Rename` was refused, while that is said.
 pub(crate) struct RenameOpen {
     pub(crate) pending: GridRename,
-    refused: Option<Reason>,
+    pub(super) field: settings::Field,
+    pub(super) refused: Option<Reason>,
 }
 
 impl RenameOpen {
@@ -868,15 +869,21 @@ fn open_rename(root: &mut SplatRoot, grid: GridKey, window: &Window, cx: &gpui::
     if !acts_on(root, window, cx, grid.grid()) {
         return;
     }
-    if let Some(pending) = root
+    let field = settings::Field::Name(grid.grid().clone());
+    let Some(pending) = root
         .app
         .screen
         .pending(grid, |grid| Some(grid.name.clone()))
-        && super::mode(root, window, cx).open(Form::Rename(RenameOpen {
-            pending,
-            refused: None,
-        }))
-    {
+    else {
+        return;
+    };
+    let mut form = Form::Rename(RenameOpen {
+        pending,
+        field,
+        refused: None,
+    });
+    root.pages.screen.resume(&mut form);
+    if super::mode(root, window, cx).open(form) {
         root.pages.screen.arrange.rename_focus = true;
     }
 }
@@ -897,7 +904,7 @@ pub(super) fn save_rename(root: &mut SplatRoot, window: &Window, cx: &mut Contex
         .commit_pending(&mut open.pending, OnGrid::Rename(name))
     {
         Ok(_) => {
-            mode.close();
+            root.pages.screen.finish_edit(&ground, &root.app.screen);
         }
         Err(reason) => open.refused = Some(reason),
     }
@@ -906,7 +913,8 @@ pub(super) fn save_rename(root: &mut SplatRoot, window: &Window, cx: &mut Contex
 
 /// Close the form open (`Cancel`, Escape, `Discard`), with no write.
 pub(super) fn close(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) {
-    super::mode(root, window, cx).close();
+    let ground = super::ground(root, window, cx);
+    root.pages.screen.finish_edit(&ground, &root.app.screen);
     cx.notify();
 }
 
@@ -937,6 +945,7 @@ pub(super) fn rename_dialog(
                 if let Some(Form::Rename(open)) = super::mode(root, window, cx).form_mut() {
                     *open.pending.draft_mut() = words.to_owned();
                     open.refused = None;
+                    root.pages.screen.edited();
                 }
                 cx.notify();
             }))

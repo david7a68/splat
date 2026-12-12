@@ -12,6 +12,20 @@ use crate::gui::theme::TypeFace;
 use crate::{Page, SettingsTab};
 use gpui::{Pixels, point, px, size};
 
+impl Shell {
+    /// A folder at the draft file's path prevents the atomic write. Closing must
+    /// still offer the DM a way to keep work when local recovery fails.
+    pub(crate) fn block_draft_writes(&mut self, campaign: Option<uuid::Uuid>) {
+        let path = self.read_app(|app| app.ui_store.draft_path(campaign).unwrap());
+        std::fs::create_dir_all(path).expect("block the draft file");
+    }
+
+    pub(crate) fn block_campaign_drafts(&mut self) {
+        let id = self.campaign().id;
+        self.block_draft_writes(Some(id));
+    }
+}
+
 #[test]
 fn a_display_signal_delivers_one_frame() {
     let mut shell = Shell::new("display-frame", Seed::Empty);
@@ -464,6 +478,7 @@ fn the_keys_panel_scrolls_by_key() {
 #[test]
 fn escape_takes_the_menu_and_lookup_before_the_page() {
     let mut shell = Shell::new("gpui-escape", Seed::Campaign);
+    shell.block_campaign_drafts();
     shell.click_through(&["Session", "id:session-empty-new"]);
     let form_open = |shell: &mut Shell| shell.read_app(|app| app.sessions.gv_form_open());
     assert!(form_open(&mut shell), "New session opens the form");
@@ -2166,6 +2181,7 @@ fn first_named(prefix: &str) -> String {
 #[test]
 fn dialogs() {
     let mut shell = Shell::new("dialogs", Seed::Campaign);
+    shell.block_campaign_drafts();
     shell.click("Library");
     super::pages::library::tests::loaded(&mut shell);
     shell.click("Creatures");
@@ -2440,6 +2456,7 @@ fn dialogs() {
 #[test]
 fn discard_and_close_leaves_the_file() {
     let mut shell = Shell::new("dialogs-discard", Seed::Campaign);
+    shell.block_campaign_drafts();
     shell.click("Library");
     super::pages::library::tests::loaded(&mut shell);
     shell.click_through(&[

@@ -173,7 +173,17 @@ pub fn prompt(
                         .run_mut()
                         .map(|run| run.save_as_new_run());
                     match saved {
-                        Some(Ok(())) => discard_and_close(root, window, cx),
+                        Some(Ok(())) => {
+                            // The copy has a new id and file. Remember both
+                            // before the window can disappear.
+                            root.checkpoint();
+                            root.remember(cx);
+                            if root.app.recovery.error().is_none() {
+                                discard_and_close(root, window, cx);
+                            } else {
+                                cx.notify();
+                            }
+                        }
                         _ => {
                             root.app.confirm_close = false;
                             root.app.page = Page::Run;
@@ -187,7 +197,7 @@ pub fn prompt(
         dialog = dialog.action(
             kit::Button::primary("close-save", "Save and close").on_click(cx.listener(
                 |root, _, window, cx| {
-                    if root.app.save_for_close() {
+                    if root.app.save_for_close() && root.should_close(window, cx) {
                         root.app.confirm_close = false;
                         root.close_window(window, cx);
                     }
@@ -244,7 +254,8 @@ fn keep_editing(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
                 }
             }
             CloseWork::Run | CloseWork::Sync => app.page = Page::Run,
-            CloseWork::Background => {}
+            CloseWork::PartySync => app.page = Page::Party,
+            CloseWork::Background | CloseWork::Recovery => {}
         }
     }
     cx.notify();
@@ -252,6 +263,9 @@ fn keep_editing(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
 
 /// Close and lose what is unsaved.
 fn discard_and_close(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+    root.app
+        .recovery
+        .discard_failed_writes(&root.app.unsaved_items());
     root.app.discard_on_close = true;
     root.app.confirm_close = false;
     cx.notify();
