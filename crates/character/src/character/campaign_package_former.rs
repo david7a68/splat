@@ -3,9 +3,8 @@
 //! campaign of the older form is converted the first time its manifest is read. This module
 //! goes when the owner's campaigns are converted.
 //!
-//! The older form had no `splat_import_form`, and its campaign routes had no `path`. The
-//! conversion gives each campaign route its note's path and writes `splat_import_form: 2`. It
-//! changes no other field of the file, and no other file.
+//! Unversioned manifests need campaign paths. Form 2 already has those paths.
+//! Both need the source IDs of package routes. Keep pending moves and all other fields.
 use super::*;
 
 /// A route of the older form.
@@ -14,6 +13,8 @@ struct Before {
     name: String,
     kind: String,
     id: Uuid,
+    #[serde(default)]
+    path: Option<String>,
     #[serde(default)]
     package: Option<Uuid>,
     #[serde(default)]
@@ -32,7 +33,11 @@ pub(super) fn convert(saving: &Saving, campaign: &Path, text: &str) -> Result<()
     let entry = Entry::parse(MANIFEST, text)?;
     // What was read is enough: an unreadable file counts as not being the note, so one wrong
     // file does not stop every sheet save of the campaign.
-    let notes = Notes::read(campaign, KeyScope::Campaign)?;
+    let notes = if entry.fields.contains_key(FORM) {
+        None
+    } else {
+        Some(Notes::read(campaign, KeyScope::Campaign)?)
+    };
     let before: BTreeMap<String, Before> = match entry.fields.get(ROUTES) {
         Some(value) => serde_yaml_ng::from_value(value.clone())
             .map_err(|e| format!("Invalid campaign package routes: {e}"))?,
@@ -40,13 +45,25 @@ pub(super) fn convert(saving: &Saving, campaign: &Path, text: &str) -> Result<()
     };
     let routes: BTreeMap<String, Route> = before
         .into_iter()
-        .map(|(key, route)| {
-            let place = match route.package {
-                Some(package) => Place::Package {
-                    package,
-                    link: route.link,
+        .map(|(key, mut route)| {
+            let place = match (route.package, &notes) {
+                (Some(package), _) => {
+                    // The old writer stored only this one source on a package route.
+                    // Preserve it. Only a generated note proves more IDs belong together.
+                    if !route.sources.contains(&key) {
+                        route.sources.push(key.clone());
+                    }
+                    Place::Package {
+                        package,
+                        link: route.link,
+                    }
+                }
+                (None, None) => Place::Campaign {
+                    path: route
+                        .path
+                        .ok_or_else(|| format!("{MANIFEST} has no path for {key}."))?,
                 },
-                None => {
+                (None, Some(notes)) => {
                     let named = note_path_for(&route.kind, &route.name, route.id);
                     // From the index of ids: no walk of every note for each route.
                     let path = if notes.route_note(route.id, &named).here().is_some() {
@@ -62,7 +79,7 @@ pub(super) fn convert(saving: &Saving, campaign: &Path, text: &str) -> Result<()
                     Place::Campaign { path }
                 }
             };
-            (
+            Ok((
                 key,
                 Route {
                     name: route.name,
@@ -71,16 +88,24 @@ pub(super) fn convert(saving: &Saving, campaign: &Path, text: &str) -> Result<()
                     place,
                     sources: route.sources,
                 },
-            )
+            ))
         })
-        .collect();
-    let changes = [
+        .collect::<Result<_, String>>()?;
+    let mut changes = vec![
         (FORM, Some(serde_yaml_ng::Value::from(FORM_NOW))),
         (
             ROUTES,
             Some(serde_yaml_ng::to_value(&routes).map_err(|e| e.to_string())?),
         ),
     ];
+    if entry
+        .fields
+        .get(MOVES)
+        .and_then(serde_yaml_ng::Value::as_mapping)
+        .is_some_and(|moves| moves.is_empty())
+    {
+        changes.push((MOVES, None));
+    }
     let converted = crate::content::formats::patch_model(text, &changes)?;
     replace(saving, &campaign.join(MANIFEST), Some(text), &converted)
 }
@@ -196,6 +221,7 @@ mod tests {
             }
         );
         assert_eq!(manifest.routes["item:1:8"].sources, ["item:1:8"]);
+        assert_eq!(manifest.routes["shared"].sources, ["shared"]);
         // The record is as it was.
         assert_eq!(manifest.moves["item:1:8"].owed, [Uuid::from_u128(8)]);
         // The whole trees: only the manifest changed, and no file came or went.
@@ -205,22 +231,52 @@ mod tests {
         assert_eq!(after, expected, "no other file changed");
         // Once: the file is of the current form now, and a second read changes nothing.
         let text = fs::read_to_string(campaign.path().join(MANIFEST)).unwrap();
-        assert!(text.contains("splat_import_form: 2"), "{text}");
+        assert!(text.contains("splat_import_form: 3"), "{text}");
         let _ = Manifest::read(&saving(), campaign.path()).unwrap();
         assert_eq!(tree(campaign.path()), after);
 
-        // A form field that is there, but not the number 2, is not the older form: it is an
+        // Form 2 already has paths. Never guess a replacement from a renamed file.
+        let second = text
+            .replace("splat_import_form: 3", "splat_import_form: 2")
+            .replace("Old wand.md", "Missing wand.md")
+            .replace(">   sources:\n>   - shared\n", "");
+        assert!(!second.contains("- shared"), "{second}");
+        fs::write(campaign.path().join(MANIFEST), &second).unwrap();
+        let converted = Manifest::read(&saving(), campaign.path()).unwrap();
+        assert_eq!(
+            converted.routes["item:1:8"].path(),
+            Some("Campaign Package/Items/Missing wand.md")
+        );
+        assert_eq!(converted.routes["shared"].sources, ["shared"]);
+        assert_eq!(converted.moves, manifest.moves);
+        // A form-2 campaign that already finished its moves needs no journal.
+        let empty = crate::content::formats::patch_model(
+            &second,
+            &[(
+                MOVES,
+                Some(serde_yaml_ng::Value::Mapping(Default::default())),
+            )],
+        )
+        .unwrap();
+        assert!(empty.contains(MOVES));
+        fs::write(campaign.path().join(MANIFEST), empty).unwrap();
+        let clean = Manifest::read(&saving(), campaign.path()).unwrap();
+        assert!(!clean.moves_field);
+        assert_eq!(clean.routes, converted.routes);
+        fs::write(campaign.path().join(MANIFEST), &text).unwrap();
+
+        // A form field that is there, but not a known number, is not the older form: it is an
         // error that names the file and the value, and nothing is written.
         let current = fs::read_to_string(campaign.path().join(MANIFEST)).unwrap();
         assert!(
             current.contains("path=splat_import_moves"),
             "a record in place: {current}"
         );
-        for form in ["'2'", "3", "two"] {
+        for form in ["'2'", "4", "two"] {
             fs::write(
                 campaign.path().join(MANIFEST),
                 current.replace(
-                    "splat_import_form: 2",
+                    "splat_import_form: 3",
                     &format!("splat_import_form: {form}"),
                 ),
             )
@@ -253,7 +309,7 @@ mod tests {
             Some(note_path_for("item", "Orb", gone).as_str())
         );
         let text = fs::read_to_string(campaign.path().join(MANIFEST)).unwrap();
-        assert!(text.contains("splat_import_form: 2"), "{text}");
+        assert!(text.contains("splat_import_form: 3"), "{text}");
         assert_eq!(
             fs::read_to_string(campaign.path().join("Broken.md")).unwrap(),
             broken

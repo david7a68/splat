@@ -67,12 +67,33 @@ fn registry() -> Result<&'static Registry, String> {
     static REGISTRY: OnceLock<Result<Registry, String>> = OnceLock::new();
     REGISTRY
         .get_or_init(|| {
-            load_registry(include_str!(
-                "../../../../builtin/dndbeyond/conversions.json"
-            ))
+            let text = include_str!("../../../../builtin/dndbeyond/conversions.json");
+            let registry = load_registry(text)?;
+            #[cfg(test)]
+            let registry = with_test_sources(registry, text)?;
+            Ok(registry)
         })
         .as_ref()
         .map_err(Clone::clone)
+}
+/// Two small, pinned test inputs for the same rule. Keep the shipped pins intact.
+#[cfg(test)]
+fn with_test_sources(mut registry: Registry, text: &str) -> Result<Registry, String> {
+    let mut examples = load_registry(text)?;
+    for (kind, original, id) in [("feature", 8429477, 900001), ("action", 5119104, 900002)] {
+        let mut spec = examples
+            .sources
+            .remove(&format!("{kind}:{original}"))
+            .unwrap();
+        spec.source_sha256 = fingerprint(&json!({"id":id,"name":"Fury of the Small"}));
+        assert!(
+            registry
+                .sources
+                .insert(format!("{kind}:{id}"), spec)
+                .is_none()
+        );
+    }
+    Ok(registry)
 }
 fn load_registry(text: &str) -> Result<Registry, String> {
     super::bundled(text, "Unknown conversion registry")

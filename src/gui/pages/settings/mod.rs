@@ -6,6 +6,7 @@
 //! (their results, the list's and D&D Beyond's errors) and the account (its errors). Narrow, the
 //! two stack in one pane with one footer, in the page's order.
 pub(crate) mod account;
+mod archives;
 pub(crate) mod campaign_list;
 mod recording;
 #[cfg(test)]
@@ -21,6 +22,8 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div,
 /// This area's GPUI-only state, kept in `root.pages.settings`.
 #[derive(Default)]
 pub struct State {
+    archives: Option<archives::Cleanup>,
+    scan: Option<archives::Scan>,
     /// The narrow account group shows its whole form (`Connect…`, or a request for the cookie).
     pub(crate) compact_open: bool,
     /// The narrow account's `Sign-in details` section is open.
@@ -88,6 +91,7 @@ pub(crate) fn save_key(root: &mut SplatRoot) {
 
 /// Once per frame, before anything draws.
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
+    archives::poll(root);
     // The account column is the one place that tells the account form whether a campaign form is
     // open (its Connect stays secondary then).
     root.app.settings.campaign_form_open = root.app.campaigns.form_open();
@@ -171,7 +175,7 @@ pub(crate) fn render_account(
 ) -> AnyElement {
     let blocked = root.app.blocked_switch();
     let (_, session) = root.app.settings.campaign_session();
-    let dialog = campaign_list::remove_dialog(root, cx);
+    let dialog = archives::dialog(root, cx).or_else(|| campaign_list::remove_dialog(root, cx));
     let wide = window.viewport_size().width >= px(1000.0);
     let body = if wide {
         let campaign_lines = campaign_lines(root, true, false, None, blocked);

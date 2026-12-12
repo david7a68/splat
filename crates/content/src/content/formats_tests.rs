@@ -363,6 +363,30 @@ fn world_relations_and_dates_read_from_flat_properties_and_stay_on_a_patch() {
 
 #[test]
 fn fmt_f1_model_edits_keep_flat_references_and_end_fences() {
+    let manifest = note(
+        "package",
+        "splat_namespace: rook\nsplat_import_routes: {rod: here}",
+        "# Rook\n",
+    )
+    .write("Package.md")
+    .unwrap();
+    for newline in ["\n", "\r\n"] {
+        let manifest = manifest.replace('\n', newline);
+        let moves = serde_yaml_ng::from_str("{rod: {owed: []}}").unwrap();
+        let pending =
+            formats::patch_model(&manifest, &[("splat_import_moves", Some(moves))]).unwrap();
+        let keep =
+            format!("{newline}%% Keep %%{newline}```{newline}Other words{newline}```{newline}");
+        let after =
+            formats::patch_model(&format!("{pending}{keep}"), &[("splat_import_moves", None)])
+                .unwrap();
+        assert_eq!(after, format!("{manifest}{keep}"));
+        let plain = format!(
+            "{manifest}<!-- splat:yaml path=splat_import_moves -->\n\n```yaml\n{{}}\n````  \n{keep}"
+        );
+        let after = formats::patch_model(&plain, &[("splat_import_moves", None)]).unwrap();
+        assert_eq!(after, format!("{manifest}{keep}"));
+    }
     let old = note(
         "rule",
         "splat_rule: {enabled: true}\nsplat_requires: [{key: 'pack:rules/one'}]",

@@ -99,6 +99,12 @@ impl SaveRow {
         self
     }
 
+    /// When several forms share the view, only the key owner can have a primary Save.
+    pub fn shared_key(mut self, owns: bool) -> Self {
+        self.primary &= owns;
+        self.key(owns)
+    }
+
     /// A lock of the page (a run, an open draft elsewhere) that its own place says: Discard
     /// hides while it holds.
     pub fn discard_locked(mut self, locked: bool) -> Self {

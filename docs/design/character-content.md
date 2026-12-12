@@ -151,16 +151,20 @@ live under `Campaign Package/{Items,Spells,Rules}/`, and a campaign route stores
 package and the note's link. The catalogue lists this package, and its entries are private to
 the campaign.
 
-Saved formats advance once (`AGENTS.md`). `splat_import_form: 2` is the current form. A
-manifest of the older form (no `splat_import_form`, no campaign route `path`) is converted in
-place the first time it is read: each campaign route gets the path of the note with its id (the
-path its name gives when that note is there, else the first in path order, or the path its name
-gives when no note has the id). No other field changes, and no other file. Any other value of
-`splat_import_form` (the text `"2"`, 3, a word) is an error that names `Package.md` and the
-value, and nothing is written. The conversion uses the notes that were read: a file that does
-not parse counts as not being a route's note, so it stops no sheet save. If that file was the
-route's note under another name, the next save writes a second file at the named path, and the
-rule for two notes with one ID names both once the first is repaired.
+A route stores the source IDs of one generated note in `sources`. A feature and an action
+that produce one rule travel together. Separate rules can use the same species note. They keep
+their own routes and can return to separate campaign notes.
+
+Saved formats advance once (`AGENTS.md`). On first read Splat converts the manifest in place
+to `splat_import_form: 3`. Form 2 keeps its recorded paths. A manifest without a form gets
+each missing campaign path from the note with that ID, preferring the expected name, then the
+first path in order. With no readable match Splat uses the expected name. A broken file at
+another path can therefore leave two copies when repaired. The conversion keeps pending moves
+and links and removes an empty move record. Each old package route starts with its
+recorded provider ID. A sheet save supplies
+the other IDs of the generated note. Splat never infers a group from a shared package entry.
+If the same rule already has conflicting routes, the save names them and stops before writing
+or clearing an outstanding move. An unknown form stops conversion and names the file.
 
 A package note says which D&D Beyond definitions it holds:
 
@@ -180,13 +184,16 @@ again if a regenerated package lost them.
 
 A definition with no route takes one when a sheet is saved:
 
-1. One selected note in an enabled package lists its ID: the route goes to that note.
+1. Exactly one selected note across enabled packages lists any of its IDs. The route goes
+   to that note and Splat adds the remaining IDs.
 2. Otherwise, or if it already has a note in the former `Definitions/<character UUID>/` folder,
    the route goes to the campaign package. The former folder's notes retire as other former
    copies do. Characters share a campaign package note when their definitions generate the same
    note.
 
-A route never changes during a save. **Package reconciliation** (`campaign_package::check`)
+When different package notes list IDs of the same generated note, one blocked row names
+the IDs. List them together on one note to allow the move. A save keeps the route’s destination.
+**Package reconciliation** (`campaign_package::check`)
 compares the routes with the enabled packages when a campaign opens, when selections are
 saved, when Campaign > Packages reloads, and every five minutes. The sidebar shows how many
 changes wait in Campaign > Packages. For a definition that no note lists, the check suggests a
@@ -194,7 +201,7 @@ note by its words: the source text of an item or spell must end with them, and a
 must be in the character's species note, or in exactly one other note. Words never move
 anything by themselves. `campaign_package::apply` carries out the ticked changes:
 
-- **To a package**: the note gets the ID, the route changes, and each sheet that carries the
+- **To a package**: the note gets all the IDs, the route changes, and each sheet that carries the
   definition saves again. The campaign package note goes to an archive once no sheet uses it.
 - **Back to the campaign package**: the route changes, and each sheet that carries it saves
   again. The package note keeps its ID and data, because other campaigns can use them. Another
@@ -215,6 +222,11 @@ save saves (any later save of that sheet also pays), the old note goes to its ar
 record goes. A failure or a crash after the commit leaves the record, and every later check
 shows one row, "finish its move", for it and nothing else for what it names. A removal that
 stopped half way leaves a `.md.splat-retiring` file, which the check also offers to finish.
+Review checks a waiting sheet once per check, outside the save lock. Apply repeats the check
+under the lock. A folder at a sheet’s path record blocks its save and names the path. A
+failed removal reports the archive it already made. The last completed move removes the
+move record field from the manifest.
+
 One move takes every campaign note that holds its ID, and each old note's route goes only when
 that note went to its archive. A move back to the campaign package gives the route its new id
 and its note's path, once. A move whose package note is not available when it finishes (its

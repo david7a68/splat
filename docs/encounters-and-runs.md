@@ -7,8 +7,8 @@
    a stat block. Select a name to read its stat block in Lookup.
 3. Add participants and choose their sides. **Party** and **Enemies** are
    hostile to each other. Choose **Other…** to name your own side.
-4. Select **Save encounter**. This writes a Markdown template in `Encounters/`
-   in the campaign folder.
+4. Select **Save encounter**. This writes a Markdown template in the
+   [encounter folder](#combat-folders), which defaults to `Encounters/`.
 
 Use a roster row's **⋯** menu to move, duplicate or remove it. **Make it yours** copies a package creature into the campaign so you can change it; for a creature the campaign already owns, the menu says **Edit creature** and opens it in place.
 Open **Edit** to set a display name, stats, starting HP, temporary HP,
@@ -182,12 +182,30 @@ Undo removes a group as one step.
 event, and no later fight or long rest. Close other runs first. If a later
 fight or rest has happened, start a new run to play this one again.
 
+## Combat folders
+
+In **Campaign → Link and folder**, enter a path for each folder you want
+to change. Each has its own Save button. The defaults are `Encounters/`,
+`Encounter Groups/` and `Encounter Runs/`. To put all three under `Combat/`,
+you can also set these properties in `Campaign.md`.
+
+```yaml
+splat_encounter_folder: Combat/Encounters
+splat_group_folder: Combat/Groups
+splat_run_folder: Combat/Runs
+```
+
+Choose visible folders inside the campaign for encounters and groups.
+Splat uses them for new notes, including copies. It still finds existing
+notes by `splat_kind` and saves edits in place. To move existing notes, move
+them yourself and update any session plan links that use their paths. For
+example, change `[[Encounters/Ambush|Ambush]]` to
+`[[Combat/Encounters/Ambush|Ambush]]`.
+
 ## Run storage and campaign initiative
 
-In **Campaign → Link and folder**, choose the run folder, under the session
-folder. In **Campaign → Rules and runs**, choose the NPC initiative rule. Each
-has its own Save. The folder defaults to `Encounter Runs`. Close the run before
-changing the folder. If the old folder contains runs, choose **Move runs and save**
+In **Campaign → Rules and runs**, choose the NPC initiative rule.
+Close the run before changing the run folder. If the old folder contains runs, choose **Move runs and save**
 to keep them available. **Save without moving** leaves the files in the old
 folder and takes those runs out of the list. If the folder or a rule changes in
 `Campaign.md` after you edit it, Save waits: choose **Keep my changes**, or

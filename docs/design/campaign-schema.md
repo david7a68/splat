@@ -100,6 +100,12 @@ by these field definitions.
 
 ## Encounter definition
 
+The optional text properties `splat_encounter_folder` and `splat_group_folder` in
+`Campaign.md` set the destination for new encounter and group notes. They default to
+`Encounters` and `Encounter Groups`. Each path names a visible folder within the
+campaign, outside `Campaign Package`. The saved run location is `splat_run_folder`
+(default `Encounter Runs`). See [Combat folders](../encounters-and-runs.md#combat-folders).
+
 `splat_encounter` contains `roster`, `sides`, `assumptions`, `completion`, `limits`,
 and optional `phases`, `containers`, `objects`, and `strategies`.
 
@@ -171,7 +177,7 @@ A group is a fixed list: there is no automatic scaling and there are no level va
 
 An encounter group is `splat_kind: encounter_group`, a campaign-owned Markdown note.
 Its body is the group's notes. Encounter groups are not sides, rosters, rule groups, or
-initiative groups (`CONTEXT.md`). The app writes them under `Encounter Groups/`.
+initiative groups (`CONTEXT.md`). The app writes new notes in the campaign’s group folder.
 
 ```yaml
 splat_kind: encounter_group

@@ -447,6 +447,10 @@ pub fn patch_model(text: &str, changes: &[(&str, Option<Value>)]) -> Result<Stri
             continue;
         }
         let direct = format!("<!-- splat:yaml path={key} -->");
+        if *key == "splat_import_moves" && value.is_none() && after.contains(&direct) {
+            remove_moves(&mut after, &direct)?;
+            continue;
+        }
         let payload = "<!-- splat:yaml path=splat_payload -->";
         let direct = fence_value(&after, &direct)?;
         let payload = fence_value(&after, payload)?.filter(|range| {
@@ -549,15 +553,57 @@ pub(super) fn patch_fence(text: &str, key: &str, value: &Value) -> Result<String
     Ok(after)
 }
 
+/// Only the optional move journal can disappear. Remove its marked block, never
+/// surrounding prose or another field in the same callout.
+fn remove_moves(text: &mut String, marker: &str) -> Result<(), String> {
+    let at = text.find(marker).ok_or("Missing moves marker")?;
+    let mut start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let prefix = &text[start..at];
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    if !matches!(prefix, "" | "> ") || text.matches(marker).count() != 1 {
+        return Err("Cannot identify the moves block. The file was kept.".into());
+    }
+    // Use the reader's code block boundary. A longer closing fence, or trailing
+    // spaces on it, must never take the next paragraph with it.
+    use pulldown_cmark::{Event, Tag};
+    let block = super::markdown::source_events(&text[start..])
+        .find_map(|(event, range)| {
+            matches!(event, Event::Start(Tag::CodeBlock(_))).then_some(range)
+        })
+        .ok_or("Missing moves block")?;
+    let before = &text[at + marker.len()..start + block.start];
+    if !before
+        .lines()
+        .all(|line| line.trim().trim_start_matches('>').trim().is_empty())
+    {
+        return Err("Unexpected text before the moves block. The file was kept.".into());
+    }
+    let mut end = start + block.end;
+    end += if text[end..].starts_with("\r\n") {
+        2
+    } else {
+        usize::from(text[end..].starts_with('\n'))
+    };
+    // A block appended by patch_model has its own folded heading and blank line.
+    let heading = format!("{newline}> [!note]- Splat data (edit in Splat){newline}");
+    if prefix == "> " && text[..start].ends_with(&heading) && text[end..].starts_with(newline) {
+        start -= heading.len();
+        end += newline.len();
+    }
+    text.replace_range(start..end, "");
+    Ok(())
+}
+
 fn fence_value(text: &str, marker: &str) -> Result<Option<std::ops::Range<usize>>, String> {
     let Some(at) = text.find(marker).map(|at| at + marker.len()) else {
         return Ok(None);
     };
     let open = text[at..].find("```yaml").ok_or("Missing data fence")? + at + "```yaml".len();
     let start = text[open..].find('\n').ok_or("Missing data line")? + open + 1;
-    let stop = text[start..]
-        .find("\n```")
-        .or_else(|| text[start..].find("\n> ```"))
+    let stop = ["\n```", "\n> ```"]
+        .into_iter()
+        .filter_map(|close| text[start..].find(close))
+        .min()
         .ok_or("Missing fence end")?
         + start
         + 1;
@@ -764,7 +810,11 @@ pub(super) fn folded_data(text: &str) -> String {
         folded.push_str(line.trim_end_matches('\r'));
         folded.push_str(newline);
     }
-    format!("{}{folded}{}", &text[..at], &text[end..])
+    format!(
+        "{}{folded}{}",
+        text[..at].strip_suffix('\r').unwrap_or(&text[..at]),
+        &text[end..]
+    )
 }
 
 fn fence_text(raw: &str) -> String {

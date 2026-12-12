@@ -1,17 +1,18 @@
-//! Campaign → Rules and runs, and the run folder's block on Campaign → Link and folder, free of
+//! Campaign → Rules and runs, and the folder blocks on Campaign → Link and folder, free of
 //! any toolkit, for the GPUI tabs (`src/gui/pages/campaigns/run_settings.rs`, `link.rs`). Each
 //! is a draft of its own (issue #1130): the rules' footer is `run_settings_footer` and their save
-//! row's rule `run_row_of`; the folder's messages are `run_folder_messages` and its save row's
-//! rule `folder_row_of`.
+//! row's rule `run_row_of`; the folder's messages are `folder_messages` and its save row's
+//! rule `folder_row`.
 #![warn(deprecated)]
+use super::settings_drafts::FolderResult;
 use super::{
-    CHOOSE_CONFLICT, CHOOSE_MOVE, Encounters, FooterPress, KeptResult, OptionsCommit, Snapshot,
-    commit_options, rule_choices, settings_drafts,
+    CHOOSE_CONFLICT, CHOOSE_MOVE, Encounters, FooterPress, KeptResult, Snapshot, rule_choices,
+    settings_drafts,
 };
 use crate::campaigns::Campaigns;
 use crate::design;
 use crate::design::outcome::plain::PlainLine;
-use crate::encounter_settings::{Grouping, GroupingWords as _};
+use crate::encounter_settings::{CombatFolder, Grouping, GroupingWords as _};
 use crate::persistence::Campaign;
 use crate::state_context::StateContext;
 use uuid::Uuid;
@@ -96,10 +97,16 @@ impl Encounters {
         }
     }
 
-    /// The run folder draft, once the settings are read: the DM's words, else the file's.
-    pub fn run_folder(&self) -> Option<&str> {
+    /// The folder draft, once the settings are read: the DM's words, else the file's.
+    pub fn folder(&self, kind: CombatFolder) -> Option<&str> {
         let snapshot = self.snapshot.as_ref()?;
-        Some(self.settings.folder.shown(&snapshot.saved_options.folder))
+        Some(
+            self.settings
+                .folder(kind)
+                .draft
+                .shown(kind.value(&snapshot.saved_options))
+                .as_str(),
+        )
     }
 
     /// Choose folder: the run folder field takes the keyboard when it next draws.
@@ -113,13 +120,13 @@ impl Encounters {
         std::mem::take(&mut self.run_folder_focus)
     }
 
-    /// An edit of the run folder draft. It ends the last folder commit's answer.
-    pub fn set_run_folder(&mut self, words: &str) {
+    pub fn set_folder(&mut self, kind: CombatFolder, words: &str) {
         if let Some(snapshot) = &self.snapshot {
-            self.settings
-                .folder
-                .set(&snapshot.saved_options.folder, words);
-            self.settings.folder_error = None;
+            let folder = self.settings.folder_mut(kind);
+            folder
+                .draft
+                .set(kind.value(&snapshot.saved_options), words.into());
+            folder.result = FolderResult::None;
         }
     }
 
@@ -165,8 +172,7 @@ impl Encounters {
         )
     }
 
-    /// Why the run settings cannot change now: the one answer for both Saves, the folder
-    /// warning's choices and `Make a house rule note` (`settings_wait`).
+    /// The rules and house rule notes wait for the editor and any open run.
     fn change_waits(&self) -> Option<&'static str> {
         settings_wait(self.has_run(), self.draft_dirty())
     }
@@ -225,21 +231,43 @@ impl Encounters {
         ))
     }
 
-    /// The run folder's save row, by the same rule, with the commit rule of ruling M4.
-    pub fn folder_row<'a>(&mut self, active: &Campaign) -> Option<RunRow<'a>> {
-        let open = (self.has_run(), self.draft_dirty());
-        let left = self.runs_left_now(active)?.as_ref().map(|left| left.files);
-        let left = left.map_err(drop);
-        let snapshot = self.snapshot.as_ref()?;
-        Some(folder_row_of(
-            snapshot,
-            &self.settings.folder,
-            active,
-            open,
-            left,
-            &mut self.folder_saved,
-            &mut self.discarded_folder,
-        ))
+    /// An unsaved encounter can need a folder repair before its first Save.
+    /// Only changing the run folder requires closing that editor.
+    pub fn folder_locked(&self, kind: CombatFolder) -> bool {
+        kind == CombatFolder::Runs && self.draft_dirty()
+    }
+
+    /// Only changing the run folder can leave saved runs behind.
+    pub fn folder_row<'a>(&mut self, kind: CombatFolder, active: &Campaign) -> Option<RunRow<'a>> {
+        let wait = settings_wait(self.has_run(), self.folder_locked(kind));
+        let left = if kind == CombatFolder::Runs {
+            self.runs_left_now(active)?
+                .as_ref()
+                .map(|left| left.files)
+                .map_err(drop)
+        } else {
+            Ok(0)
+        };
+        let file = kind.value(&self.snapshot.as_ref()?.saved_options);
+        let folder = self.settings.folder(kind);
+        let changed = !folder.draft.is_empty();
+        let mut state = draft_state(changed, matches!(folder.result, FolderResult::Saved(..)));
+        if !changed && file.problem().is_some() {
+            state = state.check(design::save_row::Diagnosis::unreadable());
+        } else if matches!(folder.result, FolderResult::Failed(_)) {
+            state = state.not_saved();
+        }
+        if let Some(wait) = wait {
+            state = state.waits(wait);
+        } else if folder.draft.conflict(file) {
+            state = state.waits(CHOOSE_CONFLICT);
+        } else if changed && left.is_err() {
+            state =
+                state.waits("Could not read saved runs. Check the old run folder before saving.");
+        } else if left.is_ok_and(|files| files > 0) {
+            state = state.commits_elsewhere(CHOOSE_MOVE);
+        }
+        Some(RunRow { state, changed })
     }
 
     /// The rules' `Discard`: the file's rules come back, with an Undo in the footer.
@@ -253,19 +281,24 @@ impl Encounters {
         );
     }
 
-    /// The run folder's `Discard`: the file's folder comes back, with an Undo under it.
-    pub fn discard_run_folder(&mut self) {
-        self.discarded_folder = Some(std::mem::take(&mut self.settings.folder));
-        self.settings.folder_error = None;
+    pub fn discard_folder(&mut self, kind: CombatFolder) {
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        let folder = self.settings.folder_mut(kind);
+        folder.result = FolderResult::Discarded(
+            kind.value(&snapshot.saved_options).clone(),
+            std::mem::take(&mut folder.draft),
+        );
         Self::record_kept(
             &mut self.kept,
             self.active.as_ref(),
-            KeptResult::FolderDiscarded,
+            KeptResult::FolderDiscarded(kind),
         );
     }
 
-    /// One commit of a run settings draft, while the run settings can change.
-    fn commit(&mut self, active: &Campaign, commit: OptionsCommit) {
+    /// Save only the rules draft, keeping the folders the file names.
+    pub fn save_run_settings(&mut self, active: &Campaign) {
         let Some(snapshot) = self
             .snapshot
             .as_ref()
@@ -273,18 +306,51 @@ impl Encounters {
         else {
             return;
         };
-        let (written, result) = commit_options(snapshot, &self.settings, active, commit);
-        self.options_committed(active, commit.draft(), written, result);
+        let mut written = snapshot.saved_options.clone();
+        written.rules = self.settings.rules.over(&written.rules);
+        match written.save(active, &snapshot.campaign_text) {
+            Ok(warning) => {
+                self.rules_saved = Some((active.id, written.rules));
+                self.settings.rules = Default::default();
+                self.settings.rules_error = warning;
+                self.saved = true;
+                self.reload(active.clone());
+            }
+            Err(error) => self.settings.rules_error = Some(error),
+        }
     }
 
-    /// `Save run settings` (or Ctrl+S on Rules and runs).
-    pub fn save_run_settings(&mut self, active: &Campaign) {
-        self.commit(active, OptionsCommit::Rules);
+    pub fn save_folder(&mut self, kind: CombatFolder, active: &Campaign) {
+        self.commit_folder(kind, active, Runs::Check);
     }
 
-    /// `Save run folder` (or Ctrl+S on Link and folder while it owns the key).
-    pub fn save_run_folder(&mut self, active: &Campaign) {
-        self.commit(active, OptionsCommit::Folder);
+    fn commit_folder(&mut self, kind: CombatFolder, active: &Campaign, runs: Runs) {
+        if settings_wait(self.has_run(), self.folder_locked(kind)).is_some() {
+            return;
+        }
+        let Some(snapshot) = &mut self.snapshot else {
+            return;
+        };
+        let state = self.settings.folder_mut(kind);
+        let file = kind.value(&snapshot.saved_options);
+        if state.draft.is_empty() || state.draft.conflict(file) {
+            return;
+        }
+        let words = state.draft.shown(file).as_str().trim().to_owned();
+        let result = write_folder(kind, &words, active, snapshot, runs);
+        match result {
+            Ok(warning) => {
+                state.result = FolderResult::Saved(words.as_str().into(), warning);
+                state.draft = Default::default();
+                self.saved = true;
+                if kind == CombatFolder::Runs {
+                    self.reload(active.clone());
+                } else {
+                    self.want_refresh();
+                }
+            }
+            Err(error) => state.result = FolderResult::Failed(error),
+        }
     }
 
     /// Rules and runs' footer lines (`run_settings_footer`).
@@ -295,12 +361,16 @@ impl Encounters {
         messages.into_plain()
     }
 
-    /// The run folder's message lines (`run_folder_messages`).
-    pub fn run_folder_lines(&mut self, active: &Campaign) -> Vec<PlainLine<FooterPress>> {
+    /// The folder's message lines (`folder_messages`).
+    pub fn folder_lines(
+        &mut self,
+        kind: CombatFolder,
+        active: &Campaign,
+    ) -> Vec<PlainLine<FooterPress>> {
         let open = (self.has_run(), self.draft_dirty());
         let frame = design::outcome::PaneFrame::new();
         let mut messages = design::outcome::Messages::new();
-        self.run_folder_messages(&frame, &mut messages, active, open);
+        self.folder_messages(kind, &frame, &mut messages, active, open);
         messages.into_plain()
     }
 
@@ -333,10 +403,11 @@ impl Encounters {
         }
     }
 
-    /// A press in the run folder's messages: the discard's Undo, the folder warning's choices,
+    /// A press in a folder's messages: the discard's Undo, the folder warning's choices,
     /// or Keep my changes over the file's.
-    pub fn run_folder_press(
+    pub fn folder_press(
         &mut self,
+        kind: CombatFolder,
         active: &Campaign,
         campaigns: &Campaigns,
         press: design::outcome::Press<FooterPress>,
@@ -347,18 +418,61 @@ impl Encounters {
                     self.undo_by_ticket(ticket, Some((active, campaigns.modules())));
                 }
             }
-            FooterPress::MoveRuns => self.commit(active, OptionsCommit::MoveRuns),
-            FooterPress::SaveWithoutMoving => self.commit(active, OptionsCommit::WithoutMoving),
+            FooterPress::MoveRuns => self.commit_folder(CombatFolder::Runs, active, Runs::Move),
+            FooterPress::SaveWithoutMoving => {
+                self.commit_folder(CombatFolder::Runs, active, Runs::Leave)
+            }
             FooterPress::KeepMine => {
                 if let Some(snapshot) = &self.snapshot {
                     self.settings
-                        .folder
-                        .keep_mine(&snapshot.saved_options.folder);
+                        .folder_mut(kind)
+                        .draft
+                        .keep_mine(kind.value(&snapshot.saved_options));
                 }
             }
             _ => {}
         }
     }
+}
+
+/// The run warning replaces Save when the old folder has files.
+enum Runs {
+    Check,
+    Move,
+    Leave,
+}
+
+fn write_folder(
+    kind: CombatFolder,
+    words: &str,
+    active: &Campaign,
+    snapshot: &mut Snapshot,
+    runs: Runs,
+) -> Result<Option<String>, String> {
+    use crate::encounter_settings::{move_runs, run_directory, runs_left, save_folder};
+
+    let baseline = &snapshot.campaign_text;
+    let options = &mut snapshot.saved_options;
+    if kind == CombatFolder::Runs {
+        let old = options.folder.as_str();
+        if matches!(runs, Runs::Move) {
+            return move_runs(words, old, active, baseline);
+        }
+        let left = runs_left(&run_directory(old, active)?, &run_directory(words, active)?)?;
+        if !left.is_empty() && matches!(runs, Runs::Check) {
+            return Err(CHOOSE_MOVE.into());
+        }
+    }
+    let (text, warning) = save_folder(kind, words, active, baseline)?;
+    // A note destination changes no existing note. Update the baseline for the next
+    // Save without closing editors or clearing unrelated Undo results.
+    match kind {
+        CombatFolder::Encounters => options.encounter_folder = words.into(),
+        CombatFolder::Groups => options.group_folder = words.into(),
+        CombatFolder::Runs => return Ok(warning),
+    }
+    snapshot.campaign_text = text;
+    Ok(warning)
 }
 
 /// Why the run settings cannot change now: an open encounter draft (its Save writes the same
@@ -424,49 +538,6 @@ pub(super) fn run_row_of<'a>(
     }
     if changed {
         *discarded_rules = None;
-    }
-    RunRow { state, changed }
-}
-
-/// The save row's rule of the run folder (`folder_row`), as `run_row_of`'s, and the commit rule
-/// of ruling M4: `Save run folder` holds its place in every state; while the folder change
-/// leaves saved runs it waits there, and the folder warning's two choices commit. `left`: how
-/// many run files the change leaves (`runs_left_now`), or that they could not be read.
-pub(super) fn folder_row_of<'a>(
-    snapshot: &Snapshot,
-    draft: &settings_drafts::FolderDraft,
-    active: &Campaign,
-    (run_open, draft_open): (bool, bool),
-    left: Result<usize, ()>,
-    folder_saved: &mut Option<(Uuid, String)>,
-    discarded_folder: &mut Option<settings_drafts::FolderDraft>,
-) -> RunRow<'a> {
-    let file = &snapshot.saved_options.folder;
-    let changed = !draft.is_empty();
-    if changed
-        || folder_saved
-            .as_ref()
-            .is_some_and(|(campaign, saved)| *campaign != active.id || saved != file)
-    {
-        *folder_saved = None;
-    }
-    let folder_changed = crate::encounter_settings::run_directory(draft.shown(file), active).ok()
-        != crate::encounter_settings::run_directory(file, active).ok();
-    // M4: while the folder change leaves saved runs, Save waits in its place, and the folder
-    // warning's two choices commit, so a second press where Save was never moves runs.
-    let choose_move = left.is_ok_and(|files| files > 0) && !run_open;
-    let mut state = draft_state(changed, folder_saved.is_some());
-    if let Some(wait) = settings_wait(run_open, draft_open) {
-        state = state.waits(wait);
-    } else if draft.conflict(file) {
-        state = state.waits(CHOOSE_CONFLICT);
-    } else if folder_changed && left.is_err() {
-        state = state.waits("Could not read saved runs. Check the old run folder before saving.");
-    } else if choose_move {
-        state = state.commits_elsewhere(CHOOSE_MOVE);
-    }
-    if changed {
-        *discarded_folder = None;
     }
     RunRow { state, changed }
 }

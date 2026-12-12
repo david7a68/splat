@@ -60,6 +60,23 @@ Splat keeps your previous version in a `.splat-archive` file beside the note.
 It carries over personal notes it can still find. Select **Show file** in
 the result to open the archived copy.
 
+### Clean up archives
+
+1. Open **Settings → Account and campaigns**. If a campaign has archives
+   older than a week, its row shows a count and the age used for that count.
+   Select **Clean up…** to start with that age. You can also select
+   **More actions → Clean up archives…** to start at 90 days.
+2. The preview lists the copies last changed more than that many days ago.
+   Choose 7, 30, 90 or 365 days to update the list.
+3. Check the files under each folder on all pages. An archive can hold
+   edits that are missing from the current note. **Cancel** keeps all the files.
+4. Confirm to remove all the listed copies. Splat uses the system Trash where
+   possible. It warns you before it deletes any files permanently. There is
+   no Undo in Splat.
+
+Splat skips files that changed since the preview and reports any problems.
+It never runs this clean-up automatically.
+
 ### Share a vault between computers
 
 One computer at a time saves automatic sheet updates to a shared vault.
