@@ -170,7 +170,7 @@ words typed with nothing focused go to the note.
 | Shift+A | Mark absent or present |
 | E | Effect |
 | I | Put the offered damage (**If it hits**) in the amount |
-| Ctrl+1 to 9 | Arm an action |
+| Ctrl+1 to 9 | Arm an action. On a linked sheet, Tab to any attack and press Enter or Space. |
 | Ctrl+G | Add to fight |
 | Ctrl+R | Before combat: roll NPC initiative |
 | Ctrl+K | Open Lookup, or move into it; from inside, close it |

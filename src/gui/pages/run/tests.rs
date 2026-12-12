@@ -1570,6 +1570,17 @@ fn run_correct_sync_editor() {
         line.contains("Iselle Marrowind") && line.contains("Dexterity"),
         "Space rolls Dexterity for Iselle: {line}"
     );
+    shell.click("id:run-sheet-pages-Actions");
+    let attack = shell.read_run(|run| run.chips(run.panel_row())[0].clone());
+    crate::gui::pages::party::tests::tab_to_attack(&mut shell, &attack.label);
+    shell.press("space");
+    assert!(shell.read_run(|run| {
+        run.armed_view()
+            .is_some_and(|view| view.link == attack.link)
+    }));
+    shell.capture("party-from-run__03-attack-armed__1200x1600");
+    shell.press("escape");
+    shell.click("id:run-sheet-pages-Overview");
     // #1099 on the run: a long rest waits for this row's sync, then the DM stops sync in
     // Correct. Correct's footer says the rest did not go; another row's Correct does not show
     // it; back on this row, Dismiss ends it there.

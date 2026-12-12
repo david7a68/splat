@@ -1053,9 +1053,7 @@ The GPUI app does not yet meet these rules:
   counts its matches with no mark, and an entry's stat block, facts and related links, a session embed's
   `From` label and DM screen tiles are not searched. A DM screen tile has no find bar.
 - Reader text is selected only through the note editor's hold: the Reader shows a range its caller selected
-  (`Markdown::selection`), and a table's tint takes whole rows, not cells. Attack tiles on Party and
-  the Run's linked sheet have no Tab stops. During a fight, Ctrl+1 through Ctrl+9 reach the first nine.
-  A dice link or tile has no right-click mode menu (Shift and Ctrl still choose advantage and
+  (`Markdown::selection`), and a table's tint takes whole rows, not cells. A dice link or tile has no right-click mode menu (Shift and Ctrl still choose advantage and
   disadvantage), and its hover does not promise one. A wide table's header does not stay at the top
   while its rows scroll.
 - In a session note or campaign template (`NoteEditor`), an ordinary table opens one cell at a time.
@@ -3278,6 +3276,9 @@ Distinguish the printed base level from the level the creature casts. Use that c
 A roll spends no uses. Each counter belongs to the participant and the printed source of the allowance.
 Give alternatives that share an allowance a single control. Press the pips to spend one use. At zero show
 Spent. Only Restore returns uses by hand. Keep automatic turn resets and the run's normal Undo.
+
+Tab reaches every attack on a Party sheet or a linked sheet in Run. Enter and Space preview
+the attack in Party or arm it in Run. Ctrl+1 through Ctrl+9 still reach the first nine in Run.
 
 In the other readers a stat block's actions are tiles: each rules paragraph with an attack, a save DC or damage, in printed order, in a
 wrapping row with `S` gaps. As many 208 px tiles as fit share a line; a tile alone on its line (the only tile, or the

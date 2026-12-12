@@ -6,6 +6,18 @@ use crate::gui::harness::Shell;
 use crate::gui::harness::pointer;
 use gpui::{IntoElement, Styled, px};
 
+pub(crate) fn tab_to_attack(shell: &mut Shell, name: &str) {
+    use crate::gui::kit::probe;
+    shell.expect_bounds(name, "the sheet has an attack");
+    let (bounds, view) = (0..24)
+        .find_map(|_| {
+            shell.press("tab");
+            probe::focused().filter(|(focus, _)| Some(*focus) == probe::find(name))
+        })
+        .unwrap_or_else(|| panic!("Tab must reach {name}"));
+    assert_eq!(bounds.intersect(&view), bounds, "the attack is visible");
+}
+
 fn party(name: &str) -> Shell {
     let mut shell = Shell::new(name, Seed::Campaign);
     shell.click("Party");
@@ -135,6 +147,22 @@ fn list_and_sheet() {
         shell.click(tab);
         assert_eq!(shell.read(|root| root.pages.party.page), page, "{tab}");
         shell.capture(&format!("party__{step}__1200x800"));
+        if tab == "Actions" {
+            let link = shell.read_app(|app| {
+                let reader = &app.party.reader;
+                splat_party::party::sheet_chips(&reader.sheets[reader.selected.as_ref().unwrap()])
+                    [0]
+                .link
+                .clone()
+            });
+            tab_to_attack(&mut shell, "Dagger");
+            shell.press("enter");
+            assert!(shell.read(|root| {
+                crate::rolls::plain::preview_words(&root.ctx, "Iselle Marrowind", &[&link])
+                    .is_some()
+            }));
+            shell.capture("party__04b-attack-preview__1200x800");
+        }
     }
     shell.click("Overview");
     assert_eq!(shell.read(|root| root.pages.party.page), 0);

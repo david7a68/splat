@@ -809,8 +809,11 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
                     .occurrence
                     .is_none_or(|armed| chip.spell_occurrence == Some(armed))
         });
+        let id = ElementId::Name(format!("run-tile-{index}-{at}").into());
         let tile = div()
-            .id(ElementId::Name(format!("run-tile-{index}-{at}").into()))
+            .id(id.clone())
+            .role(gpui::Role::Button)
+            .aria_label(chip.label.clone())
             .flex()
             .flex_col()
             .gap(px(2.0))
@@ -824,8 +827,6 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
             .border_color(if marked { c.accent } else { c.field_border })
             .cursor_pointer()
             .hover(|s| s.bg(c.hover))
-            // No tab stop, as a sheet's other tiles: nothing brings it into the panel's view on
-            // Tab (docs/design-system.md, Known gaps).
             .child(
                 kit::h_flex()
                     .gap(theme::XS)
@@ -843,7 +844,8 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
             .children(facts.map(kit::secondary_text))
             .on_click(chip_click(cx, &chip, index, &name));
         let tile = kit::WithTooltip::with_tooltip(tile, chip.text.clone());
-        column = column.child(kit::target(tile, chip.label.clone()));
+        let tile = kit::target(tile, chip.label.clone());
+        column = column.child(kit::focus::stop(tile, id, None, kit::focus::Ring::Edge));
         if marked && let Some(view) = &armed {
             column = column.child(armed_line(view, cx));
         }
