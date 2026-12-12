@@ -16,7 +16,7 @@ use crate::state_context::{Slot, StateContext};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Styled, Window, div, px,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 use splat_encounters_ui::encounters::ResultSort;
 use splat_encounters_ui::encounters::model::DuplicateRepair;
@@ -120,7 +120,12 @@ pub(super) fn render(
             super::common::scroll_owner(root, false, view.draft.as_u128());
             let roster_scroll = root.pages.encounters.roster_scroll.clone();
             let key = format!("encounter:{}", roster.loot.owner);
-            if focus_search && let Some(state) = root.pages.encounters.loot.get_mut(&key) {
+            let new_group = owned
+                .as_ref()
+                .is_some_and(|groups| groups.cards.iter().any(|card| card.focus));
+            if (focus_search || new_group)
+                && let Some(state) = root.pages.encounters.loot.get_mut(&key)
+            {
                 state.close_picker();
             }
             let (loot, picker) = loot_block(root, key, &roster, !narrow && creature.is_none(), cx);
@@ -750,7 +755,10 @@ fn owned_groups(
                     })
                     .border_color(if adding { c.accent } else { c.rule })
                     .child(top)
-                    .child(fields),
+                    .child(fields)
+                    .when(card.focus, |card| {
+                        card.child(kit::reveal::reveal(kit::reveal::Align::Top))
+                    }),
             )
             .child(kit::gap(S));
     }
@@ -1356,16 +1364,16 @@ pub(super) fn search(
         .gap(S)
         .child(div().flex_1().child(keys.field(field, cx)))
         .children(clear);
-    // The results' order: by name (the search's ranking) or by challenge rating.
-    let sorts = [ResultSort::Name, ResultSort::Cr];
+    let sorts = [ResultSort::Name, ResultSort::Cr, ResultSort::Recent];
     let sort = kit::Segmented::new(
         "encounter-result-sort",
-        ["Name", "CR"],
+        ["Name", "CR", "Recent"],
         sorts.iter().position(|sort| *sort == add.sort).unwrap_or(0),
     )
     .small()
     .on_select(kit::on_edit(cx, move |root, at: &usize| {
         root.app.encounters.set_result_sort(sorts[*at]);
+        root.pages.encounters.results.reset();
     }));
     kit::v_flex().gap(XS).child(field).child(
         kit::flex_row()
@@ -1377,22 +1385,14 @@ pub(super) fn search(
                 window,
                 cx,
             )))
-            .child(
-                kit::h_flex()
-                    .gap(XS)
-                    .child(kit::secondary_text("Sort"))
-                    .child(sort),
-            ),
+            .child(sort),
     )
 }
 
-/// The results' columns (layout PR 4, `design::Columns`): the actions start `L` after the widest
-/// facts of every result, so each `Add` keeps its x as the DM scrolls. When the widest facts, `L`
-/// and the widest action do not fit the room, every row's action wraps under its facts instead,
-/// so no fact is ever cut under a button.
+/// Align the actions after the widest facts. Wrap below the facts when both cannot fit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ResultColumns {
-    /// The facts' width: the widest facts, or the whole room when the actions wrap.
+    /// Space up to the action column, or the whole room when the actions wrap.
     pub facts: Pixels,
     /// Whether each row's action is on a line of its own under its facts.
     pub wrapped: bool,
@@ -1478,12 +1478,13 @@ pub(super) fn results_columns(
             width
         }
     };
-    // The widest action: `Add`, blocked, with the quiet `Open in World` beside it
-    // (`creature_actions_width`), so a row whose action changes keeps the column where it was.
-    let action = button_width(window, "Add")
-        + S
-        + kit::measure::width(window, Type::Strong, "Open in World")
-        + S * 2.0;
+    // Reserve a second action only for searches that need one.
+    let mut action = button_width(window, "Add").max(
+        kit::measure::width(window, Type::Small, "In roster") + crate::gui::theme::ICON_SLOT + S,
+    );
+    if add.has_unavailable {
+        action += S + kit::measure::width(window, Type::Strong, "Open in World") + S * 2.0;
+    }
     // The results keep the scroll bar's lane whether or not the bar shows.
     let room = room - crate::gui::theme::SCROLL_BAR_WIDTH;
     if widest + L + action > room + px(0.5) {
@@ -1816,6 +1817,25 @@ fn result_row(
             .on_click(kit::clicked(cx, move |root| {
                 root.app.encounters.add_result(roster, id, party);
             }));
+        let add = div()
+            .id(ElementId::Name(format!("xp:{id}").into()))
+            .child(add)
+            .when(
+                roster == Roster::Encounter && !party && row.unavailable.is_none(),
+                |button| {
+                    let root = cx.weak_entity();
+                    button.tooltip(move |window, cx| {
+                        let words = root
+                            .upgrade()
+                            .and_then(|root| root.read(cx).app.encounters.starting_fight_after(id))
+                            .map_or_else(
+                                || "Add to group".to_owned(),
+                                |after| format!("Fight after: {after}"),
+                            );
+                        kit::tooltip::tip(words.into())(window, cx)
+                    })
+                },
+            );
         let mut action = kit::h_flex().gap(S).child(add);
         if row.unavailable.is_some() {
             let creature = row.id;

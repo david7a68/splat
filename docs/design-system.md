@@ -2595,7 +2595,8 @@ same commands. Delete removes the file when its menu allows it. The selected row
 fill. The detail pane starts at the top when the selection changes. It shows the full name, actions,
 roster by side, DM notes and loot from the saved note. A run labels these as encounter preparation.
 The saved note gives the preparation, and only the run gives the state of play. The group's pane
-holds its member faults and repairs.
+holds its member faults and repairs. Both panes say `Check members` when part of a group can join.
+They say `Cannot join` only when the whole group is blocked. Each member appears on its effective side.
 
 An encounter with an unfinished run appears in In progress. When it ends, it leaves Ready. History keeps it
 with `Start fight` and `Edit` in its run's menu. `Keep in Ready when played` keeps it in Ready during a run, with a
@@ -2690,17 +2691,21 @@ changes even when two rows have the same name. Put read-aloud text and notes tog
 then sync and repeat options, loot and the encounter’s groups.
 
 The Add participants pane has three tabs. Creatures keeps the search, filters (including Habitat),
-Name and CR sort, and the repair actions. Groups searches saved groups available to any encounter.
+sorting and the repair actions. Groups searches saved groups available to any encounter.
 Add copies the members that can join to the starting roster with their sides, counts and changes.
-The group stays available to other fights. The encounter’s own groups stay in their frames for later
-arrival. Party lets the DM add one missing member or the whole party. Remove uses the same Undo as the
+For later makes an editable copy of the complete group for this encounter. Repair missing members before
+copying. The copy keeps the group’s notes and changes and does not affect starting XP. Both actions
+leave the original group available to other fights. Party lets the DM add one missing member or the whole party. Remove uses the same Undo as the
 roster menu. The other tabs leave the creature query and filters intact. Group editors show only the creature finder.
 
 Creature stats use CR, XP, HP, AC in search, rosters and groups; party rows use HP, AC. NPC search keeps fixed
 CR, XP, HP, AC columns, then `NPC · as Guard`. NPC roster rows put `as Guard` last. The main source has no suffix;
 other sources and campaign-owned entries show source or Campaign, including roster rows; a search result shows
-it after the name, so the stats line keeps its room. `Sort` beside the filter orders results by Name (the
-search's ranking) or by CR, lowest first, with unrated creatures last. A roster row’s inline Count
+it after the name, so the stats line keeps its room. Beside the filter, Name uses the search ranking. CR puts the
+lowest rating first and unrated creatures last. Recent puts the last twelve creatures added in this
+window and campaign first, newest first. All orders keep approximate matches last. Add buttons line
+up `L` after the widest facts. Hover over Add to preview the starting XP
+and difficulty with one more creature. A group target has no starting XP preview. A roster row’s inline Count
 works like a group member’s. When Edit opens a long form, scroll the name and Count into view
 with the first fields. When Replace opens a picker, show the picker even if the fault above it is long.
 A row with a count of three says `3 × Wolf`. The difficulty and summary count it three times.
@@ -2947,7 +2952,7 @@ stays in Changes.
 
 The quick field takes a description on Enter. Suggestions under it show roll tables, then items. Up and
 Down choose a suggestion, Enter or a click adds it, and Escape lets go of a choice before clearing the words.
-`Add item` opens the item search with a quantity and a Rarity menu. It lists the campaign’s usable items.
+`Add item` opens the item search with a quantity and a Rarity menu. It searches only the campaign’s usable items. A name that starts with “Roll” stays an item name.
 The name opens the source, and the plus sign adds its link. The DM can also add their words as text.
 
 `Generate` finds the campaign’s marked roll tables by key. Choose a table to see its file, dice and possible
@@ -3130,7 +3135,8 @@ never applies damage by itself. Keep the complete result in the Log and on hover
 An effect is words that the DM pins to one row, with or without a time. With a single row selected,
 `Effect` opens one field, `Effect on <name>, such as Bless 10 rounds`, that belongs to its row,
 with keys only, keyed by its participant, so the row keeps its height: Enter adds and Escape clears, and both put focus in Amount; another selection or Next turn closes it, and its
-words wait for that row. `E` opens that field with focus. Both fields read one rule: `10 rounds`; `1 minute`, as 10 rounds; `on its turn`; `3 uses`;
+words wait for that row. `E` focuses that field. When a refusal, a hit offer or a multi-target hint occupies
+the second line, `E` focuses Other effect in Conditions. Both fields share the draft and the rule for changing Exhaustion. Both fields read one rule: `10 rounds`; `1 minute`, as 10 rounds; `on its turn`; `3 uses`;
 `recharge 6`, `recharge 5–6` or `recharge 5-6` at the end; after the time, the turn that moves it: `, start of
 turn`, `, end of Mara’s turn` (`until the` and `next` may stand in it; with no time it covers one turn); and
 `at 20`, a reminder when the turn passes that initiative count. Anything else stays words. An official condition's

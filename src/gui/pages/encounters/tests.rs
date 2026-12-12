@@ -648,6 +648,16 @@ fn a_new_encounter_is_built_saved_and_removed() {
         "Add at {add:?} is clear of the package at {source:?}"
     );
     shell.capture("encounter-build__03-find-creature__1200x800");
+    shell.update(|_, window, cx| {
+        window.dispatch_event(crate::gui::harness::pointer::hover(add.center()), cx);
+    });
+    shell.wait(std::time::Duration::from_secs(1));
+    shell.settle();
+    assert!(
+        shell.shows_text("Fight after: XP 200 · Low"),
+        "the preview includes the creature"
+    );
+    shell.capture("encounter-build__03a-xp-preview__1200x800");
     // Row 8: a result says its XP beside its CR, and the results can go by challenge rating,
     // lowest first.
     let ratings = |shell: &mut Shell| -> Vec<String> {
@@ -690,6 +700,12 @@ fn a_new_encounter_is_built_saved_and_removed() {
         before + 1,
         "Add puts the creature on the roster"
     );
+    shell.click("id:encounter-search-clear");
+    shell.click("Recent");
+    assert_eq!(shell.target_starting("id:add:"), add);
+    shell.capture("encounter-build__03b-recent__1200x800");
+    shell.click("Name");
+    shell.type_in("Find a creature or party member", "wolf");
     // Enter adds the best match as typed, and the search keeps the keyboard.
     shell.click("Find a creature or party member");
     shell.press("enter");
@@ -1372,6 +1388,10 @@ fn a_group_is_edited_and_saved() {
     // The content issue is a closed warning disclosure with its count.
     assert!(!shell.read(|root| root.pages.encounters.issues_open));
     shell.capture("encounter-groups__01-groups-in-the-list__1200x800");
+    shell.click("Select Lost Patrol");
+    assert!(shell.shows_text("Check members"));
+    assert!(!shell.shows_text("Cannot join"));
+    shell.capture("encounter-groups__01b-partial__1200x800");
     shell.click("1 content issue to repair");
     assert!(shell.read(|root| root.pages.encounters.issues_open));
     open_group(&mut shell, "Rival Team");
@@ -2196,6 +2216,33 @@ fn an_encounters_own_groups() {
         }),
         2
     );
+    let starting = roster_lines(&mut shell);
+    let file = shell.read_app(|app| {
+        app.campaigns
+            .active_campaign()
+            .unwrap()
+            .path
+            .join("Encounter Groups/Rival Team.md")
+    });
+    let original = std::fs::read(&file).unwrap();
+    shell.click("Copy Rival Team for later");
+    assert_eq!(roster_lines(&mut shell), starting);
+    let copied = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            let groups = root.app.encounters.owned_groups(&root.ctx).unwrap();
+            groups
+                .cards
+                .iter()
+                .find(|card| card.name == "Rival Team")
+                .map(|card| card.fields.members.len())
+        })
+    };
+    assert_eq!(copied(&mut shell), Some(2));
+    shell.capture("encounter-owned-groups__04c-for-later__1200x800");
+    shell.click("Save encounter");
+    assert!(!shell.encounter_dirty());
+    assert_eq!(copied(&mut shell), Some(2));
+    assert_eq!(std::fs::read(file).unwrap(), original);
     shell.click("id:participant-creatures");
     // The groups end the roster's column: a tall window shows them whole, so its presses land.
     let mut shell = Shell::sized("encounter-owned-groups", Seed::OwnedGroups, 1200.0, 1800.0);

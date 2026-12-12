@@ -1107,10 +1107,41 @@ impl Encounters {
     /// `New group for this encounter`: a group that takes what the search adds, and whose name
     /// takes the keyboard.
     pub fn new_owned_group(&mut self) {
+        self.start_owned_group(None);
+    }
+
+    pub(in crate::encounters) fn start_owned_group(&mut self, source: Option<&RunGroup>) {
         let Some(draft) = self.draft.as_mut() else {
             return;
         };
-        let group = GroupDraft::for_encounter(draft.id);
+        let mut group = GroupDraft::for_encounter(draft.id);
+        if let Some(source) = source {
+            let names: std::collections::HashSet<_> = draft
+                .groups
+                .iter()
+                .map(|other| splat::content::links::fold(other.name.trim()))
+                .collect();
+            group.name.clone_from(&source.name);
+            let mut number = 1;
+            while names.contains(&splat::content::links::fold(&group.name)) {
+                number += 1;
+                group.name = format!("{} {number}", source.name);
+            }
+            group.notes = source.notes.clone().into();
+            group.setup.side.clone_from(&source.side);
+            group.setup.members = source
+                .members
+                .iter()
+                .map(|member| MemberDraft {
+                    id: MemberId::default(),
+                    creature: EntryRef::id(member.entry.id),
+                    count: member.count,
+                    overrides: member.overrides.to_mapping(),
+                    extra: Mapping::new(),
+                })
+                .collect();
+        }
+        self.editor_pane = EditorPane::Roster;
         draft.add_to = Some(group.path.clone());
         draft.focus_group = Some(group.path.clone());
         draft.groups.push(group);

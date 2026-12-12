@@ -1064,7 +1064,7 @@ fn conditions(
         .get(&key)
         .map(|field| field.words.clone())
         .unwrap_or_default();
-    let placeholder = if run.state.phase == Phase::Running && !run.effect_in_dock {
+    let placeholder = if run.state.phase == Phase::Running && !run.inline_effect() {
         view::OTHER_EFFECT_TIMED
     } else {
         "Other effect…"
@@ -1072,23 +1072,8 @@ fn conditions(
     let add = {
         let key = key.clone();
         move |root: &mut SplatRoot, cx: &mut Context<SplatRoot>| {
-            if let Some(run) = root.app.encounters.run_mut()
-                && let Some(index) = run.state.participants.iter().position(|p| p.key == key)
-            {
-                let typed = run
-                    .effect_fields
-                    .get(&key)
-                    .map(|field| field.words.trim().to_owned())
-                    .unwrap_or_default();
-                if !typed.is_empty() {
-                    let command =
-                        view::other_effect_command(&run.state.participants[index], index, typed);
-                    run.run_command(command);
-                    if run.error.is_none() {
-                        run.effect_fields.remove(&key);
-                        run.focus_amount = run.state.phase == Phase::Running;
-                    }
-                }
+            if let Some(run) = root.app.encounters.run_mut() {
+                run.submit_effect(&key);
             }
             cx.notify();
         }

@@ -147,7 +147,7 @@ pub(super) fn sources(
         .gap(S)
         .child(keys.field(field, cx));
     if groups {
-        panel = panel.child(kit::help("Add the members who can join to the starting roster. Groups saved for this encounter can join during play."));
+        panel = panel.child(kit::help("Add puts available members in the starting roster. For later copies the group for this encounter without changing starting XP."));
     } else {
         panel = panel.child(kit::help(splat_encounters_ui::encounters::PARTY_SOURCE));
         panel = match party {
@@ -222,6 +222,21 @@ impl ChoicesFor {
                 )
             }
         };
+        let later = if let Self::Groups(matches) = self {
+            let matches = matches.clone();
+            Some(
+                kit::Button::quiet(("participant-later", at), "For later")
+                    .density(Density::Read)
+                    .name(format!("Copy {name} for later"))
+                    .hint("Copy this group so it can join during play.")
+                    .blocked(matches.copy_blocked(at))
+                    .on_click(kit::clicked(cx, move |root| {
+                        root.app.encounters.copy_group_for_later(&matches, at);
+                    })),
+            )
+        } else {
+            None
+        };
         let choices = self.clone();
         let action = if present {
             kit::h_flex()
@@ -264,7 +279,8 @@ impl ChoicesFor {
                             blocked.unwrap_or(detail),
                         )),
                 )
-                .child(action),
+                .child(action)
+                .children(later),
         )
     }
 }

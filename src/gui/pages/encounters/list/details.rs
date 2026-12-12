@@ -253,8 +253,8 @@ fn preparation(preview: &Preview, cx: &mut Context<SplatRoot>) -> Div {
 fn faults(row: &GroupRow, cx: &mut Context<SplatRoot>) -> Div {
     let key = &row.path;
     let mut block = kit::v_flex();
-    if !row.faults.is_empty() {
-        block = block.child(reason("Cannot join"));
+    if let Some(warning) = row.warning {
+        block = block.child(reason(warning));
     }
     for (index, (fault, packages)) in row.faults.iter().enumerate() {
         let (label, repair): (&str, Repair) = if *packages {

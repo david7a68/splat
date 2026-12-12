@@ -664,8 +664,6 @@ pub struct Run {
     /// Words typed in the dock's effect field, by the key of the row they are for. They wait
     /// for that row when the field closes without Enter.
     pub effect_fields: BTreeMap<String, crate::design::AddField>,
-    /// The dock had room for `Effect` beside the selected name, so `E` opens its field.
-    pub effect_in_dock: bool,
     /// The Conditions tab's `Other effect…` field takes focus on its next frame.
     pub focus_other_effect: bool,
     /// Setup's `Heal` amounts in Correct, by the key of the row they are for (`heal_in_setup`).
@@ -1402,7 +1400,6 @@ impl Run {
             focus_amount: false,
             effect_open: None,
             effect_fields: BTreeMap::new(),
-            effect_in_dock: false,
             focus_other_effect: false,
             heal_fields: BTreeMap::new(),
             focus_heal: false,

@@ -2026,6 +2026,7 @@ fn roster_difficulty(
     catalogue: &Catalogue,
     known: &BTreeMap<String, String>,
     scale: &crate::difficulty::Scale,
+    extra_foe: Option<&Entry>,
 ) -> crate::difficulty::Difficulty {
     let (mut party, mut party_names) = (Vec::new(), Vec::new());
     let (mut foes, mut foe_names) = (Vec::new(), Vec::new());
@@ -2060,6 +2061,10 @@ fn roster_difficulty(
             foes.extend(std::iter::repeat_n(xp, count));
             foe_names.extend(std::iter::repeat_n(roster_name(slot, entry, known), count));
         }
+    }
+    if let Some(entry) = extra_foe {
+        foes.push(crate::difficulty::creature_xp(entry));
+        foe_names.push(entry.name.clone());
     }
     let roster_party = !party.is_empty();
     scale.weigh(&party, foes).named(|what, at| match what {
@@ -2533,14 +2538,13 @@ struct SearchKey {
     sort: ResultSort,
 }
 
-/// The order of Add participants' results: by name (the search's ranking), or by challenge
-/// rating, lowest first, with the name's order inside one rating and a creature with no rating
-/// last.
+/// Name keeps the search ranking. CR and Recent use that ranking to break ties.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ResultSort {
     #[default]
     Name,
     Cr,
+    Recent,
 }
 
 /// A search's ranking, kept for its view (the field's id) until its key changes: the creatures
@@ -2560,6 +2564,7 @@ impl SearchRanked {
         list: SearchList<'_>,
         snapshot: &Snapshot,
         roster: Option<&Draft>,
+        recent: &[Uuid],
     ) -> Self {
         let listed = |stat: Uuid| snapshot.creature_by_id(stat).is_some();
         let already = |c: &Creature| {
@@ -2607,17 +2612,21 @@ impl SearchRanked {
             ranked.sort_by_key(|&(rank, at)| (rank, list.creatures[at].origin));
         }
         let as_typed = ranked.iter().take_while(|(rank, _)| !rank.typo).count();
-        let mut found: Vec<usize> = ranked.into_iter().map(|(_, at)| at).collect();
-        if key.sort == ResultSort::Cr {
-            // Stable: the name's order stays inside one rating.
-            found.sort_by(|&a, &b| {
+        // Keep approximate matches below matches as typed, including for Enter.
+        match key.sort {
+            ResultSort::Name => {}
+            ResultSort::Cr => ranked.sort_by(|&(ra, a), &(rb, b)| {
                 let cr = |at: usize| list.creatures[at].cr.unwrap_or(f64::INFINITY);
-                cr(a).total_cmp(&cr(b))
-            });
+                ra.typo.cmp(&rb.typo).then_with(|| cr(a).total_cmp(&cr(b)))
+            }),
+            ResultSort::Recent => ranked.sort_by_cached_key(|&(rank, at)| {
+                let position = recent.iter().position(|id| *id == list.creatures[at].id);
+                (rank.typo, position.unwrap_or(recent.len()))
+            }),
         }
-        let rows: Vec<_> = found
+        let rows: Vec<_> = ranked
             .into_iter()
-            .map(|at| {
+            .map(|(_, at)| {
                 let creature = &list.creatures[at];
                 model::ResultRow::of(creature, already(creature))
             })
@@ -2716,8 +2725,28 @@ impl Snapshot {
     fn runs_directory(&self, campaign: &Campaign) -> Result<std::path::PathBuf, String> {
         self.saved_options.directory(campaign)
     }
+    /// Asked only on hover. Use the same party, counts and missing XP rules as the saved fight.
+    fn after_add(&self, setup: &Setup, id: Uuid) -> String {
+        let stat = self.npc_stat_block(id).map_or(id, |(stat, _)| stat);
+        let extra = self.catalogue.entries.get(&stat).map(|item| &item.entry);
+        let after = roster_difficulty(
+            setup,
+            &self.catalogue,
+            &self.known_creature_names,
+            &self.scale,
+            extra,
+        );
+        if extra.is_none() || after.unknown > 0 {
+            "XP not known".into()
+        } else if let Some(rating) = after.rating {
+            rating.form(false)
+        } else {
+            crate::difficulty::xp_words(after.xp)
+        }
+    }
+
     fn npc_stat_block(&self, id: Uuid) -> Option<(Uuid, String)> {
-        self.npc_stat_block_of(id, |stat| self.creatures.iter().any(|c| c.id == stat))
+        self.npc_stat_block_of(id, |stat| self.creature_by_id(stat).is_some())
     }
     /// `npc_stat_block`, with `listed` saying whether a stat block is one of `creatures`.
     fn npc_stat_block_of(&self, id: Uuid, listed: impl Fn(Uuid) -> bool) -> Option<(Uuid, String)> {
@@ -2998,7 +3027,7 @@ impl Snapshot {
                 let difficulty = setup
                     .as_ref()
                     .map(|setup| {
-                        roster_difficulty(setup, &catalogue, &known_creature_names, &scale)
+                        roster_difficulty(setup, &catalogue, &known_creature_names, &scale, None)
                     })
                     .unwrap_or_default();
                 if let Some(setup) = &setup {
@@ -3721,6 +3750,7 @@ pub struct Encounters {
     group_finder: model::GroupFinder,
     /// The order of Add participants' results.
     result_sort: ResultSort,
+    recent_creatures: Vec<Uuid>,
     /// The campaign whose run folder this page has seen hold runs, or fail to read (AB1).
     runs_known: Option<Uuid>,
     /// The editor's message: a failed act, or the open draft's last refused check. One state,
@@ -4447,6 +4477,7 @@ impl Encounters {
                 &snapshot.catalogue,
                 &snapshot.known_creature_names,
                 &snapshot.scale,
+                None,
             );
             self.difficulty = Some((key, Arc::new(difficulty)));
         }
@@ -5236,6 +5267,7 @@ impl Encounters {
 
         // A discarded draft belongs to its campaign. Undo must not save it into another.
         if self.active.as_ref().is_none_or(|old| old.id != campaign.id) {
+            self.recent_creatures.clear();
             self.discarded = None;
             self.discarded_group = None;
             self.discarded_rules = None;
@@ -5454,6 +5486,7 @@ impl Encounters {
                         &s.catalogue,
                         &s.known_creature_names,
                         &s.scale,
+                        None,
                     );
                     s.previews.insert(
                         draft.path.clone(),
@@ -9569,8 +9602,11 @@ mod tests {
             &snapshot.catalogue,
             &snapshot.known_creature_names,
             &snapshot.scale,
+            None,
         );
         assert_eq!(weighed.rating.map(|rating| rating.xp), Some(600));
+        assert_eq!(snapshot.after_add(&scouts.setup, scout), "XP 800 · High");
+        assert_eq!(snapshot.after_add(&Setup::default(), scout), "XP 200 · Low");
         assert_eq!(
             roster_summary(
                 &scouts.setup,

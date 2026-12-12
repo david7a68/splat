@@ -130,7 +130,7 @@ impl Participant {
         let stats = changes.resolve(&base).ok();
         Self {
             name: changes.name.clone().unwrap_or_else(|| entry.name.clone()),
-            side: design::reader::human_label(side),
+            side: design::reader::human_label(changes.side.as_deref().unwrap_or(side)),
             cr: crate::library::presentation::challenge_text(entry)
                 .and_then(|text| text.split_whitespace().next())
                 .map(str::to_owned),
@@ -386,6 +386,7 @@ pub struct GroupRow {
     pub name: String,
     pub detail: String,
     pub blocked: Option<&'static str>,
+    pub warning: Option<&'static str>,
     /// Each member fault: its message and whether its repair is Packages (else Edit group).
     pub faults: Vec<(PlainLine<()>, bool)>,
     /// The group's own problems (no member can join), in the warning tone.
@@ -880,6 +881,11 @@ fn group_sets(snapshot: &Snapshot, blocked: Option<&'static str>) -> Vec<GroupSe
             .then(|| crate::encounter_run::grouped_number(group.xp)),
         members: group.count_label(),
         summary: group.member_summary(),
+        warning: if group.problem.is_some() {
+            Some("Cannot join")
+        } else {
+            (!group.warnings.is_empty()).then_some("Check members")
+        },
         blocked,
         faults: group
             .warnings
@@ -1797,7 +1803,13 @@ impl Encounters {
                 || on_roster
                     .is_some_and(|draft| !draft.roster_ids().eq(kept.on_roster.iter().copied()))
         }) {
-            self.search_ranked = Some(SearchRanked::rank(key, list, snapshot, on_roster));
+            self.search_ranked = Some(SearchRanked::rank(
+                key,
+                list,
+                snapshot,
+                on_roster,
+                &self.recent_creatures,
+            ));
         }
         let ranked = self.search_ranked.as_ref()?;
         Some(AddView {
@@ -1816,6 +1828,14 @@ impl Encounters {
     /// The search's words.
     pub fn set_search(&mut self, words: &str) {
         self.search = words.to_owned();
+    }
+
+    pub fn starting_fight_after(&self, id: Uuid) -> Option<String> {
+        let draft = self.draft.as_ref()?;
+        if draft.adds_to_group() {
+            return None;
+        }
+        Some(self.snapshot.as_ref()?.after_add(&draft.setup, id))
     }
 
     /// The order of Add participants' results.
@@ -1880,6 +1900,14 @@ impl Encounters {
                     Some((stat, name)) => group.add_named(stat, name),
                     None => group.add(id),
                 }
+            }
+        }
+        if !party && self.recent_creatures.first() != Some(&id) {
+            self.recent_creatures.retain(|other| *other != id);
+            self.recent_creatures.insert(0, id);
+            self.recent_creatures.truncate(12);
+            if self.result_sort == ResultSort::Recent {
+                self.search_ranked = None;
             }
         }
         self.focus_search = true;
@@ -2316,9 +2344,15 @@ impl GroupMatches {
         self.groups.get(self.shown.at(at)?).map(Arc::as_ref)
     }
 
+    pub fn copy_blocked(&self, at: usize) -> Option<&'static str> {
+        let group = self.group(at)?;
+        (group.problem.is_some() || !group.warnings.is_empty())
+            .then_some("Repair the group before copying it.")
+    }
+
     pub fn row(&self, at: usize) -> Option<(String, String, Option<String>)> {
         let group = self.group(at)?;
-        Some((group.name.clone(), group.summary(), group.problem.clone()))
+        Some((group.name.clone(), group.heading(), group.problem.clone()))
     }
 }
 
@@ -2346,6 +2380,16 @@ impl Encounters {
             groups: index.groups.clone(),
             shown: shown.clone(),
         })
+    }
+
+    /// Copy a complete group as a new draft. Never silently discard a broken member.
+    pub fn copy_group_for_later(&mut self, matches: &GroupMatches, at: usize) {
+        if matches.read == self.plan_fights_revision()
+            && matches.copy_blocked(at).is_none()
+            && let Some(group) = matches.group(at)
+        {
+            self.start_owned_group(Some(group));
+        }
     }
 
     /// Copy the members that can join, as Arrivals does. Each member keeps its own changes and

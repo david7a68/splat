@@ -493,6 +493,15 @@ fn encounter_run_small() {
     shell.settle();
     assert!(shell.has_target("If it hits: put 10 damage in Amount"));
     shell.capture("encounter-run__05c-hit-offer__960x640");
+    shell.press("e");
+    shell.type_text("Marked");
+    assert!(shell.has_target("Other effect"));
+    assert!(shell.read_run(|run| {
+        run.effect_fields
+            .values()
+            .any(|field| field.words == "Marked")
+    }));
+    shell.press("escape");
     shell.press("i");
     assert_eq!(
         shell.read_run(|run| run.amount.clone()),

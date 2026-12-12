@@ -422,26 +422,8 @@ fn effect_line(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
                     }
                 }))
                 .on_enter(super::plain(cx, move |root, _, cx| {
-                    if let Some(run) = root.app.encounters.run_mut()
-                        && let Some(index) = run
-                            .state
-                            .participants
-                            .iter()
-                            .position(|p| p.key == entering)
-                    {
-                        let words = run
-                            .effect_fields
-                            .get(&entering)
-                            .map(|field| field.words.trim().to_owned())
-                            .unwrap_or_default();
-                        if words.is_empty() {
-                            run.effect_fields.remove(&entering);
-                        } else {
-                            run.run_command(Command::Condition(index, words));
-                            if run.error.is_none() {
-                                run.effect_fields.remove(&entering);
-                            }
-                        }
+                    if let Some(run) = root.app.encounters.run_mut() {
+                        run.submit_effect(&entering);
                         run.effect_open = None;
                         run.focus_amount = true;
                     }

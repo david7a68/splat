@@ -1190,12 +1190,12 @@ fn block(
                     c.muted,
                     group.summary.clone(),
                 ));
-            if !group.faults.is_empty() || !group.problems.is_empty() {
+            if let Some(warning) = group.warning {
                 facts = facts.child(
                     kit::h_flex()
                         .gap(XS)
                         .child(small_icon(icons::WARN, c.result.warning))
-                        .child(kit::text(Type::Small, c.result.warning, "Cannot join")),
+                        .child(kit::text(Type::Small, c.result.warning, warning)),
                 );
             }
             row(&group.name, cx)

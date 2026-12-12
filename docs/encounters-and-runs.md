@@ -8,7 +8,12 @@ opens a saved fight at its current turn. **Edit** opens the prepared encounter.
 1. Select **New encounter** and enter a name.
 2. Under **Add participants**, use **Party** to add one or all party members.
    **Creatures** lets you search and filter creatures and NPCs with a stat block.
-   Select a name to see its stat block in Lookup. **Groups** adds a saved group.
+   Select a name to see its stat block in Lookup. **Recent** puts the last
+   twelve creatures you added in this window and campaign first. Hover over
+   **Add** to see how the creature would change the starting XP and difficulty.
+   In **Groups**, **Add** puts available members in the starting roster.
+   **For later** copies the complete group into this encounter as reinforcements.
+   You can edit the copy without changing the original or the starting XP.
 3. Add participants and choose their sides. **Party** and **Enemies** are
    hostile to each other. Choose **Other…** to name your own side.
 4. Adjust the counts in the roster. Check the XP and difficulty as you go.

@@ -306,10 +306,11 @@ pub(super) fn path(run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
     kit::h_flex()
         .flex_none()
         .gap(theme::S)
+        .pl(theme::ICON_SLOT + theme::S)
         .child(
             kit::Button::quiet("run-back-encounters", "Encounters")
                 .line_start()
-                .icon_after(icons::HISTORY_BACK)
+                .icon(icons::HISTORY_BACK)
                 .density(Density::Scan)
                 .name("Back to Encounters")
                 .hint("Return to Encounters and keep this fight open")
