@@ -744,7 +744,18 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
     let measure = frame_width(cx) - frame_edges();
     let session = root.app.sessions.gv_selected();
     let find = root.pages.sessions.note.find.of(session);
-    let mut column = kit::v_flex().gap(S).max_w(measure);
+    let owner = ElementId::Name(
+        format!(
+            "session-reader-{}",
+            session.map_or_else(String::new, |id| id.to_string())
+        )
+        .into(),
+    );
+    let mut column = kit::v_flex()
+        .gap(S)
+        .max_w(measure)
+        .relative()
+        .child(kit::markdown::select::entry(owner.clone(), None));
     if !view.written {
         column = column.child(
             kit::h_flex()
@@ -777,15 +788,9 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
         }
     }
     let column = kit::scroll::scroll_column_with(
-        ElementId::Name(SharedString::from(format!(
-            "session-reader-{}",
-            root.app
-                .sessions
-                .gv_selected()
-                .map_or_else(String::new, |id| id.to_string())
-        ))),
+        owner,
         &root.pages.sessions.note.read_scroll,
-        column,
+        column.child(kit::markdown::select::end()),
     );
     // Ctrl+F with the keyboard on the page opens the bar (`kit::find::fallback`).
     kit::v_flex()

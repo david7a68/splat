@@ -1279,6 +1279,7 @@ pub(super) fn frame(focused: bool, height: gpui::Pixels) -> Div {
         .children(probe)
         .key_context(TYPING)
         .relative()
+        .child(super::markdown::select::field())
         .flex()
         .items_center()
         .min_h(height)

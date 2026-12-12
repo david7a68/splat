@@ -776,7 +776,10 @@ impl EntryView {
         kit::v_flex()
             .w_full()
             .when(!self.wide, |column| column.max_w(READER_MEASURE))
+            .relative()
+            .child(kit::markdown::select::body(self.id, out.document.clone()))
             .children(out.items)
+            .child(kit::markdown::select::end())
     }
 }
 

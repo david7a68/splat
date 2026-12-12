@@ -5,8 +5,7 @@
 //! the kept boxes and laid out with the words, in the window's one layout pass. Only in a frame
 //! that measures the boxes (the first after a preparation or a resize) are they built from this
 //! frame's measure and laid out as a root of their own. The same measure shows a selected range
-//! (`source::tint`); Reader words cannot be selected or copied by themselves yet
-//! (`docs/design-system.md`, Known gaps).
+//! (`source::tint` and `select`).
 use super::source::{Map, Recorder, SourceRange};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
@@ -62,6 +61,7 @@ thread_local! {
 
 /// A paragraph's words and its links' targets.
 pub(super) struct Words {
+    block: usize,
     id: ElementId,
     text: SharedString,
     styled: StyledText,
@@ -70,8 +70,9 @@ pub(super) struct Words {
 }
 
 impl Words {
-    pub fn new(id: ElementId, text: SharedString, styled: StyledText) -> Self {
+    pub fn new(id: ElementId, text: SharedString, styled: StyledText, block: usize) -> Self {
         Self {
+            block,
             id,
             text,
             styled,
@@ -183,6 +184,13 @@ impl Element for Words {
         window: &mut Window,
         cx: &mut App,
     ) {
+        super::select::record(
+            &self.text,
+            self.styled.layout(),
+            Some((self.block, 0)),
+            window,
+            cx,
+        );
         self.styled.paint(
             global_id,
             inspector_id,

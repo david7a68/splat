@@ -1037,6 +1037,7 @@ pub fn layer_start() -> impl IntoElement {
 
 /// A raised layer paints now: the targets painted from here on are in it (`layer_start`).
 pub fn layer_painted(window: &Window, cx: &mut App) {
+    super::markdown::select::cancel(window, cx);
     drawn(window, cx, |drawn| drawn.layer = Some(drawn.targets.len()));
 }
 

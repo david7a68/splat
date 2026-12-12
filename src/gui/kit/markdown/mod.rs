@@ -39,6 +39,7 @@ pub(crate) use placed::{
 mod controls;
 pub(crate) mod found;
 pub(crate) use found::Match;
+pub(crate) mod select;
 mod words;
 #[cfg(test)]
 pub(crate) use words::{LAYOUTS, MEASURES, ROOTS};
@@ -1017,6 +1018,7 @@ pub(crate) type OnOpenFolds = Rc<dyn Fn(Vec<usize>, &mut Window, &mut App)>;
 /// What a document keeps between frames.
 #[derive(Default)]
 struct Prepared {
+    copy: Option<Rc<select::Document>>,
     /// The words the blocks were made from, and their generation.
     words_from: KeptWords,
     /// What the words were resolved against.
@@ -1283,7 +1285,8 @@ impl Markdown {
             .filter(|_| matches!(mode, Mode::Reader | Mode::Compact));
         // The find's words, while its bar is open: the document marks their matches.
         let find_words = self.find.as_ref().and_then(super::find::FindHandle::query);
-        let track_source = on_press_source.is_some()
+        let selectable = !self.written && !matches!(mode, Mode::Row { .. });
+        let track_source = selectable || on_press_source.is_some()
             || !self.selection.is_empty()
             || find_words.is_some()
             || self.on_task_press.is_some()
@@ -1406,6 +1409,8 @@ impl Markdown {
                 kept.headings = Rc::new(headings);
                 kept.tab_rows = None;
                 kept.context = Some(context);
+                kept.copy = selectable
+                    .then(|| Rc::new(select::Document::new(&prepared.blocks, self.source.clone())));
                 kept.blocks = Rc::new(prepared.blocks);
                 kept.blocks_made = Some(crate::design::memo::Revised::new(()).revision());
                 kept.source = prepared.source.map(Rc::new);
@@ -2169,7 +2174,18 @@ impl RenderOnce for Markdown {
         // A key while a control's press is held lets go of it (Escape, or any other): its release
         // does nothing. So does a new press, before a control under it holds it again.
         let (keyed, pressed) = (kept.clone(), kept.clone());
+        let block_at = |row: usize| {
+            rows.get(row)
+                .map_or(draw.blocks.len(), |row| row.blocks.start)
+        };
         let mut document = crate::gui::kit::v_flex()
+            .child(select::document(
+                kept.entity_id(),
+                self.file.clone(),
+                self.entry.clone(),
+                kept.read(cx).copy.clone(),
+                block_at(first)..block_at(end),
+            ))
             .relative()
             .w_full()
             .capture_key_down(move |_, _, cx| {
@@ -2182,7 +2198,8 @@ impl RenderOnce for Markdown {
                     pressed.update(cx, |kept, _| kept.held = None);
                 }
             })
-            .child(placed);
+            .child(placed)
+            .child(select::end());
         if !self.wide_tables
             && let Some(measure) = self.measure
         {
@@ -2250,8 +2267,10 @@ impl RenderOnce for Markdown {
 
 /// An embedded note's look, in every reader (`lookup::embed`): its words (`words`) under a
 /// `Type::Small` muted `From` and, one `S` after it, the link to the note (`from`).
-pub fn embedded(from: impl IntoElement, words: impl IntoElement) -> AnyElement {
+pub fn embedded(from: impl IntoElement, words: Markdown) -> AnyElement {
     crate::gui::kit::v_flex()
+        .relative()
+        .child(select::entry(words.id.clone(), words.file.clone()))
         .gap(XS)
         .child(
             crate::gui::kit::h_flex()
@@ -2260,6 +2279,7 @@ pub fn embedded(from: impl IntoElement, words: impl IntoElement) -> AnyElement {
                 .child(from),
         )
         .child(words)
+        .child(select::end())
         .into_any_element()
 }
 
@@ -2910,6 +2930,8 @@ impl Draw {
                                 .when_some(self.prose_measure, |block, measure| {
                                     block.max_w(measure)
                                 })
+                                .relative()
+                                .child(select::labels(at))
                                 .child(heading)
                                 .into_any_element(),
                         ),
@@ -2928,9 +2950,11 @@ impl Draw {
                     // The first frame has no width yet: the next one lays the table out.
                     None => (!hidden).then(|| div().h(Type::Stat.line_px()).into_any_element()),
                 },
-                Block::Fields(rows) if !hidden => {
-                    Some(self.source_block(at, block, fields(rows, self.table_width, self.spacing)))
-                }
+                Block::Fields(rows) if !hidden => Some(self.source_block(
+                    at,
+                    block,
+                    fields(at, rows, self.table_width, self.spacing),
+                )),
                 Block::Embed(embed) if !hidden => {
                     let element = self.embed(at, embed, cx);
                     Some(
@@ -3351,7 +3375,8 @@ impl Draw {
         }
         let text = SharedString::from(words.text.clone());
         let styled = StyledText::new(text.clone()).with_runs(runs(words));
-        let mut words_part = words::Words::new(self.part(Part::Words(at)), text.clone(), styled);
+        let mut words_part =
+            words::Words::new(self.part(Part::Words(at)), text.clone(), styled, at);
         if let Some((presses, block)) = recording {
             words_part = words_part.source(presses, block.range.clone(), words.source.clone());
         }
@@ -3740,7 +3765,7 @@ impl Draw {
         let recorder = self.recorder(at);
         let mut block = v_flex().w_full().child(super::target(
             div().child(table::draw(
-                self.part(Part::Table(at)),
+                (self.part(Part::Table(at)), at),
                 table,
                 laid,
                 matched,
@@ -4333,12 +4358,14 @@ pub(super) fn field_row(row: &[String]) -> [String; 2] {
     [field, value]
 }
 
-fn fields(rows: &[Vec<String>], width: Option<Pixels>, spacing: Pixels) -> AnyElement {
+fn fields(at: usize, rows: &[Vec<String>], width: Option<Pixels>, spacing: Pixels) -> AnyElement {
     let c = colors();
     let available = width.unwrap_or(READER_MEASURE);
     let label = (available * 0.25).clamp(px(100.0), px(145.0));
     let value = (available - label - L).max(px(70.0));
     v_flex()
+        .relative()
+        .child(select::labels(at))
         .gap(spacing)
         .children(rows.iter().map(|row| {
             let [field, shown] = field_row(row);

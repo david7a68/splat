@@ -135,13 +135,22 @@ fn without_campaign(
         .flush()
         .scroll_ruled(&root.pages.lookup.jump.scroll(id))
         .find(&root.pages.lookup.jump.find, "Find in entry")
-        .child(crate::gui::pages::reader::entry::title_with_art(
-            &item.entry.name,
-            &index.result_detail(position),
-            Some(&item.entry),
-            cx,
-        ))
-        .child(scroll_closes_results(reader, cx))
+        .child(
+            kit::v_flex()
+                .relative()
+                .child(kit::markdown::select::entry(
+                    ("lookup-body", id.as_u128() as u64),
+                    Some(crate::lookup::NoteFile::of(&item.entry)),
+                ))
+                .child(crate::gui::pages::reader::entry::title_with_art(
+                    &item.entry.name,
+                    &index.result_detail(position),
+                    Some(&item.entry),
+                    cx,
+                ))
+                .child(scroll_closes_results(reader, cx))
+                .child(kit::markdown::select::end()),
+        )
         .into_any_element()
 }
 

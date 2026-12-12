@@ -387,7 +387,13 @@ pub(crate) fn render_reader(
     let mut column = kit::v_flex().w_full().pb(theme::L);
     // A link to several notes waits for the DM's choice, above the text.
     column = column.children(link_choices(root, host, index, cx));
-    column = column.child(title_line(root, host, item, index, campaign, cx));
+    column = column
+        .relative()
+        .child(kit::markdown::select::entry(
+            host.id(("world-entry", id.as_u128() as u64)),
+            Some(crate::lookup::NoteFile::of(&item.entry)),
+        ))
+        .child(title_line(root, host, item, index, campaign, cx));
     let log = log_field(root, host, item, index, campaign, cx);
     let editing = host.reader(root).editing(id, campaign);
     // While a field of the reader has the keyboard, Escape is the field's, not Lookup's. A
@@ -478,7 +484,9 @@ pub(crate) fn render_reader(
             )
         }));
     }
-    column.into_any_element()
+    column
+        .child(kit::markdown::select::end())
+        .into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]

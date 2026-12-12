@@ -874,7 +874,10 @@ fn written(
         crate::lookup::WrittenIn::Session(_) => "Open this session",
         crate::lookup::WrittenIn::Event(_) => "Open on the timeline",
     };
+    let owner = gpui::ElementId::Name(format!("lookup-written-{:?}", note.place).into());
     let mut column = kit::v_flex()
+        .relative()
+        .child(kit::markdown::select::entry(owner, None))
         .gap(XS)
         .child(kit::text(Type::Display, c.text, note.title.clone()))
         .child(kit::secondary_text(note.detail.clone()))
@@ -901,6 +904,6 @@ fn written(
     kit::Pane::new(("lookup-written", at))
         .flush()
         .scroll_ruled(&view.scroll)
-        .child(column.pr(S))
+        .child(column.pr(S).child(kit::markdown::select::end()))
         .into_any_element()
 }

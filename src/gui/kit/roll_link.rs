@@ -86,7 +86,7 @@ impl RenderOnce for RollNumber {
                     .border_b(HAIRLINE_WIDTH)
                     .border_color(c.accent.opacity(0.6))
                     .child({
-                        let shown = div().child(self.words.clone());
+                        let shown = div().child(super::markdown::select::label(self.words.clone()));
                         #[cfg(test)]
                         let shown = super::shown_text(shown, &self.words);
                         shown

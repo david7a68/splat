@@ -809,6 +809,7 @@ pub const EMPTY_HINT: &str = "Nothing written yet. Type [[ to link a note, or / 
 fn page_frame(focused: bool) -> Div {
     use crate::gui::theme::RADIUS_CONTROL;
     div()
+        .child(super::markdown::select::field())
         .relative()
         .flex()
         .items_center()
