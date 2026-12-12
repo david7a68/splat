@@ -8019,6 +8019,26 @@ fn a_heading_seat_takes_the_heading_type() {
             width(7)
         );
     });
+    // Opening a nested item's words or its marker must not turn its indent into code.
+    for words in [
+        "- Parent\n    - **iW** *words*",
+        "- Parent\n\t- **iW** *words*",
+    ] {
+        let start = words.find("iW").unwrap();
+        for caret in [start, words.rfind('-').unwrap()] {
+            pair.reset_note_at(&mut shell, words, caret);
+            shell.inspect(|cx| {
+                let x = |i| pair.note.bounds_at(start + i, cx).unwrap().left();
+                assert!(
+                    x(2) - x(1) > x(1) - x(0),
+                    "nested prose keeps its proportional face at {caret} in {words:?}"
+                );
+            });
+        }
+    }
+    let nested = "- The first job\n    - **Target:** the old mill.\n    - **Plan:** *speak with dead* could be a compromise.\n- The party rested.";
+    pair.reset_note_at(&mut shell, nested, nested.find("with").unwrap());
+    shell.capture("note-editor__nested-item__1200x800");
     let long = format!("One `{}` end", "iiii ".repeat(36));
     pair.reset_note_at(&mut shell, &long, long.len());
     shell.inspect(|cx| {
@@ -8475,14 +8495,13 @@ fn typing_cost_report() {
             }
             best
         };
-        let seat = {
-            shell.inspect(|cx| {
-                pair.note
-                    .model(cx, |model| model.view().unwrap().text.to_owned())
+        let styles = shell.inspect(|cx| {
+            pair.note.model(cx, |model| {
+                time(&|| {
+                    let (source, start) = model.style_source();
+                    let _ = crate::gui::kit::markdown_source::style_from(source, start);
+                })
             })
-        };
-        let styles = time(&|| {
-            let _ = crate::gui::kit::markdown_source::style(&seat);
         });
         let quiet = shell.frame_cost(10);
         println!(
