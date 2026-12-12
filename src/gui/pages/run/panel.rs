@@ -853,7 +853,10 @@ fn chip_key(run: &Run, row: usize, at: usize, chip: &rolls::Chip) -> String {
     let owner = &run.state.participants[row].key;
     let label = &chip.label;
     match chip.spell_occurrence {
-        Some(spell) => format!("{owner}-{}-{}-{}-{label}", spell.paragraph, spell.line, spell.item),
+        Some(spell) => format!(
+            "{owner}-{}-{}-{}-{label}",
+            spell.paragraph, spell.line, spell.item
+        ),
         None => format!("{owner}-{at}-{label}"),
     }
 }
