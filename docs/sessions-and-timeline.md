@@ -99,10 +99,15 @@ In Write, the note looks as it does in Read, line for line. Click a word, or
 move to it with the arrow keys, and its paragraph, heading or list item shows
 its Markdown in place, ready to edit. The arrow keys move through the whole
 note, and **Ctrl+Z** undoes edits across it. Click a task box to tick it.
-In a list, a task list or a quote, **Enter** starts the next line with the
-same marks: the next bullet or number, or an empty task box. Press **Enter**
-on an empty item to end the list; in a nested list, the item moves out one
-level. **Shift+Enter** adds a plain line break. Select words and press
+In a list, **Enter** starts the next item with a bullet, the next number
+or an empty task box. This also works after words in a later paragraph of
+an item. If the first bullet would turn the text above it into a heading,
+Splat adds a blank line before the list. Press **Enter** on an empty item
+to end the list. In a nested list, the item moves out one level.
+In a quote, **Enter** continues the quote. A blank quoted line keeps both
+paragraphs in the quote. Press **Enter** on an empty quote after a bullet
+to keep just the bullet.
+**Shift+Enter** adds a plain line break. Select words and press
 **Ctrl+B** to make them bold, or **Ctrl+I** for italics; press the key again
 to take the marks away. With nothing selected, the key adds a pair of marks
 to type between. Templates take the same keys.

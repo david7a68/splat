@@ -40,12 +40,13 @@ pub enum MarkdownKey {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Declared {
     /// Enter in a list item with words: the selection's words go, and a new item of the same
-    /// list at the same level starts at the edit's start, with the words after it; the items
-    /// after it in that list count one more.
+    /// list at the same level starts at the caret, with the words after it.
     NewItem,
     /// Enter in a quote: the selection's words go, and the quote's words go on on a new line
     /// at the edit's start.
     NewLine,
+    /// A blank line inside a quoted paragraph splits that paragraph in the same quote.
+    SplitQuote,
     /// Enter on an empty list item: the item goes; the items after it in its list count one
     /// less.
     ItemGone,
@@ -802,43 +803,84 @@ fn enter(reading: &Reading, selection: Range<usize>) -> Option<(Rewrite, Declare
     if selection.end > end || reading.verbatim(&selection) {
         return None;
     }
-    let (holder, marks) = reading.line_marks(start, false)?;
+    let first_marks = |i: usize| {
+        let at = reading.nodes[i].start;
+        reading.marks(i, &(line_start(words, at)..line_end(words, at)))
+    };
+    let paragraph = reading
+        .nodes
+        .iter()
+        .find(|p| p.kind == PARAGRAPH && p.start <= selection.start && p.end > start);
+    // A later paragraph takes its item's marks. A soft break in the first paragraph
+    // keeps the usual rule for the marks on the caret's line.
+    let continuation = paragraph.and_then(|p| {
+        let item = p.parent?;
+        let node = &reading.nodes[item];
+        (node.kind == ITEM && node.start < line_start(words, p.start)).then_some(item)
+    });
+    let (holder, marks) = if let Some(item) = continuation {
+        if words[start..selection.start].trim().is_empty() {
+            return None;
+        }
+        (item, first_marks(item)?)
+    } else {
+        reading.line_marks(start, false)?
+    };
     if selection.start < marks.end {
         return None;
     }
-    let item = reading.nodes[holder].kind == ITEM;
-    let empty = words[marks.end..selection.start].trim().is_empty()
-        && words[selection.end..end].trim().is_empty();
-    let parent = (empty && item)
-        .then(|| reading.parent_item(holder))
-        .flatten();
-    let rewrite: Rewrite = if empty {
-        let text = match parent {
-            Some(parent) => {
-                let at = reading.nodes[parent].start;
-                let lead = reading
-                    .marks(parent, &(line_start(words, at)..line_end(words, at)))?
-                    .lead;
-                let task = marks.task.as_ref().map_or("", |task| &words[task.clone()]);
-                format!("{lead}{task}")
-            }
-            None => String::new(),
+    let node = &reading.nodes[holder];
+    if continuation.is_none()
+        && words[marks.end..selection.start].trim().is_empty()
+        && words[selection.end..end].trim().is_empty()
+    {
+        let (text, declared) = if node.kind.quote() {
+            // Keep the item when the quote starts on its marker line.
+            let keep = reading.container_around(holder).is_some_and(|outer| {
+                reading.nodes[outer].kind == ITEM && reading.nodes[outer].start >= start
+            });
+            let prefix = if keep { &words[start..node.start] } else { "" };
+            (prefix.to_owned(), Declared::QuoteEnds)
+        } else if let Some(parent) = reading.parent_item(holder) {
+            let lead = first_marks(parent)?.lead;
+            let task = marks.task.as_ref().map_or("", |task| &words[task.clone()]);
+            (format!("{lead}{task}"), Declared::ItemOut)
+        } else {
+            (String::new(), Declared::ItemGone)
         };
         let caret = start + text.len();
-        (start..end, text, caret..caret)
+        return Some(((start..end, text, caret..caret), declared));
+    }
+
+    let declared = if node.kind == ITEM {
+        Declared::NewItem
+    } else if selection.end == end
+        && paragraph.is_some_and(|p| p.parent == Some(holder) && p.end > end)
+    {
+        Declared::SplitQuote
     } else {
-        let text = format!("\n{}", marks.next(words));
-        let caret = selection.start + text.len();
-        (selection.clone(), text, caret..caret)
+        Declared::NewLine
     };
-    let declared = match (empty, item, parent) {
-        (false, true, _) => Declared::NewItem,
-        (false, false, _) => Declared::NewLine,
-        (true, true, Some(_)) => Declared::ItemOut,
-        (true, true, None) => Declared::ItemGone,
-        (true, false, _) => Declared::QuoteEnds,
+    // An empty marker cannot interrupt a paragraph. Separate the list in the same
+    // edit so that a dash cannot turn the paragraph into a heading.
+    let next = marks.next(words);
+    let (from, text) = if node.kind == ITEM
+        && selection.start == marks.end
+        && marks.task.is_none()
+        && reading
+            .nodes
+            .iter()
+            .any(|p| p.kind == PARAGRAPH && p.parent.is_none() && p.reach == start)
+    {
+        (
+            start,
+            format!("\n{}\n{next}", &words[start..selection.start]),
+        )
+    } else {
+        (selection.start, format!("\n{next}"))
     };
-    Some((rewrite, declared))
+    let caret = from + text.len();
+    Some(((from..selection.end, text, caret..caret), declared))
 }
 
 /// Whether the selection starts in a list item: there Tab and Shift+Tab are the list's keys

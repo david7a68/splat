@@ -292,7 +292,18 @@ pub(crate) fn accepts_by(
     // The blocks after it: the same, their source moved by the edit; the next items of the
     // list the edit changes may count one more or one less.
     let moved = edited.end as isize - cut.end as isize;
-    let renumber = renumbering(declared, &a[first..], &old_sources[first..], &cut);
+    let item = match declared {
+        Declared::NewItem | Declared::ItemGone | Declared::ItemOut => {
+            list_item(a, old_sources, shift(selection.range().start))
+        }
+        _ => None,
+    };
+    let renumber = item.and_then(|p| match declared {
+        Declared::NewItem => Some((p.depth, 1)),
+        Declared::ItemGone => Some((p.depth, -1)),
+        Declared::ItemOut => Some((p.depth.checked_sub(1)?, 1)),
+        _ => None,
+    });
     let mut last = 0;
     while last < (a.len() - first).min(b.len() - first) {
         let (i, j) = (a.len() - 1 - last, b.len() - 1 - last);
@@ -348,12 +359,18 @@ pub(crate) fn accepts_by(
                         .is_some_and(|list| list.start <= x.start && x.end <= list.end)
             })
     };
+    // A blank quoted line pushes the second half of the caret's paragraph just past
+    // the original newline. Only that paragraph can start there.
+    let split = matches!(declared, Declared::SplitQuote);
     if !held_old
         .clone()
         .all(|at| holds(a, old_sources, at, &cut, &list_old))
-        || !held_new
-            .clone()
-            .all(|at| holds(b, new_sources, at, &edited, &list_new))
+        || !held_new.clone().all(|at| {
+            holds(b, new_sources, at, &edited, &list_new)
+                || (split
+                    && matches!(b[at], Block::Paragraph(_))
+                    && span(new_sources, at).is_some_and(|x| x.start == edited.end + 1))
+        })
     {
         return false;
     }
@@ -459,18 +476,30 @@ pub(crate) fn accepts_by(
             let at = place(&before, cut.start);
             before.insert(at, (Token::Char('\n', None), None));
         }
-        Declared::NewItem => {
-            let at = place(&before, cut.start);
-            let Some(Token::Para(item)) = before[..at]
+        Declared::SplitQuote => {
+            // The existing line break becomes a paragraph boundary. Keep the quote,
+            // the paragraph's appearance, and every word on both sides of the break.
+            // A hard break starts at the trailing spaces before the newline.
+            let at = place(
+                &before,
+                base[..cut.start].trim_end_matches([' ', '\t']).len(),
+            );
+            if !matches!(before.get(at), Some((Token::Char('\n', _), _))) {
+                return false;
+            }
+            let Some((Token::Para(para), _)) = before[..at]
                 .iter()
                 .rev()
-                .map(|(token, _)| token)
-                .find(|token| matches!(token, Token::Para(para) if para.lead.is_some()))
-                .cloned()
+                .find(|(token, _)| !matches!(token, Token::Char(..)))
             else {
                 return false;
             };
-            let Some(lead) = item.lead else {
+            before[at].0 = Token::Para(para.clone());
+        }
+        Declared::NewItem => {
+            let at = place(&before, shift(selection.range().start));
+            let Some(item) = item else { return false };
+            let Some(lead) = lead_of(item) else {
                 return false;
             };
             let new = Para {
@@ -479,7 +508,8 @@ pub(crate) fn accepts_by(
                     task: lead.task.map(|_| false),
                 }),
                 section_rule: false,
-                ..item
+                depth: item.depth,
+                size: item.size,
             };
             before.insert(at, (Token::Para(new), None));
         }
@@ -785,33 +815,26 @@ const fn inked(block: &Block) -> bool {
     )
 }
 
-/// The list whose next items the edit makes count one more or one less: their depth and by how
-/// much. `held` are the blocks from the first that the edit can hold, with their sources.
-fn renumbering(
-    declared: &Declared,
-    held: &[Block],
+/// The paragraph with the marker of the caret's item. A later paragraph has the
+/// same depth but no marker. Skip deeper items, even if they share the marker line.
+fn list_item<'a>(
+    blocks: &'a [Block],
     sources: &[Option<super::source::BlockSource>],
-    cut: &Range<usize>,
-) -> Option<(usize, i64)> {
-    let item = held.iter().zip(sources).find_map(|(block, source)| {
-        let source = source.as_ref()?;
-        match block {
-            Block::Paragraph(paragraph)
-                if paragraph.lead.is_some()
-                    && source.range.start.0 <= cut.end
-                    && source.range.end.0 >= cut.start =>
-            {
-                Some(paragraph.depth)
-            }
-            _ => None,
-        }
+    caret: usize,
+) -> Option<&'a Paragraph> {
+    let row = blocks.iter().zip(sources).rposition(|(block, source)| {
+        matches!(block, Block::Paragraph(_))
+            && source
+                .as_ref()
+                .is_some_and(|s| s.range.start.0 <= caret && caret <= s.range.end.0)
     })?;
-    match declared {
-        Declared::NewItem => Some((item, 1)),
-        Declared::ItemGone => Some((item, -1)),
-        Declared::ItemOut => Some((item.checked_sub(1)?, 1)),
+    let Block::Paragraph(here) = &blocks[row] else {
+        return None;
+    };
+    blocks[..=row].iter().rev().find_map(|block| match block {
+        Block::Paragraph(p) if p.depth == here.depth && p.lead.is_some() => Some(p.as_ref()),
         _ => None,
-    }
+    })
 }
 
 /// Whether `b` is `a` drawn the same but for its list number, `by` more, at `depth`.

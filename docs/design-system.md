@@ -3681,9 +3681,14 @@ moves the blocks below it.
   caret after the marks of a list item or quote, on a line with words, splits the line at the caret
   (a selection on the line goes first), and the new line starts with the same blanks and marks: the
   same bullet, the next number, an empty task box; it declares one new item in the same list at the
-  same level, with the words after the caret (a quote: a new line of the quote). On a line with
-  marks and no words, Enter takes the marks away (the item goes, or the quote ends before the line),
-  or a nested item moves out one level, to its parent item's marker (the item is one level out).
+  same level, with the words after the caret. After words in a later paragraph
+  of the item, Enter takes the marks from that item's first line. When the list starts directly
+  below a paragraph and the split leaves its first marker empty, Enter puts a blank line before
+  the list so the paragraph stays a paragraph. Enter in a quote continues the quote. A new blank
+  quoted line may split the paragraph at the caret into two paragraphs in the same quote.
+  On a line with marks and no words, Enter takes the marks away or moves a nested item out one
+  level to its parent item's marker. When an empty quote starts on an item's marker line, Enter
+  removes the quote and keeps the item.
   Everywhere else Enter is a plain line break, as Shift+Enter always is: in code (a fence not closed
   yet runs to the end of the note), a table, HTML or a comment, and wherever the Reader would show
   more than the declared change (a paragraph below that would become code, a list that would start
