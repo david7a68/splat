@@ -85,15 +85,25 @@ fn empty(
         .world_page
         .footer_plain(None, index, campaign, |_, _| {});
     let footer = footer::render(lines, cx);
+    use crate::world::page::Layout;
+    let (title, help) = match root.app.world_page.layout() {
+        Layout::Storylines => (
+            "Storylines",
+            "Choose New, then Storyline, or use Make storyline on a session task.",
+        ),
+        Layout::Reminders => (
+            "No reminders here",
+            "In a storyline, start a bullet under Reminders with a link to a place or person.",
+        ),
+        _ => (
+            "No note open",
+            "Choose one from the list, or make a new one.",
+        ),
+    };
     pane(
         "world-empty",
         footer,
-        kit::empty_state(
-            icons::WORLD,
-            "No note open",
-            "Choose one from the list, or make a new one.",
-            None::<AnyElement>,
-        ),
+        kit::empty_state(icons::WORLD, title, help, None::<AnyElement>),
     )
 }
 
@@ -157,11 +167,13 @@ fn new_form(
     let title = match kind {
         "npc" => "New NPC",
         "location" => "New location",
+        "storyline" => "New storyline",
         _ => "New note",
     };
     let label = match kind {
         "npc" => "Create NPC",
         "location" => "Create location",
+        "storyline" => "Create storyline",
         _ => "Create note",
     };
     let reason = name.trim().is_empty().then_some("Type a name first.");

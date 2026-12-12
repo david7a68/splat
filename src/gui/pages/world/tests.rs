@@ -5195,3 +5195,109 @@ fn world_continuity() {
         assert_eq!(std::fs::read(&third).unwrap(), original);
     }
 }
+
+#[test]
+fn storylines_keep_private_reminders_after_the_party_moves_on() {
+    for (width, height) in [(960, 1080), (1200, 800), (1920, 1080)] {
+        let mut shell = Shell::sized("storylines", Seed::Campaign, width as f32, height as f32);
+        let place = flat_entry(
+            &mut shell,
+            "Places/Court.md",
+            "Court",
+            "splat_type: location",
+            "A busy court.\n",
+        );
+        let file = "Storylines/The seal.md";
+        let story = flat_entry(
+            &mut shell,
+            file,
+            "The seal",
+            "splat_type: storyline\nsplat_status: pursuing",
+            "The party has a writ.\n\n## Party plan\n\nFind the clerk.\n\n## Reminders\n\n- [[Court]]: A clerk might warn the judge.\n\n## Log\n",
+        );
+        let path = shell.campaign().path.join(file);
+        shell.show_page(Page::World);
+        reload(&mut shell, Some(story));
+        shell.click("Storylines");
+        shell.settle();
+        assert_eq!(
+            shell.read_app(|a| a.world_page.selected()),
+            Some(story),
+            "the journal opens its first story"
+        );
+        shell.capture(&format!("storylines__01-journal__{width}x{height}"));
+        shell.click("Change status");
+        shell.capture(&format!("storylines__02-status__{width}x{height}"));
+        shell.click("Set aside");
+        until(&mut shell, "status changed", |root| {
+            root.app.lookup.index().is_some_and(|i| {
+                crate::world::status(&i.items[i.position(story).unwrap()].entry) == "set aside"
+            })
+        });
+        let before = std::fs::read_to_string(&path).unwrap();
+        shell.click("New ▾");
+        shell.capture(&format!("storylines__05-menu__{width}x{height}"));
+        shell.click("Storyline…");
+        shell.type_text("The debt");
+        shell.click("Create storyline");
+        until(&mut shell, "the new lead opens", |root| {
+            let Some(id) = root.app.world_page.selected() else {
+                return false;
+            };
+            root.app.lookup.index().is_some_and(|index| {
+                index.position(id).is_some_and(|at| {
+                    let note = &index.items[at];
+                    note.entry.name == "The debt"
+                        && crate::world::stories::is_story(note)
+                        && crate::world::status(&note.entry) == "lead"
+                        && note.entry.body.contains("## Reminders")
+                })
+            })
+        });
+        shell.capture(&format!("storylines__06-new-lead__{width}x{height}"));
+        shell.click("By place");
+        shell.settle();
+        assert_eq!(
+            shell.read_app(|a| a.world_page.selected()),
+            Some(place),
+            "setting aside does not suppress the cue"
+        );
+        shell.capture(&format!("storylines__03-place__{width}x{height}"));
+        shell.click("Record outcome for The seal");
+        shell.insert_text("The judge left.");
+        shell.capture(&format!("storylines__04-record__{width}x{height}"));
+        shell.press("enter");
+        shell.settle();
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            after.contains("The judge left. · [[Court]]") && !after.contains("might warn"),
+            "recorded outcome replaces the cue: {after}"
+        );
+        until(&mut shell, "the reminder leaves the place", |root| {
+            root.app
+                .lookup
+                .index()
+                .is_some_and(|i| i.stories.at(i.position(place).unwrap()).next().is_none())
+        });
+        shell.click("Undo add Log line");
+        shell.settle();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        until(&mut shell, "Undo restored the cue", |root| {
+            root.app
+                .lookup
+                .index()
+                .is_some_and(|i| i.stories.at(i.position(place).unwrap()).next().is_some())
+        });
+        shell.click("Record outcome for The seal");
+        shell.insert_text("An old answer.");
+        let outside = before.replace("might warn", "did warn");
+        std::fs::write(&path, &outside).unwrap();
+        shell.press("enter");
+        shell.settle();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            outside,
+            "a changed reminder stays intact"
+        );
+    }
+}

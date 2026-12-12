@@ -89,6 +89,7 @@ pub struct PlayedLine {
 #[derive(Default, Clone)]
 pub struct RelatedFacts {
     pub recent: Vec<PlayedLine>,
+    pub linked: Vec<PageFacts>,
     pub here: Vec<PageFacts>,
     pub residents: Vec<PageFacts>,
     /// Members by kind; the kind's title only when there are several kinds.
@@ -114,6 +115,18 @@ fn page_facts(index: &ContentIndex, position: usize) -> PageFacts {
 /// What is here, who is part of this, its history, and what other pages say about it, as data.
 pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     let mut facts = RelatedFacts::default();
+    if super::stories::is_story(item) {
+        let mut seen = std::collections::HashSet::new();
+        for target in item.lines.iter().flat_map(Line::link_targets) {
+            if let super::Go::Item(at, _) = index.follow(target, item)
+                && index.items[at].entry.id != item.entry.id
+                && super::is_world(&index.items[at])
+                && seen.insert(at)
+            {
+                facts.linked.push(page_facts(index, at));
+            }
+        }
+    }
     let here = index.inside(&item.entry);
     let mut listed: std::collections::HashSet<_> = here.iter().copied().collect();
     facts.here = here.iter().map(|&at| page_facts(index, at)).collect();

@@ -170,6 +170,7 @@ impl FieldValue {
 
 /// An open `Add to Log` field.
 pub struct LogFieldView {
+    pub reminder: Option<String>,
     /// `[[Session 1]], Day 2:` in the session's name, or none.
     pub stamp: Option<String>,
     pub words: String,
@@ -1158,6 +1159,10 @@ impl Reader {
         }
         let open = self.held.log_fields.get(&key)?;
         Some(LogFieldView {
+            reminder: match &open.source {
+                LogSource::Reminder(cue) => Some(cue.describe()),
+                _ => None,
+            },
             stamp: self
                 .line_stamp_of(key)
                 .map(|stamp| format!("{}:", plain_named_links(&stamp, index.session_names()))),

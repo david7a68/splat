@@ -122,6 +122,24 @@ pub(super) fn render(
             );
     } else {
         let link = index.link_to(at);
+        if crate::world::stories::is_story(item) && threads.on(id).is_empty() {
+            let label = format!("Add to {}", threads.label);
+            column = column.child(
+                kit::Button::quiet("world-thread-story", label)
+                    .line_start()
+                    .on_click(act(cx, move |root, _, index, _, _| {
+                        if root.app.sessions.change_thread(
+                            index,
+                            session,
+                            id,
+                            Edit::Add(link.clone()),
+                        ) {
+                            root.app.world_page.reload.add(Changed::Everything);
+                        }
+                    })),
+            );
+            return Some(column.into_any_element());
+        }
         column = column.child(
             kit::Button::quiet("world-thread-add", "Add thread…")
                 .line_start()

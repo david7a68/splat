@@ -3499,6 +3499,23 @@ impl NoteHandle {
         self.0.read(cx).read()
     }
 
+    pub(crate) fn story_title(
+        &self,
+        words: &str,
+        task: Range<usize>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        self.focus(window, cx);
+        self.0.update(cx, |state, cx| {
+            if state.note.composing(window, cx) {
+                return false;
+            }
+            state.dm(window, cx, |_, _, _| ());
+            state.story_title(words, task, cx)
+        })
+    }
+
     /// Open the editor's link picker at the caret or over a one-line selection.
     pub fn pick_link(&self, window: &mut Window, cx: &mut App) -> bool {
         self.focus(window, cx);

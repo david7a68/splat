@@ -43,6 +43,10 @@ impl NoteLink {
 pub enum Made {
     /// `Create “words”`: a plain World note of that name.
     Note(String),
+    Storyline {
+        name: String,
+        summary: String,
+    },
     /// `Save to World` on a rolled NPC.
     Npc(Generated),
 }

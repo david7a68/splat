@@ -168,6 +168,9 @@ impl Default for ListCache {
 /// The rows of checks, unreadable notes and repair drafts: few, so they are made each frame.
 fn small_rows(root: &mut SplatRoot, index: &ContentIndex) -> (Vec<Flat>, Vec<Flat>) {
     let page = &mut root.app.world_page;
+    if page.layout().stories() {
+        return (Vec::new(), Vec::new());
+    }
     let mut before = Vec::new();
     if page.search().trim().is_empty() {
         let shown = page.check_rows_shown();
@@ -226,6 +229,7 @@ pub(super) fn render(
     // words and no filter, their rows and the check rows change in place.
     let changed = root.pages.world.list.key.as_ref().and_then(|old| {
         let only_notes = old.layout == layout
+            && layout.stable_groups(index, old.generation)
             && old.branches == key.branches
             && old.search.trim().is_empty()
             && old.filter.is_empty()
@@ -317,6 +321,25 @@ pub(super) fn render(
         .map(|id| id.to_string());
     let keys = keys(rows.len()).start_at(open);
     let tools = match layout {
+        Layout::Storylines | Layout::Reminders => kit::Segmented::new(
+            "world-stories",
+            ["Journal", "By place"],
+            usize::from(layout == Layout::Reminders),
+        )
+        .small()
+        .on_select(kit::on_edit(cx, |root, at: &usize| {
+            if let Some(index) = root.app.lookup.index() {
+                root.app.world_page.show_stories(
+                    if *at == 0 {
+                        Layout::Storylines
+                    } else {
+                        Layout::Reminders
+                    },
+                    &index,
+                );
+            }
+        }))
+        .into_any_element(),
         Layout::Directory(scope) => {
             let mut bar = kit::wrapping_row().gap(theme::XS);
             if let Some(scope) = scope {

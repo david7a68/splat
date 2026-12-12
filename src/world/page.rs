@@ -317,6 +317,8 @@ pub enum Layout {
     Places,
     Types,
     Directory(Option<Scope>),
+    Storylines,
+    Reminders,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -341,7 +343,69 @@ fn on_tree(index: &ContentIndex, at: usize) -> bool {
 }
 
 impl Layout {
+    pub fn stories(self) -> bool {
+        matches!(self, Self::Storylines | Self::Reminders)
+    }
+
+    /// The ordinary World list can update a row in place. A story edit may move the
+    /// row to another status or change the set of people and places with reminders.
+    pub fn stable_groups(self, index: &ContentIndex, generation: u64) -> bool {
+        index.changed_since(generation).is_some_and(|changed| {
+            !self.stories()
+                || !changed
+                    .iter()
+                    .any(|&at| crate::world::stories::is_story(&index.items[at]))
+        })
+    }
+
     fn groups(self, index: &ContentIndex, search: &str, filter: &Filter) -> WorldGroups {
+        if self.stories() {
+            use splat::content::creature_filter::Facet;
+            let mut groups = WorldGroups::new();
+            if self == Self::Storylines {
+                let mut stories = Filter::default();
+                stories.toggle(Facet::WorldType, "Storyline");
+                for (at, _) in index
+                    .world_groups_filtered(search, &stories)
+                    .into_values()
+                    .flatten()
+                {
+                    let item = &index.items[at];
+                    if crate::world::stories::is_story(item)
+                        && index.world_facets_of(at).is_some_and(|f| filter.matches(f))
+                    {
+                        groups
+                            .entry(crate::world::stories::group(item))
+                            .or_default()
+                            .push((at, 0));
+                    }
+                }
+            } else {
+                let mut add = |at: usize| {
+                    let item = &index.items[at];
+                    if item.is_private() && crate::world::is_world(item) {
+                        groups
+                            .entry(index.world_group_key(at))
+                            .or_default()
+                            .push((at, 0));
+                    }
+                };
+                if search.is_empty() && filter.is_empty() {
+                    index.stories.places().for_each(add);
+                } else {
+                    for (at, _) in index
+                        .world_groups_filtered(search, filter)
+                        .into_values()
+                        .flatten()
+                    {
+                        if index.stories.at(at).next().is_some() {
+                            add(at);
+                        }
+                    }
+                }
+            }
+            return groups;
+        }
         if let Self::Directory(scope) = self {
             let contents = scope.map(|scope| index.contents(scope.place, scope.nested));
             let mut rows: Vec<_> = match &contents {
@@ -1047,7 +1111,7 @@ impl WorldPage {
                     && filter.is_empty()
                     && kept.search.is_empty()
                     && kept.filter.is_empty()
-                    && index.changed_since(kept.generation).is_some() =>
+                    && layout.stable_groups(index, kept.generation) =>
             {
                 kept.generation = generation;
                 kept.groups.clone()
@@ -1071,6 +1135,24 @@ impl WorldPage {
     pub fn layout(&self) -> Layout {
         self.list_view()
             .map_or(Layout::default(), |view| view.layout)
+    }
+
+    pub fn show_stories(&mut self, layout: Layout, index: &ContentIndex) {
+        self.set_search("");
+        self.set_filter(Filter::default());
+        self.show_list(layout);
+        let groups = self.groups(index);
+        let mut rows = groups
+            .values()
+            .flatten()
+            .map(|&(at, _)| index.items[at].entry.id);
+        if !rows.clone().any(|id| Some(id) == self.selected) {
+            if let Some(id) = rows.next() {
+                self.open_note(id);
+            } else {
+                self.selected = None;
+            }
+        }
     }
 
     pub fn show_list(&mut self, layout: Layout) {
@@ -1171,7 +1253,19 @@ impl WorldPage {
                 view.widened = Some(name);
             }
         }
-        let key = if self.layout() == Layout::Places
+        if self.layout().stories() {
+            let layout = if crate::world::stories::is_story(&index.items[position]) {
+                Layout::Storylines
+            } else if index.stories.at(position).next().is_some() {
+                Layout::Reminders
+            } else {
+                Layout::Places
+            };
+            self.show_list(layout);
+        }
+        let key = if self.layout() == Layout::Storylines {
+            crate::world::stories::group(&index.items[position])
+        } else if self.layout() == Layout::Places
             && self.search.trim().is_empty()
             && self.filter().is_empty()
             && on_tree(index, position)
@@ -1285,6 +1379,7 @@ impl WorldPage {
     /// The page has nothing at all: no note, no search, no form, no NPC and no error.
     pub fn is_empty(&mut self, index: &ContentIndex) -> bool {
         index.broken_world.is_empty()
+            && !self.layout().stories()
             && !matches!(self.layout(), Layout::Directory(Some(_)))
             && self.groups(index).is_empty()
             && self.search.trim().is_empty()
@@ -1949,6 +2044,19 @@ pub fn list_row(index: &ContentIndex, position: usize, depth: usize) -> ListRow 
     };
     let detail = if fault.is_some() {
         kept.clone()
+    } else if crate::world::stories::is_story(&index.items[position])
+        && !index.shares_name(position)
+    {
+        index.stories.targets(position).next().map_or_else(
+            || crate::world::status(entry).to_owned(),
+            |target| {
+                format!(
+                    "{} · {}",
+                    crate::world::status(entry),
+                    index.items[target].entry.name
+                )
+            },
+        )
     } else if entry.kind == "world" {
         if index.shares_name(position) {
             match crate::world::status(entry) {

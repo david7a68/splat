@@ -459,6 +459,24 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                     }
                 })),
         );
+        bottom = bottom.child(
+            kit::Button::quiet("outline-story", "Make storyline…")
+                .density(Density::Read)
+                .hint("Turn the unchecked task at the cursor into a linked World note")
+                .on_click(cx.listener(move |root, _, window, cx| {
+                    let opened = super::note::page_editor(root).is_some_and(|note| {
+                        let Some((s, h)) = root.app.sessions.gv_note_headings() else {
+                            return false;
+                        };
+                        s.revision == base
+                            && sessions::thread_at(&s.words, &h, note.caret(cx))
+                                .is_some_and(|range| note.story_title(&s.words, range, window, cx))
+                    });
+                    root.pages.sessions.planner.error =
+                        (!opened).then(|| "Put the cursor on an unchecked task first.".to_owned());
+                    cx.notify();
+                })),
+        );
     }
     let error = state.error.clone();
     if let Some(at) = at {
@@ -639,7 +657,8 @@ pub(crate) fn play_bar(
         && let Some((s, h)) = root.app.sessions.gv_note_headings()
     {
         let state = &mut root.pages.sessions.planner;
-        let at = state.outline(id, &s, &h).find(id, state.live.as_ref());
+        let model = state.outline(id, &s, &h);
+        let at = model.find(id, state.live.as_ref());
         let title = at.map_or_else(
             || "Choose scene".to_string(),
             |i| h.as_slice()[i].words.clone(),
@@ -703,6 +722,12 @@ pub(crate) fn play_bar(
                         root.app.sessions.gv_open_destination(to)
                     },
                 ));
+                let reminder = root.app.lookup.index().and_then(|index| {
+                    root.pages
+                        .world
+                        .scene
+                        .live(&index, s.revision, at, model.section(at), cx)
+                });
                 scene = Some(
                     div()
                         .h((window.viewport_size().height * 0.22).min(Density::Read.row() * 8.0))
@@ -710,7 +735,10 @@ pub(crate) fn play_bar(
                         .child(kit::scroll::scroll_column_with(
                             "live-reader",
                             &state.live_scroll,
-                            div().max_w(theme::READER_MEASURE).child(text),
+                            kit::v_flex()
+                                .max_w(theme::READER_MEASURE)
+                                .children(reminder)
+                                .child(text),
                         )),
                 );
             }

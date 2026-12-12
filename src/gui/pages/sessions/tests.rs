@@ -8097,3 +8097,98 @@ fn planner_and_play_keep_different_places() {
         );
     }
 }
+
+#[test]
+fn storylines_from_a_session_task_and_at_the_table() {
+    use crate::gui::pages::lookup::tests::{reload, world_entry};
+    for (width, height) in [(960, 1080), (1200, 800), (1920, 1080)] {
+        let mut shell = Shell::sized("story-prep", Seed::Campaign, width as f32, height as f32);
+        world_entry(&mut shell, "Places/Court.md", "Court", "location", "");
+        let story = world_entry(
+            &mut shell,
+            "Storylines/The seal.md",
+            "The seal",
+            "storyline",
+            "  status: resolved\n",
+        );
+        let path = shell.campaign().path.join("Storylines/The seal.md");
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str("\n## Reminders\n\n- [[Court]]: A clerk might warn the judge.\n- [[Court]]: Check the wax.\n");
+        std::fs::write(&path, &text).unwrap();
+        new_session_on_page(&mut shell, "The writ");
+        reload(&mut shell, story);
+        let original = "## Garden\n\nGo to [[Court]].\n\n## River\n\nNo clerk.\n\n## Open threads\n\n- [ ] Return the lantern to [[Court]].\n";
+        set_note(&mut shell, original);
+        shell.click("Scene outline");
+        shell.click("Note text");
+        shell.update(|root, window, cx| {
+            page_note_handle(root).set_caret(original.find("lantern").unwrap(), window, cx)
+        });
+        shell.settle();
+        shell.click("Make storyline…");
+        shell.type_text("A lantern");
+        shell.capture(&format!("story-prep__01-title__{width}x{height}"));
+        shell.press("enter");
+        shell.settle();
+        let now = note_words(&mut shell);
+        assert_eq!(
+            now,
+            original.replace("Return the lantern to [[Court]].", "[[A lantern]]"),
+            "only the task words become a link"
+        );
+        let file =
+            std::fs::read_to_string(shell.campaign().path.join("Storylines/A lantern.md")).unwrap();
+        let (_, body) = crate::sessions::split_note(&file).unwrap();
+        assert!(
+            body.trim_start()
+                .starts_with("# A lantern\n\nReturn the lantern to [[Court]].\n\n## Party plan"),
+            "the task belongs below the story's title: {body}"
+        );
+        shell.wait_until("created a typed story with the original words", |root| {
+            root.app.lookup.index().is_some_and(|i| {
+                let crate::world::Go::Item(at, _) = i.resolve_link("A lantern", None) else {
+                    return false;
+                };
+                crate::world::stories::is_story(&i.items[at])
+                    && i.items[at].entry.body.contains("Return the lantern")
+            })
+        });
+        shell.click("Garden");
+        shell.click("Play session");
+        shell.settle();
+        shell.expect_bounds(
+            "Record outcome for The seal",
+            "a resolved story can still prompt the DM",
+        );
+        shell.capture(&format!("story-prep__02-live__{width}x{height}"));
+        shell.click("Next · 1 of 2");
+        shell.click("Record outcome for The seal");
+        shell.expect_bounds("Log and clear", "the live prompt opens the Log in Lookup");
+        shell.insert_text("The seal is intact.");
+        shell.capture(&format!("story-prep__03-lookup__{width}x{height}"));
+        shell.press("enter");
+        shell.settle();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            saved.contains("The seal is intact. · [[Court]]")
+                && saved.contains("A clerk might warn")
+                && !saved.contains("Check the wax"),
+            "recording from play clears only the selected reminder: {saved}"
+        );
+        shell.wait_until("the other cue stays in play", |root| {
+            root.app
+                .lookup
+                .index()
+                .is_some_and(|i| i.items[i.position(story).unwrap()].reminders.len() == 1)
+        });
+        shell.settle();
+        shell.expect_bounds(
+            "id:story-record-0",
+            "the other cue is still in the live scene",
+        );
+        shell.click("id:play-current");
+        shell.click("River");
+        shell.expect_no_target("id:story-record-0", "changing scene clears the live prompt");
+        shell.expect_bounds("id:lookup-story-record-0", "Lookup keeps the story open");
+    }
+}

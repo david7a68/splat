@@ -19,6 +19,7 @@ mod footer;
 mod list;
 pub(crate) mod panes;
 pub(crate) mod reader;
+pub(crate) mod stories;
 #[cfg(test)]
 mod tests;
 mod threads;
@@ -32,6 +33,7 @@ const LIST_RANGE: std::ops::Range<f32> = 190.0..480.0;
 /// This area's GPUI-only state, kept in `root.pages.world`.
 #[derive(Default)]
 pub struct State {
+    pub(crate) scene: stories::Scene,
     /// The notes list's rows and their virtual list, rebuilt only when what they show changes.
     list: list::ListCache,
     threads: threads::Fields,
@@ -274,9 +276,10 @@ fn header(
         .child(
             kit::Segmented::new(
                 "world-view",
-                ["Outline", "Directory", "Open questions"],
+                ["Outline", "Directory", "Storylines", "Open questions"],
                 match (root.app.world_page.view(), root.app.world_page.layout()) {
-                    (View::Questions, _) => 2,
+                    (View::Questions, _) => 3,
+                    (_, Layout::Storylines | Layout::Reminders) => 2,
                     (_, Layout::Directory(_)) => 1,
                     _ => 0,
                 },
@@ -284,6 +287,11 @@ fn header(
             .on_select(kit::on_edit(cx, |root, at: &usize| match *at {
                 0 => root.app.world_page.show_list(Layout::Places),
                 1 => root.app.world_page.show_list(Layout::Directory(None)),
+                2 => {
+                    if let Some(index) = root.app.lookup.index() {
+                        root.app.world_page.show_stories(Layout::Storylines, &index)
+                    }
+                }
                 _ => root.app.world_page.press_check_row(View::Questions),
             })),
         )
@@ -353,7 +361,7 @@ fn header(
         .into_any_element()
 }
 
-/// `New ▾` and its choices (`Note…`, `NPC…`, `Location…`, `Generate NPC`). `…` marks a choice
+/// `New ▾` and its choices. `…` marks a choice
 /// that asks for a name first. Blocked while the notes load.
 fn new_menu(id: &'static str, loading: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
     let mut menu = kit::MenuButton::new(
@@ -367,6 +375,7 @@ fn new_menu(id: &'static str, loading: bool, cx: &mut Context<SplatRoot>) -> Any
         ("Note…", "note"),
         ("NPC…", "npc"),
         ("Location…", "location"),
+        ("Storyline…", "storyline"),
         ("Generate NPC", "generate"),
     ] {
         menu = menu.item(

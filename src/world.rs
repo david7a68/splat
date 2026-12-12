@@ -28,6 +28,8 @@ pub mod related;
 mod rename_file;
 #[path = "world/repair.rs"]
 pub mod repair;
+#[path = "world/stories.rs"]
+pub mod stories;
 #[path = "world/texts.rs"]
 pub mod texts;
 
@@ -1255,6 +1257,7 @@ pub struct WorldType(std::borrow::Cow<'static, str>);
 impl WorldType {
     /// A note with no type: it keeps no front matter.
     pub const NONE: Self = Self(std::borrow::Cow::Borrowed(""));
+    pub const STORYLINE: Self = Self(std::borrow::Cow::Borrowed("storyline"));
     pub const NPC: Self = Self(std::borrow::Cow::Borrowed("npc"));
     pub const LOCATION: Self = Self(std::borrow::Cow::Borrowed("location"));
 
@@ -1323,6 +1326,8 @@ fn entry_fields(id: Uuid, name: &str, kind: &WorldType) -> Vec<(&'static str, Va
     ];
     if *kind == WorldType::NPC {
         fields.push(("splat_status", "alive".into()));
+    } else if *kind == WorldType::STORYLINE {
+        fields.push(("splat_status", "lead".into()));
     }
     fields
 }
@@ -1345,7 +1350,11 @@ fn typed_text(
         return Ok(format!(
             "{}\n{}",
             frontmatter(id, name, kind)?,
-            new_body(name)
+            if *kind == WorldType::STORYLINE {
+                format!("{}{}", new_body(name), stories::TEMPLATE)
+            } else {
+                new_body(name)
+            }
         ));
     };
     let stamp = crate::hermetic::local_stamp();
@@ -1865,7 +1874,13 @@ pub fn create_placed(
             None => text,
         }
     };
-    if !details.is_empty() {
+    if !details.is_empty() && *kind == WorldType::STORYLINE {
+        // The source task becomes the summary, ahead of the campaign's own sections.
+        let (_, body) = sessions::split_note(&text).ok_or("Cannot find the storyline’s text.")?;
+        let titled = body.trim_start_matches(['\r', '\n']);
+        let end = titled.find('\n').unwrap_or(titled.len());
+        text.insert_str(text.len() - titled.len() + end, &format!("\n\n{details}"));
+    } else if !details.is_empty() {
         text.push('\n');
         text.push_str(details);
     }
@@ -3143,7 +3158,7 @@ impl ReaderStatus {
             // A duplicate note's read-only values have their own Status line.
             set
         } else {
-            set || status_unread(entry) || editing
+            set || status_unread(entry) || editing || stories::is_story(item)
         };
         if row { Self::Row } else { Self::KindLine }
     }
@@ -3508,9 +3523,16 @@ struct LogField {
     name: String,
     /// The words came from a done scene, so typing replaces them and Enter keeps them.
     select: bool,
-    /// The done scene's own session, which the Log line names: it came with the words, and
-    /// it stays with them.
-    scene_session: Option<SceneSession>,
+    source: LogSource,
+}
+
+/// A draft keeps its source until the DM clears the words or closes the composer.
+#[derive(Default)]
+enum LogSource {
+    #[default]
+    Manual,
+    Scene(SceneSession),
+    Reminder(stories::Reminder),
 }
 
 /// The session a done scene's Log line names: the session's id, and the link to its note as
@@ -3880,13 +3902,10 @@ impl Reader {
     /// writes. A field a scene of another session opened names that session alone: today's
     /// day is not that session's day.
     pub(crate) fn line_stamp_of(&self, key: LogKey) -> Option<String> {
-        let scene = self
-            .held
-            .log_fields
-            .get(&key)
-            .and_then(|field| field.scene_session.as_ref());
-        match scene {
-            Some(scene) if self.played.as_ref() != Some(&scene.link) => Some(scene.link.clone()),
+        match self.held.log_fields.get(&key).map(|field| &field.source) {
+            Some(LogSource::Scene(scene)) if self.played.as_ref() != Some(&scene.link) => {
+                Some(scene.link.clone())
+            }
             _ => self.line_stamp(),
         }
     }
@@ -3901,15 +3920,12 @@ impl Reader {
         words: &str,
         session: Option<SceneSession>,
     ) {
-        let fresh = self
-            .held
-            .log_fields
-            .get(&(campaign, id))
-            .is_none_or(|field| field.field.words.trim().is_empty());
-        self.open_log(campaign, id, name, words);
-        if fresh && let Some(field) = self.held.log_fields.get_mut(&(campaign, id)) {
-            field.scene_session = session;
-        }
+        self.start_log(
+            (campaign, id),
+            name,
+            words,
+            session.map_or(LogSource::Manual, LogSource::Scene),
+        );
     }
 
     /// The session notes were listed again (a rename, say): each open field's scene session
@@ -3917,11 +3933,11 @@ impl Reader {
     pub fn relink_log_sessions(&mut self, link: impl Fn(Uuid) -> Option<String>) {
         let keys: Vec<LogKey> = self.held.log_fields.keys().copied().collect();
         for key in keys {
-            if let Some(scene) = self
+            if let Some(LogSource::Scene(scene)) = self
                 .held
                 .log_fields
                 .get_mut(&key)
-                .and_then(|field| field.scene_session.as_mut())
+                .map(|field| &mut field.source)
                 && let Some(now) = link(scene.id)
             {
                 scene.link = now;
@@ -3933,13 +3949,34 @@ impl Reader {
     /// header's do. The field starts with `words`, selected, unless the DM already typed words
     /// there.
     pub fn open_log(&mut self, campaign: Uuid, id: Uuid, name: &str, words: &str) {
-        let open = self.held.log_fields.open((campaign, id));
+        self.start_log((campaign, id), name, words, LogSource::Manual);
+    }
+
+    fn start_log(&mut self, key: LogKey, name: &str, words: &str, source: LogSource) {
+        let open = self.held.log_fields.open(key);
         open.field.focus = true;
         name.clone_into(&mut open.name);
         if open.field.words.trim().is_empty() {
+            open.source = source;
             words.clone_into(&mut open.field.words);
             open.select = !words.is_empty();
         }
+    }
+
+    /// Reuse the Log composer, including its draft, session stamp, protected write and Undo.
+    pub fn open_reminder(&mut self, campaign: Uuid, item: &Item, reminder: stories::Reminder) {
+        let key = (campaign, item.entry.id);
+        if self
+            .held
+            .log_fields
+            .get(&key)
+            .is_some_and(|open| !open.field.words.trim().is_empty())
+        {
+            self.error =
+                Some("Finish or cancel the open Log line before recording a reminder.".into());
+            return;
+        }
+        self.start_log(key, &item.entry.name, "", LogSource::Reminder(reminder));
     }
 
     /// Offer the same short chooser to links opened outside the World page.
@@ -4253,7 +4290,15 @@ impl Reader {
                 campaign,
                 &item.entry.path,
                 Some(item.entry.id),
-                |before| Ok(lines::add_log(before, &line)),
+                |before| match self
+                    .held
+                    .log_fields
+                    .get(&(campaign.id, item.entry.id))
+                    .map(|field| &field.source)
+                {
+                    Some(LogSource::Reminder(reminder)) => reminder.record(before, &line),
+                    _ => Ok(lines::add_log(before, &line)),
+                },
             )?;
             written.change(
                 campaign.id,

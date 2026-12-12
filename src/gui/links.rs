@@ -169,6 +169,7 @@ fn plan(root: &SplatRoot, made: Made, context: LinkContext) -> Result<NewNote, S
     let (name, kind) = match &made {
         Made::Note(name) => (name.clone(), WorldType::from_words("")),
         Made::Npc(npc) => (npc.name.clone(), WorldType::NPC),
+        Made::Storyline { name, .. } => (name.clone(), WorldType::STORYLINE),
     };
     let relative = crate::world::planned_entry(&campaign, &name, &kind)?;
     let index = root.app.lookup.index();
@@ -188,6 +189,9 @@ fn make(root: &mut SplatRoot, new: &NewNote) -> Result<crate::world::MadeNote, S
     let made = match &new.made {
         Made::Note(name) => {
             crate::world::create_made(&campaign, name, &WorldType::from_words(""), "")?
+        }
+        Made::Storyline { name, summary } => {
+            crate::world::create_made(&campaign, name, &WorldType::STORYLINE, summary)?
         }
         Made::Npc(npc) => {
             crate::world::create_made(&campaign, &npc.name, &WorldType::NPC, &npc.details())?

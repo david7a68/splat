@@ -212,6 +212,24 @@ An entry has an optional last heading, `## Log`. Each line is one thing that hap
 - **Limit.** The field holds the current value, and the Log is a record. An edit to one does not
   change the other.
 
+### Storylines
+
+Use one World note with `splat_type: storyline`. Its `splat_status` starts at `lead`. The other
+suggested values are `pursuing`, `waiting`, `set aside` and `resolved`. A DM can use other words.
+Party plan and Waiting for are free text. Under Reminders, start each bullet with a link.
+
+```md
+## Reminders
+
+- [[Court]]: Ask whether the clerk warned the judge.
+- [[Halori]]: She still has the seal.
+```
+
+The first link names the trigger. A scene that links to Court shows the first prompt.
+The DM can write out the result. This replaces the bullet with a Log entry that names Court
+and contains only the DM's account of what happened. It does not copy the prompt.
+An old Log link cannot trigger another reminder. The note remains private to the DM.
+
 ## 6. Open questions and checks
 
 **Open questions.** An undecided fact is an unchecked task line on the page of its subject:

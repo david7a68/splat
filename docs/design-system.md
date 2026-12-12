@@ -2192,6 +2192,18 @@ types and immediate places in a wider list. **Only here** filters to the selecte
 **Include nested locations** includes its descendants. Search gives the matching alias, file path or
 line of prose. Both lists use the same filters and virtual rows.
 
+**Storylines** opens a **Journal** grouped by party status. **By place** lists the people and
+places with reminders. The story, its linked note and the current scene all offer **Record…**.
+**Linked notes** in Connections lists the World notes named in the story, once each.
+Show up to three reminders in a reader and one in a live scene. **More reminders** and **Next**
+reach the rest. **Log and clear** saves the DM's account and removes only the selected reminder.
+One Undo restores both changes. Changing the party's status leaves reminders alone.
+Under **Open threads**, a story without a task offers to add a link to the session in play.
+
+When editing a session, **Make storyline…** in the scene outline takes the unchecked task at
+the cursor. The DM gives the story a title. The task's words move to the story and a link
+takes their place. The task keeps its checkbox.
+
 The reader keeps the note in the centre. **Connections** sits to its right when there is room and
 follows the note in Directory or a narrow window. The DM can hide it. Here, Residents, Members,
 History and From other notes have separate sources. Recent play links to the session or Log that
@@ -2205,7 +2217,7 @@ write a decision and save it on that task. Each action has its own Undo. **Resol
 New typed entries, including generated NPCs, show the suggested place and **Clear place**.
 A held NPC keeps that choice. A plain note has no suggestion.
 
-The header's New menu lists `Note…`, `NPC…`, `Location…` and `Generate NPC`. `…` marks each choice that asks for a
+The header's New menu lists `Note…`, `NPC…`, `Location…`, `Storyline…` and `Generate NPC`. `…` marks each choice that asks for a
 name before it creates anything; Generate NPC makes its card at once, so it has no mark.
 
 Readers show the relative path, Edit in Obsidian and Show file for every note that the system reads as text. The path

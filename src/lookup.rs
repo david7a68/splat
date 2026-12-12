@@ -296,6 +296,7 @@ pub struct Item {
     /// A world entry's whole file text as the index read it: a hash, so a check can tell
     /// whether the file still holds the note on screen.
     source_text: Option<u64>,
+    pub reminders: Vec<world::stories::Reminder>,
     /// This item's version: new with each item made, so each load of the index. An item does
     /// not change once its index is shared (`Arc<ContentIndex>`), so what a reader makes of its
     /// words once is kept by this revision (`design::memo`).
@@ -629,6 +630,7 @@ pub struct ContentIndex {
     /// What the World notes still need (`world::checks`), made with the index on its own
     /// thread, so a page takes them with no work in proportion to the notes.
     world_checks: Arc<world::checks::Checks>,
+    pub stories: world::stories::Stories,
     /// Creatures' Spellcasting resolved through this index. The index never changes, so it
     /// keeps them until it is replaced.
     spell_cache: crate::library::spells::SpellCache,
@@ -1265,6 +1267,7 @@ fn entry_item(entry: Entry, from: ItemSource) -> Item {
             Vec::new()
         },
         source_text: None,
+        reminders: Vec::new(),
         entry,
     }
 }
@@ -1279,6 +1282,11 @@ fn finish_world_entry(
     session_names: &HashMap<String, String>,
 ) {
     item.source_text = text.map(text_hash);
+    if world::stories::is_story(item)
+        && let Some(text) = text
+    {
+        item.reminders = world::stories::read(text);
+    }
     item.entry.body =
         world::with_named_links_keeping_embeds(&item.entry.body, images, session_names).into();
 }
@@ -1310,6 +1318,7 @@ fn note_items(
         lower_body,
         lines: Vec::new(),
         source_text: None,
+        reminders: Vec::new(),
         revision: design::memo::Revised::new(()).revision(),
         reading: std::sync::OnceLock::new(),
         first_line: std::sync::OnceLock::new(),
@@ -1814,6 +1823,11 @@ impl ContentIndex {
         index.find_place_loops(&parents);
         index.world_lists = Arc::new(WorldLists::follow(before.map(Self::world_lists), &index));
         index.world_checks = Arc::new(world::checks::run(&index));
+        let mut stories = world::stories::Stories::default();
+        for &at in index.world_pages() {
+            stories.changed(&index, at);
+        }
+        index.stories = stories;
         index.files_seen = FilesSeen::around(stamps_before, &walk_stamps(modules, campaign));
         if let Some(previous) = before {
             previous.compare_link_targets(&mut index);
@@ -2029,6 +2043,7 @@ impl ContentIndex {
             generation: _,
             change: _,
             world_checks,
+            stories,
             world_lists,
             spell_cache: _,
             images,
@@ -2084,6 +2099,7 @@ impl ContentIndex {
             // The batch records its changed World positions after applying every edit.
             change: IndexChange::Everything,
             world_checks: Arc::clone(world_checks),
+            stories: stories.clone(),
             // Made from the notes' names, paths and types and the creatures' owners, which a
             // patch keeps (`identity`).
             world_lists: Arc::clone(world_lists),
@@ -2394,6 +2410,9 @@ impl ContentIndex {
         let mut checks = std::mem::take(&mut self.world_checks);
         Arc::make_mut(&mut checks).changed(self, at, &targets, &outgoing);
         self.world_checks = checks;
+        let mut stories = std::mem::take(&mut self.stories);
+        stories.changed(self, at);
+        self.stories = stories;
         for id in named.into_iter().filter(|_| event) {
             if !self
                 .position(id)
@@ -5719,6 +5738,7 @@ mod tests {
             world_choices,
             exact_names,
             world_checks,
+            stories,
         } = index;
         let link_problems: BTreeMap<usize, Option<&str>> = index
             .world
@@ -5854,6 +5874,7 @@ mod tests {
             ("world_counts", one(format!("{:?}", world_counts.choices()))),
             ("world_choices", one(format!("{:?}", world_choices))),
             ("world_checks", one(format!("{world_checks:?}"))),
+            ("stories", one(format!("{stories:?}"))),
             (
                 "exact_names",
                 one(format!("{:?}", exact_names.iter().collect::<BTreeSet<_>>())),
@@ -7502,6 +7523,7 @@ mod tests {
             lower_body,
             lines: Vec::new(),
             source_text: None,
+            reminders: Vec::new(),
             revision: design::memo::Revised::new(()).revision(),
             reading: std::sync::OnceLock::new(),
             first_line: std::sync::OnceLock::new(),

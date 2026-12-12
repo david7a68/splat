@@ -393,6 +393,12 @@ pub(crate) fn render_reader(
     );
     if let Some(log) = log {
         column = column.child(log);
+    } else if !editing
+        && let Some(shared) = root.app.lookup.index()
+        && shared.generation() == index.generation()
+        && !index.duplicate_world.contains_key(&item.entry.path)
+    {
+        column = column.children(super::stories::for_note(&shared, at, host, cx));
     }
     let facts = host.reader(root).body_facts(item, index, Some(campaign));
     // A value block that draws no row adds no gap: in World, the prose then starts where a
@@ -906,7 +912,11 @@ fn log_field(
         window.focus(&root.focus, cx);
     });
     let field = kit::TextField::new(host.id(("world-log", id.as_u128() as u64)), view.words)
-        .placeholder("Who heard what, and from whom?")
+        .placeholder(if view.reminder.is_some() {
+            "What happened?"
+        } else {
+            "Who heard what, and from whom?"
+        })
         .name(view.name)
         .focus_selected(view.select)
         .focus(view.focus && !view.select)
@@ -915,11 +925,18 @@ fn log_field(
         }))
         .on_enter(enter)
         .on_escape(escape);
-    let add = kit::Button::secondary(host.id("world-log-add"), "Add")
-        .density(theme::Density::Read)
-        .on_click(on_item(cx, host, id, |reader, item, _, campaign| {
-            reader.log_enter(item, campaign)
-        }));
+    let add = kit::Button::secondary(
+        host.id("world-log-add"),
+        if view.reminder.is_some() {
+            "Log and clear"
+        } else {
+            "Add"
+        },
+    )
+    .density(theme::Density::Read)
+    .on_click(on_item(cx, host, id, |reader, item, _, campaign| {
+        reader.log_enter(item, campaign)
+    }));
     let cancel = kit::Button::quiet(host.id("world-log-cancel"), "Cancel")
         .density(theme::Density::Read)
         .on_click(kit::clicked(cx, move |root| {
@@ -930,6 +947,9 @@ fn log_field(
             .gap(theme::S)
             .pt(theme::S)
             .max_w(theme::READER_MEASURE)
+            .when_some(view.reminder, |line, words| {
+                line.child(kit::secondary_text(format!("DM only · {words}")).w_full())
+            })
             .when_some(view.stamp, |line, stamp| {
                 line.child(kit::secondary_text(stamp))
             })
@@ -1193,6 +1213,44 @@ fn values(
                 }))
                 .into_any_element(),
         };
+        if key == "status" && crate::world::stories::is_story(item) && row.blocked.is_none() {
+            let mut menu = kit::MenuButton::new(
+                host.id("story-status"),
+                kit::Button::quiet(change_id(host, key, false), "Change")
+                    .name("Change status")
+                    .icon(icons::DOWN),
+            );
+            for stage in crate::world::stories::STAGES {
+                menu = menu.item(
+                    kit::MenuItem::new(stage)
+                        .checked(crate::world::status(&item.entry).eq_ignore_ascii_case(stage))
+                        .on_click(on_item(cx, host, id, move |page, item, index, campaign| {
+                            if crate::world::status(&item.entry).eq_ignore_ascii_case(stage) {
+                                return None;
+                            }
+                            page.press_change("status", item);
+                            page.set_status_text(&stage.to_lowercase());
+                            page.save_status(item, index, campaign)
+                        })),
+                );
+            }
+            menu = menu.item(kit::MenuItem::new("Other…").on_click(on_item(
+                cx,
+                host,
+                id,
+                |page, item, _, _| {
+                    page.press_change("status", item);
+                    None
+                },
+            )));
+            column = column.child(value_row(
+                "Party status",
+                value,
+                column_width,
+                Some(menu.into_any_element()),
+            ));
+            continue;
+        }
         let act = crate::world::model::ValueAct::Now;
         let change = kit::Button::quiet(change_id(host, key, false), act.word())
             .name(act.name(row.label))
@@ -1211,7 +1269,7 @@ fn values(
             column = column.child(place_chooser(host, item, index, column_width, cx));
         }
     }
-    if missing_place || missing_home {
+    if (missing_place || missing_home) && !crate::world::stories::is_story(item) {
         let mut line = kit::wrapping_row().gap(theme::S);
         for (key, word, show) in [
             ("in", "Set place", missing_place),
@@ -2096,6 +2154,7 @@ impl Connections {
     fn new(item: &Item, index: &ContentIndex) -> Self {
         let all = crate::world::related::related_facts(item, index);
         let count = [
+            all.linked.len(),
             all.here.len(),
             all.residents.len(),
             all.history.len(),
@@ -2128,6 +2187,7 @@ impl Connections {
         };
         let all = &self.all;
         let mut visible = crate::world::related::RelatedFacts {
+            linked: all.linked[slice(0, all.linked.len())].to_vec(),
             here: all.here[slice(0, all.here.len())].to_vec(),
             residents: all.residents[slice(0, all.residents.len())].to_vec(),
             history: all.history[slice(0, all.history.len())].to_vec(),
@@ -2234,6 +2294,12 @@ fn related(
                 row.child(kit::secondary_text(page.detail))
             })
     };
+    if !facts.linked.is_empty() {
+        column = column.child(kit::heading(kit::Heading::Section("Linked notes"), false));
+        for page in facts.linked {
+            column = column.child(page_row(cx, "world-linked", page));
+        }
+    }
     if !facts.here.is_empty() {
         column = column.child(kit::heading(kit::Heading::Section("Here"), false));
         for page in facts.here {

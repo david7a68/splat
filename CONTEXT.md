@@ -249,6 +249,14 @@ An unticked task line in a world note about a fact the DM has yet to decide. An 
 An unchecked task in the session's Open threads or Next time section. A link names a subject of the task.
 Carry over brings unfinished threads to the next session. Each session keeps its own copy.
 
+**Storyline**:
+A World note about a lead or a goal that can span sessions. Its status describes the party's
+intent. A session task can link to it. Completing the task leaves the storyline unchanged.
+
+**Storyline reminder**:
+A private prompt for the DM, linked to the person or place where it matters. It stays in the
+storyline until the DM removes it or records what happened, even if the party drops the goal.
+
 **Recent play**:
 Lines about a subject in session notes and World Logs. A line names its source. A link alone says nothing about who heard it.
 
