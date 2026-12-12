@@ -5,7 +5,8 @@
 Install Nix and devenv, then run `devenv shell`. If you use direnv, run
 `direnv allow` once. To launch the app, follow [Start Splat](../README.md#start-splat).
 
-`devenv.lock` pins the shell inputs. The shell uses Rust 1.95.0.
+`devenv.lock` pins the shell inputs. The shell uses Rust 1.100.0. GPUI's macros need
+`str::trim_prefix`, which first shipped in this version.
 `Cargo.lock` pins the application dependencies. The Linux shell provides the libraries that GPUI needs:
 fontconfig, FreeType, xkbcommon, Wayland, xcb and the Vulkan loader. It uses Nix Mesa for Vulkan and EGL,
 so the app can start on other Linux distributions.
@@ -131,12 +132,14 @@ keep their optimization level.
 
 The UI is GPUI:
 
-- `gpui` is `gpui-pre` 0.3.14, a crates.io snapshot of Zed's GPUI. `gpui_platform` is
-  `gpui-pre-platform` with the `wayland` and `x11` features. Tests add the `test-support` feature.
-- `gpui-component` 0.11 draws the hard widgets: text input and editor, scroll bars, resizable panels,
-  popovers, menus and virtual lists. Pages never call it directly. They call the kit (`src/gui/kit/`),
-  which wraps it in Splat's tokens.
-- Do not add `gpui` 0.2.x. Its `xattr` dependency does not build against the locked `libc`.
+- The app uses Zed's GPUI 0.3.0 from crates.io. `gpui_platform` enables Wayland and X11.
+  The tests enable `test-support` and use `gpui_renderer_wgpu` for the capture fonts.
+- GPUI Kit supplies `gpui-component` and `gpui-base`. The published 0.13.0 crates still use
+  the preview runtime, so both dependencies point to the same
+  [upstream migration](https://github.com/longbridge/gpui-kit/commit/8ee238fcef5ab071529a628fb5a506eb86111144).
+  Move them back to crates.io together when a release uses the same GPUI as the app.
+  Splat's kit (`src/gui/kit/`) wraps the text inputs, editor, scroll bars, resizable panels,
+  popovers, menus and virtual lists in Splat's tokens.
 
 `splat::run()` (`src/main.rs`) runs a command when there are arguments, takes the instance lock, then
 opens the GPUI app (`gui::run`). The code is in `src/gui/`:
