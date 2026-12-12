@@ -11,6 +11,46 @@ struct Suggestion {
     table: bool,
 }
 
+/// A prepared item, table result or live reward uses the same source resolution.
+/// Keep an explicit link even when its label also names another item.
+pub(in crate::gui::pages) fn reward(
+    id: ElementId,
+    line: &str,
+    catalog: Option<&Catalogue>,
+    cx: &mut Context<SplatRoot>,
+) -> Div {
+    let item = catalog.and_then(|catalog| catalog.item(line));
+    let link = item.map_or(line, |item| &item.link);
+    let target = loot_editor::single_target(link);
+    let label = target
+        .and_then(|_| loot_editor::shown(line))
+        .unwrap_or(line)
+        .to_owned();
+    let mut row = kit::h_flex().gap(S).flex_1().min_w_0();
+    if let Some(target) = target
+        && let Some(index) = kit::markdown::link_index_of(cx)
+        && let to @ Destination::Object { .. } = index.note_link(target, None)
+    {
+        let source = item.map(|item| item.source.clone());
+        row = row.child(
+            div().flex_1().min_w_0().child(
+                kit::Link::object(id, label.clone(), Some(to.clone()))
+                    .name(format!("Open {label} in Lookup"))
+                    .wrap()
+                    .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
+                        root.app.lookup.open_destination(&to);
+                    })),
+            ),
+        );
+        if let Some(source) = source {
+            row = row.child(kit::secondary_text(source).truncate());
+        }
+    } else {
+        row = row.child(kit::body_text(label));
+    }
+    row
+}
+
 impl List {
     pub(super) fn reward(
         &self,
@@ -19,36 +59,7 @@ impl List {
         catalog: &Catalogue,
         cx: &mut Context<SplatRoot>,
     ) -> Div {
-        let item = catalog.item(line);
-        let link = item.map_or(line, |item| &item.link);
-        let target = loot_editor::single_target(link);
-        let label = target
-            .and_then(|_| loot_editor::shown(line))
-            .unwrap_or(line)
-            .to_owned();
-        let mut row = kit::h_flex().gap(S).flex_1().min_w_0();
-        if let Some(target) = target
-            && let Some(index) = kit::markdown::link_index_of(cx)
-            && let to @ Destination::Object { .. } = index.note_link(target, None)
-        {
-            let source = item.map(|item| item.source.clone());
-            row = row.child(
-                div().flex_1().min_w_0().child(
-                    kit::Link::object(self.id(id), label.clone(), Some(to.clone()))
-                        .name(format!("Open {label} in Lookup"))
-                        .wrap()
-                        .on_click(kit::clicked(cx, move |root: &mut SplatRoot| {
-                            root.app.lookup.open_destination(&to);
-                        })),
-                ),
-            );
-            if let Some(source) = source {
-                row = row.child(kit::secondary_text(source).truncate());
-            }
-        } else {
-            row = row.child(kit::body_text(label));
-        }
-        row
+        reward(self.id(id), line, Some(catalog), cx)
     }
 
     fn suggestions(

@@ -1,6 +1,6 @@
 //! One compact loot list for the encounter and each creature. Only accepted lines
 //! go into the draft. A table preview and an item search belong to one list.
-mod items;
+pub(super) mod items;
 mod tables;
 
 use super::common::reason;

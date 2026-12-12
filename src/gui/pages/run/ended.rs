@@ -220,21 +220,10 @@ fn loot_line(
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
-    let words = splat_encounters_ui::loot_editor::shown(line)
-        .map(str::to_owned)
-        .unwrap_or_else(|| line.to_owned());
-    let item = match splat_encounters_ui::loot_editor::link_target(line) {
-        Some(target) => {
-            let target = target.to_owned();
-            kit::Link::new(id, words)
-                .wrap()
-                .on_click(kit::clicked(cx, move |root| {
-                    crate::markdown_view::send_note_link(&root.ctx, target.clone(), None);
-                }))
-                .into_any_element()
-        }
-        None => kit::body_text(words).into_any_element(),
-    };
+    let catalog = cx
+        .try_global::<kit::markdown::Host>()
+        .and_then(|host| splat_encounters_ui::loot_editor::catalogue(&host.0));
+    let item = crate::gui::pages::encounters::reward(id, line, catalog.as_deref(), cx);
     kit::flex_row()
         .flex_wrap()
         .items_baseline()

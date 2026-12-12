@@ -19,6 +19,7 @@ mod filter;
 mod group;
 mod list;
 mod loot;
+pub(super) use loot::items::reward;
 #[cfg(test)]
 pub(crate) mod tests;
 
