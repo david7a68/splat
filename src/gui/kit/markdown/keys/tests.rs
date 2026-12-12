@@ -79,37 +79,32 @@ fn shown(words: &str, selection: Range<usize>) -> String {
 /// The words and selection after `key`, shown; `None` when the key does nothing (its rule does
 /// not apply, or the Reader does not agree).
 fn press(key: MarkdownKey, before: &str) -> Option<String> {
-    let (mut words, selection) = marked(before);
-    let Replacement {
-        range,
-        text,
-        before: was,
-        after,
-    } = guarded(key, &words, selection.clone(), false)?.edit;
+    let (words, selection) = marked(before);
+    let (after, proposal) = apply(key, &words, selection.clone(), false)?;
     assert_eq!(
-        was.range(),
+        proposal.edit.before.range(),
         selection,
         "the edit states the selection before it"
     );
-    let source = words.clone();
-    words.replace_range(range.clone(), &text);
     if key == MarkdownKey::Enter
-        && let Err(fault) = reader_agrees(&source, selection, range, &text, &words)
+        && let Err(fault) = reader_agrees(&words, &proposal, &after)
     {
         return Some(format!("the Reader disagrees: {fault}"));
     }
-    Some(shown(&words, after.range()))
+    Some(shown(&after, proposal.edit.after.range()))
 }
 
 /// The Reader's list items (the line its marker is on, how deep in lists it is), and the
 /// kinds of the blocks that start before each byte, read from the parse here apart from the
 /// rule's own reading.
 struct Drawn {
+    caret_depth: usize,
     items: Vec<(usize, usize)>,
     blocks: Vec<(usize, pulldown_cmark::TagEnd)>,
 }
 
-fn drawn(words: &str) -> Drawn {
+fn drawn(words: &str, caret: usize) -> Drawn {
+    let mut caret_depth = 0;
     use pulldown_cmark::{Event, TagEnd};
     let line_of = |at: usize| words[..at].matches('\n').count();
     let mut items = Vec::new();
@@ -132,6 +127,9 @@ fn drawn(words: &str) -> Drawn {
                         .count();
                 if end == TagEnd::Item {
                     items.push((line_of(marker), lists));
+                    if marker < caret && caret <= range.end {
+                        caret_depth = lists;
+                    }
                 }
                 // A paragraph in an item is the item's: a loose list has one, a tight one none.
                 let in_item = open.last() == Some(&TagEnd::Item);
@@ -165,21 +163,22 @@ fn drawn(words: &str) -> Drawn {
             _ => {}
         }
     }
-    Drawn { items, blocks }
+    Drawn {
+        caret_depth,
+        items,
+        blocks,
+    }
 }
 
 /// Whether the Reader agrees with Enter's edit (`range` became `text`, the caret was at
 /// `selection`): the caret's line went on as one more item in the same list at the same depth
 /// (a quote line: the same items), or its empty item went (one item fewer, or one level out);
 /// and no block that starts before the caret's line changed kind.
-fn reader_agrees(
-    before: &str,
-    selection: Range<usize>,
-    range: Range<usize>,
-    text: &str,
-    after: &str,
-) -> Result<(), String> {
-    let (old, new) = (drawn(before), drawn(after));
+fn reader_agrees(before: &str, proposal: &Proposal, after: &str) -> Result<(), String> {
+    let Replacement { range, text, .. } = &proposal.edit;
+    let selection = proposal.edit.before.range();
+    let old = drawn(before, selection.start);
+    let new = drawn(after, proposal.edit.after.range().start);
     let start = line_start(before, selection.start);
     let line = before[..start].matches('\n').count();
     let earlier = |drawn: &Drawn| -> Vec<_> {
@@ -204,20 +203,35 @@ fn reader_agrees(
         .copied();
     let mut expected: Vec<(usize, usize)>;
     if let Some(new_line) = text.strip_prefix('\n') {
-        // The items below one line down; and with a list marker on the new line, one more item
-        // there, at the depth of the caret's line's item (a quote's marks alone: none).
+        // A separating blank moves the current item as well as those below it.
+        let (gap, new_line) = if let Some((prefix, next)) = new_line.split_once('\n') {
+            if range.start != start || prefix != &before[start..selection.start] {
+                return Err(format!(
+                    "the separator must preserve the item's prefix: {text:?}"
+                ));
+            }
+            (1, next)
+        } else {
+            (0, new_line)
+        };
         expected = old
             .items
             .iter()
-            .map(|&(at, depth)| (if at > line { at + 1 } else { at }, depth))
+            .map(|&(at, depth)| {
+                (
+                    at + usize::from(at > line) + gap * usize::from(at >= line),
+                    depth,
+                )
+            })
             .collect();
         if new_line.contains(|c: char| !matches!(c, ' ' | '\t' | '>')) {
-            let Some((_, depth)) = here else {
+            let depth = old.caret_depth;
+            if depth == 0 {
                 return Err(format!(
                     "a list marker on a line after no item: {before:?} → {after:?}"
                 ));
-            };
-            expected.push((line + 1, depth));
+            }
+            expected.push((line + 1 + gap, depth));
         }
         expected.sort_unstable();
         let mut got = new.items.clone();
@@ -228,13 +242,21 @@ fn reader_agrees(
             ));
         }
     } else {
-        if range != (start..line_end(before, selection.start)) {
+        if *range != (start..line_end(before, selection.start)) {
             return Err(format!(
                 "an empty line's Enter rewrites the line: {range:?}"
             ));
         }
         let mut got = new.items.clone();
         got.sort_unstable();
+        if matches!(proposal.declared, Declared::QuoteEnds) {
+            if new.items != old.items {
+                return Err(format!(
+                    "ending the quote changed its item: {before:?} → {after:?}"
+                ));
+            }
+            return Ok(());
+        }
         let mut others = old.items.clone();
         if let Some(position) = others.iter().position(|item| Some(*item) == here) {
             others.remove(position);
@@ -280,8 +302,12 @@ fn enter_goes_on_with_a_list_a_task_list_and_a_quote() {
         ("- [x] done‸", Some("- [x] done\n- [ ] ‸")),
         ("- [X] do‸ne", Some("- [X] do\n- [ ] ‸ne")),
         ("> quote‸", Some("> quote\n> ‸")),
-        // A new quote line in a paragraph would split it in two: the native break.
-        ("> a‸\n> b", None),
+        // A blank quoted line splits only the paragraph at the caret.
+        ("> a‸\n> b", Some("> a\n> ‸\n> b")),
+        ("> a  ‸\n> b", Some("> a  \n> ‸\n> b")),
+        ("> a\n> **b**‸\n> [c](camp.md)", Some("> a\n> **b**\n> ‸\n> [c](camp.md)")),
+        ("> > a‸\n> > b", Some("> > a\n> > ‸\n> > b")),
+        ("> a‸\nb", None),
         ("> # Title‸", Some("> # Title\n> ‸")),
         ("> - [ ] task‸", Some("> - [ ] task\n> - [ ] ‸")),
         ("> > deep‸", Some("> > deep\n> > ‸")),
@@ -323,9 +349,11 @@ fn enter_goes_on_with_a_list_a_task_list_and_a_quote() {
         ("- a\n  - b\n    - ‸", None),
         ("1. a\n   - ‸", None),
         ("Words\n- ‸", None),
-        // An empty item would turn the words above into a heading, or stay words.
-        ("Pond\n- ‸fish", None),
-        ("Pond\n1. ‸fish", None),
+        // Separate the list from the paragraph so the empty marker stays an item.
+        ("Pond\n- ‸fish", Some("Pond\n\n- \n- ‸fish")),
+        ("Pond\n1. ‸fish", Some("Pond\n\n1. \n2. ‸fish")),
+        ("Pond\n\n- ‸fish", Some("Pond\n\n- \n- ‸fish")),
+        ("Pond\n- f‸ish", Some("Pond\n- f\n- ‸ish")),
         // The new empty item would take the deeper list below out of its item.
         ("- - ash‸\n\n\t* fir", None),
         // A marker of ten digits is no marker to the Reader.
@@ -379,10 +407,18 @@ fn enter_goes_on_with_a_list_a_task_list_and_a_quote() {
         ("- Gate‸\n  ===", None),
         ("- Marked‸\n  [ford]: road.md\n\n[ford]", None),
         ("- Gate ‸# Tower", None),
-        ("- > ‸\n- next", None),
+        ("- > ‸\n- next", Some("- ‸\n- next")),
+        ("- > ‸", Some("- ‸")),
+        ("1. > ‸", Some("1. ‸")),
         ("- Write ‸```rust\n- Stone", None),
         ("> guard‸\n---", Some("> guard\n> ‸\n---")),
-        ("- First\n\n  second‸\n\n- End", None),
+        ("- First\n\n  second‸\n\n- End", Some("- First\n\n  second\n- ‸\n\n- End")),
+        ("- First\n\n  second‸", Some("- First\n\n  second\n- ‸")),
+        ("1. First\n\n   sec‸ond\n2. End", Some("1. First\n\n   sec\n2. ‸ond\n2. End")),
+        ("- [x] First\n\n  second‸", Some("- [x] First\n\n  second\n- [ ] ‸")),
+        ("- First\n  - Inner\n\n    second‸", Some("- First\n  - Inner\n\n    second\n  - ‸")),
+        ("- 1. child\n\n  parent‸", Some("- 1. child\n\n  parent\n- ‸")),
+        ("- First\n\n  ‸second", None),
         // The hard break's blanks stay at the line's end, where they draw nothing.
         ("- First  ‸\n  second", Some("- First  \n- ‸\n  second")),
         ("- ‸# Gate", None),
@@ -1168,19 +1204,24 @@ proptest! {
             if let Err(fault) = reader_oracle(&source, &proposal, &after) {
                 prop_assert!(false, "{}", fault);
             }
-            let Replacement { range, text, .. } = proposal.edit;
+            let Replacement { range, text, .. } = &proposal.edit;
             let (start, end) = (line_start(&source, at), line_end(&source, at));
             prop_assert!(start <= range.start && range.end <= end, "inside the caret's line");
             prop_assert_eq!(&after[..range.start], &source[..range.start], "no byte before the line changes");
             prop_assert_eq!(&after[range.start + text.len()..], &source[range.end..], "no byte after the line changes");
             if text.starts_with('\n') {
-                prop_assert_eq!(range.clone(), at..at, "A1 puts in a break at the caret");
+                if text.matches('\n').count() == 2 {
+                    prop_assert_eq!(range.clone(), start..at, "a blank before the marker and a break at the caret");
+                    prop_assert!(text.starts_with(&format!("\n{}\n", &source[start..at])), "the original marker stays");
+                } else {
+                    prop_assert_eq!(range.clone(), at..at, "A1 puts in a break at the caret");
+                }
             } else {
                 prop_assert_eq!(range.clone(), start..end, "A2 rewrites the caret's line");
             }
             let mark_end = range.start + text.len();
             prop_assert_eq!(caret, mark_end..mark_end, "the caret is after the marks Enter wrote");
-            if let Err(fault) = reader_agrees(&source, at..at, range, &text, &after) {
+            if let Err(fault) = reader_agrees(&source, &proposal, &after) {
                 prop_assert!(false, "{}", fault);
             }
         }

@@ -7046,14 +7046,34 @@ fn undo_goes_back_across_blocks() {
             !has_keyboard(&mut shell),
             "{which:?}: Tab outside a list moves the keyboard on"
         );
-        // The keys act where the Reader agrees (`markdown_keys` holds the full table): a tab
-        // indented list goes on; Enter in a fence not closed yet, or where an empty item would
-        // turn the words above into a heading, is the plain line break; Ctrl+B across two items
-        // does nothing.
+        // Both editors apply the whole Markdown edit in one step, even when Enter must
+        // separate the list from the paragraph above it.
+        for (before, after) in [
+            ("Pond\n- ‸fish", "Pond\n\n- \n- ‸fish"),
+            ("- First\n\n  second‸", "- First\n\n  second\n- ‸"),
+            ("- > ‸", "- ‸"),
+            ("> a‸\n> b", "> a\n> ‸\n> b"),
+        ] {
+            let state = |s: &str| (s.replace('‸', ""), at(s.find('‸').unwrap()), false);
+            let original = state(before);
+            pair.reset(&mut shell, which, &original.0, original.1.clone(), false);
+            shell.press("enter");
+            assert_eq!(
+                pair.state(&mut shell, which),
+                state(after),
+                "{which:?}: Enter on {before:?}"
+            );
+            shell.press("ctrl-z");
+            assert_eq!(
+                pair.state(&mut shell, which),
+                original,
+                "{which:?}: Undo on {after:?}"
+            );
+        }
+        // Enter in an unclosed fence is a plain break. Ctrl+B across two items does nothing.
         for (before, selected, key, after) in [
             ("- ash\n\t+ birch", "", "enter", "- ash\n\t+ birch\n\t+ "),
             ("- ```", "", "enter", "- ```\n"),
-            ("Pond\n- fish", "fish", "enter", "Pond\n- \nfish"),
             (
                 "- ash\n\t+ birch",
                 "ash\n\t+ birch",
