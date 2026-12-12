@@ -199,7 +199,8 @@ fn tile(
                         .text_color(c.text)
                         .truncate()
                         .child({
-                            let shown = div().child(view.name.clone());
+                            let shown =
+                                div().child(kit::markdown::select::label(view.name.clone()));
                             #[cfg(test)]
                             let shown = kit::shown_text(shown, &view.name);
                             shown

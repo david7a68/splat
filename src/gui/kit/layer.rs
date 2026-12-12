@@ -39,6 +39,7 @@ thread_local! {
 /// What is raised in one window. Only [`of`] and [`get`] reach it, through the window.
 #[derive(Default)]
 pub(super) struct Layers {
+    pub(super) selection: super::markdown::select::State,
     /// Its open menu, drop-down, popover or picker, and that layer's keys (`kit::menu`).
     pub(super) popup: super::menu::OpenPopup,
     /// The Escape of the dialog or full-window layer drawn in this frame (`kit::dialog`).

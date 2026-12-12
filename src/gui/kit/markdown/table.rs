@@ -391,7 +391,7 @@ pub(super) fn lay_out(
 
 /// The table, drawn from its layout. `matched` is the rolled row (0 is the header).
 pub(super) fn draw(
-    id: ElementId,
+    (id, at): (ElementId, usize),
     table: &Table,
     laid: &Laid,
     matched: Option<usize>,
@@ -557,7 +557,11 @@ pub(super) fn draw(
                         }),
                 )
                 .child(div().flex_1().min_w_0().ty(role).text_color(c.text).child({
-                    let shown = div().child(words.clone());
+                    let shown = div().child(super::select::cell(
+                        words.clone(),
+                        at,
+                        row * table.columns.len() + position,
+                    ));
                     #[cfg(test)]
                     let shown = super::super::shown_text(shown, &words);
                     shown
@@ -569,7 +573,11 @@ pub(super) fn draw(
             .ty(role)
             .text_color(c.text)
             .child({
-                let shown = div().child(words.clone());
+                let shown = div().child(super::select::cell(
+                    words.clone(),
+                    at,
+                    row * table.columns.len() + position,
+                ));
                 #[cfg(test)]
                 let shown = super::super::shown_text(shown, &words);
                 shown

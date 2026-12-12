@@ -59,10 +59,7 @@ pub(crate) enum Place {
 /// with no source of its own (the blanks after a short link, a link's icon) is left out of the
 /// words searched, so a phrase is found across it. O(the text).
 fn searched(text: &str, map: &super::source::Map, query: &Needle) -> Vec<Range<usize>> {
-    let added = |stretch: &super::source::Stretch| {
-        !stretch.exact && stretch.source.start == stretch.source.end
-    };
-    if !map.stretches.iter().any(added) {
+    if map.additions().next().is_none() {
         return query.matches(text, 0..text.len());
     }
     // The words without what was added, and for each of their bytes (and their end) its
@@ -76,9 +73,9 @@ fn searched(text: &str, map: &super::source::Map, query: &Needle) -> Vec<Range<u
             shown.extend(range);
         }
     };
-    for stretch in map.stretches.iter().filter(|stretch| added(stretch)) {
-        keep(at..stretch.shown.start, &mut words, &mut shown);
-        at = stretch.shown.end;
+    for added in map.additions() {
+        keep(at..added.start, &mut words, &mut shown);
+        at = added.end;
     }
     keep(at..text.len(), &mut words, &mut shown);
     shown.push(text.len());

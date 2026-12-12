@@ -36,7 +36,7 @@ pub fn as_written(ty: Type, color: Hsla, words: impl Into<SharedString>) -> Div 
     let element = div().ty(ty).text_color(color);
     #[cfg(test)]
     let element = super::shown_text(element, &words);
-    element.child(words)
+    element.child(super::markdown::select::label(words))
 }
 
 /// Words with each place the search's `terms` are in them marked, behind the words as a find
