@@ -13,8 +13,8 @@
 //! - each package's About note, and the packages that have an entry.
 //!
 //! A note's number is its place in `Loaded::notes`. The word and fact postings are in number
-//! order; the scope, section and kind postings are in the list's order, made again at a change
-//! from each note's kept place in one flat pass that reads no note.
+//! order. Scope, section and kind postings are in list order. Only an edit that changes
+//! a note’s position or scopes needs another pass over the kept places.
 //!
 //! [`LibraryIndex::find`] is the one search: it compares the sizes of the postings that can hold
 //! every match (the scope, the section, the filter's narrowest fact, the search's narrowest fact
@@ -35,6 +35,7 @@ use uuid::Uuid;
 thread_local! {
     /// How many notes a search tested, and how many an index build read: a test counts the
     /// work, not the time. [`note`] is the search's one way to read a note.
+    static PLACES_LISTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static NOTES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -127,7 +128,7 @@ impl ScopeNotes {
 
 /// Where a note is listed, kept for each note so that a change makes the scopes' postings again
 /// from these with no note read.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Place {
     section: Section,
     /// Its scopes: all, its owner's, and the campaign's uses when it can use it. None for a
@@ -366,14 +367,29 @@ impl LibraryIndex {
         let facets = loaded.facets();
         self.update_search(at, old, Some((note, facets[at].as_ref())));
         let key = order_key(note);
+        let place = Place::of(loaded, note);
+        // A text or fact edit keeps the list and its ranks. A search may still need new matches.
+        if self.keys.get(at) == Some(&key)
+            && self.places[at] == place
+            && also
+                .iter()
+                .all(|&other| self.places[other] == Place::of(loaded, &loaded.notes[other]))
+        {
+            if old.and_then(|(_, f)| f) != facets[at].as_ref() {
+                self.count(at, old.and_then(|(_, f)| f), false);
+                self.count(at, facets[at].as_ref(), true);
+            }
+            self.revision = crate::design::memo::Revised::new(()).revision();
+            return;
+        }
         if at < self.places.len() {
             self.count(at, old.and_then(|(_, facets)| facets), false);
             let row = self.rank[at] as usize;
             self.order.remove(row);
-            self.places[at] = Place::of(loaded, note);
+            self.places[at] = place;
             self.keys[at] = key;
         } else {
-            self.places.push(Place::of(loaded, note));
+            self.places.push(place);
             self.keys.push(key);
         }
         self.count(at, facets[at].as_ref(), true);
@@ -483,6 +499,8 @@ impl LibraryIndex {
         let mut sections: HashMap<Section, Vec<u32>> = HashMap::new();
         let (mut abouts, mut filled) = (HashMap::new(), HashSet::new());
         for &at in &self.order {
+            #[cfg(test)]
+            PLACES_LISTED.set(PLACES_LISTED.get() + 1);
             let place = &self.places[at as usize];
             sections.entry(place.section).or_default().push(at);
             if let Some((package, manifest, entry)) = place.package {
@@ -1110,11 +1128,15 @@ mod tests {
         assert_eq!(loaded.shared_paths(), fresh.shared_paths());
         let said = |l: &Loaded| {
             l.diagnostics()
-                .iter()
                 .map(|d| (d.file.clone(), d.text.clone()))
                 .collect::<Vec<_>>()
         };
         assert_eq!(said(loaded), said(&fresh));
+        assert_eq!(
+            loaded.subtitles(),
+            fresh.subtitles(),
+            "subtitles follow each edit"
+        );
         let (followed, new) = (loaded.index(), fresh.index());
         for &scope in scopes {
             assert_eq!(followed.total(scope), new.total(scope), "{scope:?} total");
@@ -1191,6 +1213,20 @@ mod tests {
         let mut huge = Filter::default();
         huge.toggle(Facet::Size, "Huge");
         let filters = [Filter::default(), forest, huge];
+        // An edit without a move must update an already visible subtitle. Later structural
+        // changes discard the cache, so compare immediately, before the mixed sequence.
+        let editable = loaded
+            .notes
+            .iter()
+            .position(|n| n.owner.editable() && n.entry.is_some() && !n.is_manifest())
+            .unwrap();
+        let _ = loaded.subtitles();
+        loaded.edit(editable, |note| {
+            let body = "# A different heading\n";
+            note.text = crate::design::memo::Revised::new(body.to_owned().into());
+            note.entry.as_mut().unwrap().body = body.into();
+        });
+        same_as_new(&loaded, &uses, &scopes, &filters);
         let mut templates: Vec<Entry> = FACTS.iter().map(|facts| creature("x", facts)).collect();
         templates.extend(["spell", "rule"].map(|kind| entry("x", kind)));
         let words = ["zephyr", "wolf", "winter", "ash", "Wolf"];
@@ -1453,6 +1489,48 @@ mod tests {
             let _ = index.section_counts(Scope::Uses);
             let _ = index.unreadable_counts(Scope::Builtin);
             assert_eq!(NOTES_READ.get(), 0, "a count reads no note");
+            // A body-only save with the list, subtitles and header already on screen.
+            use super::super::{LINKS_CHECKED, SUBTITLED, VALIDATED};
+            let lookup = Arc::new(crate::lookup::ContentIndex::default());
+            let edit = loaded
+                .notes
+                .iter()
+                .position(|note| {
+                    note.owner.editable() && note.entry.as_ref().is_some_and(|e| e.kind == "rule")
+                })
+                .unwrap();
+            loaded.refresh_diagnostics();
+            let _ = loaded.subtitles();
+            let before = loaded.issue_rows(Some(&lookup));
+            assert!(before.links.is_empty());
+            let visits = || {
+                [
+                    VALIDATED.replace(0),
+                    SUBTITLED.replace(0),
+                    LINKS_CHECKED.replace(0),
+                    PLACES_LISTED.replace(0),
+                ]
+            };
+            visits();
+            loaded.edit(edit, |note| {
+                let body = "# A different heading\n\nSee [[No such rule]].";
+                note.text = crate::design::memo::Revised::new(body.to_owned().into());
+                note.entry.as_mut().unwrap().body = body.into();
+            });
+            assert!(
+                loaded.subtitles()[edit].contains(super::super::HEADING_DIFFERS),
+                "the changed heading marks its row"
+            );
+            assert!(
+                loaded.has_problem(&loaded.notes[edit]),
+                "the changed heading marks its file"
+            );
+            let rows = loaded.issue_rows(Some(&lookup));
+            assert_eq!(rows.links.notes(), [(edit, 1)]);
+            assert_eq!(visits(), [1, 1, 1, 0], "one body edit at {count}");
+            let (link, _) = rows.links.iter().next().unwrap();
+            assert_eq!(loaded.issue_note(link, Some(&lookup)), Some(edit));
+            assert_eq!(visits(), [0; 4]);
             // A change of one note reads and splits into words only that note (its old and
             // new words), and the next search finds it under its new name, reading only it: the
             // index followed the change, and nothing is built again.

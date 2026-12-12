@@ -119,7 +119,7 @@ pub fn draft_repair_problem(
 /// Whose file a note is: its owner's kind and id. Settings check package and campaign UUIDs
 /// apart (`persistence.rs`), so a campaign and a package may share one: the kind is part of a
 /// file's identity (M-L0.4a). Every file key in the Library is a [`FileId`].
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub enum OwnerKey {
     #[default]
     Builtin,
@@ -1085,6 +1085,7 @@ fn rename_keys(note: &Note) -> impl Iterator<Item = RenameKey> + '_ {
 /// moves one note's uses at a time, so a change costs its own uses, never a read of every note.
 #[derive(Default)]
 pub struct UsersIndex {
+    body_links: std::collections::HashMap<String, std::collections::HashSet<usize>>,
     rename: std::collections::HashMap<RenameKey, std::collections::BTreeSet<usize>>,
     /// Only roots represented by loaded files take part in a rename.
     roots: std::collections::BTreeMap<PathBuf, usize>,
@@ -1132,6 +1133,25 @@ fn uses_of(note: &Note) -> Vec<(UseTarget, UseKind)> {
     uses
 }
 
+// A link can resolve as either an exact id or key, or a name without its .md suffix.
+fn body_targets(note: &Note) -> std::collections::HashSet<String> {
+    use content::links::LinkText;
+    let mut targets = std::collections::HashSet::new();
+    if note.owner.editable()
+        && !note.is_manifest()
+        && let Some(entry) = &note.entry
+    {
+        for target in crate::lookup::ContentIndex::body_links(&entry.body) {
+            let link = LinkText::of(&target);
+            targets.extend(link.lower());
+            if let Some(exact) = link.exact() {
+                targets.insert(exact.to_string());
+            }
+        }
+    }
+    targets
+}
+
 impl UsersIndex {
     fn new(notes: &[Note]) -> Self {
         let mut index = Self::default();
@@ -1158,6 +1178,9 @@ impl UsersIndex {
         }) {
             self.unread.insert(at);
         }
+        for target in body_targets(note) {
+            self.body_links.entry(target).or_default().insert(at);
+        }
         for (target, kind) in uses_of(note) {
             self.by.entry(target).or_default().insert((at, kind));
         }
@@ -1182,6 +1205,14 @@ impl UsersIndex {
             }
         }
         self.unread.remove(&at);
+        for target in body_targets(note) {
+            if let Some(sources) = self.body_links.get_mut(&target) {
+                sources.remove(&at);
+                if sources.is_empty() {
+                    self.body_links.remove(&target);
+                }
+            }
+        }
         for (target, kind) in uses_of(note) {
             if let Some(users) = self.by.get_mut(&target) {
                 users.remove(&(at, kind));
@@ -1213,37 +1244,19 @@ thread_local! {
     pub static DEPENDENT_NAMES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The load of the link index a scan used (`ContentIndex::generation`, never its address),
-/// and each listed entry's position and broken link count.
-type BrokenLinks = (Option<u64>, std::sync::Arc<IssueRows>);
+#[path = "problems.rs"]
+mod problems;
+use problems::BrokenLinks;
+pub use problems::{IssueLines, IssueLinks, IssueRows};
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    /// How many times the header's issue rows were made (tests only): a quiet frame makes none.
+    // Notes examined for diagnostics, subtitles and the header's link counts.
+    pub(super) static VALIDATED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static SUBTITLED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static LINKS_CHECKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// A quiet frame makes no new header rows.
     pub static ISSUE_ROWS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// The header's issue rows for one link index generation and one set of problems
-/// ([`Loaded::issue_rows`]): made once, so a quiet frame reads them and makes none.
-pub struct IssueRows {
-    /// These rows: a press of one of their links acts only while they are the Library's rows.
-    made: crate::design::memo::Revision,
-    /// Each listed note with broken links, and how many it has.
-    pub notes: Vec<(usize, usize)>,
-    /// The problems' words.
-    pub lines: std::sync::Arc<[String]>,
-    /// Each note with broken links (kept by a press across frames, so typed by its rows and
-    /// its layout), and its row's words.
-    pub links: std::sync::Arc<[(IssueLink, String)]>,
-    /// The files that need fixing: the problems', the broken links' and the duplicates'.
-    files: std::collections::HashSet<FileId>,
-}
-
-impl IssueRows {
-    /// How many files need fixing, with `extra` (an open draft's file that stopped reading).
-    pub fn files_to_fix(&self, extra: Option<&FileId>) -> usize {
-        self.files.len() + usize::from(extra.is_some_and(|file| !self.files.contains(file)))
-    }
 }
 
 /// A broken-link row of the issues menu, as its press keeps it: the rows it was drawn from and
@@ -1256,6 +1269,7 @@ pub struct IssueLink {
 }
 
 /// A problem the Library header counts, and the file it belongs to.
+#[derive(Clone)]
 pub struct Diagnostic {
     pub file: FileId,
     /// The menu line: the file (with its owner when another owner has the same path) and the problem.
@@ -1386,6 +1400,16 @@ impl Applied {
 }
 
 #[derive(Default)]
+struct Subtitles {
+    lines: Vec<String>,
+    /// Only built-ins need a source mark when an editable entry shares their name.
+    builtin: std::collections::HashMap<String, Vec<usize>>,
+    other: std::collections::HashMap<String, usize>,
+    /// The closest named subsection for a repeated imported heading.
+    context: std::collections::HashMap<usize, String>,
+}
+
+#[derive(Default)]
 pub struct Loaded {
     pub notes: Notes,
     /// Which note has which number now ([`NoteAt`]).
@@ -1396,11 +1420,12 @@ pub struct Loaded {
     load_errors: Vec<(FileId, String)>,
     /// The problems the header counts ([`Loaded::diagnostics`]), and the files they are of.
     /// `refresh_diagnostics` makes both at once.
-    diagnostics: Vec<Diagnostic>,
+    diagnostics: IssueLines,
+    problems_ready: bool,
     problem_files: std::collections::HashSet<FileId>,
     /// Files the header counts that have no message of their own: each file of a duplicate
     /// identity or key, whose row says `Same entry in two files`. The check names one side only.
-    duplicate_files: Vec<FileId>,
+    duplicate_files: std::collections::HashSet<FileId>,
     /// Files whose every counted problem is a link to an entry that cannot be found. Their row
     /// says `N broken links` once, with no second `Needs fixing` mark.
     pub link_faults_only: std::collections::HashSet<FileId>,
@@ -1415,7 +1440,7 @@ pub struct Loaded {
     /// The entries the DM chose for the active campaign, without the entries those choices
     /// need. Counts that say `chosen` count only these (round 26 FC2, FD4).
     pub chosen: Option<std::collections::HashSet<Uuid>>,
-    pub subtitles: std::sync::OnceLock<Vec<String>>,
+    subtitles: std::sync::OnceLock<Subtitles>,
     pub counts: std::sync::OnceLock<Vec<(Section, usize)>>,
     duplicate_ids: std::sync::OnceLock<std::collections::HashSet<Uuid>>,
     duplicates: std::sync::OnceLock<DuplicateIndex>,
@@ -1426,9 +1451,8 @@ pub struct Loaded {
     /// The list's index of these notes (`index::LibraryIndex`): made at its first read, and
     /// kept by [`Loaded::apply`].
     index: std::sync::OnceLock<index::LibraryIndex>,
-    /// Listed entries with a broken link, found against this link index. A new index, an edited
-    /// note ([`Loaded::apply`]) or a reload (a new `Loaded`) finds them again.
-    broken_links: std::sync::Mutex<Option<BrokenLinks>>,
+    /// Link counts by note, plus the notes edited since the header was drawn.
+    broken_links: std::sync::Mutex<BrokenLinks>,
     /// How many links a rename's offer would change, for its old and new names. A reload (a new
     /// `Loaded`) or an edited note ([`Loaded::apply`]) counts them again.
     rename_links: std::sync::Mutex<Option<((String, String), usize)>>,
@@ -1471,74 +1495,7 @@ impl Loaded {
         &self,
         index: &std::sync::Arc<crate::lookup::ContentIndex>,
     ) -> Vec<(usize, usize)> {
-        self.issue_rows(Some(index)).notes.clone()
-    }
-
-    /// The header's issue rows: the problems, the notes with broken links against `index`
-    /// (none without one) and the files to fix. Made once for each link index generation and
-    /// each set of notes and problems ([`Loaded::apply`] and `refresh_diagnostics` drop them).
-    pub fn issue_rows(
-        &self,
-        index: Option<&std::sync::Arc<crate::lookup::ContentIndex>>,
-    ) -> std::sync::Arc<IssueRows> {
-        let generation = index.map(|index| index.generation());
-        let mut cache = self
-            .broken_links
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((known, rows)) = cache.as_ref()
-            && *known == generation
-        {
-            return std::sync::Arc::clone(rows);
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        ISSUE_ROWS_MADE.with(|made| made.set(made.get() + 1));
-        let made = crate::design::memo::Revised::new(()).revision();
-        let notes: Vec<(usize, usize)> = index.map_or_else(Vec::new, |index| {
-            self.notes
-                .iter()
-                .enumerate()
-                .filter(|(_, note)| note.owner != Owner::Builtin && !note.is_manifest())
-                .filter_map(|(at, note)| {
-                    let entry = note.entry.as_ref()?;
-                    let count =
-                        index.broken_link_count(&entry.body, &crate::lookup::NoteFile::of(entry));
-                    (count > 0).then_some((at, count))
-                })
-                .collect()
-        });
-        let links = notes
-            .iter()
-            .map(|&(at, count)| {
-                (
-                    IssueLink {
-                        rows: made,
-                        note: self.note_at(at),
-                    },
-                    format!(
-                        "{}: {}",
-                        self.file_label(&self.notes[at]),
-                        crate::design::count(count, "broken link", "broken links")
-                    ),
-                )
-            })
-            .collect();
-        let files = self
-            .diagnostics
-            .iter()
-            .map(|d| d.file.clone())
-            .chain(notes.iter().map(|&(at, _)| Self::file_key(&self.notes[at])))
-            .chain(self.duplicate_files.iter().cloned())
-            .collect();
-        let rows = std::sync::Arc::new(IssueRows {
-            made,
-            lines: self.diagnostics.iter().map(|d| d.text.clone()).collect(),
-            links,
-            files,
-            notes,
-        });
-        *cache = Some((generation, std::sync::Arc::clone(&rows)));
-        rows
+        self.issue_rows(Some(index)).links.notes()
     }
 
     /// The note of an issues-menu row, while the rows it was drawn from are the rows for
@@ -1548,7 +1505,7 @@ impl Loaded {
         link: IssueLink,
         index: Option<&std::sync::Arc<crate::lookup::ContentIndex>>,
     ) -> Option<usize> {
-        (self.issue_rows(index).made == link.rows)
+        (self.issue_rows(index).links.made == link.rows)
             .then(|| self.at(link.note))
             .flatten()
     }
@@ -1899,160 +1856,6 @@ impl Loaded {
         matches.dedup();
         matches
     }
-    /// Checks all the loaded content as one, so that a reference can resolve to built-in
-    /// content or to another package. The check of one package alone cannot see those.
-    pub fn refresh_diagnostics(&mut self) {
-        // The header's rows name the problems: they are made again.
-        *self
-            .broken_links
-            .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        let shared = self.shared_paths();
-        // The check names a problem by entry path only. An entry whose path another owner shares
-        // is checked under a tag that names its note, so its problems stay with its own file.
-        let tagged: std::collections::HashMap<usize, Entry> = self
-            .notes
-            .iter()
-            .enumerate()
-            .filter(|(_, note)| shared.contains_key(&note.path))
-            .filter_map(|(at, note)| {
-                let mut entry = note.entry.clone()?;
-                entry.path = format!("{SHARED_PATH_TAG}{at}");
-                Some((at, entry))
-            })
-            .collect();
-        let entries: Vec<_> = self
-            .notes
-            .iter()
-            .enumerate()
-            .filter_map(|(at, n)| tagged.get(&at).or(n.entry.as_ref()))
-            // The SRD pages have no notes in the Library, but entries can refer to them.
-            .chain(content::builtin::entries())
-            .collect();
-        let report = content::validate_all(&entries);
-        let checks = report.errors.into_iter().chain(report.warnings);
-        let mut diagnostics: Vec<Diagnostic> = self
-            .load_errors
-            .iter()
-            .map(|(file, text)| Diagnostic {
-                file: file.clone(),
-                text: text.clone(),
-            })
-            .collect();
-        for check in checks {
-            // A path no other note shares has one note: the path index names it.
-            let at = match check.path.strip_prefix(SHARED_PATH_TAG) {
-                Some(at) => at.parse::<usize>().ok(),
-                None => self
-                    .duplicate_index()
-                    .paths
-                    .get(&check.path)
-                    .and_then(|notes| notes.first().copied()),
-            };
-            let note = at.and_then(|at| self.notes.get(at));
-            diagnostics.push(match note {
-                Some(note) => self.note_problem(note, &check.message),
-                None => Diagnostic {
-                    file: (OwnerKey::Builtin, check.path.clone()),
-                    text: format!("{}: {}", check.path, check.message),
-                },
-            });
-        }
-        for note in &self.notes {
-            if let Some(error) = &note.error {
-                diagnostics.push(self.note_problem(note, error));
-            }
-        }
-        for note in self
-            .notes
-            .iter()
-            .filter(|note| note.owner != Owner::Builtin)
-        {
-            if let Some(entry) = &note.entry {
-                for flag in &entry.flags {
-                    diagnostics.push(self.note_problem(note, &flag.message));
-                }
-                let faults = crate::roll_table::fault_count(&entry.body);
-                if faults > 0 {
-                    diagnostics.push(
-                        self.note_problem(
-                            note,
-                            &design::count(faults, "table fault", "table faults"),
-                        ),
-                    );
-                }
-            }
-            if let Some(entry) = &note.entry
-                && let Some((old, _)) = presentation::heading_fix(&note.text, entry)
-            {
-                diagnostics.push(self.note_problem(
-                    note,
-                    &format!(
-                        "The first heading says {old}, but the name is {}.",
-                        entry.name
-                    ),
-                ));
-            }
-        }
-        // Every file of a duplicate identity or key counts, as both rows are marked.
-        self.duplicate_files = (0..self.notes.len())
-            .filter(|&at| !self.duplicates(at).is_empty())
-            .map(|at| Self::file_key(&self.notes[at]))
-            .collect();
-        // A file whose problems are all links to missing entries: each problem is a reference
-        // that resolves to nothing, the way the check resolves them, and each such reference is
-        // a link in the file's own text, which its row counts as a broken link.
-        let ids: std::collections::HashSet<Uuid> = entries.iter().map(|entry| entry.id).collect();
-        let keys: std::collections::HashSet<&str> = entries
-            .iter()
-            .filter_map(|entry| entry.key.as_deref())
-            .collect();
-        self.link_faults_only = self
-            .notes
-            .iter()
-            .filter(|note| note.owner != Owner::Builtin)
-            .filter_map(|note| {
-                let entry = note.entry.as_ref()?;
-                // Unknown requirements are the note's own fault, which its flag names.
-                let content::Requirements::Known(references) = content::required_references(entry)
-                else {
-                    return None;
-                };
-                let unresolved: Vec<String> = references
-                    .into_iter()
-                    .filter_map(|reference| match reference {
-                        content::Reference::Id(id) => (!ids.contains(&id)).then(|| id.to_string()),
-                        content::Reference::Key(key) => {
-                            (!keys.contains(key.as_str())).then(|| key.to_lowercase())
-                        }
-                    })
-                    .collect();
-                if unresolved.is_empty() {
-                    return None;
-                }
-                let links = crate::world::links_in(&entry.body);
-                let file = Self::file_key(note);
-                let problems = diagnostics.iter().filter(|d| d.file == file).count();
-                (problems == unresolved.len()
-                    && unresolved.iter().all(|target| {
-                        links
-                            .iter()
-                            .any(|link| link.split('|').next().unwrap_or("").trim() == target)
-                    }))
-                .then_some(file)
-            })
-            .collect();
-        self.unreadable_counted = self.notes.iter().any(|note| {
-            note.entry.is_none()
-                && note.error.is_some()
-                && note.error.as_deref() != Some(crate::content_workspace::DELETED_MANIFEST)
-        });
-        self.problem_files = diagnostics.iter().map(|d| d.file.clone()).collect();
-        self.diagnostics = diagnostics;
-        // A row marks each file the header counts, so the rows follow the new problems.
-        self.subtitles.take();
-    }
-
     /// Paths that more than one note has, each with the owner names there. Built once per change
     /// of the notes.
     fn shared_paths(&self) -> &std::collections::HashMap<String, Vec<String>> {
@@ -2097,7 +1900,7 @@ impl Loaded {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn diagnostic_texts(&self) -> Vec<&str> {
-        self.diagnostics.iter().map(|d| d.text.as_str()).collect()
+        self.diagnostics.iter().map(String::as_str).collect()
     }
 
     /// True when the header counts a problem in this note's file.
@@ -2106,8 +1909,8 @@ impl Loaded {
     }
 
     /// The problems the header counts.
-    pub fn diagnostics(&self) -> &[Diagnostic] {
-        &self.diagnostics
+    pub fn diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
+        self.diagnostics.entries()
     }
 
     /// How many files the header counts: each file once, by owner and path, for a problem, a
@@ -2116,7 +1919,7 @@ impl Loaded {
     /// stopped reading.
     pub fn files_to_fix(&self, broken: &[(usize, usize)], extra: Option<&FileId>) -> usize {
         self.diagnostics
-            .iter()
+            .entries()
             .map(|d| (d.file.0, d.file.1.as_str()))
             .chain(broken.iter().map(|&(at, _)| {
                 let note = &self.notes[at];
@@ -2187,7 +1990,7 @@ impl Loaded {
     }
 
     pub fn subtitles(&self) -> &Vec<String> {
-        self.subtitles.get_or_init(|| self.build_subtitles())
+        &self.subtitles.get_or_init(|| self.make_subtitles()).lines
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn count(&self, section: Section) -> usize {
@@ -2213,10 +2016,8 @@ impl Loaded {
     }
     /// Applies one change to the notes, and makes every part kept with the notes follow it: the
     /// list's index (only the changed notes are read and split into words), the facets, the
-    /// duplicates and shared paths, and the problems. What is worked out the first time a page
-    /// asks (the row subtitles, broken links, dependents, spells) is dropped, to be worked out
-    /// again. One change a call: each change moves the order and the scope lists once, so a
-    /// batch would pay that for each of its changes.
+    /// duplicates, shared paths, problems, subtitles and link sources. Structural changes
+    /// can move rows or change how other entries resolve, and rebuild the affected indexes.
     pub fn apply(&mut self, change: NoteChange) -> Applied {
         if self.index.get().is_some() {
             // The index's Uses scope reads the duplicates.
@@ -2224,9 +2025,13 @@ impl Loaded {
         }
         let from = self.layout;
         let mut moves = Vec::new();
+        let mut edited = None;
         let note = match change {
             NoteChange::Edit(at, note) => {
                 let old = std::mem::replace(&mut self.notes.0[at], note);
+                edited = self
+                    .can_follow_problems(&old, at)
+                    .then(|| (at, old.name().to_lowercase()));
                 self.followed(at, Some(old));
                 Some(at)
             }
@@ -2247,7 +2052,17 @@ impl Loaded {
             }
         };
         self.drop_asked();
-        self.refresh_diagnostics();
+        if let Some((at, old_name)) = edited {
+            self.recheck(at);
+            self.patch_subtitles(at, old_name);
+            self.broken_links
+                .get_mut()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .dirty
+                .insert(at);
+        } else {
+            self.refresh_diagnostics();
+        }
         Applied {
             note,
             moves,
@@ -2484,14 +2299,11 @@ impl Loaded {
         }
         self.shared_paths.take();
         self.drop_asked();
+        self.refresh_diagnostics();
     }
 
     /// Drops what is worked out the first time a page asks: the next ask works it out again.
     fn drop_asked(&mut self) {
-        *self
-            .broken_links
-            .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         *self
             .rename_links
             .get_mut()
@@ -2501,7 +2313,6 @@ impl Loaded {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
         self.spells.clear();
-        self.subtitles.take();
         self.counts.take();
     }
 
@@ -2510,157 +2321,181 @@ impl Loaded {
     #[cfg(any(test, feature = "test-support"))]
     pub fn fixture_changed(&mut self) {
         self.drop_asked();
+        self.broken_links = Default::default();
+        self.problems_ready = false;
+        self.users.take();
+        self.subtitles.take();
         self.duplicate_ids.take();
         self.duplicates.take();
         self.facets.take();
         self.shared_paths.take();
         self.index.take();
     }
-    pub fn build_subtitles(&self) -> Vec<String> {
-        // The names a built-in entry shares with an entry of a package or the campaign (a copy
-        // that kept its name): there each row names its source, so the two rows differ.
-        let other_names: std::collections::HashSet<_> = self
-            .notes
-            .iter()
-            .filter(|note| note.owner != Owner::Builtin)
-            .map(|note| note.name().to_lowercase())
-            .collect();
-        let mut subtitles: Vec<_> = self
-            .notes
-            .iter()
-            .map(|note| {
-                let source = match &note.owner {
-                    Owner::Builtin => {
-                        BuiltinName::of(other_names.contains(&note.name().to_lowercase())).source()
-                    }
-                    Owner::Package(module) => Some(module.name.as_str()),
-                    Owner::Campaign(_) => Some("Campaign"),
-                };
-                let line = note.entry.as_ref().map_or_else(
-                    || {
-                        // A file the system will not read names its short cause, as World's
-                        // row does. Its owner line in the reader keeps `Cannot be read`. A file
-                        // that cannot be read is an error, so its mark has the error tone, as in
-                        // the reader and the header count.
-                        if let Some(fault) = &note.fault {
-                            return format!("{} {}", icons::ERROR, fault.cause());
-                        }
-                        let (_, line) =
-                            crate::content_workspace::repair_problem(&note.path, &note.text);
-                        format!(
-                            "{} {}",
-                            icons::ERROR,
-                            line.map_or_else(
-                                || "Cannot be read".to_owned(),
-                                |line| format!("Line {line}"),
-                            )
-                        )
-                    },
-                    presentation::subtitle,
-                );
-                // Round 25 AC2: each known repair cause is named on its own, after one mark,
-                // so a duplicate that also has a heading fault says both.
-                let mut causes = Vec::new();
-                if note
-                    .entry
-                    .as_ref()
-                    .is_some_and(|entry| self.duplicate_ids().contains(&entry.id))
-                {
-                    causes.push(SAME_ENTRY);
+    fn patch_subtitles(&mut self, at: usize, old: String) {
+        let Some(mut kept) = self.subtitles.take() else {
+            return;
+        };
+        let new = self.notes[at].name().to_lowercase();
+        if old != new {
+            if let Some(count) = kept.other.get_mut(&old) {
+                *count -= 1;
+                if *count == 0 {
+                    kept.other.remove(&old);
                 }
-                if note
-                    .entry
-                    .as_ref()
-                    .is_some_and(|entry| presentation::heading_fix(&note.text, entry).is_some())
-                {
-                    causes.push(HEADING_DIFFERS);
+            }
+            *kept.other.entry(new.clone()).or_default() += 1;
+            for name in [old, new] {
+                for &peer in kept.builtin.get(&name).into_iter().flatten() {
+                    kept.lines[peer] = self.subtitle(peer, &kept);
                 }
-                let line = if !causes.is_empty() {
-                    format!("{} {} · {line}", icons::WARN, causes.join(" · "))
-                } else if note.entry.as_ref().is_some_and(|entry| {
-                    // A table fault marks its row where the row is drawn.
-                    crate::roll_table::fault_count(&entry.body) == 0
-                }) && !note.is_manifest()
-                    && !line.contains(icons::WARN)
-                    && self.has_problem(note)
-                {
-                    // Every other fault the header counts in this file marks its row too.
-                    format!("{} {NEEDS_FIXING} · {line}", icons::WARN)
-                } else {
-                    line
-                };
-                let mut subtitle = presentation::list_subtitle(&line, source);
-                if let Owner::Package(module) = &note.owner
+            }
+        }
+        kept.lines[at] = self.subtitle(at, &kept);
+        let _ = self.subtitles.set(kept);
+    }
+
+    fn subtitle(&self, at: usize, kept: &Subtitles) -> String {
+        let note = &self.notes[at];
+        #[cfg(test)]
+        SUBTITLED.set(SUBTITLED.get() + 1);
+        let source = match &note.owner {
+            Owner::Builtin => {
+                BuiltinName::of(kept.other.contains_key(&note.name().to_lowercase())).source()
+            }
+            Owner::Package(module) => Some(module.name.as_str()),
+            Owner::Campaign(_) => Some("Campaign"),
+        };
+        let line = note.entry.as_ref().map_or_else(
+            || {
+                // A file the system will not read names its short cause, as World's
+                // row does. Its owner line in the reader keeps `Cannot be read`. A file
+                // that cannot be read is an error, so its mark has the error tone, as in
+                // the reader and the header count.
+                if let Some(fault) = &note.fault {
+                    return format!("{} {}", icons::ERROR, fault.cause());
+                }
+                let (_, line) = crate::content_workspace::repair_problem(&note.path, &note.text);
+                format!(
+                    "{} {}",
+                    icons::ERROR,
+                    line.map_or_else(
+                        || "Cannot be read".to_owned(),
+                        |line| format!("Line {line}"),
+                    )
+                )
+            },
+            presentation::subtitle,
+        );
+        // Round 25 AC2: each known repair cause is named on its own, after one mark,
+        // so a duplicate that also has a heading fault says both.
+        let mut causes = Vec::new();
+        if note
+            .entry
+            .as_ref()
+            .is_some_and(|entry| self.duplicate_ids().contains(&entry.id))
+        {
+            causes.push(SAME_ENTRY);
+        }
+        if note
+            .entry
+            .as_ref()
+            .is_some_and(|entry| presentation::heading_fix(&note.text, entry).is_some())
+        {
+            causes.push(HEADING_DIFFERS);
+        }
+        let line = if !causes.is_empty() {
+            format!("{} {} · {line}", icons::WARN, causes.join(" · "))
+        } else if note.entry.as_ref().is_some_and(|entry| {
+            // A table fault marks its row where the row is drawn.
+            crate::roll_table::fault_count(&entry.body) == 0
+        }) && !note.is_manifest()
+            && !line.contains(icons::WARN)
+            && self.has_problem(note)
+        {
+            // Every other fault the header counts in this file marks its row too.
+            format!("{} {NEEDS_FIXING} · {line}", icons::WARN)
+        } else {
+            line
+        };
+        let mut subtitle = presentation::list_subtitle(&line, source);
+        if let Owner::Package(module) = &note.owner
                     && self.owners.iter().any(|owner| matches!(owner, Owner::Package(other) if other.id != module.id && other.name == module.name))
                 { subtitle.push_str(&format!(" · {}/", note.owner.folder())); }
-                subtitle
-            })
-            .collect();
-        // Imported sections share a broad parent. Use the closest named subsection
-        // before a repeated heading, from the source spans, rather than a page number.
-        fn parent_of(note: &Note) -> &str {
-            note.entry
+        if let Some(context) = kept.context.get(&at)
+            && let Some(parent) = note
+                .entry
                 .as_ref()
-                .and_then(|entry| entry.fields.conversion_heading().parent)
-                .unwrap_or("")
-        }
-        let mut name_counts = std::collections::HashMap::new();
-        for note in &self.notes {
-            *name_counts
-                .entry((parent_of(note), note.name()))
-                .or_insert(0_usize) += 1;
-        }
-        for (i, note) in self.notes.iter().enumerate() {
-            let duplicates = name_counts[&(parent_of(note), note.name())];
-            if duplicates < 2 {
-                continue;
+                .and_then(|e| e.fields.conversion_heading().parent)
+        {
+            if parent.eq_ignore_ascii_case(note.name()) {
+                subtitle.push_str(&format!(" · {context}"));
+            } else {
+                subtitle =
+                    subtitle.replace(&format!(" · {parent}"), &format!(" · {parent} › {context}"));
             }
-            let Some(entry) = &note.entry else {
-                continue;
-            };
+        }
+        subtitle
+    }
+
+    pub fn build_subtitles(&self) -> Vec<String> {
+        self.make_subtitles().lines
+    }
+
+    fn make_subtitles(&self) -> Subtitles {
+        use std::collections::{BTreeMap, HashMap};
+        use std::ops::Bound::{Excluded, Unbounded};
+        let mut kept = Subtitles::default();
+        let mut headings = Vec::new();
+        let mut counts = HashMap::new();
+        for (at, note) in self.notes.iter().enumerate() {
+            let lower = note.name().to_lowercase();
+            if note.owner == Owner::Builtin {
+                kept.builtin.entry(lower).or_default().push(at);
+            } else {
+                *kept.other.entry(lower).or_default() += 1;
+            }
+            let Some(entry) = &note.entry else { continue };
             let heading = entry.fields.conversion_heading();
-            let parent = heading.parent;
-            let Some(first) = heading.first_line else {
+            let Some(parent) = heading.parent else {
                 continue;
             };
-            let context = self
-                .notes
-                .iter()
-                .filter(|other| other.owner == note.owner)
-                .filter_map(|other| {
-                    let heading = other.entry.as_ref()?.fields.conversion_heading();
-                    if heading.parent != parent
-                        || name_counts[&(parent_of(other), other.name())] > 1
-                    {
-                        return None;
-                    }
-                    let start = heading.first_line?;
-                    (if parent.is_some_and(|parent| parent.eq_ignore_ascii_case(note.name())) {
-                        start > first
-                    } else {
-                        start < first
-                    })
-                    .then_some((start, other.name()))
-                })
-                .min_by_key(|(start, _)| {
-                    if parent.is_some_and(|parent| parent.eq_ignore_ascii_case(note.name())) {
-                        *start
-                    } else {
-                        u64::MAX - *start
-                    }
-                });
-            if let Some((_, context)) = context
-                && let Some(parent) = parent
-            {
-                if parent.eq_ignore_ascii_case(note.name()) {
-                    subtitles[i].push_str(&format!(" · {context}"));
-                } else {
-                    subtitles[i] = subtitles[i]
-                        .replace(&format!(" · {parent}"), &format!(" · {parent} › {context}"));
-                }
+            *counts.entry((parent, note.name())).or_insert(0_usize) += 1;
+            if let Some(start) = heading.first_line {
+                headings.push((at, note.owner.key(), parent, note.name(), start));
             }
         }
-        subtitles
+        // A repeated heading takes the nearest unique heading in its source, in line order.
+        // Index these once. Looking through every note for each heading is quadratic.
+        let mut sections = HashMap::new();
+        for &(_, owner, parent, name, start) in &headings {
+            if counts[&(parent, name)] == 1 {
+                sections
+                    .entry((owner, parent))
+                    .or_insert_with(BTreeMap::new)
+                    .entry(start)
+                    .or_insert(name);
+            }
+        }
+        for (at, owner, parent, name, start) in headings {
+            if counts[&(parent, name)] < 2 {
+                continue;
+            }
+            let Some(lines) = sections.get(&(owner, parent)) else {
+                continue;
+            };
+            let context = if parent.eq_ignore_ascii_case(name) {
+                lines.range((Excluded(start), Unbounded)).next()
+            } else {
+                lines.range(..start).next_back()
+            };
+            if let Some((_, context)) = context {
+                kept.context.insert(at, (*context).to_owned());
+            }
+        }
+        kept.lines = (0..self.notes.len())
+            .map(|at| self.subtitle(at, &kept))
+            .collect();
+        kept
     }
 }
 

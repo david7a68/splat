@@ -29,6 +29,27 @@ use std::{
 };
 use uuid::Uuid;
 
+/// Writes since the last frame. Campaign Packages needs the roots, Lookup the files.
+#[derive(Default)]
+pub struct ContentChanges {
+    pub folders: std::collections::BTreeSet<PathBuf>,
+    pub lookup: crate::lookup::Changed,
+}
+
+impl ContentChanges {
+    fn reload(&mut self, folder: Option<PathBuf>) {
+        // Package links can change even when no campaign is open.
+        self.folders.extend(folder);
+        self.lookup = crate::lookup::Changed::Everything;
+    }
+
+    fn saved(&mut self, root: PathBuf, note: &Note) {
+        self.folders.insert(root);
+        self.lookup
+            .add(crate::lookup::Changed::file(note.owner.key(), &note.path));
+    }
+}
+
 struct SelectionUndo {
     campaign: Campaign,
     before: Vec<crate::content_workspace::PackageSelection>,
@@ -236,8 +257,7 @@ pub struct Library {
     /// read once as it opens (it reads every package from disk).
     unregister_users: Option<String>,
     new_place: Option<usize>,
-    /// A saved note's owner folder, so other pages can read it again.
-    pub content_changed: Option<PathBuf>,
+    pub content_changed: ContentChanges,
     /// A package's new name, for the registration.
     pub renamed: Option<(Uuid, String)>,
     /// The DM asked to go and add a campaign.
@@ -903,7 +923,7 @@ impl Library {
         self.form = false;
         self.stale = true;
         self.scope = Scope::All;
-        self.content_changed = Some(source.path.clone());
+        self.content_changed.reload(Some(source.path.clone()));
         Ok(())
     }
 
@@ -991,7 +1011,8 @@ impl Library {
         }) {
             let _ = self.kept.take_package_use();
         }
-        self.content_changed = Some(registered.copy.module.path.clone());
+        self.content_changed
+            .reload(Some(registered.copy.module.path.clone()));
         self.stale = true;
     }
 
@@ -1110,7 +1131,7 @@ impl Library {
             Ok(write) => {
                 self.kept.set_manifest(write);
                 self.stale = true;
-                self.content_changed = Some(module.path);
+                self.content_changed.reload(Some(module.path));
             }
             Err(error) => self.error = Some(error.into()),
         }
@@ -1136,7 +1157,7 @@ impl Library {
                 self.kept.set_package_use(undo);
                 self.stale = true;
                 self.reconcile_registrations(campaigns);
-                self.content_changed = Some(campaign.path);
+                self.content_changed.reload(Some(campaign.path));
             }
             Err(error) => self.error = Some(error.into()),
         }
@@ -1156,7 +1177,7 @@ impl Library {
             ),
         ));
         self.stale = true;
-        self.content_changed = Some(root);
+        self.content_changed.reload(Some(root));
         Ok(())
     }
 
@@ -1268,7 +1289,7 @@ impl Library {
         });
         let _ = self.draft.replace(after);
         self.stale = true;
-        self.content_changed = Some(root);
+        self.content_changed.reload(Some(root));
         Ok(())
     }
 
@@ -1280,7 +1301,7 @@ impl Library {
         )]
         write_note(&undo.root, &undo.path, Some(&undo.after), &undo.before)?;
         self.stale = true;
-        self.content_changed = Some(undo.root.clone());
+        self.content_changed.reload(Some(undo.root.clone()));
         if let Some(index) = self.selected() {
             let loaded = self.loaded.as_mut().unwrap();
             let note = &loaded.notes[index];
@@ -2005,7 +2026,8 @@ impl Library {
                     old: offer.old,
                     new: offer.new,
                 });
-                self.content_changed = campaigns.active_campaign().map(|campaign| campaign.path);
+                self.content_changed
+                    .reload(campaigns.active_campaign().map(|campaign| campaign.path));
             }
             Err(error) => self.error = Some(error.into()),
         }
@@ -2049,7 +2071,7 @@ impl Library {
                         edits,
                         blocked: false,
                     });
-                    self.content_changed = Some(campaign.path);
+                    self.content_changed.reload(Some(campaign.path));
                     self.stale = true;
                     self.reconcile_registrations(campaigns);
                 }
@@ -2157,12 +2179,14 @@ impl Library {
             new,
         });
         self.stale = true;
-        self.content_changed = campaigns.active_campaign().map(|campaign| campaign.path);
+        self.content_changed
+            .reload(campaigns.active_campaign().map(|campaign| campaign.path));
     }
 
     /// The source change's Undo worked.
     fn rosters_undone(&mut self, campaigns: &Campaigns) {
-        self.content_changed = campaigns.active_campaign().map(|campaign| campaign.path);
+        self.content_changed
+            .reload(campaigns.active_campaign().map(|campaign| campaign.path));
         self.stale = true;
         self.reconcile_registrations(campaigns);
     }
@@ -2448,7 +2472,7 @@ impl Library {
                 self.matches = None;
                 self.just_saved = true;
                 self.save_failure = None;
-                self.content_changed = Some(root);
+                self.content_changed.saved(root, &l.notes[i]);
                 self.error = None;
                 // Written: the repair it was opened for is done. A failed Save keeps it.
                 self.repair_link = None;
@@ -2509,7 +2533,7 @@ impl Library {
                 let path = undo.campaign.path.clone();
                 let _ = self.kept.take_package_use();
                 self.stale = true;
-                self.content_changed = Some(path);
+                self.content_changed.reload(Some(path));
             }
             Err(NotUndone::Changed) => {
                 let _ = self.kept.take_package_use();
@@ -2537,7 +2561,7 @@ impl Library {
             Ok(unsynced) => {
                 let _ = self.kept.take_made(at);
                 self.stale = true;
-                self.content_changed = folder;
+                self.content_changed.reload(folder);
                 if let Some(words) = unsynced {
                     self.error = Some(words.into());
                 }
@@ -2581,7 +2605,7 @@ impl Library {
             self.kept
                 .set_deleted((path, removed.into_undo(), words, name, campaign_id, file));
             self.stale = true;
-            self.content_changed = Some(campaign_path);
+            self.content_changed.reload(Some(campaign_path));
         }
     }
 
@@ -2602,7 +2626,8 @@ impl Library {
                 let _ = self.kept.take_deleted(at);
                 self.open_after_load = Some(file);
                 self.stale = true;
-                self.content_changed = path.parent().map(Path::to_path_buf);
+                self.content_changed
+                    .reload(path.parent().map(Path::to_path_buf));
             }
             Written::Refused(Refusal::Exists | Refusal::Changed) => {
                 let _ = self.kept.take_deleted(at);
@@ -2659,7 +2684,7 @@ impl Library {
                 ));
                 self.stale = true;
                 self.reconcile_registrations(campaigns);
-                self.content_changed = Some(campaign.path);
+                self.content_changed.reload(Some(campaign.path));
             }
             Err(error) => self.error = Some(error.into()),
         }
@@ -2673,7 +2698,7 @@ impl Library {
         };
         match write.undo() {
             Ok(root) => {
-                self.content_changed = Some(root);
+                self.content_changed.reload(Some(root));
                 let _ = self.kept.take_manifest();
                 self.stale = true;
             }
@@ -3040,7 +3065,7 @@ mod tests {
         );
         // A row's press acts only while its rows stand: after a change of the notes (here, an
         // edit that could fix its links), a press drawn before it opens nothing.
-        let (link, _) = first.links[0].clone();
+        let (link, _) = first.links.iter().next().unwrap();
         drop((first, second));
         let edited = library.loaded.as_ref().unwrap().notes.len() - 1;
         library.loaded.as_mut().unwrap().edit(edited, |_| {});
@@ -3054,8 +3079,10 @@ mod tests {
             .header(&Campaigns::default(), Some(&other), true)
             .issues
             .expect("the header has issues")
-            .links[0]
-            .clone();
+            .links
+            .iter()
+            .next()
+            .unwrap();
         library.open_broken(link, Some(&other));
         assert!(
             library.selected().is_some(),
@@ -3139,7 +3166,6 @@ mod tests {
         // The check's problem goes to Ember Coast's file only, and its row names the owner.
         let unresolved: Vec<_> = loaded
             .diagnostics()
-            .iter()
             .filter(|d| d.text.contains("nowhere:items/gone"))
             .collect();
         assert_eq!(unresolved.len(), 1, "{:?}", loaded.diagnostic_texts());
@@ -3713,6 +3739,22 @@ mod tests {
             .get(&owner)
             .expect("the renamed entry owns the result");
         assert_eq!(result.value().edits.files(), 1);
+        let ticket = result.ticket_for_caller_test();
+        let edited = std::mem::take(&mut library.content_changed).lookup;
+        library.press_footer(
+            Press {
+                id: LibraryPress::UndoLinks,
+                ticket: Some(ticket),
+            },
+            &ctx,
+            &mut campaigns,
+        );
+        use crate::lookup::Changed::Everything;
+        assert_eq!(
+            (edited, library.content_changed.lookup),
+            (Everything, Everything),
+            "a package link edit and its Undo refresh Lookup even without a campaign"
+        );
     }
 
     #[test]
@@ -4113,7 +4155,6 @@ mod tests {
         let wolf_files: Vec<FileId> = wolves.iter().map(|(_, n)| Loaded::file_key(n)).collect();
         let named = loaded
             .diagnostics()
-            .iter()
             .filter(|d| wolf_files.contains(&d.file))
             .map(|d| &d.file)
             .collect::<std::collections::HashSet<_>>()
@@ -4121,7 +4162,6 @@ mod tests {
         assert!(named < 2, "fixture: the check names one Wolf file only");
         let counted: std::collections::HashSet<&FileId> = loaded
             .diagnostics()
-            .iter()
             .map(|d| &d.file)
             .chain(&wolf_files)
             .collect();

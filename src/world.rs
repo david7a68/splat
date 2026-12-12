@@ -313,11 +313,13 @@ fn transcript_name(path: &Path) -> Option<String> {
 /// The plain note at `path` as a scan reads it: None for a file that is not one (an image, a
 /// Splat file, a recording's other files). The one reading of a plain note, for the scan of the
 /// campaign and for one changed file (`ContentIndex::followed`).
+/// A scan skips non-notes before opening a file. A patch parses the bytes it already stamped.
 pub(crate) fn plain_note(
     root: &Path,
     sessions_folder: &Path,
     path: &Path,
     before: Option<&ContentIndex>,
+    read: impl FnOnce() -> Option<String>,
 ) -> Option<PlainNote> {
     let file_name = path
         .file_name()
@@ -336,9 +338,7 @@ pub(crate) fn plain_note(
     } else {
         None
     };
-    let Ok(text) = fs::read_to_string(path) else {
-        return None;
-    };
+    let text = read()?;
     let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
     let (front, body) =
         sessions::split_note(&text).map_or((None, text.as_str()), |(f, b)| (Some(f), b));
@@ -425,7 +425,9 @@ pub(crate) fn scan_after(
             continue;
         }
         scan.notes
-            .extend(plain_note(root, sessions_folder, &path, before));
+            .extend(plain_note(root, sessions_folder, &path, before, || {
+                fs::read_to_string(&path).ok()
+            }));
     }
     scan
 }
@@ -1491,9 +1493,9 @@ impl NoteFault {
 /// these records, so they never disagree and nothing that grows with the notes runs each frame.
 #[derive(Clone, Debug, Default)]
 pub struct NoteFaults {
-    by_position: HashMap<usize, NoteFault>,
+    by_position: imbl::HashMap<usize, NoteFault>,
     /// The notes with a fault, in the World list's order: the count's menu.
-    listed: Vec<usize>,
+    listed: imbl::OrdMap<usize, usize>,
     /// Every World note in the list, for the header's note count.
     notes: usize,
     /// Each listed note's row in the World list, so one note's changed fault goes to its place
@@ -1511,7 +1513,7 @@ impl NoteFaults {
             faults.notes += 1;
             if let Some(fault) = NoteFault::of(at, index) {
                 faults.by_position.insert(at, fault);
-                faults.listed.push(at);
+                faults.listed.insert(faults.notes - 1, at);
             }
         }
         faults.rows = std::sync::Arc::new(rows);
@@ -1524,16 +1526,13 @@ impl NoteFaults {
         let Some(&row) = self.rows.get(&at) else {
             return;
         };
-        self.listed.retain(|&listed| listed != at);
         match NoteFault::of(at, index) {
             Some(fault) => {
                 self.by_position.insert(at, fault);
-                let place = self
-                    .listed
-                    .partition_point(|listed| self.rows[listed] < row);
-                self.listed.insert(place, at);
+                self.listed.insert(row, at);
             }
             None => {
+                self.listed.remove(&row);
                 self.by_position.remove(&at);
             }
         }
@@ -1545,8 +1544,8 @@ impl NoteFaults {
     }
 
     /// The notes with a fault, in list order.
-    pub fn listed(&self) -> &[usize] {
-        &self.listed
+    pub fn listed(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
+        self.listed.values().copied()
     }
 
     /// How many World notes the list holds.
@@ -5192,7 +5191,7 @@ mod tests {
         );
         assert_eq!(fault_of(plain), None);
         // The menu lists exactly the notes with a record, so the count is their number.
-        let listed: Vec<_> = faults.listed().to_vec();
+        let listed: Vec<_> = faults.listed().collect();
         assert!(listed.iter().all(|&at| faults.of_note(at).is_some()));
         for at in index.world_groups("").values().flatten().map(|(at, _)| *at) {
             assert_eq!(faults.of_note(at).is_some(), listed.contains(&at), "{at}");

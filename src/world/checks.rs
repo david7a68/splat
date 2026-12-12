@@ -2,13 +2,18 @@
 //! fact has no home or has two. Every check only reads. See `docs/design/world-data.md`.
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
 use crate::lookup::{ContentIndex, Item};
-use std::collections::{BTreeMap, BTreeSet};
+use imbl::{OrdMap, OrdSet};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// A sentence this long, said on two pages, is a copy and not a chance.
 const SENTENCE_WORDS: usize = 8;
 
 /// What one page still needs, and the heading to open it at.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
     pub page: usize,
     pub heading: Option<String>,
@@ -17,26 +22,70 @@ pub struct Found {
     pub open_box: Option<(usize, String)>,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+/// Lines in page order. A change replaces one group, keeping the other pages shared.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Findings {
+    pages: OrdMap<usize, Arc<Vec<Found>>>,
+    count: usize,
+}
+
+impl Findings {
+    pub fn groups(&self) -> impl ExactSizeIterator<Item = &[Found]> {
+        self.pages.values().map(|lines| lines.as_slice())
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Found> {
+        self.groups().flatten()
+    }
+
+    pub fn len(&self) -> usize {
+        self.count
+    }
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    fn replace(&mut self, at: usize, lines: Vec<Found>) {
+        if let Some(old) = self.pages.remove(&at) {
+            self.count -= old.len();
+        }
+        if !lines.is_empty() {
+            self.count += lines.len();
+            self.pages.insert(at, Arc::new(lines));
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Checks {
-    /// Each unticked task line, in page order.
-    pub questions: Vec<Found>,
-    /// A link with no page: its name, how many lines want it, and the pages that do.
-    pub wanted: Vec<(String, usize, Vec<usize>)>,
-    /// Entries that do not start with a paragraph.
-    pub no_summary: Vec<usize>,
-    /// Entries that show on no other page: no line names them, they name no entry, nothing is
-    /// in them or part of them, and they are in nothing and part of nothing.
-    pub alone: Vec<usize>,
-    /// One name or alias on two entries or more.
-    pub shared_names: Vec<(String, Vec<usize>)>,
-    /// One sentence on two pages or more.
-    pub repeated: Vec<(String, Vec<usize>)>,
-    /// A date in words on a page that is not an event.
-    pub loose_dates: Vec<Found>,
+    pub questions: Findings,
+    pub loose_dates: Findings,
+    pub no_summary: OrdSet<usize>,
+    pub alone: OrdSet<usize>,
+    pub shared_names: OrdMap<String, Vec<usize>>,
+    pub repeated: OrdMap<String, Vec<usize>>,
+    // The page that most lines want comes first, then the first spelling in page order.
+    wanted: OrdMap<(Reverse<usize>, String), Vec<usize>>,
+    sources: OrdMap<usize, Arc<Words>>,
+    requests: OrdMap<String, OrdMap<usize, (String, usize)>>,
+    sentences: OrdMap<String, OrdSet<usize>>,
+    related: OrdSet<usize>,
+    mentions_entry: OrdSet<usize>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Words {
+    requests: BTreeMap<String, (String, usize)>,
+    sentences: BTreeSet<String>,
 }
 
 impl Checks {
+    pub fn wanted(&self) -> impl ExactSizeIterator<Item = (&str, usize, &[usize])> {
+        self.wanted
+            .iter()
+            .map(|((Reverse(count), name), pages)| (name.as_str(), *count, pages.as_slice()))
+    }
+
     pub fn problems(&self) -> usize {
         self.wanted.len()
             + self.no_summary.len()
@@ -88,19 +137,75 @@ thread_local! {
 /// The checks of every World page. The content index makes them with itself, on its own thread
 /// (`ContentIndex::world_checks`).
 pub fn run(index: &ContentIndex) -> Checks {
-    #[cfg(any(test, feature = "test-support"))]
-    PAGES_CHECKED.with(|checked| checked.set(checked.get() + index.world_pages().len()));
     let mut checks = Checks::default();
-    let mut wanted: BTreeMap<String, (String, usize, BTreeSet<usize>)> = BTreeMap::new();
     let mut names: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
-    let mut sentences: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
-    let mut pointed_at = BTreeSet::new();
-    for &page in index.world_pages() {
-        let item = &index.items[page];
-        // A copy in a package, or a second file with one identity, is not the DM's page.
-        if item.entry.kind == "world" && !entry(index, item) {
+    for &at in index.world_pages() {
+        let item = &index.items[at];
+        let words = checks.read(index, at);
+        checks.add_words(at, words);
+        if !entry(index, item) {
             continue;
         }
+        for name in std::iter::once(item.entry.name.as_str()).chain(super::aliases(&item.entry)) {
+            names.entry(name.to_lowercase()).or_default().insert(at);
+        }
+        // A relation shows from both ends. Only a load changes names or relations.
+        for target in index.place_of(item.entry.id).into_iter().chain(
+            index
+                .groups_of(&item.entry)
+                .iter()
+                .filter_map(|(_, target)| *target),
+        ) {
+            checks.related.insert(at);
+            checks.related.insert(target);
+        }
+        checks
+            .mentions_entry
+            .extend(index.mentions_of(item.entry.id));
+    }
+    for &at in index.world_pages() {
+        checks.check_alone(index, at);
+    }
+    checks.shared_names = names
+        .into_iter()
+        .filter(|(_, pages)| pages.len() > 1)
+        .map(|(name, pages)| (name, pages.into_iter().collect::<Vec<_>>()))
+        .collect();
+    for requests in checks.requests.values() {
+        let (key, pages) = wanted_row(requests);
+        checks.wanted.insert(key, pages);
+    }
+    for (sentence, pages) in &checks.sentences {
+        if pages.len() > 1 {
+            checks
+                .repeated
+                .insert(sentence.clone(), pages.iter().copied().collect());
+        }
+    }
+    checks
+}
+
+fn wanted_row(requests: &OrdMap<usize, (String, usize)>) -> ((Reverse<usize>, String), Vec<usize>) {
+    let name = requests
+        .values()
+        .next()
+        .map(|(name, _)| name.clone())
+        .unwrap_or_default();
+    let count = requests.values().map(|(_, n)| n).sum();
+    ((Reverse(count), name), requests.keys().copied().collect())
+}
+
+impl Checks {
+    fn read(&mut self, index: &ContentIndex, page: usize) -> Arc<Words> {
+        #[cfg(any(test, feature = "test-support"))]
+        PAGES_CHECKED.set(PAGES_CHECKED.get() + 1);
+        let item = &index.items[page];
+        if item.entry.kind == "world" && !entry(index, item) {
+            return Arc::default();
+        }
+        let mut questions = Vec::new();
+        let mut dates = Vec::new();
+        let mut words = Words::default();
         let dated = super::when(&item.entry).is_some();
         let from = crate::lookup::NoteFile::of(&item.entry);
         for line in &item.lines {
@@ -111,7 +216,7 @@ pub fn run(index: &ContentIndex) -> Checks {
                 open_box: None,
             };
             if line.task == Some(false) {
-                checks.questions.push(Found {
+                questions.push(Found {
                     open_box: line.open_box.clone(),
                     ..found(line.words())
                 });
@@ -125,84 +230,124 @@ pub fn run(index: &ContentIndex) -> Checks {
                         && extension.chars().all(|c| c.is_ascii_alphanumeric())
                 });
                 if !other_file && index.link_is_missing(target, &from) {
-                    let want = wanted
+                    let want = words
+                        .requests
                         .entry(name.to_lowercase())
-                        .or_insert_with(|| (name.to_owned(), 0, BTreeSet::new()));
+                        .or_insert_with(|| (name.to_owned(), 0));
                     want.1 += 1;
-                    want.2.insert(page);
                 }
             }
             if line.kind == super::lines::Kind::Heading || line.in_log() {
                 continue;
             }
             if !dated && line.has_date() {
-                checks.loose_dates.push(found(line.words()));
+                dates.push(found(line.words()));
             }
             if !line.bare && line.kind != super::lines::Kind::Row {
                 for sentence in line.sentences(SENTENCE_WORDS) {
-                    sentences.entry(sentence).or_default().insert(page);
+                    words.sentences.insert(sentence);
                 }
             }
         }
-        let kind = self::page(index, item);
-        if kind == Page::Other {
-            continue;
+        self.questions.replace(page, questions);
+        self.loose_dates.replace(page, dates);
+        if self::page(index, item) == Page::Written && item.summary().is_empty() {
+            self.no_summary.insert(page);
+        } else {
+            self.no_summary.remove(&page);
         }
-        if kind == Page::Written && item.summary().is_empty() {
-            checks.no_summary.push(page);
-        }
-        let mut own = vec![item.entry.name.to_lowercase()];
-        own.extend(super::aliases(&item.entry).iter().map(|a| a.to_lowercase()));
-        for name in own {
-            names.entry(name).or_default().insert(page);
-        }
-        // A relation shows from both ends, so it leads to this entry and to its target.
-        let targets: Vec<usize> = index
-            .place_of(item.entry.id)
-            .into_iter()
-            .chain(
-                index
-                    .groups_of(&item.entry)
-                    .iter()
-                    .filter_map(|(_, group)| *group),
-            )
-            .collect();
-        if !targets.is_empty() {
-            pointed_at.insert(page);
-        }
-        pointed_at.extend(targets);
-        // A page that names this one shows in this one's lists, so each leads to the other.
-        pointed_at.extend(index.mentions_of(item.entry.id));
+        Arc::new(words)
     }
-    checks.alone = index
-        .world_pages()
-        .iter()
-        .copied()
-        .filter(|page| {
-            let item = &index.items[*page];
-            self::page(index, item) == Page::Written
-                && !pointed_at.contains(page)
-                && index.lines_about(item.entry.id).is_empty()
-        })
-        .collect();
-    checks.wanted = wanted
-        .into_values()
-        .map(|(name, lines, pages)| (name, lines, pages.into_iter().collect()))
-        .collect();
-    // The page that most lines want is the next one to write.
-    checks
-        .wanted
-        .sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let several = |found: BTreeMap<String, BTreeSet<usize>>| -> Vec<(String, Vec<usize>)> {
-        found
-            .into_iter()
-            .filter(|(_, pages)| pages.len() > 1)
-            .map(|(words, pages)| (words, pages.into_iter().collect()))
-            .collect()
-    };
-    checks.shared_names = several(names);
-    checks.repeated = several(sentences);
-    checks
+
+    fn add_words(&mut self, page: usize, words: Arc<Words>) {
+        for (key, request) in &words.requests {
+            self.requests
+                .entry(key.clone())
+                .or_default()
+                .insert(page, request.clone());
+        }
+        for sentence in &words.sentences {
+            self.sentences
+                .entry(sentence.clone())
+                .or_default()
+                .insert(page);
+        }
+        if !words.requests.is_empty() || !words.sentences.is_empty() {
+            self.sources.insert(page, words);
+        }
+    }
+
+    fn check_alone(&mut self, index: &ContentIndex, at: usize) {
+        let item = &index.items[at];
+        if page(index, item) == Page::Written
+            && !self.related.contains(&at)
+            && !self.mentions_entry.contains(&at)
+            && index.lines_about(item.entry.id).is_empty()
+        {
+            self.alone.insert(at);
+        } else {
+            self.alone.remove(&at);
+        }
+    }
+
+    /// The source and the targets it used to mention or mentions now are the only pages
+    /// whose connections can change. A load handles changes to names, groups and places.
+    pub(crate) fn changed(
+        &mut self,
+        index: &ContentIndex,
+        at: usize,
+        targets: &[usize],
+        outgoing: &[usize],
+    ) {
+        let old = self.sources.remove(&at).unwrap_or_default();
+        let new = self.read(index, at);
+        let keys: BTreeSet<_> = old.requests.keys().chain(new.requests.keys()).collect();
+        // Remove each affected group's old row before changing its count or first spelling.
+        for &key in &keys {
+            if let Some(requests) = self.requests.get_mut(key) {
+                self.wanted.remove(&wanted_row(requests).0);
+                requests.remove(&at);
+                if requests.is_empty() {
+                    self.requests.remove(key);
+                }
+            }
+        }
+        for sentence in &old.sentences {
+            if let Some(pages) = self.sentences.get_mut(sentence) {
+                pages.remove(&at);
+                if pages.is_empty() {
+                    self.sentences.remove(sentence);
+                }
+            }
+        }
+        self.add_words(at, Arc::clone(&new));
+        for key in keys {
+            if let Some(requests) = self.requests.get(key) {
+                let (key, pages) = wanted_row(requests);
+                self.wanted.insert(key, pages);
+            }
+        }
+        for sentence in old.sentences.union(&new.sentences) {
+            if let Some(pages) = self.sentences.get(sentence).filter(|pages| pages.len() > 1) {
+                self.repeated
+                    .insert(sentence.clone(), pages.iter().copied().collect());
+            } else {
+                self.repeated.remove(sentence);
+            }
+        }
+        if outgoing
+            .iter()
+            .any(|&target| entry(index, &index.items[target]))
+        {
+            self.mentions_entry.insert(at);
+        } else {
+            self.mentions_entry.remove(&at);
+        }
+        self.check_alone(index, at);
+        for &target in targets {
+            self.check_alone(index, target);
+        }
+    }
 }
 
 /// The note's text with the box of an open question set: `question` is the question as read
@@ -332,7 +477,14 @@ mod tests {
         );
         // X45 of app round 2: a question knows the line of its note that holds its box, and a
         // tick sets that box only while the line is as read.
-        let (at, line) = checks.questions[0].open_box.clone().unwrap();
+        let (at, line) = checks
+            .questions
+            .iter()
+            .next()
+            .unwrap()
+            .open_box
+            .clone()
+            .unwrap();
         let file = std::fs::read_to_string(dir.path().join("Places/Kabrigar.md")).unwrap();
         let ticked = tick_file(&file, at, &line, true).unwrap();
         assert_eq!(
@@ -363,29 +515,42 @@ mod tests {
         let changed = body.replace("open the gate", "kill the king");
         assert_eq!(tick_file(&changed, at, &question, true), None);
         // Kaun has no page, and two lines want it.
-        assert_eq!(checks.wanted.len(), 1);
+        assert_eq!(checks.wanted().len(), 1);
         assert_eq!(
-            (checks.wanted[0].0.as_str(), checks.wanted[0].1),
+            checks
+                .wanted()
+                .next()
+                .map(|(name, n, _)| (name, n))
+                .unwrap(),
             ("Kaun", 2)
         );
-        assert_eq!(names(&checks.wanted[0].2), ["Kabrigar", "The Revolt"]);
         assert_eq!(
-            names(&checks.no_summary),
+            names(checks.wanted().next().unwrap().2),
+            ["Kabrigar", "The Revolt"]
+        );
+        assert_eq!(
+            checks.no_summary.iter().map(name).collect::<Vec<_>>(),
             ["Painted Hall", "Rook", "Watch Post"],
             "a new note with no words has no summary to want; a written one does"
         );
         // Ash and Rook share a name, so each names the other. The revolt names Kabrigar, so
         // it shows in that page's History. The new note is not alone: it is not written yet.
         assert_eq!(
-            names(&checks.alone),
+            checks.alone.iter().map(name).collect::<Vec<_>>(),
             ["Hidden Shrine", "Painted Hall", "Watch Post"],
             "only a written note that nothing leads to is alone"
         );
         assert_eq!(checks.shared_names.len(), 1);
-        assert_eq!(checks.shared_names[0].0, "ash");
-        assert_eq!(names(&checks.shared_names[0].1), ["Ash", "Rook"]);
+        assert_eq!(checks.shared_names.keys().next().unwrap(), "ash");
+        assert_eq!(
+            names(checks.shared_names.values().next().unwrap()),
+            ["Ash", "Rook"]
+        );
         assert_eq!(checks.repeated.len(), 1);
-        assert_eq!(names(&checks.repeated[0].1), ["Kabrigar", "Setting"]);
+        assert_eq!(
+            names(checks.repeated.values().next().unwrap()),
+            ["Kabrigar", "Setting"]
+        );
         // A date on an event's page has its home. A Log line records play, not history.
         let dates: Vec<_> = checks.loose_dates.iter().map(|f| name(&f.page)).collect();
         assert_eq!(dates, ["Kabrigar"]);

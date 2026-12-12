@@ -921,21 +921,19 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
     let mut ids = BTreeMap::new();
     let mut keys = BTreeMap::new();
     let mut namespaces = BTreeSet::new();
-    let mut error = |path: &str, message: String| {
-        report.errors.push(Diagnostic {
-            path: path.into(),
-            message,
-        })
-    };
     for &e in entries {
-        if ids.insert(e.id, e).is_some() {
-            error(&e.path, format!("Duplicate UUID {}", e.id))
-        }
-        if let Some(key) = &e.key
-            && keys.insert(key.clone(), e).is_some()
-        {
-            error(&e.path, format!("Duplicate key {key}"))
-        }
+        let later_id = ids.insert(e.id, e).is_some();
+        let later_key = e
+            .key
+            .as_ref()
+            .is_some_and(|key| keys.insert(key.clone(), e).is_some());
+        validate_identity(e, later_id, later_key, &mut report);
+        let mut error = |path: &str, message: String| {
+            report.errors.push(Diagnostic {
+                path: path.into(),
+                message,
+            })
+        };
         if ["package", "campaign"].contains(&e.kind.as_str()) {
             match e
                 .fields
@@ -955,6 +953,40 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
     let resolve = |r: &Reference| match r {
         Reference::Id(id) => ids.get(id).copied(),
         Reference::Key(k) => keys.get(k).copied(),
+    };
+    validate_contents(entries, resolve, &mut report);
+    report.limitations.push("Read-only structural/reference validation. Nested mechanics, ownership, rule selection, and runtime semantics are not fully validated. This structural check does not compile or execute mechanics; executable_entries is zero. Use verify-content --executable for the bounded execution profiles.".into());
+    report
+}
+
+/// A duplicate is reported on each file after the first, in catalogue order.
+pub fn validate_identity(entry: &Entry, later_id: bool, later_key: bool, report: &mut Report) {
+    if later_id {
+        report.errors.push(Diagnostic {
+            path: entry.path.clone(),
+            message: format!("Duplicate UUID {}", entry.id),
+        });
+    }
+    if later_key && let Some(key) = &entry.key {
+        report.errors.push(Diagnostic {
+            path: entry.path.clone(),
+            message: format!("Duplicate key {key}"),
+        });
+    }
+}
+
+/// Check one file against the same catalogue as a full validation. The caller keeps the
+/// identity, key and namespace checks, which belong to the catalogue rather than its bodies.
+pub fn validate_contents<'a>(
+    entries: &[&Entry],
+    resolve: impl Fn(&Reference) -> Option<&'a Entry>,
+    report: &mut Report,
+) {
+    let mut error = |path: &str, message: String| {
+        report.errors.push(Diagnostic {
+            path: path.into(),
+            message,
+        })
     };
     for &e in entries {
         let mut refs = Vec::new();
@@ -1269,8 +1301,6 @@ pub fn validate_all(entries: &[&Entry]) -> Report {
             }
         }
     }
-    report.limitations.push("Read-only structural/reference validation. Nested mechanics, ownership, rule selection, and runtime semantics are not fully validated. This structural check does not compile or execute mechanics; executable_entries is zero. Use verify-content --executable for the bounded execution profiles.".into());
-    report
 }
 
 /// Replace only named top-level fields; all other bytes, comments and body stay intact.

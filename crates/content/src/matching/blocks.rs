@@ -6,11 +6,13 @@
 /// The most entries a block holds before it splits in two.
 const MOST: usize = 512;
 
+use std::sync::Arc;
+
 /// See the module's words.
 #[derive(Clone)]
 pub(super) struct Blocks<T> {
     /// Each block holds one or more entries; the blocks in order hold the list in order.
-    blocks: Vec<Vec<T>>,
+    blocks: imbl::Vector<Arc<Vec<T>>>,
 }
 
 /// A place in a [`Blocks`]: a block and an entry in it, or the end.
@@ -23,7 +25,10 @@ pub(super) struct At {
 impl<T: Copy> Blocks<T> {
     /// The list of `sorted`, as it is.
     pub(super) fn of(sorted: Vec<T>) -> Self {
-        let blocks = sorted.chunks(MOST / 2).map(<[T]>::to_vec).collect();
+        let blocks = sorted
+            .chunks(MOST / 2)
+            .map(|block| Arc::new(block.to_vec()))
+            .collect();
         Self { blocks }
     }
 
@@ -36,7 +41,14 @@ impl<T: Copy> Blocks<T> {
         };
         let block = self
             .blocks
-            .partition_point(|block| test(block.last().expect("a block is never empty")));
+            .binary_search_by(|block| {
+                if test(block.last().expect("a block is never empty")) {
+                    std::cmp::Ordering::Less
+                } else {
+                    std::cmp::Ordering::Greater
+                }
+            })
+            .unwrap_or_else(|at| at);
         match self.blocks.get(block) {
             None => self.end(),
             Some(entries) => At {
@@ -87,14 +99,20 @@ impl<T: Copy> Blocks<T> {
             .map_or(&[][..], |block| &block[at.entry..]);
         first
             .iter()
-            .chain(self.blocks.iter().skip(at.block + 1).flatten())
+            .chain(
+                self.blocks
+                    .focus()
+                    .narrow((at.block + 1).min(self.blocks.len())..)
+                    .into_iter()
+                    .flat_map(|b| b.iter()),
+            )
             .copied()
     }
 
     /// `value` at `at` (what `partition_point` gave for it), the entries from there one later.
     pub(super) fn insert(&mut self, at: At, value: T) {
         if self.blocks.is_empty() {
-            self.blocks.push(vec![value]);
+            self.blocks.push_back(Arc::new(vec![value]));
             return;
         }
         // The end is the end of the last block.
@@ -104,18 +122,18 @@ impl<T: Copy> Blocks<T> {
         } else {
             (at.block, at.entry)
         };
-        let entries = &mut self.blocks[block];
+        let entries = Arc::make_mut(&mut self.blocks[block]);
         entries.insert(entry, value);
         if entries.len() > MOST {
             let second = entries.split_off(MOST / 2);
-            self.blocks.insert(block + 1, second);
+            self.blocks.insert(block + 1, Arc::new(second));
         }
     }
 
     /// Every entry, in order (tests).
     #[cfg(test)]
     pub(super) fn all(&self) -> Vec<T> {
-        self.blocks.iter().flatten().copied().collect()
+        self.blocks.iter().flat_map(|b| b.iter()).copied().collect()
     }
 }
 
