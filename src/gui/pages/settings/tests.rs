@@ -773,6 +773,50 @@ fn recording_services_fit_the_page() {
                 ["speech-fixture", "text-fixture"]
             );
         }
+        let typing = |shell: &mut Shell| {
+            shell.read_app(|app| {
+                [KeySlot::Speech, KeySlot::Llm].map(|slot| app.processing.key_view(slot).typing)
+            })
+        };
+        shell.click_through(&["Speech service", "Groq"]);
+        assert_eq!(
+            typing(&mut shell),
+            ["", "text-fixture"],
+            "only speech changed"
+        );
+        shell.click("Speech API key");
+        shell.press("ctrl-z");
+        assert_eq!(
+            typing(&mut shell),
+            ["", "text-fixture"],
+            "the new input has no old Undo"
+        );
+        shell.type_in("Speech API key", "replacement");
+        shell.click_through(&[
+            "Discard",
+            "Undo discard of recording and processing changes",
+        ]);
+        assert_eq!(typing(&mut shell), ["", ""], "Undo cannot restore secrets");
+        shell.press("ctrl-s");
+        shell.type_in("Transcript and summary API key", "text-fixture");
+        shell.press("ctrl-q");
+        shell.expect_bounds("Keep editing", "the pasted key is outside recovery");
+        shell.click("Keep editing");
+        shell.click("Save key: Transcript and summary API key");
+        let remove =
+            "Remove transcript and summary key (Anthropic): Transcript and summary API key";
+        assert!(shell.poll_until(200, |shell| shell.has_target(remove)));
+        assert!(shell.read_app(|app| app.processing.has_key(KeySlot::Llm)));
+        shell.click("Transcript and summary API key");
+        shell.press("tab");
+        shell.expect_unclipped(remove);
+        shell.capture(&format!("settings-recording__08-saved-key__{w}x{h}"));
+        shell.click(remove);
+        assert!(shell.poll_until(200, |shell| shell.read_app(|app| {
+            let key = app.processing.key_view(KeySlot::Llm);
+            key.pending.is_none() && key.remove.is_none()
+        })));
+        assert!(!shell.read_app(|app| app.processing.has_key(KeySlot::Llm)));
     }
 }
 

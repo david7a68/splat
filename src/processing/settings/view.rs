@@ -2,14 +2,14 @@
 //! (`src/gui/pages/settings/recording.rs`).
 pub use super::super::Setting;
 use super::{
-    Config, HeldKey, KeySlot, LLM_CHOICES, OPENAI_COMPATIBLE, OTHER_SERVICE, Preset,
-    ProcessingSettings, Provider, Reply, SPEECH_CHOICES, SettingsFault, key_service_name,
+    Config, KeySlot, KeyState, LLM_CHOICES, OPENAI_COMPATIBLE, OTHER_SERVICE, Preset,
+    ProcessingKey, ProcessingSettings, Provider, SPEECH_CHOICES, SettingsFault, key_service_name,
 };
 use crate::credentials;
 use crate::design::outcome::{Fault as _, plain::PlainLine};
 use crate::recording::Probe;
 use crate::state_context::StateContext;
-use zeroize::{Zeroize as _, Zeroizing};
+use zeroize::Zeroize as _;
 
 /// Which of the two prompts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,7 +143,10 @@ pub struct KeyView {
     pub held: bool,
     pub fits: bool,
     /// `Remove speech key (OpenAI)`.
-    pub remove: String,
+    pub remove: Option<String>,
+    pub revision: u64,
+    pub pending: Option<&'static str>,
+    pub blocked: Option<&'static str>,
     /// The key saved for another service, in words.
     pub for_another: Option<String>,
     /// The keyring's words when it did not keep or remove the key.
@@ -207,7 +210,7 @@ impl ProcessingSettings {
         if draft == self.draft {
             return false;
         }
-        self.draft = draft;
+        self.replace_draft(draft);
         self.just_saved = false;
         self.discards.owner_changed(&RecordingForm);
         true
@@ -219,13 +222,10 @@ impl ProcessingSettings {
     }
 
     fn selected_service(&self, slot: KeySlot) -> &'static str {
-        let (provider, address) = match slot {
-            KeySlot::Speech => (OPENAI_COMPATIBLE, &self.draft.speech_url),
-            KeySlot::Llm => (self.draft.provider, &self.draft.llm_url),
-        };
+        let (provider, address) = self.draft.service(slot);
         presets(slot)
             .iter()
-            .find(|(_, kind, url, _)| provider == *kind && address == url)
+            .find(|(_, kind, url, _)| provider == *kind && address == *url)
             .map_or(OTHER_SERVICE, |(name, ..)| name)
     }
 
@@ -405,7 +405,7 @@ impl ProcessingSettings {
 
     /// Write the form. Nothing is written unless the file is in step (`write_settings`).
     pub(super) fn save_settings_now(&mut self) {
-        if let Ok(draft) = self.write_settings(|settings| settings.draft.clone()) {
+        if let Ok(draft) = self.write_settings(|settings| Some(settings.draft.clone())) {
             self.saved = draft;
             self.just_saved = true;
             self.discards.owner_changed(&RecordingForm);
@@ -416,6 +416,8 @@ impl ProcessingSettings {
     /// result with Undo. The Resets' results end.
     pub fn discard_settings(&mut self) {
         let draft = std::mem::replace(&mut self.draft, self.saved.clone());
+        self.speech_key.clear();
+        self.llm_key.clear();
         self.just_saved = false;
         self.save_error = None;
         for prompt in [Prompt::Clean, Prompt::Review] {
@@ -427,50 +429,73 @@ impl ProcessingSettings {
         }
     }
 
-    /// One key's row.
-    pub fn key_view(&mut self, slot: KeySlot) -> KeyView {
-        // The form's service: a key is for the service the DM sees.
-        let fits = match slot {
-            KeySlot::Speech => self.draft.speech_key_fits(),
-            KeySlot::Llm => self.draft.llm_key_fits(),
-        };
-        let saved_for = match slot {
-            KeySlot::Speech => &self.draft.speech_key_for,
-            KeySlot::Llm => &self.draft.llm_key_for,
-        };
-        let owner = key_service_name(saved_for).to_owned();
-        let target = key_service_name(match slot {
-            KeySlot::Speech => &self.draft.speech_url,
-            KeySlot::Llm => &self.draft.llm_url,
-        })
-        .to_owned();
-        let slot_word = if slot == KeySlot::Speech {
-            "speech"
-        } else {
-            "transcript and summary"
-        };
-        let held = self.held(slot).is_some();
-        let field = self.field(slot);
-        let saved = field.saved;
-        let for_another = ((saved || held) && !fits).then(|| {
+    /// One key's row. Only the keyring entry or held value names its owner.
+    pub fn key_view(&self, slot: KeySlot) -> KeyView {
+        let field = self.key(slot);
+        let state = &field.state;
+        let service = state.service();
+        let fits = service.is_some_and(|service| service.matches(slot, &self.draft));
+        let for_another = service.filter(|_| !fits).map(|service| {
+            let (provider, address) = self.draft.service(slot);
             SettingsFault::KeyForAnother {
-                owner: &owner,
-                target: &target,
+                owner: key_service_name(service.provider, &service.address),
+                target: key_service_name(provider, address),
             }
             .cause()
             .as_str()
             .to_owned()
         });
-        let not_kept = field
-            .error
-            .as_deref()
-            .map(|error| SettingsFault::KeyNotKept(error).cause().as_str().to_owned());
+        let pending = match state {
+            KeyState::Checking(_) => Some("Checking the key…"),
+            KeyState::Saving(..) => Some("Saving the key…"),
+            KeyState::Removing(..) => Some("Removing the key…"),
+            _ => None,
+        };
+        let not_kept = match state {
+            KeyState::Held(_, error) => {
+                Some(SettingsFault::KeyNotKept(error).cause().as_str().to_owned())
+            }
+            KeyState::Unavailable(error) | KeyState::RemoveFailed(_, error) => Some(error.clone()),
+            _ => None,
+        };
+        let slot_word = match slot {
+            KeySlot::Speech => "speech",
+            KeySlot::Llm => "transcript and summary",
+        };
+        let remove = match state {
+            KeyState::Empty
+            | KeyState::Checking(_)
+            | KeyState::Saving(..)
+            | KeyState::Removing(..) => None,
+            _ => {
+                let owner = match state {
+                    KeyState::RemoveFailed(owner, _) => owner.as_ref(),
+                    _ => service,
+                }
+                .map_or("unknown service", |service| {
+                    key_service_name(service.provider, &service.address)
+                });
+                Some(format!("Remove {slot_word} key ({owner})"))
+            }
+        };
+        let blocked = pending.or_else(|| {
+            if field.typing.trim().is_empty() {
+                Some("Paste a key first.")
+            } else if self.draft.key_service(slot).is_none() {
+                Some("Enter a valid service address first.")
+            } else {
+                None
+            }
+        });
         KeyView {
             typing: field.typing.clone(),
-            saved,
-            held,
+            revision: field.revision,
+            saved: matches!(state, KeyState::Saved(_)),
+            held: state.held().is_some(),
             fits,
-            remove: format!("Remove {slot_word} key ({owner})"),
+            remove,
+            pending,
+            blocked,
             for_another,
             not_kept,
         }
@@ -482,65 +507,73 @@ impl ProcessingSettings {
         field.typing = words.to_owned();
     }
 
+    /// Edits from an input replaced by a change of service no longer belong here.
+    pub fn edit_key(&mut self, slot: KeySlot, revision: u64, words: &str) {
+        if self.key(slot).revision == revision {
+            self.set_key_typing(slot, words);
+        }
+    }
+
     /// The speech key field asked for the keyboard (once, from a session's notice).
     pub fn take_focus_speech_key(&mut self) -> bool {
         std::mem::take(&mut self.focus_speech_key)
     }
 
-    /// `Save key`: a key is its own small form with its own Save. It is for the service the
-    /// form shows. Only when the settings file holds that service as the key's does the key
-    /// become usable and go to the keyring (in the background). A failed write changes nothing:
-    /// the key in use stays, and the typed key stays for another try.
+    /// Save only for the service shown at the press. An outside change can
+    /// replace the draft during the settings write. Stop before retrying then.
     pub fn save_key(&mut self, slot: KeySlot, ctx: &StateContext) {
-        let service = match slot {
-            KeySlot::Speech => self.draft.speech_url.clone(),
-            KeySlot::Llm => self.draft.llm_url.clone(),
-        };
-        let written = self.write_settings(|settings| {
-            let mut saved = settings.saved.clone();
-            match slot {
-                KeySlot::Speech => saved.speech_key_for = service.clone(),
-                KeySlot::Llm => saved.llm_key_for = service.clone(),
-            }
-            saved
-        });
-        let Ok(saved) = written else {
+        let field = self.key(slot);
+        if field.state.writing() || field.typing.trim().is_empty() {
+            return;
+        }
+        let Some(service) = self.draft.key_service(slot) else {
             return;
         };
+        let revision = field.revision;
+        let written = self.write_settings(|settings| {
+            if settings.key(slot).revision != revision {
+                return None;
+            }
+            let mut saved = settings.saved.clone();
+            match slot {
+                KeySlot::Speech => saved.speech_key_for = service.address.clone(),
+                KeySlot::Llm => saved.llm_key_for = service.address.clone(),
+            }
+            Some(saved)
+        });
+        let Ok(saved) = written else { return };
         self.saved = saved;
         match slot {
-            KeySlot::Speech => self.draft.speech_key_for = service.clone(),
-            KeySlot::Llm => self.draft.llm_key_for = service.clone(),
+            KeySlot::Speech => self.draft.speech_key_for = service.address.clone(),
+            KeySlot::Llm => self.draft.llm_key_for = service.address.clone(),
         }
-        let key = Zeroizing::new(self.field(slot).typing.trim().to_owned());
-        self.field(slot).typing.zeroize();
-        self.field(slot).typing.clear();
-        // Usable at once for its service, even if the keyring is locked.
-        *self.held(slot) = Some(HeldKey {
-            key: key.clone(),
-            service,
-        });
-        if let Some(tx) = self.replies.as_ref().map(|(tx, _)| tx.clone()) {
-            let ctx = ctx.waker();
-            credentials::in_background(move || {
-                let result = credentials::save_key(slot, &key);
-                let _ = tx.send(Reply::Saved(slot, result));
-                ctx.request_repaint();
-            });
-        }
+        let field = self.field(slot);
+        let key = ProcessingKey::new(service, field.typing.trim());
+        field.clear();
+        field.state = KeyState::Saving(
+            key.clone(),
+            KeyState::task(ctx, move || credentials::save_key(&key)),
+        );
     }
 
-    /// `Remove … key`.
+    /// Removing a temporary key must not delete an older, different key
+    /// that might still be in the keyring after a failed replacement.
     pub fn remove_key(&mut self, slot: KeySlot, ctx: &StateContext) {
-        *self.held(slot) = None;
-        if let Some(tx) = self.replies.as_ref().map(|(tx, _)| tx.clone()) {
-            let ctx = ctx.waker();
-            credentials::in_background(move || {
-                let result = credentials::forget_key(slot);
-                let _ = tx.send(Reply::Forgot(slot, result));
-                ctx.request_repaint();
-            });
-        }
+        let field = self.field(slot);
+        let owner = match &field.state {
+            KeyState::Held(..) => {
+                field.state = KeyState::check(slot, ctx);
+                return;
+            }
+            KeyState::Saved(owner) => Some(owner.clone()),
+            KeyState::RemoveFailed(owner, _) => owner.clone(),
+            KeyState::Unavailable(_) => None,
+            _ => return,
+        };
+        field.state = KeyState::Removing(
+            owner,
+            KeyState::task(ctx, move || credentials::forget_key(slot)),
+        );
     }
 
     /// The tab's footer (`messages`), as plain lines.

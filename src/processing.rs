@@ -11,7 +11,7 @@ use crate::state_context::StateContext;
 #[path = "processing/settings.rs"]
 pub mod settings;
 
-use crate::recording::Layout;
+use crate::{credentials::KeySlot, recording::Layout};
 use reqwest::{
     Url,
     blocking::{Client, Response, multipart},
@@ -168,7 +168,8 @@ pub struct Config {
     pub provider: Provider,
     pub llm_url: String,
     pub llm_model: String,
-    /// The address each saved key was saved for. A key never goes anywhere else.
+    /// The addresses of the last Save key presses. Only the keyring entry can
+    /// tell us which service owns the key that actually made it to disk.
     pub speech_key_for: String,
     pub llm_key_for: String,
     pub clean_prompt: String,
@@ -250,7 +251,28 @@ pub fn host(text: &str) -> String {
 }
 
 fn same_service(saved_for: &str, url: &str) -> bool {
-    !saved_for.trim().is_empty() && host(saved_for) == host(url)
+    // Match what endpoint() uses, including scheme, port and any base path.
+    match (service_url(saved_for), service_url(url)) {
+        (Ok(a), Ok(b)) => a.as_str().trim_end_matches('/') == b.as_str().trim_end_matches('/'),
+        _ => false,
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct KeyService {
+    pub slot: KeySlot,
+    provider: Provider,
+    pub address: String,
+}
+
+impl KeyService {
+    pub fn matches(&self, slot: KeySlot, config: &Config) -> bool {
+        let (provider, address) = config.service(slot);
+        self.slot == slot
+            && self.provider == provider
+            && provider != Provider::CodexCli
+            && same_service(&self.address, address)
+    }
 }
 
 fn endpoint(base: &str, path: &str) -> Result<Url, String> {
@@ -260,7 +282,23 @@ fn endpoint(base: &str, path: &str) -> Result<Url, String> {
 }
 
 impl Config {
-    /// Is the saved speech key for the service chosen now?
+    fn service(&self, slot: KeySlot) -> (Provider, &str) {
+        match slot {
+            KeySlot::Speech => (Provider::OpenAiCompatible, &self.speech_url),
+            KeySlot::Llm => (self.provider, &self.llm_url),
+        }
+    }
+
+    pub(crate) fn key_service(&self, slot: KeySlot) -> Option<KeyService> {
+        let (provider, address) = self.service(slot);
+        (provider != Provider::CodexCli && service_url(address).is_ok()).then(|| KeyService {
+            slot,
+            provider,
+            address: address.to_owned(),
+        })
+    }
+
+    /// These compare settings only. They cannot authorize use of a secret.
     pub fn speech_key_fits(&self) -> bool {
         same_service(&self.speech_key_for, &self.speech_url)
     }
@@ -2587,6 +2625,14 @@ mod tests {
         assert!(config.speech_key_fits());
         assert!(!config.llm_key_fits());
         assert!(!Config::default().speech_key_fits());
+        for other in [
+            "https://api.openai.com:8443/v1",
+            "https://api.openai.com/other",
+        ] {
+            assert!(!same_service(&config.speech_key_for, other), "{other}");
+        }
+        assert!(!same_service("http://localhost:1", "http://localhost:2"));
+        assert!(!same_service("localhost", "http://localhost"));
     }
 
     #[test]

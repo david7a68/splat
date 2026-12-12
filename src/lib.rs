@@ -999,6 +999,13 @@ impl Splat {
             ));
         }
         self.check_recovery(&mut items);
+        // A recovered Recording form never includes a key or keyring operation.
+        if let Some(words) = self.processing.key_close_warning() {
+            items.push((
+                words.to_owned(),
+                CloseWork::Settings(SettingsForm::Recording),
+            ));
+        }
         items
     }
 

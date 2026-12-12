@@ -1,4 +1,5 @@
 use crate::auth::{self, Session};
+use crate::processing::{Config, KeyService};
 use crate::state_context::Waker;
 use std::{
     sync::mpsc::{self, Receiver, Sender},
@@ -68,10 +69,53 @@ impl Vault for DesktopVault {
 }
 
 /// An API key for later processing of a recording, one for each service.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum KeySlot {
     Speech,
     Llm,
+}
+
+/// One keyring value, so even an interrupted replacement cannot give the
+/// previous secret a new owner. Keep the secret out of Debug and serde.
+#[derive(Clone)]
+pub(crate) struct ProcessingKey {
+    pub service: KeyService,
+    secret: Zeroizing<String>,
+}
+
+impl ProcessingKey {
+    pub fn new(service: KeyService, secret: &str) -> Self {
+        Self {
+            service,
+            secret: Zeroizing::new(secret.to_owned()),
+        }
+    }
+
+    pub fn for_service(&self, slot: KeySlot, config: &Config) -> Option<Zeroizing<String>> {
+        self.service
+            .matches(slot, config)
+            .then(|| self.secret.clone())
+    }
+
+    fn encode(&self) -> Zeroizing<String> {
+        let owner = serde_json::to_string(&self.service).expect("a service contains only strings");
+        Zeroizing::new(format!("splat-key-v1\n{owner}\n{}", self.secret.as_str()))
+    }
+
+    fn decode(slot: KeySlot, entry: &str) -> Result<Self, String> {
+        // A plain key may predate an interrupted change of service. There is
+        // no safe way to infer its owner from session-processing.json.
+        if let Some((owner, secret)) = entry
+            .strip_prefix("splat-key-v1\n")
+            .and_then(|s| s.split_once('\n'))
+            && let Ok(service) = serde_json::from_str::<KeyService>(owner)
+            && service.slot == slot
+            && !secret.trim().is_empty()
+        {
+            return Ok(Self::new(service, secret));
+        }
+        Err("Splat cannot verify which service owns the saved key. Paste and save a key again, or remove it.".into())
+    }
 }
 
 #[cfg(not(any(test, feature = "test-support")))]
@@ -86,18 +130,20 @@ impl KeySlot {
 }
 
 #[cfg(not(any(test, feature = "test-support")))]
-pub fn load_key(slot: KeySlot) -> Result<Option<Zeroizing<String>>, String> {
+pub(crate) fn load_key(slot: KeySlot) -> Result<Option<ProcessingKey>, String> {
     match slot.entry()?.get_password() {
-        Ok(key) => Ok(Some(Zeroizing::new(key))),
+        Ok(entry) => ProcessingKey::decode(slot, &Zeroizing::new(entry)).map(Some),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(_) => Err("Could not read the desktop keyring. Unlock it and try again.".into()),
     }
 }
 
 #[cfg(not(any(test, feature = "test-support")))]
-pub fn save_key(slot: KeySlot, key: &str) -> Result<(), String> {
-    slot.entry()?
-        .set_password(key)
+pub(crate) fn save_key(key: &ProcessingKey) -> Result<(), String> {
+    key.service
+        .slot
+        .entry()?
+        .set_password(&key.encode())
         .map_err(|_| "The key could not be saved in the desktop keyring.".into())
 }
 
@@ -111,13 +157,13 @@ pub fn forget_key(slot: KeySlot) -> Result<(), String> {
 
 // Test builds have no route to the desktop keyring.
 #[cfg(any(test, feature = "test-support"))]
-pub fn load_key(_: KeySlot) -> Result<Option<Zeroizing<String>>, String> {
+pub(crate) fn load_key(_: KeySlot) -> Result<Option<ProcessingKey>, String> {
     Ok(None)
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub fn save_key(_: KeySlot, _: &str) -> Result<(), String> {
-    Ok(())
+pub(crate) fn save_key(key: &ProcessingKey) -> Result<(), String> {
+    ProcessingKey::decode(key.service.slot, &key.encode()).map(|_| ())
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -227,6 +273,37 @@ impl Worker {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[test]
+    fn a_keyring_entry_binds_the_slot_provider_and_address_to_one_secret() {
+        use crate::processing::Provider;
+        let config = Config {
+            provider: Provider::OpenAiCompatible,
+            llm_url: crate::processing::OPENAI_URL.into(),
+            ..Config::default()
+        };
+        for (slot, other) in [
+            (KeySlot::Speech, KeySlot::Llm),
+            (KeySlot::Llm, KeySlot::Speech),
+        ] {
+            let entry = ProcessingKey::new(config.key_service(slot).unwrap(), "fixture").encode();
+            let key = ProcessingKey::decode(slot, &entry).unwrap();
+            assert_eq!(key.for_service(slot, &config).unwrap().as_str(), "fixture");
+            assert!(ProcessingKey::decode(other, &entry).is_err());
+            assert!(ProcessingKey::decode(slot, "old unbound secret").is_err());
+            assert!(ProcessingKey::decode(slot, "splat-key-v1\n{}\nfixture").is_err());
+            let mut changed = config.clone();
+            match slot {
+                KeySlot::Speech => changed.speech_url.push_str("/other"),
+                KeySlot::Llm => changed.provider = Provider::Anthropic,
+            }
+            assert!(
+                key.for_service(slot, &changed).is_none(),
+                "a different service"
+            );
+            assert!(key.for_service(other, &config).is_none());
+        }
+    }
 
     struct FakeVault(Mutex<Option<String>>);
     impl Vault for FakeVault {

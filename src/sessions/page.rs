@@ -11,7 +11,6 @@ use crate::design::Color;
 use crate::design::save_row::SaveWord;
 use crate::state_context::StateContext;
 use crate::{
-    credentials::{self, KeySlot},
     design::{
         self, CreateReasons, Status, Tone, colors, icons,
         outcome::{
@@ -4414,7 +4413,6 @@ impl Sessions {
                 .unwrap_or_default()
         };
         let context = recording_context(&note, &body, &events);
-        let (speech_key, llm_key) = settings.held_keys();
         self.end_notice();
         owned::remove(Owned::RecordingState { recording }).ok();
         self.processed_session = None;
@@ -4432,25 +4430,13 @@ impl Sessions {
                     "A Dungeons & Dragons session at the table. {note}, in the campaign {}.",
                     self.campaign.as_ref().map_or("", |c| c.name.as_str())
                 ),
-                speech_key,
-                llm_key,
+                speech_key: None,
+                llm_key: None,
                 codex_program: "codex".into(),
                 replace,
             },
             approved,
-            |request| {
-                // A key goes only to the service it was saved for.
-                if request.speech_key.is_none() && request.config.speech_key_fits() {
-                    request.speech_key = credentials::load_key(KeySlot::Speech)?;
-                }
-                if request.llm_key.is_none()
-                    && request.config.provider != processing::Provider::CodexCli
-                    && request.config.llm_key_fits()
-                {
-                    request.llm_key = credentials::load_key(KeySlot::Llm)?;
-                }
-                Ok(())
-            },
+            settings.key_loader(),
         );
         self.job = Some((job, session));
     }

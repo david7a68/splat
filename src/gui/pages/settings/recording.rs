@@ -20,7 +20,7 @@ pub struct State {
 
 pub(super) fn render(
     root: &mut SplatRoot,
-    _: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let lines = root.app.processing.footer_lines();
@@ -57,8 +57,8 @@ pub(super) fn render(
                 .px(S)
                 .child(input_section(root, cx))
                 .child(pair(
-                    service_section(root, KeySlot::Speech, cx),
-                    service_section(root, KeySlot::Llm, cx),
+                    service_section(root, KeySlot::Speech, window, cx),
+                    service_section(root, KeySlot::Llm, window, cx),
                 )),
         );
     for line in kit::messages::lines(
@@ -163,7 +163,12 @@ fn setting_field(root: &SplatRoot, setting: Setting, cx: &mut Context<SplatRoot>
         .into_any_element()
 }
 
-fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn service_section(
+    root: &mut SplatRoot,
+    slot: KeySlot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let processing = &root.app.processing;
     let (id, heading, name, intro, (url, model), key_label) = match slot {
         KeySlot::Speech => (
@@ -212,7 +217,7 @@ fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRo
             "The codex command was not found on this computer."
         }));
     } else {
-        column = column.child(key_row(root, slot, key_label, cx));
+        column = column.child(key_row(root, slot, key_label, window, cx));
     }
     if slot == KeySlot::Llm {
         column = column.child(prompts(root, cx));
@@ -289,6 +294,7 @@ fn key_row(
     root: &mut SplatRoot,
     slot: KeySlot,
     label: &'static str,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -296,22 +302,24 @@ fn key_row(
     let key = root.app.processing.key_view(slot);
     let empty = key.typing.trim().is_empty();
     let show_save = !empty || (!key.saved && !key.held) || !key.fits;
-    let reason = (empty && show_save).then_some("Paste a key first.");
     let id = match slot {
         KeySlot::Speech => "speech_api_key",
         KeySlot::Llm => "llm_api_key",
     };
-    let field = TextField::new(id, key.typing.clone())
-        .placeholder(if key.saved && key.fits {
-            "Paste a new key to replace it"
-        } else {
-            "Paste the key"
-        })
+    // A TextField keeps its first placeholder as well as its edit history.
+    let placeholder = if key.fits {
+        "Paste a new key to replace it"
+    } else {
+        "Paste the key"
+    };
+    let input = (gpui::ElementId::from((id, key.revision)), placeholder);
+    let field = TextField::new(input, key.typing)
+        .placeholder(placeholder)
         .name(label)
         .masked()
         .focus(focus)
         .on_change(crate::gui::kit::on_edit(cx, move |root, words: &str| {
-            root.app.processing.set_key_typing(slot, words);
+            root.app.processing.edit_key(slot, key.revision, words);
         }));
     let mut line = kit::h_flex()
         .gap(S)
@@ -321,7 +329,7 @@ fn key_row(
         line = line.child(
             Button::secondary(format!("{id}-save"), "Save key")
                 .name(format!("Save key: {label}"))
-                .blocked(empty.then_some("Paste a key first."))
+                .blocked(key.blocked)
                 .on_click(kit::clicked(cx, move |root| {
                     let SplatRoot { app, ctx, .. } = root;
                     app.processing.save_key(slot, ctx);
@@ -330,11 +338,10 @@ fn key_row(
     }
     let mut block = kit::v_flex()
         .gap(XS)
-        .pb(L)
         .child(kit::secondary_text("API key"))
         .child(line);
     if key.not_kept.is_none() {
-        if let Some(reason) = reason {
+        if let Some(reason) = key.pending.or(key.blocked.filter(|_| show_save)) {
             block = block.child(kit::secondary_text(reason));
         } else if key.saved && key.fits {
             block = block.child(kit::status(&kit::Status::new(
@@ -346,23 +353,30 @@ fn key_row(
             block = block.child(div().h(Type::Small.line_px()));
         }
     }
-    let mut column = kit::v_flex().child(block);
+    let mut column = kit::v_flex().gap(XS).pb(L).child(block);
     if let Some(words) = key.for_another {
         column = column.child(Message::new(Tone::Warning, words).small());
     }
     if let Some(words) = key.not_kept {
         column = column.child(Message::new(Tone::Error, words).small());
     }
-    if key.saved || key.held {
-        column = column.child(
-            Button::quiet(format!("{id}-remove"), key.remove.clone())
-                .line_start()
-                .name(format!("{}: {label}", key.remove))
-                .on_click(kit::clicked(cx, move |root| {
-                    let SplatRoot { app, ctx, .. } = root;
-                    app.processing.remove_key(slot, ctx);
-                })),
-        );
+    if let Some(remove) = key.remove {
+        // Tab to Remove shows the key's state with its action, clear of the footer.
+        let id = gpui::ElementId::Name(format!("{id}-remove").into());
+        let handle = kit::focus::own_handle(&id, window, cx);
+        let reveal = kit::focus::due(&handle, window, cx);
+        let button = Button::quiet(id, remove.clone())
+            .track(&handle)
+            .line_start()
+            .fit()
+            .name(format!("{remove}: {label}"))
+            .on_click(kit::clicked(cx, move |root| {
+                let SplatRoot { app, ctx, .. } = root;
+                app.processing.remove_key(slot, ctx);
+            }));
+        column = column
+            .child(button)
+            .children(reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Least)));
     }
     column.into_any_element()
 }
