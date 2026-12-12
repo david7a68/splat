@@ -802,7 +802,7 @@ pub(crate) fn render(
         )
         .children(
             (!arranging)
-                .then(|| super::sessions::planner::play_bar(root, window, cx))
+                .then(|| super::sessions::planner::play_bar(root, cx))
                 .flatten(),
         )
         .child(div().flex_1().min_h_0().child(body))

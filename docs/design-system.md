@@ -4008,10 +4008,8 @@ the live section menu. Check the current section in the live menu.
 
 Show the live section menu after **Play session** when the note can open without a conflict
 and has headings. Start on the selected heading or, without a selection, the first heading.
-The reader scrolls above the tiles and keeps its height across sections. Start at 22% of
-the window height, up to eight `Read` rows. **Expand section** uses half the window height.
-**Shrink section** restores the compact height. **Hide section** hides the reader until
-**Show section** opens it at the compact height.
+Keep the menu in the play bar on every grid, even when the grid has no reader. The
+section's words and reminders appear only in a [Current scene tile](#current-scene-tile).
 
 **End play** returns to prep. The usual date, fight and recording rules still apply. While a fight
 is open or a recording is live, block End play and a switch to another session. Keep the current
@@ -5372,7 +5370,7 @@ a change it did not see.
   (`Markdown::wide_tables`), so a table makes no second right edge. Its headings draw no rule, open or drawn
   (`Markdown::unruled_headings`, `NoteEditor::unruled_headings`; the heading keeps its room): the title rule is
   the only rule across a tile, and a heading's own would read as the head of a second tile. A thematic break
-  keeps its rule. The section tile and a note in the entries tile do this.
+  keeps its rule. Current scene, Section and a note in the entries tile do this.
 - **Body.** A tile is a `Pane`: its body scrolls inside the tile beside the scroll bar's lane.
   Its kept results and write refusals show in the shared page footer.
   While the body can scroll further down, a hairline lies at its foot; once the content ends there, none
@@ -5470,6 +5468,7 @@ Each kind has a least span, below which a resize stops, and a default span for a
 
 | Kind | Title | Least (columns × rows) | Default |
 | --- | --- | --- | --- |
+| Current scene | `Current scene` | 3 × 2 | 4 × 5 |
 | Section | The heading's words | 3 × 2 | 4 × 5 |
 | Entry | The entry's name | 3 × 2 | 4 × 6 |
 | Lookup | `Lookup` | 4 × 6 | 4 × 8 |
@@ -5478,6 +5477,21 @@ Each kind has a least span, below which a resize stops, and a default span for a
 | Run | `Fight` | 2 × 1 | 3 × 2 |
 | Quick actions | `Quick actions` | 2 × 1 | 3 × 2 |
 | Due | `Due` | 3 × 2 | 3 × 3 |
+
+### Current scene tile
+
+Add **Current scene** with **Arrange → Add tile** or **Add tab**. Play and Resume leave the
+layout alone. Move, resize or remove the tile in Arrange. Each tab scrolls independently.
+It keeps its place through Prep and starts at the top when the live section changes.
+
+Read the live section from the session draft, from just below its heading through its
+subheadings. Keep Markdown links and the scene's reminder. The play bar, **Show in play**
+and **Resume** all set the same live heading. A **Section** pin keeps its own heading and
+editor. Current scene is read only.
+
+When the session is in play by date, fight or recording alone, point to **Play session**.
+If the note has no headings, suggest adding one in Prep. If the last heading cannot be
+identified, ask the DM to choose a section in the play bar.
 
 ### Section tile
 

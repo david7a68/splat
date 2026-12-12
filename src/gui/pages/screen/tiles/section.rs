@@ -30,7 +30,7 @@
 //!   through the Sessions note's own (`sessions::note_edited`), so the note's `/` menu opens in
 //!   the tile and acts on the one draft. A note of the campaign has no `/` menu (World has none).
 use super::super::tile::{Body, Room, Stamped, View};
-use crate::gui::pages::sessions::NoteView;
+use crate::gui::pages::sessions::{NoteView, planner};
 use crate::gui::theme::Type;
 use crate::gui::{SplatRoot, kit, theme};
 use crate::screen::{Section, TabKey, Target, Tile, TileKey};
@@ -172,6 +172,14 @@ enum NoteId {
     Read(Uuid),
 }
 
+/// A pinned heading and a live choice have different identities. In particular,
+/// two live headings with the same name have separate places in the outline.
+#[derive(PartialEq)]
+enum Reading {
+    Pin(NoteId, String),
+    Live(planner::Scene),
+}
+
 /// The words a value was read from: a draft's revision, or the index's load.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Revision {
@@ -204,7 +212,7 @@ crate::view_state! {
         /// shared with each frame's draw.
         text: Option<Stamped<(Uuid, u64), SharedString>>,
         /// The note and heading the body's scroll place belongs to: another starts at the top.
-        scroll: Option<Stamped<(NoteId, String), ()>>,
+        scroll: Option<Stamped<Reading, ()>>,
     }
 }
 
@@ -215,7 +223,7 @@ impl super::super::ViewState for Option<Stamped<Of, Resolved>> {}
 /// A read note's words, by its load.
 impl super::super::ViewState for Option<Stamped<(Uuid, u64), SharedString>> {}
 /// The note and heading the scroll place belongs to.
-impl super::super::ViewState for Option<Stamped<(NoteId, String), ()>> {}
+impl super::super::ViewState for Option<Stamped<Reading, ()>> {}
 
 /// A section tile's editor while the input method holds a composition in it: the tile, and the
 /// draft and heading the editor is of. The one guard of a composition: while it holds, no event
@@ -908,12 +916,10 @@ fn read_state(
 fn scroll_for(
     root: &mut SplatRoot,
     key: &TabKey,
-    note: NoteId,
-    heading: &str,
+    now: Reading,
     cx: &mut gpui::App,
 ) -> gpui::ScrollHandle {
     let state = root.pages.screen.tab(key, cx);
-    let now = (note, heading.to_owned());
     if state
         .kind
         .section
@@ -930,7 +936,57 @@ fn scroll_for(
     state.body.clone()
 }
 
-/// The tile.
+/// Current scene is a read-only window on the live draft. It has no pin or editor.
+pub(super) fn current_scene(
+    root: &mut SplatRoot,
+    room: &Room,
+    cx: &mut Context<SplatRoot>,
+) -> View {
+    let section = match planner::live_section(root, cx) {
+        Ok(section) => section,
+        Err(words) => {
+            return View::body(Body::Empty {
+                words: words.into(),
+                action: None,
+            });
+        }
+    };
+    let scroll = scroll_for(root, &room.key, Reading::Live(section.scene), cx);
+    let origin = room.key.clone();
+    let text = kit::markdown::Markdown::new(element(&room.key, "scene"), section.words)
+        .wide_tables()
+        .unruled_headings()
+        .start(section.body.start)
+        .end(section.body.end)
+        .jump_in(&scroll)
+        .on_note(super::super::tile::on(
+            root,
+            &room.key,
+            cx,
+            move |root, to: &crate::lookup::card::Destination, window, cx| {
+                use crate::lookup::card::Destination;
+                match to {
+                    Destination::Timeline(_) | Destination::Nothing { .. } => {
+                        root.app.sessions.gv_open_destination(to);
+                    }
+                    _ => {
+                        root.app.open_destination_in_lookup(to);
+                        super::super::lookup_for_link(root, &origin, window, cx);
+                    }
+                }
+                cx.notify();
+            },
+        ));
+    View::body(Body::Content(
+        kit::v_flex()
+            .max_w(theme::READER_MEASURE)
+            .children(section.reminder)
+            .child(text)
+            .into_any_element(),
+    ))
+}
+
+/// The pinned Section tile.
 pub(super) fn view(
     root: &mut SplatRoot,
     section: &Section,
@@ -1033,7 +1089,12 @@ pub(super) fn view(
             range,
         } => {
             let id = file.id();
-            let scroll = scroll_for(root, &room.key, NoteId::Read(id), &section.heading, cx);
+            let scroll = scroll_for(
+                root,
+                &room.key,
+                Reading::Pin(NoteId::Read(id), section.heading.clone()),
+                cx,
+            );
             // In a tile the tile's title rule is the only rule across it, and a table runs to the
             // text width (docs/design-system.md, The tile).
             let origin = room.key.clone();
@@ -1099,7 +1160,12 @@ fn editing(
     if let (true, NoteDraft::World { campaign, id }) = (focused, draft) {
         world_texts(root).writing(campaign, id);
     }
-    let scroll = scroll_for(root, &room.key, NoteId::Draft(draft), &heading, cx);
+    let scroll = scroll_for(
+        root,
+        &room.key,
+        Reading::Pin(NoteId::Draft(draft), heading.clone()),
+        cx,
+    );
     let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
     let edits = room.key.clone();
     let presentation = super::super::tabs::presentation(root, &room.key).expect("selected editor");

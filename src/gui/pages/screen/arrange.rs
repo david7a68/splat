@@ -57,6 +57,7 @@ pub(super) const ADDABLE: &[fn() -> Kind] = &[
     || Kind::Run,
     || Kind::QuickActions(crate::screen::QuickActions::default()),
     || Kind::Due,
+    || Kind::CurrentScene,
     // On this session's `What happened`, until its settings (which open at once) say otherwise.
     || {
         Kind::Section(screen::Section::this_session(
