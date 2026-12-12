@@ -17,6 +17,7 @@ use crate::world::WorldType;
 use gpui::{App, Context, WeakEntity};
 use kit::{Made, NewNote, NoteKey, NoteLink};
 use splat_content_ui::note_editor::LinkContext;
+use splat_content_ui::note_editor::history::BodyRevision;
 use splat_content_ui::npc_generator::Generated;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -525,6 +526,31 @@ impl CampaignLinks {
 }
 
 impl kit::LinkSource for CampaignLinks {
+    fn check_host(&self, base: BodyRevision, cx: &App) -> Result<(), String> {
+        let entity = self.root.upgrade().ok_or("The campaign closed.")?;
+        let root = entity.read(cx);
+        let current = match &self.owner {
+            Some((Host::Event(id), _)) => {
+                return crate::gui::pages::timeline::notes::check_host(root, id, base);
+            }
+            Some((Host::Session(_) | Host::Template(_), _)) => {
+                root.app.sessions.gv_can_undo_link(base)
+            }
+            Some((Host::World(id), _)) => root.app.campaigns.active_id().is_some_and(|campaign| {
+                root.app
+                    .world_page
+                    .reader
+                    .texts()
+                    .can_undo_link(campaign, *id, base)
+            }),
+            None => return Err("Open a campaign first.".to_owned()),
+        };
+        if !current {
+            return Err("Splat could not verify the note that holds this link. The linked file stays. Check the note first.".to_owned());
+        }
+        Ok(())
+    }
+
     fn prepared(&self) -> bool {
         self.events.strong_count() > 0
     }
@@ -630,9 +656,13 @@ impl kit::LinkSource for CampaignLinks {
             kind: kit::MadeKind::Note,
             check: Rc::new(move |_| crate::world::made_unchanged(&checked_in, &checked)),
             unmake: Rc::new(move |cx| {
+                // World or Lookup can have edits that the file check cannot see yet.
+                let entity = root.upgrade().ok_or("The campaign closed.")?;
+                if entity.read(cx).app.world_note_unsaved(made.id) {
+                    return Err(format!("“{}” has unsaved changes, so it stays.", made.name));
+                }
                 crate::world::unmake(&campaign, &made)?;
-                // The index reads the files again (the window may be gone: the file is).
-                let _ = root.update(cx, |root, cx| {
+                entity.update(cx, |root, cx| {
                     root.app.lookup.refresh();
                     root.app.lookup.files_changed = true;
                     cx.notify();

@@ -30,10 +30,11 @@ use gpui::{
     IntoElement, ParentElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::FocusTrapElement as _;
+use splat_content_ui::note_editor::history::LinkEdit;
 use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
 use splat_content_ui::note_editor::table::Size;
 use splat_content_ui::note_editor::{
-    InsertPlace, LinkContext, NoteByte, NoteModel, Stamped, Toward, slice,
+    InsertPlace, LinkContext, NoteByte, NoteModel, Selection, Stamped, Toward, slice,
 };
 use splat_content_ui::npc_generator::Generated;
 use std::cell::{Cell, RefCell};
@@ -704,12 +705,12 @@ impl NoteState {
             }
             Pick::Row(LinkKey::Command(Command::Link)) => {
                 // The `/` and its letters become `[[`: the picker lists notes from there.
-                if let Some((start, _)) = self.links_write_keep("[[", window, cx) {
+                if let Some((start, ..)) = self.links_write_keep("[[", window, cx) {
                     self.links_restage(Stage::Link, start..start + 2, cx);
                 }
             }
             Pick::Row(LinkKey::Command(Command::GenerateNpc)) => {
-                if let Some((start, _)) = self.links_write_keep("", window, cx) {
+                if let Some((start, ..)) = self.links_write_keep("", window, cx) {
                     let card = match links.held_npc() {
                         Some(card) => Ok(card),
                         None => links.roll_npc().map(|npc| {
@@ -800,7 +801,7 @@ impl NoteState {
             Ok(new) => new,
             Err(error) => return self.links_error(error, cx),
         };
-        let Some((written, replaced)) = self.links_write_keep(&new.link, window, cx) else {
+        let Some((written, replaced, before)) = self.links_write_keep(&new.link, window, cx) else {
             self.links_close(cx);
             return;
         };
@@ -816,7 +817,16 @@ impl NoteState {
                 self.links_close(cx);
             }
             Err(error) => {
-                self.links_step_back(window, cx);
+                if !self.write_exact(
+                    written..written + new.link.len(),
+                    &replaced,
+                    LinkEdit::Cancel(before),
+                    window,
+                    cx,
+                ) {
+                    self.links_close(cx);
+                    return;
+                }
                 let model = self.note.read();
                 // A retry replaces the same words, including a promoted task's whole text.
                 let end = written + replaced.len();
@@ -830,15 +840,6 @@ impl NoteState {
                 }
                 self.links_error(error, cx);
             }
-        }
-    }
-
-    /// The step just written is taken back, as Ctrl+Z does.
-    fn links_step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let now = self.on_step.clone().and_then(|step| step(true, window, cx));
-        if let Some(now) = now {
-            self.asked = Some(now.revision);
-            self.follow(&now, window, cx);
         }
     }
 
@@ -871,7 +872,7 @@ impl NoteState {
     }
 
     /// `text` in place of the picker's range, as one step of its own (`Exact::Pick`): where it
-    /// starts and the words it replaced, when the draft took it. `None` when the range no longer
+    /// starts, the words it replaced and the previous selection. `None` when the range no longer
     /// holds or the draft's words moved on (the step is not made): the picker closes, and the
     /// words follow the draft.
     fn links_write_keep(
@@ -879,7 +880,7 @@ impl NoteState {
         text: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<(usize, String)> {
+    ) -> Option<(usize, String, Selection)> {
         // The model takes the text area before the range is read (no composition: keys that
         // pick wait for it).
         self.dm(window, cx, |_, _, _| ());
@@ -888,27 +889,29 @@ impl NoteState {
             return None;
         };
         let start = range.start;
-        let replaced = slice(self.note.read().source(), range.clone()).to_owned();
-        let made = self.write_exact(range, text, window, cx);
+        let model = self.note.read();
+        let replaced = slice(model.source(), range.clone()).to_owned();
+        let before = model.selection().unwrap_or_else(|| model.caret(start));
+        let made = self.write_exact(range, text, LinkEdit::Insert, window, cx);
         self.keyboard_to_note(window, cx);
         if !made {
             self.links_close(cx);
             return None;
         }
-        Some((start, replaced))
+        Some((start, replaced, before))
     }
 
-    /// `text` in place of `range` (bytes of the words now), as one step of its own
-    /// (`Exact::Pick`): the one path by which the picker, a made note's Undo and `insert_link`
-    /// change the words. Whether the draft made it (it makes none on newer words).
+    /// One path for insertion, Undo add and cancellation. The draft decides which enter the
+    /// typing history. It takes none on newer words.
     fn write_exact(
         &mut self,
         range: Range<usize>,
         text: &str,
+        action: LinkEdit,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(edit) = self.dm(window, cx, |model, _, _| model.pick(range, text)) else {
+        let Some(edit) = self.dm(window, cx, |model, _, _| model.pick(range, text, action)) else {
             return false;
         };
         self.note.edited(edit);
@@ -958,7 +961,7 @@ impl NoteState {
         })?;
         let link = write(&links, shown.as_deref(), context)?;
         let written = format!("{before}{}{then}", link.text());
-        if self.write_exact(range, &written, window, cx) {
+        if self.write_exact(range, &written, LinkEdit::Insert, window, cx) {
             Ok(())
         } else {
             Err("The note changed as the link went in, so nothing was written.".to_owned())
@@ -1050,16 +1053,21 @@ impl NoteState {
             .map(|range| range.start.get()..range.end.get())
             .filter(|range| model.source().get(range.clone()) == Some(line.link.as_str()));
         let kind = line.made.kind.clone();
-        let checked = match range {
-            None => Err(kind.words_changed(&name)),
-            Some(range) => (line.made.check)(cx).map(|()| range),
-        };
+        let checked = range
+            .filter(|range| model.can_pick(range))
+            .zip(self.cache)
+            .zip(self.links_source(cx))
+            .ok_or_else(|| kind.words_changed(&name))
+            .and_then(|((range, base), links)| {
+                links.check_host(base, cx)?;
+                (line.made.check)(cx)?;
+                Ok(range)
+            });
         let (unmake, replaced) = (line.made.unmake.clone(), line.replaced.clone());
         let ended = match checked.and_then(|range| unmake(cx).map(|()| range)) {
             Err(reason) => Some(reason),
-            Ok(range) => {
-                (!self.write_exact(range, &replaced, window, cx)).then(|| kind.words_stay(&name))
-            }
+            Ok(range) => (!self.write_exact(range, &replaced, LinkEdit::UndoFile, window, cx))
+                .then(|| kind.words_stay(&name)),
         };
         match ended {
             Some(reason) => self.links_state.made[at].stage = MadeStage::Ended(reason),
@@ -1148,7 +1156,7 @@ impl NoteState {
         if let Some(last) = spans.last_mut() {
             last.end = written.len();
         }
-        if !self.write_exact(place.range.clone(), &written, window, cx) {
+        if !self.write_exact(place.range.clone(), &written, LinkEdit::Insert, window, cx) {
             let kept: Vec<String> = attached
                 .iter()
                 .filter_map(|done| done.made.as_ref())

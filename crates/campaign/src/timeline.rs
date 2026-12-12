@@ -109,6 +109,13 @@ pub struct Event {
     pub extra: serde_yaml_ng::Mapping,
 }
 
+/// The only fields that moving a fight changes. Keep even a continuation that also
+/// names the first session, which `Event::sessions` would leave out.
+pub struct RunSessions {
+    session: Option<Uuid>,
+    continued_in: BTreeSet<Uuid>,
+}
+
 /// Where a fight inside a journey is played: the journey's event and the check's offset from
 /// its start, in hours. The clock puts the fight there; the journey keeps its length.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -223,9 +230,17 @@ impl Event {
     }
 
     /// The plan's “Move it here” moves the whole fight, including any continuations.
-    pub fn move_run_to(&mut self, session: Uuid) {
-        self.session = Some(session);
-        self.continued_in.clear();
+    pub fn move_run_to(&mut self, session: Uuid) -> RunSessions {
+        RunSessions {
+            session: self.session.replace(session),
+            continued_in: std::mem::take(&mut self.continued_in),
+        }
+    }
+
+    /// Undo the move without replacing any of the fight's other fields.
+    pub fn restore_run_sessions(&mut self, previous: RunSessions) {
+        self.session = previous.session;
+        self.continued_in = previous.continued_in;
     }
 
     /// Each membership once, even if the DM changes the first session to a later one.

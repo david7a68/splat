@@ -2,8 +2,8 @@
 //! event, kept in that event's lines of `Timeline.md` by its offset from the journey's start.
 //! The plan's Travel row and Timeline's detail column draw the same block from here.
 use super::{Book, Check, DAY, Event, HOUR, Kind, clock_words, covers, read_duration};
+use crate::design;
 use crate::design::outcome::Sentence;
-use crate::design::{self};
 use crate::roll_table::{Per, Table};
 use splat::execution::dice::Random;
 use std::collections::BTreeMap;
@@ -279,167 +279,157 @@ pub fn name(start: Option<u64>, at: u64, per: &Per) -> String {
 /// The Undo of `Encounter checks added to this journey.`
 const UNDO_CHECKS: design::outcome::UndoStep = design::outcome::UndoStep::words("Undo checks");
 
-/// The result of a Timeline act, with its Undo. It lasts while the event is as the act left
-/// it, with no time limit; the page drops it when the DM leaves.
-#[derive(Clone, Debug, PartialEq)]
+/// The event owns this result in the book. Both pages read that one entry and
+/// send back its ticket, so an old button cannot undo a newer roll.
 pub struct Done {
-    pub id: String,
-    before: Event,
-    after: Event,
-    pub words: Sentence,
-    pub undo: design::outcome::UndoStep,
+    before: Checks,
+    words: Sentence,
+    undo: design::outcome::UndoStep,
+}
+
+/// The complete set of fields a checks action can write or restore.
+struct Checks {
+    table: Option<String>,
+    rolls: Vec<Check>,
+}
+
+impl Checks {
+    fn of(event: &Event) -> Self {
+        Self {
+            table: event.checks_table.clone(),
+            rolls: event.checks.clone(),
+        }
+    }
+
+    fn replace(self, event: &mut Event) -> Self {
+        Self {
+            table: std::mem::replace(&mut event.checks_table, self.table),
+            rolls: std::mem::replace(&mut event.checks, self.rolls),
+        }
+    }
 }
 
 impl Done {
-    pub fn live(&self, book: &Book) -> bool {
-        book.events().iter().find(|event| event.id == self.id) == Some(&self.after)
-    }
-
-    /// Put the event back as it was before the act, while nothing else changed it.
-    pub fn undo(&self, book: &mut Book) {
-        if let Some(event) = book
-            .events
-            .iter_mut()
-            .find(|event| event.id == self.id)
-            .filter(|event| **event == self.after)
-        {
-            event.clone_from(&self.before);
-            book.touch();
-            book.save();
-        }
+    pub(super) fn restore(self, event: &mut Event) {
+        self.before.replace(event);
     }
 }
 
-/// The last result of each journey's act on one page, with its Undo, kept by the event's ID. Each
-/// lasts while its event is as the act left it; the page drops them all when the DM leaves it.
-#[derive(Default)]
-pub struct Results(BTreeMap<String, Done>);
-
-impl Results {
-    pub fn keep(&mut self, done: Done) {
-        self.0.insert(done.id.clone(), done);
-    }
-
-    /// Drop each result whose event changed since its act.
-    pub fn follow(&mut self, book: &Book) {
-        self.0.retain(|_, done| done.live(book));
-    }
-
-    pub fn get(&self, id: &str) -> Option<&Done> {
-        self.0.get(id)
-    }
-
-    /// Undo this journey's last act.
-    pub fn undo(&mut self, id: &str, book: &mut Book) {
-        if let Some(done) = self.0.remove(id) {
-            done.undo(book);
-        }
-    }
-
-    pub fn clear(&mut self) {
-        self.0.clear();
-    }
-}
-
-/// Change one journey's checks, and save the file. `Plan` is the session note's act, not this
-/// one's. The words come back when the act cannot
-/// happen; a result comes back when the act has one to show.
-pub fn apply(
-    book: &mut Book,
+/// The whole label is the button's name. The block shows its short form.
+pub fn result_line(
+    book: &Book,
     id: &str,
-    act: &Act,
-    tables: &[Table],
-) -> Result<Option<Done>, String> {
-    let first = first_table(book.events(), id, tables);
-    let event = book
-        .events
-        .iter_mut()
-        .find(|event| event.id == id)
+) -> Option<(design::outcome::plain::PlainLine<()>, String)> {
+    use design::outcome::{PaneFrame, Said};
+    let shown = book.checks_done(id)?;
+    let done = shown.value().checks()?;
+    let line = shown
+        .outcome(&PaneFrame::new(), |_| {
+            Said::new(done.words.clone())
+                .undo(done.undo.clone().pressed_as(()))
+                .into()
+        })
+        .into_plain();
+    Some((line, done.undo.short()))
+}
+
+/// Change one journey's checks and record the inverse before saving. Every
+/// change must return a result with Undo. No change keeps the previous result.
+pub fn apply(book: &mut Book, id: &str, act: &Act, tables: &[Table]) -> Result<bool, String> {
+    use design::outcome::{UndoStep, Verb};
+    let index = book
+        .position(id)
         .ok_or("This journey is gone from the Timeline.")?;
-    let before = event.clone();
+    let event = &book.events()[index];
+    // Stage the whole change. A failed roll cannot leave a half-written batch.
+    let mut next = Checks::of(event);
     let mut random = Random::seeded(crate::hermetic::new_uuid().as_u128() as u64);
-    let mut add = |event: &mut Event, at: u64, typed: Option<i64>| -> Result<(), String> {
+    let mut add = |at: u64, typed: Option<i64>| -> Result<(), String> {
         let table = chosen(event, tables).ok_or("Choose a table first.")?;
         let (value, row) = table.roll(typed)?.draw(&mut random)?;
         // The words as the table has them, links and all, so the result can still name them.
         let row = table.linked_words(value).map_or(row, str::to_owned);
-        let place = event
-            .checks
+        let place = next
+            .rolls
             .iter()
             .position(|check| check.at.is_some_and(|other| other > at))
-            .unwrap_or(event.checks.len());
-        event
-            .checks
+            .unwrap_or(next.rolls.len());
+        next.rolls
             .insert(place, Check::new(at, format!("{value} · {row}")));
         Ok(())
     };
-    let result = match act {
+    let (words, undo) = match act {
         Act::Start => {
-            event.checks_table = Some(first);
-            Some((
+            next.table = Some(first_table(book.events(), id, tables));
+            (
                 crate::sentence!("Encounter checks added to this journey."),
                 UNDO_CHECKS,
-            ))
+            )
         }
         Act::Choose(Some(key)) => {
-            event.checks_table = Some(key.clone());
-            None
+            next.table = Some(key.clone());
+            (
+                crate::sentence!("Changed the encounter table."),
+                UndoStep::of(Verb::Change, "table"),
+            )
         }
         Act::Choose(None) if !event.checks.is_empty() => {
             return Err("Clear the results first.".to_owned());
         }
         Act::Choose(None) => {
-            event.checks_table = None;
-            None
+            next.table = None;
+            (
+                crate::sentence!("Removed encounter checks."),
+                UndoStep::of(Verb::Remove, "encounter checks"),
+            )
         }
         Act::Roll(offsets) => {
             for at in offsets {
-                if let Err(error) = add(event, *at, None) {
-                    event.clone_from(&before);
-                    return Err(error);
-                }
+                add(*at, None)?;
             }
             let rolled = design::count(offsets.len(), "travel check", "travel checks");
             // The Undo names what its result names (M9): `Undo roll 3 travel checks`.
-            Some((
+            (
                 crate::sentence!("{} rolled.", rolled.clone()),
-                design::outcome::UndoStep::of(design::outcome::Verb::Roll, rolled),
-            ))
+                UndoStep::of(Verb::Roll, rolled),
+            )
         }
         Act::Enter(at, value) => {
-            add(event, *at, Some(*value))?;
-            Some((
+            add(*at, Some(*value))?;
+            (
                 crate::sentence!("1 travel check rolled."),
-                design::outcome::UndoStep::of(design::outcome::Verb::Roll, "1 travel check"),
-            ))
+                UndoStep::of(Verb::Roll, "1 travel check"),
+            )
         }
         Act::Clear(label, words) => {
-            let at = event
-                .checks
+            let at = next
+                .rolls
                 .iter()
                 .position(|check| check.label == *label && check.words == *words)
                 .ok_or("That check changed on disk.")?;
-            event.checks.remove(at);
-            Some((
+            next.rolls.remove(at);
+            (
                 crate::sentence!("Check cleared."),
-                design::outcome::UndoStep::of(design::outcome::Verb::Clear, label.clone()),
-            ))
+                UndoStep::of(Verb::Clear, label.clone()),
+            )
         }
-        Act::Plan(_) => return Ok(None),
+        Act::Plan(_) => return Ok(false),
     };
-    let after = event.clone();
-    if after == before {
-        return Ok(None);
+    if event.checks_table == next.table && event.checks == next.rolls {
+        return Ok(false);
     }
+    let before = next.replace(&mut book.events[index]);
     book.touch();
+    book.record_checks(
+        id,
+        Done {
+            before,
+            words,
+            undo,
+        },
+    );
     book.save();
-    Ok(result.map(|(words, undo)| Done {
-        id: id.to_owned(),
-        before,
-        after,
-        words,
-        undo,
-    }))
+    Ok(true)
 }
 
 /// What one open block needs from its page.
@@ -684,7 +674,7 @@ impl Book {
 
 /// What a length's field did to its event this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Taken {
+enum Taken {
     /// Nothing reached the event.
     Nothing,
     /// The event took the typed length.
@@ -748,7 +738,7 @@ pub fn commit_length(book: &mut Book, id: &str) {
 
 /// Note what a length's field did: a new length is an edit; one typed over a newer length
 /// from the file waits for the DM's choice.
-pub fn note_taken(book: &mut Book, taken: Taken) {
+fn note_taken(book: &mut Book, taken: Taken) {
     match taken {
         Taken::Nothing => {}
         Taken::Length => book.touch(),
@@ -1057,33 +1047,42 @@ mod tests {
         let id = book.add(Kind::Travel, None);
         let other = book.add(Kind::Travel, None);
         let tables = [table("road", "On the road", Per::Day)];
-        let started = apply(&mut book, &id, &Act::Start, &tables)
-            .unwrap()
-            .unwrap();
-        assert_eq!(started.words, "Encounter checks added to this journey.");
+        let result = |book: &Book| result_line(book, &id).unwrap().0;
+        let ticket = |book: &Book| result(book).press_undo().unwrap().ticket.unwrap();
+        assert!(apply(&mut book, &id, &Act::Start, &tables).unwrap());
+        let started = ticket(&book);
+        assert_eq!(
+            result(&book).words,
+            "Encounter checks added to this journey."
+        );
         assert_eq!(book.events()[0].checks_table.as_deref(), Some("road"));
         crate::hermetic::closed::repeatable_uuids(5);
-        let rolled = apply(&mut book, &id, &Act::Roll(vec![0, 24]), &tables)
-            .unwrap()
-            .unwrap();
-        assert_eq!(rolled.words, "2 travel checks rolled.");
-        assert!(!started.live(&book), "a later act ends the earlier Undo");
+        assert!(apply(&mut book, &id, &Act::Roll(vec![0, 24]), &tables).unwrap());
+        let rolled = ticket(&book);
+        assert_eq!(result(&book).words, "2 travel checks rolled.");
+        assert_ne!(started, rolled, "a later act ends the earlier Undo");
+        book.undo_checks(started);
+        assert_eq!(
+            book.events()[0].checks.len(),
+            2,
+            "an old press changes nothing"
+        );
+        assert_eq!(ticket(&book), rolled, "the roll still has its Undo");
         let saved = std::fs::read_to_string(dir.path().join(super::super::FILE)).unwrap();
         assert!(saved.contains("  - Check at 24h: \""), "{saved}");
         // A typed roll that no row has says so, and changes nothing.
         let typed = apply(&mut book, &id, &Act::Enter(48, 25), &tables);
         assert_eq!(typed, Err("1d20 rolled 25, and no row has it.".to_owned()));
-        let entered = apply(&mut book, &id, &Act::Enter(48, 16), &tables)
-            .unwrap()
-            .unwrap();
+        assert!(apply(&mut book, &id, &Act::Enter(48, 16), &tables).unwrap());
+        let entered = ticket(&book);
         assert_eq!(
             book.events()[0].checks[2].words,
             "16 · [[Wolf Pack]] pick up the trail."
         );
         // An unrelated act B on another journey, then Undo of A: only A's step goes.
         apply(&mut book, &other, &Act::Start, &tables).unwrap();
-        assert!(entered.live(&book));
-        entered.undo(&mut book);
+        assert_eq!(ticket(&book), entered);
+        book.undo_checks(entered);
         assert_eq!(book.events()[0].checks.len(), 2);
         assert_eq!(book.events()[1].checks_table.as_deref(), Some("road"));
         // A shorter journey deletes no result, also through the file; the result past its end
@@ -1103,24 +1102,54 @@ mod tests {
         let refused = apply(&mut book, &id, &Act::Choose(None), &tables);
         assert_eq!(refused, Err("Clear the results first.".to_owned()));
         for check in book.events()[0].checks.clone() {
-            let cleared = apply(
-                &mut book,
-                &id,
-                &Act::Clear(check.label, check.words),
-                &tables,
-            )
-            .unwrap()
-            .unwrap();
+            assert!(
+                apply(
+                    &mut book,
+                    &id,
+                    &Act::Clear(check.label, check.words),
+                    &tables,
+                )
+                .unwrap()
+            );
+            let cleared = result(&book);
             assert_eq!(
                 (
                     cleared.words.as_str(),
-                    cleared.undo.label().starts_with("Undo clear ")
+                    cleared.undo.unwrap().label.starts_with("Undo clear ")
                 ),
                 ("Check cleared.", true)
             );
         }
-        apply(&mut book, &id, &Act::Choose(None), &tables).unwrap();
+        let cleared = ticket(&book);
+        assert!(!apply(&mut book, &id, &Act::Choose(Some("road".into())), &tables).unwrap());
+        assert_eq!(ticket(&book), cleared, "choosing the same table keeps Undo");
+        let path = dir.path().join(super::super::FILE);
+        let before = std::fs::read(&path).unwrap();
+        assert!(apply(&mut book, &id, &Act::Choose(None), &tables).unwrap());
         assert!(!shown(&book.events()[0]));
         assert!(offered(&book.events()[0], &tables) && !offered(&book.events()[0], &[]));
+        let disabled = ticket(&book);
+        book.undo_checks(disabled);
+        assert_eq!(book.events()[0].checks_table.as_deref(), Some("road"));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(result_line(&book, &id).is_none());
+        let tables = [table("sea", "At sea", Per::Day)];
+        assert!(apply(&mut book, &id, &Act::Choose(Some("sea".into())), &tables).unwrap());
+        assert_eq!(book.events()[0].checks_table.as_deref(), Some("sea"));
+        let choice = ticket(&book);
+        let mut outside = Book::default();
+        outside.open(Some(dir.path()));
+        outside.edit_event(&id, |event| event.notes = "Outside edit".into());
+        outside.save();
+        let changed = std::fs::read(&path).unwrap();
+        assert_ne!(changed, before);
+        book.undo_checks(choice);
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            changed,
+            "a changed event stops Undo"
+        );
+        assert_eq!(book.events()[0].checks_table.as_deref(), Some("sea"));
+        assert!(book.checks_done(&id).unwrap().refusal().is_some());
     }
 }

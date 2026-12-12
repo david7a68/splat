@@ -403,6 +403,16 @@ pub enum Edit {
     Exact(Exact),
 }
 
+/// A link or embed and its inverse have different owners. Only insertion is a typing step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkEdit {
+    Insert,
+    /// Undo add removed the file. No typing step may bring its link back.
+    UndoFile,
+    /// The file could not be made. Take back the tentative insert and its selection without Redo.
+    Cancel(Selection),
+}
+
 /// An edit that holds only on the words its view drew (`Edit::Exact`). From older words (the
 /// view was behind: a sync, an own write, another view's edit came first) the draft makes no
 /// change, and the view takes the words from its base: the next frame shows the thing as it is.
@@ -413,13 +423,8 @@ pub enum Exact {
     /// The task box whose `[` is at `at` becomes checked (`done`) or not, as the DM pressed it;
     /// when it already is, or no box is there, nothing changes. The selection stays.
     SetTask { at: usize, done: bool },
-    /// The bytes `range` become `text`, a step of its own with the caret after it: a link the DM
-    /// picked from a list drawn for these bytes (the note editor's link picker).
-    Pick {
-        range: Range<usize>,
-        text: String,
-        before: Selection,
-    },
+    /// A link or embed written or taken back at the exact bytes the picker saw.
+    Pick(LinkEdit, Replacement),
     /// The bytes `range` become `text`, a step of its own with the caret after it: the find's
     /// matches the DM saw drawn on these words, replaced (Ctrl+H, `NoteModel::replace_matches`).
     Replace {
@@ -441,10 +446,10 @@ impl Edit {
     /// The selection the edit leaves, when it states one.
     pub fn after(&self) -> Option<Selection> {
         match self {
-            Self::Replace { after, .. } | Self::Exact(Exact::Table(Replacement { after, .. })) => {
-                Some(*after)
-            }
-            Self::Exact(Exact::Pick { range, text, .. } | Exact::Replace { range, text, .. }) => {
+            Self::Replace { after, .. }
+            | Self::Exact(Exact::Table(Replacement { after, .. }))
+            | Self::Exact(Exact::Pick(_, Replacement { after, .. })) => Some(*after),
+            Self::Exact(Exact::Replace { range, text, .. }) => {
                 let end = range.start + text.len();
                 Some(Selection::of(end..end, false))
             }
@@ -729,7 +734,8 @@ impl Versions {
     }
 
     /// The DM's edit from a view whose words are revision `base`: one step of the typing
-    /// history by the joining rule. The DM's words are never dropped: an edit from an older
+    /// history by the joining rule, except for a file reversal (`LinkEdit`). The DM's words
+    /// are never dropped: an edit from an older
     /// revision is carried to the words now through the logged changes since (`Change::covering`,
     /// the mapping a view's selection takes), or clipped into the words where the log does not
     /// reach back, and applied there as a step of its own (`carried`).
@@ -776,6 +782,10 @@ impl Versions {
             Selection::of(range, selection.reversed())
         };
         let table = matches!(edit, Edit::Exact(Exact::Table(_)));
+        let link = match &edit {
+            Edit::Exact(Exact::Pick(action, _)) => Some(*action),
+            _ => None,
+        };
         let (range, text, before, after, joining) = match edit {
             Edit::Replace {
                 range,
@@ -811,24 +821,18 @@ impl Versions {
                     made: false,
                 };
             }
-            Edit::Exact(Exact::Table(Replacement {
+            Edit::Exact(Exact::Table(replace) | Exact::Pick(_, replace)) => (
+                replace.range,
+                replace.text,
+                replace.before,
+                replace.after,
+                Joining::Alone,
+            ),
+            Edit::Exact(Exact::Replace {
                 range,
                 text,
                 before,
-                after,
-            })) => (range, text, before, after, Joining::Alone),
-            Edit::Exact(
-                Exact::Pick {
-                    range,
-                    text,
-                    before,
-                }
-                | Exact::Replace {
-                    range,
-                    text,
-                    before,
-                },
-            ) => {
+            }) => {
                 let end = range.start + text.len();
                 let caret = Selection::of(end..end, false);
                 (range, text, before, caret, Joining::Alone)
@@ -944,7 +948,18 @@ impl Versions {
                 }
             }
         };
-        self.history.record(step);
+        match link {
+            Some(LinkEdit::UndoFile) => self.history = History::default(),
+            Some(LinkEdit::Cancel(_)) => {
+                // Only the failed pick can be dropped. A different history cannot be replayed.
+                if !self.history.done.pop().is_some_and(|pick| {
+                    pick.at == step.at && pick.old == step.new && pick.new == step.old
+                }) {
+                    self.history = History::default();
+                }
+            }
+            Some(LinkEdit::Insert) | None => self.history.record(step),
+        }
         let stated = ((carried || restated) && joining != Joining::Task).then_some(after);
         let revision = self.logged(vec![change], stated, WriteKind::Edit);
         Applied {

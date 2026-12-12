@@ -177,13 +177,23 @@ in place too.
 - Open an event in the plan to edit **Title** and **Notes**, or follow
   **Timeline** to edit **How long** and **Where**. A new plan event starts closed
   and uses its kind as its title. A new Timeline event opens with **Title** focused.
+- In **Where**, type a place or select a suggestion. Press **Ctrl+Z** to undo
+  the selection and return to the words you typed. Press **Ctrl+Shift+Z** to redo it.
+- After you change **Kind** or **Session**, use **Undo change to Kind** or
+  **Undo change to Session** below the Timeline list while the event is open.
 - In **Notes** on either page, type `[[` to link to a note or event. Select a
   link to follow it. While you edit its Markdown, use Ctrl+Enter to follow it.
-- Use **Place after** to set the order. A Day shows only its start time.
+  If you create a note or add a new image, **Undo add** removes the file and
+  restores the text it replaced. This starts a new typing history.
+- Use **Place after** to set the order. You can undo a move from the plan or
+  Timeline while the event and the order are unchanged. A Day shows only its start time.
+- For **Travel**, the plan and Timeline share one **Undo** for the last change
+  to encounter checks. This includes picking a table and choosing **No checks**.
 - Use **Adds to** to choose a session. New events and fights go to the newest
   session by default. A fight adds its event when combat begins.
 - If you start a session during a fight, choose **Move it here** to move that
-  fight's Timeline event. **Undo move** stays until the next note or plan edit.
+  fight's Timeline event. **Undo move** restores all its previous sessions.
+  You can still use it after editing another event’s location.
 - Use **Copy link** to paste a reference such as
   `[[Timeline#^t-1a2b3c4d5e|Rest at the mill]]` in any note. Splat lists the notes
   that link to the event. After a rename, **Update links in notes** updates
@@ -203,8 +213,10 @@ groups of changed lines.
 - For a session note, use **Overwrite with my draft** to keep your edits or
   **Reload and lose my draft** to use the disk version. You can still record.
 - For Timeline, use **Overwrite with my timeline** or **Reload and lose my
-  timeline**. After a repair, Splat reads the file again and applies the
-  open fight's latest result.
+  timeline**. **Undo reload Timeline.md** brings back your draft and keeps
+  unrelated changes on disk. If the edits still conflict, choose which to keep
+  again. After a repair, Splat reads the file again and applies the open fight's
+  latest result.
 
 Timeline saves preserve unknown properties and fields and comments outside the
 event list. Saving may remove comments inside the rewritten list. See
@@ -224,7 +236,8 @@ folder before creating more files.
 4. On the recording's row, select **Process**. Check the service destination
    below the action or on hover before you send it.
 5. Review the generated text and suggested events. Use **Add** beside a
-   suggestion to put it on the Timeline.
+   suggestion to put it on the Timeline. You can still use **Undo add** on
+   Timeline after you leave **Recordings**, until the event changes.
 
 Splat sends audio for processing when you select **Process**. It uses
 `pw-record`, `parecord`, or `arecord` to write 16 kHz mono WAV files under

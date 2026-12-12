@@ -467,6 +467,15 @@ impl<F: NoteFile> FileDraft<F> {
         fs::read_to_string(&self.path).ok().as_deref() == self.file_text()
     }
 
+    /// The editor checked its link at `base`. Before deleting the linked file, check the
+    /// owning draft and its file too. Pending typing is safe, a failed save is not.
+    pub fn can_undo_link(&self, base: crate::note_editor::history::BodyRevision) -> bool {
+        self.body.revision() == base
+            && !self.needs_attention()
+            && self.baseline.is_some()
+            && self.file_unchanged()
+    }
+
     /// Does this draft hold something the file does not?
     pub fn unsaved(&self) -> bool {
         matches!(

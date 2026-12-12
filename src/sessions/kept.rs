@@ -8,7 +8,7 @@ use uuid::Uuid;
 /// The Session page of one campaign's session folder: a result of the page that one later act
 /// of the same kind replaces. A campaign switch hides it (another folder), and coming back
 /// shows it again.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Page {
     pub root: PathBuf,
 }
@@ -16,7 +16,7 @@ pub(super) struct Page {
 result_scope!(Page, root: Path);
 
 /// One session of a campaign's session folder.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct OfSession {
     pub root: PathBuf,
     pub session: Option<Uuid>,
@@ -137,50 +137,20 @@ impl Kept for Separate {
     }
 }
 
-/// Round 27 FI3, FN2: a marker's `Add` result, kept by the session whose recording holds the
-/// marker and the Timeline event it made. It shows in that session's footer while the event
-/// stands; `Undo add` or leaving the Recordings tab ends it.
-pub(super) struct MarkerAdd {
-    pub owner: OfSession,
-    pub id: String,
-    pub title: String,
-}
-
-impl Kept for MarkerAdd {
-    type Owner = OfSession;
-    // Leaving the Recordings tab ends it (`end_marker_results`).
-    // It shows only while its event stands (the footer checks the Timeline each frame).
-    const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
-    fn owner(&self) -> OfSession {
-        self.owner.clone()
-    }
-}
-
-/// `<fight> moved to Session <n>.` and `Undo move`: the run's event before the move, and the
-/// state the Undo checks that nothing changed since.
+/// Where to show the book's Move it here result. This page holds only its ticket and
+/// the context that ends the offer. Only the book can put the fight back.
 pub(super) struct Moved {
-    pub page: Page,
+    pub ticket: crate::design::results::Ticket,
     /// The session the run moved to: its footer shows the result.
     pub session: Uuid,
-    pub before: crate::timeline::Event,
-    pub open_run: Option<(String, Uuid)>,
+    pub run: Uuid,
     /// The note's words when the run moved, with their revision (layout PR 9b-C).
     pub body: crate::design::memo::Revised<String>,
-    pub events: Vec<crate::timeline::Event>,
+    pub shape: std::sync::Arc<crate::timeline::Shape>,
+    pub revision: crate::design::memo::Revision,
     /// The fight's name and the session's number, for `<fight> moved to Session <n>.`
     pub name: String,
     pub number: u32,
-}
-
-impl Kept for Moved {
-    type Owner = Page;
-    // A change to the Timeline or the note since the move (also one a reload brings), and
-    // the `stays in` notice of a new session, end it (`expire_move`,
-    // `say_where_the_run_stays`).
-    const ENDS: Ends = Ends::UNDO_UNTIL_OWNER_CHANGE;
-    fn owner(&self) -> Page {
-        self.page.clone()
-    }
 }
 
 /// One campaign template, by its file: the object of a template's delete and its Undo. A delete
@@ -237,42 +207,27 @@ impl Kept for DeletedSession {
     }
 }
 
-/// One row of one session's plan: an event, by its id, or a line of the note's plan, by its
-/// words (`plan_order::RowId`). A move changes a line's number, never its words.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct OfPlanRow {
-    pub root: PathBuf,
-    pub session: Uuid,
-    pub row: super::plan_order::RowId,
-}
-
-result_scope!(OfPlanRow, root: Path);
-
-/// `Moved “<row>” up.` and `Undo move`: the record of what the move wrote (`plan_order::Wrote`).
-/// The row owns it, by its identity after the move: its next move replaces it. A later move that
-/// writes the same file ends it (`Sessions::move_plan_row`). Its Undo puts back the bytes (or the
-/// story order) from before, only while the file holds what the move wrote; else it refuses with
-/// the reason and stays.
+/// A move within the note's plan. A later move in the same note replaces it. Story moves
+/// belong to the Timeline, which shares each event's last act between both pages.
 pub(super) struct MovedRow {
-    pub row: OfPlanRow,
-    /// The row's words, as the plan names it.
+    pub session: OfSession,
     pub name: String,
     pub up: bool,
     /// The row's identity before the move, which its Undo gives back.
     pub before: super::plan_order::RowId,
-    pub wrote: super::plan_order::Wrote,
+    pub wrote: crate::sessions::NoteUndo,
 }
 
 impl Kept for MovedRow {
-    type Owner = OfPlanRow;
+    type Owner = OfSession;
     const ENDS: Ends = Ends {
         owner_changed: OwnerChanged::Ends,
-        // Its Undo checks the note and the timeline at the press, and refuses with the reason.
+        // Its Undo checks the note at the press, and refuses with the reason.
         disk_changed: DiskChanged::Stays,
         press: Press::Undo,
     };
-    fn owner(&self) -> OfPlanRow {
-        self.row.clone()
+    fn owner(&self) -> OfSession {
+        self.session.clone()
     }
 }
 

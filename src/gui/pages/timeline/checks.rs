@@ -6,19 +6,19 @@
 //! Two places draw the block (`Host`): the
 //! Timeline's open event, whose presses go through `TimelinePage::apply_detail`, and an open
 //! Travel row of the session plan, whose presses go through the plan's `travel_act`. Each keeps
-//! its own typed rolls, fault and last result.
+//! its own typed rolls and fault. Both read the same result from the book.
 use super::detail::apply;
 use crate::gui::theme::{Density, L, S, Type, XS, XXL, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::checks::{self as logic, Act, Planned, View};
-use crate::timeline::page::{CheckReveal, DetailActs};
+use crate::timeline::page::{CheckReveal, DetailAct};
 use crate::timeline::{Check, Event};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div,
     prelude::*, px,
 };
 
-/// Where the block is drawn: whose typed rolls, fault and last result it shows, and where its
+/// Where the block is drawn: whose typed rolls and fault it shows, and where its
 /// presses go.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Host {
@@ -48,11 +48,8 @@ fn state(root: &mut SplatRoot, host: Host) -> &mut logic::State {
 fn act(root: &mut SplatRoot, host: Host, id: &str, act: Act, cx: &mut Context<SplatRoot>) {
     match host {
         Host::Timeline => {
-            let acts = DetailActs {
-                checks: Some(act),
-                ..DetailActs::default()
-            };
-            apply(root, id, acts, cx);
+            let action = DetailAct::Checks(act);
+            apply(root, id, action, cx);
         }
         Host::Plan => {
             crate::gui::pages::sessions::travel_act(
@@ -64,24 +61,40 @@ fn act(root: &mut SplatRoot, host: Host, id: &str, act: Act, cx: &mut Context<Sp
     }
 }
 
-/// `Undo` of the journey's last result.
-fn undo(root: &mut SplatRoot, host: Host, id: &str, cx: &mut Context<SplatRoot>) {
-    match host {
-        Host::Timeline => {
-            let acts = DetailActs {
-                undo_checks: true,
-                ..DetailActs::default()
-            };
-            apply(root, id, acts, cx);
-        }
-        Host::Plan => {
-            crate::gui::pages::sessions::travel_act(
-                root,
-                crate::sessions::page::gpui_facade::PlanAct::TravelUndo(id.to_owned()),
-            );
+/// The same ticketed message under the table on either page. When the DM
+/// turns checks off, their Undo stays where the table was.
+pub(crate) fn result_message(
+    root: &SplatRoot,
+    host: Host,
+    id: &str,
+    scope: &kit::UndoScope,
+    cx: &Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let (line, short) = logic::result_line(&root.app.timeline, id)?;
+    let order = line.ticket_order();
+    let undo = line.undo.as_ref()?;
+    let button = kit::Button::quiet(part(host, id, &format!("undo-{order:?}")), short)
+        .name(undo.label.clone())
+        .line_start()
+        .density(Density::Read);
+    let message = kit::Message::new(line.tone, line.words.clone());
+    let locked = undo.locked.clone();
+    let press = cx.listener(move |root, _: &(), _, cx| {
+        if let Some(ticket) = line.press_undo().and_then(|press| press.ticket) {
+            root.app.timeline.undo_checks(ticket);
             cx.notify();
         }
-    }
+    });
+    let action = kit::Undo::new(scope, order, button, move |window, cx| {
+        press(&(), window, cx);
+    })
+    .blocked(locked);
+    Some(
+        div()
+            .py(XS)
+            .child(message.action(action))
+            .into_any_element(),
+    )
 }
 
 /// The block of the journey `id` on the Timeline, at `index` in the book, with `length` as the
@@ -217,32 +230,7 @@ pub(crate) fn render_in(
             column = column.child(kit::Message::new(kit::Tone::Warning, warning).small());
         }
     }
-    // The last act's result, with its Undo, under the table.
-    let done = match host {
-        Host::Timeline => root.app.timeline_page.checks_done.get(id),
-        Host::Plan => root.app.sessions.gv_travel_done(id),
-    };
-    if let Some(done) = done {
-        let owner = id.to_owned();
-        column = column.child(div().py(XS).child(
-            kit::Message::new(kit::Tone::Success, done.words.to_string()).action({
-                // The short form shows (`Undo roll`), the whole form is its name (`Undo
-                // roll 1 travel check`).
-                let press = cx.listener(move |root, _: &(), _, cx| {
-                    undo(root, host, &owner, cx);
-                });
-                kit::Undo::new(
-                    &scope,
-                    None,
-                    kit::Button::quiet(part(host, id, "undo"), done.undo.short())
-                        .name(done.undo.label())
-                        .line_start()
-                        .density(Density::Read),
-                    move |window, cx| press(&(), window, cx),
-                )
-            }),
-        ));
-    }
+    column = column.children(result_message(root, host, id, &scope, cx));
     // The label column: as wide as the widest name, and `S`.
     let names = block
         .rows

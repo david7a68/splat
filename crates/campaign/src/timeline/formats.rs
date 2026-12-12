@@ -20,6 +20,115 @@ struct Row {
     missing_id: bool,
     bad_sessions: Option<usize>,
 }
+
+impl Row {
+    fn range(&self) -> Range<usize> {
+        self.head.range.start..self.lines.last().unwrap_or(&self.head).range.end
+    }
+
+    // A journey fight or an addition being undone owns its inserted line break.
+    // Leave a single break between blocks when another event now follows.
+    fn leading_break(&self, text: &str, newline: &str, undo_add: bool) -> usize {
+        let range = self.range();
+        let before = &text[..range.start];
+        if (undo_add || self.event.within.is_some())
+            && (before.ends_with(&newline.repeat(2))
+                || (range.end == text.len() && before.ends_with(newline)))
+        {
+            newline.len()
+        } else {
+            0
+        }
+    }
+}
+
+/// A block as written, including the DM's spelling and field order. Only a parsed block
+/// can become an Undo source. Surrounding blanks, comments and prose stay in the file.
+#[derive(Clone, Debug)]
+pub struct OriginalRow {
+    words: String,
+    // A removal leaves this gap after the preceding event, including any prose.
+    gap: String,
+    leading: bool,
+}
+
+// A change in the preceding gap is not an edit of this event.
+impl PartialEq for OriginalRow {
+    fn eq(&self, other: &Self) -> bool {
+        self.words == other.words
+    }
+}
+
+impl Eq for OriginalRow {}
+
+impl OriginalRow {
+    fn capture(text: &str, row: &Row, previous: usize, newline: &str) -> Self {
+        let leading = row.leading_break(text, newline, false);
+        let start = row.range().start;
+        Self {
+            words: text[row.range()].to_owned(),
+            gap: text[previous..start.saturating_sub(leading).max(previous)].to_owned(),
+            leading: leading > 0,
+        }
+    }
+
+    // Undo removal puts back just the lines that went. A blank line between
+    // two fields stayed in the file, so leave it alone instead of adding it twice.
+    fn put_back(
+        &self,
+        row: &Row,
+        text: &str,
+        previous: usize,
+        newline: &str,
+    ) -> (Range<usize>, String) {
+        let mut at = previous;
+        if text[previous..].starts_with(&self.gap) {
+            at += self.gap.len();
+        } else if previous == 0 {
+            // The preamble changed. Never insert a row before the front matter.
+            at = text.len();
+        }
+        let mut insert = String::new();
+        if self.leading || (at != 0 && !text[..at].ends_with('\n')) {
+            insert.push_str(newline);
+        }
+        let mut end = at;
+        let mut copied = 0;
+        for line in std::iter::once(&row.head).chain(&row.lines) {
+            let gap = &self.words[copied..line.range.start];
+            if text[end..].starts_with(gap) {
+                insert.push_str(gap);
+                end += gap.len();
+            }
+            insert.push_str(&self.words[line.range.clone()]);
+            copied = line.range.end;
+        }
+        if end < text.len() && !insert.ends_with('\n') {
+            insert.push_str(newline);
+        }
+        (at..end, insert)
+    }
+}
+
+fn captured(text: &str) -> impl Iterator<Item = (String, OriginalRow)> + '_ {
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut previous = 0;
+    rows(text).0.into_iter().map(move |row| {
+        let original = OriginalRow::capture(text, &row, previous, newline);
+        previous = row.range().end;
+        (row.event.id, original)
+    })
+}
+
+pub fn original_row(text: &str, id: &str) -> Option<OriginalRow> {
+    captured(text).find_map(|(key, row)| (key == id).then_some(row))
+}
+
+/// Capture several results of one save in a single pass.
+pub fn original_rows(text: &str) -> HashMap<String, OriginalRow> {
+    captured(text).collect()
+}
+
 fn lines(text: &str) -> Vec<Line> {
     crate::content::layout::content_lines(text)
         .into_iter()
@@ -599,17 +708,80 @@ pub fn patch(
     sessions: &BTreeMap<Uuid, String>,
     run_only: bool,
 ) -> Result<String, String> {
-    let (mut old, _) = rows(text);
-    // Compare a damaged fight with the session the DM saw. Healthy rows still
-    // compare with the stored ID so that a changed link updates that ID.
-    if old.iter().any(|row| row.bad_sessions.is_some()) {
-        resolve_links(
-            old.iter_mut().filter(|row| row.bad_sessions.is_some()),
-            sessions,
-            &mut Vec::new(),
-        );
+    patch_with_rows(
+        text,
+        events,
+        sessions,
+        run_only,
+        &HashMap::new(),
+        &HashSet::new(),
+    )
+}
+
+/// Put back the checked source blocks before patching fields. A pending edit
+/// before removal or a new edit after Undo must start from the DM's spelling.
+fn restored_source(
+    text: &str,
+    events: &[Event],
+    undo: &HashMap<String, OriginalRow>,
+    newline: &str,
+) -> Result<String, String> {
+    let (old, _) = rows(text);
+    let current: HashMap<_, _> = old.iter().map(|row| (&row.event.id, row)).collect();
+    let mut edits = Vec::new();
+    let mut previous = 0;
+    for event in events {
+        let existing = current.get(&event.id);
+        if let Some(row) = existing {
+            previous = row.range().end;
+        }
+        let Some(original) = undo.get(&event.id) else {
+            continue;
+        };
+        let Some(source) = rows(&original.words).0.into_iter().next() else {
+            continue;
+        };
+        if source.missing_id || source.event.id != event.id {
+            continue;
+        }
+        if let Some(row) = existing {
+            if let Some(line) = row.bad_sessions {
+                return Err(session_fault(line).message);
+            }
+            let mut words = original.words.clone();
+            if row.range().end < text.len() && !words.ends_with('\n') {
+                words.push_str(newline);
+            }
+            edits.push((row.range(), words));
+        } else {
+            edits.push(original.put_back(&source, text, previous, newline));
+        }
     }
+    edits.sort_by_key(|(range, _)| (range.start, range.end));
+    edited(text, edits)
+}
+
+pub fn patch_with_rows(
+    text: &str,
+    events: &[Event],
+    sessions: &BTreeMap<Uuid, String>,
+    run_only: bool,
+    undo: &HashMap<String, OriginalRow>,
+    undo_adds: &HashSet<String>,
+) -> Result<String, String> {
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let restored;
+    let text = if undo.is_empty() {
+        text
+    } else {
+        restored = restored_source(text, events, undo, newline)?;
+        &restored
+    };
+    let (mut old, _) = rows(text);
+    // A hand-edited link can name a different session than the stored id. Compare
+    // both: choosing the stored session again must still change the visible link.
+    let stored_sessions: Vec<_> = old.iter().map(|row| row.event.session).collect();
+    resolve_links(old.iter_mut(), sessions, &mut Vec::new());
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     let days = day_numbers(events);
     let by_id: HashMap<_, _> = events
@@ -617,7 +789,7 @@ pub fn patch(
         .zip(&days)
         .map(|(event, &day)| (event.id.as_str(), (day, event)))
         .collect();
-    for row in &old {
+    for (row, stored_session) in old.iter().zip(stored_sessions) {
         // Never replace a mistyped list with just the IDs we could read.
         let saved = by_id.get(row.event.id.as_str());
         if let Some(line) = row.bad_sessions {
@@ -631,21 +803,22 @@ pub fn patch(
             for line in &row.lines {
                 edits.push((line.range.clone(), String::new()));
             }
-            // A fight placed in a journey came in after the journey's last line as a line break
-            // and its own lines (below): its removal takes that line break back too, so its
-            // Undo gives back the file as it was, with or without blank lines between events.
-            // At the file's end with no line break after it, the fight's own last line break
-            // stands in place of the one the file did not have.
+            // Undo Add takes back the line break inserted with the block. An
+            // ordinary removal leaves the DM's blank lines in place.
             let start = row.head.range.start;
-            let end = row.lines.last().map_or(row.head.range.end, |l| l.range.end);
-            let gap = text[..start].ends_with(&newline.repeat(2))
-                || (end == text.len() && text[..start].ends_with(newline));
-            if row.event.within.is_some() && gap {
-                edits.push((start - newline.len()..start, String::new()));
+            let leading = row.leading_break(text, newline, undo_adds.contains(&row.event.id));
+            if leading > 0 {
+                edits.push((start - leading..start, String::new()));
             }
             continue;
         };
-        if *event == row.event && !row.missing_id {
+        // Undo keeps even a stale stored id when the visible link still names
+        // the wanted session. A later edit can change the session as usual.
+        let restoring = undo.contains_key(&event.id);
+        let run_only = run_only && !restoring;
+        let update_id =
+            stored_session != event.session && (!restoring || row.event.session != event.session);
+        if *event == row.event && !row.missing_id && (!update_id || run_only) {
             continue;
         }
         let only_result = {
@@ -656,7 +829,7 @@ pub fn patch(
             e.run = event.run;
             e == *event
         };
-        if (run_only || only_result) && !row.missing_id {
+        if (run_only || (only_result && !update_id)) && !row.missing_id {
             let value = result(event).replace('\n', newline);
             if let Some(line) = row
                 .lines
@@ -669,7 +842,9 @@ pub fn patch(
             }
             continue;
         }
-        if row.event.kind != event.kind || row.event.title != event.title || row.missing_id {
+        let rewrite_head =
+            row.event.kind != event.kind || row.event.title != event.title || row.missing_id;
+        if rewrite_head {
             edits.push((
                 row.head.range.clone(),
                 head(Stored::of(event), day).replace('\n', newline),
@@ -736,16 +911,11 @@ pub fn patch(
                 addition.push_str(&replacement);
             }
         }
-        if row.event.session != event.session
-            || row.event.run != event.run
-            || row.event.continued_in != event.continued_in
-            || row.event.played_order != event.played_order
-            || row.event.marker != event.marker
-            || row.event.within != event.within
-            || row.event.extra != event.extra
-            || row.missing_id
-        {
-            let replacement = machine_line(event).replace('\n', newline);
+        // The metadata writer decides which fields matter. In particular a Day owns
+        // its id here, while a list item carries its id on the heading instead.
+        let metadata = machine_line(event);
+        if update_id || row.missing_id || machine_line(&row.event) != metadata {
+            let replacement = metadata.replace('\n', newline);
             if let Some(line) = row
                 .lines
                 .iter()
@@ -773,6 +943,9 @@ pub fn patch(
             }
         }
         if !addition.is_empty() {
+            if !rewrite_head && !text[..row.head.range.end].ends_with('\n') {
+                addition.insert_str(0, newline);
+            }
             edits.push((row.head.range.end..row.head.range.end, addition));
         }
         if row.event.checks_table != event.checks_table || row.event.checks != event.checks {
@@ -815,17 +988,15 @@ pub fn patch(
     // An addition follows the nearest preceding block that was on disk.
     let ends: HashMap<_, _> = old
         .iter()
-        .map(|row| {
-            let end = row.lines.last().map_or(row.head.range.end, |l| l.range.end);
-            (row.event.id.as_str(), end)
-        })
+        .map(|row| (row.event.id.as_str(), row.range().end))
         .collect();
-    let mut at = text.len();
+    let mut at = None;
     for (event, &day) in events.iter().zip(&days) {
         if let Some(&end) = ends.get(event.id.as_str()) {
-            at = end;
+            at = Some(end);
             continue;
         }
+        let at = at.unwrap_or(text.len());
         edits.push((
             at..at,
             format!(
@@ -848,21 +1019,12 @@ pub fn patch(
     {
         let chunks: BTreeMap<_, _> = current
             .iter()
-            .map(|r| {
-                let end = r.lines.last().map_or(r.head.range.end, |l| l.range.end);
-                (
-                    r.event.id.clone(),
-                    after[r.head.range.start..end].to_owned(),
-                )
-            })
+            .map(|r| (r.event.id.clone(), after[r.range()].to_owned()))
             .collect();
         let edits = current
             .iter()
             .zip(events)
-            .map(|(row, event)| {
-                let end = row.lines.last().map_or(row.head.range.end, |l| l.range.end);
-                (row.head.range.start..end, chunks[&event.id].clone())
-            })
+            .map(|(row, event)| (row.range(), chunks[&event.id].clone()))
             .collect();
         after = edited(&after, edits)?;
     }
@@ -874,13 +1036,11 @@ pub fn patch(
     let (current, _) = rows(&after);
     let mut headings = Vec::new();
     for (row, day) in current.iter().zip(days) {
-        if row.event.kind != Kind::Day {
+        if row.event.kind != Kind::Day || written_day(&row.head.text) == Some(day) {
             continue;
         }
         let heading = head(Stored::of(&row.event), day).replace('\n', newline);
-        if after[row.head.range.clone()] != heading {
-            headings.push((row.head.range.clone(), heading));
-        }
+        headings.push((row.head.range.clone(), heading));
     }
     if !headings.is_empty() {
         after = edited(&after, headings)?;
@@ -958,6 +1118,28 @@ mod tests {
         assert!(text.contains("- Fight: **Bridge** ^t-fight"));
         assert!(text.contains("- Major event: **Dawn** ^t-event"));
         assert!(text.contains("- Long rest ^t-rest"));
+
+        // The ID moves between the block and a Day's comment in both directions.
+        // Undo must also give back the DM's choice of the word Encounter.
+        let sessions = BTreeMap::new();
+        let text = text.replace("- Fight:", "- Encounter:");
+        let before = parse(&text).0;
+        let mut changed = before.clone();
+        changed[0].kind = Kind::Day;
+        let day = patch(&text, &changed, &sessions, false).unwrap();
+        assert_eq!(parse(&day).0, changed);
+        assert!(day.contains("## Day 1: Bridge\n%% splat id=t-fight %%"));
+        let item = patch(&day, &before, &sessions, false).unwrap();
+        assert_eq!(parse(&item).0, before);
+        assert!(!item.contains("id=t-fight"));
+        let undo = original_rows(&text);
+        let mut wanted = before.clone();
+        wanted[1].title = "Dusk".into();
+        assert_eq!(
+            patch_with_rows(&day, &wanted, &sessions, false, &undo, &HashSet::new()).unwrap(),
+            text.replace("Dawn", "Dusk"),
+            "an unrelated title change stays while Undo restores the exact heading"
+        );
     }
 
     #[test]
@@ -969,6 +1151,24 @@ mod tests {
             .map(|(i, title)| event(Kind::Day, format!("t-{i}"), (*title).into()))
             .collect();
         let text = render(&days, &sessions);
+        for end in ["", "\n", "\n\n", "\n\nWords after the last day.\n"] {
+            let before = format!("{}{end}", render(&days[..2], &sessions).trim_end());
+            let added = patch(&before, &days, &sessions, false).unwrap();
+            let undo_adds = HashSet::from([days[2].id.clone()]);
+            assert_eq!(
+                patch_with_rows(
+                    &added,
+                    &days[..2],
+                    &sessions,
+                    false,
+                    &HashMap::new(),
+                    &undo_adds
+                )
+                .unwrap(),
+                before,
+                "Undo Add takes back only the inserted separator"
+            );
+        }
         for (events, headings) in [
             (
                 vec![days[0].clone(), days[2].clone()],
@@ -1046,6 +1246,34 @@ mod tests {
         let edited = patch(&text, &events, &sessions, false).unwrap();
         assert!(edited.contains(&format!("session={second}")));
         assert!(edited.contains("DM prose."));
+        let undo = original_rows(&text);
+        for session in [Some(first), None] {
+            // Even choosing the saved id changes the visible session, because
+            // the DM changed the link outside Splat.
+            let mut changed = events.clone();
+            changed[0].set_own_session(session);
+            let after = patch(&text, &changed, &sessions, false).unwrap();
+            assert_eq!(parse_with_sessions(&after, &sessions).0, changed);
+            assert_eq!(
+                patch_with_rows(&after, &events, &sessions, false, &undo, &HashSet::new()).unwrap(),
+                text
+            );
+        }
+        let bare = "- Travel: **Road** ^t-road";
+        let assigned = patch(bare, &events, &sessions, false).unwrap();
+        assert_eq!(parse_with_sessions(&assigned, &sessions).0, events);
+        assert_eq!(
+            patch_with_rows(
+                &assigned,
+                &parse(bare).0,
+                &sessions,
+                false,
+                &original_rows(bare),
+                &HashSet::new(),
+            )
+            .unwrap(),
+            bare
+        );
         let (events, flags) =
             parse_with_sessions(&text.replace("Session 2]]", "Missing]]"), &sessions);
         assert_eq!(events[0].session, Some(first));
@@ -1195,6 +1423,37 @@ mod tests {
     #[test]
     fn a_result_edit_keeps_comments_properties_and_prose() {
         let new = "---\n# Keep this comment\ntags: [road]\ntimeline_version: 2\n---\n\n# Timeline\n\n## Day 1: Begins\n%% splat id=t-day %%\n\n- Encounter: **Bridge** ^t-fight\n  - Result: Round 1\n  - weather: rain\n\nA paragraph from the DM.\n";
+        for separator in ["", "\n", "\nOn the old road.\n\n"] {
+            let text = new
+                .replace("\n\n- Encounter:", &format!("\n{separator}- Encounter:"))
+                .replace("Day 1: Begins", "Day 1:   Begins")
+                .replace("  - weather:", "\n  - weather:");
+            let sessions = BTreeMap::new();
+            let mut events = parse(&text).0;
+            for at in 0..events.len() {
+                let removed = events.remove(at);
+                let undo = HashMap::from([(
+                    removed.id.clone(),
+                    original_row(&text, &removed.id).unwrap(),
+                )]);
+                let after = patch(&text, &events, &sessions, false).unwrap();
+                assert!(!after.contains(&removed.id));
+                events.insert(at, removed);
+                assert_eq!(
+                    patch_with_rows(&after, &events, &sessions, false, &undo, &HashSet::new())
+                        .unwrap(),
+                    text,
+                    "Undo remove restores only the lines removed"
+                );
+                let mut pending = events.clone();
+                pending[at].notes = "The bridge is out.".into();
+                let restored =
+                    patch_with_rows(&after, &pending, &sessions, false, &undo, &HashSet::new())
+                        .unwrap();
+                assert!(restored.contains("- Encounter: **Bridge**"));
+                assert_eq!(restored, patch(&text, &pending, &sessions, false).unwrap());
+            }
+        }
         let mut events = parse(new).0;
         events[1].result = "Party won".into();
         let edited = patch(new, &events, &BTreeMap::new(), true).unwrap();

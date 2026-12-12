@@ -47,7 +47,7 @@ pub mod history;
 pub mod markdown_keys;
 pub mod structure;
 pub mod table;
-use history::{Change, Edit, Exact, Joining, Replacement};
+use history::{Change, Edit, Exact, Joining, LinkEdit, Replacement};
 
 /// The cells of a table row past `head` (its table's column count), which the parse leaves out
 /// (GFM drops them) and the Reader draws: `row` is the row's line, from byte `start`. The row is
@@ -2014,37 +2014,38 @@ impl NoteModel {
         Some((edit, count))
     }
 
-    /// The bytes `range` become `text`, as one step of its own with the caret after it: the link
-    /// the DM picked in the note editor's link picker, from a list drawn for these words. Its one
-    /// edit is made here and comes back for the draft as `Exact::Pick`: on newer words the draft
-    /// makes no change. A note at rest opens with the caret after it (the Undo of a made note
-    /// takes its link out from a button). `None`, and nothing changes, when `range` is not of
-    /// the words, or when it touches a block the caller manages.
-    pub fn pick(&mut self, range: Range<usize>, text: &str) -> Option<Edit> {
-        let before = self
-            .selection()
-            .unwrap_or_else(|| Selection::of(range.start..range.start, false));
+    /// Check before removing a file that its link can be taken out of these words.
+    pub fn can_pick(&self, range: &Range<usize>) -> bool {
         let fits = |at: usize| at <= self.source.len() && self.source.is_char_boundary(at);
         if range.start > range.end || !fits(range.start) || !fits(range.end) {
-            return None;
+            return false;
         }
         let managed =
             |at: usize| self.segments[owner(&self.segments, at)].kind == BlockKind::Managed;
-        if managed(range.start) || managed(range.end) {
+        !managed(range.start) && !managed(range.end)
+    }
+
+    /// Write a link or its inverse. The draft accepts it only on these words. Undo add and
+    /// cancellation use the same byte mapping as insertion, with their own history rules.
+    pub fn pick(&mut self, range: Range<usize>, text: &str, action: LinkEdit) -> Option<Edit> {
+        if !self.can_pick(&range) {
             return None;
         }
+        let before = self
+            .selection()
+            .unwrap_or_else(|| Selection::of(range.start..range.start, false));
         let end = range.start + text.len();
-        self.apply_replace(Replacement {
-            range: range.clone(),
-            text: text.to_owned(),
-            before,
-            after: Selection::of(end..end, false),
-        });
-        Some(Edit::Exact(Exact::Pick {
+        let replacement = Replacement {
             range,
             text: text.to_owned(),
             before,
-        }))
+            after: match action {
+                LinkEdit::Cancel(selection) => selection,
+                LinkEdit::Insert | LinkEdit::UndoFile => Selection::of(end..end, false),
+            },
+        };
+        self.apply_replace(replacement.clone());
+        Some(Edit::Exact(Exact::Pick(action, replacement)))
     }
 
     /// Update the source, its parsed blocks and the byte map together.

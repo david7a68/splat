@@ -1057,10 +1057,13 @@ fn session_recording_states() {
     );
     shell.capture("session-recording__25-marked-transcript__1200x800");
     shell.click("Back to recordings");
-    // The marker's event opens on the Timeline, and back to the recording. Leaving the tab ends the
-    // marker's result (its owner event).
+    // Leaving Recordings ends only that tab's view of the marker's Undo.
     shell.click("On the timeline");
     assert_eq!(shell.page(), crate::Page::Timeline);
+    shell.expect_bounds(
+        "Undo add Rest at the mill",
+        "Timeline owns the marker's Undo",
+    );
     shell.click("id:nav-Session");
     if !shell.has_target("Events marked in this recording 2") {
         shell.click("id:session-tabs-Recordings 1");
@@ -2972,6 +2975,62 @@ fn plan_order(shell: &mut Shell) {
         set_note(shell, &words);
         assert!(shell.bounds("Add to notes: Rest by the river").is_some());
     }
+
+    // A plan move replaces that event's Add. Both pages press the same Undo, and a
+    // different event's location edit survives it.
+    shell.click("Long rest");
+    let added = story(shell);
+    let rest = added
+        .iter()
+        .find(|id| !before.contains(id))
+        .unwrap()
+        .clone();
+    shell.expect_bounds("Undo add", "the plan just added the rest");
+    let _focus = focus_row(shell, RowId::Event(rest.clone()));
+    shell.press("alt-up");
+    let moved = story(shell);
+    assert_ne!(moved, added);
+    shell.expect_no_target("Undo add", "the move replaces the rest’s Add");
+    shell.expect_bounds("Undo move Long rest", "the plan shows the move");
+    shell.click("Timeline");
+    shell.click(&format!("id:timeline-row-{river}"));
+    shell.type_in("Where", "South bank");
+    shell.click("Undo move Long rest");
+    assert_eq!(story(shell), added, "Timeline undoes the plan move");
+    assert_eq!(
+        shell.read_app(
+            |app| app.timeline.events()[app.timeline.position(&river).unwrap()]
+                .place
+                .clone()
+        ),
+        "South bank"
+    );
+    shell.click("id:nav-Session");
+    shell.expect_no_target("Undo move Long rest", "the plan has no second Undo");
+    let _focus = focus_row(shell, RowId::Event(rest.clone()));
+    shell.press("alt-up");
+    assert_eq!(story(shell), moved);
+    shell.expect_bounds("Undo move Long rest", "the new move can be undone");
+    shell.click("Timeline");
+    shell.click(&format!("id:timeline-row-{rest}"));
+    shell.type_in("Where", "Mill");
+    // Finish the Timeline write before the session-folder timer checks below.
+    shell.press("ctrl-s");
+    let saved = shell.read_app(|app| app.timeline.on_disk()).unwrap();
+    assert_eq!(
+        saved.iter().find(|event| event.id == rest).unwrap().place,
+        "Mill"
+    );
+    assert_eq!(
+        saved.iter().find(|event| event.id == river).unwrap().place,
+        "South bank"
+    );
+    shell.click("id:nav-Session");
+    shell.expect_no_target(
+        "Undo move Long rest",
+        "editing the moved event ends its Undo",
+    );
+    assert_eq!(story(shell), moved);
 }
 
 /// The plan's Add strip adds an event, and the footer's Undo takes it back; the plan's rows
@@ -5703,6 +5762,11 @@ fn travel_checks_in_the_plan() {
         Some(""),
         "the journey's checks wait for a table after a restart"
     );
+    shell.click(&format!("id:plan-checks-{journey}-table-button"));
+    shell.click("On the road");
+    assert_eq!(event(&mut shell).checks_table.as_deref(), Some("road"));
+    shell.click("Undo change to table");
+    assert_eq!(event(&mut shell).checks_table.as_deref(), Some(""));
     shell.click(&format!("id:plan-checks-{journey}-table-button"));
     shell.click("On the road");
     assert_eq!(event(&mut shell).checks_table.as_deref(), Some("road"));

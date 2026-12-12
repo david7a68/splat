@@ -9,6 +9,7 @@
 //! the rows' heights for the scenes' fold (`Sessions::note_fold_measure`), and the rows' width
 //! for a planned fight's line, which keeps the party's size while the row has room for it.
 use super::{footer, with_plan};
+use crate::gui::pages::timeline::detail::{EventLine, event_field};
 use crate::gui::pages::timeline::notes;
 use crate::gui::theme::TypeFace;
 use crate::gui::{SplatRoot, icons, kit, theme};
@@ -1334,25 +1335,12 @@ fn travel_block(
     let tables = index
         .map(|index| index.loot_sources().tables.clone())
         .unwrap_or_default();
-    let (typed, commit, blur) = (view.id.clone(), view.id.clone(), view.id.clone());
-    let length = kit::TextField::new(
-        id(format!("plan-travel-length-{}", view.id)),
-        view.length.clone(),
+    let length = event_field(
+        root.app.timeline.of_event(&view.id),
+        EventLine::Duration(view.length.clone()),
+        cx,
     )
-    .name("How long")
-    .focus(view.focus_length)
-    .on_change(kit::on_edit(cx, move |root, words: &str| {
-        let book = &mut root.app.timeline;
-        if let Some(event) = book.events().iter().find(|e| e.id == typed).cloned() {
-            book.length.type_words(&event, words);
-        }
-    }))
-    .on_enter(crate::gui::pages::trackers::act(cx, move |root| {
-        crate::timeline::checks::commit_length(&mut root.app.timeline, &commit);
-    }))
-    .on_blur(crate::gui::pages::trackers::act(cx, move |root| {
-        crate::timeline::checks::commit_length(&mut root.app.timeline, &blur);
-    }));
+    .focus(view.focus_length);
     let block = render_in(
         root,
         Host::Plan,
@@ -1396,25 +1384,23 @@ fn event_details(
         } else {
             column.children(checks)
         };
-        let place = {
-            let event = event.to_owned();
-            kit::TextField::new(id(format!("plan-event-place-{event}")), details.place)
-                .name("Where")
-                .on_change(kit::on_edit(cx, move |root, words: &str| {
-                    act(root, PlanAct::EventPlace(event.clone(), words.to_owned()));
-                }))
-        };
+        let place = event_field(
+            root.app.timeline.of_event(event),
+            EventLine::Place(details.place),
+            cx,
+        );
         column = column.child(kit::field("Where", None, None, place));
     } else {
-        column = column.children(checks);
-        let title = {
-            let event = event.to_owned();
-            kit::TextField::new(id(format!("plan-event-title-{event}")), details.title)
-                .name("Title")
-                .on_change(kit::on_edit(cx, move |root, words: &str| {
-                    act(root, PlanAct::EventTitle(event.clone(), words.to_owned()));
-                }))
-        };
+        // No checks hides the table, but its Undo stays on the open event.
+        use crate::gui::pages::timeline::checks::{Host, result_message};
+        column = column.children(
+            checks.or_else(|| result_message(root, Host::Plan, event, &plan_scope(), cx)),
+        );
+        let title = event_field(
+            root.app.timeline.of_event(event),
+            EventLine::Title(details.title),
+            cx,
+        );
         column = column
             .child(kit::field("Title", None, None, title))
             .child(notes::field(

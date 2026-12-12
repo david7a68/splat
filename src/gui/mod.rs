@@ -492,9 +492,6 @@ impl SplatRoot {
         app.sync_party(ctx, epoch, session.clone());
         app.sessions.on_page = app.page == Page::Sessions;
         app.sessions.modal = modal;
-        if !app.sessions.on_page {
-            app.sessions.left_page();
-        }
         // The pages' own polls (their GPUI state follows the app's).
         pages::poll(self, window, cx);
         let Self { app, ctx, .. } = self;

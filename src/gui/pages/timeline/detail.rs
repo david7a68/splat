@@ -7,7 +7,7 @@ use crate::gui::theme::{
 };
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{
-    CheckReveal, DetailActs, PlaceHelp, saving_blocked, saving_now, saving_states,
+    CheckReveal, DetailAct, PlaceHelp, saving_blocked, saving_now, saving_states,
 };
 use crate::timeline::{EventDisplay as _, Kind, Place, clock_words, reference};
 use gpui::{
@@ -25,17 +25,58 @@ fn part(id: &str, name: &str) -> ElementId {
 }
 
 /// Apply what the form did (`TimelinePage::apply_detail`), then draw again.
-pub(crate) fn apply(root: &mut SplatRoot, id: &str, acts: DetailActs, cx: &mut Context<SplatRoot>) {
+pub(crate) fn apply(
+    root: &mut SplatRoot,
+    id: &str,
+    action: DetailAct,
+    cx: &mut Context<SplatRoot>,
+) {
     let sessions = root.app.sessions.links();
     let app = &mut root.app;
     app.timeline_page
-        .apply_detail(&mut app.timeline, &mut app.sessions, &sessions, id, acts);
+        .apply_detail(&mut app.timeline, &mut app.sessions, &sessions, id, action);
     cx.notify();
 }
 
-/// The book saves after its pause. Its edit log also drives the Place after picker.
-fn edit(root: &mut SplatRoot, id: &str, edit: impl FnOnce(&mut crate::timeline::Event)) {
-    root.app.timeline.edit_event(id, edit);
+/// A single-line edit on Timeline or in a session plan. Notes have their own editor.
+pub(crate) enum EventLine {
+    Title(String),
+    Place(String),
+    Duration(String),
+}
+
+/// The same field owns typing, a suggestion and Undo. The owner includes the file so
+/// opening a copy of a campaign cannot give an event the other copy's text history.
+pub(crate) fn event_field(
+    owner: crate::timeline::OfEvent,
+    line: EventLine,
+    cx: &Context<SplatRoot>,
+) -> kit::TextField {
+    use crate::timeline::EventText;
+    let (name, field, words) = match line {
+        EventLine::Title(words) => ("Title", EventText::Title, words),
+        EventLine::Place(words) => ("Where", EventText::Place, words),
+        EventLine::Duration(words) => ("How long", EventText::Duration, words),
+    };
+    let file = ElementId::Path(owner.file.0.as_path().into());
+    let key = ElementId::NamedChild(file.into(), format!("{}-{name}", owner.id).into());
+    let mut input = kit::TextField::new(key, words).name(name);
+    if matches!(field, EventText::Duration) {
+        // Only a journey with checks can have a pending length.
+        let commit = || {
+            let owner = owner.clone();
+            crate::gui::pages::trackers::act(cx, move |root| {
+                let book = &mut root.app.timeline;
+                if book.file() == owner.file {
+                    crate::timeline::checks::commit_length(book, &owner.id);
+                }
+            })
+        };
+        input = input.on_enter(commit()).on_blur(commit());
+    }
+    input.on_replace(cx, move |root, before, after| {
+        root.app.timeline.replace_text(&owner, field, before, after)
+    })
 }
 
 /// The form of the open event `id`.
@@ -52,7 +93,6 @@ pub(crate) fn render(
     };
     crate::timeline::checks::settle_length(&mut root.app.timeline, Some(index));
     let page = &mut root.app.timeline_page;
-    page.checks_done.follow(&root.app.timeline);
     page.copied = page
         .copied
         .take()
@@ -107,11 +147,8 @@ pub(crate) fn render(
         menu = menu.item(
             kit::MenuItem::new("Roll for encounters").on_click(cx.listener(
                 move |root, _, _, cx| {
-                    let acts = DetailActs {
-                        checks: Some(crate::timeline::checks::Act::Start),
-                        ..DetailActs::default()
-                    };
-                    apply(root, &owner, acts, cx);
+                    let action = DetailAct::Checks(crate::timeline::checks::Act::Start);
+                    apply(root, &owner, action, cx);
                 },
             )),
         );
@@ -129,11 +166,8 @@ pub(crate) fn render(
             .destructive()
             .blocked(open_run.then_some("This run is open. Close it first."))
             .on_click(cx.listener(move |root, _, _, cx| {
-                let acts = DetailActs {
-                    removed: true,
-                    ..DetailActs::default()
-                };
-                apply(root, &owner, acts, cx);
+                let action = DetailAct::Remove;
+                apply(root, &owner, action, cx);
             })),
     );
     let (session, source) = session_field(root, id, event.own_session(), cx);
@@ -202,14 +236,8 @@ pub(crate) fn render(
     if let Some(reason) = saving_blocked(book) {
         header = header.child(kit::secondary_text(reason));
     }
-    let owner = id.to_owned();
-    let title_field = kit::TextField::new(part(id, "title"), event.title.clone())
-        .name("Title")
-        .focus(focus_title)
-        .on_change(kit::on_edit(cx, move |root, words: &str| {
-            let words = words.to_owned();
-            edit(root, &owner, |event| event.title = words);
-        }));
+    let title_field = event_field(book.of_event(id), EventLine::Title(event.title.clone()), cx)
+        .focus(focus_title);
     header = header
         .child(kit::rule())
         .child(kit::gap(XS))
@@ -305,7 +333,7 @@ fn session_field(
     } else {
         session = session.chosen("No session", None);
     }
-    let owner = id.to_owned();
+    let owner = root.app.timeline.of_event(id);
     let field = kit::field(
         "Session",
         None,
@@ -315,7 +343,13 @@ fn session_field(
                 kit::Pick::Row(session) => Some(session),
                 kit::Pick::Clear | kit::Pick::Create(_) => None,
             };
-            edit(root, &owner, |event| event.set_own_session(session));
+            root.app.timeline.choose(
+                &owner,
+                crate::timeline::EventChoice::Session {
+                    from: own,
+                    to: session,
+                },
+            );
             cx.notify();
             kit::Answer::Took
         }),
@@ -332,27 +366,20 @@ fn pair(first: gpui::Div, second: gpui::Div) -> gpui::Div {
 }
 
 /// Where, and the locations it could be.
-fn place_field(id: &str, value: &str, hint: PlaceHelp, cx: &mut Context<SplatRoot>) -> gpui::Div {
-    let owner = id.to_owned();
-    let place = kit::field(
-        "Where",
-        None,
-        None,
-        kit::TextField::new(part(id, "place"), value.to_owned())
-            .name("Where")
-            .on_change(kit::on_edit(cx, move |root, words: &str| {
-                let words = words.to_owned();
-                edit(root, &owner, |event| event.place = words);
-            })),
-    )
-    .pb(px(0.0));
-    let mut help = kit::flex_row().flex_wrap().gap(S).pb(L);
+fn place_field(
+    owner: crate::timeline::OfEvent,
+    value: &str,
+    hint: PlaceHelp,
+    cx: &mut Context<SplatRoot>,
+) -> gpui::Div {
+    let mut input = event_field(owner.clone(), EventLine::Place(value.to_owned()), cx);
+    let mut help = None;
     match hint {
         PlaceHelp::None => {}
         PlaceHelp::Exact(place, name) => {
-            help = help.child(
+            help = Some(
                 kit::Link::object(
-                    part(id, "read-place"),
+                    part(&owner.id, "read-place"),
                     format!("Read {name}"),
                     kit::markdown::link_index_of(cx).and_then(|index| index.destination_of(place)),
                 )
@@ -363,21 +390,9 @@ fn place_field(id: &str, value: &str, hint: PlaceHelp, cx: &mut Context<SplatRoo
                 })),
             );
         }
-        PlaceHelp::Close(names) => {
-            for (at, name) in names.into_iter().enumerate() {
-                let owner = id.to_owned();
-                help = help.child(
-                    kit::Link::new(part(id, &format!("place-{at}")), name.clone())
-                        .wrap()
-                        .on_click(kit::clicked(cx, move |root| {
-                            let name = name.clone();
-                            edit(root, &owner, |event| event.place = name);
-                        })),
-                );
-            }
-        }
+        PlaceHelp::Close(names) => input = input.suggestions(names),
     }
-    kit::v_flex().child(place).child(help)
+    kit::field("Where", None, None, input).children(help)
 }
 
 /// The form under the title line, which scrolls.
@@ -399,7 +414,7 @@ fn form(
         .app
         .timeline_page
         .place_help_of(&event.place, root.app.lookup.index().as_deref());
-    let place = place_field(id, &event.place, hint, cx);
+    let place = place_field(book.of_event(id), &event.place, hint, cx);
     let mut form = kit::v_flex().w_full().max_w(FORM_WIDTH);
     form = if width >= READER_MEASURE {
         form.child(pair(session, place))
@@ -420,7 +435,8 @@ fn form(
     let day_start = starts
         .filter(|_| event.kind == Kind::Day)
         .map(|start| SharedString::from(format!("Starts: {}", clock_words(start))));
-    let owner = id.to_owned();
+    let owner = book.of_event(id);
+    let from = event.kind;
     let kind = kit::field(
         "Kind",
         day_start,
@@ -433,7 +449,10 @@ fn form(
         )
         .on_select(kit::on_edit(cx, move |root, at: &usize| {
             if let Some(kind) = Kind::ALL.get(*at).copied() {
-                edit(root, &owner, |event| event.kind = kind);
+                root.app.timeline.choose(
+                    &owner,
+                    crate::timeline::EventChoice::Kind { from, to: kind },
+                );
             }
         })),
     );
@@ -450,34 +469,9 @@ fn form(
             Kind::ShortRest => "1 hour",
             _ => "",
         };
-        let owner = id.to_owned();
-        let field = kit::TextField::new(part(id, "length"), length.clone())
+        let field = event_field(book.of_event(id), EventLine::Duration(length.clone()), cx)
             .placeholder(hint)
-            .name("How long")
             .focus(focus_length);
-        let field = if with_checks {
-            let (enter, blur) = (owner.clone(), owner.clone());
-            field
-                .on_change(kit::on_edit(cx, move |root, words: &str| {
-                    let book = &mut root.app.timeline;
-                    if let Some(at) = book.position(&owner) {
-                        let event = book.events()[at].clone();
-                        book.length.type_words(&event, words);
-                    }
-                }))
-                .on_enter(crate::gui::pages::trackers::act(cx, move |root| {
-                    crate::timeline::checks::commit_length(&mut root.app.timeline, &enter);
-                }))
-                .on_blur(crate::gui::pages::trackers::act(cx, move |root| {
-                    crate::timeline::checks::commit_length(&mut root.app.timeline, &blur);
-                }))
-        } else {
-            // With no checks to follow it, the event changes as the DM types.
-            field.on_change(kit::on_edit(cx, move |root, words: &str| {
-                let words = words.to_owned();
-                edit(root, &owner, |event| event.duration = words);
-            }))
-        };
         let controls = pair(
             kind.pb(px(0.0)),
             kit::field("How long", None, None, field).pb(px(0.0)),
@@ -540,11 +534,10 @@ fn form(
                     )
                     .density(Density::Read)
                     .on_click(cx.listener(move |root, _, _, cx| {
-                        let acts = DetailActs {
-                            ruling: Some(crate::timeline::page::RestRulingAction::Set(!restores)),
-                            ..DetailActs::default()
-                        };
-                        apply(root, &owner, acts, cx);
+                        let action = DetailAct::Ruling(
+                            crate::timeline::page::RestRulingAction::Set(!restores),
+                        );
+                        apply(root, &owner, action, cx);
                     })),
                 ),
         );
@@ -552,6 +545,14 @@ fn form(
     // A journey's encounter checks, under its own How long.
     if with_checks {
         form = form.child(checks::render(root, id, index, &length, starts, window, cx));
+    } else {
+        form = form.children(checks::result_message(
+            root,
+            checks::Host::Timeline,
+            id,
+            &super::detail_scope(),
+            cx,
+        ));
     }
     let book = &root.app.timeline;
     let event = &book.events()[index];
@@ -633,11 +634,8 @@ fn form(
             if place == before {
                 return kit::Answer::Took;
             }
-            let acts = DetailActs {
-                placed: Some(place),
-                ..DetailActs::default()
-            };
-            apply(root, &owner, acts, cx);
+            let action = DetailAct::Place(place);
+            apply(root, &owner, action, cx);
             kit::Answer::Took
         }),
     ));

@@ -31,13 +31,20 @@ use std::ops::Range;
 use std::rc::Rc;
 
 type OnChange = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+type OnReplace = Rc<dyn Fn(&str, &str, &mut App) -> bool>;
+
+#[derive(Clone)]
+enum Change {
+    Words(OnChange),
+    Replace(OnReplace),
+}
 
 /// The kept state of one field: its input, the words it last agreed with the caller on, and the
 /// caller's latest change handler.
 pub struct FieldState<S: 'static> {
     pub input: Entity<S>,
     last: SharedString,
-    on_change: Option<OnChange>,
+    on_change: Option<Change>,
     /// The caller's handler of focus leaving the field (`TextField::on_blur`).
     on_blur: Option<super::OnAct>,
     /// The words are Markdown source, styled where they are typed (`TextEditor::markdown_source`).
@@ -92,11 +99,18 @@ macro_rules! field_state {
                         if now == this.last {
                             return;
                         }
-                        this.last = now.clone();
+                        let before = std::mem::replace(&mut this.last, now.clone());
                         this.press.update(cx, LinkPress::drop);
                         this.restyle(&now, cx);
-                        if let Some(on_change) = this.on_change.clone() {
-                            on_change(&now, window, cx);
+                        match &this.on_change {
+                            Some(Change::Words(change)) => change(&now, window, cx),
+                            Some(Change::Replace(replace)) if !replace(&before, &now, cx) => {
+                                // An outside write won. Drop the stale history even when the
+                                // attempted Undo happened to produce the newly loaded value.
+                                this.last = before.clone();
+                                input.update(cx, |input, cx| input.set_value(before, window, cx));
+                            }
+                            Some(Change::Replace(_)) | None => {}
                         }
                     },
                 );
@@ -136,7 +150,7 @@ macro_rules! field_state {
             fn follow(
                 &mut self,
                 value: &SharedString,
-                on_change: Option<OnChange>,
+                on_change: Option<Change>,
                 own: bool,
                 window: &mut Window,
                 cx: &mut Context<Self>,
@@ -183,7 +197,8 @@ pub struct TextField {
     masked: bool,
     disabled: bool,
     width: Option<gpui::Pixels>,
-    on_change: Option<OnChange>,
+    on_change: Option<Change>,
+    suggestions: Vec<String>,
     on_enter: Option<super::OnAct>,
     on_escape: Option<super::OnAct>,
     on_blur: Option<super::OnAct>,
@@ -226,6 +241,7 @@ impl TextField {
             disabled: false,
             width: None,
             on_change: None,
+            suggestions: Vec::new(),
             on_enter: None,
             on_escape: None,
             on_blur: None,
@@ -247,6 +263,8 @@ impl TextField {
     );
 
     properties! {
+        /// Completions under the field. Choosing one edits this input, just like a paste.
+        suggestions(Vec<String>),
         /// A search field: the magnifier in muted at its left, then the words.
         search,
         /// The words `XS` in from the edge, not `S`: a narrow field (an amount, dice, an initiative
@@ -281,10 +299,30 @@ impl TextField {
         self
     }
 
-    event_handler!(
-        /// The DM's edit: the field's whole words after it. Fits `cx.listener(|root, words: &str, ..|)`.
-        on_change(&str)
-    );
+    /// The DM's edit: the field's whole words after it.
+    pub fn on_change(mut self, change: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(Change::Words(Rc::new(change)));
+        self
+    }
+
+    /// Give the owner the actual words replaced by each edit, even between draws. An owner
+    /// that can load other words returns false for a stale change, including Undo.
+    pub fn on_replace<V: 'static>(
+        mut self,
+        cx: &Context<V>,
+        replace: impl Fn(&mut V, &str, &str) -> bool + 'static,
+    ) -> Self {
+        let view = cx.weak_entity();
+        self.on_change = Some(Change::Replace(Rc::new(move |before, after, cx| {
+            view.update(cx, |view, cx| {
+                let accepted = replace(view, before, after);
+                cx.notify();
+                accepted
+            })
+            .unwrap_or(false)
+        })));
+        self
+    }
 
     event_handler!(
         /// Enter in the field (a form's Create).
@@ -472,8 +510,33 @@ impl RenderOnce for TextField {
         // In the frame a key gives it the keyboard, the whole field comes into view.
         let keyboard = input.read(cx).focus_handle(cx);
         let frame = frame.children(super::focus::field_ask(&keyboard, window, cx));
-        let frame = target(frame, name);
-        target(frame, element_name(&self.id))
+        let frame = target(target(frame, name), element_name(&self.id));
+        if self.suggestions.is_empty() || self.disabled {
+            return frame.into_any_element();
+        }
+        let id = std::sync::Arc::new(self.id);
+        let choices =
+            super::button::line(self.suggestions.into_iter().enumerate().map(|(at, words)| {
+                let key = ElementId::NamedChild(id.clone(), at.to_string().into());
+                let input = input.clone();
+                let before = value.clone();
+                let words = SharedString::from(words);
+                super::Button::quiet(key, words.clone()).on_click(move |_, window, cx| {
+                    input.update(cx, |input, cx| {
+                        if input.value() == before && input.is_editable() && !input.is_composing() {
+                            // One atomic edit. InputEvent::Change is the only path to the owner.
+                            input.replace_all(words.clone(), window, cx);
+                            input.focus(window, cx);
+                        }
+                    });
+                })
+            }));
+        // A quiet button hangs its padding into the gutter. Keep that
+        // gutter inside the field, even at the edge of a scroll area.
+        v_flex()
+            .child(frame)
+            .child(div().pl(S).child(choices))
+            .into_any_element()
     }
 }
 
@@ -805,7 +868,7 @@ impl RenderOnce for TextEditor {
                 let words = state.input.read(cx).value();
                 state.restyle(&words, cx);
             }
-            state.follow(&value, on_change, own_write, window, cx)
+            state.follow(&value, on_change.map(Change::Words), own_write, window, cx)
         });
         let input = state.read(cx).input.clone();
         if self.focus {

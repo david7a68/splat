@@ -414,9 +414,8 @@ pub struct TimelinePage {
     /// What to show on the next draw of this journey. A new selection or a return
     /// to the page cancels the request.
     pub reveal_checks: Option<(String, CheckReveal)>,
-    /// What the DM typed in a journey's checks, and each journey's last result with its Undo.
+    /// What the DM typed in a journey's checks. The book owns the result.
     pub checks: checks::State,
-    pub checks_done: checks::Results,
     /// The sessions the session pickers offer, for the listing they were made from
     /// (`Sessions::notes_revision`): `follow_choices`.
     pub session_choices: super::choices::ChoiceList<Uuid>,
@@ -486,6 +485,7 @@ pub enum ListAct {
     UndoLinks,
     UpdateLinks,
     UndoRuling,
+    UndoChoice,
     UndoRemove,
     UndoAdd,
     /// `Undo move` of a Place after (`Book::undo_placed`).
@@ -890,8 +890,6 @@ impl TimelinePage {
     pub fn reopen(&mut self) {
         self.reset_detail = true;
         self.reveal_checks = None;
-        // The journeys' results and their Undo end when the DM leaves the page.
-        self.checks_done.clear();
     }
 
     /// A row's words: its title, its second line with each status part's span and tint, the
@@ -1080,6 +1078,11 @@ impl TimelinePage {
                     notes.accept_event_link_offer(offer, book);
                 }
             }
+            ListAct::UndoChoice => {
+                if let Some(ticket) = press.ticket {
+                    book.undo_choice(ticket);
+                }
+            }
             ListAct::UndoRuling => {
                 if let Some(ticket) = press.ticket {
                     book.undo_restores(ticket);
@@ -1141,6 +1144,16 @@ impl TimelinePage {
         }
         if let Some(id) = open {
             ruling_line(frame, &mut messages, book, id, ListAct::UndoRuling);
+            if let Some(shown) = book.choice_shown(id)
+                && let Some(choice) = shown.value().choice()
+            {
+                let field = choice.field();
+                messages.kept(shown.outcome(frame, |act| {
+                    Said::new(crate::sentence!("Changed {} for “{}”.", field, act.label()))
+                        .undo(UndoStep::of(Verb::Change, field).pressed_as(ListAct::UndoChoice))
+                        .into()
+                }));
+            }
         }
         file_messages(frame, &mut messages, book, ListAct::File);
         if let Some(shown) = book.results.removal.get(&book.file()) {
@@ -1181,7 +1194,7 @@ impl TimelinePage {
                 .unwrap_or_else(|| book.revision()),
         );
         let saved_runs = &self.plan_names.saved_runs;
-        let added = book.added_shown(|_| true);
+        let added = book.added_shown();
         let projection = added.as_ref().map(|owner| {
             self.added_view
                 .refresh(&book.results.acts, owner, inputs, |shown| {
@@ -1223,127 +1236,86 @@ impl TimelinePage {
         messages
     }
 
-    /// What the open event's form did in one frame, applied after it drew: the edit, the
-    /// length its field gave the event, a journey's checks act, its Undo, the rest ruling, the
-    /// new place, and Remove.
+    /// One press can change the event in exactly one way.
     pub fn apply_detail(
         &mut self,
         book: &mut Book,
         notes: &mut crate::sessions::page::Sessions,
         sessions: &[SessionLink],
         id: &str,
-        acts: DetailActs,
+        action: DetailAct,
     ) {
-        let DetailActs {
-            changed,
-            removed,
-            placed,
-            checks: checks_act,
-            undo_checks,
-            ruling,
-            length_taken,
-        } = acts;
         let id = id.to_owned();
-        let Some(index) = book.position(&id) else {
+        if book.position(&id).is_none() {
             return;
-        };
-        let sources = self.tables.clone();
-        let tables = sources.as_ref().map_or(&[][..], |sources| &sources.tables);
-        if changed {
-            book.touch();
         }
-        checks::note_taken(book, length_taken);
-        if let Some(act) = checks_act {
-            self.checks.clear_problem();
-            // Row 123: `Plan “<name>”` writes the plan of the journey's session, by the plan's
-            // own act; its result and Undo are in the list's footer.
-            if let checks::Act::Plan(chosen) = &act {
-                if let Err(words) = notes.plan_from_timeline(book, &id, chosen, &self.plan_names) {
-                    self.checks.failed(&act, words);
-                }
-            } else {
-                match checks::apply(book, &id, &act, tables) {
-                    Ok(Some(done)) => {
-                        self.checks_done.keep(done);
-                        self.reveal_checks = match &act {
-                            checks::Act::Start
-                                if book.events()[index].duration.trim().is_empty() =>
-                            {
-                                Some(CheckReveal::Length)
-                            }
-                            checks::Act::Start => Some(CheckReveal::Table),
-                            checks::Act::Roll(offsets) => {
-                                offsets.iter().min().copied().map(CheckReveal::Result)
-                            }
-                            checks::Act::Enter(at, _) => Some(CheckReveal::Result(*at)),
-                            _ => None,
-                        }
-                        .map(|target| (id.clone(), target));
+        match action {
+            DetailAct::Checks(act) => {
+                let sources = self.tables.clone();
+                let tables = sources.as_ref().map_or(&[][..], |sources| &sources.tables);
+                self.checks.clear_problem();
+                // Row 123: `Plan “<name>”` writes the plan of the journey's session, by the plan's
+                // own act; its result and Undo are in the list's footer.
+                if let checks::Act::Plan(chosen) = &act {
+                    if let Err(words) =
+                        notes.plan_from_timeline(book, &id, chosen, &self.plan_names)
+                    {
+                        self.checks.failed(&act, words);
                     }
-                    Ok(None) => {}
-                    Err(error) => self.checks.failed(&act, error),
+                } else {
+                    match checks::apply(book, &id, &act, tables) {
+                        Ok(true) => {
+                            self.reveal_checks = match &act {
+                                checks::Act::Start
+                                    if book.position(&id).is_some_and(|at| {
+                                        book.events()[at].duration.trim().is_empty()
+                                    }) =>
+                                {
+                                    Some(CheckReveal::Length)
+                                }
+                                checks::Act::Start => Some(CheckReveal::Table),
+                                checks::Act::Roll(offsets) => {
+                                    offsets.iter().min().copied().map(CheckReveal::Result)
+                                }
+                                checks::Act::Enter(at, _) => Some(CheckReveal::Result(*at)),
+                                _ => None,
+                            }
+                            .map(|target| (id.clone(), target));
+                        }
+                        Ok(false) => {}
+                        Err(error) => self.checks.failed(&act, error),
+                    }
                 }
             }
-        }
-        if undo_checks {
-            self.checks_done.undo(&id, book);
-        }
-        if let Some(action) = ruling {
-            action.apply(book, &id);
-        }
-        if let Some(place) = placed {
-            match book.place_with_undo(&id, &place) {
+            DetailAct::Ruling(action) => action.apply(book, &id),
+            DetailAct::Place(place) => match book.place_with_undo(&id, &place) {
                 Ok(()) => {
                     self.place_refused = None;
                     self.scroll_to = book.position(&id);
                 }
                 Err(reason) => self.place_refused = Some((id.clone(), reason)),
-            }
-        }
-        if removed {
-            let mentions = sessions
-                .iter()
-                .filter(|session| session.mentions.contains(&id))
-                .count();
-            book.remove_linked(&id, mentions);
-            // A row's Delete can remove another event than the open one, which stays open.
-            if self.selected.as_deref() == Some(id.as_str()) {
-                self.select(None);
+            },
+            DetailAct::Remove => {
+                let mentions = sessions
+                    .iter()
+                    .filter(|session| session.mentions.contains(&id))
+                    .count();
+                book.remove_linked(&id, mentions);
+                // A row's Delete can remove another event than the open one, which stays open.
+                if self.selected.as_deref() == Some(id.as_str()) {
+                    self.select(None);
+                }
             }
         }
     }
 }
 
-/// What the open event's form did in one frame (`TimelinePage::apply_detail`).
-pub struct DetailActs {
-    /// A field changed the event.
-    pub changed: bool,
-    /// `Remove` in the header's menu.
-    pub removed: bool,
-    /// `Place after`: where the event goes.
-    pub placed: Option<super::Place>,
-    /// An act of a journey's checks.
-    pub checks: Option<checks::Act>,
-    /// The Undo of the journey's last checks act.
-    pub undo_checks: bool,
-    /// The rest ruling's action.
-    pub ruling: Option<RestRulingAction>,
-    /// What **How long** gave the event (a journey with checks takes it on Enter or focus loss).
-    pub length_taken: checks::Taken,
-}
-
-impl Default for DetailActs {
-    fn default() -> Self {
-        Self {
-            changed: false,
-            removed: false,
-            placed: None,
-            checks: None,
-            undo_checks: false,
-            ruling: None,
-            length_taken: checks::Taken::Nothing,
-        }
-    }
+/// A single object action. Field edits go through `Book::replace_text`.
+pub enum DetailAct {
+    Remove,
+    Place(super::Place),
+    Checks(checks::Act),
+    Ruling(RestRulingAction),
 }
 
 /// Short cause in the form. The file notice carries the explanation and its actions.
@@ -1672,6 +1644,10 @@ mod tests {
             (0, 0),
             "frames with no change build the kept line no more"
         );
+        assert_eq!(
+            quiet.looked, start.looked,
+            "no scan of event actions on an unchanged frame"
+        );
         // Another event opened leaves it: it is A's, not the selection's.
         page.select(Some(b.clone()));
         assert_eq!(
@@ -1743,7 +1719,7 @@ mod tests {
         let a4 = add(&mut page, &mut book, 400.0);
         book.remove(&a4);
         assert!(
-            book.results.acts.is_empty() || book.added_shown(|event| event.id == a4).is_none(),
+            book.results.acts.get(&book.of_event(&a4)).is_none(),
             "a removal of A ends its result"
         );
         // An Undo that finds A as the add left it removes A, and only A.

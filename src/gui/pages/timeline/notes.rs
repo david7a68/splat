@@ -6,6 +6,7 @@ use crate::gui::{SplatRoot, kit, links};
 use crate::timeline::{Book, OfEvent};
 use gpui::{App, Context, Div, ElementId, WeakEntity, Window, div};
 use splat_content_ui::note_draft::NoteBody;
+use splat_content_ui::note_editor::history::BodyRevision;
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -32,6 +33,29 @@ impl Draft {
     }
 }
 
+/// An event may have changed in the book since the last frame, or on disk since the last
+/// poll. The link is only safe to take back if the editor, its draft and the event agree.
+pub(crate) fn check_host(root: &SplatRoot, id: &str, base: BodyRevision) -> Result<(), String> {
+    let book = &root.app.timeline;
+    let current = root
+        .pages
+        .timeline
+        .notes
+        .open
+        .as_ref()
+        .is_some_and(|(key, draft)| {
+            key == &book.of_event(id)
+                && draft.body.revision() == base
+                && book
+                    .position(id)
+                    .is_some_and(|at| draft.body.same_words(&book.events()[at].notes))
+        });
+    if !current || !book.event_unchanged_on_disk(id) {
+        return Err("Splat could not verify this event in Timeline.md. The file stays. Check the event before removing it.".to_owned());
+    }
+    Ok(())
+}
+
 /// Follow a reload before handling a key. A late callback cannot write into another event.
 fn change<T>(
     root: &WeakEntity<SplatRoot>,
@@ -47,8 +71,16 @@ fn change<T>(
         }
         let event = &book.events()[book.position(&key.id)?];
         draft.follow(book, &event.notes);
+        let before = draft.body.snapshot();
         let result = update(&mut draft.body)?;
-        book.edit_event(&key.id, |event| event.notes = draft.body.to_string());
+        if !book.replace_text(
+            key,
+            crate::timeline::EventText::Notes,
+            &before.words,
+            draft.body.as_str(),
+        ) {
+            return None;
+        }
         draft.revision = book.revision();
         cx.notify();
         Some(result)

@@ -1541,6 +1541,14 @@ impl Sessions {
         Some(self.draft.as_ref()?.body.snapshot())
     }
 
+    /// A body revision names exactly one draft, whether it is a session or a template.
+    pub fn gv_can_undo_link(&self, base: BodyRevision) -> bool {
+        self.draft
+            .iter()
+            .chain(&self.template_draft)
+            .any(|draft| draft.can_undo_link(base))
+    }
+
     /// The note's words, for tests, from where `view` starts in them: the page's and a tile's
     /// from the note's start (a tile's window is its section's, read in the tile); the Notes
     /// panel's from where its part starts (`notes_part_start`: what it shows while its caret is
@@ -2324,8 +2332,6 @@ pub enum PlanAct {
     /// A planned fight's encounter, by its id, in Lookup.
     ReadEntry(Uuid),
     OpenEventOnTimeline(String),
-    EventTitle(String, String),
-    EventPlace(String, String),
     RestRuling(String, bool),
     RollForEncounters(String),
     /// An act in an open journey's checks block (`travel_act`).
@@ -2336,8 +2342,6 @@ pub enum PlanAct {
     FightLog,
     /// A played fight's `Whole run`: its saved run opens.
     WholeRun(PathBuf),
-    /// `Undo` of the journey's last checks result (`travel.done.undo`).
-    TravelUndo(String),
     /// A row moved: `Move up`, `Move down`, `Alt+Up`, `Alt+Down` or a drop
     /// (`Sessions::move_plan_row`).
     Move(super::PlanMove),
@@ -2941,8 +2945,7 @@ impl Sessions {
         }
     }
 
-    /// The open journey's checks block, before it draws: the length that settled, the start on
-    /// the clock, and the results that still hold. `None`
+    /// The open journey's checks block: the settled length and start on the clock. `None`
     /// when the open row is not a journey of this plan.
     pub fn gv_travel(
         &mut self,
@@ -2954,7 +2957,6 @@ impl Sessions {
         let (open_at, _) = self.journey_start(book, Some(&open));
         crate::timeline::checks::settle_length(book, open_at);
         let (at, start) = self.journey_start(book, Some(&open));
-        self.travel.done.follow(book);
         let at = at?;
         let event = &book.events()[at];
         if event.run.is_some()
@@ -2993,11 +2995,6 @@ impl Sessions {
     /// The open journey's checks block: what the DM typed and its last fault.
     pub fn gv_travel_block(&mut self) -> &mut crate::timeline::checks::State {
         &mut self.travel.block
-    }
-
-    /// The journey's last checks result, with its Undo.
-    pub fn gv_travel_done(&self, id: &str) -> Option<&crate::timeline::checks::Done> {
-        self.travel.done.get(id)
     }
 
     /// The DM's act in the plan's rows or Add strip.
@@ -3149,14 +3146,6 @@ impl Sessions {
             PlanAct::OpenLink(to) => self.gv_open_destination(&to),
             PlanAct::ReadEntry(id) => self.wants_lookup_id = Some(id),
             PlanAct::OpenEventOnTimeline(id) => self.wants_event = Some(id),
-            // An edit of an event's words goes through the book's one edit path, which ends the
-            // event's last act (`Book::edit_event`), as the Timeline's form does.
-            PlanAct::EventTitle(id, words) => {
-                book.edit_event(&id, |event| event.title = words);
-            }
-            PlanAct::EventPlace(id, words) => {
-                book.edit_event(&id, |event| event.place = words);
-            }
             PlanAct::RestRuling(id, restores) => {
                 crate::timeline::page::RestRulingAction::Set(restores).apply(book, &id);
             }
@@ -3164,7 +3153,6 @@ impl Sessions {
                 self.row_reveal = Some((id.clone(), 0, ctx.pass()));
                 self.travel_act(book, session, &id, act, plan);
             }
-            PlanAct::TravelUndo(id) => self.travel.done.undo(&id, book),
             PlanAct::SceneFold(folded) => self.press_scene_fold(folded),
             PlanAct::FightLog => self.show_fight_log = !self.show_fight_log,
             PlanAct::WholeRun(path) => self.wants_saved_run = Some(path),
@@ -3791,16 +3779,9 @@ impl Sessions {
                 } else if book.unreadable().is_none()
                     && book.event_of_marker(&suggestion.key).is_none()
                 {
-                    let id = book.add_marker(&suggestion.marker, &suggestion.key, session);
+                    self.marker_add =
+                        Some(book.add_marker(&suggestion.marker, &suggestion.key, session));
                     book.save();
-                    self.markers.record(super::kept::MarkerAdd {
-                        owner: super::kept::OfSession {
-                            root: self.folder.clone().unwrap_or_default(),
-                            session,
-                        },
-                        id,
-                        title: suggestion.title.clone(),
-                    });
                 }
             }
             RecordingAct::OpenEvent(id) => self.wants_event = Some(id),

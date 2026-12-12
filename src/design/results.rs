@@ -323,6 +323,14 @@ pub enum Press {
     Nothing,
 }
 
+/// A position in a read-only index of one revision of one store. It can only
+/// look up a live view. A change to the store invalidates every position.
+#[derive(Clone, Copy)]
+pub struct Position {
+    revision: Revision,
+    at: usize,
+}
+
 /// A kept result as the store holds it: its value and the order its action issued. Only the
 /// store makes one, and its order leaves it only as the ticket of its typed footer line
 /// ([`Shown::outcome`]).
@@ -711,13 +719,34 @@ impl<O: Owner, T: Kept<Owner = O>> Results<O, T> {
 
     /// The results of one scope, newest first.
     pub fn newest_first<'a>(&'a self, scope: &'a O::Scope) -> impl Iterator<Item = Shown<'a, T>> {
-        // `record` appends, so the entries are oldest first.
+        self.positions(scope).map(|(_, shown)| shown)
+    }
+
+    /// Index the same views as `newest_first`, once per change.
+    pub fn positions<'a>(
+        &'a self,
+        scope: &'a O::Scope,
+    ) -> impl Iterator<Item = (Position, Shown<'a, T>)> {
         self.entries
             .iter()
+            .enumerate()
             .rev()
             .inspect(|_| projection::count(|work| work.looked += 1))
-            .filter(move |entry| entry.owner.scope() == scope)
-            .map(Self::shown)
+            .filter(move |(_, entry)| entry.owner.scope() == scope)
+            .map(|(at, entry)| {
+                (
+                    Position {
+                        revision: self.revision,
+                        at,
+                    },
+                    Self::shown(entry),
+                )
+            })
+    }
+
+    /// Only the unchanged store that issued this position can supply the view.
+    pub fn at_position(&self, position: Position) -> Option<Shown<'_, T>> {
+        (position.revision == self.revision).then(|| Self::shown(&self.entries[position.at]))
     }
 
     fn shown(entry: &Entry<O, T>) -> Shown<'_, T> {
@@ -1562,6 +1591,8 @@ mod tests {
             let mut both = Results::new();
             both.record(Linked(a.clone(), "A."));
             both.record(Linked(b.clone(), "B."));
+            let position = both.positions(a.scope()).next().unwrap().0;
+            assert_eq!(both.at_position(position).unwrap().value().1, "A.");
             let mut view = Retained::new();
             let a_line = view.refresh(&both, &a, inputs, line);
             assert_eq!(a_line.words(), Some("A."));
@@ -1580,6 +1611,10 @@ mod tests {
             let mut fresh = Retained::new();
             let fresh_line = fresh.refresh(&other, &a, inputs, line);
             assert_ne!(other.revision(), both.revision());
+            assert!(
+                other.at_position(position).is_none(),
+                "positions are local to one store"
+            );
             assert_eq!(
                 both.present(&frame, fresh_line, &a, inputs).err(),
                 Some(Mismatch::Revision),

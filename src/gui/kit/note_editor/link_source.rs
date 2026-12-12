@@ -8,6 +8,7 @@
 use super::super::picker::PickerRow;
 use gpui::{App, SharedString};
 use splat_content_ui::note_editor::LinkContext;
+use splat_content_ui::note_editor::history::BodyRevision;
 use splat_content_ui::npc_generator::Generated;
 use std::rc::Rc;
 
@@ -196,6 +197,11 @@ pub trait LinkSource: 'static {
     /// Make the planned note through the campaign's one create path (it never writes over a
     /// file), and its Undo; or why it was not made.
     fn make(&self, new: &NewNote, cx: &mut App) -> Result<MadeFile, String>;
+
+    /// Before removing a file made by this editor, check the note that contains its link or
+    /// embed. The editor checked the range at `base`. A host with its own store must still
+    /// be able to accept that edit.
+    fn check_host(&self, base: BodyRevision, cx: &App) -> Result<(), String>;
 
     /// `image` for the note whose file is `note` (its path in the campaign, or a whole path):
     /// saved, whole and under a free name, where
