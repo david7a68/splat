@@ -37,8 +37,6 @@ pub struct State {
     /// The campaign column's scroll (wide: its pane; narrow: the tab's one pane), which a form
     /// that just opened brings into view (`reveal`).
     pub(crate) scroll: gpui::ScrollHandle,
-    /// The account column's own scroll while beside the campaigns.
-    account_scroll: gpui::ScrollHandle,
     /// The form that opened this frame and comes into view once: the import form (R30) or the
     /// account's sign-in form (`Connect…`).
     pub(crate) reveal: Option<Reveal>,
@@ -176,26 +174,23 @@ pub(crate) fn render_account(
     let wide = root.page_width(window, cx) >= (READER_MEASURE + SCROLL_BAR_WIDTH) * 2.0 + XL;
     let has_run = root.app.encounters.has_run();
     let list = campaign_list::list(root, session, blocked, !wide, window, cx);
-    let account = account::render(root, wide || has_run, cx);
-    // Keep the account's GPUI path (pane id and explicit scroll handle) in both layouts.
-    // A different scroll wrapper would give the cookie a new input and lose its caret.
-    let account_pane = Pane::new("settings-account").flush();
+    let account = account::render(root, wide || has_run, window, cx);
+    // Keep the campaign fields under the same scroll id when the account moves below them.
+    let campaigns = Pane::new("settings-campaigns")
+        .flush()
+        .scroll(&root.pages.settings.scroll);
     let body = if wide {
         let campaign_lines = campaign_lines(root, true, false, None, blocked);
         let account_lines = account_lines(root);
         let scope = kit::UndoScope::new("settings-campaigns");
-        let mut campaigns = Pane::new("settings-campaigns")
-            .flush()
-            .scope(&scope)
-            .scroll(&root.pages.settings.scroll)
-            .child(list);
+        let mut campaigns = campaigns.scope(&scope).child(list);
         for line in footer("settings-campaign-footer", &scope, campaign_lines, cx) {
             campaigns = campaigns.footer(line);
         }
         let scope = kit::UndoScope::new("settings-account");
-        let mut account_pane = account_pane
+        let mut account_pane = Pane::new("settings-account")
+            .flush()
             .scope(&scope)
-            .scroll(&root.pages.settings.account_scroll)
             .child(account)
             .child(about(root, cx));
         for line in footer("settings-account-footer", &scope, account_lines, cx) {
@@ -225,10 +220,7 @@ pub(crate) fn render_account(
         }
         column = column.child(about(root, cx));
         let scope = kit::UndoScope::new("settings-narrow");
-        let mut pane = account_pane
-            .scope(&scope)
-            .scroll(&root.pages.settings.scroll)
-            .child(column.max_w(LIST_MEASURE));
+        let mut pane = campaigns.scope(&scope).child(column.max_w(LIST_MEASURE));
         for line in footer("settings-footer", &scope, lines, cx) {
             pane = pane.footer(line);
         }

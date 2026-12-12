@@ -3,14 +3,21 @@ use crate::gui::SplatRoot;
 use crate::gui::kit::{self, Button, Checkbox, Link, Message, Section, TextField, Tone};
 use crate::gui::theme::{Density, L, READER_MEASURE, S, Type, XS, colors};
 use crate::settings::Account;
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, prelude::*};
+use gpui::{
+    AnyElement, Context, IntoElement, ParentElement, RenderOnce, Styled, Window, prelude::*,
+};
 
 /// The sign-in page of D&D Beyond.
 const SIGN_IN_URL: &str = "https://www.dndbeyond.com/sign-in";
 
 /// An idle account offers Connect. A pending request, failure or warning always shows its
 /// actions, even when the DM never opened the form here.
-pub(super) fn render(root: &mut SplatRoot, first: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn render(
+    root: &mut SplatRoot,
+    first: bool,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     if root.app.settings.take_focus_cookie() {
         super::open_connect(root);
     }
@@ -52,17 +59,17 @@ pub(super) fn render(root: &mut SplatRoot, first: bool, cx: &mut Context<SplatRo
                 root.pages.settings.account_open = *open;
             }));
         if open {
-            section = section.child(body(root, cx));
+            section = section.child(body(root, window, cx));
         }
         column = column.child(section);
     } else if !idle {
-        column = column.child(body(root, cx));
+        column = column.child(body(root, window, cx));
     }
     super::revealed(root, super::Reveal::Connect, column.into_any_element())
 }
 
 /// The account's help, warning, sign-in form and Disconnect.
-fn body(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn body(root: &SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     let focus_cookie = root.pages.settings.reveal == Some(super::Reveal::Connect);
     let campaign_form_open = root.app.campaigns.form_open();
@@ -151,6 +158,7 @@ fn body(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                 ));
         }
         column = column.child(help);
+        // Build this input at page level so changing panes keeps its caret and Undo history.
         let field = TextField::new("session_cookie", settings.cookie().to_owned())
             .placeholder("Paste sign-in cookie")
             .name("Paste sign-in cookie")
@@ -158,7 +166,8 @@ fn body(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             .focus(focus_cookie)
             .on_change(crate::gui::kit::on_edit(cx, |root, words: &str| {
                 root.app.settings.set_cookie(words);
-            }));
+            }))
+            .render(window, cx);
         column = column.child(kit::field("Sign-in cookie", None, None, field).pb_0());
         column = column.child(
             Checkbox::new(

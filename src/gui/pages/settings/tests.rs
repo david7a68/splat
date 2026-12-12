@@ -37,6 +37,22 @@ fn after_the_account_steps(shell: &mut Shell) {
     );
 }
 
+/// Change the available width without moving the keyboard away from the field under test.
+fn stack_account(shell: &mut Shell, campaign_field: &str, stacked: bool) {
+    let width = stacked.then_some(f32::from(crate::gui::theme::RAIL_DRAG_MAX_WIDTH));
+    shell.update(|_, _, cx| {
+        crate::gui::kit::edge::set_column_width("navigation", width, cx);
+        cx.notify();
+    });
+    let cookie = shell.expect_bounds("Paste sign-in cookie", "the open form survives a resize");
+    let campaign = shell.expect_bounds(campaign_field, "campaign list");
+    assert_eq!(
+        cookie.left() < campaign.right(),
+        stacked,
+        "the layout changed"
+    );
+}
+
 /// The connect form: Connect waits for a cookie and says why; a typed cookie makes it the
 /// primary action; each account state has its words.
 #[test]
@@ -57,21 +73,8 @@ fn account_states() {
     // Keep the open help, the partial cookie and the caret at the insertion point.
     shell.click_through(&["How to get your sign-in cookie", "Paste sign-in cookie"]);
     shell.press("home");
-    for width in [
-        Some(f32::from(crate::gui::theme::RAIL_DRAG_MAX_WIDTH)),
-        None,
-    ] {
-        shell.update(|_, _, cx| {
-            crate::gui::kit::edge::set_column_width("navigation", width, cx);
-            cx.notify();
-        });
-        let cookie = shell.expect_bounds("Paste sign-in cookie", "the open form survives a resize");
-        let add = shell.expect_bounds("Add campaign", "campaign list");
-        assert_eq!(
-            cookie.left() < add.right(),
-            width.is_some(),
-            "the layout changed"
-        );
+    for stacked in [true, false] {
+        stack_account(&mut shell, "Add campaign", stacked);
         assert!(shell.shows_text("CobaltSession"));
         shell.type_text("x");
     }
@@ -162,6 +165,21 @@ fn edit_details_discard_and_undo() {
     assert!(shell.read_app(|app| app.campaigns.form_unchanged()));
     shell.capture("settings__09-edit-campaign__1200x800");
     shell.click(&format!("id:campaign_name-{}", first.id));
+    // A resize keeps the caret in the campaign field. Undo crosses the return trip.
+    shell.press("home");
+    stack_account(&mut shell, "Campaign name", true);
+    shell.type_text("x");
+    assert_eq!(
+        shell.read_app(|app| app.campaigns.form_words().0.to_owned()),
+        format!("x{}", first.name)
+    );
+    stack_account(&mut shell, "Campaign name", false);
+    shell.press("ctrl-z");
+    assert_eq!(
+        shell.read_app(|app| app.campaigns.form_words().0.to_owned()),
+        first.name
+    );
+    shell.press("end");
     shell.type_text(" Draft");
     assert!(!shell.read_app(|app| app.campaigns.form_unchanged()));
     // The details form is a registered form: the rail names its draft, and closing asks first.
@@ -428,6 +446,20 @@ fn add_the_first_campaign() {
         shell.read_app(|app| app.campaigns.form_reason_words()),
         Some("Choose a folder first.")
     );
+    // Lookup stacks the panes and takes focus. Returning to the folder still has its Undo.
+    shell.type_in("Folder", "x");
+    assert_eq!(
+        shell.read_app(|app| app.campaigns.form_words().1.to_owned()),
+        "x"
+    );
+    shell.press("ctrl-k");
+    shell.click("Folder");
+    shell.press("ctrl-z");
+    assert_eq!(
+        shell.read_app(|app| app.campaigns.form_words().1.to_owned()),
+        ""
+    );
+    shell.click("Close Lookup");
     let path = folder.path().to_string_lossy().into_owned();
     shell.update_app(|app| app.campaigns.set_form_path(&path));
     shell.click("Add campaign");
