@@ -6,7 +6,7 @@
 //!   writes the link in place of `[[` and the words, and `Create “words”` makes the note and
 //!   links it.
 //! - `/` typed where a word starts opens the commands: `Link a note` turns the `/` into `[[`,
-//!   `Generate NPC` rolls one, saves it to the World on `Save to World` and links it.
+//!   `Generate NPC` rolls one, and `Image from a file…` embeds the chosen files.
 //! - Ctrl+K with words selected on one line opens the picker with a search field: the search
 //!   words start as the selected words and the DM may change them; the link shows the selected
 //!   words exactly (white space stays outside it). Over part of a link, the link is taken whole.
@@ -32,7 +32,9 @@ use gpui::{
 use gpui_component::FocusTrapElement as _;
 use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
 use splat_content_ui::note_editor::table::Size;
-use splat_content_ui::note_editor::{LinkContext, NoteByte, NoteModel, Stamped, Toward, slice};
+use splat_content_ui::note_editor::{
+    InsertPlace, LinkContext, NoteByte, NoteModel, Stamped, Toward, slice,
+};
 use splat_content_ui::npc_generator::Generated;
 use std::cell::Cell;
 use std::ops::Range;
@@ -42,7 +44,7 @@ const WIDTH: gpui::Pixels = px(320.0);
 /// More letters after `[[` than a name needs: the DM is writing, not choosing.
 const LONGEST_TYPED: usize = 64;
 /// More letters after `/` than any command has: the `/` was not a command.
-const LONGEST_COMMAND: usize = 16;
+const LONGEST_COMMAND: usize = 18;
 
 /// Selected words as a link takes them (Ctrl+K, `insert_link`).
 struct Chosen {
@@ -91,16 +93,18 @@ fn chosen(model: &NoteModel) -> Option<Chosen> {
 pub(crate) enum Command {
     Link,
     GenerateNpc,
+    Image,
     Table(Result<Size, &'static str>),
 }
 
-const COMMANDS: [Command; 2] = [Command::Link, Command::GenerateNpc];
+const COMMANDS: [Command; 3] = [Command::Link, Command::GenerateNpc, Command::Image];
 
 impl Command {
     fn word(self) -> &'static str {
         match self {
             Self::Link => "Link a note",
             Self::GenerateNpc => "Generate NPC",
+            Self::Image => "Image from a file…",
             Self::Table(_) => "Insert table",
         }
     }
@@ -109,6 +113,7 @@ impl Command {
         match self {
             Self::Link => "Find a note and link it",
             Self::GenerateNpc => "Roll a new NPC and link it",
+            Self::Image => "PNG, JPEG or WebP",
             Self::Table(Err(reason)) => reason,
             Self::Table(Ok(size)) => {
                 return format!("{} × {} · First row is the header", size.rows, size.columns)
@@ -512,7 +517,7 @@ impl NoteState {
             Mode::Notes => ("note-links", "Notes to link"),
             Mode::Commands(_) => ("note-commands", "Commands"),
         };
-        Some(Hosted::new(
+        let list = Hosted::new(
             id,
             name,
             (Rows, view),
@@ -526,7 +531,11 @@ impl NoteState {
                 super::super::super::picker::Answer::Took
             },
             cx,
-        ))
+        );
+        Some(match mode {
+            Mode::Commands(_) => list.compact(),
+            Mode::Notes => list,
+        })
     }
 
     pub(super) fn links_close(&mut self, cx: &mut Context<Self>) {
@@ -635,6 +644,32 @@ impl NoteState {
                 if let Some((start, _)) = self.links_write_keep("", window, cx) {
                     self.links_restage(Stage::Npc(links.roll_npc()), start..start, cx);
                 }
+            }
+            Pick::Row(LinkKey::Command(Command::Image)) => {
+                self.dm(window, cx, |_, _, _| ());
+                let range = self.links_range();
+                self.links_close(cx);
+                if let Some(range) = range
+                    && self.note.read().source()[range.clone()]
+                        .strip_prefix('/')
+                        .is_some_and(|typed| Command::Image.matches(typed))
+                    && let Some(files) = crate::hermetic::pick_images()
+                {
+                    // Replace the command in the same edit as the embeds. Cancel or a
+                    // refusal leaves the typed words intact.
+                    let place = InsertPlace {
+                        range,
+                        before: "",
+                        then: "",
+                    };
+                    self.attach_at(
+                        place,
+                        files.into_iter().map(NewImage::File).collect(),
+                        window,
+                        cx,
+                    );
+                }
+                self.keyboard_to_note(window, cx);
             }
             Pick::Row(LinkKey::Command(Command::Table(size))) => {
                 let Ok(size) = size else { return };
@@ -964,18 +999,26 @@ impl NoteState {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.links_state.refused = None;
         // The model takes the text area before the place is read.
         self.dm(window, cx, |_, _, _| ());
-        if let Err(why) = self.attach_all(images, window, cx) {
-            self.links_state.refused = Some(why);
-        }
+        self.attach_at(self.note.read().insert_place(), images, window, cx);
+    }
+
+    fn attach_at(
+        &mut self,
+        place: InsertPlace,
+        images: Vec<NewImage>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.links_state.refused = self.attach_all(place, images, window, cx).err();
         cx.notify();
     }
 
     /// `attach`'s work: why the last image that went in as nothing did.
     fn attach_all(
         &mut self,
+        place: InsertPlace,
         images: Vec<NewImage>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -988,7 +1031,6 @@ impl NoteState {
             .clone()
             .ok_or_else(|| "Images go into a note’s file, and this text has none.".to_owned())?;
         let model = self.note.read();
-        let place = model.insert_place();
         model.link_context(place.range.start).ok_or_else(|| {
             "No image can go here: it is code, a comment or the front matter.".to_owned()
         })?;
@@ -1346,7 +1388,7 @@ pub(super) fn layer(
 ) -> Option<AnyElement> {
     let _ = window;
     let c = colors();
-    let (anchor, shown) = {
+    let (anchor, shown, commands) = {
         let state_ref = state.read(cx);
         let open = state_ref.links_state.open.as_ref()?;
         let model = state_ref.note.read();
@@ -1378,7 +1420,7 @@ pub(super) fn layer(
             loading,
             empty: false,
         };
-        (anchor, shown)
+        (anchor, shown, matches!(open.stage, Stage::Command(_)))
     };
     if shown.field == Some(true) {
         state.update(cx, |state, _| {
@@ -1566,7 +1608,8 @@ pub(super) fn layer(
             window.prevent_default();
         })
         .w(WIDTH)
-        .p(S)
+        .px(S)
+        .py(if commands { theme::FOCUS_WIDTH } else { S })
         // Escape anywhere in the layer (its search field, its list, a button of the NPC card)
         // closes it and gives the note the keyboard back.
         .capture_key_down(move |event, window, cx| {

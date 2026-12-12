@@ -10717,6 +10717,41 @@ fn the_link_picker() {
         "Undo put the selected words back"
     );
     assert!(links.created.borrow().is_empty(), "Undo removed the image");
+    // A list of local image URIs is one paste, even with escaped names and CRLF.
+    let temp = tempfile::tempdir().unwrap();
+    let paths = ["Cold Ford.png", "Mill.png"].map(|name| temp.path().join(name));
+    let uris = paths.each_ref().map(|path| {
+        std::fs::write(path, b"\x89PNG\r\n\x1a\nimage").unwrap();
+        url::Url::from_file_path(path).unwrap().to_string()
+    });
+    for item in [
+        gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(paths.into())).into(),
+        gpui::ClipboardItem::new_string_with_metadata(
+            format!("{}\r\n", uris.join("\r\n")),
+            "<b>Other format</b>".into(),
+        ),
+    ] {
+        pair.reset(&mut shell, Which::Note, "Map: here", 5..9, false);
+        shell.update(move |_, _, cx| cx.write_to_clipboard(item));
+        shell.press("ctrl-v");
+        assert_eq!(words(&pair), "Map: ![[Cold Ford.png]]\n![[Mill.png]]");
+        shell.press("ctrl-z");
+        assert_eq!(words(&pair), "Map: here");
+        links.created.borrow_mut().clear();
+    }
+    for (text, key) in [
+        (uris[0].clone(), "ctrl-shift-v"),
+        (format!("{}\nKeep this", uris[0]), "ctrl-v"),
+        ("file://elsewhere/Map.png".to_owned(), "ctrl-v"),
+    ] {
+        pair.reset(&mut shell, Which::Note, "", 0..0, false);
+        shell.update(|_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))
+        });
+        shell.press(key);
+        assert_eq!(words(&pair), text);
+    }
+    assert!(links.created.borrow().is_empty());
     // A kind Splat does not show: nothing goes in, and the line under the note says why.
     pair.reset(&mut shell, Which::Note, "Map: here", 9..9, false);
     clip(&mut shell, gpui::ImageFormat::Gif);
@@ -10818,7 +10853,7 @@ fn the_link_picker() {
         "a slash in a word is a slash"
     );
     shell.type_text(" /");
-    assert_eq!(rows(&mut shell, &pair), Some(2), "both commands");
+    assert_eq!(rows(&mut shell, &pair), Some(3), "all inline commands");
     shell.type_text("lin");
     assert_eq!(rows(&mut shell, &pair), Some(1), "the letters narrow them");
     shell.press("enter");

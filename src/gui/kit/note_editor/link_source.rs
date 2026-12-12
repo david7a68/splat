@@ -110,12 +110,12 @@ impl MadeKind {
     }
 }
 
-/// An image the DM gives a note: pasted, or a file dropped on it.
+/// An image the DM gives a note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NewImage {
     /// The clipboard's image: its bytes, which say what kind it is (`world::attach::Format`).
     Pasted { bytes: Vec<u8> },
-    /// A file dropped on the note.
+    /// A file chosen, pasted or dropped on the note.
     File(std::path::PathBuf),
 }
 

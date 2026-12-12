@@ -3934,6 +3934,18 @@ fn notes_panel_beside_another_page() {
         "the next letter belongs at the end of the pasted words: {:?}",
         note_words(&mut shell)
     );
+    // The same paste beside the panel takes a local image as it does in the editor.
+    let map = shell.campaign().path.join("Panel map.png");
+    std::fs::write(&map, b"\x89PNG\r\n\x1a\nimage").unwrap();
+    let uri = url::Url::from_file_path(&map).unwrap().to_string();
+    shell.update(move |root, window, cx| {
+        window.focus(&root.focus, cx);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(uri));
+    });
+    shell.press("ctrl-v");
+    assert!(note_words(&mut shell).contains("AshQ![[Panel map.png]]Stray words"));
+    shell.press("ctrl-z");
+    assert!(note_words(&mut shell).contains("AshQStray words"));
     shell.update(|root, window, cx| {
         let note = super::note::handle(root, &super::NoteView::Panel).unwrap();
         let at = note.read(cx).words.find("Stray words").unwrap();
@@ -4785,7 +4797,7 @@ pub(crate) fn page_blank(shell: &mut Shell, corner: Corner) -> gpui::Point<gpui:
 /// under the marks; the words typed after them find notes from Lookup's index; Enter writes the
 /// link, which the Reader reads back to the chosen note, and the note goes on. Two notes of one
 /// name are two rows that say their folders, and the link names the one chosen. `Create` makes a
-/// World note. `/` lists `Link a note` and `Generate NPC`; Escape leaves the words; keys
+/// World note. `/` lists commands, including the image chooser. Escape leaves the words. Keys
 /// pressed elsewhere choose nothing. An outside edit of the marks closes it.
 #[test]
 fn link_picker_in_the_note() {
@@ -4939,6 +4951,28 @@ fn link_picker_in_the_note() {
         saved.contains("[[Places/Bran|Bran]]"),
         "the saved bytes hold the link: {saved:?}"
     );
+    // The file chooser leaves the command on Cancel. A choice replaces only the command.
+    let before = note_words(&mut shell);
+    shell.type_text(" /image");
+    shell.press("enter");
+    assert_eq!(
+        note_words(&mut shell),
+        format!("{before} /image"),
+        "Cancel keeps the command"
+    );
+    shell.press("ctrl-end");
+    shell.type_text(" /file");
+    let map = dir.join("Places/Ford.png");
+    std::fs::write(&map, b"\x89PNG\r\n\x1a\nimage").unwrap();
+    crate::hermetic::closed::next_images(vec![map.clone()]);
+    shell.press("enter");
+    assert_eq!(
+        note_words(&mut shell),
+        format!("{before} /image ![[Places/Ford.png]]")
+    );
+    shell.press("ctrl-z");
+    assert_eq!(note_words(&mut shell), format!("{before} /image /file"));
+    assert!(map.is_file());
     // A heading in a note is a row too, and links to its place in that note.
     shell.type_text(" /lin");
     shell.press("enter");
@@ -5274,7 +5308,7 @@ fn link_picker_in_the_note() {
     let layer = shell.bounds("Link picker").expect("the picker is drawn");
     assert!(
         layer.top() >= slash.bottom() && (layer.left() - slash.left()).abs() < px(24.0),
-        "a slash as the first key after a step opens the picker under it"
+        "a slash as the first key after a step opens the picker under it: {layer:?} at {slash:?}"
     );
     shell.type_text("lin");
     shell.press("enter");
