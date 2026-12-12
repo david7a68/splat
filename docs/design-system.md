@@ -2186,11 +2186,14 @@ until the next note or plan edit.
 
 ## World
 
-World starts in **Outline**. **Places** nests entries under their current place and keeps unplaced
+World starts in **Outline**. Its view tabs use `Segmented::single_stop()`. Tab reaches the selected
+view. Left and Right switch views. **Places** nests entries under their current place and keeps unplaced
 entries under their type or folder. **Types** groups entries by kind. **Directory** shows summaries,
 types and immediate places in a wider list. **Only here** filters to the selected place.
 **Include nested locations** includes its descendants. Search gives the matching alias, file path or
 line of prose. Both lists use the same filters and virtual rows.
+
+A value row moves its action to the next line if the reader is narrow.
 
 **Storylines** opens a **Journal** grouped by party status. **By place** lists the people and
 places with reminders. The story, its linked note and the current scene all offer **Record…**.

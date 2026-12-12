@@ -284,6 +284,7 @@ fn header(
                     _ => 0,
                 },
             )
+            .single_stop()
             .on_select(kit::on_edit(cx, |root, at: &usize| match *at {
                 0 => root.app.world_page.show_list(Layout::Places),
                 1 => root.app.world_page.show_list(Layout::Directory(None)),

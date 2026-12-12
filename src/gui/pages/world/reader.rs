@@ -1337,7 +1337,7 @@ fn value_row(
     width: gpui::Pixels,
     change: Option<AnyElement>,
 ) -> impl IntoElement {
-    kit::h_flex()
+    kit::wrapping_row()
         .min_h(theme::Density::Scan.row())
         .child(
             div()
@@ -1347,7 +1347,7 @@ fn value_row(
         )
         .child(div().flex_none().w(width).child(value))
         .when_some(change, |row, change| {
-            row.child(div().pl(theme::L).child(change))
+            row.child(div().flex_none().pl(theme::L).child(change))
         })
 }
 

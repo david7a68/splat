@@ -55,6 +55,7 @@ pub struct Segmented {
     options: Vec<(SharedString, SharedString)>,
     chosen: usize,
     small: bool,
+    single_stop: bool,
     on_select: Option<OnSelect>,
 }
 
@@ -209,6 +210,7 @@ impl Segmented {
                 .collect(),
             chosen,
             small: false,
+            single_stop: false,
             on_select: None,
         }
     }
@@ -227,6 +229,7 @@ impl Segmented {
                 .collect(),
             chosen,
             small: false,
+            single_stop: false,
             on_select: None,
         }
     }
@@ -235,6 +238,12 @@ impl Segmented {
     /// keep one line where `Body` words would wrap.
     pub fn small(mut self) -> Self {
         self.small = true;
+        self
+    }
+
+    /// Tab enters on the selected option. The arrow keys reach the other options.
+    pub fn single_stop(mut self) -> Self {
+        self.single_stop = true;
         self
     }
 
@@ -291,16 +300,22 @@ impl RenderOnce for Segmented {
         let focus: Vec<FocusHandle> = self
             .options
             .iter()
-            .map(|(key, _)| {
+            .enumerate()
+            .map(|(at, (key, _))| {
                 let id = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), key.clone());
                 window
                     .use_keyed_state(
                         ElementId::NamedChild(std::sync::Arc::new(id), "focus".into()),
                         cx,
-                        |_, cx| cx.focus_handle().tab_stop(true),
+                        |_, cx| cx.focus_handle(),
                     )
                     .read(cx)
                     .clone()
+                    .tab_stop(
+                        !self.single_stop
+                            || at == self.chosen
+                            || (at == 0 && self.chosen >= self.options.len()),
+                    )
             })
             .collect();
         self.register(focus.clone(), window, cx);
