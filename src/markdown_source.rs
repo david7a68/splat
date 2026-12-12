@@ -24,6 +24,7 @@ pub struct Look {
     /// Syntax and not words, such as `##`, `**` or the target of a link.
     pub markup: bool,
     pub link: bool,
+    pub destination: bool,
     pub struck: bool,
     /// Part of a `<!-- splat:… -->` mark that Splat wrote (a travel check). It folds to one muted
     /// mark unless the caret is on its line (closure FE9).
@@ -43,6 +44,9 @@ fn looks(text: &str) -> Runs {
         let mark = |bytes: &mut [Look], change: &dyn Fn(&mut Look)| {
             bytes[range.clone()].iter_mut().for_each(change);
         };
+        if crate::spelling::destination(&event) {
+            mark(&mut bytes, &|look| look.destination = true);
+        }
         match event {
             Event::Start(Tag::Heading { level, .. }) => {
                 let role = match level {

@@ -1,6 +1,6 @@
 //! The immutable English dictionary is shared. Names and package prose belong to each
 //! content snapshot. A body patch changes the counts of just that file's words.
-use pulldown_cmark::{Event, Tag, TagEnd};
+use pulldown_cmark::{Event, LinkType, Tag};
 use splat_content::content::{Entry, formats, source_events};
 use std::{ops::Range, sync::OnceLock};
 
@@ -38,6 +38,13 @@ pub fn accepted(word: &str, extra: impl Fn(&str) -> bool) -> bool {
         || lower.strip_suffix("'s").is_some_and(extra)
         || english().check(&lower)
         || (word != lower && english().check(word))
+}
+
+/// For these links the displayed words are also the destination. Replacing a
+/// word there would silently retarget the link. A separate label is prose.
+pub fn destination(event: &Event<'_>) -> bool {
+    matches!(event, Event::Start(Tag::Link { link_type, .. } | Tag::Image { link_type, .. })
+        if matches!(link_type, LinkType::WikiLink { has_pothole: false } | LinkType::Autolink | LinkType::Email))
 }
 
 // Keep offsets in the original UTF-8. Skip identifiers, dice, addresses and URLs.
@@ -107,13 +114,14 @@ impl Vocabulary {
             take(alias);
         }
         if package {
-            let mut code = false;
-            for (event, _) in source_events(&entry.body) {
-                match event {
-                    Event::Start(Tag::CodeBlock(_)) => code = true,
-                    Event::End(TagEnd::CodeBlock) => code = false,
-                    Event::Text(text) if !code => take(&text),
-                    _ => {}
+            let mut skip_to = 0;
+            for (event, range) in source_events(&entry.body) {
+                if destination(&event) || matches!(event, Event::Start(Tag::CodeBlock(_))) {
+                    skip_to = range.end;
+                } else if range.start >= skip_to
+                    && let Event::Text(text) = event
+                {
+                    take(&text);
                 }
             }
         }

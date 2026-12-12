@@ -90,7 +90,10 @@ fn style_from(text: &str, start: usize) -> SourceStyle {
     let skip_spelling = shown
         .clone()
         .filter(|(_, look)| {
-            look.markup || look.folded || matches!(look.role, Role::InlineCode | Role::CodeBlock)
+            look.markup
+                || look.folded
+                || look.destination
+                || matches!(look.role, Role::InlineCode | Role::CodeBlock)
         })
         .map(|(range, _)| range.start.saturating_sub(start)..range.end - start)
         .collect();

@@ -11101,7 +11101,7 @@ fn spelling_in_drawn_words_and_source() {
             width as f32,
             800.,
         );
-        let words = "Cross the **brdge**. `zzcode` [gate](zzurl) 2d20\n\nFind Zyrrith.\n\n| Watch `zzcell` |\n| --- |\n| brdge |";
+        let words = "Cross the **brdge**. `zzcode` [gate](zzurl) [[Rook#Brdgezz]] 2d20\n\nFind Zyrrith.\n\n| Watch `zzcell` |\n| --- |\n| brdge |";
         let pair = show(&mut shell, words);
         let marks = |shell: &mut Shell| {
             shell.in_window(|window, _| {
@@ -11197,12 +11197,30 @@ fn spelling_in_drawn_words_and_source() {
         shell.expect_bounds("Add to campaign words", "wrapped word at the caret");
         shell.press("escape");
         let long = format!("brdge\n\n{}Distantzz", "Quiet water.\n\n".repeat(1000));
-        pair.reset_note_at(&mut shell, &long, 2);
+        // Start at the top. Replacing an open draft can show its end for a frame
+        // before the test moves the caret, which legitimately checks the last word.
+        drop(shell);
+        let mut shell = Shell::sized(
+            &format!("spelling-long-{width}"),
+            Seed::Campaign,
+            width as f32,
+            800.,
+        );
+        let pair = show(&mut shell, &long);
         shell.settle();
         assert_eq!(marks(&mut shell), 1);
         assert!(
             !shell.in_window(|w, cx| crate::gui::kit::spelling::checked("Distantzz", w, cx)),
             "no lookup for distant prose"
+        );
+        shell.in_window(|window, cx| {
+            pair.note.set_caret(long.len(), window, cx);
+            pair.note.focus(window, cx);
+        });
+        shell.settle();
+        assert!(
+            shell.in_window(|w, cx| crate::gui::kit::spelling::checked("Distantzz", w, cx)),
+            "the last word is checked when it comes into view"
         );
     }
 }

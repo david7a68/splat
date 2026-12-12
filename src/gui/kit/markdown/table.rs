@@ -556,7 +556,7 @@ pub(super) fn draw(
                 .sources
                 .get(row)
                 .and_then(|cells| cells.get(position))
-                .map(|map| map.code.clone())
+                .map(|map| map.skip_spelling.clone())
                 .unwrap_or_default()
         });
         if position == 0 && laid.slot > px(0.0) {

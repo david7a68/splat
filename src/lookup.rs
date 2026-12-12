@@ -5828,7 +5828,7 @@ mod tests {
             splat::content::formats::fixture(
                 "Gazette.md",
                 &format!("splat_id: {}\nsplat_kind: reference\nsplat_name: Fen Gazette\nsplat_reference: {{source: Fen, category: Places, executable: false}}\n", Uuid::new_v4()),
-                "The **Vyrthfen** lies beyond [Kyrrath](zzurl). `zzcode`",
+                "The **Vyrthfen** lies beyond [Kyrrath](zzurl). `zzcode` [[Rook#Brdgezz]] [[Rook|Vyrrax]]",
             ).unwrap(),
         ).unwrap();
         let creature_key = "fen_book:creatures/bog-beast";
@@ -5894,6 +5894,7 @@ mod tests {
             index.spelling.contains("vyrthfen") && index.spelling.contains("kyrrath"),
             "reference pages without a Lookup row"
         );
+        assert!(index.spelling.contains("vyrrax") && !index.spelling.contains("brdgezz"));
         assert!(!index.spelling.contains("zzurl") && !index.spelling.contains("zzcode"));
         assert!(
             index.spelling.contains("tremorsense"),

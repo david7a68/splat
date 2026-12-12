@@ -31,8 +31,8 @@ pub(super) struct Stretch {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Map {
     pub stretches: Vec<Stretch>,
-    /// A table cell shows inline code in the same face as prose.
-    pub code: Vec<Range<usize>>,
+    /// Inline code and words that are themselves link destinations.
+    pub skip_spelling: Vec<Range<usize>>,
     len: usize,
 }
 
@@ -134,6 +134,20 @@ impl Map {
 
     pub fn copy(&mut self, from: &Self, range: Range<usize>) {
         let first = from
+            .skip_spelling
+            .partition_point(|skip| skip.end <= range.start);
+        for skip in from.skip_spelling[first..]
+            .iter()
+            .take_while(|skip| skip.start < range.end)
+        {
+            let start = range.start.max(skip.start);
+            let end = range.end.min(skip.end);
+            if start < end {
+                self.skip_spelling
+                    .push(self.len + (start - range.start)..self.len + (end - range.start));
+            }
+        }
+        let first = from
             .stretches
             .partition_point(|stretch| stretch.shown.end <= range.start);
         for stretch in &from.stretches[first..] {
@@ -159,6 +173,9 @@ impl Map {
         if parsed.get(range.clone()) == Some(words) {
             self.copy(from, range);
         } else {
+            if crate::gui::kit::spelling::skipped(&from.skip_spelling, &range) {
+                self.skip_spelling.push(self.len..self.len + words.len());
+            }
             self.push(words.len(), from.range(range), false);
         }
     }
@@ -196,7 +213,7 @@ pub(super) fn code_span(
     range: Range<usize>,
     source: &Map,
 ) {
-    map.code.push(map.len..map.len + shown.len());
+    map.skip_spelling.push(map.len..map.len + shown.len());
     let raw = &parsed[range.clone()];
     let open = raw.len() - raw.trim_start_matches('`').len();
     let close = raw.len() - raw.trim_end_matches('`').len();
@@ -1327,6 +1344,9 @@ impl Presses {
                 text,
                 hit.bounds,
                 |word| {
+                    if crate::gui::kit::spelling::skipped(&map.skip_spelling, word) {
+                        return true;
+                    }
                     let at = looks.partition_point(|(range, _)| range.end <= word.start);
                     looks.get(at).is_some_and(|(_, look)| {
                         look.icon || look.role == crate::gui::theme::Type::Mono
@@ -1345,7 +1365,7 @@ impl Presses {
                 &hit.layout,
                 &hit.words,
                 hit.visible,
-                |word| crate::gui::kit::spelling::skipped(&hit.map.code, word),
+                |word| crate::gui::kit::spelling::skipped(&hit.map.skip_spelling, word),
                 window,
                 cx,
                 |word, bounds, window| {
