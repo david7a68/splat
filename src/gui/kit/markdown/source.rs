@@ -323,6 +323,7 @@ pub(super) struct Presses {
     /// The table cells drawn, by block, row and shown column: a find's match in a cell is marked
     /// on it (`tint_found`).
     cells: RefCell<Vec<CellHit>>,
+    editable: RefCell<Vec<Editable>>,
     control: Cell<bool>,
     ignored: RefCell<Vec<Bounds<Pixels>>>,
     /// Which slots the frame placed, and where.
@@ -338,7 +339,39 @@ pub(super) struct Recorder {
     block: usize,
 }
 
+pub(super) struct Editable {
+    pub bounds: Bounds<Pixels>,
+    pub cell: splat_content_ui::note_editor::table::Cell,
+    pub layout: TextLayout,
+    pub words: SharedString,
+    pub map: Map,
+}
+
+impl Presses {
+    pub fn cell_at(
+        &self,
+        position: Point<Pixels>,
+    ) -> Option<(splat_content_ui::note_editor::table::Cell, usize)> {
+        let editable = self.editable.borrow();
+        let hit = editable.iter().find(|hit| hit.bounds.contains(&position))?;
+        let at = if hit.words.is_empty() {
+            0
+        } else {
+            let (shown, left) = closest(&hit.layout, &hit.words, position);
+            hit.map.at(shown, left).map_or(0, |at| at.0)
+        };
+        Some((hit.cell, at))
+    }
+}
+
 impl Recorder {
+    pub fn editable(&self, hit: Editable) {
+        self.presses.editable.borrow_mut().push(hit)
+    }
+    pub fn control<E: InteractiveElement>(&self, element: E) -> E {
+        control(element, Some(&self.presses))
+    }
+
     pub fn new(presses: Rc<Presses>, row: RowAt, block: usize) -> Self {
         Self {
             presses,

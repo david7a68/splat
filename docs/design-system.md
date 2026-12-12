@@ -1060,8 +1060,9 @@ The GPUI app does not yet meet these rules:
   choose advantage and disadvantage), and its hover does not promise one. A wide table's header does not
   stay at the top while its rows
   scroll.
-- In a session note or template (`NoteEditor`), a table opens whole, in `Mono`, and the text area is as tall as the rows it
-  wraps to in that type, with no scroll bar. The note's Read summary and expanded embeds are Read's only
+- In a session note or campaign template (`NoteEditor`), an ordinary table opens one cell at a time.
+  A roll table, an inventory table or a table without a reliable source map opens whole in `Mono`.
+  The note's Read summary and expanded embeds are Read's only
   (Write draws the note as written).
   A long note (about 100 KB) costs well over a frame per key: every frame lays out every drawn block. On the
   session page, Tab does not stop at a drawn link; move the caret into it and press Ctrl+Enter. Up and Down
@@ -3564,7 +3565,7 @@ table, code block or HTML block is blank when it holds only spaces and tabs, or 
 (`>`) too and a block quote holds it. Such a line in a quote is a blank run of its own, a line of space
 inside the quote's border, and opens as its `>`; a `>` that no quote holds (in a list item's words, say)
 is a word of its block. The block the caret or the selection is in (a
-paragraph, a heading, one list item, a table, a code block, a blank run) shows as source in its place, in
+paragraph, a heading, one list item, a code block, a blank run) shows as source in its place, in
 Reader faces: visible markup in the plain face and faint colour, headings in their own size. The open
 block has no box, fill or border: its words start at the drawn words' left edge and wrap at their width,
 and opening it moves no other block. An open list item keeps its mark (its bullet, number or task box)
@@ -3579,6 +3580,19 @@ after a bare mark, the first text typed there adds a space if needed. A block su
 opens with its mark as source. The frame's focus colour is the only sign of the keyboard. A new note is
 fully drawn at rest. An empty note says `Nothing written yet. Type [[ to link a note, or / for commands.` in
 Small muted words: the one quiet line that names the marks that link.
+In an ordinary Markdown table, click a cell to edit its source in place. Keep the heading
+and body type, row rules and the other cells. Tab and Shift+Tab follow reading order.
+Up, Down and Enter move by row in the same column. Enter stays in the last row. Escape
+then Tab leaves the note. Keep the source spacing and escape a literal bar as `\|`.
+Selections across cells, transformed tables and **Edit table as source** open the whole table.
+
+Hover over the table for one strip on the right to add a column and one below to add a row.
+Keep them visible while editing a cell. Hover over a heading for a button inside it to insert
+a column to its right. The first column has a button to insert a row below. The first heading has
+both. Each target takes at least `MIN_TARGET`. Right-click or Shift+F10 opens the cell menu.
+Ctrl+Alt and an arrow insert in that direction. Keep the header first. Put the caret in the new
+heading or the first cell of the new row. Undo takes back the insertion in one step.
+
 Once open, a block stays open while the keyboard is
 elsewhere. Line endings are not words: the note reads a file's `\r\n` as `\n`, and so does text from outside
 where it enters (a paste, clipboard words typed beside the Notes panel,
@@ -4026,8 +4040,10 @@ Timeline work.
 - `/` where a line or a word starts lists the commands: `Link a note` (the `/` becomes `[[`) and
   `Generate NPC` (a card with `Save to World`, `Roll again` and `Discard`; Enter saves it and links it).
   The letters typed after the `/` narrow the list (`/generate n` too); with only the `/`, Enter ends the
-  line. `and/or`, `3/4` and a URL open nothing. Both commands work in every editor, so no host gives
-  commands of its own.
+  line. `and/or`, `3/4` and a URL open nothing. On a line of its own, `/` also offers **Insert table**.
+  Type `/table` for three rows and three columns or `/4x3` or `/table 4x3` for four rows and three columns.
+  The first row holds the headings. The picker shows the size and accepts up to 10,000 cells.
+  Enter inserts the table. Escape keeps the command as text. Every note editor has these commands.
 - Ctrl+K with words selected on one line opens the picker with a search field; the words selected are
   the words shown, and the search starts from them. White space at either end stays outside the link.
   Over part of a link, the whole link is taken and keeps the words it shows. With no selection Ctrl+K

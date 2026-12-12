@@ -286,6 +286,8 @@ pub struct Logged {
     pub selection: Option<Selection>,
     /// A step of the typing history (Undo or Redo).
     pub step: bool,
+    /// Redo returns the asking editor to the cell created by an insertion.
+    pub enter_cell: bool,
 }
 
 /// The note as a view follows it: its words, their revision and the log that leads to them.
@@ -395,6 +397,8 @@ pub enum Edit {
 /// change, and the view takes the words from its base: the next frame shows the thing as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Exact {
+    /// A structural table edit, with the caret inside the new cells.
+    Table(Replacement),
     /// The task box whose `[` is at `at` becomes checked (`done`) or not, as the DM pressed it;
     /// when it already is, or no box is there, nothing changes. The selection stays.
     SetTask { at: usize, done: bool },
@@ -426,7 +430,9 @@ impl Edit {
     /// The selection the edit leaves, when it states one.
     pub fn after(&self) -> Option<Selection> {
         match self {
-            Self::Replace { after, .. } => Some(*after),
+            Self::Replace { after, .. } | Self::Exact(Exact::Table(Replacement { after, .. })) => {
+                Some(*after)
+            }
             Self::Exact(Exact::Pick { range, text, .. } | Exact::Replace { range, text, .. }) => {
                 let end = range.start + text.len();
                 Some(Selection::of(end..end, false))
@@ -496,6 +502,7 @@ pub struct Stepped {
 /// selection where it is (a task box pressed, a write with no caret).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Step {
+    table: bool,
     at: usize,
     old: String,
     new: String,
@@ -689,7 +696,7 @@ impl Versions {
 
     /// A change of the words: a fresh revision, logged with the selection it states.
     fn logged(&mut self, changes: Vec<Change>, selection: Option<Selection>) -> BodyRevision {
-        self.log_change(changes, selection, false)
+        self.log_change(changes, selection, false, false)
     }
 
     /// `logged`, for a write that is or is not a step of the typing history.
@@ -698,6 +705,7 @@ impl Versions {
         changes: Vec<Change>,
         selection: Option<Selection>,
         step: bool,
+        enter_cell: bool,
     ) -> BodyRevision {
         let to = BodyRevision::fresh();
         if self.log.len() == LOG {
@@ -710,6 +718,7 @@ impl Versions {
             changes: changes.into(),
             selection,
             step,
+            enter_cell,
         });
         self.revision = to;
         to
@@ -762,6 +771,7 @@ impl Versions {
             let range = carry(selection.range());
             Selection::of(range, selection.reversed())
         };
+        let table = matches!(edit, Edit::Exact(Exact::Table(_)));
         let (range, text, before, after, joining) = match edit {
             Edit::Replace {
                 range,
@@ -796,6 +806,22 @@ impl Versions {
                     carried: true,
                     made: false,
                 };
+            }
+            Edit::Exact(Exact::Table(Replacement {
+                range,
+                text,
+                before,
+                after,
+            })) => {
+                if words.get(range.clone()).is_none() {
+                    return Applied {
+                        revision: from,
+                        from,
+                        carried,
+                        made: false,
+                    };
+                }
+                (range, text, before, after, Joining::Alone)
             }
             Edit::Exact(
                 Exact::Pick {
@@ -888,6 +914,7 @@ impl Versions {
             Joining::Task => {
                 self.history.close();
                 Step {
+                    table,
                     at: range.start,
                     old,
                     new,
@@ -910,6 +937,7 @@ impl Versions {
                     _ => &new,
                 };
                 Step {
+                    table,
                     open: if joining == Joining::Alone {
                         Open::Closed
                     } else {
@@ -964,6 +992,7 @@ impl Versions {
         let after = after.map(|after| clip(words, after));
         self.history.close();
         self.history.record(Step {
+            table: false,
             at: start,
             old,
             new: new_part,
@@ -1030,8 +1059,9 @@ impl Versions {
         words.replace_range(step.at..step.at + current.len(), restored);
         let selection = selection.map(|selection| clip(words, selection));
         step.open = Open::Closed;
+        let enter_cell = step.table && !back;
         to.push(step);
-        let revision = self.log_change(vec![change], selection, true);
+        let revision = self.log_change(vec![change], selection, true, enter_cell);
         Some(Stepped {
             revision,
             change,

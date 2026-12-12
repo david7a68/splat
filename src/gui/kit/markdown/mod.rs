@@ -43,7 +43,7 @@ mod words;
 #[cfg(test)]
 pub(crate) use words::{LAYOUTS, MEASURES, ROOTS};
 mod source;
-mod table;
+pub(crate) mod table;
 mod viewer;
 #[cfg(test)]
 pub(crate) use viewer::FULL_SIZE;
@@ -176,6 +176,7 @@ pub struct Markdown {
     on_table: Option<OnTable>,
     /// The headings that fold, and where a press on a fold control goes (`heading_folds`).
     heading_folds: Option<HeadingFolds>,
+    table_editor: Option<table::Editor>,
     hole: Option<Hole>,
     /// The source bytes shown selected on the drawn rows (`selection`), none empty.
     selection: Vec<Range<usize>>,
@@ -224,6 +225,12 @@ pub struct SourceProbe(
 );
 
 impl SourceProbe {
+    pub(crate) fn cell(
+        &self,
+        position: gpui::Point<Pixels>,
+    ) -> Option<(splat_content_ui::note_editor::table::Cell, usize)> {
+        self.0.borrow().as_ref()?.cell_at(position)
+    }
     /// The caller's press ended without its release (a load, the window stopped being the active
     /// one, the keyboard left during a drag): the control held under it lets go, so the release
     /// that may still come does nothing (`release`).
@@ -384,6 +391,12 @@ pub fn markdown(id: impl Into<ElementId>, source: impl Into<SharedString>) -> Ma
 }
 
 impl Markdown {
+    /// Enable table editing only in the note that owns the input.
+    pub(crate) fn table_editor(mut self, editor: table::Editor) -> Self {
+        self.table_editor = Some(editor);
+        self
+    }
+
     /// The Reader's prose at `READER_MEASURE`. Its type is `Prose`, or `ProseCompact` in a column
     /// narrower than `READER_MEASURE - 60`.
     ///
@@ -414,6 +427,7 @@ impl Markdown {
             on_task_press: None,
             heading_folds: None,
             on_table: None,
+            table_editor: None,
             hole: None,
             selection: Vec::new(),
             start: 0,
@@ -1026,6 +1040,8 @@ struct Prepared {
     width: Option<Pixels>,
     /// Each table's columns and rows, for the width they were laid out at.
     tables: HashMap<usize, (Pixels, Rc<table::Laid>)>,
+    /// Keep the active table's column widths across edits in the same space.
+    editing: Option<(usize, Pixels, Rc<table::Laid>)>,
     /// Where each linked paragraph's links were laid out, for their targets.
     links: HashMap<usize, words::LinkBoxes>,
     /// The figure the DM opened full size, if any.
@@ -1781,6 +1797,20 @@ impl RenderOnce for Markdown {
                 window.defer(cx, move |window, cx| handler(act, window, cx));
             }
         }
+        let editing = self.table_editor.as_ref().and_then(|editor| editor.active);
+        if let Some((at, _, laid)) = &kept.read(cx).editing
+            && editing.is_none_or(|cell| {
+                laid.grid
+                    .as_ref()
+                    .is_none_or(|g| g.range.start != cell.table)
+            })
+        {
+            let at = *at;
+            kept.update(cx, |kept, _| {
+                kept.editing = None;
+                kept.tables.remove(&at);
+            });
+        }
         let blocks = kept.read(cx).blocks.clone();
         let rows = kept.read(cx).rows.clone();
         let hidden = self.hidden_rows(&kept, &rows, own.as_ref().map(|own| &own.0), window, cx);
@@ -1866,6 +1896,7 @@ impl RenderOnce for Markdown {
             }
         });
         let draw = Rc::new(Draw {
+            table_editor: self.table_editor,
             id: self.id.clone(),
             mode,
             written: self.written,
@@ -1940,6 +1971,28 @@ impl RenderOnce for Markdown {
                     draw.words_start_at(&rows[row], hole.range.start)
                         .map(|at| (row, at))
                 });
+                let active = draw
+                    .table_editor
+                    .as_ref()
+                    .and_then(|editor| editor.active)
+                    .and_then(|cell| {
+                        let row = rows.get(covered.start)?;
+                        row.blocks.clone().find_map(|at| {
+                            let Block::Table(table) = &draw.blocks[at] else {
+                                return None;
+                            };
+                            let laid = draw.laid_table(at, table, draw.table_width?, window, cx);
+                            if laid.grid.as_ref()?.range.start != cell.table {
+                                return None;
+                            }
+                            if let Some(width) = draw.table_width {
+                                kept.update(cx, |kept, _| {
+                                    kept.editing = Some((at, width, laid.clone()))
+                                });
+                            }
+                            Some((at, table, laid, row.quotes))
+                        })
+                    });
                 let (covered, element) = match item {
                     Some((row, at)) => (
                         row..covered.end.max(row + 1),
@@ -1947,10 +2000,13 @@ impl RenderOnce for Markdown {
                     ),
                     None => (covered, hole.element),
                 };
-                let element = div()
-                    .w_full()
-                    .child(element)
-                    .map(|hole| source::control(hole, presses.as_ref()));
+                let area = source::control(div().w_full().child(element), presses.as_ref())
+                    .into_any_element();
+                let element = if let Some((at, table, laid, quotes)) = active {
+                    quoted(draw.table(at, table, &laid, Some(area), window, cx), quotes)
+                } else {
+                    area
+                };
                 (
                     Some(hole.range),
                     Some(placed::HoleRow {
@@ -2560,6 +2616,7 @@ pub(crate) fn runs(words: &Words) -> Vec<TextRun> {
 
 /// What drawing a document's blocks needs.
 struct Draw {
+    table_editor: Option<table::Editor>,
     id: ElementId,
     mode: Mode,
     /// The note as it is written (`Markdown::written`).
@@ -2856,7 +2913,7 @@ impl Draw {
                 Block::Table(table) => match self.table_width {
                     Some(width) => {
                         let laid = self.laid_table(at, table, width, window, cx);
-                        (!hidden).then(|| self.table(at, table, &laid, window, cx))
+                        (!hidden).then(|| self.table(at, table, &laid, None, window, cx))
                     }
                     // The first frame has no width yet: the next one lays the table out.
                     None => (!hidden).then(|| div().h(Type::Stat.line_px()).into_any_element()),
@@ -3621,7 +3678,31 @@ impl Draw {
         {
             return laid.clone();
         }
-        let laid = Rc::new(table::lay_out(table, width, window));
+        let grid = self.table_editor.as_ref().and_then(|_| {
+            let source = self.source_of(at)?;
+            if table.compact || table.rolls.is_some() {
+                return None;
+            }
+            let grid = splat_content_ui::note_editor::table::Table::read(
+                &self.words,
+                source.range.start.0..source.range.end.0,
+            )?;
+            (grid.rows() == table.rows.len() && table.columns.iter().copied().eq(0..grid.columns()))
+                .then_some(grid)
+        });
+        let previous = self
+            .kept
+            .read(cx)
+            .editing
+            .as_ref()
+            .and_then(|(block, room, laid)| {
+                (*block == at
+                    && *room == width
+                    && grid.is_some()
+                    && table.columns.len() == laid.widths.len())
+                .then_some(laid.widths.as_slice())
+            });
+        let laid = Rc::new(table::lay_out(table, width, window, grid, previous));
         self.kept.update(cx, |kept, _| {
             kept.tables.insert(at, (width, laid.clone()));
         });
@@ -3633,6 +3714,7 @@ impl Draw {
         at: usize,
         table: &parse::Table,
         laid: &table::Laid,
+        area: Option<AnyElement>,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
@@ -3653,6 +3735,8 @@ impl Draw {
                 laid,
                 matched,
                 recorder.as_ref().zip(self.source_of(at)),
+                (self.table_editor.as_ref(), area),
+                (window, cx),
             )),
             TABLE,
         ));

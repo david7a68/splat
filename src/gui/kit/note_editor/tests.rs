@@ -10755,3 +10755,125 @@ fn the_link_picker() {
     );
     LINKS.with(|kept| *kept.borrow_mut() = Rc::new(TestLinks::of(&[])));
 }
+
+#[test]
+fn table_cells_in_a_note() {
+    let mut shell = Shell::new("table-cells", Seed::Campaign);
+    let pair = show(&mut shell, "Before\n\n\n\nAfter");
+    let original = "Before\n\n\n\nAfter";
+    pair.reset_note_at(&mut shell, original, 8);
+    shell.type_text("/");
+    shell.type_text("4x3");
+    shell.settle();
+    shell.capture("note-table__01-size__1200x800");
+    shell.press("enter");
+    shell.settle();
+    let blank =
+        "Before\n\n|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |\n|  |  |  |\n\nAfter";
+    assert_eq!(
+        pair.note_words.borrow().as_str(),
+        blank,
+        "size creates a table"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(pair.note_words.borrow().as_str(), "Before\n\n/4x3\n\nAfter");
+    shell.press("ctrl-shift-z");
+    shell.type_text("Watch");
+    shell.press("tab");
+    shell.type_text("Post");
+    shell.press("enter");
+    shell.type_text("A|B");
+    shell.settle();
+    assert!(
+        pair.note_words
+            .borrow()
+            .contains("| Watch | Post |  |\n| --- | --- | --- |\n|  | A\\|B |  |"),
+        "edit only the target cell: {}",
+        pair.note_words.borrow()
+    );
+
+    shell.capture("note-table__02-cell__1200x800");
+    shell.press("ctrl-alt-down");
+    shell.type_text("Third");
+    assert!(pair.note_words.borrow().contains("| Third |  |  |"));
+    shell.press("ctrl-z ctrl-z");
+    assert!(!pair.note_words.borrow().contains("Third"));
+    shell.press("ctrl-shift-z ctrl-shift-z");
+    assert!(pair.note_words.borrow().contains("| Third |  |  |"));
+}
+
+#[test]
+fn table_cells_in_a_note_with_the_mouse() {
+    for width in [960, 1200] {
+        let mut shell = Shell::sized(
+            &format!("table-mouse-{width}"),
+            Seed::Campaign,
+            width as f32,
+            800.,
+        );
+        let words = "Tonight\n\n| Watch | Post | Signal |\n| :--- | --- | ---: |\n| First | North gate | Bell |\n| Second | East gate | Torch |\n\nAt dawn";
+        let pair = show(&mut shell, words);
+        shell.settle();
+        let at = |shell: &mut Shell, word: &str| {
+            shell
+                .text_bounds(|s| s == word)
+                .unwrap_or_else(|| panic!("expected {word} in the rendered table"))
+                .center()
+        };
+        let after = at(&mut shell, "At dawn");
+        let first = at(&mut shell, "First");
+        let gate = at(&mut shell, "North gate");
+        let heading = at(&mut shell, "Watch");
+        let hover = |shell: &mut Shell, point| {
+            shell.pointer_batch(vec![pointer::hover(point)]);
+            shell.settle()
+        };
+        hover(&mut shell, heading);
+        shell.capture(&format!("note-table__03-hover__{width}x800"));
+        let active = |shell: &mut Shell| {
+            let note = pair.note.clone();
+            shell.update(move |_, _, cx| {
+                note.model(cx, |model| model.active_cell().map(|c| (c.row, c.column)))
+            })
+        };
+        shell.click_at(first);
+        assert_eq!(active(&mut shell), Some((1, 0)), "click opens one cell");
+        assert_eq!(at(&mut shell, "At dawn"), after);
+        shell.click_at(gate);
+        assert_eq!(
+            active(&mut shell),
+            Some((1, 1)),
+            "a second cell on the same row"
+        );
+        assert_eq!(pair.note_words.borrow().as_str(), words);
+        shell.press("shift-f10");
+        shell.expect_bounds("Insert column left", "the cell menu");
+        shell.capture(&format!("note-table__04-menu__{width}x800"));
+        shell.click("Insert column left");
+        assert_eq!(active(&mut shell), Some((0, 1)));
+        assert!(
+            pair.note_words
+                .borrow()
+                .contains("| First |  | North gate | Bell |")
+        );
+        shell.press("ctrl-z");
+        assert_eq!(pair.note_words.borrow().as_str(), words);
+        hover(&mut shell, heading);
+        shell.click("Insert row below row 1");
+        assert!(
+            pair.note_words
+                .borrow()
+                .contains("| :--- | --- | ---: |\n|  |  |  |\n| First")
+        );
+        shell.click("Add row");
+        assert_eq!(active(&mut shell), Some((4, 0)));
+        shell.click("Add column");
+        assert_eq!(active(&mut shell), Some((0, 3)));
+        hover(&mut shell, heading);
+        shell.click("Insert column to the right of column 1");
+        assert_eq!(active(&mut shell), Some((0, 1)));
+        shell.press("shift-f10");
+        shell.click("Edit table as source");
+        assert_eq!(active(&mut shell), None);
+    }
+}

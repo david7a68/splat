@@ -8,6 +8,7 @@
 //! edits to the end of the event (`defer_flush`), since the caller is busy then. The editor's
 //! words follow the draft only by its snapshot (`follow`).
 use super::super::field::{self, LinkPress, Links};
+use super::super::markdown::table::{Action as TableAction, Editor as TableEditor};
 use super::super::markdown::{DrawnRow, SourceProbe, TaskAct};
 use super::super::markdown_source::{PastePlain, ToggleEmphasis, ToggleStrong};
 use super::{NoteHandle, NoteRead, OnEdit, OnMove, OnStep};
@@ -22,6 +23,7 @@ use gpui_component::input::{self as library, InputEditsEvent, InputEvent, Textar
 use note::Note;
 use splat_content_ui::note_editor::history::{self, BodyRevision, Snapshot};
 use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
+use splat_content_ui::note_editor::table::{Cell as TableCell, Insert, Move as CellMove};
 use splat_content_ui::note_editor::{
     BlockKind, Follow, NoteByte, NoteModel, PartRule, Seat, SeatByte, Selection, Stamped, Toward,
     Window as NoteWindow, floor_boundary, slice,
@@ -624,6 +626,7 @@ pub(super) struct Frame {
     /// The words this frame draws (`words`), stamped: a replace made from the matches drawn
     /// on them is refused once they change (`NoteState::replace`).
     pub drawn: Stamped<()>,
+    pub tables: TableEditor,
     /// The headings that fold, and their press (`folds`).
     pub headings: super::super::markdown::HeadingFolds,
 }
@@ -976,7 +979,7 @@ impl NoteState {
         // last line ending, which the text area shows as its last row (an empty blank run at the
         // seat's end).
         let hole = model.seat().map(|seat| {
-            let range = seat.range();
+            let range = model.active_table().unwrap_or_else(|| seat.range());
             if !range.is_empty() && model.source()[..range.end].ends_with('\n') {
                 range.start..range.end + 1
             } else {
@@ -1016,6 +1019,22 @@ impl NoteState {
             probe: self.probe.clone(),
             reveal: self.note.reveal(),
             drawn: model.stamp(()),
+            tables: {
+                let state = cx.entity();
+                let stamp = model.stamp(());
+                TableEditor {
+                    owner: (state.entity_id(), model.revision()),
+                    active: model.active_cell(),
+                    reveal: self.note.reveal(),
+                    act: std::rc::Rc::new(move |cell, action, window, cx| {
+                        state.update(cx, |state, cx| {
+                            state.table_action(stamp, cell, action, window, cx);
+                            state.flush(window, cx);
+                            cx.notify();
+                        });
+                    }),
+                }
+            },
             headings,
         }
     }
@@ -1647,10 +1666,16 @@ impl NoteState {
             Press::Control => return Pointer::Released { record },
             Press::At | Press::End => {}
         }
+        let hit = self.probe.cell(held.origin);
         let placed = self.dm(window, cx, |model, _, _| {
             let selection = model.read(&grip)?.selection;
             let at = model.carry(&at)?;
             if !shift && clicks <= 1 && selection.range().is_empty() {
+                if let Some((cell, offset)) = hit
+                    && model.open_cell(cell, offset)
+                {
+                    return Some(model.stamp(model.byte(offset)));
+                }
                 model.set_typing_caret(selection.head);
             } else {
                 model.set_selection(selection);
@@ -1977,8 +2002,62 @@ impl NoteState {
 
     /// One key of the note's table (`KEYS`), as the DM's move. True when it stops here; else
     /// the text area acts on it natively, after the move (a widened seat, a ended composition).
+    fn table_action(
+        &mut self,
+        stamp: Stamped<()>,
+        cell: TableCell,
+        action: TableAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut stale = false;
+        let edit = self.dm(window, cx, |model, _, _| {
+            stale = model.read(&stamp).is_none();
+            if stale {
+                return None;
+            }
+            match action {
+                TableAction::Insert(how) => model.insert_cell(cell, how),
+                TableAction::Source => {
+                    if model.active_cell() != Some(cell) {
+                        model.open_cell(cell, 0);
+                    }
+                    model.table_source();
+                    None
+                }
+            }
+        });
+        if stale {
+            self.links_state.refused =
+                Some("The table changed. Choose the row or column again.".into());
+        }
+        if let Some(edit) = edit {
+            self.note.edited(edit)
+        }
+        self.keyboard_to_note(window, cx);
+    }
+
     fn key(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match key {
+            Key::Table(how) => {
+                let model = self.note.read();
+                let Some(cell) = model.active_cell() else {
+                    return false;
+                };
+                if let Some(how) = how {
+                    self.table_action(model.stamp(()), cell, TableAction::Insert(how), window, cx);
+                } else {
+                    super::super::menu::open_popup(
+                        super::super::markdown::table::menu_id(
+                            (cx.entity_id(), model.revision()),
+                            cell,
+                        ),
+                        window,
+                        cx,
+                    );
+                }
+                true
+            }
             Key::FollowLink => {
                 self.follow_link_at_caret(window, cx);
                 true
@@ -1994,6 +2073,9 @@ impl NoteState {
             }
             Key::Edge(edge) => {
                 self.dm(window, cx, |model, _, _| {
+                    if model.active_cell().is_some() {
+                        return;
+                    }
                     if edge.reach == Reach::Line && model.widen_by_mark() {
                         return;
                     }
@@ -2010,6 +2092,11 @@ impl NoteState {
                 self.dm(window, cx, |model, _, _| model.widen_by_mark());
                 false
             }
+            Key::Vertical(toward, false) if self.note.read().active_cell().is_some() => {
+                self.dm(window, cx, |model, _, _| {
+                    model.move_cell(CellMove::Vertical(toward))
+                })
+            }
             Key::Vertical(toward, shift) => self.vertical(toward, shift, window, cx),
             Key::Step(back) => {
                 // The text area's change first, then the draft's one typing history.
@@ -2018,7 +2105,14 @@ impl NoteState {
                 if let Some(now) = now {
                     // This view asked: it shows the step's selection (`history::path`).
                     self.asked = Some(now.revision);
+                    let table = now
+                        .log
+                        .last()
+                        .is_some_and(|step| step.to == now.revision && step.enter_cell);
                     self.follow(&now, window, cx);
+                    if table && self.note.read().active_cell().is_none() {
+                        self.dm(window, cx, |model, _, _| model.resume_cell());
+                    }
                 }
                 true
             }
@@ -2070,6 +2164,12 @@ impl NoteState {
                     return true;
                 }
                 let text = item.and_then(|item| item.text());
+                if self.note.read().active_cell().is_some()
+                    && text.as_ref().is_some_and(|s| s.contains(['\n', '\r']))
+                {
+                    // Let the DM choose the source editor without losing the clipboard or the cell.
+                    return self.key(Key::Table(None), window, cx);
+                }
                 let reader = crate::gui::kit::markdown::KeyReader::of(cx);
                 let (from, managed) = (self.links.from.clone(), self.managed);
                 let link = text.filter(|_| !plain).and_then(|text| {
@@ -2092,12 +2192,20 @@ impl NoteState {
             }
             // Enter where no rule applies is the text area's line break; Ctrl+B, Ctrl+I,
             // Ctrl+] and Ctrl+[ do nothing there.
+            Key::Markdown(MarkdownKey::Enter) if self.note.read().active_cell().is_some() => {
+                self.dm(window, cx, |model, _, _| model.move_cell(CellMove::Enter))
+            }
             Key::Markdown(key) => self.markdown_key(key, window, cx) || key != MarkdownKey::Enter,
             Key::Tab(back) => {
                 // Escape, then Tab: the keyboard moves on, also from a list item. While the link
                 // picker is open, Tab is the picker's (`links::tab_in` takes it first).
                 if self.after_escape || self.links_state.is_open() {
                     return false;
+                }
+                if self.note.read().active_cell().is_some() {
+                    return self.dm(window, cx, |model, _, _| {
+                        model.move_cell(CellMove::Tab(back))
+                    });
                 }
                 let key = if back {
                     MarkdownKey::Unnest
@@ -2326,9 +2434,20 @@ impl NoteState {
                         // on screen, the stop nearest the run's x. Not laid out for these words:
                         // by the model's lines, a blank run's nearest line start, else the
                         // neighbour's near end.
-                        let drawn = laid
+                        let beside_row = laid
                             .then(|| probe.row_beside(edge, !up, seat.range()))
-                            .flatten()
+                            .flatten();
+                        if !shift
+                            && beside.kind == BlockKind::Table
+                            && let Some(row) = &beside_row
+                            && let Some((cell, at)) =
+                                probe.cell(point(x, (row.top + row.bottom) / 2.))
+                            && cell.table == beside.text.start
+                            && model.open_cell(cell, at)
+                        {
+                            return Vertical::Moved(None);
+                        }
+                        let drawn = beside_row
                             .and_then(|row| nearest_stop(model, &row, x, back))
                             .map(|(at, edge)| {
                                 clamped = edge;
@@ -2416,6 +2535,14 @@ impl NoteState {
     /// The type and line of the seat's words, as the Reader sets them. In written spacing
     /// a code block uses the prose line, including the lines that hold its fences.
     fn seat_type(&self) -> (Type, Pixels) {
+        if let Some(cell) = self.note.read().active_cell() {
+            let ty = if cell.row == 0 {
+                Type::StatLabel
+            } else {
+                Type::Stat
+            };
+            return (ty, ty.line_px());
+        }
         let ty = match self.note.read().seat_kind() {
             Some(BlockKind::Heading(level)) => {
                 pulldown_cmark::HeadingLevel::try_from(level as usize)
@@ -2652,7 +2779,10 @@ fn byte_at(
     let Some((seat, bounds)) = area else {
         return probe.at(position).map(|at| model.byte(at));
     };
-    if bounds.top() <= y && y < bounds.bottom() {
+    if bounds.top() <= y
+        && y < bounds.bottom()
+        && (model.active_cell().is_none() || bounds.contains(&position))
+    {
         let text = model.view()?.text;
         let row = {
             let input = input.read(cx);
@@ -3008,6 +3138,7 @@ pub(super) struct Edge {
 /// What a key of the note does, as the DM's move (`NoteState::key`).
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Key {
+    Table(Option<Insert>),
     /// The text area acts on it, after the move ended a composition and took the view.
     Native,
     /// A character or word key: at the seat's edge the seat widens by the next segment first,
@@ -3176,6 +3307,11 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     use Test::{Caret, Head};
     use Toward::{End, Start};
     use gpui_base::actions as base;
+    let frame = take::<super::RowAbove>(frame, state, Key::Table(Some(Insert::Above)));
+    let frame = take::<super::RowBelow>(frame, state, Key::Table(Some(Insert::Below)));
+    let frame = take::<super::ColumnLeft>(frame, state, Key::Table(Some(Insert::Left)));
+    let frame = take::<super::ColumnRight>(frame, state, Key::Table(Some(Insert::Right)));
+    let frame = take::<super::TableMenu>(frame, state, Key::Table(None));
     let frame = take::<library::MoveLeft>(frame, state, edge(Start, Caret, Segment));
     let frame = take::<library::MoveRight>(frame, state, edge(End, Caret, Segment));
     let frame = take::<base::SelectLeft>(frame, state, edge(Start, Head, Segment));
