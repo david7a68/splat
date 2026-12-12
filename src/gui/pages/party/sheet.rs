@@ -998,7 +998,7 @@ fn attack_tiles(
         .filter(|(_, chip)| chip.label.to_lowercase().contains(search))
         .map(|(place, chip)| (Some(place), chip))
         .collect();
-    let views = crate::rolls::plain::roll_tiles(&ctx, name, &chips);
+    let views = crate::rolls::plain::roll_tiles(&ctx, &chips);
     let presses = views
         .into_iter()
         .zip(chips.iter())

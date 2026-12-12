@@ -200,9 +200,8 @@ fn roll(out: &Out<'_>, id: &str, label: &str, link: RollLink) -> kit::Button {
         .hint(rolls::hint(&link))
         .on_click(move |_, window, _| {
             if let Some(ctx) = &ctx {
-                rolls::set_entry(ctx, &entry);
                 let m = window.modifiers();
-                rolls::ask_pressed(ctx, &link, m.shift, m.control || m.platform);
+                rolls::ask_pressed(ctx, &entry, &link, m.shift, m.control || m.platform);
                 window.refresh();
             }
         })
@@ -285,9 +284,8 @@ pub(super) fn head(out: &mut Out<'_>, entry: &Entry, values: &RunValues) {
             .with_tooltip(rolls::hint(&press))
             .on_click(move |_, window, _| {
                 if let Some(ctx) = &ctx {
-                    rolls::set_entry(ctx, &entry_name);
                     let m = window.modifiers();
-                    rolls::ask_pressed(ctx, &press, m.shift, m.control || m.platform);
+                    rolls::ask_pressed(ctx, &entry_name, &press, m.shift, m.control || m.platform);
                     window.refresh();
                 }
             });
@@ -453,7 +451,7 @@ pub(super) fn paragraph(out: &mut Out<'_>, prose: &gpui::SharedString) -> bool {
 
 pub(super) fn actions(out: &mut Out<'_>, tiles: &[(Option<usize>, Chip)]) {
     let Some(ctx) = out.ctx.clone() else { return };
-    let views = plain::roll_tiles(&ctx, &out.name, tiles);
+    let views = plain::roll_tiles(&ctx, tiles);
     for ((_, chip), view) in tiles.iter().zip(views) {
         let id = out.next_id("action");
         let name = view.name;
@@ -475,10 +473,10 @@ pub(super) fn actions(out: &mut Out<'_>, tiles: &[(Option<usize>, Chip)]) {
             .children(view.keys.map(kit::secondary_text))
             .with_tooltip(view.tip.join("\n"))
             .on_click(move |_, window, _| {
-                rolls::set_entry(&host, &entry);
                 let keys = window.modifiers();
                 plain::ask_pressed_at(
                     &host,
+                    &entry,
                     &pressed,
                     None,
                     keys.shift,
@@ -735,10 +733,10 @@ fn expanded_spell(out: &mut Out<'_>, id: &str, spell: &SpellTile) {
                 .line_start()
                 .hint(rolls::hint(&adjusted))
                 .on_click(move |_, window, _| {
-                    rolls::set_entry(&ctx, &entry);
                     let keys = window.modifiers();
                     plain::ask_pressed_at(
                         &ctx,
+                        &entry,
                         &link,
                         occurrence,
                         keys.shift,

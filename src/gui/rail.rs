@@ -226,6 +226,26 @@ fn status_slot(
 ) -> Div {
     let app = &root.app;
     let mut slot = v_flex().gap(RAIL_ITEM_GAP);
+    if let Some((_, roll)) = &app.number_preview {
+        let detail = roll.detail.clone();
+        let status = kit::Status::new(icons::DICE, roll.total.clone(), colors().accent);
+        let link = kit::status_link("rail-preview", status).hint(detail.clone());
+        slot = slot.child(
+            v_flex()
+                .min_w_0()
+                .child(kit::secondary_text(format!("Preview · {}", roll.entry)).truncate())
+                .child(kit::Popover::on_status(
+                    "rail-roll-detail",
+                    link,
+                    move |_, _| {
+                        kit::body_text(detail)
+                            .max_w(theme::READER_MEASURE)
+                            .p(S)
+                            .into_any_element()
+                    },
+                )),
+        );
+    }
     if let (Some(status), Some(words)) = (
         app.sessions.rail_recording_status(),
         app.sessions.recording_detail(),
@@ -251,11 +271,11 @@ fn status_slot(
     }
     if let Some(state) = app.recovery.status() {
         let status = kit::Status::of(&state);
-        if let Some(reason) = app.recovery.error() {
+        let reasons: Vec<_> = app.recovery.errors().map(str::to_owned).collect();
+        if !reasons.is_empty() {
             let advice = app.recovery.advice();
-            let reasons: Vec<_> = app.recovery.errors().map(str::to_owned).collect();
             let link = kit::status_link("rail-draft-error", status)
-                .hint(format!("{reason} {advice}"))
+                .hint(format!("{advice} {}", reasons.join(" ")))
                 .show_hint_on_focus();
             slot = slot.child(kit::Popover::on_status(
                 "rail-draft-help",
@@ -266,8 +286,8 @@ fn status_slot(
                         .min_w_0()
                         .gap(S)
                         .p(S)
-                        .children(reasons.into_iter().map(kit::body_text))
                         .child(kit::secondary_text(advice))
+                        .children(reasons.into_iter().map(kit::body_text))
                         .into_any_element()
                 },
             ));

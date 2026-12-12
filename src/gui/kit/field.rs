@@ -1639,12 +1639,13 @@ mod tests {
         shell.click_at_with(home, with_alt);
         assert!(!open(&mut shell), "Alt with the key follows no link");
         // A dice link: no roll, so another reader's result stays its own.
-        shell.update(|root, _, _| crate::rolls::set_entry(&root.ctx, "Gate Mechanics"));
+        let asks = crate::rolls::ASKS.with(|n| n.get());
         let lift = place(&mut shell, "+6");
         shell.click_at_with(lift, key);
         let rolled = shell
             .read(|root| crate::rolls::plain::preview_words(&root.ctx, "Gate Mechanics", &[&dice]));
         assert!(rolled.is_none(), "the editor rolled nothing: {rolled:?}");
+        assert_eq!(crate::rolls::ASKS.with(|n| n.get()), asks);
         // A wrapped link starts after the repeated indent. Only its letters are a target.
         let wrapped = format!("   [[Verori|{}]]", "home country ".repeat(30));
         editor.write(&mut shell, &wrapped);

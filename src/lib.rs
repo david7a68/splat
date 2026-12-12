@@ -162,6 +162,7 @@ struct Splat {
     /// How far a touchpad scroll moves content. It belongs to this computer, not a campaign.
     touchpad_speed: touchpad::TouchpadSpeed,
     shown_page: Page,
+    number_preview: Option<(Option<uuid::Uuid>, rolls::NumberPreview)>,
     /// Notes closed for Lookup, and they come back with it closed.
     notes_gave_way: bool,
     started: bool,
@@ -218,6 +219,7 @@ impl Default for Splat {
             settings_tab: SettingsTab::default(),
             touchpad_speed: touchpad::TouchpadSpeed::default(),
             shown_page: Page::default(),
+            number_preview: None,
             notes_gave_way: false,
             started: false,
             confirm_close: false,
@@ -1549,9 +1551,16 @@ impl Splat {
         }
     }
 
-    /// A press on a dice link. Beside the run, the run rolls it on its own dice and keeps it in
-    /// the Log; anywhere else it is a preview roll that changes nothing.
+    /// A participant's own numbers use the run's dice and Log. Other rolls are previews.
     fn route_rolls(&mut self, ctx: &StateContext) {
+        let campaign = self.campaigns.active_id();
+        if self
+            .number_preview
+            .as_ref()
+            .is_some_and(|(id, _)| *id != campaign)
+        {
+            self.number_preview = None;
+        }
         // A Cast on a spell tile with no roll: the caster concentrates on it.
         if let Some((caster, spell)) = rolls::take_cast(ctx)
             && let Some(run) = self.encounters.run_mut().filter(|_| self.page == Page::Run)
@@ -1561,16 +1570,17 @@ impl Splat {
         let Some(ask) = rolls::take_ask(ctx) else {
             return;
         };
-        // Only a number in a participant's own stat block or sheet rolls for the run. One in
-        // Lookup, even beside the run, is a preview on the entry's own action line.
-        match self
+        self.number_preview = match self
             .encounters
             .run_mut()
             .filter(|_| self.page == Page::Run && ask.roller.is_some())
         {
-            Some(run) => run.roll_link(ask),
-            None => rolls::preview(ctx, &ask),
-        }
+            Some(run) => {
+                run.roll_link(ask);
+                None
+            }
+            None => rolls::preview(ctx, &ask).map(|result| (campaign, result)),
+        };
     }
 
     /// Requests that cross pages: read beside a draft, or open an entry where it lives.
@@ -2219,6 +2229,7 @@ impl Splat {
     fn follow_page_change(&mut self) -> Option<Page> {
         // Coming back to a page beside the open note, the keyboard goes back to the note.
         if self.page != self.shown_page {
+            self.number_preview = None;
             // A length typed on the page the DM left is the journey's now, as at focus loss.
             timeline::checks::settle_length(&mut self.timeline, None);
             self.campaign_content.clear_notice();

@@ -1224,6 +1224,7 @@ fn a_dice_link_and_a_roll_table_roll() {
     show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
         let observe = observe.clone();
         kit::markdown("gate", source.clone())
+            .entry("Gate Mechanics")
             .on_press_source(move |at, _, _, _| {
                 if at.is_some() {
                     observe.set(observe.get() + 1);
@@ -1231,7 +1232,6 @@ fn a_dice_link_and_a_roll_table_roll() {
             })
             .into_any_element()
     });
-    shell.update(|root, _, _| crate::rolls::set_entry(&root.ctx, "Gate Mechanics"));
     press_words(&mut shell, "+6");
     let rolled = shell
         .read(|root| crate::rolls::plain::preview_words(&root.ctx, "Gate Mechanics", &[&link]));
@@ -1247,9 +1247,10 @@ fn a_dice_link_and_a_roll_table_roll() {
     // A reader with no press handler and no written spacing.
     let plain = format!("{} to lift the gate.", link.markdown("+6"));
     show_scrolled(&mut shell, f32::from(READER_MEASURE), move |_| {
-        kit::markdown("gate-plain", plain.clone()).into_any_element()
+        kit::markdown("gate-plain", plain.clone())
+            .document(crate::lookup::NoteFile::new(NOTE_ID, "Gates/Gate Plain.md"))
+            .into_any_element()
     });
-    shell.update(|root, _, _| crate::rolls::set_entry(&root.ctx, "Gate Plain"));
     press_words(&mut shell, "+6");
     let rolled =
         shell.read(|root| crate::rolls::plain::preview_words(&root.ctx, "Gate Plain", &[&link]));

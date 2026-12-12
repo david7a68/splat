@@ -1588,6 +1588,10 @@ fn stat_formats() {
             .is_some(),
         "the check was rolled for Slate Wolf"
     );
+    shell.expect_unclipped("id:rail-preview");
+    assert!(shell.has_text(|words| words.ends_with(" Dexterity check")));
+    shell.click("Bite");
+    shell.expect_no_target("id:rail-preview", "the next roll has its own tile result");
     open_found(&mut shell, "Flagged Wolf");
     shell.capture("stat-formats__02-flagged-hp-cell__1200x800");
     open_found(&mut shell, "Flagged Spark");

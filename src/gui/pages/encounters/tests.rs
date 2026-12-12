@@ -707,14 +707,13 @@ fn a_new_encounter_is_built_saved_and_removed() {
         window.dispatch_event(crate::gui::harness::pointer::hover(add.center()), cx);
     });
     shell.wait(std::time::Duration::from_secs(1));
+    let preview = shell
+        .text_bounds(|words| words == "Fight after: XP 200 · Low")
+        .expect("the XP preview includes Cinder Wolf");
+    assert_eq!(shell.expect_unclipped("Add Cinder Wolf"), add);
     assert!(
-        shell.shows_text("Fight after: XP 200 · Low"),
-        "the preview includes the creature: {:?}",
-        shell
-            .texts()
-            .into_iter()
-            .filter(|(s, _)| s.contains("Fight after"))
-            .collect::<Vec<_>>()
+        preview.top() >= add.bottom() || preview.bottom() <= add.top(),
+        "the XP preview {preview:?} must clear Add {add:?}"
     );
     shell.capture("encounter-build__03a-xp-preview__1200x800");
     // Row 8: a result says its XP beside its CR, and the results can go by challenge rating,
@@ -3071,8 +3070,15 @@ fn the_encounters_loot_list() {
     shell.press("ctrl-a");
     shell.type_text("5000000");
     shell.press("escape");
+    // Editing a different description must leave the blank row's quantity alone.
+    shell.type_in("Add loot to the encounter", "a scarf");
+    shell.press("enter");
+    shell.replace_in("the encounter loot line 3", "a blue scarf");
     shell.type_in("the encounter loot line 2", "copper bells");
-    assert_eq!(loot(&mut shell), ["Roll gems", "4× copper bells"]);
+    assert_eq!(
+        loot(&mut shell),
+        ["Roll gems", "4× copper bells", "a blue scarf"]
+    );
     // The arrow keys choose a suggestion: Down from the field takes the first, Down the next, Up
     // the one before; Enter adds the chosen one, not the words. The lines the suggestions add, top
     // to bottom: a table's roll, an item's link.

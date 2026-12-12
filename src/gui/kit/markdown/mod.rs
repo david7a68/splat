@@ -715,7 +715,7 @@ impl Markdown {
     );
 
     /// The entry whose words these are: a dice link's preview roll is kept under its name, so
-    /// the result shows under this entry whichever reader was drawn last (`rolls::set_entry`).
+    /// the result shows under this entry whichever reader was drawn last.
     pub fn entry(mut self, name: impl Into<SharedString>) -> Self {
         self.entry = Some(name.into());
         self
@@ -4449,11 +4449,19 @@ fn follow(
         LinkTarget::Roll(link) => {
             if let Some(ctx) = ctx {
                 // The roll is named at the press, so the reader drawn last does not decide.
-                if let Some(entry) = from.entry {
-                    crate::rolls::set_entry(ctx, entry);
-                }
+                let entry = from.entry.map(|name| name.as_ref()).or_else(|| {
+                    std::path::Path::new(from.file?.path())
+                        .file_stem()?
+                        .to_str()
+                });
                 let keys = window.modifiers();
-                crate::rolls::ask_pressed(ctx, link, keys.shift, keys.control || keys.platform);
+                crate::rolls::ask_pressed(
+                    ctx,
+                    entry.unwrap_or("Note"),
+                    link,
+                    keys.shift,
+                    keys.control || keys.platform,
+                );
             }
         }
     }

@@ -12,6 +12,7 @@ use gpui::{
     AnyElement, Context, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Styled, Window, div, prelude::*, relative,
 };
+use std::cell::Cell;
 
 const SELECT_EXISTING: &str = "Select existing tab";
 
@@ -191,6 +192,7 @@ pub(super) struct Picker {
     focus: FocusHandle,
     error: Option<String>,
     scroll: gpui::ScrollHandle,
+    reveal: Cell<bool>,
 }
 
 impl Picker {
@@ -248,6 +250,7 @@ pub(crate) fn open(
         focus: kit::KeyList::default().focus_handle(cx, true),
         error: None,
         scroll: Default::default(),
+        reveal: Cell::new(true),
     });
     cx.notify();
 }
@@ -443,6 +446,8 @@ fn map(
             ),
         );
     }
+    // A split button can be several rows below the start of the proposed tile.
+    let reveal = p.reveal.take();
     for (at, z) in p.zones.iter().enumerate() {
         let tile = z.tile(&p.grid.grid);
         let place = tile.map_or(z.place, |t| t.place);
@@ -493,6 +498,9 @@ fn map(
         };
         let target = target
             .children(mark.map(|icon| kit::icon(icon, Type::Body, c.text)))
+            .when(reveal && at == p.at, |target| {
+                target.child(kit::reveal::reveal(kit::reveal::Align::Least))
+            })
             .hover(move |style| style.border_color(c.accent))
             .on_click(cx.listener(move |root, _, window, cx| {
                 if let Some(p) = &mut root.pages.screen.placement {
@@ -552,14 +560,7 @@ fn map(
                     }
                     _ => return,
                 }
-                if let Some(z) = p.zones.get(p.at) {
-                    let y = row * z.place.row() as f32;
-                    let top = -p.scroll.offset().y;
-                    let height = p.scroll.bounds().size.height;
-                    if y < top || y + row > top + height {
-                        p.scroll.set_offset(gpui::point(gpui::px(0.), -y));
-                    }
-                }
+                p.reveal.set(true);
                 cx.stop_propagation();
                 cx.notify();
             }),
@@ -602,6 +603,7 @@ pub(crate) fn dialog(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Optio
                         p.grid = grid;
                         p.at = 0;
                         p.scroll = Default::default();
+                        p.reveal.set(true);
                         window.focus(&p.focus, cx);
                         cx.notify();
                     }

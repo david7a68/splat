@@ -265,7 +265,7 @@ fn draw_tiles(out: &mut Out<'_>, name: &str, tiles: &[(Option<usize>, crate::rol
     let views = out
         .ctx
         .as_ref()
-        .map(|ctx| plain::roll_tiles(ctx, name, tiles))
+        .map(|ctx| plain::roll_tiles(ctx, tiles))
         .unwrap_or_default();
     let presses: Vec<_> = views
         .into_iter()
@@ -371,9 +371,14 @@ fn link_cell(out: &Out<'_>, width: f32, text: &str, link: &RollLink) -> AnyEleme
         .on_click(move |_, window, _| {
             if let Some(ctx) = &ctx {
                 // Named at the press: the reader drawn last is not the one pressed.
-                crate::rolls::set_entry(ctx, &entry);
                 let keys = window.modifiers();
-                crate::rolls::ask_pressed(ctx, &pressed, keys.shift, keys.control || keys.platform);
+                crate::rolls::ask_pressed(
+                    ctx,
+                    &entry,
+                    &pressed,
+                    keys.shift,
+                    keys.control || keys.platform,
+                );
                 window.refresh();
             }
         });
@@ -732,8 +737,7 @@ impl SpellLinks<'_> {
                         .ctx
                         .as_ref()
                         .and_then(|ctx| {
-                            plain::roll_tiles(ctx, &self.entry.name, &[(spell.place, chip.clone())])
-                                .pop()
+                            plain::roll_tiles(ctx, &[(spell.place, chip.clone())]).pop()
                         })
                         .unwrap_or_else(|| {
                             plain::open_tile(&spell.name, &spell.facts, &spell.text)

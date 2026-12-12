@@ -8737,5 +8737,17 @@ fn placement_map_checks_the_preview_and_undo_keeps_other_tabs() {
         assert_eq!(path.read_to_string().unwrap(), outside);
         assert_eq!(place_of(&mut shell, "left").unwrap().col(), 0);
         assert_eq!(place_of(&mut shell, "right").unwrap().col(), 6);
+
+        // The lower half begins in view, but its split button is below the map's fold.
+        shell.click("Done");
+        let tall = sections_file(&[("tall", 0, 6, 3, 8, r#""heading": "Clues""#)]);
+        write_screen(&mut shell, &tall);
+        open(&mut shell);
+        shell.press("pagedown pagedown");
+        assert!(shell.has_text(|text| text.starts_with("Split below · Clues")));
+        shell.expect_unclipped("Split below of Clues");
+        shell.capture(&format!("screen-map__03-split-below__{}", dims(window)));
+        shell.press("escape");
+        assert_eq!(path.read_to_string().unwrap(), tall);
     }
 }

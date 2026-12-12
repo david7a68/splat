@@ -235,12 +235,19 @@ impl Recovery {
             .filter_map(|file| file.error.as_ref().map(Problem::words))
     }
 
+    fn write_failed(&self) -> bool {
+        self.files()
+            .any(|file| matches!(file.error, Some(Problem::Write(_))))
+    }
+
     pub fn advice(&self) -> &'static str {
-        if self
+        if !self.write_failed() {
+            "Save your open edits. Keep a copy of the draft file, check its contents and permissions, then reopen Splat."
+        } else if self
             .files()
             .any(|file| matches!(file.error, Some(Problem::Read(_))))
         {
-            "Save your open edits. Keep a copy of the draft file, check its contents and permissions, then reopen Splat."
+            "Keep Splat open. Save your edits or copy them elsewhere while Splat retries. Keep a copy of the unreadable file and check its contents and permissions."
         } else {
             "Keep Splat open. Save your edits or copy them elsewhere. Splat retries the local draft automatically."
         }
@@ -255,10 +262,7 @@ impl Recovery {
         if self.error().is_some() {
             Some(Status {
                 icon: icons::ERROR,
-                word: if self
-                    .files()
-                    .any(|file| matches!(file.error, Some(Problem::Write(_))))
-                {
+                word: if self.write_failed() {
                     NOT_SAVED
                 } else {
                     NOT_READ

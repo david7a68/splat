@@ -179,6 +179,13 @@ icon and `Trackers not read`. Otherwise show a bell and `Due N` in the text colo
 Hover and the accessible name give the reason or count and `Open Trackers (Ctrl+T).` Pressing `Due N`
 opens Trackers at the first due notice, even when Trackers is already open. The rail never says `Trackers` alone.
 
+When a number outside a participant’s Run sheet or stat block rolls, show the result in the rail’s
+status area. Keep the number under the pointer or keyboard in place. Name the entry with `Preview`,
+show the total and what it was for, and open the full roll on a click or Enter. The result belongs
+to the last press on this page. It ends on the next reader number or action tile roll, or a change
+of page or campaign. Use the current entry, the note’s file name or `Note` for unnamed text.
+Action tiles still show their own results. Only the participant’s Run controls write to the fight’s Log.
+
 No rail target moves when a fight opens, pauses or ends. `DM screen` comes first and `Encounters` second.
 Encounters stays selected in the list, builder, initiative setup, live fight and results. From a fight,
 the rail item and the back link both return to Encounters. A draft that needs attention stays open.
@@ -1314,6 +1321,8 @@ than a form with many fields.
   details for each affected file. Wrap the cause and recovery steps inside the available width.
   For a read error, advise keeping a copy and checking the file.
   For a write error, advise keeping Splat open and saving or copying the work while Splat retries.
+  If both errors occur, protect the open work first. Show both file names and wait for a successful
+  write before suggesting a restart.
 - **Returning to work.** Link each blocking form in the rail, including Session details, template,
   scene, character, package and entry drafts. Use the same destination as `Keep editing`. Name the
   form or unsaved file that prevents a campaign switch.
@@ -2997,7 +3006,8 @@ lowest rating first and unrated creatures last. Recent puts the last twelve crea
 window and campaign first, newest first. All orders keep approximate matches last. Align Add at
 the right edge, at least `L` after the widest facts. Reserve room after Add for Open in World only
 when a result needs it. Hover over Add to preview the starting XP
-and difficulty with one more creature. A group target has no starting XP preview. A roster row’s inline Count
+and difficulty with one more creature. Keep the preview clear of Add.
+A group target has no starting XP preview. A roster row’s inline Count
 works like a group member’s. When Edit opens a long form, scroll the name and Count into view
 with the first fields. When Replace opens a picker, show the picker even if the fault above it is long.
 A row with a count of three says `3 × Wolf`. The difficulty and summary count it three times.
@@ -5505,6 +5515,7 @@ the page. The map starts on the current grid. Its menu previews any other grid w
 the one in play. The centre adds a tab. An available edge splits the tile. A free area adds a
 tile there, including below the last row. The map shows only splits that fit every tab on both
 sides. Arrow keys move by position. Page Up and Page Down visit every destination in order.
+Keep the selected button in view, including the edge of a tall tile.
 Enter or **Pin here** commits the choice. Escape
 returns to the source without a write. Dragging an entry over an unstacked grid shows the
 destination before release. A split and its reference share one checked write and Undo.

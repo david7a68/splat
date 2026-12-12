@@ -75,6 +75,30 @@ fn the_shell_at_its_sizes() {
     check_draft_advice(&mut shell);
     shell.capture("gpui-shell__02-draft-not-read__960x640");
     shell.press("escape");
+
+    // A separate write failure makes it unsafe to advise reopening the app.
+    shell.block_campaign_drafts();
+    shell.click_through(&["Session", "id:session-empty-new"]);
+    shell.type_in("Session title", "Bridge night");
+    shell.update_and_notify(|root| root.checkpoint());
+    shell.click("Draft not saved");
+    assert!(shell.has_text(|s| {
+        s.contains("Keep Splat open") && s.contains("retries") && s.contains("unreadable file")
+    }));
+    assert!(!shell.has_text(|s| s.contains("reopen Splat")));
+    shell.capture("gpui-shell__03-draft-errors__960x640");
+    let file = format!("drafts-{}.json", shell.campaign().id);
+    shell.press("end");
+    assert!(shell.has_text(|s| s.contains(&file)));
+    shell.press("escape");
+    assert!(shell.has_text(|s| s.contains("drafts.json") && s.contains(&file)));
+
+    let blocked = shell.read_app(|app| app.ui_store.draft_path(app.campaigns.active_id()).unwrap());
+    std::fs::remove_dir(blocked).unwrap();
+    shell.update_and_notify(|root| root.checkpoint());
+    shell.click("Draft not read");
+    assert!(shell.has_text(|s| s.contains("reopen Splat")));
+    assert!(!shell.has_text(|s| s.contains(&file)));
     assert_eq!(std::fs::read_to_string(path).unwrap(), "incomplete draft");
 }
 

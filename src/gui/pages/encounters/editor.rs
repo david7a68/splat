@@ -15,8 +15,8 @@ use crate::gui::{SplatRoot, icons, kit};
 use crate::state_context::{Slot, StateContext};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, AppContext as _, Context, Div, ElementId, InteractiveElement, IntoElement,
+    ParentElement, Pixels, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use splat_encounters_ui::encounters::ResultSort;
 use splat_encounters_ui::encounters::model::DuplicateRepair;
@@ -1776,6 +1776,22 @@ fn result_id(result: &ResultRow) -> String {
     format!("{}:{}", result.id, result.party)
 }
 
+/// Keep the delayed tooltip clear of Add and the buttons in the rows above and below it.
+struct FightPreview {
+    add: gpui::Bounds<Pixels>,
+    words: gpui::SharedString,
+}
+
+impl gpui::Render for FightPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui::anchored()
+            .anchor(gpui::Anchor::TopRight)
+            .attach(self.add, gpui::Anchor::BottomLeft)
+            .offset(gpui::point(-XS, XS))
+            .child(kit::tooltip::tip_box(self.words.clone()))
+    }
+}
+
 /// One result: its name (it opens the entry in Lookup) and stats, or why it cannot be added,
 /// then Add (with `Open in World` when it cannot), or `In roster`. All Add buttons line up,
 /// including when the actions wrap under the facts.
@@ -1837,16 +1853,27 @@ fn result_row(
                 roster == Roster::Encounter && !party && row.unavailable.is_none(),
                 |button| {
                     let root = cx.weak_entity();
-                    button.tooltip(move |window, cx| {
-                        let words = root
-                            .upgrade()
-                            .and_then(|root| root.read(cx).app.encounters.starting_fight_after(id))
-                            .map_or_else(
-                                || "Add to group".to_owned(),
-                                |after| format!("Fight after: {after}"),
-                            );
-                        kit::tooltip::tip(words.into())(window, cx)
-                    })
+                    let bounds = std::rc::Rc::new(std::cell::Cell::default());
+                    let measured = bounds.clone();
+                    button
+                        .relative()
+                        .child(kit::on_prepaint(move |add, _, _| measured.set(add)))
+                        .tooltip(move |_, cx| {
+                            let words = root
+                                .upgrade()
+                                .and_then(|root| {
+                                    root.read(cx).app.encounters.starting_fight_after(id)
+                                })
+                                .map_or_else(
+                                    || "Add to group".to_owned(),
+                                    |after| format!("Fight after: {after}"),
+                                );
+                            cx.new(|_| FightPreview {
+                                add: bounds.get(),
+                                words: words.into(),
+                            })
+                            .into()
+                        })
                 },
             );
         let mut action = kit::h_flex().gap(S).child(add);

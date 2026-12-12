@@ -2428,6 +2428,8 @@ fn links_to_a_heading(level: &str) {
             .is_some(),
         "the dice link rolled for Gate Warden"
     );
+    shell.expect_unclipped("id:rail-preview");
+    assert!(shell.has_text(|words| words.ends_with(" Strength check")));
     if level == "##" {
         shell.capture("world-entry-links__01-npc-with-dice-and-link__1200x800");
     }

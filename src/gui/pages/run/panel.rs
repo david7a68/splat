@@ -1739,6 +1739,7 @@ pub(super) fn prep(
     } else {
         column = column.child(kit::label(view::READ_ALOUD, 0)).child(
             kit::markdown::Markdown::new("run-prep", prep.to_owned())
+                .entry("Prep")
                 .compact()
                 .when_some(scroll, |markdown, scroll| markdown.jump_in(scroll)),
         );
@@ -1747,7 +1748,9 @@ pub(super) fn prep(
         let technical = technical.to_owned();
         column = column.child(kit::gap(theme::M)).child(
             kit::QuietSection::new("run-prep-technical", "Technical details").child(
-                kit::markdown::Markdown::new("run-prep-technical-body", technical).compact(),
+                kit::markdown::Markdown::new("run-prep-technical-body", technical)
+                    .entry("Prep")
+                    .compact(),
             ),
         );
     }

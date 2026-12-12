@@ -1379,12 +1379,19 @@ fn sheet_numbers_roll() {
     let rolled =
         shell.read(|root| crate::rolls::plain::preview_words(&root.ctx, &name, &[&strength]));
     assert!(rolled.is_some(), "the press made a preview roll for {name}");
+    shell.expect_unclipped(&rolled.unwrap()[0]);
+    shell.capture("party-rolls__02-check__1200x800");
+    shell.click("id:rail-preview");
+    assert!(shell.has_text(|words| words.contains(&name) && words.contains("Strength check")));
+    shell.press("escape");
 
     let skill = format!("Survival {}", crate::design::signed(bonus));
     assert!(
         shell.shows_text("Survival"),
         "the last skill fits in a desk window"
     );
+    shell.click("World");
+    shell.expect_no_target("id:rail-preview", "leaving the page ends the preview");
     // Keep the scroll and focus check in a window where the last skill starts below the fold.
     let mut shell = Shell::sized("party-rolls", Seed::Campaign, 960.0, 640.0);
     shell.click("Party");
@@ -1407,10 +1414,15 @@ fn sheet_numbers_roll() {
     shell.expect_focus_ring(&path, &skill);
     shell.press("enter");
     let link = RollLink::d20(D20::Skill, bonus, "Survival");
-    assert!(
-        shell.read(|root| crate::rolls::plain::preview_words(&root.ctx, &name, &[&link]).is_some()),
-        "Enter previews Survival for {name}"
+    let result = shell
+        .read(|root| crate::rolls::plain::preview_words(&root.ctx, &name, &[&link]))
+        .expect("Enter previews Survival");
+    shell.expect_unclipped(&result[0]);
+    assert_eq!(
+        shell.expect_unclipped(&skill),
+        bounds.dilate(-crate::gui::theme::FOCUS_WIDTH)
     );
+    shell.capture("party-rolls__03-skill__960x640");
 }
 
 /// Technical details: the character check, the optional rules and the campaign content counts.
