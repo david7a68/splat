@@ -12,6 +12,9 @@ pub struct State {
     /// Tests only: a reader part drawn in place of the page, to capture it.
     #[cfg(test)]
     pub(crate) preview: Option<Preview>,
+    /// Isolated component exercises keep the page width but need no navigation.
+    #[cfg(test)]
+    pub(crate) isolated: bool,
 }
 
 /// A test's reader part, drawn in place of the page.

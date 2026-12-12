@@ -325,7 +325,9 @@ the narrowest size. An identical image can still contain a layout fault.
 
 `gui::harness::Shell` (`src/gui/harness.rs`) runs the whole app in a headless window over a fixture
 (`crate::fixtures::Seed`). It has only Splat's fonts, so text is deterministic, including Hack for
-monospace (`splat_assets::MONO`). It uses the real Vulkan renderer at scale 1.
+monospace (`splat_assets::MONO`). It uses the real Vulkan renderer at scale 1. On Linux each open window has its
+own renderer. When the last window handle releases it, another test can reuse its
+pipelines and buffers. The harness clears every glyph and image first.
 
 ```rust
 use crate::gui::harness::Shell;
@@ -353,6 +355,9 @@ fn library_browse() {
   and text for up to four draws in all per pass. Call `settle()`
   yourself only for a change outside those helpers, such as setting a scroll offset directly,
   or to check what a quiet frame does.
+  The isolated note editor comparisons keep the rail's width and leave it empty.
+  After a key they use GPUI's own draw when the layout stayed still. Page tests
+  and captures always use the full window and follow delayed scroll changes.
 - `settle()` runs pending tasks, draws one quiet frame and waits for the reads in
   `BACKGROUND_READS` in `src/gui/harness.rs`. It draws again for their results. Add a new read
   that changes what a page shows to that list. For other jobs use `wait_until` with the result

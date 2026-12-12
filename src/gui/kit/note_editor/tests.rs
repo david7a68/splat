@@ -451,6 +451,14 @@ fn row_starts(input: &gpui_component::input::TextareaState, text: &str) -> Vec<u
     starts
 }
 
+/// The editor comparisons exercise two real controls at their usual positions.
+/// They use neither the rail nor a screenshot of the whole app.
+fn editor_shell(name: &str) -> Shell {
+    let mut shell = Shell::new(name, Seed::Campaign);
+    shell.update(|root, _, _| root.pages.reader.isolated = true);
+    shell
+}
+
 fn show(shell: &mut Shell, words: &str) -> Pair {
     show_with_plain_type(shell, words, Type::Prose)
 }
@@ -3314,7 +3322,7 @@ fn a_move_uses_a_hard_line_added_before_the_next_frame() {
 #[test]
 fn the_same_keys_give_the_same_result_as_the_plain_editor() {
     use Step::{Insert, Keys, Type};
-    let mut shell = Shell::new("gpui-note-editor-keys", Seed::Campaign);
+    let mut shell = editor_shell("gpui-note-editor-keys");
     let pair = show(&mut shell, NOTE);
     // Across every block edge, on both forms of the fixture (no last newline too): Left and Right, Backspace at a start and Delete at an end, the Shift and word forms.
     for form in forms() {
@@ -6336,7 +6344,7 @@ const BURST_FLOOR: usize = 65;
 /// Up and Down too.
 #[test]
 fn a_random_walk_on_plain_words_agrees_with_the_plain_editor() {
-    let mut shell = Shell::new("gpui-note-editor-walk-plain", Seed::Campaign);
+    let mut shell = editor_shell("gpui-note-editor-walk-plain");
     let pair = show(&mut shell, PLAIN_NOTE);
     pair.reset_note_at(&mut shell, PLAIN_NOTE, 0);
     pair.match_plain_wrap(&mut shell);
@@ -6354,6 +6362,7 @@ fn gestures_in_the_open_block_agree_with_the_plain_editor() {
         Seed::Campaign,
         gpui::size(px(1200.0), px(1300.0)),
     );
+    shell.update(|root, _, _| root.pages.reader.isolated = true);
     let pair = show(&mut shell, PLAIN_NOTE);
     pair.reset_note_at(&mut shell, PLAIN_NOTE, 0);
     pair.match_plain_wrap(&mut shell);
@@ -6367,7 +6376,7 @@ fn gestures_in_the_open_block_agree_with_the_plain_editor() {
 /// block lays its words out apart from its source, so a row's column differs).
 #[test]
 fn a_random_walk_on_markup_agrees_with_the_plain_editor() {
-    let mut shell = Shell::new("gpui-note-editor-walk-markup", Seed::Campaign);
+    let mut shell = editor_shell("gpui-note-editor-walk-markup");
     let pair = show(&mut shell, NOTE);
     let forms = forms();
     walk_seeds(&pair, &mut shell, &forms, WALK_SEEDS, false);
@@ -6378,7 +6387,7 @@ fn a_random_walk_on_markup_agrees_with_the_plain_editor() {
 /// screen. Every step agrees with the plain editor, and rule V checks every Up and Down.
 #[test]
 fn a_random_walk_on_a_long_note_agrees_with_the_plain_editor() {
-    let mut shell = Shell::new("gpui-note-editor-walk-long", Seed::Campaign);
+    let mut shell = editor_shell("gpui-note-editor-walk-long");
     let long: String = (0..120)
         .map(|n| {
             format!(
@@ -6469,7 +6478,7 @@ fn a_random_walk_on_a_long_note_agrees_with_the_plain_editor() {
 /// in order. On both forms of the fixture and of the quote note.
 #[test]
 fn walking_the_note_changes_no_byte() {
-    let mut shell = Shell::new("gpui-note-editor-walk", Seed::Campaign);
+    let mut shell = editor_shell("gpui-note-editor-walk");
     // One vertical key from the caret where it is, checked by rule V against the drawn document
     // before and after it (a run carried from the step before when `run` holds one).
     let step =
@@ -8058,7 +8067,7 @@ fn a_heading_seat_takes_the_heading_type() {
 /// and drawn height differ).
 #[test]
 fn opening_a_block_moves_nothing_else() {
-    let mut shell = Shell::new("gpui-note-editor-parity", Seed::Campaign);
+    let mut shell = editor_shell("gpui-note-editor-parity");
     let mut moved = Vec::new();
     // Each note's marks: each block's words, found by their first words in what the Reader
     // drew. Every tested block has one after it; blocks from the last mark on are not tested.
@@ -9672,7 +9681,7 @@ fn the_clip_survives_a_blink(shell: &mut Shell) {
 /// step agreeing with the plain editor (`walk_drag_seeds`).
 #[test]
 fn drags_and_bursts_across_blocks_agree_with_the_plain_editor() {
-    let mut shell = Shell::new("gpui-note-editor-walk-markup", Seed::Campaign);
+    let mut shell = editor_shell("gpui-note-editor-walk-markup");
     walk_drag_seeds(&mut shell, &forms(), WALK_DRAG_SEEDS);
 }
 
@@ -9683,7 +9692,7 @@ fn drags_and_bursts_across_blocks_agree_with_the_plain_editor() {
 /// gives; and a click at each pixel across a ligature word does.
 #[test]
 fn each_gesture_on_each_kind_of_letter_agrees_with_the_plain_editor() {
-    let mut shell = Shell::new("gpui-note-editor-letters", Seed::Campaign);
+    let mut shell = editor_shell("gpui-note-editor-letters");
     let pair = show(&mut shell, "Ready.");
     pair.match_plain_wrap(&mut shell);
     for (words, a) in [
@@ -9964,7 +9973,7 @@ fn click_right_of(
 #[test]
 fn open_block_pointer_matches_the_text_area() {
     use unicode_segmentation::UnicodeSegmentation as _;
-    let mut shell = Shell::new("gpui-note-editor-hit-limits", Seed::Campaign);
+    let mut shell = editor_shell("gpui-note-editor-hit-limits");
     let pair = show(&mut shell, "Ready.");
     pair.match_plain_wrap(&mut shell);
     let mut differences = Vec::new();
