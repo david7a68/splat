@@ -1549,6 +1549,14 @@ impl Folder {
         self.generation
     }
 
+    /// Markdown files without a usable entry. A file link can still name one of them.
+    pub fn other_paths(&self) -> impl Iterator<Item = &str> {
+        self.by_path
+            .keys()
+            .filter(|path| !self.entry_at.contains_key(*path))
+            .map(String::as_str)
+    }
+
     /// The notes in `errors` whose facts are known: each is what a valid note with its fields
     /// would be. A caller asks them what it asks a valid note, and blocks what they name.
     pub fn broken(&self) -> impl Iterator<Item = &Entry> {

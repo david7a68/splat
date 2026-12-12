@@ -88,6 +88,7 @@ impl Draft {
         all: bool,
         snapshot: &Snapshot,
     ) {
+        let creature = snapshot.stat_id(creature);
         let before = self.setup.roster.clone();
         replace_roster(&mut self.setup.roster, selected, creature, all, snapshot);
         let old = roster_name(&before[selected], None, &snapshot.known_creature_names);

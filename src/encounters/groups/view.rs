@@ -853,7 +853,7 @@ impl Encounters {
         let Some(member) = group.setup.members.get_mut(index) else {
             return;
         };
-        let reference = EntryRef::id(creature);
+        let reference = EntryRef::id(snapshot.stat_id(creature));
         let name = missing_member_name(None, member.creature.link.as_deref());
         let name = Overrides::parse(&member.overrides)
             .ok()

@@ -1087,6 +1087,7 @@ fn missing_member_name(changed: Option<&str>, link: Option<&str>) -> String {
 pub(super) fn load(
     catalogue: &Catalogue,
     creatures: &[Creature],
+    npc_names: &super::NpcNames,
     campaign: Uuid,
 ) -> Vec<Arc<RunGroup>> {
     let mut groups: Vec<_> = catalogue
@@ -1095,7 +1096,14 @@ pub(super) fn load(
         .filter(|e| e.private && e.owner == campaign && e.entry.kind == "encounter_group")
         .filter_map(|e| {
             let source = catalogue.text_of(e.entry.id);
-            resolve_group(&e.entry, source.as_deref(), catalogue, creatures, campaign)
+            resolve_group(
+                &e.entry,
+                source.as_deref(),
+                catalogue,
+                creatures,
+                npc_names,
+                campaign,
+            )
         })
         .collect();
     groups.sort_by_key(|group| group.name.to_lowercase());
@@ -1249,6 +1257,7 @@ fn resolve_group(
     source: Option<&str>,
     catalogue: &Catalogue,
     creatures: &[Creature],
+    npc_names: &super::NpcNames,
     campaign: Uuid,
 ) -> Option<Arc<RunGroup>> {
     let unread = splat::content::list_formats::unread_group_members(
@@ -1300,7 +1309,11 @@ fn resolve_group(
                     None => xp_unknown.push(creature.name.clone()),
                 }
                 members.push(GroupMember {
-                    entry: Arc::new(catalogue.run_entry(creature.id)),
+                    entry: Arc::new(npc_names.run_entry(
+                        catalogue,
+                        creature.id,
+                        member.overrides.name.as_deref(),
+                    )),
                     count: member.count,
                     overrides: member.overrides.clone(),
                 });
@@ -1913,6 +1926,7 @@ fn members_heading(draft: &GroupDraft, snapshot: &Snapshot) -> String {
         None,
         &snapshot.catalogue,
         &snapshot.creatures,
+        &snapshot.npc_names,
         Uuid::nil(),
     )
     .map_or_else(

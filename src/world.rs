@@ -2136,6 +2136,12 @@ fn change_words(label: &str, before: Option<&str>, after: Option<&str>) -> Strin
     }
 }
 
+/// Keep the NPC's name with the stat block when the creature joins a run.
+pub fn npc_definition(mut stat: Entry, name: &str) -> Entry {
+    stat.fields.insert("splat_run_npc_name".into(), name.into());
+    stat
+}
+
 /// One NPC, as an encounter group of one, so a run adds them the way it adds any group.
 pub fn npc_group(npc: &Entry, stat_block: &Entry, side: &str) -> Arc<RunGroup> {
     let overrides = Overrides {
@@ -2150,10 +2156,7 @@ pub fn npc_group(npc: &Entry, stat_block: &Entry, side: &str) -> Arc<RunGroup> {
         )),
         Ok(_) => None,
     };
-    let mut frozen = stat_block.clone();
-    frozen
-        .fields
-        .insert("splat_run_npc_name".into(), npc.name.clone().into());
+    let frozen = npc_definition(stat_block.clone(), &npc.name);
     let group = RunGroup::empty(npc.id, npc.path.clone(), npc.name.clone());
     Arc::new(RunGroup {
         side: side.to_owned(),
