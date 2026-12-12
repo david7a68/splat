@@ -3934,6 +3934,23 @@ fn notes_panel_beside_another_page() {
         "the next letter belongs at the end of the pasted words: {:?}",
         note_words(&mut shell)
     );
+    shell.update(|root, window, cx| {
+        let note = super::note::handle(root, &super::NoteView::Panel).unwrap();
+        let at = note.read(cx).words.find("Stray words").unwrap();
+        note.set_caret(at, window, cx);
+        window.focus(&root.focus, cx);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string_with_metadata(
+            "Warning: ".into(),
+            "<strong>Warning</strong>: ".into(),
+        ));
+    });
+    shell.press("ctrl-v");
+    assert!(
+        note_words(&mut shell).contains("**Warning**:Stray words"),
+        "rich paste beside the page goes in the Notes panel"
+    );
+    shell.press("ctrl-z");
+    assert!(!note_words(&mut shell).contains("Warning"));
     // Beside every page, a press on its blank room leaves the keyboard with no control: the
     // walk at the end of this test.
     shell.click("DM screen");

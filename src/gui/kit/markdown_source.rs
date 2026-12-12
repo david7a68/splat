@@ -248,13 +248,21 @@ pub(crate) fn keys(frame: gpui::Div, input: &gpui::Entity<TextareaState>) -> gpu
             cx.stop_propagation();
         })
         .capture_action(move |_: &library::Paste, window, cx| {
-            let text = cx.read_from_clipboard().and_then(|item| item.text());
-            if text.is_some_and(|text| rewrite(&paste, Rule::Link(&text), window, cx)) {
+            let clipboard = cx.read_from_clipboard();
+            if clipboard
+                .as_ref()
+                .and_then(|item| item.text())
+                .is_some_and(|text| rewrite(&paste, Rule::Link(&text), window, cx))
+                || super::rich_paste::markdown(clipboard.as_ref())
+                    .is_some_and(|words| insert_markdown(&paste, words, window, cx))
+            {
                 cx.stop_propagation();
             }
         })
         .capture_action(move |_: &PastePlain, window, cx| {
-            paste_plain(&plain, window, cx);
+            if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                paste_plain(&plain, &text, window, cx);
+            }
             cx.stop_propagation();
         })
         .capture_action(move |action: &library::Enter, window, cx| {
@@ -315,19 +323,34 @@ pub(crate) fn tab(
 /// edited.
 pub(crate) fn paste_plain(
     input: &gpui::Entity<TextareaState>,
+    text: &str,
     window: &mut gpui::Window,
     cx: &mut gpui::App,
 ) {
     use gpui::EntityInputHandler as _;
-    let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-        return;
-    };
     let text = text.replace("\r\n", "\n");
     input.update(cx, |input, cx| {
         if input.is_editable() && input.marked_text_range(window, cx).is_none() {
             input.replace_text_in_range(None, &text, window, cx);
         }
     });
+}
+
+/// Replace the selection with the converted Markdown in one Undo step.
+fn insert_markdown(
+    input: &gpui::Entity<TextareaState>,
+    text: String,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) -> bool {
+    use gpui::EntityInputHandler as _;
+    input.update(cx, |input, cx| {
+        if !input.is_editable() || input.marked_text_range(window, cx).is_some() {
+            return false;
+        }
+        input.replace(text, window, cx);
+        true
+    })
 }
 
 /// A rule that rewrites a plain source field's words: a Markdown key, or a URL pasted over

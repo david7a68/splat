@@ -311,8 +311,18 @@ pub(super) fn keys(
         return;
     }
     let modifiers = keystroke.modifiers;
-    let words = if modifiers.secondary(cx) && !modifiers.alt && keystroke.key == "v" {
-        cx.read_from_clipboard().and_then(|item| item.text())
+    let paste = modifiers.secondary(cx) && !modifiers.alt && keystroke.key == "v";
+    let words = if paste {
+        let clipboard = cx.read_from_clipboard();
+        if !modifiers.shift
+            && let Some(words) = kit::rich_paste::markdown(clipboard.as_ref())
+            && text.0.paste_markdown(&words, window, cx)
+        {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        clipboard.and_then(|item| item.text())
     } else if !modifiers.control && !modifiers.alt && !modifiers.platform && !modifiers.function {
         keystroke
             .key_char

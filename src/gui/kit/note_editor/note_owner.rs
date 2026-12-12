@@ -28,7 +28,7 @@ use super::NoteState;
 use crate::gui::theme::Type;
 use gpui::{AppContext as _, Context, Entity, EntityInputHandler as _, SharedString, Window};
 use gpui_component::input::{InputEdit, InputEditsEvent, Rope, TextareaState};
-use splat_content_ui::note_editor::history::Edit;
+use splat_content_ui::note_editor::history::{Edit, Joining};
 use splat_content_ui::note_editor::{
     NoteModel, PartRule, Revision, Seat, Selection, Stamped, Taken, ViewSelection,
 };
@@ -326,6 +326,34 @@ impl Note {
         let result = act(&mut self.model);
         self.after(before, window, cx);
         result
+    }
+
+    /// A paste uses the selection and the same seat rules as a write from the text area.
+    /// It owns one history step, so neither the typing before it nor the typing after joins it.
+    pub(super) fn paste(
+        &mut self,
+        words: &str,
+        window: &mut Window,
+        cx: &mut Context<NoteState>,
+    ) -> bool {
+        let taken = self.program(window, cx, |model| {
+            let Some(view) = model.view() else {
+                return Taken::Same;
+            };
+            let range = view.selection.range();
+            let end = range.start + words.len();
+            let mut text = view.text.to_owned();
+            text.replace_range(range.clone(), words);
+            model.take_view(&text, ViewSelection::of(end..end, false), Some(range))
+        });
+        let Taken::Edited(mut edit) = taken else {
+            return false;
+        };
+        if let Edit::Replace { joining, .. } = &mut edit {
+            *joining = Joining::Alone;
+        }
+        self.edited(edit);
+        true
     }
 
     /// The text area's words go to the model, and nothing more: no move, no write to the text
