@@ -59,10 +59,18 @@ pub(crate) fn plan_travel_on_new_day(shell: &mut Shell) {
 }
 
 /// The open note's words, as its draft holds them.
-fn note_words(shell: &mut Shell) -> String {
-    shell.update_app(|app| {
+pub(crate) fn note_words(shell: &mut Shell) -> String {
+    shell.read_app(|app| {
         app.sessions
             .gv_note_words(&super::NoteView::Page)
+            .unwrap_or_default()
+    })
+}
+
+fn panel_words(shell: &mut Shell) -> String {
+    shell.read_app(|app| {
+        app.sessions
+            .gv_note_words(&super::NoteView::Panel)
             .unwrap_or_default()
     })
 }
@@ -648,16 +656,8 @@ fn plain_evening_states() {
     let heading = words
         .find("## Loot and rewards")
         .expect("the rewards heading");
-    let caret = shell.update(|root, _, cx| {
-        let session = root.app.sessions.gv_selected();
-        root.pages
-            .sessions
-            .note
-            .editors
-            .get(&(session, super::NoteView::Page))
-            .map(|handle| handle.read(cx).selection)
-    });
-    let caret = caret.expect("the note's editor").end;
+    let note = note_handle(&mut shell);
+    let caret = shell.inspect(|cx| note.read(cx).selection.end);
     let block = &words[heading..caret];
     let fight = rewards.trim_start_matches("Add rewards: ");
     assert!(
@@ -667,8 +667,7 @@ fn plain_evening_states() {
         "the caret {caret} ends the block's last line under the heading at {heading}: {block:?}"
     );
     // B4: the request to show the caret opened that block and brought it into view.
-    let note = note_handle(&mut shell);
-    let (open, bounds) = shell.update(move |_, _, cx| {
+    let (open, bounds) = shell.inspect(|cx| {
         (
             note.model(cx, |model| model.seat().map(|seat| seat.range())),
             note.caret_bounds(cx),
@@ -2064,8 +2063,7 @@ fn a_load_after_a_run_step_ends_the_new_thought() {
     // A press at the drawn byte `at` of the panel's note.
     let press_at = |shell: &mut Shell, at: usize| {
         let point = shell.update(|root, _, cx| {
-            super::note::handle(root, &super::NoteView::Panel)
-                .unwrap()
+            panel_note_handle(root)
                 .drawn_stops(cx)
                 .into_iter()
                 .find(|(byte, ..)| *byte == at)
@@ -2119,8 +2117,7 @@ fn a_load_after_a_run_step_ends_the_new_thought() {
     );
     let new = "## What happened";
     load_note(&mut shell, new);
-    let note =
-        shell.update(|root, _, _| super::note::handle(root, &super::NoteView::Panel).unwrap());
+    let note = shell.read(panel_note_handle);
     assert_eq!(shell.inspect(|cx| note.caret(cx)), new.len());
     shell.type_text("G");
     shell.press("ctrl-s");
@@ -2139,8 +2136,7 @@ fn a_load_after_a_run_step_ends_the_new_thought() {
         &crate::gui::kit::note_editor::tests::controls_note("Shrine of Cinders"),
     );
     let _art = crate::gui::kit::note_editor::tests::controls_art(&mut shell);
-    let note =
-        shell.update(|root, _, _| super::note::handle(root, &super::NoteView::Panel).unwrap());
+    let note = shell.read(panel_note_handle);
     crate::gui::kit::note_editor::tests::long_presses_act(&mut shell, &note, true);
     assert!(
         shell.lookup_open(),
@@ -3645,7 +3641,7 @@ fn review_panel_after_whole_page_undo() {
     // with the same words. A load is not an edit: no selection goes through it, so the next
     // word lands at the old caret's byte and leaves the new sentence whole.
     shell.update(|root, window, cx| {
-        let note = super::note::handle(root, &super::NoteView::Page).unwrap();
+        let note = page_note_handle(root);
         let at = note.read(cx).words.find("bell").unwrap();
         note.select(at..at + "bell".len(), window, cx);
         note.focus(window, cx);
@@ -3669,7 +3665,7 @@ fn review_panel_after_whole_page_undo() {
     );
     // The same in the Notes panel.
     shell.update(|root, window, cx| {
-        let note = super::note::handle(root, &super::NoteView::Panel).unwrap();
+        let note = panel_note_handle(root);
         let at = note.read(cx).words.find("heron").unwrap();
         note.select(at..at + "heron".len(), window, cx);
         note.focus(window, cx);
@@ -3707,7 +3703,7 @@ fn review_panel_after_group_rename() {
     // the new words whole, and no selection made on the old words is carried onto them. The
     // caret is the old caret's byte, clipped (rule M1: it was moved under the heading in K1).
     let old = shell.update(|root, window, cx| {
-        let handle = super::note::handle(root, &super::NoteView::Panel).unwrap();
+        let handle = panel_note_handle(root);
         let at = handle.read(cx).words.find("heron").unwrap();
         handle.select(at..at + "heron".len(), window, cx);
         handle.focus(window, cx);
@@ -3781,9 +3777,7 @@ fn review_panel_after_group_rename() {
 /// The Notes panel's caret, a byte of the whole note.
 fn panel_caret_byte(shell: &mut Shell) -> usize {
     shell.update(|root, _, cx| {
-        let read = super::note::handle(root, &super::NoteView::Panel)
-            .unwrap()
-            .read(cx);
+        let read = panel_note_handle(root).read(cx);
         if read.reversed {
             read.selection.start
         } else {
@@ -3867,18 +3861,14 @@ fn notes_panel_beside_another_page() {
         "Ctrl+Z in the panel steps the history the page's typing made: {:?}",
         note_words(&mut shell)
     );
-    let slice = shell.update_app(|app| {
-        app.sessions
-            .gv_note_words(&super::NoteView::Panel)
-            .unwrap_or_default()
-    });
+    let slice = panel_words(&mut shell);
     assert!(
         slice.starts_with("## What happened"),
         "the panel holds the note from What happened: {slice:?}"
     );
     shell.capture("session-notes__38-notes-panel__1200x800");
     // A press in the panel's padding around the note, or on its scroll bar, keeps the caret.
-    let h = shell.update(|root, _, _| super::note::handle(root, &super::NoteView::Panel).unwrap());
+    let h = shell.read(panel_note_handle);
     let frame = shell.bounds("Note text").unwrap();
     crate::gui::kit::note_editor::tests::a_press_in_the_hosts_padding_keeps_the_caret(
         &mut shell,
@@ -3894,8 +3884,7 @@ fn notes_panel_beside_another_page() {
     let before = note_words(&mut shell);
     let long = long_note(&before);
     set_note(&mut shell, &long);
-    let panel =
-        shell.update(|root, _, _| super::note::handle(root, &super::NoteView::Panel).unwrap());
+    let panel = shell.read(panel_note_handle);
     let start = window_start(&long);
     let reset = panel.clone();
     shell.update(move |_, window, cx| reset.set_caret(start, window, cx));
@@ -3934,8 +3923,7 @@ fn notes_panel_beside_another_page() {
     );
     // R4: Ctrl+J closes the panel during a drag past its column's bottom, and the release comes
     // then: the hidden column does not scroll. Shown again, it stays still.
-    let panel =
-        shell.update(|root, _, _| super::note::handle(root, &super::NoteView::Panel).unwrap());
+    let panel = shell.read(panel_note_handle);
     let reset = panel.clone();
     shell.update(move |_, window, cx| reset.set_caret(start, window, cx));
     let line = shell.update({
@@ -3973,17 +3961,13 @@ fn notes_panel_beside_another_page() {
     // A stray click leaves the keyboard on nothing: what the DM types still goes in the note.
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
     shell.type_text("Stray words");
-    let slice = shell.update_app(|app| {
-        app.sessions
-            .gv_note_words(&super::NoteView::Panel)
-            .unwrap_or_default()
-    });
+    let slice = panel_words(&mut shell);
     assert!(
         slice.contains("Stray words"),
         "words typed on nothing go in the note: {slice:?}"
     );
     shell.update(|root, window, cx| {
-        let note = super::note::handle(root, &super::NoteView::Panel).unwrap();
+        let note = panel_note_handle(root);
         let at = note.read(cx).words.find("Stray words").unwrap();
         note.set_caret(at, window, cx);
         window.focus(&root.focus, cx);
@@ -4009,7 +3993,7 @@ fn notes_panel_beside_another_page() {
     shell.press("ctrl-z");
     assert!(note_words(&mut shell).contains("AshQStray words"));
     shell.update(|root, window, cx| {
-        let note = super::note::handle(root, &super::NoteView::Panel).unwrap();
+        let note = panel_note_handle(root);
         let at = note.read(cx).words.find("Stray words").unwrap();
         note.set_caret(at, window, cx);
         window.focus(&root.focus, cx);
@@ -4033,7 +4017,7 @@ fn notes_panel_beside_another_page() {
     // Ctrl+Z takes them back.
     let unmarked = note_words(&mut shell);
     shell.update(|root, window, cx| {
-        let note = super::note::handle(root, &super::NoteView::Panel).unwrap();
+        let note = panel_note_handle(root);
         let at = note.read(cx).words.find("Stray words").unwrap();
         note.select(at..at + "Stray".len(), window, cx);
         note.focus(window, cx);
@@ -4051,21 +4035,15 @@ fn notes_panel_beside_another_page() {
     // second letter; both letters land together at the caret's words.
     let panel_caret = |shell: &mut Shell, at: &dyn Fn(&str) -> usize| {
         shell.update(|root, window, cx| {
-            let note = super::note::handle(root, &super::NoteView::Panel).unwrap();
+            let note = panel_note_handle(root);
             let words = note.read(cx).words.to_string();
             note.set_caret(at(&words), window, cx);
             note.focus(window, cx);
         });
     };
     // Where the panel's window starts: read from the words and the panel's selection.
-    let window_start = |shell: &mut Shell| {
-        shell.update(|root, _, cx| {
-            super::note::handle(root, &super::NoteView::Panel)
-                .unwrap()
-                .window(cx)
-                .start
-        })
-    };
+    let window_start =
+        |shell: &mut Shell| shell.update(|root, _, cx| panel_note_handle(root).window(cx).start);
 
     let old_words = note_words(&mut shell);
     let mut heading_errors = Vec::new();
@@ -4097,7 +4075,7 @@ fn notes_panel_beside_another_page() {
         // After a load the caret is its old byte, clipped (rule M1), and a caret above the
         // part widens the window: the part is read with the caret in it, at the note's end.
         shell.update(|root, window, cx| {
-            let handle = super::note::handle(root, &super::NoteView::Panel).unwrap();
+            let handle = panel_note_handle(root);
             handle.select(sample.len()..sample.len(), window, cx);
         });
         let actual = window_start(&mut shell);
@@ -4123,12 +4101,7 @@ fn notes_panel_beside_another_page() {
     let latest = note_words(&mut shell);
     let heading_now = latest.find("## What happened").unwrap();
     shell.press("ctrl-home ctrl-a");
-    let panel_selection = shell.update(|root, _, cx| {
-        super::note::handle(root, &super::NoteView::Panel)
-            .unwrap()
-            .read(cx)
-            .selection
-    });
+    let panel_selection = shell.update(|root, _, cx| panel_note_handle(root).read(cx).selection);
     assert!(
         heading_errors.is_empty() && panel_selection == (heading_now..latest.len()),
         "loaded heading errors: {heading_errors:?}; reopened selection {panel_selection:?}, expected {heading_now}..{}",
@@ -4166,10 +4139,7 @@ fn notes_panel_beside_another_page() {
     shell.press("backspace shift-left shift-up");
     assert_eq!(note_words(&mut shell), sample);
     shell.update(|root, _, cx| {
-        let selection = super::note::handle(root, &super::NoteView::Panel)
-            .unwrap()
-            .read(cx)
-            .selection;
+        let selection = panel_note_handle(root).read(cx).selection;
         assert_eq!(selection, prefix.len()..prefix.len());
     });
     shell.press("ctrl-a");
@@ -4219,14 +4189,8 @@ fn notes_panel_beside_another_page() {
     set_note(&mut shell, &before);
     // The caret never goes above the window: Left and Up at its start stay, Ctrl+Home and
     // Ctrl+A act on its start.
-    let panel_selection = |shell: &mut Shell| {
-        shell.update(|root, _, cx| {
-            super::note::handle(root, &super::NoteView::Panel)
-                .unwrap()
-                .read(cx)
-                .selection
-        })
-    };
+    let panel_selection =
+        |shell: &mut Shell| shell.update(|root, _, cx| panel_note_handle(root).read(cx).selection);
     panel_caret(&mut shell, &|words| {
         words.find("## What happened").unwrap() + 3
     });
@@ -4258,7 +4222,7 @@ fn notes_panel_beside_another_page() {
     // A write above the window, from the page, while the panel holds a selection: the window
     // moves with the words, and the selection stays on its words.
     shell.update(|root, window, cx| {
-        let note = super::note::handle(root, &super::NoteView::Panel).unwrap();
+        let note = panel_note_handle(root);
         let words = note.read(cx).words.to_string();
         let at = words.find("Stray words").unwrap();
         note.select(at..at + "Stray".len(), window, cx);
@@ -4271,9 +4235,7 @@ fn notes_panel_beside_another_page() {
         "the window moved down with the words"
     );
     shell.update(|root, _, cx| {
-        let read = super::note::handle(root, &super::NoteView::Panel)
-            .unwrap()
-            .read(cx);
+        let read = panel_note_handle(root).read(cx);
         assert_eq!(
             &read.words[read.selection.clone()],
             "Stray",
@@ -4291,18 +4253,10 @@ fn notes_panel_beside_another_page() {
     // still takes something back.
     let words = note_words(&mut shell);
     set_note(&mut shell, &format!("{words}Page words.\n"));
-    let before = shell.update_app(|app| {
-        app.sessions
-            .gv_note_words(&super::NoteView::Panel)
-            .unwrap_or_default()
-    });
+    let before = panel_words(&mut shell);
     assert!(before.contains("Page words."));
     shell.press("ctrl-z");
-    let after = shell.update_app(|app| {
-        app.sessions
-            .gv_note_words(&super::NoteView::Panel)
-            .unwrap_or_default()
-    });
+    let after = panel_words(&mut shell);
     assert_ne!(
         after, before,
         "the panel's Undo history stays under the own write"
@@ -4310,22 +4264,14 @@ fn notes_panel_beside_another_page() {
     // The recording summary is the note's own write too: the panel's history stays under it.
     assert!(shell.update_app(|app| app.sessions.simulate_add_to_note("A first summary.")));
     shell.settle();
-    let before = shell.update_app(|app| {
-        app.sessions
-            .gv_note_words(&super::NoteView::Panel)
-            .unwrap_or_default()
-    });
+    let before = panel_words(&mut shell);
     assert!(
         before.contains("A first summary."),
         "the panel shows the summary: {before:?} of {:?}",
         note_words(&mut shell)
     );
     shell.press("ctrl-z");
-    let after = shell.update_app(|app| {
-        app.sessions
-            .gv_note_words(&super::NoteView::Panel)
-            .unwrap_or_default()
-    });
+    let after = panel_words(&mut shell);
     assert_ne!(
         after, before,
         "the panel's Undo history stays under the summary"
@@ -4333,13 +4279,6 @@ fn notes_panel_beside_another_page() {
     // Typed and saved, Notes hidden; an outside edit of the note's end, which the disk check
     // reloads; the app's summary before Notes draws again. The reload ends the panel's Undo: Ctrl+Z
     // there takes out neither the outside words nor the app's.
-    let panel = |shell: &mut Shell| {
-        shell.update_app(|app| {
-            app.sessions
-                .gv_note_words(&super::NoteView::Panel)
-                .unwrap_or_default()
-        })
-    };
     shell.type_text(" Before the reload.");
     shell.update_app(|app| app.sessions.flush());
     shell.press("ctrl-j");
@@ -4356,7 +4295,7 @@ fn notes_panel_beside_another_page() {
     shell.press("ctrl-j");
     assert!(shell.notes_open(), "Notes is back");
     shell.click("Note text");
-    let reloaded = panel(&mut shell);
+    let reloaded = panel_words(&mut shell);
     assert!(
         reloaded.contains("Outside words.") && reloaded.contains("A second summary."),
         "the panel shows the reload and the summary: {reloaded:?}"
@@ -4364,7 +4303,7 @@ fn notes_panel_beside_another_page() {
     let mut undone = Vec::new();
     for _ in 0..4 {
         shell.press("ctrl-z");
-        undone.push(panel(&mut shell));
+        undone.push(panel_words(&mut shell));
     }
     shell.update_app(|app| app.sessions.flush());
     // Opening Notes puts the caret on a fresh line, and the summary went in while Notes was
@@ -4393,27 +4332,15 @@ fn notes_panel_beside_another_page() {
         &mut shell,
         &words.replace("## What happened\n", "## What happened\n\nThe bell rang.\n"),
     );
-    let bell = |root: &mut crate::gui::SplatRoot| {
+    let bell = |shell: &mut Shell| {
         // A byte of the whole note: the panel's editor takes and gives no other.
-        let words = root
-            .app
-            .sessions
-            .gv_note_words(&super::NoteView::Page)
-            .unwrap_or_default();
+        let words = note_words(shell);
         let at = words.find("bell rang.").expect("the sentence");
         at..at + "bell".len()
     };
+    let range = bell(&mut shell);
     shell.update(|root, window, cx| {
-        let session = root.app.sessions.gv_selected();
-        let range = bell(root);
-        let handle = root
-            .pages
-            .sessions
-            .note
-            .editors
-            .get(&(session, super::NoteView::Panel))
-            .cloned();
-        let handle = handle.expect("the panel's editor");
+        let handle = panel_note_handle(root);
         handle.focus(window, cx);
         handle.select(range, window, cx);
     });
@@ -4428,18 +4355,9 @@ fn notes_panel_beside_another_page() {
         shell.read_app(|app| !app.lookup.open && app.sessions.notes_open),
         "the notes come back"
     );
-    let (selected, wanted) = shell.update(|root, _, cx| {
-        let session = root.app.sessions.gv_selected();
-        let handle = root
-            .pages
-            .sessions
-            .note
-            .editors
-            .get(&(session, super::NoteView::Panel))
-            .cloned();
-        let selected = handle.expect("the panel's editor").read(cx).selection;
-        (selected, bell(root))
-    });
+    let handle = shell.read(panel_note_handle);
+    let selected = shell.inspect(|cx| handle.read(cx).selection);
+    let wanted = bell(&mut shell);
     assert_eq!(
         selected, wanted,
         "the selection is kept: the write did not touch it"
@@ -4500,8 +4418,7 @@ fn notes_panel_beside_another_page() {
     assert!(shell.notes_open());
     // A press on the rail's blank room (between its pages and Lookup) takes the keyboard from a
     // control to the page area too, as a press on the page's blank room does.
-    let note =
-        shell.update(|root, _, _| super::note::handle(root, &super::NoteView::Panel).unwrap());
+    let note = shell.read(panel_note_handle);
     shell.update(|_, window, cx| note.focus(window, cx));
     let rail = shell.update(|root, window, cx| root.rail_width(window, cx));
     let (campaign, lookup) = (
@@ -4761,22 +4678,13 @@ fn dropped_link(
     file: &crate::lookup::EntryFile,
 ) {
     // The note under `to`: the panel's, else the page's.
-    let note = shell
-        .update(|root, _, _| {
-            let session = root.app.sessions.gv_selected();
-            let editors = &root.pages.sessions.note.editors;
-            editors
-                .get(&(session, super::NoteView::Panel))
-                .filter(|_| root.app.sessions.notes_open)
-                .or_else(|| editors.get(&(session, super::NoteView::Page)))
-                .cloned()
-        })
-        .expect("the note's editor");
-    let before = note_words(shell);
-    let window = shell.update({
-        let note = note.clone();
-        move |_, _, cx| note.window(cx)
+    let note = shell.read(|root| {
+        super::note::handle(root, &super::NoteView::Panel)
+            .filter(|_| root.app.sessions.notes_open)
+            .unwrap_or_else(|| page_note_handle(root))
     });
+    let before = note_words(shell);
+    let window = shell.inspect(|cx| note.window(cx));
     let start = before.find(TWO_LINES).expect("the two lines");
     let end = start + TWO_LINES.len();
     assert!(
@@ -4903,15 +4811,9 @@ fn link_picker_in_the_note() {
     shell.click("Read");
     shell.type_in("Write", "/");
     let note = note_handle(&mut shell);
+    let words = note_words(&mut shell);
     let slash = shell
-        .update(move |root, _, cx| {
-            let words = root
-                .app
-                .sessions
-                .gv_note_words(&super::NoteView::Page)
-                .unwrap_or_default();
-            note.bounds_at(words.find('/').expect("the /"), cx)
-        })
+        .inspect(|cx| note.bounds_at(words.find('/').expect("the /"), cx))
         .expect("the / is drawn");
     let layer = shell.bounds("Link picker").expect("the picker is drawn");
     assert!(
@@ -4928,15 +4830,9 @@ fn link_picker_in_the_note() {
     shell.type_text("Met [[");
     // The picker opens at the `[[`: under it, from its left edge.
     let note = note_handle(&mut shell);
+    let words = note_words(&mut shell);
     let marks = shell
-        .update(move |root, _, cx| {
-            let words = root
-                .app
-                .sessions
-                .gv_note_words(&super::NoteView::Page)
-                .unwrap_or_default();
-            note.bounds_at(words.rfind("[[").unwrap(), cx)
-        })
+        .inspect(|cx| note.bounds_at(words.rfind("[[").unwrap(), cx))
         .expect("the marks were drawn");
     let layer = shell.bounds("Link picker").expect("the picker is drawn");
     assert!(
@@ -5374,15 +5270,9 @@ fn link_picker_in_the_note() {
     shell.type_text("/");
     assert!(note_words(&mut shell).ends_with("Ferns.\n\n/"));
     let note = note_handle(&mut shell);
+    let words = note_words(&mut shell);
     let slash = shell
-        .update(move |root, _, cx| {
-            let words = root
-                .app
-                .sessions
-                .gv_note_words(&super::NoteView::Page)
-                .unwrap_or_default();
-            note.bounds_at(words.rfind('/').unwrap(), cx)
-        })
+        .inspect(|cx| note.bounds_at(words.rfind('/').unwrap(), cx))
         .expect("the / was drawn");
     let layer = shell.bounds("Link picker").expect("the picker is drawn");
     assert!(
@@ -5785,8 +5675,7 @@ fn travel_checks_in_the_plan() {
         shell.click("Timeline");
         shell.press("ctrl-j");
         shell.update(|root, window, cx| {
-            let session = root.app.sessions.gv_selected();
-            let note = &root.pages.sessions.note.editors[&(session, super::NoteView::Panel)];
+            let note = panel_note_handle(root);
             let read = note.read(cx);
             let at = read.words.find("alder trail").unwrap() + 2;
             // The reference lies above the panel's window: not drawn there.
@@ -5803,19 +5692,14 @@ fn travel_checks_in_the_plan() {
         close(&mut shell);
         shell.expect_bounds("Note text", "the panel is visible");
         let at = shell.update(|root, window, cx| {
-            let note = super::note::handle(root, &super::NoteView::Panel).unwrap();
+            let note = panel_note_handle(root);
             let at = note.read(cx).words.find("alder trail").unwrap() + 2;
             note.set_caret(at, window, cx);
             note.focus(window, cx);
             at
         });
-        let target = shell
-            .update(|root, _, cx| {
-                super::note::handle(root, &super::NoteView::Panel)
-                    .unwrap()
-                    .bounds_at(at, cx)
-            })
-            .unwrap();
+        let panel = shell.read(panel_note_handle);
+        let target = shell.inspect(|cx| panel.bounds_at(at, cx)).unwrap();
         shell.click_at_with(
             target.center(),
             gpui::Modifiers {
@@ -5829,17 +5713,14 @@ fn travel_checks_in_the_plan() {
         );
         close(&mut shell);
         shell.update(|root, window, cx| {
-            let note = super::note::handle(root, &super::NoteView::Panel).unwrap();
+            let note = panel_note_handle(root);
             note.set_caret(0, window, cx);
             note.focus(window, cx);
         });
         shell.expect_bounds("Note text", "the panel is visible");
+        let panel = shell.read(panel_note_handle);
         let point = shell
-            .update(|root, _, cx| {
-                super::note::handle(root, &super::NoteView::Panel)
-                    .unwrap()
-                    .drawn_point(at, cx)
-            })
+            .inspect(|cx| panel.drawn_point(at, cx))
             .expect("the source byte in the drawn reference");
         shell.click_at(gpui::point(
             point.x,
@@ -6818,18 +6699,15 @@ fn note_tab_title_line_ends_at_the_note() {
 
 /// The note's editor of the open session on the page.
 fn note_handle(shell: &mut Shell) -> crate::gui::kit::NoteHandle {
-    shell.update(|root, _, _| page_note_handle(root))
+    shell.read(page_note_handle)
 }
 
 fn page_note_handle(root: &crate::gui::SplatRoot) -> crate::gui::kit::NoteHandle {
-    let session = root.app.sessions.gv_selected();
-    root.pages
-        .sessions
-        .note
-        .editors
-        .get(&(session, super::NoteView::Page))
-        .expect("the note's editor")
-        .clone()
+    super::note::page_editor(root).expect("the note's editor")
+}
+
+fn panel_note_handle(root: &crate::gui::SplatRoot) -> crate::gui::kit::NoteHandle {
+    super::note::handle(root, &super::NoteView::Panel).expect("the panel's editor")
 }
 
 #[test]
@@ -7035,7 +6913,7 @@ fn the_note_editor_on_the_page() {
     shell.update(move |_, window, cx| note.set_caret(at, window, cx));
     shell.click_through(&["id:session-read-toggle", "id:session-read-toggle"]);
     let note = note_handle(&mut shell);
-    let (caret, open) = shell.update(move |_, _, cx| {
+    let (caret, open) = shell.inspect(|cx| {
         (
             note.caret(cx),
             note.model(cx, |model| model.view().map(|view| view.text.to_owned())),
@@ -7196,7 +7074,7 @@ fn the_note_editor_on_the_page() {
     shell.click("Session");
     let note = note_handle(&mut shell);
     assert!(
-        shell.update(move |_, _, cx| note.model(cx, |model| model.view().is_none())),
+        shell.inspect(|cx| note.model(cx, |model| model.view().is_none())),
         "the note opens at rest"
     );
     assert!(
@@ -7459,19 +7337,28 @@ fn capture_note_blocks(shell: &mut Shell, size: &str) {
     );
     set_note(shell, &words);
     shell.press("ctrl-s");
-    let shell_at = |shell: &mut Shell, name: &str, at: Option<usize>| {
-        if let Some(at) = at {
-            let note = note_handle(shell);
-            shell.update(move |_, window, cx| note.set_caret(at, window, cx));
-        }
+    let note = note_handle(shell);
+    for (name, text) in [
+        ("02-paragraph-open", "crossed the ford"),
+        ("03-heading-open", "What happened"),
+        ("04-list-item-open", "Pay the toll"),
+        ("06-quoted-item-open", "Two riders"),
+        ("07-code-open", "Toll: 2 sp"),
+        ("05-table-open", "| Wolf"),
+    ] {
+        let at = words
+            .find(text)
+            .unwrap_or_else(|| panic!("missing {text:?} for {name}"));
+        shell.in_window(|window, cx| {
+            note.set_caret(at, window, cx);
+            note.focus(window, cx);
+        });
+        assert!(
+            shell.in_window(|window, cx| note.focused(window, cx) && note.caret(cx) == at),
+            "{name} needs the keyboard at {text:?}"
+        );
         shell.capture(&format!("session-note-write__{name}__{size}"));
-    };
-    shell_at(shell, "02-paragraph-open", words.find("crossed the ford"));
-    shell_at(shell, "03-heading-open", words.find("What happened"));
-    shell_at(shell, "04-list-item-open", words.find("Pay the toll"));
-    shell_at(shell, "06-quoted-item-open", words.find("Two riders"));
-    shell_at(shell, "07-code-open", words.find("Toll: 2 sp"));
-    shell_at(shell, "05-table-open", words.find("| Wolf"));
+    }
 }
 
 /// The words painted in the last frame, inside their clip (`Shell::texts`).
