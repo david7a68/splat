@@ -3938,8 +3938,7 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
         4,
         "every view keeps the control"
     );
-    // The folded lines take no room: in the panel, `Open threads` comes right under the
-    // folded heading.
+    // The folded lines take no room. Only the heading gap separates the sections.
     let panel_line = |shell: &mut Shell, words: &str| {
         shell
             .texts()
@@ -3951,6 +3950,10 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
     let (ford_line, threads_line) = (
         panel_line(&mut shell, "At the ford"),
         panel_line(&mut shell, "Open threads"),
+    );
+    assert!(
+        threads_line.top() - ford_line.bottom() >= crate::gui::theme::S,
+        "a gap separates the folded heading from the next: {ford_line:?} {threads_line:?}"
     );
     assert!(
         threads_line.top() - ford_line.bottom() < px(40.0),
