@@ -1355,6 +1355,23 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         );
         shell.expect_bounds("tile Fights and groups", "the tiles at their spans");
         shell.capture(&format!("screen-encounters__05-spans__{suffix}"));
+        if window == SIZES[0] {
+            let id = row_press(&mut shell, "table", "least", 0);
+            let row = shell.expect_bounds(&id, "the finished fight in the smallest tile");
+            let texts = shell.texts();
+            assert!(
+                texts
+                    .iter()
+                    .any(|(text, bounds)| text.contains("Party won")
+                        && row.contains(&bounds.center()))
+            );
+            assert!(
+                !texts.iter().any(
+                    |(text, bounds)| text == "Continue fight" && row.contains(&bounds.center())
+                ),
+                "a blocked action in the narrow tile uses its icon to clear the scroll bar"
+            );
+        }
         shell.press("alt-1");
         assert_eq!(focused_tile(&mut shell).as_deref(), Some("least"));
         shell.press("down down down down");
