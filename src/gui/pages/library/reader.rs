@@ -29,14 +29,8 @@ pub(super) fn pane(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let (package_form, new_form) = root.app.library.forms();
-    if package_form || new_form {
+    if let Some(body) = forms::active(root, window, cx) {
         // A form has no reader: the page's results sit in the pane's message footer.
-        let body = if package_form {
-            forms::package_form(root, window, cx)
-        } else {
-            forms::new_entry(root, window, cx)
-        };
         let lines = root.app.library.form_footer(&root.app.campaigns);
         let scope = footer::reader_scope();
         let mut pane = kit::Pane::new("library-form")

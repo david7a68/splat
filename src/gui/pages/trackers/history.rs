@@ -137,7 +137,7 @@ pub(crate) fn render(
         let heading = host.id(ElementId::Name(
             format!("tracker-history-{id}-{key}").into(),
         ));
-        let focus = kit::focus::own_handle(&heading, window, cx).tab_stop(true);
+        let focus = kit::focus::own_stop(&heading, window, cx);
         let reveal = (jump.as_ref() == Some(&toggle)).then(|| {
             root.pages.trackers.history_open.insert(toggle.clone());
             window.focus(&focus, cx);

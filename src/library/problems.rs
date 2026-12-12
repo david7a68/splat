@@ -44,27 +44,14 @@ impl IssueLinks {
             .collect()
     }
 
-    /// Slot zero holds faults outside the notes. Other slots identify the exact file,
-    /// even if two packages have identical paths or ids.
-    pub fn diagnostics<'a>(
-        &'a self,
-        lines: &'a IssueLines,
-    ) -> impl Iterator<Item = (Option<IssueLink>, &'a Diagnostic)> {
-        lines.0.iter().flat_map(move |(&slot, lines)| {
-            let link = slot.checked_sub(1).map(|at| IssueLink {
-                rows: self.made,
-                note: NoteAt {
-                    at,
-                    layout: self.layout,
-                },
-            });
-            lines.iter().map(move |line| (link, line))
-        })
+    pub fn iter(&self) -> impl Iterator<Item = (IssueLink, &String)> {
+        self.links_from(0).map(|(_, link, text)| (link, text))
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (IssueLink, &String)> {
-        self.rows.values().map(|(note, _, words)| {
+    fn links_from(&self, start: usize) -> impl Iterator<Item = (usize, IssueLink, &String)> {
+        self.rows.range(start..).map(|(&at, (note, _, words))| {
             (
+                at,
                 IssueLink {
                     rows: self.made,
                     note: *note,
@@ -72,6 +59,108 @@ impl IssueLinks {
                 words,
             )
         })
+    }
+}
+
+/// A page starts at a specific diagnostic, even if one file has more than a page of them.
+/// The two maps can seek straight to the right file without walking previous pages.
+#[derive(Clone, Copy)]
+enum Start {
+    Fault(usize, usize),
+    Stopped,
+    Link(usize),
+}
+
+#[derive(Default)]
+pub struct IssuePages {
+    snapshot: Option<(design::memo::Revision, bool)>,
+    starts: Vec<Start>,
+    next: Option<Start>,
+}
+
+impl IssuePages {
+    pub fn number(&self) -> usize {
+        self.starts.len() + 1
+    }
+
+    pub fn has_next(&self) -> bool {
+        self.next.is_some()
+    }
+
+    pub fn turn(&mut self, forward: bool) {
+        if forward {
+            if let Some(next) = self.next.take() {
+                self.starts.push(next);
+            }
+        } else {
+            self.starts.pop();
+        }
+    }
+
+    /// The menu's file, visible correction and full detail, in order. Keep one
+    /// lookahead cursor and only the page starts visited in this open menu.
+    pub fn rows<'a>(
+        &mut self,
+        links: &'a IssueLinks,
+        lines: &'a IssueLines,
+        stopped: Option<&'a String>,
+        limit: usize,
+    ) -> Vec<(Option<IssueLink>, &'a String, &'a String)> {
+        let snapshot = (links.made, stopped.is_some());
+        if self.snapshot != Some(snapshot) {
+            self.snapshot = Some(snapshot);
+            self.starts.clear();
+        }
+        let start = self.starts.last().copied().unwrap_or(Start::Fault(0, 0));
+        let mut rows = Vec::with_capacity(limit);
+        self.next = None;
+        let mut full = |count, position| {
+            if count == limit {
+                self.next = Some(position);
+                true
+            } else {
+                false
+            }
+        };
+        if let Start::Fault(first, offset) = start {
+            for (&slot, faults) in lines.0.range(first..) {
+                // Slot zero holds faults outside the notes.
+                let link = slot.checked_sub(1).map(|at| IssueLink {
+                    rows: links.made,
+                    note: NoteAt {
+                        at,
+                        layout: links.layout,
+                    },
+                });
+                let skip = if slot == first { offset } else { 0 };
+                for (i, fault) in faults.iter().enumerate().skip(skip) {
+                    if full(rows.len(), Start::Fault(slot, i)) {
+                        return rows;
+                    }
+                    rows.push((
+                        link,
+                        fault.correction.as_ref().unwrap_or(&fault.text),
+                        &fault.text,
+                    ));
+                }
+            }
+        }
+        if !matches!(start, Start::Link(_))
+            && let Some(text) = stopped
+        {
+            if full(rows.len(), Start::Stopped) {
+                return rows;
+            }
+            rows.push((None, text, text));
+        }
+        let first = if let Start::Link(at) = start { at } else { 0 };
+        for (at, link, text) in links.links_from(first) {
+            if full(rows.len(), Start::Link(at)) {
+                break;
+            }
+            rows.push((Some(link), text, text));
+        }
+        rows
     }
 }
 

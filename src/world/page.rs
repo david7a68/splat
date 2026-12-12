@@ -317,7 +317,7 @@ pub struct WorldPage {
     /// campaign's id. Not saved: a new window starts with every group open and no filter.
     lists: std::collections::HashMap<Uuid, ListView>,
     /// A note opened by any way into the list (a press, Open in World, New, a link, Back): the
-    /// list shows its row at its next draw (`take_reveal`).
+    /// list shows its row once the index contains it (`take_reveal`).
     reveal: Option<Uuid>,
     /// Show in list is a visit, even though the same note stays open.
     list_visit: u64,
@@ -705,6 +705,7 @@ impl WorldPage {
             self.question_page = 0;
             self.search.clear();
             self.selected = None;
+            self.reveal = None;
             self.repair = None;
             self.kept_repairs.clear();
             // Typed Log lines are kept, by campaign; the switch guard counts them as unsaved.
@@ -1417,10 +1418,14 @@ impl WorldPage {
     /// The one way a note's row comes into the list after any way in opened it: when the filter
     /// hides the note, each fact it fails takes the note's own values too (or goes, for a fact
     /// the note lacks), and the page says so; its group opens. The list then brings the row
-    /// into view. None when no note waits, or it is gone.
+    /// into view. A new note can still be waiting for its first index.
     pub fn take_reveal(&mut self, index: &ContentIndex) -> Option<Uuid> {
-        let id = self.reveal.take()?;
+        let id = self.reveal?;
         let position = index.position(id)?;
+        self.reveal = None;
+        if self.selected != Some(id) {
+            return None;
+        }
         let filter = self.filter();
         if let Some(facets) = index.world_facets_of(position)
             && !filter.matches(facets)
@@ -2643,6 +2648,13 @@ mod tests {
         assert_eq!(page.proposed_place(), None);
         page.create(&campaign);
         assert!(page.new_kind().is_none());
+        // A frame with the previous index can draw before the new note arrives.
+        let story = page.selected().unwrap();
+        assert_eq!(page.take_reveal(&index), None);
+        let fresh = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        assert_eq!(page.take_reveal(&fresh), Some(story));
+        assert_eq!(page.take_reveal(&fresh), None);
+
         page.recover(&mut drafts, &campaign, Some(&index));
         drafts.restart();
         page = WorldPage::default();
@@ -2653,6 +2665,20 @@ mod tests {
         page.cancel_new();
         page.recover(&mut drafts, &campaign, Some(&index));
         assert!(drafts.is_empty());
+
+        // A later selection or a change of campaign supersedes a pending reveal.
+        page.press_note(story);
+        assert_eq!(page.take_reveal(&index), None);
+        page.press_note(rook);
+        assert_eq!(page.take_reveal(&fresh), Some(rook));
+        assert_eq!(page.take_reveal(&fresh), None);
+        page.press_note(story);
+        page.show_stories(Layout::Storylines, &index);
+        assert_eq!(page.selected(), None);
+        assert_eq!(page.take_reveal(&fresh), None);
+        page.press_note(story);
+        page.follow_campaign(Uuid::new_v4());
+        assert_eq!(page.take_reveal(&fresh), None);
     }
 
     /// Every move of the held NPC from every state: the one table of `HeldNpc::step`.

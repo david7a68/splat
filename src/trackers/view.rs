@@ -1004,16 +1004,23 @@ fn with_notice(
 /// nothing, then the last act of the session being played with `Undo: <label>` and `Add to Timeline`, or,
 /// after `Add to Timeline`, `Added to the Timeline.` with `Undo add`. Nothing shows while
 /// `Trackers.md` cannot be read.
-pub fn messages<'f>(frame: &'f PaneFrame, trackers: &Trackers) -> Messages<'f, TrackerPress> {
+pub fn messages(
+    frame: &PaneFrame,
+    trackers: &Trackers,
+) -> Vec<crate::design::outcome::plain::PlainLine<TrackerPress>> {
     let mut messages = Messages::new();
-    answer(&mut messages, trackers, &AskedIn::Trackers);
     if let Some(line) = kept(frame, trackers, Room::Whole) {
         messages.kept(line);
     }
     for line in set_lines(frame, trackers) {
         messages.kept(line);
     }
-    messages
+    // The failed press belongs to the view, independently of the saved acts.
+    let mut lines = messages.into_plain();
+    if let Some(fault) = reason(trackers, &AskedIn::Trackers) {
+        lines.insert(0, FaultMessage::new(&fault).into_plain());
+    }
+    lines
 }
 
 /// Each typed value of the session played that is not the newest act, with its line's own Undo,
@@ -1070,18 +1077,6 @@ pub fn reason(trackers: &Trackers, view: &AskedIn) -> Option<TrackerFault> {
             Unrecorded::NotSaved(error) => TrackerFault::NotSaved(error.clone()),
         }),
         _ => None,
-    }
-}
-
-/// The most recent failed press precedes the last saved act in both hosts.
-/// Only one view can own it. The next act or a ledger reload ends it.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "the answer to the last tracker press leads its footer (ruling Q-x)"
-)]
-pub fn answer<A: 'static>(messages: &mut Messages<'_, A>, trackers: &Trackers, view: &AskedIn) {
-    if let Some(fault) = reason(trackers, view) {
-        messages.answer(FaultMessage::new(&fault));
     }
 }
 

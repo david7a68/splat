@@ -432,7 +432,7 @@ pub(crate) fn render_body(
 /// act with `Undo: <label>` and `Add to Timeline`, or `Added to the Timeline.` with `Undo add`.
 fn footer(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     let frame = PaneFrame::new();
-    let lines = crate::trackers::view::messages(&frame, &root.app.trackers).into_plain();
+    let lines = crate::trackers::view::messages(&frame, &root.app.trackers);
     super::screen::embedded_results(
         root,
         window,

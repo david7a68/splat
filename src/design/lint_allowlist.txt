@@ -121,7 +121,7 @@ src/gui/pages/screen/band.rs page-focus 2
 src/gui/pages/screen/mod.rs page-focus 1
 # The live roster retains keyboard focus for F6 while Amount lives on the selected card.
 src/gui/pages/run/live.rs page-focus 3
-src/gui/pages/screen/tile.rs page-focus 10
+src/gui/pages/screen/tile.rs page-focus 9
 # Session page: the plan column beside the note (the Notes panel is
 # never beside the Session page, which has the note itself).
 src/gui/pages/sessions/note.rs page-focus 1

@@ -769,7 +769,6 @@ impl Library {
         {
             self.scope = Scope::Package(module.id);
         }
-        self.form = Form::Closed;
         self.open_entry(at);
     }
 
@@ -983,7 +982,7 @@ impl Library {
         let close_names = !pending && searching && !matches.is_empty() && matches.typo_from() == 0;
         let filter_bar = self.filter_facts();
         if let Some(i) = select {
-            self.select(i);
+            self.select_match(i);
             // The list opened it by itself: no act of the DM's (`end_remove_on_selection`).
             if let Some(open) = &mut self.open_note {
                 open.by_list = true;
@@ -1087,8 +1086,14 @@ impl Library {
         })
     }
 
-    /// A list press, a link or a reload's choice opens note `i` (`show`'s `select`).
+    /// An explicit choice shows the reader without discarding either form's fields.
     pub(super) fn select(&mut self, i: usize) {
+        self.form = Form::Closed;
+        self.select_match(i);
+    }
+
+    /// A match the list selects automatically leaves the form on screen.
+    fn select_match(&mut self, i: usize) {
         self.set_open(Some(i));
         let _ = self
             .draft
@@ -1195,12 +1200,9 @@ impl Library {
         let Some(index) = loaded.at(note) else {
             return;
         };
-        let text = loaded.notes[index].text.as_str().to_owned();
-        self.set_open(Some(index));
-        let _ = self.draft.replace(text);
+        self.select(index);
         self.section = Section::All;
         self.unreadable_kind = None;
-        self.source = false;
     }
 
     /// The search field's words. Clear empties them; nothing else resets.

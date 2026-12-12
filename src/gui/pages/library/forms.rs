@@ -34,12 +34,21 @@ fn kept_line(cancel: Option<AnyElement>, words: Option<String>) -> impl IntoElem
         .children(words.map(kit::secondary_text))
 }
 
-/// The New entry form.
-pub(super) fn new_entry(
+/// The same forms are available when the campaign has no entries yet.
+pub(super) fn active(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> Option<AnyElement> {
+    match root.app.library.forms() {
+        (true, _) => Some(package_form(root, window, cx)),
+        (_, true) => Some(new_entry(root, window, cx)),
+        _ => None,
+    }
+}
+
+/// The New entry form.
+fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let view = {
         let app = &mut root.app;
         app.library.new_entry_view(&app.campaigns)
@@ -263,7 +272,7 @@ pub(super) fn folder_combo(
 
 /// Manage packages: add a package folder (or register a copy), make a new package, and the
 /// registered packages with their menus.
-pub(super) fn package_form(
+fn package_form(
     root: &mut SplatRoot,
     _window: &mut Window,
     cx: &mut Context<SplatRoot>,

@@ -68,8 +68,8 @@ impl State {
                         continue;
                     };
                     let heading = &old.headings.as_slice()[at];
-                    if let Some(matches) = model.places.get(&heading.key) {
-                        if matches.len() == 1 && old.places[&heading.key].len() == 1 {
+                    if let Some(matches) = model.order.places.get(&heading.key) {
+                        if matches.len() == 1 && old.order.places[&heading.key].len() == 1 {
                             continue;
                         }
                         // A move or Undo can change the order of repeated headings.
@@ -110,9 +110,38 @@ enum Line {
     Link(String),
 }
 
-struct Position {
-    occurrence: usize,
-    earlier: Option<usize>,
+/// The outline and both heading menus number the same names in note order.
+pub(super) struct HeadingOrder {
+    places: HashMap<HeadingKey, Vec<usize>>,
+    occurrences: Vec<usize>,
+}
+
+impl HeadingOrder {
+    pub(super) fn new(headings: &Headings) -> Self {
+        let mut places = HashMap::<HeadingKey, Vec<usize>>::new();
+        let mut occurrences = Vec::with_capacity(headings.as_slice().len());
+        for (at, heading) in headings.iter().enumerate() {
+            let same = places.entry(heading.key.clone()).or_default();
+            occurrences.push(same.len());
+            same.push(at);
+        }
+        Self {
+            places,
+            occurrences,
+        }
+    }
+
+    pub(super) fn label(&self, at: usize, heading: &sessions::Heading) -> String {
+        let count = self.places[&heading.key].len();
+        if count == 1 {
+            return heading.words.clone();
+        }
+        format!(
+            "{} · {} of {count}",
+            heading.words,
+            self.occurrences[at] + 1
+        )
+    }
 }
 
 /// The outline belongs to the editor revision. Only visible links need a lookup.
@@ -121,8 +150,8 @@ struct Outline {
     revision: BodyRevision,
     rows: Vec<Line>,
     index: Rc<kit::RowIndex>,
-    places: HashMap<HeadingKey, Vec<usize>>,
-    positions: Vec<Position>,
+    order: HeadingOrder,
+    earlier: Vec<Option<usize>>,
     words: Arc<str>,
     headings: Arc<Headings>,
 }
@@ -130,8 +159,7 @@ impl Outline {
     fn new(session: Uuid, s: &Snapshot) -> Self {
         let h = s.headings();
         let mut rows = Vec::new();
-        let mut places = HashMap::<HeadingKey, Vec<usize>>::new();
-        let mut positions = Vec::with_capacity(h.as_slice().len());
+        let mut earlier = Vec::with_capacity(h.as_slice().len());
         let mut stack: Vec<usize> = Vec::new();
         let mut links = crate::world::visible_links(&s.words)
             .filter(|(_, _, name)| !name.starts_with("Timeline#"))
@@ -141,7 +169,6 @@ impl Outline {
             {
                 rows.push(Line::Link(name));
             }
-            let same = places.entry(item.key.clone()).or_default();
             // Only the latest heading at each enclosing level can be a sibling.
             while stack
                 .last()
@@ -149,11 +176,7 @@ impl Outline {
             {
                 stack.pop();
             }
-            positions.push(Position {
-                occurrence: same.len(),
-                earlier: stack.pop_if(|i| h.as_slice()[*i].level == item.level),
-            });
-            same.push(at);
+            earlier.push(stack.pop_if(|i| h.as_slice()[*i].level == item.level));
             stack.push(at);
             rows.push(Line::Heading(at));
         }
@@ -171,10 +194,10 @@ impl Outline {
             revision: s.revision,
             rows,
             index,
-            places,
+            order: HeadingOrder::new(&h),
+            earlier,
             words: s.words.clone(),
             headings: h,
-            positions,
         }
     }
     fn section(&self, i: usize) -> &str {
@@ -184,25 +207,19 @@ impl Outline {
         Scene {
             session: self.session,
             name: self.headings.as_slice()[at].key.clone(),
-            occurrence: self.positions[at].occurrence,
+            occurrence: self.order.occurrences[at],
         }
     }
     fn label(&self, at: usize) -> String {
-        let heading = &self.headings.as_slice()[at];
-        let places = &self.places[&heading.key];
-        if places.len() == 1 {
-            return heading.words.clone();
-        }
-        format!(
-            "{} · {} of {}",
-            heading.words,
-            self.positions[at].occurrence + 1,
-            places.len()
-        )
+        self.order.label(at, &self.headings.as_slice()[at])
     }
     fn find(&self, scene: Option<&Scene>) -> Option<usize> {
         let scene = scene.filter(|s| s.session == self.session)?;
-        self.places.get(&scene.name)?.get(scene.occurrence).copied()
+        self.order
+            .places
+            .get(&scene.name)?
+            .get(scene.occurrence)
+            .copied()
     }
 }
 
@@ -402,13 +419,13 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
     if let Some(at) = at {
         let later = h
             .starting_at(h.section_end(at))
-            .filter(|&i| model.positions[i].earlier == Some(at));
+            .filter(|&i| model.earlier[i] == Some(at));
         for (key, icon, name, sibling) in [
             (
                 "outline-up",
                 icons::MOVE_UP,
                 "Move section up",
-                model.positions[at].earlier,
+                model.earlier[at],
             ),
             ("outline-down", icons::MOVE_DOWN, "Move section down", later),
         ] {
@@ -480,7 +497,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                     .blocked(if root.app.screen.screen().is_err() {
                         Some("Fix DM screen.json before pinning.")
                     } else {
-                        (model.places[&h.as_slice()[at].key].len() != 1)
+                        (model.order.places[&h.as_slice()[at].key].len() != 1)
                             .then_some("Give this heading a unique name before pinning.")
                     })
                     .on_click(cx.listener(move |root, _, window, cx| {

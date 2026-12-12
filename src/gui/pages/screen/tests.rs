@@ -436,7 +436,8 @@ fn no_session_played_is_the_empty_state() {
         shell.expect_bounds("End play", "the prepared session starts in place");
         shell.click("End play");
         assert_eq!(shell.page(), Page::Sessions);
-        shell.update_app(|app| app.sessions.gv_write());
+        // Open the note without asking Write to add a line under What happened.
+        shell.update_app(|app| app.sessions.gv_set_tab(1));
         shell.settle();
         if window.0 == 1920. {
             shell.expect_bounds(
@@ -2584,7 +2585,7 @@ fn entry_tile_shows_its_pins_as_tabs() {
             &["Pin an entry"],
         );
         shell.capture(&format!("screen-entries__02-missing__{suffix}"));
-        // The first match is another tab. Keep the query and offer the next usable entry.
+        // The first match is another tab. Only an explicit move changes the choice.
         let path = shell.read_app(|app| app.screen.file().unwrap());
         let original = path.read().unwrap();
         shell.type_in("Replace entry", "goblin");
@@ -2597,6 +2598,12 @@ fn entry_tile_shows_its_pins_as_tabs() {
         assert_eq!(path.read().unwrap(), original);
         shell.capture(&format!("screen-entries__08-replace-pinned__{suffix}"));
         shell.press("enter");
+        assert_eq!(
+            path.read().unwrap(),
+            original,
+            "a second press cannot replace a different tab"
+        );
+        shell.press("down enter");
         let names = pins_in_file(&path);
         assert_eq!(names.len(), 4);
         assert_ne!(names[2], "Lost Lantern");
@@ -3428,15 +3435,16 @@ fn entry_tile_search() {
         "the outside change is kept"
     );
     // The first match has a sync copy. Clicking it must leave the field ready for Enter.
-    let first = "NPCs/Wayglass.md";
-    let world_entry = crate::gui::pages::lookup::tests::world_entry;
-    world_entry(&mut shell, first, "Wayglass", "npc", "");
-    fs::copy(
-        campaign_file(&mut shell, first),
-        campaign_file(&mut shell, "NPCs/Wayglass copy.md"),
+    // World gives copies separate path identities. A creature and its conflict copy
+    // keep one ID, so the picker must decline to pin either file.
+    let creature = crate::library::note_text("Wayglass", "creature", None);
+    fs::write(campaign_file(&mut shell, "Wayglass.md"), &creature).unwrap();
+    fs::write(
+        campaign_file(&mut shell, "Wayglass (conflict).md"),
+        format!("{creature}\nOther numbers.\n"),
     )
     .unwrap();
-    let next = world_entry(
+    let next = crate::gui::pages::lookup::tests::world_entry(
         &mut shell,
         "NPCs/Wayglass Guide.md",
         "Wayglass Guide",
@@ -3444,6 +3452,12 @@ fn entry_tile_search() {
         "",
     );
     shell.reload_index(Some(next));
+    let claims = shell.read_app(|app| {
+        let index = app.lookup.index().unwrap();
+        let first = index.pin_candidates("wayglass")[0];
+        index.files_with_id(index.items[first].entry.id).len()
+    });
+    assert_eq!(claims, 2, "two files claim the first result");
     let before = path.read().unwrap();
     shell.press("alt-1 alt-n");
     shell.type_text("wayglass");
@@ -3456,6 +3470,12 @@ fn entry_tile_search() {
     assert_eq!(path.read().unwrap(), before);
     shell.capture("screen-entries-search__04-ambiguous__1920x1080");
     shell.press("enter");
+    assert_eq!(
+        path.read().unwrap(),
+        before,
+        "a repeated Enter stays on the ambiguous result"
+    );
+    shell.press("down enter");
     assert_eq!(tab_shown(&mut shell).as_deref(), Some("Wayglass Guide"));
     shell.click("Undo pin “Wayglass Guide”");
     assert_eq!(path.read().unwrap(), before);

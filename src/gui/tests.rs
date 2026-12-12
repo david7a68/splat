@@ -674,20 +674,23 @@ fn the_switcher_changes_the_campaign() {
     shell.press("escape");
     shell.update_and_notify(|root| {
         let parent = root.app.campaigns.active_campaign().unwrap().path;
-        let copy = crate::persistence::Campaign::local(
-            uuid::Uuid::new_v4(),
-            "Campaign 08",
-            parent.with_file_name("spare"),
-        );
-        std::fs::create_dir_all(&copy.path).unwrap();
-        crate::content_workspace::CampaignDocument::new(&copy)
-            .unwrap()
-            .save()
-            .unwrap();
-        root.app.campaigns.open_for_test(&copy);
+        for folder in ["winter/spare", "summer/spare"] {
+            let copy = crate::persistence::Campaign::local(
+                uuid::Uuid::new_v4(),
+                "Campaign 08",
+                parent.parent().unwrap().join(folder),
+            );
+            std::fs::create_dir_all(&copy.path).unwrap();
+            crate::content_workspace::CampaignDocument::new(&copy)
+                .unwrap()
+                .save()
+                .unwrap();
+            root.app.campaigns.open_for_test(&copy);
+        }
     });
     shell.click("id:active-campaign");
-    shell.expect_unclipped("spare · Campaign 08");
+    shell.expect_unclipped("winter/spare · Campaign 08");
+    shell.expect_unclipped("summer/spare · Campaign 08");
     shell.click("more-8 · Campaign 08");
     assert!(shell.read_app(|app| {
         app.campaigns

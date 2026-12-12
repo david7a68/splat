@@ -1264,6 +1264,11 @@ fn session_recording_states() {
     let other = recording.with_file_name("Morning.wav");
     std::fs::copy(&recording, &other).unwrap();
     shell.update_and_notify(|root| root.app.sessions.simulate_recordings_read());
+    shell.click("Process: Morning");
+    assert!(
+        crate::processing::summary_path(&other).exists() && failed(&mut shell),
+        "processing a second WAV in the same session keeps the first WAV’s failure"
+    );
     let other_menu = format!("id:recording-menu-button-{}", other.display());
     shell.click_through(&[&other_menu, "Delete…", "Delete recording"]);
     assert!(
@@ -1346,6 +1351,31 @@ fn session_recording_states() {
     assert!(recordings[0].path.starts_with(storage));
     shell.click_through(&["Settings", "Recording and processing"]);
     assert!(shell.has_text(|words| words.contains("Recordings in the session folder")));
+
+    // With the note gone, only its draft is shown. The header must still offer Stop.
+    let mut shell = Shell::new("session-recording-missing", Seed::Campaign);
+    new_session_on_page(&mut shell, "Evening");
+    new_session(&mut shell, "Night watch");
+    let file = session_file(&mut shell);
+    shell.update_app(|app| app.processing.simulate_input("table.mic"));
+    shell.click_through(&["Record", "Start recording"]);
+    set_note(&mut shell, "Keep this draft.");
+    shell.click("id:session-tabs-Recordings 1");
+    std::fs::remove_file(&file).unwrap();
+    shell.update_and_notify(|root| {
+        root.app.sessions.flush();
+        root.app.sessions.scan_folder_now();
+    });
+    assert!(shell.read_app(|app| {
+        matches!(
+            app.sessions.gv_draft_state(),
+            Some(crate::sessions::DraftState::Missing { .. })
+        )
+    }));
+    shell.expect_unclipped("id:session-stop-recording");
+    shell.capture("session-recording__39-missing-live__1200x800");
+    shell.click("Stop recording");
+    assert!(!shell.read_app(|app| app.sessions.recording()));
 }
 
 #[test]
@@ -8296,6 +8326,11 @@ fn planner_and_play_keep_different_places() {
         );
         set_note(&mut shell, &repeated);
         shell.settle();
+        shell.click("Headings");
+        shell.expect_no_target("Tower", "the Headings menu distinguishes duplicate names");
+        shell.expect_bounds("Tower · 1 of 2", "the first place in the note");
+        shell.expect_bounds("Tower · 2 of 2", "the second place in the note");
+        shell.press("escape");
         set_note(&mut shell, &repeated.replacen("## Tower", "## Beacon", 1));
         shell.settle();
         shell.click("Return to play");

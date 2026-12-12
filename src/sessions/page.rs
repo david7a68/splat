@@ -677,13 +677,13 @@ struct Alert {
 /// never on each frame, and recheck the disclosure when the DM presses Continue.
 struct Retry {
     path: PathBuf,
-    progress: Option<(u64, u64)>,
+    audio: processing::AudioPlan,
 }
 
 impl Retry {
     fn new(path: PathBuf) -> Self {
         Self {
-            progress: processing::transcript_progress(&path),
+            audio: processing::AudioPlan::read(&path),
             path,
         }
     }
@@ -706,11 +706,21 @@ struct Live {
     recorder: Recorder,
 }
 
+/// Preparing the next session does not move a fight or a recording. Only a
+/// choice the DM made is saved as the destination for a future launch.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+enum EventTarget {
+    #[default]
+    Latest,
+    WhileLive(Uuid),
+    Chosen(Option<Uuid>),
+}
+
 /// What `played_session` reads, besides today (fixed for the app's run).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PlayedInputs {
     notes: crate::design::memo::Revision,
-    events_to: Option<Option<Uuid>>,
+    events_to: EventTarget,
     explicit_play: Option<Uuid>,
     run_open: bool,
     live: bool,
@@ -1053,7 +1063,7 @@ pub struct Sessions {
     list_only: bool,
     templates_list_only: bool,
     /// Where new events and runs go, if the DM chose. Otherwise the newest session.
-    events_to: Option<Option<Uuid>>,
+    events_to: EventTarget,
     explicit_play: Option<Uuid>,
     /// The session chosen when the app last closed, until its campaign opens.
     pub restored_session: Option<(Uuid, Option<Uuid>)>,
@@ -1326,19 +1336,18 @@ fn processing_llm(settings: &ProcessingSettings) -> String {
     }
 }
 
-fn recording_destination(settings: &ProcessingSettings, progress: Option<(u64, u64)>) -> String {
+fn recording_destination(settings: &ProcessingSettings, plan: processing::AudioPlan) -> String {
     let llm = processing_llm(settings);
-    let audio = match progress {
-        Some((done, total)) if done >= total => {
+    let audio = match plan {
+        processing::AudioPlan::TranscriptOnly => {
             return format!(
                 "Continue processing sends the raw transcript, this session’s name, notes and events to {llm}. The audio is not sent again."
             );
         }
-        Some((done, total)) => format!(
-            "Continue processing sends the rest of the audio (parts {} to {total})",
-            done + 1
-        ),
-        None => "Process sends the audio".to_owned(),
+        processing::AudioPlan::Remaining { first, total } => {
+            format!("Continue processing sends the rest of the audio (parts {first} to {total})")
+        }
+        processing::AudioPlan::All => "Process sends the audio".to_owned(),
     };
     format!(
         "{audio} and the session and campaign names to {} for a transcript. Then the transcript, this session’s name, notes and events go to {llm} twice: once to clean them, and once to check that work against the raw words.",
@@ -1995,6 +2004,9 @@ impl Sessions {
         if self.campaign.as_ref().map(|c| (c.id, &c.path)) != active.map(|c| (c.id, &c.path)) {
             self.open_campaign(active);
         }
+        if matches!(self.events_to, EventTarget::WhileLive(_)) && self.play_lock().is_none() {
+            self.events_to = EventTarget::Latest;
+        }
         self.link_book(book);
         book.open(self.folder.as_deref());
         self.end_removal_on_note_edit(book);
@@ -2067,13 +2079,22 @@ impl Sessions {
                 .iter_mut()
                 .filter_map(|alert| alert.retry.as_mut())
             {
-                retry.progress = processing::transcript_progress(&retry.path);
+                retry.audio = processing::AudioPlan::read(&retry.path);
             }
             // The live file's length and size change, and it can appear after the first look.
             if self.live.as_ref().map(|live| live.session) == self.selected
                 && self.selected.is_some()
             {
                 self.refresh_recordings();
+            } else if self
+                .selected
+                .is_some_and(|session| self.recording_row_here(session))
+            {
+                // A sync may change the next part while the row is visible.
+                for row in &mut self.recordings {
+                    row.audio = processing::AudioPlan::read(&row.path);
+                    row.transcript = processing::transcript_path(&row.path).exists();
+                }
             }
             for draft in [&mut self.draft, &mut self.template_draft]
                 .into_iter()
@@ -2128,6 +2149,7 @@ impl Sessions {
             && (self.list_beside || !self.list_only)
             && self.reading.is_none()
             && !self.gv_conflict()
+            && !matches!(self.gv_draft_state(), Some(DraftState::Missing { .. }))
             && !self.recordings.is_empty()
     }
 
@@ -2463,7 +2485,9 @@ impl Sessions {
             .restored_session
             .take()
             .filter(|(campaign, _)| Some(*campaign) == active.map(|c| c.id))
-            .map(|(_, session)| session);
+            .map_or(EventTarget::Latest, |(_, session)| {
+                EventTarget::Chosen(session)
+            });
         self.alerts.clear();
         self.processed_session = None;
         self.processed_recording = None;
@@ -2490,7 +2514,17 @@ impl Sessions {
 
     /// The session the DM chose to play, when they chose.
     pub fn chosen_session(&self) -> Option<Option<Uuid>> {
-        self.events_to
+        match self.events_to {
+            EventTarget::Chosen(session) => Some(session),
+            _ => None,
+        }
+    }
+
+    fn destination(&self) -> Option<Option<Uuid>> {
+        match self.events_to {
+            EventTarget::WhileLive(id) if self.play_lock().is_some() => Some(Some(id)),
+            _ => self.chosen_session(),
+        }
     }
 
     /// The end event of the folder's listing (`FolderScan`): the next draw lists the folder again.
@@ -2767,7 +2801,7 @@ impl Sessions {
     /// Where new events and runs go: the newest session, unless the DM chose. Reading an
     /// older note does not change it, or tonight's run would file under last week.
     pub fn current(&self) -> Option<Uuid> {
-        match self.events_to {
+        match self.destination() {
             Some(Some(id)) if self.notes.iter().any(|note| note.id == id) => Some(id),
             Some(None) => None,
             _ => self.notes.first().map(|note| note.id),
@@ -3006,7 +3040,7 @@ impl Sessions {
         if self.explicit_play != session {
             self.explicit_play = None;
         }
-        self.events_to = Some(session);
+        self.events_to = EventTarget::Chosen(session);
         if self.notes_open && session != self.selected {
             self.notes_open = false;
         }
@@ -4337,17 +4371,13 @@ impl Sessions {
         })
     }
 
-    fn start_processing(
-        &mut self,
-        ctx: &StateContext,
-        recording: &Path,
-        settings: &ProcessingSettings,
-        book: &Book,
-        replace: Option<processing::Replace>,
-    ) {
-        if let Some(session) = self.selected {
-            self.process_recording(ctx, recording, settings, book, session, replace);
-        }
+    fn clear_retry(&mut self, recording: &Path) {
+        self.alerts.retain(|alert| {
+            alert
+                .retry
+                .as_ref()
+                .is_none_or(|retry| retry.path != recording)
+        });
     }
 
     /// Starts processing `recording`. `replace`: the results the DM agreed to replace in the
@@ -4355,10 +4385,10 @@ impl Sessions {
     fn process_recording(
         &mut self,
         ctx: &StateContext,
-        recording: &Path,
+        (session, recording): (Uuid, &Path),
         settings: &ProcessingSettings,
         book: &Book,
-        session: Uuid,
+        approved: processing::AudioPlan,
         replace: Option<processing::Replace>,
     ) {
         if let Some(reason) = self.processing_blocked(recording, settings) {
@@ -4391,8 +4421,7 @@ impl Sessions {
         self.processed_recording = None;
         self.job_done = false;
         self.job_warned = false;
-        self.alerts
-            .retain(|alert| alert.can_record || alert.session != session);
+        self.clear_retry(recording);
         let job = processing::start(
             ctx,
             Request {
@@ -4408,6 +4437,7 @@ impl Sessions {
                 codex_program: "codex".into(),
                 replace,
             },
+            approved,
             |request| {
                 // A key goes only to the service it was saved for.
                 if request.speech_key.is_none() && request.config.speech_key_fits() {
@@ -4854,9 +4884,12 @@ impl Sessions {
                 template,
             },
         )?;
-        // Starting a draft during explicit play must not redirect notes, runs or events.
-        if self.explicit_play.is_none() {
-            self.events_to = None;
+        if self.explicit_play.is_none() && self.play_lock().is_none() {
+            self.events_to = EventTarget::Latest;
+        } else if self.events_to == EventTarget::Latest
+            && let Some(id) = self.gv_list_playing()
+        {
+            self.events_to = EventTarget::WhileLive(id);
         }
         Ok(note.id)
     }
@@ -6656,7 +6689,7 @@ mod tests {
         let mut sessions = Sessions {
             notes: crate::design::memo::Revised::new(vec![played.clone(), open.clone()]),
             selected: Some(open.id),
-            events_to: Some(Some(played.id)),
+            events_to: EventTarget::Chosen(Some(played.id)),
             ..Default::default()
         };
         assert_eq!(

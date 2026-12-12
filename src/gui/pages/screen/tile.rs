@@ -97,14 +97,6 @@ impl<'f> TileMessages<'f> {
         self.messages.kept(line);
     }
 
-    pub fn tracker_answer(
-        &mut self,
-        trackers: &crate::trackers::Trackers,
-        view: &crate::trackers::view::AskedIn,
-    ) {
-        crate::trackers::view::answer(&mut self.messages, trackers, view);
-    }
-
     /// A typed answer of its owner (a fault the owner keeps).
     pub fn answer(&mut self, answer: crate::design::outcome::FaultMessage<TileAct>) {
         self.messages.outcome(answer);

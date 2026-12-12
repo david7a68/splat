@@ -518,25 +518,14 @@ fn pin_entry(
     let one = match Row::for_entry(&index, tabs, entry, replacing) {
         Row::Blocked(_) => {
             search.focus = true;
-            let rows = search.rows(&index);
-            let id = |row: usize| index.items[rows[row]].entry.id;
-            let start = (0..rows.len())
-                .find(|&row| id(row) == entry)
-                .map_or(0, |at| at + 1);
-            // Visit the rest of the list first, then wrap once. If no choice works,
-            // leave the field ready to refine the search.
-            let next = (start..rows.len()).chain(0..start).find(|&row| {
-                !matches!(
-                    Row::for_entry(&index, tabs, id(row), replacing),
-                    Row::Blocked(_)
-                )
-            });
-            if let Some(next) = next {
-                search.choose(&index, next);
-                state
-                    .tabs
-                    .search_rows
-                    .scroll_to_item(next, gpui::ScrollStrategy::Nearest);
+            // A second Enter must never pin a different match. Keep the reason on
+            // this row until the DM moves or changes the search.
+            if let Some(row) = search
+                .rows(&index)
+                .iter()
+                .position(|&at| index.items[at].entry.id == entry)
+            {
+                search.choose(&index, row);
             }
             return;
         }

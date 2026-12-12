@@ -159,14 +159,18 @@ by an accent line. Left and Right move its edge by `L`. Home, or a double-click 
 width, which follows the window again. The chosen width is saved after a drag or key press. Each handle has an accessible name and
 key help. At the table, the rail uses its natural width; a wider desk width stays saved.
 
-Lookup, Trackers (a view of Lookup; its word fills the row, so Ctrl+T is in its hint), Notes, Settings and the account line keep fixed places at the rail's
-bottom edge. `Keys` (an icon button, F1) sits at the end of the rail's first row, after the app's name, on every
-page, so it adds no height; it opens the Keys panel, a raised layer from the rail's top edge into the page, with
-`Report a problem` first, then the shown page's key tables and the app's (`On every page`) after them. The button
-is the panel's one Tab stop and takes the keyboard as the panel opens, so it stands at the top: the panel opens at
-its top, with the page's keys in view, however long the list is. A list taller than the panel scrolls by key, as every
-popover does (see Popover in Widgets). Escape, F1
-or a press outside closes it. The account line has a slot of two `Small` lines below Settings; a one-line status leaves the second
+Lookup, Trackers, Notes, Settings and the account line keep fixed places at the rail's bottom edge.
+Show Ctrl+K for Lookup and Ctrl+J for Notes. Trackers keeps Ctrl+T in its hint and shows it on
+a wide rail. F1 lists these keys and `Ctrl+,` for Settings.
+
+`Keys` (F1) stays beside the app name. The panel opens at the top with the keyboard on its scroll
+area. Show `Report a problem` above the page's keys, then `On every page`. Tab reaches the button.
+Enter and Space act only while it has focus and is visible. Escape, F1 or a press outside closes
+the panel. Distinguish a Lookup panel from a tile, text Undo from the active pane's Undo, and
+local drafts from work that needs a decision on close. In tables, Tab and Shift+Tab move between
+cells and Enter moves down.
+
+Reserve two `Small` lines below Settings for the account. A one-line status leaves the second
 line empty, so an account status that wraps never moves Lookup, Trackers, Notes or Settings. Rail statuses (recording, processing, unsaved words,
 sync) fill one slot that grows upward above Lookup, so a status that comes, goes or wraps never moves these
 targets. Tab order still follows reading order. Show the tracker status (F4) only with a house rule
@@ -967,10 +971,11 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   the name is cut: `’s turn` gives way first, then `Next turn`'s `N` and its room, then the name's words
   (whole words, then the first word's letters). With Lookup open the letter does not show and its room
   goes with it. The fit is chosen again only when the data or the metrics change.
-- The run strip on other pages (M0274, M0275) fits by the same rules: the encounter name and state, `<name>’s turn` in the turn colour and `Next: <name>` in the next colour, then its end
-  (Next turn, Undo, Back to fight and the statuses), right to left. `Next: …` goes first; then the turn's name
-  gives up whole words, then letters, never all of them (at least its first letter and copy mark); the end
-  never shortens. A shortened piece keeps its whole words as its name and hover.
+- On other pages, show the encounter and state in the run strip (M0274, M0275). Use the turn
+  colour for the current name and the next colour for the next name. When the turn has reminders,
+  replace the next name with the reminder count just before `Next turn`. Keep actions and count
+  whole. Drop the next name before shortening the current name, first by words and then by letters.
+  Keep its first letter and copy mark. Hover and accessibility give the full text.
 - The plan's Add strip has `Add` in its own `Label` column and one line of quiet icon-and-word buttons. It shows
   all seven actions when they fit. Else it keeps Fight, Group and Long rest, and puts Day,
   Short rest, Travel and Major event in one compact `⋯⌄` menu named `More Add actions`; hover text names
@@ -1144,13 +1149,20 @@ several Campaign repairs have changes that Save would write, only the active one
 the primary Save; the others keep their drafts with a secondary Save. Unsaved,
 Saved and errors keep that left slot. When one cause blocks several controls, state it once at the cause: the
 save row, run strip or recording row. Other controls use its hover text and accessible description. The rail
-never repeats the sentence. Its campaign switcher keeps its height and a lock; the popup starts with the
-reason and disables campaign choices. The popup stays inside the navigation column, clear of its splitter. It
-lists the DM's campaigns first, the open one checked, then after a rule `No campaign` and the command `Add
-campaign` (the same words as the page's Add campaign button: both open the same form); with no campaign the
-command is the one item. Every row keeps one line with `S` on each side, in `Small`, the type of the
-switcher's own words: a long name is cut at its end and is whole on hover and in its accessible name
-(`Dropdown::one_line`), so twelve campaigns stay twelve rows in the narrowest column. Package, encounter, group, repair, World edit and run-settings drafts keep their campaign-switch
+never repeats the sentence.
+
+Keep the campaign switcher two `Small` lines high. For repeated names, put the shortest folder
+suffix that distinguishes each campaign before its name. Include parent folders when the last
+folder names match. Keep the full label on hover and in the accessible name. Show the full choice
+on keyboard focus. Keep menu rows one `Read` control high inside the rail, with the open campaign
+checked. A lock shows the reason first and blocks campaign choices. Follow the campaigns with
+a rule, `No campaign` and `Add campaign`. With no campaigns, show only `Add campaign`.
+
+A failed switch keeps the current campaign. Show `Switch failed` below the switcher with the
+reason on focus and hover. It opens Account and campaigns in Settings. Clear the failure when
+campaign settings are saved or reloaded.
+
+Package, encounter, group, repair, World edit and run-settings drafts keep their campaign-switch
 reason after Unsaved and Discard in the save row. While Save is blocked, Discard is the one way out, so the reason
 says `Discard to switch campaign.`; while Save is open it says `Save or discard to switch campaign.` Reserve its height so the first edit moves no content. Run
 settings keep their full save actions on a second line at the right edge, so neither action is cut short.
@@ -1294,7 +1306,12 @@ than a form with many fields.
   actions. A search, a dice expression or an initiative correction can stay temporary.
 - **Feedback.** Distinguish saving, a draft kept on this computer, a change saved to its file and a failed
   write. Use quiet status text for progress and success. A local draft can be safe while its save row
-  still says `Unsaved` or `Invalid`. A failed write must say what needs attention.
+  still says `Unsaved` or `Invalid`. In the rail, `Draft not read` and `Draft not saved` open
+  details for each affected file. For a read error, advise keeping a copy and checking the file.
+  For a write error, advise keeping Splat open and saving or copying the work while Splat retries.
+- **Returning to work.** Link each blocking form in the rail, including Session details, template,
+  scene, character, package and entry drafts. Use the same destination as `Keep editing`. Name the
+  form or unsaved file that prevents a campaign switch.
 - **Restart.** Restore the draft to its own campaign and object when available. If the file changed,
   keep both versions. Recovery never publishes source, appends a line, runs a command or sends a sheet
   change. After a successful submission or discard, end only that draft. An unrelated draft stays.
@@ -1760,10 +1777,11 @@ Then show the red error icon. A file is
 its owner and its path, so two packages that each have `Rules/Watch.md` count as two files. In the
 menu, link each file problem to its entry or the package's About row. Use the reader's correction
 when available and keep the original error on hover. Wrap long links. Leave problems without a
-file as text. List files with broken links last, one link per file with the path and count. The menu is as tall
-as its lines up to six controls, then it scrolls, and as wide as its content, up to `READER_MEASURE`. It opens under
-the count. Keep the menu and the `Packages` menu within the column below each control, clear of
-the scroll bar and splitters. While a load or draft blocks opening a file, show the reason once
+file as text. List files with broken links last, one link per file with the path and count.
+Show up to five issues per page, even when several belong to one file. For multiple pages, show
+`Page N`, `Previous` and `Next`. Only the popover scrolls. Cap its width at `READER_MEASURE`
+and open it under the count. Keep this menu and `Packages` inside the column, clear of the
+scroll bar and splitters. While a load or draft blocks opening a file, show the reason once
 and list the files as text. For a draft, say `Save or discard this entry first.` Check again
 on press so a stale row cannot open a different file.
 When two owners have the same path, the message and link name the owner first (`Ashen Marches ·
@@ -1887,10 +1905,14 @@ campaign's [local drafts](#keeping-a-draft).
 
 **Trackers** is a view of Lookup, never a third panel (F4). Ctrl+T shows it in the Lookup panel and Ctrl+T again
 shows what Lookup showed before: its entry, its found note or its results; when Ctrl+T opened Lookup, the second
-press closes it. Ctrl+K opens Lookup on what it showed last, also on Trackers; in a note editor with words selected on one line, Ctrl+K links them instead ([Links in a note](#links-in-a-note)). While the panel is open and the keyboard is outside it, Ctrl+K gives it the keyboard with its search selected; from inside, Ctrl+K closes it. The rail's `Lookup` opens and closes it. `Back` (and Alt+Left) returns to
-the entry that Lookup held. While Trackers is the view, the search field is empty with its placeholder and no
-`Clear`, so it never reads as a filter of the trackers; Lookup keeps its words for its own view, and words typed in
-the field are a new search that leaves Trackers for its results. An entry that opens from elsewhere takes the panel. The title line says `Trackers` in `Heading`, then `Back` when Lookup holds an entry, and the
+press closes it. The rail's `Lookup` returns from Trackers to Lookup. Ctrl+K opens or focuses
+the current view. From inside the panel it closes the panel. The Lookup tile stays open.
+With words selected on one line in a note, Ctrl+K links them ([Links in a note](#links-in-a-note)).
+`Back` and Alt+Left return to the entry that Lookup held. While Trackers is the view, the search
+field shows its placeholder and no `Clear`. Save the old search for Lookup. Typing starts a new
+search and leaves Trackers.
+An entry that opens from elsewhere takes the panel. Put `Trackers` in `Heading` on the title
+line, followed by `Back` when Lookup holds an entry, and the
 close icon. Omit Close in the Lookup tile. The count of due notices is the `DUE N` heading's, and the rail's on the other pages. The view is one scroll
 area that opens at its top: the Due rows under `DUE N`, the pinned trackers under `PINNED` in the note's order,
 then a collapsed `MORE TRACKERS N` (`group_heading`).
@@ -1898,8 +1920,9 @@ then a collapsed `MORE TRACKERS N` (`group_heading`).
 **Due notices.** Start with the notice's words. Give each table its own `Roll <heading>` button
 (secondary, `icons::DICE`, `Read`). A blocked roll keeps its reason beside it in muted `Small`,
 wrapping as needed. List its results below it in Body, indented by `L`. Match by table key even when
-headings coincide. Keep results for a removed table after the other rolls. Follow with a checkbox
-for each proposed change, ticked by default. Finish with quiet `Done` and its menu (`Dismiss`).
+headings coincide. Add the key to matching labels (`Roll Weather · coast`). Keep results for a
+removed table after the other rolls. Tick the checkbox for each proposed change by default.
+Finish with quiet `Done` and its menu (`Dismiss`).
 
 A jump from the rail or `Show notice` uses the Lookup tile in Play when present. Otherwise the panel
 takes the place of Notes. Leave Arrange alone. Scroll the first available roll fully into view and
@@ -1933,7 +1956,9 @@ label stops that tracker and the problem names the repeated word.
 In Trackers and the Quick actions tile, an `add: ask` button reserves the width of its name, `S`
 and the `Amount` field. Keep the name beside the field while typing. Shorten the name if needed
 and keep the field whole. The button and the open field occupy the same space. Enter applies the
-amount. Escape or leaving the field cancels. Escape here keeps Lookup open.
+amount. In a value or amount field, invalid input keeps the field open with its text and a
+warning to type a whole number. The next edit clears the warning. Escape or leaving the field
+cancels only that field. Escape here keeps Lookup open.
 
 When a quick action in Trackers or its Undo changes the notices above the list, measure how far
 the start of the list moved. Adjust the scroll by that distance so the action stays under a still
@@ -1979,13 +2004,15 @@ with the current number selected.
 Enter sets the value, with its Undo (`Undo: <name> change`): the newest act's Undo, and, once another act is newer, the line's own Undo beside it, which ends at the next entry on that line. Escape or leaving the field cancels.
 A value the tracker refuses (below its `min`) keeps the field and the typed number, and says why.
 
-**A tracker's history** is in the reader of its house rule note in Lookup (a house rule note is no World entry),
-after the note's text, while the note is in play (F4). First the note's own problems, as `row_fault` warnings (a
-definition that cannot be used, a value below its `min`, a note in play whose file is gone or moved); then, for each
-tracker and each day mark of the note, a collapsed section `<NAME> HISTORY N` (`section_with_id` with
-`group_heading_text`, N entries). Open, a tracker's shows `Start <value>` (or each name's start value) in `Small`
-muted; then each section has one row for each entry in the ledger's order, one control high: its words (`Take
-seal: Keyring +1`, `Bell is done.`, `End of month, Day 32 is done.`), cut with `…` when they do not fit and whole on hover,
+**A tracker's history.** One quiet `History` beside the tracker name serves all its instances.
+Open its house rule note in Lookup, expand the matching history and focus its heading. Back
+returns to the same History button. Keep Trackers out of Recent. Histories follow the words
+of each house rule note in play.
+Show the note's problems first as `row_fault` warnings. Include unusable definitions, values
+below `min` and notes that moved or disappeared. Give each tracker and day mark a collapsed
+`<NAME> HISTORY N` heading with its entry count. When open, show `Start <value>` for the tracker
+or each instance in muted `Small`. Show entries in ledger order, one control high. Each row
+shows the entry's words (shortened with `…` and whole on hover),
 the value it left as a right-aligned `Numeral` (`number`), and the row's menu (`row_menu`) with a quiet `Remove`.
 Every row has the menu, so two rows look alike and the values stand in one column; on an entry of the session being
 played, `Remove` is off and says `Use Undo in Trackers for a change of this session.`
@@ -2611,7 +2638,9 @@ A draft whose note is gone (deleted, or another note took its place outside Spla
 message action without an icon has. Discard draft lets the words go with `<name> draft discarded.`
 and `Undo discard of <name>`, a result of the pane: it sits in the pane's message footer, whatever entry is open, first among
 its messages while its Undo is live, until the next Edit, the next Discard or the Undo.
-The rail shows World draft while an edit is unsaved. If a repair is also unsaved, it shows World repair draft once.
+The rail's `World draft` opens the edited note in its own reader. For several edits, list each
+note once per reader with `World` or `Lookup` after its name. Show `World repair draft` once
+for an unsaved repair.
 One save writes every change with one Undo. If the note on disk already reads as the save would write it
 (for example, Overwrite adds a group that Obsidian added too), write nothing, add no Undo, and close the
 form with the Info message `Your changes are already in the note.` A group change refused because Part of
@@ -2814,9 +2843,11 @@ A ready fight linked from a plan says where, for example `Planned in Sessions 4 
 A click on a row selects it. The name link still opens the editor directly. The arrows move the
 selection by file, past headings, reasons and unread files. Enter resumes a paused run, returns to
 an open run, edits an encounter or group, or opens a past run. Shift+F10 and the row's menu use the
-same commands. Delete removes the file when its menu allows it. The selected row has a mark and a
+same commands. Keep the menu inside the list, clear of the scroll lane and splitter, even when
+the panes stack. Delete removes the file when its menu allows it. The selected row has a mark and a
 fill. The detail pane starts at the top when the selection changes. It shows the full name, actions,
-roster by side, DM notes and loot from the saved note. A run labels these as encounter preparation.
+roster by side, DM notes and loot from the saved note. Leave `XS` between the preparation and the
+scroll lane. A run labels these as encounter preparation.
 The saved note gives the preparation, and only the run gives the state of play. The group's pane
 holds its member faults and repairs. Both panes say `Check members` when part of a group can join.
 They say `Cannot join` only when the whole group is blocked. Each member appears on its effective side.
@@ -3044,7 +3075,9 @@ touch; a field that changed in the file too is a conflict, and Save waits with i
 offers `Keep my changes` (Discard takes the file's).
 
 Both builders start with a back arrow and the destination name. Put Save and the encounter’s Start or
-Resume together at the right of that toolbar. The editable name uses Title on the next line. Keep the
+Resume together at the right of that toolbar. Show Ctrl+S only on the Save it activates. A changed
+creature takes priority even with its pane hidden, followed by the open group or encounter.
+The editable name uses Title on the next line. Keep the
 save state and Discard beside it where they fit. Wrap at narrow widths. While Save would refuse a
 changed draft (a roster row with no creature, or the refusal of the last Save while it still holds), the save row
 says `Invalid` and Save and Ctrl+S are blocked with the cause; otherwise a changed draft says `Unsaved`. A draft whose
@@ -3126,10 +3159,15 @@ as Done does.
 Groups has one level of headings: For any encounter, each encounter, then Encounter deleted. A heading after a
 group has `M` more room above it than below it, so it reads as the start of its groups. Rows keep Edit
 and a Remove menu action with Undo. Planned groups use Remove from tonight and `Undo remove <name>`. Remove isolated
-plan links; retain words inside sentences. Moving an encounter group to any encounter says `<name> moves to
-any encounter when you save.`, with Undo move until save, in the info tone in the editor's footer: nothing is written until Save. Move to searches the named encounters. Make available
-to any encounter is the direct way to remove ownership; keep it distinct from Delete group, with Undo before
-saving.
+plan links and retain words inside sentences.
+
+In the encounter editor, `Belongs to`, `Move to another encounter…` and
+`Make available to any encounter` change a group's owner on Save. Until then keep the card
+editable under `Moving on save`. If the group was the Add target, send new additions and drops
+to the roster until the DM selects `Add here` again.
+Name the destination in the footer. Undo move restores only that group's previous owner
+and keeps edits to its members and notes. A later move or removal of that group, a reload of its
+file or Save ends its Undo. `Delete group` is a separate action.
 
 Arrivals reserves one Add slot as wide as the widest Add label in the panel. Arrivals shares one group block, at
 the pane's left edge: as wide as the widest group heading (its name, then its facts with the widest join status it
@@ -3190,6 +3228,11 @@ stays in Changes.
 Each loot list keeps one search, its roll preview and its last Undo with the draft. Undo discard
 restores that draft. Reopening the file as a new draft starts with a fresh list. Editing a description
 keeps its quantity, including while the description is empty.
+
+The quick field and `Add item` share the description. Keep its exact words in the local draft
+until the DM adds the item or clears the field. Recovery adds no reward. `Review roll` and
+`Review item` reopen a pending choice hidden by the other pane. Offer `Clear roll` even before
+the first roll. It leaves the item alone. `Clear` in `Add item` leaves the roll alone.
 
 The quick field takes a description on Enter. Suggestions under it show roll tables, then items.
 A leading `Roll` in this field limits suggestions to tables. In `Generate`, the search reads only
@@ -3306,9 +3349,11 @@ may change once (the named overflow). A roster edit (a join, a rename, a copy, t
 the next draw. With Lookup open the letter and its room are gone. Below the run list's kept width (454 px), where
 not even the name's first letter and its copy mark fit, the heading paints that least form clipped.
 `design::TurnHeading` owns this line.
-Keep the final copy number, such as `Cinder… 1`. Hover and accessibility keep the full name. The notice line keeps a result icon and notice at the left and Undo at the right. Measure notice first; Undo gets the
-remainder less `L`. Undo always keeps the word `Undo`: shorten the target first, then drop the `Next:` notice
-(the roster still marks NEXT). A state notice stays whole. Beside one, Undo keeps a shortened target while
+Keep the final copy number, such as `Cinder… 1`. Hover and accessibility keep the full name.
+The notice line keeps a result icon and notice at the left and Undo at the right. Reserve Redo's
+width and the `S` gap after Undo even when Redo is absent, so Undo keeps its right edge. Measure
+the notice first and leave `L` before Undo. Keep the word `Undo`. Shorten its target before
+dropping the next name. A state notice stays whole. Beside one, keep a shortened target while
 one fits, such as `Undo: 3 damage to Brannoch…`: a sheet's step drops `D&D Beyond` before its name
 (`Undo: HP for Brannoch…`), then Undo drops its `U` key letter. A sheet-change notice that leaves no room
 for that target goes below the roster. When no shortened target fits, Undo shows its step without the target:
@@ -3344,12 +3389,13 @@ the Undo of an ending or of a planned group's add end it. Redo lasts the session
 name whose sheet changed; only sheet reads
 say sheet changed. Sync-panel choices stay in Log and Undo.
 
-Notice priority is conflict, recording silence, other sync notices, next name. Silence and short sync state
+Notice priority is conflict, recording silence, other sync notices, turn reminders and the next name.
+Silence and short sync state
 stay together when space is tight. Connect to sync loses its link before either state loses its word. Keep recording silence visible even with party sync off. A link after a notice's words (`Review`, `Connect to sync`)
 starts `S` after them, and the fit counts that gap. If the Undo target cannot fit, show `Undo` and keep
 its full target in hover and accessibility. An empty Undo can omit its adjacent reason when it cannot fit;
-the control keeps that reason on hover, on keyboard focus and in its accessible description. Keep the
-next participant visible when Undo is empty. Sheet notices fit after conflict with Log and Dismiss when
+the control keeps that reason on hover, on keyboard focus and in its accessible description. Empty
+Undo leaves room for the next name. Sheet notices fit after conflict with Log and Dismiss when
 possible; shorten to character name and first changed value, with full text in hover and Log. When the update removed
 Undo steps, the notice ends with their count (`Brannoch Vale: HP 49 → 46 · 1 Undo step removed`) in every form, in the
 header and below the roster; the Log names each. Otherwise show
@@ -3369,8 +3415,11 @@ Every condition and effect step names its verb: `Undo: add Frightened on Oren`, 
 the target. Exhaustion Undo keeps both levels, such as `exhaustion 2 → 3 on Oren`. Exhaustion level uses the shared `stepper` at Scan height. One drag on the level is one Undo step, from the level where the drag started, committed when the drag ends; each − or + press is one step. At a limit the button says `Exhaustion stops at 6.` or `Exhaustion is already 0.` Hover and accessibility keep full text.
 
 Pin the selected participant's name, identity and HP at the top of the card. Edit opens the corrections.
-More gives access to corrections and presence. Keep Amount, Damage, Heal and Temp HP together. Enter applies
-damage, Shift+Enter heals and T gives temporary HP. Condition opens the condition list. Concentrating and
+More gives access to corrections and presence. Keep Amount, Damage, Heal and Temp HP together.
+With an unsigned amount, Enter deals damage, Shift+Enter heals and T gives temporary HP. Show
+Enter on the action it takes when space allows. `+5` heals, `−7` deals damage and `=20` sets
+current HP. For `=`, put `Enter sets current HP.` below the field. Show Shift+Enter in Heal's
+hint only when it heals. Condition opens the condition list. Concentrating and
 Effect act on this participant. Return from the list or corrections to the same participant. The stat block
 or sheet scrolls between these controls and the dice. Keep a changed or missing snapshot notice visible.
 When Lookup or Notes takes the side column, keep the controls and compact actions under the roster.
@@ -3450,10 +3499,10 @@ The Log tab's `Copy log` (quiet, `line_start`) copies the run's name and its who
 made at the press; `Log copied.` stands beside it while the Log is the one it copied: the run's next step, Undo or
 any new line, such as a dock roll's, ends it.
 
-The notice line has a third part after the state notice and the sheet summary: the current turn's reminders,
-from effects with a time, `Tone::Info` icon `PIN` and `text` words. They show whole in the room that the state
-notice, the summary and today's Undo label leave; else their count; else not at all, and the row has them.
-`Next:` gives way to them. When a sheet summary fits beside a conflict, reserve the reminder count
+After the state notice and sheet summary, show the current turn's reminders with a `Tone::Info`
+pin and `text` words. With no state notice, shorten Undo to fit the reminders before using a
+count. If even the count cannot fit, the rows still show their reminders. When a sheet summary
+fits beside a conflict, reserve the reminder count
 before fitting the Undo label. Keep the Undo button and the state notice visible. A conflict's name
 wider than the line beside the bare Undo shortens by the header's rule for its names; the icon, `Conflict`
 and Review stay.
@@ -3470,7 +3519,8 @@ The strip's conflict
 follows the header's rule: one link, `Sync conflict: <name>` when it fits, else `Conflict: <name>`, which opens
 the conflict in the run.
 
-Log and Prep open below the roster and keep the selected card visible. Each scrolls separately.
+Log and Prep open below the roster and keep the selected card visible. Keep a separate scroll
+position for Log, Prep and Arrivals in each run. Selecting another participant leaves them in place.
 Selecting the same view again or pressing its close button returns the space to the roster.
 Add to fight opens Arrivals in the side panel. A narrow roster keeps the plus icon and Add.
 The full accessible name stays Add to fight. In setup keep it at the roster's left edge.
@@ -3518,6 +3568,9 @@ numbers by 6 px. Put saves, skills and printed details in a disclosure.
 
 Press an action title to arm it. Its printed attack and damage numbers roll separately. Use the same
 encounter changes for both paths. Keep the follow-up controls in view while choosing targets.
+When the selected target differs from the actor, keep the target's HP controls and put
+`Action by <name>` above the actor's stat block. Use a single accent Title line, keep the copy
+number and give the full heading on hover. Follow the heading with a rule.
 Show the spellcasting ability and save DC when known. Group spells by their printed frequency, in two
 columns where they fit. Mark concentration. Open the printed description in place, with a link to Lookup.
 Distinguish the printed base level from the level the creature casts. Use that cast level for rolls.
@@ -3584,15 +3637,21 @@ result does not fit whole after the effects and the save DC, the row without the
 condition words give way into the row's `N more` until it fits. State marks (Bloodied, Conc) never give way: a DM who
 does not see Conc misses a concentration save; with its DC gone before a result, the mark reads `Conc save due` (R27). Only when its two parts fit in none of these does it
 take a line of its own under the conditions, at the name's edge, and that row grows by the line. The row's accessible name holds them whole. Roll words
-never move a row's columns. A save's creature targets show their roll in the AC
-cell. After `Roll damage`, each target says its own result, from the amount Enter gives it (`Saved · 1 damage
-(half)`, `Failed · 3 damage`), and keeps it after Enter. Enter finishes the save: its tile disarms, the hint and `Roll
-damage` go, the save totals go and the card goes back to the caster. Undo of that step arms the
+never move a row's columns.
+
+After `Roll damage`, label the next roll `Reroll damage`. Tell the DM what Enter applies. For a
+single successful save that allows half damage, Amount already holds half. If the DM edits Amount,
+Enter uses the new value. With several targets, only marked rows take half, rounded down. Say how
+many successful saves will still take full damage when Half is available. Each mark's hint gives
+its current share and what a press changes. Each row shows what Enter will apply (`Saved · 1 damage
+(half)`, `Failed · 3 damage`) and keeps the result afterward. Enter finishes the save, clears the
+save totals and returns to the caster. Undo of that step arms the
 save again as it stood, with its saves, its damage in Amount and its results. Outside a run a tile previews, and its
 totals show in Strong under the tiles, with a muted `·` between parts (`11 to hit · 5 damage: 4 piercing, 1 fire`), as
 in a run. A narrow line moves the `·` to the next line with the part after it.
 
-While Lookup or Notes hide the panel, its tiles are one line of secondary Read buttons above the dock, with the run's
+When Lookup or Notes takes the card's place, put the actor, armed action, hint and follow-up controls
+above Amount. When no action is armed, use one line of secondary Read buttons with the run's
 changes in their numbers (`Dagger +6`, `Fire Bolt +7`). The line keeps an `XS` gap above the dock, and its first button
 starts at the dock's content edge, where Amount starts. A button shows whole or not at all. The actions with no room
 go in a `menu_button` at the line's end (`1 more`): its menu lists each by name with its `Ctrl+3` number, and a click
@@ -3623,7 +3682,10 @@ save's `Roll`) are accent text with a quiet underline, at least 24 px each way. 
 
 ### Arrivals
 
-Only search shows until a name is typed. The made-up creature form has two rows with `S` between fields. The search field
+The creature form starts with Search alone. Change and Clear replace the source. Keep Count, Side, HP, AC and
+Initiative visible with their exact values, even an unfinished number. Enter and Add use the
+same checks. An invalid total keeps the form open with the reason and adds no creature.
+The made-up creature form has two rows with `S` between fields. The search field
 is as wide as the group block below it, so the panel has one right edge. In the form, `Count` and `Initiative` take
 one word column, so their fields start at one x, and `Side` starts where `HP` does. The form's reason line (`Type its
 HP. A creature made up here has no stat block.`) keeps its height when the reason goes, so Add and the groups below
@@ -3640,7 +3702,9 @@ group: one with no row gets a row under `Chosen`; either way its row comes into 
 A chosen group that comes into the plan moves under `In tonight’s plan`. The rows and the list are
 made once for each read of the groups or change of the plan (`Run::keep_arrival_offer`). With no group at all, one
 muted line and New group, which opens Encounters. Each group's first
-line has its draggable name, side, count and XP; then members, Initiative and Add. A blank Initiative field rolls initiative.
+line has its draggable name, side, count and XP. Members, Initiative and Add follow. For creatures
+and groups, an empty Initiative field shows what happens on Add. `Side` uses the side's initiative,
+`Roll` rolls initiative and `Total` requires a number. Explain the choice on hover.
 Then `Fight after: XP 450 · Low` (the word in `text`) says what the fight becomes when the group joins: the characters
 who are present against the present foes and the foes in the group. R1: it never gives way; the member count, then the side,
 then its XP number do (`difficulty::Line::fight_after`), and it never widens the group block or adds a line. The drag
@@ -3680,12 +3744,11 @@ step or Undo ends them. The Log keeps `Added by hand` and `entered by the DM`.
 
 Exclude missing, unread and invalid members. Say `1 of 3 can join`, `Will add: 1 × Goblin Warrior` and
 `Add 1` using only joining members. Keep excluded members under Cannot join with reason and Edit group repair.
-Only zero valid members blocks Initiative and Add. Invalid Initiative retains text, blocks Add and drop, and says why
-in the footer below the list, named by its group (`Rival Team: Enter a whole number, or clear the field to roll.`), as
-a warning `small_message` (amber icon and bar, text-colour words) after the newest result, so no group row moves. A
-blank Initiative rolls; when the group's first member has no initiative bonus and its side has no initiative to join,
-Add and drop wait for a typed total, and the footer says so in the same form (`Mist Riders: The first member has no
-initiative bonus. Type a total.`). One value locks Add, its drop and Enter, and gives the footer's words (R35). Campaign → Packages opens repair.
+Block Initiative and Add when no member can join. Keep an invalid total in its field and show
+one warning in the footer with the group's name and the correction. Use `small_message` with
+an amber icon and bar and text-colour words. When the first member lacks an initiative bonus
+and has no side initiative to join, ask for a total. The same check blocks Add, drop and Enter
+and gives the reason (R35). Campaign → Packages opens repair.
 An unread member row in the group editor uses the same compact error as an unread row in Setup.
 Show the member's name, its base creature if different, the line number and the cause. Keep the
 repair example with the cause. Put the path, Edit in Obsidian and Show file under the last
@@ -3723,7 +3786,8 @@ with other unfinished copies names its copy beside Saved and in the back line.
 
 A disconnected run has Connect to sync on its header. A blocked Sync party gives the cause on hover.
 Keep End encounter… in Run options, including on recovery copies. The Keys panel (F1) lists the run's keys.
-Align Undo with the roster's right edge. Show an error when saving stops. Ended runs put short
+Align the Undo and Redo buttons with the roster's right edge in play. Show an error when saving
+stops. Ended runs put short
 conflict and pending-change counts below blocked Close after sync at the panel's right edge, with an `L` gap
 between character sync blocks. Each block's heading has one form whatever its state: the name in `Heading` and the text
 colour, ` · `, then the status icon and word in the status colour (`Brannoch Vale · ⚠ HP conflict`, `Kestrel Dunmoor ·
@@ -3773,8 +3837,17 @@ Log keeps the line.
 Pause fight and Close run act at once only when saved with nothing unsent; otherwise ask for a choice. List
 lost changes on separate lines, up to three, then the remaining count. Deleted runs with unsent changes use
 warning. App close says Keep running, Keep recording or Keep processing for each task; recording and job
-titles name the unfinished session. Sync conflicts name the character and offer Review conflict. The run's
-conflict dialog offers to `close and choose next time` only when Close now works. While a sync change is not
+titles name the unfinished session.
+
+When closing the run or Splat would lose sheet edits, name each character and the affected values.
+Include edits awaiting a first read or write, even if sync has stopped or a conflict is open.
+Offer `Connect to sync` or `Review conflict` where applicable. Only saved values can wait for the next sync. If a
+copy cannot keep the edits or an unfinished draft, `Save as a new run` leaves the run open.
+
+A live row's conflict link opens that character's card. Review from the header, strip or either
+close dialog opens the first conflict. In each case, stop targeting, clear Amount and show the
+choices at the top of the card. Offer to close and choose next time only when Close now works
+and the run keeps the values. While a sync change is not
 confirmed, the close waits: the title names the conflict, and the cause shows once, in muted `Small` text `S` left
 of the blocked close on the action line (after the red close when that is the only close), in the ended view's
 exact form: `Settle 1 conflict first.` No body line repeats it. A close keeps the
@@ -3878,7 +3951,7 @@ regional dictionary, the matching built-in dictionary, then an installed languag
 Splat includes Australian, British, Canadian, South African and US English. If nothing matches,
 use US English. Restart Splat after changing the computer’s language or installing a dictionary.
 
-Accept World, creature and character names and aliases, party names and the
+Accept the active campaign name, World, creature and character names and aliases, party names and the
 words in registered reference packages, including the built-in rules. Follow changes to those
 sources without copying their words into the [campaign word list](obsidian-file-layouts.md#campaign-words).
 Check only visible prose. Skip code, link destinations, addresses, dice and identifiers.
@@ -5416,8 +5489,8 @@ each tile fits the other's space. The swap menu explains when a tile needs more 
   the shared footer. Escape closes the field. When the field closes, the tile has the keyboard again. An
   entry already pinned is shown, not pinned twice, and nothing is written. A result that more than one file
   gives ends with muted `In more than one file`. Include the status in the row's accessible name.
-  A blocked choice keeps the search text and focus. Highlight the next available result, wrapping
-  once, or leave the field ready for new words if none is available. Arrange closes the search.
+  A blocked choice keeps the search text, focus and selection. Enter again leaves the same reason
+  in view. Move with the arrows or edit the search to choose a different entry. Arrange closes the search.
 - The body is the Reader, read only, with its live parts: dice, roll tables, links. A plain note reads as
   World reads it, every section with its roll tables. A plain press on a link opens it in Lookup, at
   the link's heading when it names one. Ctrl with the press pins it as a new tab here. `Edit in Lookup` in the title line opens the shown entry in Lookup.
@@ -5525,9 +5598,11 @@ each tile fits the other's space. The swap menu explains when a tile needs more 
 
 ### Run tile
 
-- While a fight is open: the round, the current turn's name in `Name`, `Next:` and the next name in muted
-  `Small`, then one line for each side with its count and its HP states (`Party 4 · 1 bloodied`). It reads the
-  run, and changes nothing.
+- In play, show the round, then the current participant's name in `Name`. Show turn reminders
+  in place of the next name. The tile, run strip and Run header give the full list on hover and in
+  the accessible name, including effects on other participants. With no reminder, show `Next:` and
+  the next name in muted `Small`. Follow with one line per side giving its count and HP states
+  (`Party 4 · 1 bloodied`). The tile reads the run and changes nothing.
 - Enter or a press on `Open the fight` (an icon button with the open icon at the title line's end, so the body fits the kind's
   default span) shows the Run page. With no fight open: `No fight open`.
 
@@ -5558,18 +5633,22 @@ each tile fits the other's space. The swap menu explains when a tile needs more 
   more (an edit by hand, a sync) keeps them as it has them: the tile shows the first nine and one muted
   `Small` line (`3 more chosen in DM screen.json.`), the settings say the same and that the rest stay in the
   file, and Save writes them back after the nine. The saved format does not change.
-- **Due.** The Due list by the trackers' own rules (`trackers::view::due_rows`), each notice a row by its
-  reference: its words on up to three lines over its proposed changes in muted `Small`, and `Done`, a quiet
-  button inside the row's ring. Enter and a press are `Done` (with the changes as ticked on Trackers);
+- **Due.** Show up to three lines per notice. Where changes are proposed, show `Done applies`
+  with the changes ticked in Trackers, or `Done applies no changes` when none are ticked. Keep
+  that line in muted `Small`. Enter or a press on the row applies the current choices with `Done`
+  inside the focus ring.
   `Dismiss` is the row's second act, outside the ring, which Tab reaches, and Delete while the row has the
-  keyboard. `Read notice` opens the full text and proposed changes. The DM can close it and act on
-  the notice in its row. With nothing due: `Nothing is due`.
+  keyboard. `Read notice` shows the full text and identifies skipped changes. With nothing due
+  show `Nothing is due`.
 - **Their result.** The trackers own their newest result (`trackers::view::kept`). The shared footer
   shows it when a shown tab offers its action or it came from a DM screen tile. A press carries that
   result's ticket (`Trackers::press_footer`). As in Trackers, `Show notice` opens the first notice
   that this value change raised and that is still due. A reason for an action that recorded nothing belongs to
   the originating view. A tile's reason ends when its tab leaves, the ledger changes on disk, or the
-  trackers receive another action.
+  trackers receive another action. In Trackers and the shared footer, put the refusal first.
+  With a refusal or invalid number, label the earlier result `Last saved change` and keep Undo.
+  Only the originating tile takes Ctrl+Z for its action while its tab is visible. The footer
+  keeps the Undo button when the tab is hidden.
 
 ### Order of work
 
@@ -5745,17 +5824,21 @@ They are secondary while a run is open. An unresolved recording recovery keeps C
 again primary. Put destination below the first enabled Process or Continue processing only, in Small muted
 text at reader measure. Later rows keep it on hover and in the accessible description. Keep it in Process again
 confirmation. With a complete transcript, name raw transcript and session context and say audio is not sent
-again. With a partial transcript, name remaining audio parts and destination. With no readable
-progress, describe sending the full audio.
+again. With a partial transcript, name the remaining audio parts, starting with the first
+unsent part. With no transcript, describe sending the full audio.
 
 The retry banner shows the destination and data for its own recording. Check the file, current
 service settings and any job in progress for every processing action, including Process again.
-A banner retry also waits for recording to stop. Recheck the recording and transcript progress
-on press. If the disclosure has changed, show the new one before sending anything.
+A banner retry also waits for recording to stop. On Process or Continue processing, check that
+the service and audio still match what the DM saw. If either changes, show the new details and
+wait for another press. Before either service receives anything, check the raw transcript against
+the WAV parts. If counts are invalid, disagree or would change which parts are sent, stop, say
+nothing was sent and explain how to recover.
 
-Reserve Process again… for replacing results, in the row menu above Delete… with inline confirmation. One info
-message names transcript and context sent to the LLM and says audio is not sent again. Confirmation uses
-secondary Not now and red Replace the results; Keep the recording is secondary. Processing help keeps
+Keep `Process again…` above `Delete…` in the row menu. Require the complete raw transcript.
+If it is missing or incomplete, explain how to restore it. Recheck on confirmation and never
+send audio to replace results. Name the transcript, session details and service in one message.
+Show secondary `Not now` and red `Replace the results`. `Keep the recording` is secondary. Processing help keeps
 READER_MEASURE; the Process again message sits in a scope capped at it, with Not now and Replace the results
 together below. Clean and warned results say Processed in the rail until a later recording or processing replaces the result.
 Opening the session acknowledges the completion notice and keeps the result and its warning. On that
@@ -5800,9 +5883,10 @@ settings need repair. Account help and trust text keep `READER_MEASURE`.
 
 At either width an idle account shows `Not connected`, a quiet `Connect…` and help explaining
 that sign-in is optional. `Connect…` opens the form below the status and focuses the masked
-cookie field. Preserve the value, caret and open help when the layout changes. Show pending
-requests, errors and warnings with their actions. When connected, put account controls under
-`Sign-in details`.
+cookie field. While the optional form is empty, the same button says `Cancel`. It closes the
+form and its help and keeps the keyboard. Preserve the value, caret and open help when the layout
+changes. Show pending requests, errors and warnings with their actions. When connected, put
+account controls under `Sign-in details`.
 Keep the optional sign-in explanation visible after a failed attempt so Connect stays in place.
 A failed Connect says `Connect failed` with the error icon and colour, on the page and in the rail; `Not connected`
 is only the quiet idle state. Its cause sits in Connect's reason slot, `S` left of Connect, where the DM pressed; it
@@ -5812,8 +5896,8 @@ Show one Connecting state, with Cancel aligned to the column. Connect stays at t
 and is primary when a cookie is entered, no campaign form is open and no run owns primary. Keyring warnings
 own Connect again. Put quiet Disconnect after trust text. Settings and rail share an account-status function.
 Rail shortens Signed out of D&D Beyond to Signed out, retaining full hover text. Not connected is the ordinary
-state of a DM who uses no D&D Beyond, so the rail says it as a fact, `D&D Beyond off`, and its hover says that
-Splat works without it (`Settings::rail_status`). Wrap Connected · not
+state for local play. The rail says `D&D Beyond off`. Hover and the accessible description
+explain that Splat works without it. Wrap Connected · not
 remembered on two lines with full hover and accessible text. Settings states recovery once.
 
 Campaigns share one action column. Campaign add forms close on success. Messages follow campaign

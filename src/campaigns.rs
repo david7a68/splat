@@ -28,8 +28,8 @@ enum FormResult {
     /// campaign's form, from either page), a change of the open campaign, the next Discard (a
     /// new result), and its Undo.
     Discarded(Uuid),
-    /// The campaign just added or the copy just registered. It ends with the next add, the
-    /// registered campaign's removal, and the copy's Undo.
+    /// The campaign just added or the copy just registered. It ends with the next add, a
+    /// change to that campaign, its removal, or the copy's Undo.
     Added,
     /// This campaign, just removed from Splat: its Undo registers it again at its place. Each
     /// removed campaign keeps its own result; it ends with its Undo, or when the campaign is in
@@ -454,8 +454,6 @@ impl Campaigns {
                 id: campaign.id,
                 words: format!("Added {}.", campaign.name),
             });
-        } else {
-            self.results.owner_changed(&FormResult::Added);
         }
         Ok(())
     }
@@ -524,12 +522,22 @@ impl Campaigns {
 
     fn replace_data(&mut self, data: UserData) {
         self.switch_error = None;
+        // Only a change to the registered campaign ends its result and the copy's Undo.
+        if let Some(id) = self.added_id()
+            && self.data.campaigns.iter().find(|c| c.id == id)
+                != data.campaigns.iter().find(|c| c.id == id)
+        {
+            self.results.owner_changed(&FormResult::Added);
+        }
         // Remove and Undo register can take the form's owner out of the list.
         if let Some(id) = self.editing
             && !data.campaigns.iter().any(|c| c.id == id)
         {
             self.hold_form();
             self.clear_form();
+        } else if data.active_campaign_id != self.data.active_campaign_id {
+            // A failed switch leaves the open campaign and its details Undo intact.
+            self.end_discard();
         }
         if self.data.modules != data.modules {
             self.module_positions = index_modules(&data.modules);
@@ -742,10 +750,15 @@ impl Campaigns {
             }
         }
         store.save_with(&data, changes)?;
+        self.saved(data);
+        Ok(())
+    }
+
+    // An Undo must return its results to the form before a campaign change can end any of them.
+    fn saved(&mut self, data: UserData) {
         self.replace_data(data);
         self.hold_manifests();
         self.error = None;
-        Ok(())
     }
 
     /// Each campaign's manifest as read now: the bytes a later write checks against.
@@ -953,10 +966,6 @@ impl Campaigns {
     }
 
     fn select(&mut self, id: Option<Uuid>) {
-        // Another campaign: a discarded details draft was the other campaign's.
-        if id != self.data.active_campaign_id {
-            self.end_discard();
-        }
         let mut data = self.data.clone();
         data.active_campaign_id = id;
         if let Err(error) = self.persist(data) {
@@ -975,13 +984,17 @@ impl Campaigns {
         })
     }
 
+    fn added_id(&self) -> Option<Uuid> {
+        match self.results.get(&FormResult::Added)?.value() {
+            FormKept::Added { id, .. } | FormKept::CopyRegistered { id, .. } => Some(*id),
+            FormKept::Discarded { .. } | FormKept::Removed(_) => None,
+        }
+    }
+
     /// The ledger opens the active campaign. Only its own result may send the DM there.
     fn added_is_active(&self) -> bool {
-        self.results.get(&FormResult::Added).is_some_and(|result| {
-            matches!(result.value(),
-                FormKept::Added { id, .. } | FormKept::CopyRegistered { id, .. }
-                    if Some(*id) == self.active_id())
-        })
+        self.added_id()
+            .is_some_and(|id| self.active_id() == Some(id))
     }
 
     /// `Build an encounter` leaves a copy's result with its Undo for the DM's return.
@@ -1025,7 +1038,10 @@ impl Campaigns {
         });
         self.results = results;
         match undone {
-            Ok(_) => Ok(()),
+            Ok((_, data)) => {
+                self.saved(data);
+                Ok(())
+            }
             Err(design::results::ByTicket::Failed(error)) => Err(error),
             Err(design::results::ByTicket::Gone) => Err("Nothing to undo.".into()),
         }
@@ -1046,7 +1062,7 @@ impl Campaigns {
     /// entry goes back in. The campaign comes back open only while the one the removal opened in
     /// its place still is. A settings file changed outside Splat, a folder or `Campaign.md` that
     /// is gone, and a campaign that is in Splat again refuse, with the reason.
-    fn register_again(&mut self, removal: &Removal) -> Result<(), String> {
+    fn register_again(&mut self, removal: &Removal) -> Result<UserData, String> {
         let campaign = &removal.campaign;
         if self
             .data
@@ -1085,10 +1101,7 @@ impl Campaigns {
             store.save_with(&data, Vec::new())?;
             data
         };
-        self.replace_data(data);
-        self.hold_manifests();
-        self.error = None;
-        Ok(())
+        Ok(data)
     }
 
     fn undo_copy_files(
@@ -1096,20 +1109,22 @@ impl Campaigns {
         copy: &crate::content_workspace::PackageCopy,
         id: Uuid,
         active: Option<Uuid>,
-    ) -> Result<(), String> {
+    ) -> Result<UserData, String> {
         let mut data = self.data.clone();
         data.campaigns.retain(|campaign| campaign.id != id);
         if data.active_campaign_id == Some(id) {
             data.active_campaign_id =
                 active.filter(|active| data.campaigns.iter().any(|c| c.id == *active));
         }
-        self.store
-            .as_ref()
-            .ok_or("Settings are unavailable.")?
-            .check_save(&data)?;
+        if !self.writable {
+            return Err("Reload valid campaign settings before saving.".into());
+        }
+        let store = self.store.as_mut().ok_or("Settings are unavailable.")?;
+        store.check_save(&data)?;
         copy.undo()?;
-        self.persist(data)?;
-        Ok(())
+        // Only the registration changes. The other campaigns keep their manifests.
+        store.save_with(&data, Vec::new())?;
+        Ok(data)
     }
 
     /// Round 26: the campaign form's and the campaign list's messages, in the footer of the pane
@@ -1277,8 +1292,10 @@ impl Campaigns {
                     | FormKept::CopyRegistered { .. } => Err("Nothing to undo.".into()),
                 });
                 self.results = results;
-                if let Err(design::results::ByTicket::Failed(error)) = undone {
-                    self.error = Some(error);
+                match undone {
+                    Ok((_, data)) => self.saved(data),
+                    Err(design::results::ByTicket::Failed(error)) => self.error = Some(error),
+                    Err(design::results::ByTicket::Gone) => {}
                 }
             }
             (

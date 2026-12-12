@@ -1781,7 +1781,15 @@ impl ContentIndex {
             }
             images = scan.images;
         }
-        items.sort_by(|a, b| a.lower.cmp(&b.lower).then(a.entry.id.cmp(&b.entry.id)));
+        // World and equally ranked Lookup matches follow the Library's number order.
+        // Keep exact names together even when numbers have leading zeroes.
+        items.sort_by_cached_key(|item| {
+            (
+                crate::library::natural_key(&item.lower),
+                item.lower.clone(),
+                item.entry.id,
+            )
+        });
         // A name change reloads the index. Find shared names here, once per load.
         for group in items.chunk_by_mut(|a, b| a.lower == b.lower) {
             let shared = group
@@ -8572,6 +8580,21 @@ mod tests {
                 choices.notes.len() + choices.places.len() + choices.creatures.len()
             };
             assert_eq!(first.world_lists().notes.len(), size);
+            // World and equally ranked Lookup hits share the Library's number order.
+            let expected: Vec<_> = (0..size).map(|n| format!("Npc {n}")).collect();
+            let name = |at: usize| first.items[at].entry.name.as_str();
+            let world: Vec<_> = first.world_groups("npc")[&(0, "NPCs".into())]
+                .iter()
+                .map(|&(at, _)| name(at))
+                .collect();
+            let lookup: Vec<_> = first
+                .search("npc")
+                .into_iter()
+                .filter(|&at| first.items[at].is_private())
+                .map(name)
+                .collect();
+            assert_eq!(world, expected);
+            assert_eq!(lookup, expected);
             let write = |name: &str, body: &str| {
                 std::fs::write(campaign.path.join("NPCs/Npc 3.md"), note(3, name, body)).unwrap();
             };
@@ -8584,7 +8607,7 @@ mod tests {
                 "{size}: a body edit indexes no name of the picker lists"
             );
             // A name that keeps the note's place in the name order (`Npc 3 Renamed` still sorts
-            // before `Npc 30`); one that moves it makes the list again, once, on this thread.
+            // before `Npc 4`); one that moves it makes the list again, once, on this thread.
             write("Npc 3 Renamed", "Keeps the gate now.");
             let at = indexed();
             let third = ContentIndex::load_after(&[], Some(&campaign), Some(&second)).unwrap();

@@ -337,6 +337,11 @@ fn add_to_keeps_the_live_session() {
             assert_eq!(shell.selected_session(), destination);
         }
         shell.update_and_notify(|root| root.app.sessions.gv_stop_recording(&root.ctx));
+        assert_eq!(
+            shell.read_app(|app| app.sessions.chosen_session()),
+            unassigned.then_some(None),
+            "making tomorrow’s note must not persist an automatic destination"
+        );
     }
 }
 

@@ -642,8 +642,8 @@ fn entry_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRo
     ]
 }
 
-/// The campaign scope with no entries of its own: the scope drop-down, then a pane with the New
-/// entry form or the empty state, and the page's footer.
+/// The campaign scope with no entries of its own: the scope drop-down, then a pane with
+/// the open form or the empty state, and the page's footer.
 pub(super) fn empty_scope(
     root: &mut SplatRoot,
     _width: f32,
@@ -651,9 +651,8 @@ pub(super) fn empty_scope(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let (_, new_form) = root.app.library.forms();
-    let body = if new_form {
-        forms::new_entry(root, window, cx)
+    let body = if let Some(form) = forms::active(root, window, cx) {
+        form
     } else {
         kit::v_flex()
             .items_start()

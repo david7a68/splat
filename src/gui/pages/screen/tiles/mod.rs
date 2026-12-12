@@ -103,7 +103,7 @@ pub(super) fn footer<'f>(
 
 /// The view of tile `key` as the trackers name it: a press in the tile is asked in it, and only
 /// the tile shows why that act recorded nothing (`trackers::view::reason`).
-fn asked_in(key: &TabKey) -> crate::trackers::view::AskedIn {
+pub(super) fn asked_in(key: &TabKey) -> crate::trackers::view::AskedIn {
     crate::trackers::view::AskedIn::Tile {
         grid: key.grid().0.clone(),
         tile: key.local_name(),
@@ -124,7 +124,9 @@ fn trackers_footer<'f>(
 ) {
     use crate::trackers::view;
     let trackers = &root.app.trackers;
-    lines.tracker_answer(trackers, &asked_in(key));
+    if let Some(fault) = view::reason(trackers, &asked_in(key)) {
+        lines.answer(crate::design::outcome::FaultMessage::new(&fault));
+    }
     // The screen already places a tile's own result after the tile answers.
     // A second tile offering that action must not move it above a refusal.
     if owns

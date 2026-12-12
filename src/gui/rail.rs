@@ -148,27 +148,34 @@ fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
     let chosen = all.iter().position(|campaign| Some(campaign.id) == active);
     let ids: Vec<_> = all.iter().map(|campaign| campaign.id).collect();
     // Put the distinguishing folder first, where it stays visible in a narrow rail.
-    let mut names = std::collections::HashMap::new();
-    for campaign in all {
-        *names.entry(&campaign.name).or_insert(0) += 1;
+    let mut uses = std::collections::HashMap::new();
+    let labels = all.iter().map(|campaign| {
+        campaign
+            .path
+            .ancestors()
+            .map(move |prefix| (&campaign.name, campaign.path.strip_prefix(prefix).unwrap()))
+    });
+    for key in labels.clone().flatten() {
+        *uses.entry(key).or_insert(0) += 1;
     }
-    let options = all
+    let options: Vec<_> = all
         .iter()
-        .map(|campaign| {
-            let label = if names[&campaign.name] > 1 {
-                let folder = campaign
-                    .path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy();
-                format!("{folder} · {}", campaign.name)
-            } else {
-                campaign.name.clone()
+        .zip(labels)
+        .map(|(campaign, mut choices)| {
+            let label = match choices.find(|key| uses[key] == 1) {
+                Some((name, suffix)) if !suffix.as_os_str().is_empty() => {
+                    format!("{} · {name}", suffix.display())
+                }
+                _ => campaign.name.clone(),
             };
             (campaign.id.to_string(), label)
         })
-        .chain((!all.is_empty()).then(|| ("none".into(), "No campaign".to_owned())));
-    let label = campaigns.switcher_label().to_owned();
+        .chain((!all.is_empty()).then(|| ("none".into(), "No campaign".to_owned())))
+        .collect();
+    let label = chosen.map_or_else(
+        || campaigns.switcher_label().to_owned(),
+        |i| options[i].1.clone(),
+    );
     let mut dropdown = kit::Dropdown::keyed(
         "active-campaign",
         format!("Active campaign: {label}"),
@@ -516,6 +523,8 @@ fn rail_status(
                     app.notes_give_way();
                     app.lookup.show_generated();
                 }
+            } else if word == crate::LIBRARY_DRAFT {
+                super::close::resume(root, CloseWork::Library);
             } else if let Some((page, tab)) = draft_page(word) {
                 if word == encounters::GROUP_DRAFT && app.encounters.group_open_in_plan() {
                     app.page = Page::Sessions;

@@ -1259,7 +1259,7 @@ thread_local! {
 #[path = "problems.rs"]
 mod problems;
 use problems::BrokenLinks;
-pub use problems::{IssueLines, IssueLinks, IssueRows};
+pub use problems::{IssueLines, IssueLinks, IssuePages, IssueRows};
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {

@@ -208,6 +208,18 @@ fn library_browse() {
         super::list::folder_last("Creature · CR 1 · Ashen Marches"),
         ("Creature · CR 1 · Ashen Marches", None)
     );
+
+    let mut empty = Shell::new("library-empty-scope", Seed::Campaign);
+    empty.click_through(&["id:active-campaign", "Hollow Keep"]);
+    library(&mut empty);
+    scope(&mut empty, "Campaign entries");
+    assert!(empty.shows_text("No entries of your own yet"));
+    empty.click_through(&["Packages", "Manage packages…"]);
+    empty.type_in("Package folder", "Sources/Weather");
+    empty.press("escape");
+    empty.click("Package draft");
+    empty.expect_bounds("Package folder", "the empty scope shows the package draft");
+    empty.capture("library-browse__06-empty-scope-package__1200x800");
 }
 
 #[test]
@@ -513,6 +525,18 @@ fn library_author_small() {
         let draft = app.library.new_entry_view(&app.campaigns).unwrap();
         assert_eq!(draft.name, "Ember cat");
     });
+    shell.press("escape");
+    scope(&mut shell, "Ashen Marches");
+    shell.click_through(&["Ash Exposure · Rule", "Edit Markdown", "Markdown editor"]);
+    shell.press("ctrl-end");
+    shell.type_text(DRAFT_WORDS);
+    shell.click_through(&["Read", "Entry draft"]);
+    shell.expect_bounds("Create entry", "the unfinished entry opens over Read");
+    shell.click("Library draft");
+    shell.expect_bounds("Markdown editor", "the Library draft opens its own editor");
+    assert!(shell.library_draft().contains(DRAFT_WORDS));
+    assert!(shell.read_app(|app| app.library.entry_draft()));
+    shell.capture("library-author__03-resumed-source__960x640");
 }
 
 /// The fixture package's folder.
@@ -906,8 +930,22 @@ fn library_file_fault() {
     reload(&mut shell);
     search(&mut shell, "Ash Exposure");
     open_row(&mut shell, "Ash Exposure · ");
-    shell.click("1 file needs fixing");
-    assert!(!names_starting("Ashen Marches · Creatures/Cinder Wolf.md: ").is_empty());
+    // The unreadable wolf leaves Bridge Ambush without a creature. Both files
+    // need fixing. Select the package file by name, independent of row order.
+    shell.click("2 files need fixing");
+    let issue = crate::gui::kit::probe::first_name(|name| {
+        name.starts_with("Ashen Marches · Creatures/Cinder Wolf.md: ")
+    })
+    .expect("the issue names the owner of the unreadable file");
+    let target = shell.expect_unclipped(&issue);
+    assert!(
+        (0..5).any(|_| {
+            shell.press("tab");
+            crate::gui::kit::probe::focused()
+                .is_some_and(|(focus, _)| target.contains(&focus.center()))
+        }),
+        "Tab reaches the wolf alongside the dependent encounter"
+    );
     shell.press("enter");
     assert_eq!(
         shell.read_app(|app| app.library.open_file()),
@@ -922,6 +960,48 @@ fn library_file_fault() {
     assert_eq!(
         shell.read_app(|app| app.library.open_name().map(str::to_owned)),
         Some("Cinder Wolf".to_owned())
+    );
+
+    // A broken package can have many more files than fit in a popover. Walk a full
+    // page, step back and reach the last file without switching to the pointer.
+    let folder = package_folder(&mut shell);
+    for n in 0..11 {
+        std::fs::write(folder.join(format!("Creatures/Fault {n:02}.md")), [0xff]).unwrap();
+    }
+    reload(&mut shell);
+    search(&mut shell, "Ash Exposure");
+    shell.click("11 files need fixing");
+    let page = || names_starting("Creatures/Fault ");
+    let first = page();
+    assert_eq!(first.len(), 5, "only the first page builds links");
+    shell.expect_unclipped("Next");
+    shell.capture("library-file-fault__02-first-page__1200x800");
+    shell.press("up enter");
+    let second = page();
+    assert_eq!(second.len(), 5);
+    shell.press("up space");
+    assert_eq!(page(), first);
+    shell.press("down enter enter");
+    let last = page();
+    assert_eq!(last.len(), 1);
+    assert_eq!(
+        first
+            .iter()
+            .chain(&second)
+            .chain(&last)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        11,
+        "all eleven faults appeared exactly once"
+    );
+    shell.press("down");
+    shell.expect_unclipped(&last[0]);
+    shell.capture("library-file-fault__03-last-page__1200x800");
+    shell.press("enter");
+    let (file, _) = last[0].split_once(':').unwrap();
+    assert_eq!(
+        shell.read_app(|app| app.library.open_file()),
+        Some(folder.join(file))
     );
 }
 

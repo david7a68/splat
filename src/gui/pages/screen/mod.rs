@@ -1107,13 +1107,20 @@ fn tracker_result(
     cx: &mut Context<SplatRoot>,
 ) -> Vec<tile::PageLine> {
     use crate::design::outcome::{Messages, PaneFrame};
-    use crate::trackers::view::{self, AskedIn};
+    use crate::trackers::view;
 
-    // The tile that asked: Ctrl+Z in it presses this result's Undo.
-    let scope = match &from {
-        AskedIn::Tile { grid, tile } => tile::scope_of(grid, tile),
-        _ => return Vec::new(),
-    };
+    // The action belongs to one tab. Only its visible tile owns the shortcut.
+    // With the tab hidden the Undo button remains available in the footer.
+    let scope = root
+        .pages
+        .screen
+        .loaded
+        .iter()
+        .flat_map(|loaded| loaded.tiles.values())
+        .filter_map(|tile| tile.presented.as_ref())
+        .find(|shown| shown.is_current(root) && tiles::asked_in(shown.key()) == from)
+        .map(|shown| tile::scope(shown.key()))
+        .unwrap_or_else(|| kit::UndoScope::new("screen-hidden-tracker"));
 
     let frame = PaneFrame::new();
     let Some(line) = view::kept(&frame, &root.app.trackers, view::Room::Short) else {

@@ -449,12 +449,26 @@ fn class_rows(entry: &Entry) -> usize {
 /// comments, a stat's `unit`, a class's subclass). A change that Splat cannot make in place
 /// is refused with the reason, and nothing is written.
 pub fn edited_note(baseline: &str, saved: &Form, form: &Form) -> Result<String, String> {
-    let values = form.check()?;
     // The note as Splat reads it, so a save writes `\n` lines and no byte-order mark.
     let text = plain(baseline);
-    let original = Entry::parse("note.md", &text)?;
-    let mut changes: Vec<in_place::Change> = Vec::new();
+    let (original, changes) = edit_plan(&text, saved, form)?;
+    if changes.is_empty() {
+        return Ok(baseline.to_owned());
+    }
+    in_place::patch(&text, &original, &changes)
+}
+
+/// Save and Undo use the same paths, including the second level in a class row
+/// and the whole mapping when a stat is cleared.
+fn edit_plan(
+    text: &str,
+    saved: &Form,
+    form: &Form,
+) -> Result<(Entry, Vec<in_place::Change>), String> {
     use in_place::Step::{First, Key};
+    let values = form.check()?;
+    let original = Entry::parse("note.md", text)?;
+    let mut changes = Vec::new();
     if saved.name.trim() != form.name.trim() {
         changes.push((vec![Key("splat_name")], Some(values.name.as_str().into())));
     }
@@ -510,10 +524,7 @@ pub fn edited_note(baseline: &str, saved: &Form, form: &Form) -> Result<String, 
             Some(values.guest.into()),
         ));
     }
-    if changes.is_empty() {
-        return Ok(baseline.to_owned());
-    }
-    in_place::patch(&text, &original, &changes)
+    Ok((original, changes))
 }
 
 /// Changes to values of a note's data, each made on its own line(s), so every other byte stays.
@@ -522,6 +533,7 @@ pub fn edited_note(baseline: &str, saved: &Form, form: &Form) -> Result<String, 
 /// hold exactly the original values with the changes, or nothing is returned.
 mod in_place {
     use super::{Entry, Mapping, Value};
+    use std::ops::Range;
 
     /// A step of a path into a field: a key of a mapping, or the first row of a list.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -557,11 +569,32 @@ mod in_place {
         owner: Option<usize>,
     }
 
+    type Target = (Vec<Step>, String);
+
+    /// What the edit would replace, including comments and unshown properties.
+    /// Byte offsets may move when an unrelated part of the note changes.
+    pub fn targets(
+        text: &str,
+        saved: &super::Form,
+        form: &super::Form,
+    ) -> Result<Vec<Target>, String> {
+        let text = super::plain(text);
+        let (_, changes) = super::edit_plan(&text, saved, form)?;
+        changes
+            .into_iter()
+            .map(|(path, value)| {
+                let (range, _) = change(&text, &path, value.as_ref())?;
+                Ok((path, text[range].to_owned()))
+            })
+            .collect()
+    }
+
     pub fn patch(text: &str, original: &Entry, changes: &[Change]) -> Result<String, String> {
         let mut after = text.to_owned();
         let mut expected = (*original.fields).clone();
         for (path, value) in changes {
-            after = change(&after, path, value.as_ref())?;
+            let (range, replacement) = change(&after, path, value.as_ref())?;
+            after.replace_range(range, &replacement);
             set(&mut expected, path, value.clone())?;
         }
         let read = Entry::parse(&original.path, &after).map_err(|_| CANNOT.to_owned())?;
@@ -812,8 +845,12 @@ mod in_place {
             .ok_or_else(|| CANNOT.to_owned())
     }
 
-    /// The note with one change made in place.
-    fn change(text: &str, path: &[Step], value: Option<&Value>) -> Result<String, String> {
+    /// One replacement in the note, from the first byte it will change to the last.
+    fn change(
+        text: &str,
+        path: &[Step],
+        value: Option<&Value>,
+    ) -> Result<(Range<usize>, String), String> {
         let (lines, path) = data(text, path)?;
         if path.is_empty() {
             return Err(CANNOT.into());
@@ -828,9 +865,6 @@ mod in_place {
         // The data's end: where a line after its last one would start.
         let end = lines.last().map_or(0, |line| line.start + line.len);
         let at_line = |at: usize| lines.get(at).map_or(end, |line| line.start);
-        let splice = |from: usize, to: usize, with: &str| {
-            format!("{}{with}{}", &text[..at_line(from)], &text[at_line(to)..])
-        };
         for (n, step) in path.iter().enumerate() {
             let last = n + 1 == path.len();
             let Step::Key(name) = step else {
@@ -857,7 +891,7 @@ mod in_place {
                         if !own_line {
                             return Err(CANNOT.into());
                         }
-                        return Ok(splice(at, under.to, ""));
+                        return Ok((at_line(at)..at_line(under.to), String::new()));
                     };
                     let scalar = serde_yaml_ng::to_string(value).map_err(|e| e.to_string())?;
                     let scalar = scalar.trim_end();
@@ -866,17 +900,17 @@ mod in_place {
                         let line = &lines[at];
                         let from = line.start + line.prefix + range.start;
                         let to = line.start + line.prefix + range.end;
-                        return Ok(format!("{}{scalar}{}", &text[..from], &text[to..]));
+                        return Ok((from..to, scalar.to_owned()));
                     }
                     if !own_line {
                         return Err(CANNOT.into());
                     }
                     let lines_of = written(name, value, col, prefix(at))?;
-                    return Ok(splice(at, under.to, &lines_of));
+                    return Ok((at_line(at)..at_line(under.to), lines_of));
                 }
                 None => {
                     let Some(value) = value else {
-                        return Ok(text.to_owned());
+                        return Ok((0..0, String::new()));
                     };
                     // The rest of the path is new: one nested value under this block.
                     let mut nested = value.clone();
@@ -895,7 +929,8 @@ mod in_place {
                         .find(|at| content(lines[*at].words))
                         .unwrap_or(block.from.saturating_sub(1));
                     let lines_of = written(name, &nested, col, prefix(last_line))?;
-                    return Ok(splice(last_line + 1, last_line + 1, &lines_of));
+                    let at = at_line(last_line + 1);
+                    return Ok((at..at, lines_of));
                 }
             }
         }
@@ -1198,32 +1233,34 @@ impl Draft {
     /// Carry only the DM's edits to the reloaded form. If the same field changed
     /// outside Splat, keep the old baseline so Save cannot replace that change.
     fn restore(&mut self, mut prior: Draft) {
-        let separate = [Field::Name]
+        let fields = [Field::Name, Field::Level, Field::Class]
             .into_iter()
             .chain(STATS.map(|(_, field)| field));
-        let edited = |field| prior.form.value(field) != prior.saved.value(field);
-        let outside = |field| self.saved.value(field) != prior.saved.value(field);
-        // Class and level can both write the same class row.
-        let class = [Field::Level, Field::Class];
-        if (class.into_iter().any(edited) && class.into_iter().any(outside))
-            || separate
-                .clone()
-                .any(|field| edited(field) && outside(field))
-        {
-            prior.error = None;
-            prior.prompt = Prompt::Changed(
-                "The note changed the same values. Copy your edits before discarding this draft."
-                    .into(),
-            );
-            *self = prior;
-            return;
-        }
-        for field in separate.chain(class).filter(|&field| edited(field)) {
-            self.form.set(field, prior.form.value(field));
+        for field in fields {
+            if prior.form.value(field) != prior.saved.value(field) {
+                self.form.set(field, prior.form.value(field));
+            }
         }
         if prior.form.guest != prior.saved.guest {
             self.form.guest = prior.form.guest;
         }
+        let (Some((_, _, old)), Some((_, _, now))) = (&prior.of, &self.of) else {
+            return;
+        };
+        if old == now {
+            return;
+        }
+        if let Ok(before) = in_place::targets(old, &prior.saved, &prior.form)
+            && let Ok(after) = in_place::targets(now, &self.saved, &self.form)
+            && before == after
+        {
+            return;
+        }
+        prior.error = None;
+        prior.prompt = Prompt::Changed(
+            "Splat cannot combine these changes safely. Copy your edits before discarding this draft.".into(),
+        );
+        *self = prior;
     }
 }
 

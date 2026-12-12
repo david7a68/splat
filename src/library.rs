@@ -898,7 +898,11 @@ impl Library {
     }
 
     pub fn refocus_draft(&mut self) {
-        self.focus_markdown = true;
+        if self.dirty() {
+            self.form = Form::Closed;
+            self.set_source(true);
+            self.focus_markdown = true;
+        }
     }
     fn register_copy(&mut self, campaigns: &mut Campaigns) -> Result<(), String> {
         let source = self
@@ -1588,6 +1592,10 @@ impl Library {
             )));
             return;
         };
+        // A repair that was still loading must not displace this later request.
+        if self.pending_repair.take().is_some() {
+            self.repair_link = None;
+        }
         self.pending_entry = Some(PendingEntry::Read { campaign, file });
     }
 
@@ -1979,6 +1987,15 @@ impl Library {
                             self.loaded = Some(l);
                             // The open note, in the new notes' layout.
                             self.reopen(reselected);
+                            // Try again can make the file readable. Follow it out of
+                            // Cannot be read before the list chooses a different file.
+                            if self.section == Section::Unreadable
+                                && let Some(at) = reselected
+                                && self.open_note().is_some_and(|note| note.entry.is_some())
+                                && self.form == Form::Closed
+                            {
+                                self.open_entry(at);
+                            }
                             self.invalidate();
                         }
                         Err(e) => self.error = Some(e.into()),
@@ -4786,6 +4803,27 @@ mod tests {
         assert_eq!(ready.selected_row, Some(0));
         assert_eq!(ready.list_move, None);
         assert!(library.take_restore_list().is_none());
+
+        // A later Lookup press during a reload replaces a repair, even for two
+        // packages with the same relative path.
+        let loaded = library.loaded.take().unwrap();
+        let first = &loaded.notes[0];
+        let entry = first.entry.as_ref().unwrap();
+        let file = crate::lookup::EntryFile {
+            folder: crate::lookup::Folder::from(&first.owner.key()),
+            path: first.path.clone(),
+            id: entry.id,
+            heading: None,
+        };
+        library.repair_file_link(PathBuf::from("Second/Rule.md"), None);
+        let (tx, rx) = mpsc::channel();
+        library.pending = Some(rx);
+        library.stale = false;
+        library.read_from_lookup(Some(file), entry, None);
+        tx.send(Ok(loaded)).unwrap();
+        library.begin(&StateContext::new(), &mut Campaigns::default());
+        assert_eq!(library.selected(), Some(0));
+        assert!(!library.source_open());
     }
 
     #[test]

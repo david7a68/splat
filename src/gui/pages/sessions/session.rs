@@ -449,12 +449,13 @@ fn details(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                 ));
                 // The headings' items are made only while the menu is open.
                 menu.items_when_open(move || {
+                    let order = super::planner::HeadingOrder::new(&headings);
                     headings
                         .iter()
                         .enumerate()
                         .map(|(at, heading)| {
                             let (editor, start) = (editor.clone(), heading.text.start);
-                            kit::MenuItem::keyed(format!("heading-{at}"), heading.words.clone())
+                            kit::MenuItem::keyed(format!("heading-{at}"), order.label(at, heading))
                                 .on_click(move |_, window, cx| {
                                     editor.set_caret(start, window, cx);
                                     editor.focus(window, cx);

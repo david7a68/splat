@@ -195,7 +195,7 @@ impl Sessions {
 
     /// The destination for new events (`current`), by the map of ids: O(1) on a frame.
     pub fn gv_list_playing(&mut self) -> Option<Uuid> {
-        let to = self.events_to;
+        let to = self.destination();
         match to {
             Some(None) => return None,
             Some(Some(id)) if self.note_places().contains_key(&id) => return Some(id),
@@ -1174,7 +1174,7 @@ impl Sessions {
                 let destination = if audio_gone {
                     String::new()
                 } else {
-                    super::recording_destination(settings, retry.progress)
+                    super::recording_destination(settings, retry.audio)
                 };
                 let mut choice = choice(
                     "Continue processing",
@@ -1310,11 +1310,19 @@ impl Sessions {
                     (retry.path == path).then_some((alert.session, retry))
                 });
                 if let Some((session, retry)) = pending {
-                    retry.progress = crate::processing::transcript_progress(&path);
-                    if destination == super::recording_destination(settings, retry.progress)
+                    retry.audio = crate::processing::AudioPlan::read(&path);
+                    let approved = retry.audio;
+                    if destination == super::recording_destination(settings, approved)
                         && self.retry_blocked(&path, settings).is_none()
                     {
-                        self.process_recording(ctx, &path, settings, book, session, None);
+                        self.process_recording(
+                            ctx,
+                            (session, &path),
+                            settings,
+                            book,
+                            approved,
+                            None,
+                        );
                     }
                 }
             }
@@ -3257,7 +3265,7 @@ pub enum RecordingAct {
     RecordAgain,
     ChooseInput,
     CheckInput,
-    Process,
+    Process(String),
     OpenSettings(bool),
     Read(u8),
     AgainNotNow,
@@ -3581,9 +3589,7 @@ impl Sessions {
                         || stalled
                         || stopped_by_itself
                         || reason.is_some();
-                    let disclosure = super::recording_destination(
-                        settings, crate::processing::transcript_progress(&recording.path)
-                    );
+                    let disclosure = super::recording_destination(settings, recording.audio);
                     if destination_at == Some(index) {
                         destination = Some(disclosure.clone());
                     }
@@ -3591,8 +3597,8 @@ impl Sessions {
                         words: label,
                         kind: if quiet { Kind::Choice } else { Kind::Primary },
                         blocked: reason.clone(),
-                        hover: Some(disclosure),
-                        act: RecordingAct::Process,
+                        hover: Some(disclosure.clone()),
+                        act: RecordingAct::Process(disclosure),
                     });
                     if let Some(reason) = reason.as_ref().filter(|_| !live && self.job.is_none() && recording.path.exists()) {
                         let speech = crate::processing::host(&settings.in_use().speech_url);
@@ -3667,7 +3673,13 @@ impl Sessions {
                     live_line,
                     sentences,
                     views,
-                    process_again: recording.summary.then_some(reason),
+                    process_again: recording.summary.then(|| {
+                        reason.or_else(|| {
+                            (recording.audio != crate::processing::AudioPlan::TranscriptOnly).then(|| {
+                                "Restore the complete raw transcript before processing again.".to_owned()
+                            })
+                        })
+                    }),
                     delete_blocked: busy.then_some("This recording is in use."),
                     actions,
                     reason_link,
@@ -3727,16 +3739,37 @@ impl Sessions {
             }
             RecordingAct::ChooseInput => self.wants_recording_input = true,
             RecordingAct::CheckInput => self.wants_processing_settings = true,
-            RecordingAct::Process => {
+            RecordingAct::Process(destination) => {
                 self.confirm_again = None;
-                self.start_processing(ctx, &recording.path, settings, book, None);
+                if let Some(session) = session
+                    && destination == super::recording_destination(settings, recording.audio)
+                {
+                    self.process_recording(
+                        ctx,
+                        (session, path),
+                        settings,
+                        book,
+                        recording.audio,
+                        None,
+                    );
+                }
             }
             RecordingAct::AgainReplace => {
-                let replace = self
-                    .confirm_again
-                    .take()
-                    .filter(|replace| replace.recording() == recording.path);
-                self.start_processing(ctx, &recording.path, settings, book, replace);
+                if let Some(session) = session
+                    && let Some(replace) = self
+                        .confirm_again
+                        .take()
+                        .filter(|replace| replace.recording() == path)
+                {
+                    self.process_recording(
+                        ctx,
+                        (session, path),
+                        settings,
+                        book,
+                        crate::processing::AudioPlan::TranscriptOnly,
+                        Some(replace),
+                    );
+                }
             }
             RecordingAct::OpenSettings(key) => {
                 self.wants_processing_settings = true;
@@ -3948,8 +3981,7 @@ impl Sessions {
         // The words name what became of each file: what went, what stayed and why.
         let deleted = crate::sessions::delete_recording(&shown);
         if deleted.stopped.is_none() && matches!(path.try_exists(), Ok(false)) {
-            self.alerts
-                .retain(|alert| alert.retry.as_ref().is_none_or(|retry| retry.path != path));
+            self.clear_retry(&path);
         }
         self.say(deleted.tone(), deleted.words(), None);
         self.refresh_recordings();

@@ -3411,8 +3411,8 @@ fn the_world_draft_link_opens_its_reader() {
         assert_eq!(shell.lookup_entry_name().as_deref(), Some("Garrow Watch"));
         assert!(shell.lookup_open() && shell.has_target("Status"));
         assert!(shell.read_app(|app| app.lookup.reader.editing(watch, &campaign)));
-        shell.click("Close Lookup");
-        shell.type_in("Change Status", "Docked");
+        shell.click_through(&["Close Lookup", "Edit Reed Ferry"]);
+        shell.type_in("Status", "Docked");
         shell.click_through(&["Library", "World draft"]);
         shell.expect_unclipped("Reed Ferry · World");
         shell.expect_unclipped("Garrow Watch · Lookup");
