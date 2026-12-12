@@ -6620,6 +6620,7 @@ dependencies = [
  "keyring",
  "libc",
  "memchr",
+ "proc-macro2",
  "proptest",
  "proptest-state-machine",
  "pulldown-cmark",
