@@ -1264,7 +1264,10 @@ impl SessionPaths {
 enum Chunk {
     /// Words to read, with their lines that are lines of the note (`lines_at`).
     Words(String, Arc<[super::gpui_facade::LineAt]>),
-    Embed(usize),
+    Embed {
+        index: usize,
+        note: usize,
+    },
 }
 
 /// Read's words of the open note, prepared when the note's words, the content, the plan or the
@@ -1274,7 +1277,8 @@ pub(super) struct Prepared {
     /// The note has written words; otherwise Read says `Nothing written yet.`
     pub(super) written: bool,
     /// The plan's count line, in the tab layout, between the two parts.
-    pub(super) summary: Option<String>,
+    pub(super) summary: Option<(usize, String)>,
+    pub(super) version: crate::design::memo::Revised<()>,
     before: Vec<Chunk>,
     after: Vec<Chunk>,
     embeds: Vec<EmbedLine>,
@@ -1307,7 +1311,10 @@ fn chunks(text: &str, mark: Option<Mark>, note_at: &dyn Fn(usize) -> usize) -> V
                 }
                 part.clear();
                 places.clear();
-                out.push(Chunk::Embed(embed));
+                out.push(Chunk::Embed {
+                    index: embed,
+                    note: note_at(start),
+                });
             }
             None => {
                 if !line.trim().is_empty() {
@@ -1595,13 +1602,14 @@ impl Sessions {
                 Some((before, after)) => (
                     chunks(before, Some(mark), &from(0)),
                     chunks(after, Some(mark), &from(text.len() - after.len())),
-                    Some(words),
+                    Some((from(0)(before.len()), words)),
                 ),
                 None => (chunks(&text, Some(mark), &from(0)), Vec::new(), None),
             },
             None => (chunks(&text, mark, &from(0)), Vec::new(), None),
         };
         let prepared = Arc::new(Prepared {
+            version: crate::design::memo::Revised::new(()),
             written,
             summary,
             before,
@@ -1630,26 +1638,31 @@ impl Sessions {
                     words: words.clone(),
                     lines: Arc::clone(lines),
                 }),
-                Chunk::Embed(at) => match prepared.embeds.get(*at).map(|embed| &embed.shown) {
-                    Some(Shown::Words {
-                        from,
-                        file,
-                        label,
-                        words,
-                    }) => Some(ReadPart::Embed {
-                        from: from.clone(),
-                        file: file.clone(),
-                        label: label.clone(),
-                        words: words.clone(),
-                    }),
-                    Some(Shown::Gone(gone)) => Some(ReadPart::Gone(
-                        design::outcome::fault_words(gone).as_str().to_owned(),
-                    )),
-                    Some(Shown::Fault(fault)) => Some(ReadPart::Gone(
-                        design::outcome::fault_words(fault).as_str().to_owned(),
-                    )),
-                    None => None,
-                },
+                Chunk::Embed { index, note } => {
+                    match prepared.embeds.get(*index).map(|embed| &embed.shown) {
+                        Some(Shown::Words {
+                            from,
+                            file,
+                            label,
+                            words,
+                        }) => Some(ReadPart::Embed {
+                            note: *note,
+                            from: from.clone(),
+                            file: file.clone(),
+                            label: label.clone(),
+                            words: words.clone(),
+                        }),
+                        Some(Shown::Gone(gone)) => Some(ReadPart::Gone(
+                            *note,
+                            design::outcome::fault_words(gone).as_str().to_owned(),
+                        )),
+                        Some(Shown::Fault(fault)) => Some(ReadPart::Gone(
+                            *note,
+                            design::outcome::fault_words(fault).as_str().to_owned(),
+                        )),
+                        None => None,
+                    }
+                }
             })
             .collect()
     }
@@ -1840,7 +1853,7 @@ mod tests {
                     .into_iter()
                     .chain(view.after)
                     .map(|part| match part {
-                        ReadPart::Words { words, .. } | ReadPart::Gone(words) => words,
+                        ReadPart::Words { words, .. } | ReadPart::Gone(_, words) => words,
                         ReadPart::Embed { label, words, .. } => format!("{label}\n{words}"),
                     })
                     .collect::<Vec<_>>()

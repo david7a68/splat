@@ -344,6 +344,15 @@ fn controls_of(
                             )
                         })),
                 ),
+                Block::Section {
+                    fold: Some(fold), ..
+                } => Box::new(std::iter::once((
+                    at,
+                    fold.control,
+                    Act::of("fold", ()),
+                    None,
+                    false,
+                ))),
                 Block::Embed(embed) => {
                     // The same embed while it shows the same note, or the same warning.
                     let shows = match &embed.shown {

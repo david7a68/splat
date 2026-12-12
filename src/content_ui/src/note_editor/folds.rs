@@ -272,9 +272,28 @@ impl NoteFolds {
     /// reaches (`Fold::holds`: a caret that entered, a selection across it, a find's match, a
     /// jump's target) opens, at every depth. `len`: the words' length. True when one did.
     pub fn open_at(&mut self, range: Range<usize>, len: usize, window: &Range<usize>) -> bool {
+        self.open_where(window, |fold| fold.holds(range.clone(), len))
+    }
+
+    /// Open the sections containing Find matches or a jump. Visit each fold
+    /// once, even when a common word matches thousands of times.
+    pub fn open_points(
+        &mut self,
+        mut points: Vec<usize>,
+        len: usize,
+        window: &Range<usize>,
+    ) -> bool {
+        points.sort_unstable();
+        self.open_where(window, |fold| {
+            let first = points.partition_point(|at| *at < fold.body.start);
+            points.get(first).is_some_and(|at| fold.hides(*at, len))
+        })
+    }
+
+    fn open_where(&mut self, window: &Range<usize>, matches: impl Fn(&Fold) -> bool) -> bool {
         let before = self.folds.len();
         self.folds
-            .retain(|fold| !(fold.drawn_in(window) && fold.holds(range.clone(), len)));
+            .retain(|fold| !(fold.drawn_in(window) && matches(fold)));
         let opened = self.folds.len() != before;
         if opened {
             self.changed();
