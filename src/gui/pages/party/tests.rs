@@ -912,6 +912,10 @@ fn party_sync_editor() {
             item.contains(splat_party::party_bar::HpFrom::Sheet.words()),
             "its HP is the note's: {item}"
         );
+        assert!(
+            item.contains("Made by hand") && !item.contains("Sheets fetched"),
+            "a manual member has no linked sheet fetch time: {item}"
+        );
         let at = shell.bounds(&item).expect("its item").center();
         shell.update(move |_, window, cx| {
             window.dispatch_event(pointer::hover(at), cx);

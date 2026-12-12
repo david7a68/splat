@@ -114,7 +114,7 @@ impl ListRowData {
             if self.terms.is_empty() {
                 return None;
             }
-            let line = index.and_then(|index| index.world_match(self.position, &self.terms))?;
+            let line = index?.world_match(self.position, &self.terms, &self.kept)?;
             Some(match self.kept.as_str() {
                 "" => line,
                 kept => format!("{kept} · {line}"),

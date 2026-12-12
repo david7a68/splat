@@ -3600,7 +3600,7 @@ impl ContentIndex {
     }
 
     /// Why World found a note. A title needs no explanation and hidden markup stays hidden.
-    pub fn world_match(&self, position: usize, terms: &[String]) -> Option<String> {
+    pub fn world_match(&self, position: usize, terms: &[String], kept: &str) -> Option<String> {
         let item = &self.items[position];
         let matches = |words: &str| {
             let lower = words.to_lowercase();
@@ -3614,7 +3614,7 @@ impl ContentIndex {
                 return Some(format!("Alias · {alias}"));
             }
             if matches(&item.entry.path) {
-                return Some(format!("File · {}", item.entry.path));
+                return (kept != item.entry.path).then(|| format!("File · {}", item.entry.path));
             }
         }
         self.match_line(position, terms)

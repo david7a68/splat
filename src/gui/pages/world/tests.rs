@@ -1621,6 +1621,12 @@ fn world_escape_closes_a_picker() {
     );
     shell.reload_index(Some(rook));
     shell.update_app(|app| app.world_page.press_note(rook));
+    for folder in ["North", "South"] {
+        shell.expect_bounds(
+            &format!("Gate House · Locations/{folder}/Gate House.md"),
+            "the outline distinguishes places that share a name and filename",
+        );
+    }
     shell.click("Change Place");
     assert!(shell.read_app(|app| app.world_page.reader.picker_view().is_some()));
     shell.type_text("gate house");
@@ -1685,6 +1691,12 @@ fn world_escape_closes_a_picker() {
         assert!(chosen, "{typed} + Enter chooses a Wolf: {line}");
         shell.reload_index(Some(rook));
     }
+    shell.type_in("Search the world", "North");
+    shell.settle();
+    shell.expect_bounds(
+        "Gate House · Locations/North/Gate House.md",
+        "a matching folder appears once in the row",
+    );
     // The picker at the smallest window: its layer stays clear of the window's edge.
     let mut shell = world("world-escape", size(px(960.0), px(1080.0)));
     entry(

@@ -784,15 +784,32 @@ struct UnreadFault {
     file: Option<String>,
 }
 
-impl UnreadFault {
-    /// The fault, with its file's line (`Edit in Obsidian`, `Show file`) under `root`.
-    fn file_in(&self, root: &std::path::Path) -> design::outcome::FaultMessage<FooterPress> {
-        let message = design::outcome::FaultMessage::new(&self.fault);
-        match &self.file {
-            Some(path) => message.file(design::outcome::FileLine::new(root, path).edit().show()),
-            None => message,
+/// The encounter editor, group editor and Setup all offer the same repair links.
+fn unread_message<A>(
+    fault: &dyn design::outcome::Fault,
+    file: Option<(&std::path::Path, &str)>,
+) -> design::outcome::FaultMessage<A> {
+    let message = design::outcome::FaultMessage::new(fault);
+    match file {
+        Some((root, path)) => {
+            message.file(design::outcome::FileLine::new(root, path).edit().show())
         }
+        None => message,
     }
+}
+
+/// Show a group member or Setup roster fault with the same links as the editor.
+pub fn unread_row_message(
+    row: &RosterFault,
+    file: Option<&(std::path::PathBuf, String)>,
+) -> design::outcome::plain::PlainLine<design::outcome::NoPress> {
+    let fault = RowFault {
+        name: &row.name,
+        line: row.line,
+        problem: &row.problem,
+    };
+    let source = file.map(|(root, path)| (root.as_path(), path.as_str()));
+    unread_message(&fault, source).into_plain()
 }
 
 impl UnreadRows {
@@ -6734,7 +6751,8 @@ impl Encounters {
         // holds the file's line with its links.
         if let Some(unread) = unread {
             for fault in unread.faults() {
-                messages.outcome(fault.file_in(root));
+                let file = fault.file.as_deref().map(|path| (root, path));
+                messages.outcome(unread_message::<FooterPress>(&fault.fault, file));
             }
         }
     }
@@ -8471,6 +8489,15 @@ mod tests {
             problem: String::new(),
             before: 0,
         };
+        let scout = RosterFault {
+            problem: "The change was not read.".to_owned(),
+            ..row("iScout", 15)
+        };
+        assert_eq!(
+            unread_row_message(&scout, None).words,
+            scout.words(),
+            "keep the spelling of the member's name"
+        );
         // A flag read back from a saved copy has only its sentence: it follows the file or the
         // row, and no line is added, so each names its line once.
         let saved = |line: usize, message: &str| -> splat::content::layout::Flag {

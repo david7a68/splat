@@ -1277,6 +1277,13 @@ fn run_loot() {
     );
     assert_eq!(shell.page(), Page::Run);
     shell.capture("run-loot__04-item-in-lookup__1200x800");
+    let close = shell.expect_unclipped("Close run");
+    let undo = shell.expect_unclipped("id:run-undo");
+    let resume = shell.expect_unclipped("Continue fight");
+    assert!(
+        close.bottom() <= undo.top() && undo.top() == resume.top() && undo.right() <= resume.left(),
+        "give the ended title room beside Lookup: {close:?} {undo:?} {resume:?}"
+    );
 }
 
 /// The fixture's saved run, signed in, with the party's sheets read.

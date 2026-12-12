@@ -11,6 +11,8 @@ use uuid::Uuid;
 pub struct Glance {
     pub id: String,
     pub name: String,
+    /// A manual sheet has no fetch time, even in a party with linked sheets.
+    pub by_hand: bool,
     pub portrait: Option<PathBuf>,
     pub hp: Option<i64>,
     pub max_hp: Option<i64>,

@@ -278,9 +278,11 @@ pub(super) fn fields(
     if view.members.is_empty() && view.unread.is_empty() {
         column = column.child(reason("No members yet. Add creatures from the search."));
     }
-    for words in &view.unread {
-        column = column.child(kit::Message::new(kit::Tone::Warning, words.clone()).small());
-    }
+    column = column.children(super::unread_rows(
+        &key,
+        &view.unread,
+        view.unread_source.as_ref(),
+    ));
     for member in &view.members {
         column = column.child(member_row(root, at, member, cx));
     }

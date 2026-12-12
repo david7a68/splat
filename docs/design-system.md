@@ -2067,6 +2067,8 @@ count uses the same helper, words and size. Each flag's
 repair choice and file line start at its words. Put `Save selections` directly below the tabs,
 before notices, repairs and review. Its clean state says `Selections saved`. Beside Apply, say
 `Saving selections leaves these changes for review.` If Apply is blocked, show its reason there.
+Ask the DM to tick a change only when there is a checkbox. When every row is blocked, keep each
+reason and say `No changes are available to apply.`
 
 The Packages page scrolls as one page and keeps the scroll bar's lane whether or not the bar shows. The package list
 and the chosen package beside it are one task (`PaneColumns::shared_task`): the two columns are as tall as the taller
@@ -2610,7 +2612,7 @@ one spelling, the World type's normal form (`world::facets`), so `Missing` and `
 the list (a press, Open in World, New, a link, Back) shows the note's row (`WorldPage::take_reveal`): a filter that
 hides it takes the note's own values, or drops a fact the note lacks, and a muted line under the bar says so; its group
 opens; the row scrolls into view. While the search has words, a note row's second line holds the words around the match
-in the note's text after its fault or the file that tells two notes apart (`ListRowData::second_line`, read once for
+in the note's text after its fault or the campaign-relative path that tells two notes apart (`ListRowData::second_line`, read once for
 each drawn row), else its detail; the search's words are marked as in Lookup (`kit::marked`).
 
 A note row has selected fill only while its reader is open. Open questions, Things to check, creation and repair
@@ -3571,7 +3573,7 @@ save's `Roll`) are accent text with a quiet underline, at least 24 px each way. 
 
 ### Arrivals
 
-Only search shows until a name is typed; then the made-up creature form has two fixed field rows. The search field
+Only search shows until a name is typed. The made-up creature form has two rows with `S` between fields. The search field
 is as wide as the group block below it, so the panel has one right edge. In the form, `Count` and `Initiative` take
 one word column, so their fields start at one x, and `Side` starts where `HP` does. The form's reason line (`Type its
 HP. A creature made up here has no stat block.`) keeps its height when the reason goes, so Add and the groups below
@@ -3634,14 +3636,15 @@ a warning `small_message` (amber icon and bar, text-colour words) after the newe
 blank Initiative rolls; when the group's first member has no initiative bonus and its side has no initiative to join,
 Add and drop wait for a typed total, and the footer says so in the same form (`Mist Riders: The first member has no
 initiative bonus. Type a total.`). One value locks Add, its drop and Enter, and gives the footer's words (R35). Campaign → Packages opens repair.
-In the group editor, an unread Changes cell (`Changes “HP lots” not read. …`) is a warning `small_message`, as
-every unread value is, and its example line starts at the message words. `No members can join.` in the Encounters
+An unread member row in the group editor uses the same compact error as an unread row in Setup.
+Show the member's name, its base creature if different, the line number and the cause. Keep the
+repair example with the cause. Put the path, Edit in Obsidian and Show file under the last
+error for the same file. `No members can join.` in the Encounters
 list is a warning `message`, in the same form as the member faults above it.
 In the group editor, a missing member is one typed body fault (`BodyFault`): its warning, its help line under the
 words (`BodyFault::help`: `Choose a replacement, check the packages it uses, or remove this member.`), then
-`Campaign → Packages` as its repair, a bordered button whose frame starts at the warning text. An unread member is a
-typed fault message (`FaultMessage`) with its help lines (the cause's help, then what the row blocks) and its file
-line, each starting at the words. A fault's help lines come in the order they are given, before its repairs, file
+`Campaign → Packages` as its repair, a bordered button whose frame starts at the warning text.
+A fault's help lines come in the order they are given, before its repairs, file
 line and choices, in the full and the compact form. A compact fault with help keeps nothing beside its words: its
 file line and then its choices go on lines of their own under its help, at the words. Arrivals and the
 selected group in Encounters show each member fault with a bordered repair (`Campaign → Packages` or
@@ -4661,7 +4664,9 @@ initials stay and the HP state keeps its icon and colour without its word (the w
 accessible name). No item is ever cut off: when even that does not fit, the items that fit show whole, and a
 muted `N more` names the rest, with HP, in hover and its accessible name. `N more` takes keyboard focus, and
 focus shows the same list as hover. Hover shows the full name in `Strong`, then one fact to a muted `Small` line: HP, AC and DC, passive scores, conditions, and the
-source. Hover fill and the 2 px focus ring use `RADIUS_CONTROL`. Tab reaches each visible member and
+source. A manual member's final line says `Made by hand`. Only linked sheets show a fetch time.
+Keep the source of the current HP with the HP in either case.
+Hover fill and the 2 px focus ring use `RADIUS_CONTROL`. Tab reaches each visible member and
 shows the same facts as hover. Click, Enter or Space opens the member on [Party](#party).
 
 The source status (where the numbers come from) is measured by itself, after the items are fitted. It

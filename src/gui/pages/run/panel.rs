@@ -2429,7 +2429,7 @@ fn creature_form(
         .child(
             kit::flex_row()
                 .flex_wrap()
-                .gap(theme::M)
+                .gap(theme::S)
                 .child(field(
                     "run-creature-count",
                     first_label("Count"),
@@ -2466,7 +2466,7 @@ fn creature_form(
         )
         .child(
             kit::wrapping_row()
-                .gap(theme::M)
+                .gap(theme::S)
                 .child(field(
                     "run-creature-total",
                     first_label("Initiative"),

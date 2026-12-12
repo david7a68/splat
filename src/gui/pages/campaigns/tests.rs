@@ -1243,8 +1243,9 @@ fn packages_review_and_apply() {
             .exists()
     );
     assert!(active.path.join(KEPT).exists());
-    let (rows, ..) = review(&mut shell);
+    let (rows, _, refusal) = review(&mut shell);
     assert_eq!(rows.len(), 1, "the blocked change stays to review");
+    assert_eq!(refusal, Some("No changes are available to apply."));
     assert_eq!(
         shell.read_app(|app| app.campaign_content.review_detail()),
         Some("1 to review".to_owned())

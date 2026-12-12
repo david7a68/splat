@@ -719,12 +719,16 @@ fn notice_width(run: &Run, width: Pixels, window: &Window) -> (Pixels, bool) {
     (notice + theme::S, state)
 }
 
-/// Undo's words for `room` and whether it shows its key letter (`undo`'s rule).
-fn undo_words(run: &Run, room: Pixels, window: &Window) -> (String, bool) {
+/// Keep the target of Undo. Drop the shortcut before shortening the label.
+pub(super) fn undo_words(run: &Run, room: Pixels, window: &Window) -> (String, bool) {
     let label = run.undo_label();
-    let keys = !run.lookup_open;
-    if undo_width(window, &label, keys) <= room {
-        (label, keys)
+    let shortcut = if run.ended() {
+        Some(kit::undo_key::KEY)
+    } else {
+        (!run.lookup_open).then_some("U")
+    };
+    if measure::button_width(window, &label, true, shortcut) <= room {
+        (label, shortcut.is_some())
     } else if undo_width(window, &label, false) <= room {
         (label, false)
     } else {

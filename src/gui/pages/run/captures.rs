@@ -852,6 +852,11 @@ fn run_add_creature() {
         clear_of_bar(&mut shell, name);
     }
     shell.capture("run-add-creature__02-arrivals-made-up-needs-hp__960x640");
+    assert_eq!(
+        shell.expect_unclipped("New creature AC").top(),
+        shell.expect_unclipped("New creature count").top(),
+        "Count, HP and AC fit in the first row"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------

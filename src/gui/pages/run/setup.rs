@@ -250,14 +250,11 @@ fn roll_npcs(
 
 /// Each unread roster row's fault, with the file's line (`roster_faults`).
 fn roster_faults(run: &Run) -> Vec<AnyElement> {
-    run.roster_faults
-        .iter()
-        .map(|fault| {
-            kit::Message::new(kit::Tone::Error, fault.words())
-                .small()
-                .into_any_element()
-        })
-        .collect()
+    super::super::encounters::unread_rows(
+        "run-setup",
+        &run.roster_faults,
+        run.roster_source.as_ref(),
+    )
 }
 
 /// The rows, under their `INITIATIVE` label.
