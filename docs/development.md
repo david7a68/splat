@@ -297,8 +297,8 @@ fn library_browse() {
 - `display_frame(time)` advances the test clock and sends one platform display signal. A callback
   queued by a callback waits for the next signal. `close_window()` presses the platform close button
   and returns whether the window closed. A draft can veto the close.
-- `screen_reader()` starts accessibility for that window. `accessibility_tree()` reads GPUI's
-  AccessKit nodes, including their roles, labels and states.
+- `screen_reader()` starts accessibility for that window. Use `accessible(role, label)` to check
+  a control and read its state, or `accessibility_tree()` to read all of GPUI's AccessKit nodes.
 - `outside_change(bytes)` is the one way a test lands an outside change of the DM screen's file: the
   bytes go in, the page's follower is brought to the wake it asked for on its own clock (a page that
   forgot to ask fails there), and one pass of the frame logic takes it, with no sleep, no other part's
@@ -318,7 +318,8 @@ fn library_browse() {
 - `frame_cost(frames)` gives the mean time of a quiet frame (`gui::tests::frame_cost_report`).
 - A control's harness names are its words, its accessible name when `.name(..)` says more (`Button`,
   `Link`), and `id:<element id>`: `shell.click("Undo remove Ash")` or `shell.click("id:…")`. Use
-  `kit::target(element, name)` to name a pressable element that is not a kit part. GPUI's
+  `kit::named_target(element, role, label)` for a custom control. `kit::target(element, test_name)`
+  adds a test alias only. A click by name cannot prove that the control has an accessible label. GPUI's
   `debug_selector` bounds cannot be read from a headless window, so the harness needs these targets.
 - `texts()` reads the page: the words each text part painted in the last frame (`kit::text`, messages,
   Markdown paragraphs, table and stat block cells, links, roll numbers, tile titles), in paint order, with

@@ -691,14 +691,7 @@ fn the_kit_parts_work() {
     });
     shell.screen_reader();
     let packages_selected = |shell: &mut Shell| {
-        let tree = shell.accessibility_tree();
-        tree["nodes"]
-            .as_object()
-            .unwrap()
-            .values()
-            .map(|node| &node["aria"])
-            .find(|aria| aria["label"] == "Packages" && aria["role"] == "Tab")
-            .expect("the screen reader has the Packages tab")["selected"]
+        shell.accessible("Tab", "Packages")["selected"]
             .as_bool()
             .unwrap()
     };

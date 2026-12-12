@@ -310,7 +310,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Markdown (`markdown`) | `markdown(id, source)` / `Markdown::new(id, source)` | Every Markdown document. See [Reader parts](#reader-parts) |
 | Nav (`nav`) | `NavItem::new(..).detail(..).selected(bool).on_click(f)`, `NavToggle::new(..).hint(..).on_click(f)` | The rail only: icon and word, an accent bar when selected. A toggle (Lookup, panels) has its own `Open` word, so it is not read as the current page. Its accessible name is its word alone, and open is its expanded state |
 | Tooltip (`tooltip`) | `.with_tooltip(words)` on an element with an id (`WithTooltip`), `tooltip::tip(words)` | Hints and blocked reasons |
-| Target | `kit::target(element, name)` | Name your own pressable element for the harness |
+| Target | `kit::named_target(element, role, label)`, `kit::target(element, test_name)` | Give a custom control a role and a label the harness can also find. Use `target` only for test names, such as ids or layout markers. |
 
 ### Menus, drop-downs and choices
 

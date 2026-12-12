@@ -25,7 +25,7 @@ use crate::trackers::view::{
 use crate::trackers::{TrackerFault, Trackers};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    ScrollHandle, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -590,7 +590,6 @@ pub(crate) fn section_heading(
         .rounded(crate::gui::theme::RADIUS_CONTROL)
         .cursor_pointer()
         .hover(|s| s.bg(c.hover))
-        .aria_label(SharedString::from(title.to_owned()))
         .aria_expanded(open)
         .child(kit::icon(
             if open { icons::DOWN } else { icons::NEXT },
@@ -599,7 +598,7 @@ pub(crate) fn section_heading(
         ))
         .child(kit::label(title.to_owned(), count))
         .on_click(on_click);
-    let heading = kit::target(heading, title.to_owned());
+    let heading = kit::named_target(heading, gpui::Role::Button, title.to_owned());
     kit::target(heading, kit::button::element_name(&id))
 }
 

@@ -88,7 +88,9 @@ fn list_and_sheet() {
     );
     // Issue 1119: the compare headings' whole names are their names, and the row the keys reach
     // names each value with its whole name; no hover is needed.
+    shell.screen_reader();
     for whole in ["Passive Perception", "Passive Insight", "Spell save DC"] {
+        shell.accessible("Label", whole);
         assert!(
             crate::gui::kit::probe::names()
                 .iter()
@@ -864,8 +866,7 @@ fn party_sync_editor() {
     assert_eq!(shell.read(|root| root.pages.party.page), 5);
     // The chosen page in the menu: the trigger's name (its accessible name) says it, and the
     // menu item's checked value, which kit::MenuItem makes both its painted mark and its
-    // accessible state from, is Background's alone. The accessibility tree itself is not
-    // tested: the headless window builds none.
+    // accessible state from, is Background's alone.
     let more = shell.expect_bounds(
         "More sheet pages, Background chosen",
         "the trigger names the chosen page",

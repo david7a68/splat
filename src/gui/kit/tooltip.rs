@@ -84,6 +84,7 @@ pub fn on_focus(
     let focused = focus.is_focused(window);
     let shown = words.clone();
     super::focus::tab_stop(element, focus, ring, window, cx)
+        .role(gpui::Role::Label)
         .aria_label(words.clone())
         .with_tooltip(words)
         .when(focused, move |element| {
