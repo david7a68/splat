@@ -1738,7 +1738,8 @@ whole at minimum width. Its menu is as wide as the control, so it stays in the c
 a long package name wraps. An empty search or filter names its scope (`No entries match in Can use. Try fewer
 words, or search Everything.`), and quiet `Search Everything` starts the next line at the text edge: it keeps
 the words and filters. In Everything the sentence ends at `Try fewer words.` with no action. At narrow
-widths, scope and section share equal space above Search. While searching, use `Browse` as
+widths, scope and section share equal space above Search. Stack them when either would get
+less than 136 px. While searching, use `Browse` as
 the section picker's prompt or as the heading above the section list. In both layouts explain
 `Choosing a section clears the search.` While searching or reading About, no section is selected.
 In the narrow layout the package's About row follows Search and its help.
@@ -1784,7 +1785,8 @@ the page is at least `READER_MEASURE` wide. Align `New entry`, `Packages` and an
 link to the right. With no campaign open, follow the header with Library's purpose and one quiet
 action, `Add campaign` or `Choose a campaign`.
 
-The validation count gives the number of files to fix. Count a file once for any combination of
+Reload from disk in Campaign's Packages also checks the index that Library uses for link
+warnings. The validation count gives the number of files to fix. Count a file once for any combination of
 validation messages, broken links and duplicate identities. Count both files of a duplicate identity.
 Use the most severe fault's tone. Show the amber warning icon unless a file cannot be read.
 Then show the red error icon. A file is
@@ -5865,10 +5867,13 @@ Recordings' live row owns sound state, duration, input help and Stop recording, 
 starts with the time in every live state (`0:00 recorded · Hearing sound`, `0:00 recorded · Silent for over a
 minute`). Stop recording keeps the row's first slot while the recording is live: a stall or silence comes by
 itself, so its Record again and Check the input in Settings go after Stop, and Process comes last. Hide its
-header status only while the live row is on screen. If a conflict, a missing session folder or another view hides the
-row, keep Stop recording in the header and the live status visible. A stall uses the banner. If
-the session folder is missing, offer Stop without Record again. When Splat cannot verify the
-recording, tell the DM to check the moved Recordings folder, including hidden WAV files. A row
+header status only while the row for the live file is on screen. If a conflict, a move or another
+view hides that row, keep Stop recording in the header and the live status visible. A stall uses
+the banner. If the session folder or the live WAV is missing, offer Stop without Record again.
+When Splat cannot verify the recording, tell the DM to check the Recordings folder for moved
+or hidden WAV files. Keep this alert visible across pages. Showing another recording does
+not dismiss it. A recorder can keep writing after a move to another session. If the live file
+is missing, block Process and Delete on recordings until Stop. A row
 offering Record again owns recording on that tab and omits its repeated session name. Failed, Stopped and
 Cancelled stay in the session list until retry or dismissal. Failures and stops use error icon and colour;
 cancellation uses warning. Keep each stop/failure reason and last job step beside status, even after banner

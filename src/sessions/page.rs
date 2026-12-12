@@ -660,13 +660,34 @@ impl Default for TimedWords {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AlertKind {
+    Stopped,
+    Unverified,
+    Failed,
+    Cancelled,
+}
+
+impl AlertKind {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Stopped => "Recording stopped",
+            Self::Unverified => "Check recording",
+            Self::Failed => "Processing failed",
+            Self::Cancelled => PROCESSING_CANCELLED,
+        }
+    }
+
+    fn recording(self) -> bool {
+        matches!(self, Self::Stopped | Self::Unverified)
+    }
+}
+
 /// Something failed where the DM may not be looking. It stays until they dismiss it.
 struct Alert {
-    word: &'static str,
+    kind: AlertKind,
     words: String,
     session: Uuid,
-    /// The recording stopped, so one press can start it again.
-    can_record: bool,
     retry: Option<Retry>,
     /// The recorder's own words, for hover, when `words` puts them plainly.
     said: Option<String>,
@@ -703,6 +724,27 @@ struct Live {
     session: Uuid,
     label: String,
     recorder: Recorder,
+}
+
+/// A missing or unreadable file is not evidence that no sound was recorded.
+enum Recorded {
+    Audio,
+    Empty,
+    Unverified,
+}
+
+impl Recorded {
+    fn check(path: &Path) -> Self {
+        // Remove an empty WAV only while it still holds the bytes we read.
+        if crate::recording::Empty::check(path).is_some_and(crate::recording::Empty::remove) {
+            return Self::Empty;
+        }
+        match crate::recording::Layout::read(path) {
+            Ok(layout) if layout.data_length > 0 => Self::Audio,
+            Ok(_) => Self::Empty,
+            Err(_) => Self::Unverified,
+        }
+    }
 }
 
 /// Preparing the next session does not move a fight or a recording. Only a
@@ -2012,33 +2054,9 @@ impl Sessions {
         self.end_dropped();
         if let Some(live) = &mut self.live {
             live.recorder.poll();
-            if live.recorder.finishing() {
-                self.stop_recorder(true);
+            if live.recorder.finishing() || matches!(live.recorder.health(), Health::Stopped(_)) {
+                self.stop_recorder();
                 ctx.request_repaint_after(Duration::from_millis(50));
-            } else if let Health::Stopped(words) = live.recorder.health().clone() {
-                let label = live.label.clone();
-                let session = live.session;
-                let kept = if self.stop_recorder(false) {
-                    "What it captured is kept."
-                } else {
-                    "Nothing was captured."
-                };
-                self.raise(Alert {
-                    session,
-                    can_record: true,
-                    retry: None,
-                    word: "Recording stopped",
-                    words: match plain_recorder_words(&words) {
-                        Some(plain) => {
-                            format!("The recording of “{label}” stopped by itself: {plain}. {kept}")
-                        }
-                        None => format!(
-                            "The recording of “{label}” stopped by itself. {kept} The recorder said: {}.",
-                            words.trim_end_matches(['.', '!', '?'])
-                        ),
-                    },
-                    said: plain_recorder_words(&words).map(|_| recorder_said(&words)),
-                });
             } else {
                 ctx.request_repaint_after(Duration::from_secs(1));
             }
@@ -2153,10 +2171,24 @@ impl Sessions {
             && !self.folder_missing()
     }
 
+    // An older WAV, or the live file under a new name, has no Stop action.
+    fn live_row_here(&self, live: &Live) -> bool {
+        self.recording_row_here(live.session)
+            && self
+                .recordings
+                .iter()
+                .any(|row| row.path == live.recorder.path())
+    }
+
+    // An unverified file may have no row. Keep its warning on every page.
+    fn alert_row_here(&self, alert: &Alert) -> bool {
+        alert.kind != AlertKind::Unverified && self.recording_row_here(alert.session)
+    }
+
     fn stalled_elsewhere(&self) -> Option<&Live> {
         self.live.as_ref().filter(|live| {
-            !self.recording_row_here(live.session)
-                && matches!(live.recorder.health(), Health::Stalled | Health::Stopped(_))
+            matches!(live.recorder.health(), Health::Stalled | Health::Stopped(_))
+                && !self.live_row_here(live)
         })
     }
 
@@ -2212,13 +2244,13 @@ impl Sessions {
         if self.stalled_elsewhere().is_some() {
             return Some(usize::MAX);
         }
-        let visible = |alert: &&Alert| !self.recording_row_here(alert.session);
+        let visible = |alert: &&Alert| !self.alert_row_here(alert);
         self.alerts
             .iter()
             .enumerate()
             .find(|(_, alert)| {
                 visible(alert)
-                    && alert.can_record
+                    && alert.kind == AlertKind::Stopped
                     && (settings.input_missing()
                         || alert.missing_input()
                         || (self.live.is_none() && self.job.is_none()))
@@ -2407,10 +2439,9 @@ impl Sessions {
                 self.end_notice();
                 self.raise(Alert {
                     session,
-                    can_record: false,
                     retry: failed_recording.map(Retry::new),
                     said: None,
-                    word: PROCESSING_CANCELLED,
+                    kind: AlertKind::Cancelled,
                     words: format!("Processing cancelled. {}", processing::CONTINUE_ADVICE),
                 });
             }
@@ -2418,10 +2449,9 @@ impl Sessions {
                 self.end_notice();
                 self.raise(Alert {
                     session,
-                    can_record: false,
                     retry: failed_recording.map(Retry::new),
                     said: None,
-                    word: "Processing failed",
+                    kind: AlertKind::Failed,
                     words: format!("Processing “{label}” failed. What is done is kept. {error}"),
                 });
             }
@@ -3826,12 +3856,13 @@ impl Sessions {
 
     /// What failed, for the rail, until the DM dismisses it or tries again.
     pub fn alert_words(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.alerts.iter().map(|alert| alert.word)
+        self.alerts.iter().map(|alert| alert.kind.word())
     }
 
-    /// One alert of each kind, so that a later failure cannot hide a stopped recording.
+    /// Processing and recording each keep their latest alert.
     fn raise(&mut self, alert: Alert) {
-        self.alerts.retain(|old| old.can_record != alert.can_record);
+        self.alerts
+            .retain(|old| old.kind.recording() != alert.kind.recording());
         self.alerts.push(alert);
     }
 
@@ -4243,57 +4274,61 @@ impl Sessions {
         if let Some(live) = &mut self.live {
             live.recorder.restart_after_stop(None);
         }
-        self.stop_recorder(true);
+        self.stop_recorder();
         self.settle_words(ctx);
     }
 
-    /// Stop, and say what is true of the file. Returns whether it holds any audio.
-    fn stop_recorder(&mut self, tell: bool) -> bool {
+    /// Stop and check the finished file. A slow recorder finishes on a later poll.
+    fn stop_recorder(&mut self) {
         let Some(mut live) = self.live.take() else {
-            return false;
-        };
-        let (session, label) = (live.session, live.label.clone());
-        let stopped = match live.recorder.health() {
-            Health::Stopped(words) => Some(format!(
-                "Stopped by itself: {}.",
-                words.trim_end_matches(['.', '!', '?'])
-            )),
-            _ => None,
+            return;
         };
         let Some(finished) = live.recorder.try_stop() else {
             self.live = Some(live);
-            return false;
+            return;
         };
+        let Live {
+            session,
+            label,
+            recorder,
+        } = live;
         let path = finished.path;
-        if let Some(words) = stopped {
-            owned::write(Owned::RecordingState { recording: &path }, words.as_bytes()).ok();
-        }
-        // An empty file is not a recording, and it must not look like one. It goes only while
-        // it holds the bytes this check read (`recording::Empty`): audio that a sync puts at
-        // the path after the check stays.
-        let audio = |path: &Path| {
-            crate::recording::Layout::read(path).is_ok_and(|layout| layout.data_length > 0)
-        };
-        let has_audio = match crate::recording::Empty::check(&path) {
-            Some(empty) => !empty.remove() && audio(&path),
-            None => audio(&path),
-        };
-        if tell && has_audio {
+        let recorded = Recorded::check(&path);
+        if matches!(recorded, Recorded::Unverified) {
+            self.raise(Alert {
+                kind: AlertKind::Unverified,
+                words: format!("Splat could not verify the recording of “{label}”. Please check the Recordings folder for moved or hidden WAV files."),
+                session,
+                retry: None,
+                said: None,
+            });
+        } else if let Health::Stopped(words) = recorder.health() {
+            let reason = words.trim_end_matches(['.', '!', '?']);
+            let state = format!("Stopped by itself: {reason}.");
+            owned::write(Owned::RecordingState { recording: &path }, state.as_bytes()).ok();
+            let kept = if matches!(recorded, Recorded::Audio) {
+                "What it captured is kept."
+            } else {
+                "Nothing was captured."
+            };
+            let plain = plain_recorder_words(words);
+            self.raise(Alert {
+                kind: AlertKind::Stopped,
+                session,
+                retry: None,
+                words: match plain {
+                    Some(plain) => format!("The recording of “{label}” stopped by itself: {plain}. {kept}"),
+                    None => format!("The recording of “{label}” stopped by itself. {kept} The recorder said: {reason}."),
+                },
+                said: plain.map(|_| recorder_said(words)),
+            });
+        } else if matches!(recorded, Recorded::Audio) {
             self.saved_at = Some((path.clone(), crate::frame_clock::now()));
-            // The result is its recording's (`RecordingSaved`), not the page's one notice.
             self.saved.record(RecordingSaved {
                 owner: self.of_session(Some(session)),
                 path,
             });
-        } else if tell && self.folder_missing() {
-            self.say_arrived(
-                Tone::Warning,
-                format!(
-                    "Splat could not verify the recording of “{label}”. If you moved the session folder, check the Recordings folder there for WAV files, including hidden files."
-                ),
-                Some(session),
-            );
-        } else if tell {
+        } else {
             self.say(
                 Tone::Warning,
                 format!("Nothing was recorded for “{label}”."),
@@ -4306,15 +4341,13 @@ impl Sessions {
                 self.begin_recording(session, restart.tool, restart.input.as_deref())
         {
             self.raise(Alert {
-                word: "Recording stopped",
+                kind: AlertKind::Stopped,
                 words: format!("The recording did not start again. {error}"),
                 session,
-                can_record: true,
                 retry: None,
                 said: None,
             });
         }
-        has_audio
     }
 
     fn start_recording(
@@ -4362,7 +4395,7 @@ impl Sessions {
         self.end_notice();
         // A new recording answers an old failure of this session.
         self.alerts
-            .retain(|alert| !(alert.can_record && alert.session == session));
+            .retain(|alert| !(alert.kind.recording() && alert.session == session));
         // And it ends the session's last `Recording saved: …` (`RecordingSaved`).
         self.saved.owner_changed(&self.of_session(Some(session)));
         self.live = Some(Live {
@@ -4374,6 +4407,23 @@ impl Sessions {
         Ok(())
     }
 
+    /// A recorder can keep writing after a move, even into another session.
+    /// If its file is missing, wait for Stop before acting on any WAV.
+    fn recorder_may_write(&self, path: &Path) -> bool {
+        self.live.as_ref().is_some_and(|live| {
+            let current = live.recorder.path();
+            current == path || !current.is_file()
+        })
+    }
+
+    fn require_idle_recording(&mut self, path: &Path) -> bool {
+        if self.recorder_may_write(path) {
+            self.say(Tone::Warning, "Stop recording first.".to_owned(), None);
+            return false;
+        }
+        true
+    }
+
     fn processing_blocked(
         &self,
         recording: &Path,
@@ -4381,11 +4431,7 @@ impl Sessions {
     ) -> Option<String> {
         if !recording.exists() {
             Some("Audio removed. Restore the WAV file to process it.".to_owned())
-        } else if self
-            .live
-            .as_ref()
-            .is_some_and(|live| live.recorder.path() == recording)
-        {
+        } else if self.recorder_may_write(recording) {
             Some("Stop recording first.".to_owned())
         } else if self.job.is_some() {
             Some("One recording is processed at a time.".to_owned())
@@ -6510,11 +6556,10 @@ mod tests {
         );
         // The plain words still lead to Choose an input.
         let alert = Alert {
-            word: "Recording stopped",
+            kind: AlertKind::Stopped,
             words: "The recording of Session 1 stopped by itself: the microphone is no longer connected."
                 .to_owned(),
             session: Uuid::nil(),
-            can_record: true,
             retry: None,
             said: Some(recorder_said("no such device")),
         };

@@ -7,6 +7,7 @@
 use crate::CombatFolder;
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
+use crate::gui::theme::{Type, TypeFace};
 use crate::{CampaignTab, Page};
 
 fn campaign(name: &str) -> Shell {
@@ -2024,6 +2025,23 @@ fn list_formats_campaign() {
             shell.click_at(choices[at].center());
             assert!(shell.library_source_open());
             list_capture(shell, size, step);
+            // The selected link gets repair advice. The other keeps its warning.
+            let (selected, other) = if at == 0 { (14, 13) } else { (13, 14) };
+            let advice = format!("Line {selected}:");
+            assert!(shell.has_text(|s| s.starts_with(&advice) && s.contains("Replace the link")));
+            assert!(shell.shows_text(&format!("Line {other}: This link names no entry.")));
+            if size != "960x1080" {
+                // The narrowest view shows only the editor beside Lookup.
+                let lost = shell.target_starting("Lost Patrol · ");
+                assert!(lost.contains("2 broken links"), "{lost}");
+            }
+            if size == "1200x800" {
+                // Here the list has both filters above it, with no sections column.
+                for name in ["What the Library shows value", "Section value"] {
+                    let value = shell.expect_unclipped(name);
+                    assert_eq!(value.size.height, Type::Body.line_px(), "{name}");
+                }
+            }
             let draft = shell.library_draft();
             let row = draft
                 .lines()

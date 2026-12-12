@@ -379,6 +379,9 @@ fn save_bar(
                     let crate::gui::SplatRoot { app, ctx, .. } = root;
                     app.campaign_content
                         .reload_now(ctx, &app.campaigns, &reload);
+                    // A sync can remove a member while Splat keeps focus. Library
+                    // counts missing links with Lookup’s index.
+                    app.lookup.check_files();
                 })),
         );
     }

@@ -1421,6 +1421,49 @@ fn session_recording_states() {
     assert!(shell.has_text(|words| words.contains("check the Recordings folder")));
     assert!(!folder.exists());
     shell.capture("session-recording__42-folder-stopped__1200x800");
+
+    // A sync can rename just the live WAV. Its new row does not own the recorder.
+    let mut shell = Shell::new("session-recording-renamed", Seed::Campaign);
+    new_session_on_page(&mut shell, "Night watch");
+    shell.update_app(|app| app.processing.simulate_input("table.mic"));
+    shell.click_through(&["Record", "Start recording", "id:session-tabs-Recordings 1"]);
+    let file = session_file(&mut shell);
+    let session = shell.selected_session().unwrap();
+    let recordings = crate::sessions::list_recordings(file.parent().unwrap(), session);
+    assert_eq!(recordings.len(), 1);
+    let original = &recordings[0].path;
+    let renamed = original.with_file_name("table.wav");
+    let bytes = std::fs::read(original).unwrap();
+    std::fs::rename(original, &renamed).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.check_disk_now());
+    assert!(shell.read_app(|app| app.sessions.gv_recording_count() == 1));
+    shell.expect_unclipped("id:session-stop-recording");
+    assert!(shell.shows_text("Waiting for sound"));
+    shell.capture("session-recording__43-wav-renamed__1200x800");
+    shell.click(&format!("id:recording-menu-button-{}", renamed.display()));
+    shell.click("Delete…");
+    shell.expect_no_target(
+        "Delete recording",
+        "the recorder may still be writing to this file",
+    );
+    shell.press("escape");
+    shell.expect_bounds(
+        "Stop recording first.",
+        "the renamed WAV cannot be processed yet",
+    );
+    shell.update_and_notify(|root| root.app.sessions.simulate_recorder_health(Health::Stalled));
+    assert!(shell.has_text(|words| words.contains("stopped saving audio")));
+    shell.expect_no_target("Record again", "the live file is missing");
+    shell.capture("session-recording__44-wav-stalled__1200x800");
+    shell.click("World");
+    stop_with_keyboard(&mut shell);
+    assert!(!shell.read_app(|app| app.sessions.recording()));
+    assert!(shell.has_text(|words| words.contains("could not verify the recording")));
+    assert_eq!(std::fs::read(renamed).unwrap(), bytes);
+    shell.capture("session-recording__45-wav-in-world__1200x800");
+    shell.click("Session");
+    assert!(shell.has_text(|words| words.contains("could not verify the recording")));
+    shell.capture("session-recording__46-wav-stopped__1200x800");
 }
 
 #[test]

@@ -317,14 +317,18 @@ pub(super) fn entries_column(
                 Section::Characters => "Characters",
                 _ => label,
             });
+        // Stack the filters before a section name breaks mid-word beside Lookup.
+        let filter = || div().flex_1().min_w(px(136.0));
         column = column.child(
             kit::flex_row()
-                .gap(S)
+                .flex_wrap()
+                .gap_x(S)
+                .gap_y(XS)
                 .pb(XS)
-                .child(div().flex_1().min_w_0().child(scope_menu(root, cx)))
+                .child(filter().child(scope_menu(root, cx)))
                 .when(!sections.is_empty(), |line| {
                     line.child(
-                        div().flex_1().min_w_0().child(
+                        filter().child(
                             kit::Dropdown::new("library-section", "Section", labels, chosen)
                                 .placeholder(if list.searching { "Browse" } else { "Section" })
                                 .on_select(cx.listener(move |root, at: &usize, _, cx| {

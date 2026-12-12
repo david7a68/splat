@@ -2,8 +2,8 @@
 //! Actions shared with the rest of Sessions live in `page.rs`.
 use super::plan::Target;
 use super::{
-    DraftState, Form, Note, Plan, ProcessingSettings, RECORDED_CONTEXT, SessionAct, Sessions, Tab,
-    Template, View, form_reason,
+    AlertKind, DraftState, Form, Note, Plan, ProcessingSettings, RECORDED_CONTEXT, SessionAct,
+    Sessions, Tab, Template, View, form_reason,
 };
 use crate::design::CreateReasons as _;
 use crate::design::outcome::{PaneFrame, Press, plain};
@@ -429,7 +429,7 @@ impl Sessions {
                 .rev()
                 .find(|alert| alert.session == note.id)
                 .map(|alert| {
-                    let cancelled = alert.word == super::PROCESSING_CANCELLED;
+                    let cancelled = alert.kind == AlertKind::Cancelled;
                     let c = crate::design::colors();
                     super::RecordingStatus::one(crate::design::Status {
                         icon: if cancelled {
@@ -439,7 +439,7 @@ impl Sessions {
                         },
                         word: if cancelled {
                             "Cancelled"
-                        } else if alert.can_record {
+                        } else if alert.kind.recording() {
                             "Stopped"
                         } else {
                             "Failed"
@@ -692,7 +692,7 @@ impl Sessions {
             return RecordControl::None;
         }
         if let Some(live) = &self.live {
-            if self.recording_row_here(live.session) {
+            if self.live_row_here(live) {
                 return RecordControl::None;
             }
             let name = if Some(live.session) == self.selected {
@@ -733,7 +733,7 @@ impl Sessions {
             .as_ref()
             .filter(|live| Some(live.session) == self.selected)
         {
-            if self.recording_row_here(live.session) {
+            if self.live_row_here(live) {
                 return RecordLine::None;
             }
             let time = super::clock(live.recorder.seconds());
@@ -1064,10 +1064,7 @@ impl Sessions {
         let primary_owner = self.banner_primary_owner(settings, run_open);
         let stalled = self.stalled_elsewhere();
         if stalled.is_none()
-            && self
-                .alerts
-                .iter()
-                .all(|alert| self.recording_row_here(alert.session))
+            && self.alerts.iter().all(|alert| self.alert_row_here(alert))
             && !self.has_banner_notices()
         {
             return None;
@@ -1075,7 +1072,7 @@ impl Sessions {
         let mut messages = Vec::new();
         if let Some(live) = stalled {
             let mut choices = Vec::new();
-            let words = if self.folder_missing() {
+            let words = if self.folder_missing() || !live.recorder.path().is_file() {
                 format!(
                     "The recording of “{}” stopped saving audio. Stop recording and check the session folder.",
                     live.label
@@ -1113,13 +1110,13 @@ impl Sessions {
             });
         }
         for (index, alert) in self.alerts.iter().enumerate() {
-            if self.recording_row_here(alert.session) {
+            if self.alert_row_here(alert) {
                 continue;
             }
             let banner_primary = primary_owner == Some(index);
-            let missing_input =
-                alert.can_record && (settings.input_missing() || alert.missing_input());
-            let words = if alert.word == "Recording stopped" {
+            let missing_input = alert.kind == AlertKind::Stopped
+                && (settings.input_missing() || alert.missing_input());
+            let words = if alert.kind == AlertKind::Stopped {
                 let recovery = if self.folder_missing() {
                     "Check the session folder before recording again."
                 } else {
@@ -1140,7 +1137,8 @@ impl Sessions {
             };
             let here =
                 self.on_page && self.selected == Some(alert.session) && self.tab == Tab::Recordings;
-            let can_record = alert.can_record && self.live.is_none() && !self.folder_missing();
+            let can_record =
+                alert.kind == AlertKind::Stopped && self.live.is_none() && !self.folder_missing();
             #[derive(PartialEq)]
             enum Primary {
                 Input,
@@ -1368,10 +1366,9 @@ impl Sessions {
             }
             if let Err(error) = self.start_recording(settings, session) {
                 self.raise(super::Alert {
-                    word: "Recording stopped",
+                    kind: AlertKind::Stopped,
                     words: format!("The recording did not start again. {error}"),
                     session,
-                    can_record: true,
                     retry: None,
                     said: None,
                 });
@@ -3508,7 +3505,7 @@ impl Sessions {
                 .into_iter()
                 .filter_map(|(made, exists)| exists.then_some((made_index(made), made.word())))
                 .collect();
-                let busy = live || job_here;
+                let busy = self.recorder_may_write(&recording.path) || job_here;
                 let stopped_by_itself = stored
                     .as_ref()
                     .is_some_and(|words| words.starts_with("Stopped by itself:"));
@@ -3703,6 +3700,11 @@ impl Sessions {
         book: &mut Book,
         ctx: &StateContext,
     ) {
+        if matches!(act, RecordingAct::Delete | RecordingAct::ProcessAgain)
+            && !self.require_idle_recording(path)
+        {
+            return;
+        }
         let Some(recording) = self
             .recordings
             .iter()
@@ -3974,6 +3976,9 @@ impl Sessions {
             return;
         };
         let path = shown.path.clone();
+        if !self.require_idle_recording(&path) {
+            return;
+        }
         self.reading = None;
         if self.processed_recording.as_deref() == Some(path.as_path()) {
             self.processed_session = None;
