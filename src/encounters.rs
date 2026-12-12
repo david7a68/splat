@@ -3856,11 +3856,11 @@ pub struct Encounters {
     pub from_session: Option<Uuid>,
     /// A new encounter joins the session's plan when it is first saved.
     plan_on_save: bool,
-    pub saved_for_plan: Option<String>,
+    pub saved_for_plan: Option<Result<String, String>>,
     /// A group's old and new name, for the notes that link it.
     pub renamed_group: Option<(String, String)>,
-    /// The names linked in tonight's plan, for an open run.
-    pub planned_groups: Vec<String>,
+    /// The groups linked in tonight's plan, for an open run.
+    pub planned_groups: Vec<Uuid>,
     /// The open group draft goes back to the session's plan when it is saved.
     group_in_plan: bool,
     pub wants_session: Option<Uuid>,
@@ -4501,26 +4501,6 @@ impl Encounters {
     /// once for each.
     pub fn plan_revision(&self) -> Option<Uuid> {
         self.snapshot.as_ref().map(|snapshot| snapshot.revision)
-    }
-    /// Row 123: the names of the fights and the groups the plan can hold (`plan_fights`,
-    /// `plan_groups`), with no look at the runs.
-    pub fn plan_names(&self) -> (Vec<String>, Vec<String>) {
-        self.snapshot
-            .as_ref()
-            .map_or_else(Default::default, |snapshot| {
-                (
-                    snapshot
-                        .templates
-                        .iter()
-                        .map(|template| template.name.clone())
-                        .collect(),
-                    snapshot
-                        .plan_groups
-                        .iter()
-                        .map(|group| group.name.clone())
-                        .collect(),
-                )
-            })
     }
     /// The revision of the fights `plan_fights` lists: it changes with each new read of the
     /// encounters and each save of one, never on a quiet frame.
@@ -5463,7 +5443,10 @@ impl Encounters {
                 }
 
                 if std::mem::take(&mut self.plan_on_save) {
-                    self.saved_for_plan = Some(draft.name.clone());
+                    self.saved_for_plan = Some(splat_session_records::encounters::file_link(
+                        &draft.path,
+                        &draft.name,
+                    ));
                 }
                 if let (Some(s), Ok(entry)) =
                     (&mut self.snapshot, Entry::parse(&draft.path, &draft.source))
@@ -7853,12 +7836,25 @@ mod tests {
         assert!(held.page.saved, "the draft saved");
         held.release();
         assert_eq!(
-            held.page.plan_names().0,
+            held.page
+                .plan_kept()
+                .fights
+                .iter()
+                .map(|fight| fight.name.as_str())
+                .collect::<Vec<_>>(),
             ["Ambush at Dawn"],
             "the read begun before the save does not put the old name back"
         );
         held.settle();
-        assert_eq!(held.page.plan_names().0, ["Ambush at Dawn"]);
+        assert_eq!(
+            held.page
+                .plan_kept()
+                .fights
+                .iter()
+                .map(|fight| fight.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Ambush at Dawn"]
+        );
 
         // 2. A fight ended and closed before the first read lands is not offered to Resume.
         let (_dir, active) = temp_campaign(campaign);

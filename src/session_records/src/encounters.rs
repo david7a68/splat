@@ -2,6 +2,22 @@ use crate::encounter_run::SavedRunInfo;
 use splat_content::content::links::fold;
 use uuid::Uuid;
 
+/// A campaign file link. Keep the path stable when the display name changes.
+pub fn file_link(path: &str, name: &str) -> Result<String, String> {
+    if path.contains(['#', '|', '[', ']', '\n', '\r']) {
+        return Err(format!(
+            "A link to {name} would not lead to {path}. Move or rename the file without # | [ ], then add it."
+        ));
+    }
+    let target = path.strip_suffix(".md").unwrap_or(path);
+    let label = name
+        .split(|c: char| c.is_whitespace() || matches!(c, '|' | '[' | ']'))
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    Ok(format!("[[{target}|{label}]]"))
+}
+
 /// One encounter, as a session's plan offers it.
 pub struct PlanFight {
     /// Its unfinished run, by the encounter the run's save names.
@@ -112,7 +128,7 @@ impl PlanForm {
 
 /// What a plan link names: a fight or a group, by its place in the lists that `PlanNames` was
 /// made from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PlanTarget {
     Fight(usize),
     Group(usize),
@@ -132,17 +148,22 @@ struct Named {
     names: std::collections::HashMap<String, Vec<usize>>,
     paths: std::collections::HashMap<String, Vec<usize>>,
     ids: std::collections::HashMap<Uuid, Vec<usize>>,
-    id_of: Vec<Uuid>,
+    files: Vec<(String, String, Uuid)>,
 }
 
 impl Named {
     fn new<'a>(items: impl Iterator<Item = (&'a str, &'a str, Uuid)>) -> Self {
         let mut named = Self::default();
         for (at, (name, path, id)) in items.enumerate() {
+            named.files.push((name.to_owned(), path.to_owned(), id));
             named.names.entry(fold(name)).or_default().push(at);
-            named.paths.entry(bare_path(path)).or_default().push(at);
+            if let Some(stem) = path.strip_suffix(".md").and_then(|p| p.rsplit('/').next()) {
+                named.paths.entry(fold(stem)).or_default().push(at);
+            }
+            if !path.contains('#') {
+                named.paths.entry(bare_path(path)).or_default().push(at);
+            }
             named.ids.entry(id).or_default().push(at);
-            named.id_of.push(id);
         }
         named
     }
@@ -153,16 +174,22 @@ impl Named {
     /// order.
     fn named(&self, target: &str) -> Vec<usize> {
         let target = target.split('#').next().unwrap_or(target).trim();
-        let mut found: Vec<usize> = self
+        if let Ok(id) = Uuid::parse_str(target) {
+            return self.ids.get(&id).cloned().unwrap_or_default();
+        }
+        let ids: std::collections::HashSet<_> = self
             .names
             .get(&fold(target))
             .into_iter()
             .chain(self.paths.get(&bare_path(target)))
             .flatten()
-            .flat_map(|&at| self.ids[&self.id_of[at]].iter().copied())
+            .map(|&at| self.files[at].2)
+            .collect();
+        let mut found: Vec<_> = ids
+            .into_iter()
+            .flat_map(|id| self.ids[&id].iter().copied())
             .collect();
         found.sort_unstable();
-        found.dedup();
         found
     }
 }
@@ -192,7 +219,31 @@ impl PlanNames {
         }
     }
 
-    /// Whether the link target `name` names a fight (by its name or its path).
+    /// The label and file path for a target resolved against this list.
+    pub fn file(&self, target: PlanTarget) -> (&str, &str) {
+        let (name, path, _) = match target {
+            PlanTarget::Fight(at) => &self.fights.files[at],
+            PlanTarget::Group(at) => &self.groups.files[at],
+        };
+        (name, path)
+    }
+
+    /// Check the picker row against the current files, including every copy of the ID.
+    pub fn picked(&self, group: bool, id: Uuid, path: &str) -> Option<PlanTarget> {
+        let items = if group { &self.groups } else { &self.fights };
+        let &at = items
+            .ids
+            .get(&id)?
+            .iter()
+            .find(|&&at| items.files[at].1 == path)?;
+        Some(if group {
+            PlanTarget::Group(at)
+        } else {
+            PlanTarget::Fight(at)
+        })
+    }
+
+    /// Whether a target names a fight by ID, path or name.
     pub fn has_fight(&self, name: &str) -> bool {
         !self.fights.named(name).is_empty()
     }
@@ -213,10 +264,34 @@ impl PlanNames {
         )
     }
 
+    /// A run title is plain text. A source ID takes precedence even if the file is gone.
+    pub fn run_fight(&self, source: Option<Uuid>, title: &str) -> Option<usize> {
+        let id = if let Some(id) = source {
+            id
+        } else {
+            let [at] = self.fights.names.get(&fold(title))?.as_slice() else {
+                return None;
+            };
+            self.fights.files[*at].2
+        };
+        let [at] = self.fights.ids.get(&id)?.as_slice() else {
+            return None;
+        };
+        Some(*at)
+    }
+
+    /// The group for Arrivals, only when the link identifies a single group.
+    pub fn one_group(&self, target: &str) -> Option<Uuid> {
+        match self.resolve(target).one()? {
+            PlanTarget::Group(at) => Some(self.groups.files[*at].2),
+            PlanTarget::Fight(_) => None,
+        }
+    }
+
     /// The fight `name` names when it names exactly one: its id.
     pub fn one_fight(&self, name: &str) -> Option<Uuid> {
         match self.resolve(name).one()? {
-            PlanTarget::Fight(at) => Some(self.fights.id_of[*at]),
+            PlanTarget::Fight(at) => Some(self.fights.files[*at].2),
             PlanTarget::Group(_) => None,
         }
     }
@@ -350,7 +425,13 @@ impl PlannedIn {
         path: &str,
         names: &PlanNames,
     ) -> Option<String> {
-        let mut numbers: Vec<u32> = [name, path]
+        let id = fight.to_string();
+        let stem = path
+            .rsplit('/')
+            .next()
+            .unwrap_or(path)
+            .trim_end_matches(".md");
+        let mut numbers: Vec<u32> = [name, path, stem, &id]
             .into_iter()
             .filter(|target| names.one_fight(target) == Some(fight))
             .flat_map(|target| self.sessions_of(target, |lead| names.knows(lead)))

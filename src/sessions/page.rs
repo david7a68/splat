@@ -3,8 +3,8 @@
 use super::{
     Apply, DEFAULT_FOLDER, Draft, DraftState, Dropped, NewNote, Note, NoteUndo, Recording,
     Template, body_of, create_note, create_template, folder_setting, insert_in_note,
-    insert_in_plan, linked_names, list_recordings, list_templates, new_recording_path, parts_of,
-    plain_links, recording_title, rename_links, rename_links_in_file, save_folder, update_details,
+    insert_in_plan, list_recordings, list_templates, new_recording_path, parts_of, plain_links,
+    recording_title, rename_links, rename_links_in_file, save_folder, update_details,
     without_own_heading,
 };
 use crate::design::Color;
@@ -84,7 +84,7 @@ mod kept;
 mod plan;
 #[path = "plan_order.rs"]
 mod plan_order;
-pub use plan::FIGHT_SEARCH_FROM;
+pub use plan::{FIGHT_SEARCH_FROM, RoadFight};
 pub use plan_order::{Mover, PlanMove, RowId, RowOrder};
 
 const MOVE_FILES: &str = "Move files and save";
@@ -316,6 +316,7 @@ pub type GroupDiscardLine<'a> = dyn for<'f> Fn(&'f design::outcome::PaneFrame) -
 
 /// What the rest of the app tells this page about fights.
 pub struct Plan<'a> {
+    pub targets: std::sync::Arc<plan::Targets>,
     pub fights: &'a [PlanFight],
     /// Each fight of `fights` by its saved run's id, as its position (the first fight with it):
     /// made once for each change of the fights (`Encounters::plan_kept`, issue #1041).
@@ -345,7 +346,7 @@ pub struct Plan<'a> {
     pub run_directory: Option<PathBuf>,
     pub open_run: Option<Uuid>,
     pub open_state: String,
-    pub open_encounter: Option<&'a str>,
+    pub open_encounter: Option<Uuid>,
     /// The party's identities in the party bar's order.
     pub party: &'a [Uuid],
     /// The campaign's marked tables, for a journey's encounter checks.
@@ -359,6 +360,7 @@ impl Plan<'_> {
         static NO_FIGHTS: std::sync::LazyLock<std::collections::HashMap<Uuid, usize>> =
             std::sync::LazyLock::new(std::collections::HashMap::new);
         Self {
+            targets: Default::default(),
             fights: &[],
             fight_of_run: &NO_FIGHTS,
             saved_runs: crate::saved_runs::SavedRuns::none(),
@@ -1535,6 +1537,7 @@ fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Opti
 
 /// Keep plan links in the file, but do not repeat fights, groups and scenes in Read. `scenes`
 /// are the scenes' whole lines, as the plan model found them.
+#[cfg(test)]
 pub(super) fn compact_plan_for_reading(
     body: &str,
     fights: &[PlanFight],
@@ -1542,7 +1545,7 @@ pub(super) fn compact_plan_for_reading(
     scenes: &[&str],
     beside: bool,
 ) -> String {
-    compact_plan(body, fights, groups, scenes, beside).0
+    compact_plan(body, &plan::targets(fights, groups), scenes, beside).0
 }
 
 /// The same, with the range of the summary it put in place of the plan's words (none beside
@@ -1550,8 +1553,7 @@ pub(super) fn compact_plan_for_reading(
 /// of `body` it replaced, with the length it became (`spliced::Splices`).
 pub(super) fn compact_plan(
     body: &str,
-    fights: &[PlanFight],
-    groups: &[std::sync::Arc<crate::encounter_run::RunGroup>],
+    targets: &plan::Targets,
     scenes: &[&str],
     beside: bool,
 ) -> (
@@ -1582,52 +1584,41 @@ pub(super) fn compact_plan(
         .filter(|line| !line.trim().is_empty())
         .map(|line| crate::timeline::checks::marked(line).words)
         .collect();
+    let mut fight_count = 0;
+    let mut group_rows = std::collections::HashSet::new();
     let only_planned_links = !own
         && !lines.is_empty()
         && lines.iter().all(|line| {
-            // A scene's line starts at the line's start; a nested copy of it is note text.
-            if scenes.iter().any(|scene| *scene == line.trim_end()) {
+            if scenes.contains(&line.trim_end()) {
                 return true;
             }
-            let link = line
+            let Some(link) = line
                 .trim()
                 .strip_prefix("- ")
-                .or_else(|| line.trim().strip_prefix("* "));
-            link.and_then(|link| {
-                link.strip_prefix("[[")
-                    .and_then(|link| link.strip_suffix("]]"))
-            })
-            .is_some_and(|name| {
-                let name = name.split('|').next().unwrap_or(name);
-                fights.iter().any(|fight| same_name(&fight.name, name))
-                    || groups.iter().any(|group| same_name(&group.name, name))
-            })
+                .or_else(|| line.trim().strip_prefix("* "))
+            else {
+                return false;
+            };
+            let links = super::each_link(link);
+            let [(target, span)] = links.as_slice() else {
+                return false;
+            };
+            if *span != (0..link.len()) {
+                return false;
+            }
+            match targets.resolve(target).one() {
+                Some(plan::Target::Fight(_)) => fight_count += 1,
+                Some(plan::Target::Group(at)) => {
+                    group_rows.insert(*at);
+                }
+                None => return false,
+            }
+            true
         });
     if !only_planned_links {
         return (body.to_owned(), None, Default::default());
     }
-    let fight_count = lines
-        .iter()
-        .filter(|line| {
-            let name = line
-                .trim()
-                .trim_start_matches(['-', '*', ' '])
-                .trim_start_matches("[[")
-                .trim_end_matches("]]")
-                .split('|')
-                .next()
-                .unwrap_or("");
-            fights.iter().any(|fight| same_name(&fight.name, name))
-        })
-        .count();
-    // The working plan lists a linked group once, even when its link is repeated.
-    let group_count = linked_names(plan)
-        .iter()
-        .filter(|name| {
-            groups.iter().any(|group| same_name(&group.name, name))
-                && !fights.iter().any(|fight| same_name(&fight.name, name))
-        })
-        .count();
+    let group_count = group_rows.len();
     let counts = [
         (fight_count, "fight", "fights"),
         (group_count, "group", "groups"),
@@ -4764,10 +4755,14 @@ impl Sessions {
 
     /// Words at the end of the plan in this session's note, so that the file holds the plan.
     pub fn add_to_plan(&mut self, name: &str) {
+        self.add_saved_to_plan(Ok(format!("[[{name}]]")));
+    }
+
+    pub fn add_saved_to_plan(&mut self, link: Result<String, String>) {
         if self.draft.is_none() || self.selected.is_none() {
             return;
         }
-        if let Err(why) = self.add_link_to_plan(&format!("[[{name}]]")) {
+        if let Err(why) = link.and_then(|link| self.add_link_to_plan(&link)) {
             self.say(Tone::Warning, why, None);
         }
     }

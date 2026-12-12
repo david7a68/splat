@@ -629,6 +629,15 @@ impl Splat {
         }
     }
 
+    fn road_fight(&mut self, fact: &timeline::RunFact) -> sessions::page::RoadFight {
+        sessions::page::RoadFight {
+            source: self.encounters.run().and_then(encounter_run::Run::source),
+            name: fact.name.clone(),
+            targets: self.encounters.plan_kept().names,
+            runs: self.encounters.saved_runs(),
+        }
+    }
+
     /// F9, W5-D1: a fight that enters the Timeline now, from a plan line that a journey's check
     /// wrote, is played at that check (`Sessions::road_at_begin`). Else it goes after the
     /// session's last event as any fight does, and the run's notice line says why.
@@ -645,8 +654,9 @@ impl Splat {
             return None;
         }
         let session = self.sessions.current();
+        let fight = self.road_fight(fact);
         self.sessions
-            .road_at_begin(&self.timeline, session, &fact.name)?
+            .road_at_begin(&self.timeline, session, &fight)?
             .inspect_err(|why| self.tell_run(why.words()))
             .ok()
     }
@@ -655,9 +665,10 @@ impl Splat {
     /// (`Sessions::confirm_road`).
     fn confirm_road(&mut self, fact: &timeline::RunFact, mark: &timeline::checks::RoadMark) {
         let session = self.sessions.current();
+        let fight = self.road_fight(fact);
         if let Some(why) =
             self.sessions
-                .confirm_road(&mut self.timeline, session, fact.id, &fact.name, mark)
+                .confirm_road(&mut self.timeline, session, fact.id, &fight, mark)
         {
             self.tell_run(why.words());
         }
@@ -1652,8 +1663,8 @@ impl Splat {
             self.campaign_content.refresh_destination(&campaign.path);
             self.lookup.refresh();
         }
-        if let Some(name) = self.encounters.saved_for_plan.take() {
-            self.sessions.add_to_plan(&name);
+        if let Some(link) = self.encounters.saved_for_plan.take() {
+            self.sessions.add_saved_to_plan(link);
         }
         if let Some((old, new)) = self.encounters.renamed_group.take() {
             self.sessions.rename_links(&old, &new);
@@ -1699,7 +1710,14 @@ impl Splat {
             Some(_) => {}
             None => self.encounters.forget_plan_refusal(),
         }
-        self.encounters.planned_groups = self.sessions.tonight_links();
+        let links = self.sessions.tonight_links();
+        self.encounters.planned_groups.clear();
+        if !links.is_empty() {
+            let plan = self.encounters.plan_kept();
+            self.encounters
+                .planned_groups
+                .extend(links.iter().filter_map(|link| plan.names.one_group(link)));
+        }
         // The editor's way back belongs to its route: leaving the editor another way ends it.
         if self.page != Page::Encounters {
             self.encounters.end_session_route();

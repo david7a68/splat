@@ -2241,8 +2241,6 @@ pub enum PlanAct {
     SceneLinkFailed(String),
     SceneAdd,
     SceneCancel,
-    /// A fight or group from the Add menus, by name.
-    PlanName(String),
     NewFight,
     NewGroup,
     ToggleEvent(String),
@@ -2537,7 +2535,7 @@ impl Sessions {
         day: Option<String>,
         session: Option<Uuid>,
     ) -> FightRow {
-        let running = plan.open_run.is_some() && plan.open_encounter == Some(fight.name.as_str());
+        let running = plan.open_run.is_some() && plan.open_encounter == Some(fight.id);
         let saved = super::plan::planned_saved_run(fight).cloned();
         FightRow {
             position,
@@ -2914,17 +2912,11 @@ impl Sessions {
                 .then(|| crate::timeline::LENGTH_HELP.to_owned())
         });
         let projection = self.plan_projection(book, self.selected, plan, index);
-        let known = plan
-            .fights
-            .iter()
-            .map(|fight| fight.name.clone())
-            .chain(plan.groups.iter().map(|group| group.name.clone()))
-            .collect();
         let coming = projection
             .planned
             .iter()
             .chain(&projection.planned_groups)
-            .map(|planned| planned.name.clone())
+            .filter_map(|planned| planned.found.one().copied())
             .collect();
         Some(TravelView {
             id: open,
@@ -2933,7 +2925,10 @@ impl Sessions {
             length,
             help,
             focus_length: std::mem::take(&mut self.travel.focus_length),
-            plan: super::plan::JourneyPlan::of(known, coming),
+            plan: super::plan::JourneyPlan {
+                targets: plan.targets.clone(),
+                coming,
+            },
         })
     }
 
@@ -3015,7 +3010,6 @@ impl Sessions {
                 self.scenes.field = None;
                 self.scenes.link_error = None;
             }
-            PlanAct::PlanName(name) => self.add_to_plan(&name),
             PlanAct::NewFight => self.wants_new_fight = true,
             PlanAct::NewGroup => {
                 self.wants_new_group = true;
@@ -3045,7 +3039,12 @@ impl Sessions {
                 self.remove_planned_fight((position, name), book, &projection.planned);
             }
             PlanAct::EditEncounter(id) => self.wants_edit_encounter = Some(id),
-            PlanAct::RemoveGroup(_, name) => self.remove_planned_group(name, book),
+            PlanAct::RemoveGroup(position, name) => {
+                let projection = self.plan_projection(book, session, plan, index);
+                if let Some(row) = projection.planned_groups.get(position) {
+                    self.remove_planned_group(name, row, &plan.targets, book);
+                }
+            }
             PlanAct::EditGroup(path) => {
                 self.wants_group = Some(path);
                 self.group_session = self.selected;
