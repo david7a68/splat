@@ -720,6 +720,23 @@ fn world_places_change_and_undo() {
         lefts.iter().all(|x| (*x - lefts[0]).abs() < gpui::px(1.0)),
         "the Changes share one column: {lefts:?}"
     );
+    shell.click("Edit Rook Ambry");
+    shell.capture("world-places__03-edit-values__1200x800");
+    let choices = [
+        "Choose Stat block",
+        "Choose Place",
+        "Choose Home base",
+        "Choose Part of",
+    ]
+    .map(|name| shell.expect_unclipped(name));
+    for [above, below] in choices.array_windows() {
+        assert_eq!(
+            (below.left(), below.top() - above.top()),
+            (above.left(), crate::gui::theme::Density::Scan.row()),
+            "Set and empty values share one compact Choose column"
+        );
+    }
+    shell.click("Cancel");
     let path = shell.campaign().path.join("NPCs/Rook Ambry.md");
     let original = std::fs::read(&path).unwrap();
     shell.type_in("Change Stat block", "Guard");
@@ -1153,8 +1170,19 @@ fn world_edit_round_trip() {
     // Ctrl+S on a clean form saves nothing and keeps it open, as its disabled Save does.
     shell.press("ctrl-s");
     assert!(editing(&mut shell), "Ctrl+S keeps a clean form open");
+    // The target is inside the secondary button's border. The primary has no border
+    // and heavier type. Compare the outside corner at the end of the row.
+    let save = shell
+        .expect_unclipped("Save changes")
+        .dilate(crate::gui::theme::HAIRLINE_WIDTH)
+        .top_right();
     shell.type_in("Status", "ready");
     shell.capture("world-edit-round-trip__04-world-edit-without-run__1200x800");
+    assert_eq!(
+        shell.expect_unclipped("Save changes").top_right(),
+        save,
+        "The campaign reminder must not move Save changes"
+    );
     shell.press("ctrl-s");
     assert!(
         std::fs::read_to_string(&path).unwrap().contains("ready"),
@@ -3483,12 +3511,13 @@ fn world_table_rolls_with_no_marker() {
 fn the_world_draft_link_opens_its_reader() {
     for (width, height) in [(960, 1080), (1920, 1080)] {
         let mut shell = world("world-rail", size(px(width as f32), px(height as f32)));
+        let home = "The Old Watchtower Above the Narrows";
         let watch = entry(
             &mut shell,
             "Factions/Garrow Watch.md",
             "Garrow Watch",
             "faction",
-            "",
+            &format!("  home: '[[{home}]]'\n"),
         );
         let ferry = entry(
             &mut shell,
@@ -3503,6 +3532,15 @@ fn the_world_draft_link_opens_its_reader() {
         look_up(&mut shell, "Garrow Watch");
         shell.click("Edit Garrow Watch");
         shell.type_in("Status", "Waiting");
+        shell.capture(&format!("world-rail__02-lookup-edit__{width}x{height}"));
+        let choose = shell.expect_unclipped("Choose Home base");
+        let value = shell.text_bounds(|text| text == home).expect("Home base");
+        assert!(
+            value.right() <= choose.left()
+                && choose.top() < value.bottom()
+                && choose.left() == shell.expect_unclipped("Choose Place").left(),
+            "Choose stays beside a long Home base in Lookup: {value:?}, {choose:?}"
+        );
         shell.click_through(&["Close Lookup", "World draft"]);
         assert_eq!(shell.selected_world_note(), Some(ferry));
         assert_eq!(shell.lookup_entry_name().as_deref(), Some("Garrow Watch"));
@@ -3510,6 +3548,7 @@ fn the_world_draft_link_opens_its_reader() {
         assert!(shell.read_app(|app| app.lookup.reader.editing(watch, &campaign)));
         shell.click_through(&["Close Lookup", "Edit Reed Ferry"]);
         shell.type_in("Status", "Docked");
+        shell.capture(&format!("world-rail__03-world-edit__{width}x{height}"));
         shell.click_through(&["Library", "World draft"]);
         shell.expect_unclipped("Reed Ferry · World");
         shell.expect_unclipped("Garrow Watch · Lookup");

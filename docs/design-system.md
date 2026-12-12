@@ -2662,13 +2662,17 @@ or dismisses it. While the entry's edit form is open, here or in the other reade
 and takes no room. One cause is said once (ruling Q-t): with the form in this reader, its save row says it in its one
 sentence, `Save or discard to add a Log line or switch campaign.` (`Cancel to add a Log line.` with no changes); with the
 form in the other reader, this pane's footer says `Save or discard your edit to add a Log line.`. The form never moves. A package's entry has no `Add to Log`. Edit replaces the value
-rows with one form; the entry's text stays below it. Read and Edit show Stat block, Place, Part of, then Status, so a value keeps its place when the DM
+rows with one form; the entry's text stays below it. Read and Edit show Stat block, Place, Home base, Part of, then Status, so a value keeps its place when the DM
 presses Edit; conflict lines after Overwrite use the same order. The form has no Text field: the text is written where it
 is read (below). One rule says what a value's button does, by its word (`world::model::ValueAct`): in a reader, World's
 or Lookup's, `Change` writes the note at once, with a Log line and Undo, as an act on the note leaves a result with Undo;
 in the Edit form, `Choose` sets the form's value only, as a form keeps a draft, and `Save changes` writes every value
-together under one Undo. Stat block, In and Part of share one Choose
-column, an `L` gap after the widest of their values, which wrap within it. Change or Choose opens a `kit::Picker` over
+together under one Undo. Edit uses the reader's label column and 32 px rows. Stat block, Place, Home base and
+Part of share one Choose column, an `L` gap after the widest value. When the row is too narrow, the value and
+Choose move together below the label. Long names wrap beside Choose. The Status field starts in the value
+column and fills the remaining width, or takes a line of its own below the label. Leave `M` before the save row.
+Both readers keep one line under the buttons for the campaign or Log reminder, even on a clean form.
+Change or Choose opens a `kit::Picker` over
 the index's World lists (`ContentIndex::world_lists`, made on the load's thread): Place lists locations first, Stat
 block the campaign's creatures, and Part of every note but the note and its groups. `Clear value` is its first row;
 Place's create row is `Create location “words”` and Part of's `Create faction “words”` (a group is a role, not a

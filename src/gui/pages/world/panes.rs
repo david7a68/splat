@@ -4,6 +4,7 @@
 use super::{SplatRoot, act, footer, on_key, on_words};
 use crate::design::DiskConflictChoice;
 use crate::design::save_row::{Changed, Diagnosis, DraftOrigin, DraftState, Primary, SaveWeight};
+use crate::gui::theme::TypeFace;
 use crate::gui::{icons, kit, theme};
 use crate::lookup::{ContentIndex, Item};
 use crate::persistence::Campaign;
@@ -903,8 +904,7 @@ fn repair(root: &mut SplatRoot, campaign: &Campaign, cx: &mut Context<SplatRoot>
         )
         .child(save_row(
             &state,
-            "Save repaired note",
-            super::reader::Host::World,
+            SaveFor::Repair,
             save,
             cx.listener(|root: &mut SplatRoot, _, _, cx| {
                 if let Some(repair) = root.app.world_page.repair_mut() {
@@ -936,18 +936,25 @@ fn conflict_message(
         .into_any_element()
 }
 
+enum SaveFor {
+    Repair,
+    Edit(super::reader::Host),
+}
+
 /// The save row: the draft's state word, Discard (or a clean form's Cancel), the reason, and
 /// Save at the row's end. Every part comes from the one rule of a save row
 /// (`design::save_row::DraftState`): the word and its tone, Save's weight and why it waits,
-/// Discard or Cancel, and the reason, with `host`'s ids. In Lookup's narrow panel the reason has
-/// its own line under the row, not beside Save.
+/// Discard or Cancel, and the reason, with `host`'s ids.
 fn save_row(
     state: &DraftState<'_>,
-    save_words: &'static str,
-    host: super::reader::Host,
+    form: SaveFor,
     save: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     discard: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
+    let (host, save_words) = match form {
+        SaveFor::Repair => (super::reader::Host::World, "Save repaired note"),
+        SaveFor::Edit(host) => (host, "Save changes"),
+    };
     let save = match state.save_weight() {
         SaveWeight::Primary => kit::Button::primary(host.id("world-save"), save_words),
         SaveWeight::Secondary => kit::Button::secondary(host.id("world-save"), save_words),
@@ -979,12 +986,12 @@ fn save_row(
     let reason = state
         .row_reason()
         .map(|reason| kit::secondary_text(reason.to_owned()));
-    if host == super::reader::Host::Lookup {
-        // In Lookup's narrow panel the reason has its own line under the row, so Save stays
-        // inside the pane (the narrow save row).
+    if let SaveFor::Edit(_) = form {
+        // Either reader can be narrow. Keep the reminder's line even on a clean form
+        // so the first edit moves neither Save nor the note below it.
         return kit::v_flex()
             .child(line.child(div().flex_1()).child(save))
-            .children(reason)
+            .child(div().min_h(theme::Type::Small.line_px()).children(reason))
             .into_any_element();
     }
     line.children(reason)
@@ -1017,8 +1024,17 @@ fn compare(mine: &str, theirs: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// The edit form, in place of the note's rows and text: Stat block, Place and Part of with
-/// their Change, Status, Text, then the save row.
+/// Measure and draw the same words in the same type, including empty and unread values.
+fn draft_value(value: &DraftValue) -> (theme::Type, gpui::Hsla, &str) {
+    let c = theme::colors();
+    match value {
+        DraftValue::Set(words) => (theme::Type::Body, c.text, words),
+        DraftValue::NotSet => (theme::Type::Small, c.muted, "not set"),
+        DraftValue::NotRead => (theme::Type::Small, c.result.warning, "not read"),
+    }
+}
+
+/// The form replaces the reader's value rows. The note text stays below the save row.
 pub(super) fn edit_form(
     root: &mut SplatRoot,
     host: super::reader::Host,
@@ -1072,11 +1088,6 @@ pub(super) fn edit_form(
         }
         return form.into_any_element();
     }
-    let value = |value: &DraftValue| match value {
-        DraftValue::Set(words) => kit::body_text(words.clone()),
-        DraftValue::NotSet => kit::secondary_text("not set"),
-        DraftValue::NotRead => kit::text(theme::Type::Small, c.result.warning, "not read"),
-    };
     let change =
         |cx: &mut Context<SplatRoot>, key: &'static str, label: &str, blocked: Option<String>| {
             // The form's value only: Save changes writes it (`ValueAct::Draft`).
@@ -1103,16 +1114,26 @@ pub(super) fn edit_form(
         &view.groups,
         view.groups_error.as_ref().map(|(reason, _)| reason.clone()),
     ));
+    let width = super::reader::value_column(rows.iter().map(|(_, _, shown, _)| {
+        let (ty, _, words) = draft_value(shown);
+        kit::measure::width(window, ty, words)
+    }));
     for (key, label, shown, blocked) in rows {
-        form = form.child(kit::field(
-            label,
-            None,
-            None,
-            kit::h_flex()
-                .gap(theme::L)
-                .child(value(shown))
-                .child(change(cx, key, label, blocked)),
-        ));
+        let (ty, color, words) = draft_value(shown);
+        let choose = change(cx, key, label, blocked);
+        // Wrap the pair below its label in a narrow pane. Only the words can shrink.
+        let pair = kit::h_flex()
+            .flex_basis(width + theme::L + choose.width(window))
+            .min_w_0()
+            .gap(theme::L)
+            .child(
+                kit::text(ty, color, words.to_owned())
+                    .flex_1()
+                    .min_w_0()
+                    .py(theme::XS),
+            )
+            .child(choose);
+        form = form.child(super::reader::labelled_row(label).pb(theme::XS).child(pair));
         if key == "part_of"
             && let Some((reason, whole)) = &view.groups_error
         {
@@ -1143,11 +1164,12 @@ pub(super) fn edit_form(
             ));
         }
     }
-    form = form.child(kit::field(
-        "Status",
-        None,
-        None,
-        div().w_full().track_focus(&status_focus).child(
+    let status = div()
+        .flex_basis(super::reader::VALUE_COLUMN)
+        .flex_grow(1.0)
+        .min_w_0()
+        .track_focus(&status_focus)
+        .child(
             kit::TextField::new(
                 host.id(("world-draft-status", id.as_u128() as u64)),
                 view.status.clone(),
@@ -1161,8 +1183,14 @@ pub(super) fn edit_form(
             .on_escape(on_key(cx, |root, _, _, window, cx| {
                 window.focus(&root.focus, cx);
             })),
-        ),
-    ));
+        );
+    form = form.child(
+        super::reader::labelled_row("Status")
+            .gap_y(theme::XS)
+            .mt(theme::XS)
+            .mb(theme::M)
+            .child(status),
+    );
     // An open Log line of this note waits for the form (ruling Q-t): the row says so in its one
     // sentence, and Save and Cancel stay open, since either ends the wait.
     let mut state = DraftState::new(
@@ -1184,8 +1212,7 @@ pub(super) fn edit_form(
     }
     form.child(save_row(
         &state,
-        "Save changes",
-        host,
+        SaveFor::Edit(host),
         act::<gpui::ClickEvent>(cx, move |root, campaign, index, _, _| {
             if let Some(at) = index.position(id)
                 && let Some(nav) = host
