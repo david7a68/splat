@@ -200,7 +200,8 @@ pub(crate) fn render(
         .child(kit::Button::secondary("g-key", "Save").key("Ctrl+S"))
         .child(
             kit::Button::primary("g-blocked", "Connect")
-                .blocked(Some("Paste your sign-in cookie first.")),
+                .blocked(Some("Paste your sign-in cookie first."))
+                .on_click(cx.listener(press("connect"))),
         )
         .child(kit::IconButton::new(
             "g-more",

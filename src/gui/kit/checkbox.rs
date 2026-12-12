@@ -1,7 +1,7 @@
 //! A checkbox (a yes-or-no setting with words: `Remember my D&D Beyond sign-in on this computer`)
 //! and a switch (a setting that acts at once, such as Combat sync). The whole line is the target,
 //! at least 24 px high.
-use super::{OnClick, button::element_name, target, tooltip::tip};
+use super::{OnClick, button::element_name, target};
 use crate::gui::icons::phosphor;
 use crate::gui::theme::{HAIRLINE_WIDTH, MIN_TARGET, RADIUS_CONTROL, S, Type, TypeExt, XS, colors};
 use gpui::{
@@ -36,7 +36,7 @@ impl Checkbox {
     }
 
     properties! {
-        /// Disabled with a reason on hover.
+        /// Disabled with a reason on hover and keyboard focus.
         blocked(reason),
         /// An accessible name that says more than its words (`Filter Habitat: Underdark` for a box
         /// whose words are `Underdark (12)`); the harness finds it by this name too.
@@ -52,7 +52,6 @@ impl RenderOnce for Checkbox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let size = px(16.0);
-        let enabled = self.blocked.is_none();
         let mark = div()
             .flex()
             .flex_none()
@@ -78,7 +77,7 @@ impl RenderOnce for Checkbox {
             self.name,
             (mark, gpui::accesskit::Toggled::from(self.checked)),
             self.blocked,
-            enabled.then_some(self.on_click).flatten(),
+            self.on_click,
         )
     }
 }
@@ -115,7 +114,6 @@ impl Switch {
 impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
-        let enabled = self.blocked.is_none();
         let track = div()
             .flex()
             .flex_none()
@@ -142,7 +140,7 @@ impl RenderOnce for Switch {
             None,
             (track, gpui::accesskit::Toggled::from(self.on)),
             self.blocked,
-            enabled.then_some(self.on_click).flatten(),
+            self.on_click,
         )
     }
 }
@@ -157,8 +155,7 @@ fn line(
     on_click: Option<OnClick>,
 ) -> impl IntoElement {
     let c = colors();
-    let enabled = blocked.is_none();
-    let keyboard = super::focus::own_handle(&id, window, cx).tab_stop(enabled);
+    let keyboard = super::focus::own_handle(&id, window, cx);
     let line = div()
         .id(id.clone())
         .flex()
@@ -173,17 +170,12 @@ fn line(
         .aria_toggled(toggled)
         .child(mark)
         .child(div().ty(Type::Body).text_color(c.text).child(label.clone()));
-    let mut line = super::focus::tab_stop(line, &keyboard, super::focus::Ring::Border, window, cx);
-    if let Some(reason) = blocked {
-        line = line
-            .opacity(super::button::DISABLED_OPACITY)
-            .tooltip(tip(reason));
-    }
-    if enabled && let Some(on_click) = on_click {
-        line = line
-            .cursor_pointer()
-            .on_click(move |event, window, cx| on_click(event, window, cx));
-    }
+    let line = super::button::action(line, keyboard, blocked, window, cx, |line| {
+        line.when_some(on_click, |line, on_click| {
+            line.cursor_pointer()
+                .on_click(move |event, window, cx| on_click(event, window, cx))
+        })
+    });
     let line = target(line, label.clone());
     let line = match name.filter(|name| *name != label) {
         Some(name) => target(line, name),

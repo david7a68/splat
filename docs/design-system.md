@@ -417,8 +417,10 @@ window's state does not go in one.
 - An action whose words must all show (a repair that names a file, World's
   `Make <file> a separate note`) wraps its words in its room and grows taller, with its own padding,
   border and target. Words that fit stay on one line.
-- `.blocked(reason)` disables an action and gives it a hover reason and an accessible description. For
-  one blocked control, show the reason beside it in `Small` words, then an `L` gap before the next action.
+- A blocked button, section heading, checkbox or switch stays in the Tab order. Hover or keyboard
+  focus shows the reason. The control keeps its accessible name and gives the reason as its description.
+  The focus ring and the reason stay at full contrast. Enter, Space and a click do nothing.
+  For one blocked control, also show the reason beside it in `Small` words, then an `L` gap before the next action.
   `.key("N")` shows the key beside the word.
 - A split button is a default action, then a caret menu for other actions.
 - Header actions have at most one bordered secondary button, for `New …`. Other header actions are quiet
@@ -428,7 +430,7 @@ window's state does not go in one.
   for an action that loses something. Keep Delete and Remove in row menus.
 - Every focusable kit control is a Tab stop with an accessibility role and name (`role` and
   `aria_label`; a button's hover words or blocked reason is its description): Button, Link, CheckBox,
-  Tab, MenuItem, ComboBox, Dialog, Menu, Splitter. A blocked button or menu item is not a Tab stop. A
+  Tab, MenuItem, ComboBox, Dialog, Menu, Splitter. A blocked menu item is not a Tab stop. A
   page element that the DM can press needs the same: a kit part, or `kit::focus::tab_stop` (`focus::stop`
   where no window is at hand) with `.role(..).aria_label(..)`. `tab_stop` is the one place a Tab stop is
   made: it tracks the handle, draws the ring (`Ring::Border`, or `Ring::Edge` for a part whose own border
@@ -575,7 +577,7 @@ A title line holds a title (and its context) and its actions, placed by measure,
 - Every action keeps its word, at most 20 characters, so it fits whole in the narrowest pane (a side
   panel at its minimum). There is no icon-only or hidden action. An action may show its key. An action
   whose word does not say all it does has a hover hint (`Campaign entries` says "This campaign’s own
-  entries, in the Library"); a blocked action shows its reason on hover instead.
+  entries, in the Library"). A blocked action shows its reason on hover and keyboard focus.
 - At the right end of the title's own line, however the actions are placed, stand in this order: a plain
   status, a `⋯` menu, a view toggle, a close icon. The title and the actions keep clear of them.
   - A plain status (a draft's `Saved` or `Unsaved`, a built-in template's `Read-only`) has the room of the
@@ -1122,7 +1124,7 @@ icon (`Save replaces the unread choice on line 23 with these settings`; `DraftSt
 `Ctrl+S` saves exactly when the button can. When Save waits for something outside the draft (an open run, a folder
 Splat cannot read: `DraftState::waits`), or another commit takes its place (a folder move's choices:
 `DraftState::commits_elsewhere`), Save is blocked with that reason and the word stays the draft's; the campaign
-switch then says `Discard to switch campaign.`, or `Save or discard…` while the other commit can save. `No changes to save.` belongs only to blocked Save's hover text and accessible description. An open form's draft (World's edit form, `DraftState::cancels`) says `Cancel` where `Discard` would stand while it has no changes, with a reason after it when something waits for the form to close (`Cancel to add a Log line.`); when something else waits for the draft too, its lock says so in the caller's sentence (`DraftState::holds`: `Save or discard to add a Log line or switch campaign.`). A form's reasons stand on the row when the widest fits there, else on a line under the row that keeps its room in every state, so the first edit moves nothing. A save row
+switch then says `Discard to switch campaign.`, or `Save or discard…` while the other commit can save. `No changes to save.` belongs only to blocked Save's tooltip and accessible description. An open form's draft (World's edit form, `DraftState::cancels`) says `Cancel` where `Discard` would stand while it has no changes, with a reason after it when something waits for the form to close (`Cancel to add a Log line.`); when something else waits for the draft too, its lock says so in the caller's sentence (`DraftState::holds`: `Save or discard to add a Log line or switch campaign.`). A form's reasons stand on the row when the widest fits there, else on a line under the row that keeps its room in every state, so the first edit moves nothing. A save row
 has one weight: its Save is primary while the draft has changes that it can save, its last Save did not fail, and no open
 run owns `Next turn`, and secondary otherwise (a blocked Save is secondary too). `design::save_row` decides this. An unsaved draft owns the primary over its own page's other actions: while an encounter
 draft has changes, `Save encounter` is primary and `Resume` or `Start fight` is secondary until the draft is saved or
@@ -3116,7 +3118,7 @@ Notice priority is conflict, recording silence, other sync notices, next name. S
 stay together when space is tight. Connect to sync loses its link before either state loses its word. Keep recording silence visible even with party sync off. A link after a notice's words (`Review`, `Connect to sync`)
 starts `S` after them, and the fit counts that gap. If the Undo target cannot fit, show `Undo` and keep
 its full target in hover and accessibility. An empty Undo can omit its adjacent reason when it cannot fit;
-the control keeps that reason in hover and accessibility. Keep the
+the control keeps that reason on hover, on keyboard focus and in its accessible description. Keep the
 next participant visible when Undo is empty. Sheet notices fit after conflict with Log and Dismiss when
 possible; shorten to character name and first changed value, with full text in hover and Log. When the update removed
 Undo steps, the notice ends with their count (`Brannoch Vale: HP 49 → 46 · 1 Undo step removed`) in every form, in the

@@ -139,7 +139,7 @@ pub fn own_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHan
 
 /// `element` as a Tab stop on `focus`: the handle tracked, `ring` shown while the keyboard is on
 /// it, and, in the frame a key gives it the keyboard, brought into view (`due`). The caller
-/// sets the handle's `tab_stop` (a blocked control's is off).
+/// sets the handle's `tab_stop` (a blocked menu item's is off).
 pub fn tab_stop<E>(element: E, focus: &FocusHandle, ring: Ring, window: &Window, cx: &App) -> E
 where
     E: InteractiveElement + Styled + ParentElement,

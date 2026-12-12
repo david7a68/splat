@@ -14,7 +14,7 @@
 //! among the panes as drawn.
 //!
 //! **Where the keyboard goes in a pane**, in this order: the control it had when F6 left it, while
-//! that control is still one of the pane's Tab stops (a disabled button is not); the pane's own
+//! that control is still one of the pane's Tab stops (including a blocked button); the pane's own
 //! focus; its first stop. A pane with none of these is passed over.
 //!
 //! **Over a raised layer** (a menu, a popover, a picker's results, a dialog, the close prompt) F6

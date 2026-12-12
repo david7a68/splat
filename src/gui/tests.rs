@@ -704,6 +704,7 @@ fn the_kit_parts_work() {
     };
     assert!(packages_selected(&mut shell));
     shell.capture("gpui-kit__01-gallery__1200x800");
+    blocked_button(&mut shell, "1200x800");
     // A message's action stands `L` after its words when it fits on their line (FK3).
     let words = shell.expect_bounds("Saved “Bridge Ambush”.", "the message's words");
     let undo = shell.expect_bounds("id:g-undo", "its Undo");
@@ -1014,6 +1015,7 @@ fn the_kit_parts_work() {
         shell.update_and_notify(|root| {
             root.gallery = Some(Gallery::default());
         });
+        blocked_button(&mut shell, &format!("{w}x{h}"));
         shell.type_in("id:g-picker", "ambush");
         shell.capture(&format!("gpui-kit__07-picker-matches__{w}x{h}"));
         shell.type_text("zzz");
@@ -1022,6 +1024,27 @@ fn the_kit_parts_work() {
         shell.click("id:g-picker");
         shell.capture(&format!("gpui-kit__09-picker-clear__{w}x{h}"));
     }
+}
+
+fn blocked_button(shell: &mut Shell, size: &str) {
+    let reason = "Paste your sign-in cookie first.";
+    shell.click("id:g-key");
+    shell.press("tab");
+    assert!(shell.shows_text(reason), "Tab shows why Connect is blocked");
+    let path = shell.capture(&format!("gpui-kit__01a-blocked__{size}"));
+    shell.expect_focus_ring(&path, "id:g-blocked");
+    shell.press("enter space tab");
+    assert!(
+        !shell.shows_text(reason),
+        "leaving Connect hides its reason"
+    );
+    shell.press("shift-tab");
+    assert!(shell.shows_text(reason), "Shift+Tab shows the reason again");
+    shell.click("id:g-blocked");
+    assert!(
+        gallery_pressed(shell).is_empty(),
+        "blocked Connect never acts"
+    );
 }
 
 /// The kit's searchable picker (`kit::picker`), on the gallery's `Fight`: as it opens its search
