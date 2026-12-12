@@ -271,8 +271,8 @@ impl Scale {
     }
 
     /// The one computation. `party` is the level of each character on the party's side; with
-    /// none, the campaign's party stands in. `foes` is the XP of each creature that is not on
-    /// the party's side, `None` where it is not known.
+    /// none, the campaign's party stands in. `foes` is the XP of each creature hostile to
+    /// the party, `None` where it is not known.
     pub fn weigh(
         &self,
         party: &[Option<u64>],

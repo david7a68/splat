@@ -22,6 +22,7 @@ use splat::content::{
     list_formats::Column,
     overrides::{Overrides, Resolved},
     row_count::{self, RowCount},
+    sides::{self, Role, Sides},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -2034,7 +2035,8 @@ fn roster_difficulty(
         let side = slot.side_now();
         let entry = slot.definition(catalogue);
         let count = usize::try_from(slot.count()).unwrap_or(1);
-        if row_count::is_party(side) {
+        let role = sides::encounter(&setup.sides, side);
+        if role == Role::Party {
             match entry {
                 Some(entry) => {
                     if let Some(level) = crate::difficulty::character_level(entry) {
@@ -2056,7 +2058,7 @@ fn roster_difficulty(
                     party_names.extend(std::iter::repeat_n(name, count));
                 }
             }
-        } else {
+        } else if role == Role::Foe {
             let xp = entry.and_then(crate::difficulty::creature_xp);
             foes.extend(std::iter::repeat_n(xp, count));
             foe_names.extend(std::iter::repeat_n(roster_name(slot, entry, known), count));
@@ -2104,7 +2106,8 @@ fn roster_summary(
             let entry = slot.definition(catalogue);
             // R31: from the source `roster_difficulty` weighs, so the member knows itself
             // whether its XP is missing; no name decides it.
-            let no_xp = entry.and_then(crate::difficulty::creature_xp).is_none();
+            let no_xp = sides::encounter(&setup.sides, side) == Role::Foe
+                && entry.and_then(crate::difficulty::creature_xp).is_none();
             // FC3: a creature whose entry is gone keeps the name its row shows.
             let name = roster_base_name(slot, entry, known);
             // FL2: a renamed creature names its base, as a group's member summary does.
@@ -5931,6 +5934,7 @@ impl Encounters {
                 crate::encounter_run::SETUP_HEADING,
             ),
         )?;
+        run.state.sides = Sides::from_encounter(&fresh.setup.sides);
         run.came_from(entry.id);
         run.set_inspiration(snapshot.saved_options.rules.inspiration());
         run.configure_storage(
@@ -11115,7 +11119,37 @@ mod tests {
         // Keep in Ready, so the played encounter is in both lists.
         d.setup.repeatable = true;
         d.keep_sides();
+        assert_eq!(d.setup.sides["rivals"]["hostile_to"], yaml("[party]"));
+        d.setup
+            .sides
+            .insert("rivals".into(), yaml("{hostile_to: [enemies]}"));
         d.save(&campaign, &[]).unwrap();
+        let file = dir.path().join(&d.path);
+        let neutral = fs::read_to_string(&file).unwrap();
+        let old = neutral.replace(">   side_rules: 1\n", "");
+        assert_ne!(old, neutral, "the saved declaration has a version");
+        fs::write(&file, &old).unwrap();
+        Snapshot::load(&campaign, &[]).unwrap();
+        let converted = fs::read_to_string(&file).unwrap();
+        assert_ne!(converted, old, "campaign load converts the former sides");
+        let mut d = Draft::open(dir.path(), &d.path).unwrap();
+        assert_eq!(
+            d.setup.sides["rivals"]["hostile_to"],
+            yaml("[enemies, party]")
+        );
+        Snapshot::load(&campaign, &[]).unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            converted,
+            "convert once"
+        );
+        sides::set(&mut d.setup.sides, "rivals", false);
+        d.save(&campaign, &[]).unwrap();
+        Snapshot::load(&campaign, &[]).unwrap();
+        assert_eq!(
+            Draft::open(dir.path(), &d.path).unwrap().setup.sides["rivals"]["hostile_to"],
+            yaml("[enemies]")
+        );
         let mut page = Encounters {
             active: Some(campaign.clone()),
             draft: Some(Draft::open(&campaign.path, &d.path).unwrap()),
@@ -11125,9 +11159,21 @@ mod tests {
         run.apply(crate::encounter_run::Command::Initiative(0, Some(10)))
             .unwrap();
         run.apply(crate::encounter_run::Command::Begin).unwrap();
+        assert!(
+            run.rewards().standing.is_empty(),
+            "no neutral survivor on the XP line"
+        );
+        run.apply(crate::encounter_run::Command::Damage(0, 20))
+            .unwrap();
         run.apply(crate::encounter_run::Command::End("Won".into()))
             .unwrap();
         run.save().unwrap();
+        let saved =
+            splat_session_records::rewards::rewards(run.path().unwrap(), campaign.id).unwrap();
+        assert!(
+            saved.downed.is_empty() && saved.standing.is_empty(),
+            "no neutral award or unknown XP in session rewards"
+        );
         drop(run);
         page.draft = None;
         page.snapshot = Some(Snapshot::load(&campaign, &[]).unwrap());
@@ -11177,10 +11223,7 @@ mod tests {
             .setup
             .roster
             .iter()
-            .filter(|slot| {
-                let side = slot.overrides.get("side").and_then(Value::as_str);
-                side.unwrap_or(&slot.side).trim() != "party"
-            })
+            .filter(|slot| sides::encounter(&d.setup.sides, slot.side_now()) == Role::Foe)
             .map(|slot| {
                 let entry = slot
                     .creature

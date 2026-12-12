@@ -2097,7 +2097,7 @@ pub struct Closure {
 }
 
 /// The campaign's folder as a load reads it. Saved formats advance once: the load converts each
-/// encounter note whose Roster has the former header (`splat_campaign::roster_former`), then
+/// encounter with a former roster or side declaration (`splat_campaign::roster_former`), then
 /// reads the folder again when one changed. A note that does not convert stays as it is, a
 /// wrong file that its own flag names.
 pub fn read_campaign_folder(root: &Path) -> Result<Arc<content::Folder>, String> {

@@ -9,7 +9,7 @@ use crate::{
     encounter_settings::{Grouping, GroupingWords},
 };
 use splat::content::overrides::{BY_HAND, Row};
-use splat::content::{Entry, Reference};
+use splat::content::{Entry, Reference, sides::Role};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -1329,13 +1329,14 @@ impl Run {
             let (mut party, mut foes) = (Vec::new(), Vec::new());
             let mut characters = false;
             for p in &self.state.participants {
-                if p.side.trim() == "party" {
+                let role = self.state.sides.role(&p.side);
+                if role == Role::Party {
                     let level = scale.level(&p.definition);
                     characters |= level.is_some();
                     if p.present {
                         party.extend(level.map(|level| (level, p.name.clone())));
                     }
-                } else if p.present {
+                } else if role == Role::Foe && p.present {
                     foes.push((
                         crate::difficulty::creature_xp(&p.definition),
                         p.name.clone(),
@@ -1363,11 +1364,12 @@ impl Run {
                             .resolve(&base)
                             .map_or(base.name, |resolved| resolved.name);
                         let count = member.count as usize;
-                        if side.trim() == "party" {
+                        let role = self.state.sides.joining(side, &group.sides);
+                        if role == Role::Party {
                             if let Some(level) = scale.level(&member.entry) {
                                 allies.extend(std::iter::repeat_n((level, name), count));
                             }
-                        } else {
+                        } else if role == Role::Foe {
                             let xp = crate::difficulty::creature_xp(&member.entry);
                             added.extend(std::iter::repeat_n((xp, name), count));
                         }

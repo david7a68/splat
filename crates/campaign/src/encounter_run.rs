@@ -6,6 +6,7 @@ use crate::content::{
     Entry,
     inspiration::Inspiration,
     overrides::{Base, Overrides, condition_names, same_condition},
+    sides::Sides,
 };
 use effect::Condition;
 use serde::{Deserialize, Serialize};
@@ -656,6 +657,8 @@ pub enum Phase {
 #[serde(bound = "")]
 pub struct State<C = ()> {
     pub participants: Vec<Participant>,
+    #[serde(default, skip_serializing_if = "Sides::is_empty")]
+    pub sides: Sides,
     pub order: Vec<usize>,
     pub cursor: usize,
     pub round: u64,
@@ -679,6 +682,13 @@ pub struct State<C = ()> {
 }
 
 impl<C> State<C> {
+    /// A side already in the fight keeps its role even if a group names it differently.
+    pub fn keep_sides(&mut self) {
+        for p in &self.participants {
+            self.sides.admit(&p.side, &Sides::default());
+        }
+    }
+
     /// A step dealt this damage to these rows, before temporary HP or 0 HP took any of it. A
     /// concentrating row owes one more save for each hit, at 10 or half the damage if that is
     /// more, and at most 30, after the saves it owes already (`Participant::conc_saves`). The
@@ -1036,7 +1046,8 @@ impl<C> SavedRun<C> {
     /// A run file's text as a run: of this campaign, or of any campaign when a folder is
     /// checked with no campaign open. Every reader of a run file comes through here.
     fn parse(bytes: &[u8], campaign: Option<Uuid>) -> Result<Self, String> {
-        let saved: Self = serde_json::from_slice(bytes).map_err(|e| invalid_run(bytes, &e))?;
+        let mut saved: Self = serde_json::from_slice(bytes).map_err(|e| invalid_run(bytes, &e))?;
+        saved.state.keep_sides();
         if campaign.is_none() && saved.version != 1 {
             return Err("Unsupported run version.".into());
         }

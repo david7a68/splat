@@ -1306,7 +1306,8 @@ impl Run {
                 .try_into()
                 .expect("UUID seed"),
         );
-        let state = State {
+        let mut state = State {
+            sides: Default::default(),
             order: (0..participants.len()).collect(),
             participants,
             cursor: 0,
@@ -1319,6 +1320,7 @@ impl Run {
             cast: None,
             random: Random::seeded(seed),
         };
+        state.keep_sides();
         Ok(Self::from_state(Uuid::new_v4(), name, state, setup_details))
     }
 
@@ -2114,6 +2116,9 @@ impl Run {
         }
         let names: Vec<_> = added.iter().map(|p| p.name.clone()).collect();
         let first = state.participants.len();
+        for p in &added {
+            state.sides.admit(&p.side, &group.sides);
+        }
         state.participants.extend(added);
         for index in first..state.participants.len() {
             state.order.push(index);
@@ -12762,6 +12767,57 @@ mod tests {
             .as_ref()
             .unwrap();
         assert_eq!((rated.word, rated.xp), (crate::difficulty::Word::Low, 600));
+        // A neutral group's own XP is unchanged. Its member on another side
+        // adds XP. Preview, arrival, a reopened fight and Undo use the same roles.
+        let mut watch = group_of(
+            "Watch",
+            "watch",
+            vec![
+                (cr5.clone(), 1, Overrides::default()),
+                (cr1.clone(), 1, changed("{side: rivals}")),
+            ],
+        );
+        Arc::make_mut(&mut watch).sides.set("watch", false);
+        run.set_groups(Arc::new(vec![watch.clone(), allies.clone()]));
+        let preview = |run: &mut Run, group: &RunGroup| {
+            let (fight, adds) = &run.arrival_words().unwrap()[&group.id];
+            (fight.xp, *adds)
+        };
+        assert_eq!(
+            preview(&mut run, &watch),
+            (800, 200),
+            "only the rival adds XP"
+        );
+        run.play(Command::AddGroup(watch.clone(), Some(14)));
+        assert_eq!(
+            preview(&mut run, &allies),
+            (800, 0),
+            "the watch remains neutral"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = stored(&mut run, dir.path());
+        let mut reopened = close_and_reopen(&mut run, campaign);
+        // Even a later edit to the reusable group cannot change the run's sides.
+        Arc::make_mut(&mut watch).sides.set("watch", true);
+        Arc::make_mut(&mut watch).sides.set("rivals", false);
+        reopened.set_reads(Uuid::new_v4(), &Arc::new(vec![watch.clone()]), &level_four);
+        assert_eq!(
+            preview(&mut reopened, &watch),
+            (1000, 200),
+            "the saved run keeps both sides"
+        );
+        reopened.undo();
+        assert!(
+            reopened.state.sides.is_empty(),
+            "Undo removes the joining sides"
+        );
+        assert_eq!(
+            preview(&mut reopened, &watch),
+            (2400, 1800),
+            "Undo lets the edited group bring its own choices"
+        );
+        run.undo();
+        run.set_groups(Arc::new(vec![group.clone(), allies.clone()]));
         // FK3, SK3 (iter-29 G129): after a made-up creature joins, its XP is not known; every
         // joining group keeps its fight, with no word and whose XP it is.
         let made_up = with("splat_creature", "{type: undead}");

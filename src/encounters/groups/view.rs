@@ -556,6 +556,34 @@ impl Encounters {
         }
     }
 
+    /// All rows on a side share one choice. A group's choice is its default when
+    /// the encounter does not already have that side.
+    pub fn hostility(&self, group: Option<GroupAt>, side: &str) -> Option<bool> {
+        if !sides::custom(side) {
+            return None;
+        }
+        let role = match group {
+            Some(at) => self.group_at(at)?.setup.sides.role(side),
+            None => sides::encounter(&self.draft.as_ref()?.setup.sides, side),
+        };
+        Some(role == Role::Foe)
+    }
+
+    pub fn set_hostility(&mut self, group: Option<GroupAt>, side: &str, hostile: bool) {
+        match group {
+            Some(at) => self.edit_group_at(at, |group| {
+                group.0.setup.sides.set(side, hostile);
+                group.0.touch();
+            }),
+            None => {
+                if let Some(draft) = &mut self.draft {
+                    sides::set(&mut draft.setup.sides, side, hostile);
+                    self.difficulty = None;
+                }
+            }
+        }
+    }
+
     /// A group's fields (`group_fields`), with the loot sources for the change words. `open` is
     /// the encounter being edited, for its own groups.
     pub(super) fn group_fields_at(
@@ -1139,6 +1167,7 @@ impl Encounters {
             }
             group.notes = source.notes.clone().into();
             group.setup.side.clone_from(&source.side);
+            group.setup.sides.clone_from(&source.sides);
             group.setup.members = source
                 .members
                 .iter()

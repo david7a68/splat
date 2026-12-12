@@ -1,5 +1,5 @@
-//! The one conversion of a campaign's encounter notes whose Roster has the former header,
-//! without `Count` (`list_formats::former`). Saved formats are `advance once` (`AGENTS.md`): it
+//! Convert former roster headers and side declarations together in one write per note.
+//! Saved formats are `advance once` (`AGENTS.md`). The conversion
 //! runs when the campaign loads, over the notes that load read (no second walk), and goes with
 //! `list_formats::former`.
 use crate::content::{Folder, layout::FlagKind, list_formats::former};
@@ -15,24 +15,37 @@ pub struct Converted {
     pub kept: Vec<(String, String)>,
 }
 
-/// Converts each encounter note in `folder` (the reading of the campaign at `root`) whose Roster
-/// has the former header. A note is replaced only while it holds the bytes the load read; one
-/// that changed since, or that does not convert, stays as it is and is named in `kept`. One
-/// note's fault stops only that note.
+/// Convert each flagged encounter in `folder`. Replace it only while it holds the bytes the
+/// load read. Leave a changed or unreadable note alone and name it in `kept`.
 pub fn convert(root: &Path, folder: &Folder) -> Converted {
     let mut converted = Converted::default();
-    let former_notes = folder.entries.iter().filter(|entry| {
-        entry.kind == "encounter"
-            && entry
-                .flags
-                .iter()
-                .any(|flag| flag.kind == FlagKind::FormerRoster)
-    });
-    for entry in former_notes {
+    for entry in folder
+        .entries
+        .iter()
+        .filter(|entry| entry.kind == "encounter")
+    {
+        let flagged = |kind| entry.flags.iter().any(|flag| flag.kind == kind);
+        let roster = flagged(FlagKind::FormerRoster);
+        let sides = flagged(FlagKind::FormerSides);
+        if !roster && !sides {
+            continue;
+        }
         let Some(text) = folder.text(&entry.path) else {
             continue;
         };
-        let after = match former::convert(&entry.path, text) {
+        let convert = || {
+            let counted = if roster {
+                former::convert(&entry.path, text)?
+            } else {
+                None
+            };
+            if sides {
+                former::convert_sides(&entry.path, counted.as_deref().unwrap_or(text)).map(Some)
+            } else {
+                Ok(counted)
+            }
+        };
+        let after = match convert() {
             Ok(Some(after)) => after,
             Ok(None) => continue,
             Err(why) => {

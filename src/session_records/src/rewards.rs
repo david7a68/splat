@@ -1,4 +1,5 @@
 use splat::content::loot::{self, Loot};
+use splat::content::sides::Role;
 use splat_campaign::encounter_run::{State, read_saved};
 /// Whose loot: the encounter's, or one participant's.
 #[derive(Clone, Debug, PartialEq)]
@@ -122,8 +123,12 @@ impl Rewards {
     pub fn of<C>(name: &str, prep: &str, state: &State<C>) -> Self {
         let mut out = Rewards::default();
         for p in &state.participants {
+            let role = state.sides.role(&p.side);
+            if role == Role::Neutral {
+                continue;
+            }
             let xp = crate::difficulty::creature_xp(&p.definition);
-            if p.side.trim() == "party" {
+            if role == Role::Party {
                 let character = crate::difficulty::character_level(&p.definition).is_some();
                 out.characters += usize::from(character && p.present);
             } else if p.hp() == Some(0) {

@@ -672,20 +672,16 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
                             .remove("sides")
                             .and_then(|v| v.as_mapping().cloned())
                             .unwrap_or_default();
-                        Value::Mapping(
-                            names
-                                .iter()
-                                .filter_map(Value::as_str)
-                                .map(|name| {
-                                    (
-                                        Value::from(name),
-                                        saved.get(name).cloned().unwrap_or_else(|| {
-                                            map(&[("hostile_to", Value::Sequence(Vec::new()))])
-                                        }),
-                                    )
-                                })
-                                .collect(),
-                        )
+                        let mut sides = Mapping::new();
+                        let defaults = super::sides::Sides::default();
+                        for name in names.iter().filter_map(Value::as_str) {
+                            if let Some(data) = saved.get(name) {
+                                sides.insert(name.into(), data.clone());
+                            } else {
+                                super::sides::include(&mut sides, name, &defaults);
+                            }
+                        }
+                        Value::Mapping(sides)
                     } else {
                         value
                     };
@@ -699,6 +695,7 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
             )
             .unwrap()
         });
+        former::read_sides(&mut model, flags);
         let limits = model
             .entry(Value::from("limits"))
             .or_insert_with(|| Value::Mapping(Mapping::new()));
@@ -1168,6 +1165,7 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
                 "splat_sides",
                 Some(Value::Sequence(sides.keys().cloned().collect())),
             ));
+            model.insert("side_rules".into(), 1.into());
         }
     }
     if !model.is_empty() {

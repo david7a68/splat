@@ -1300,25 +1300,13 @@ impl Draft {
 
     /// Every side a row names is one of the encounter's sides.
     pub(super) fn keep_sides(&mut self) {
-        let named: Vec<String> = self
-            .setup
-            .roster
-            .iter()
-            .flat_map(|slot| {
-                [
-                    Some(slot.side.as_str()),
-                    slot.overrides.get("side").and_then(Value::as_str),
-                ]
-                .into_iter()
-                .flatten()
-                .map(str::to_owned)
-            })
-            .collect();
-        for side in named {
-            if !side.trim().is_empty() && !self.setup.sides.contains_key(side.as_str()) {
-                self.setup
-                    .sides
-                    .insert(side.into(), yaml("{hostile_to: []}"));
+        self.include_sides(&Sides::default());
+    }
+
+    fn include_sides(&mut self, group: &Sides) {
+        for slot in &self.setup.roster {
+            for name in [slot.side.as_str(), slot.side_now()] {
+                sides::include(&mut self.setup.sides, name, group);
             }
         }
     }
@@ -2421,7 +2409,7 @@ impl Encounters {
                 slot.overrides = member.overrides.to_mapping();
             }
         }
-        draft.keep_sides();
+        draft.include_sides(&group.sides);
     }
 
     /// Unlike the general search, the Party tab also lists members already in the fight.
