@@ -773,7 +773,7 @@ pub struct Run {
     /// The campaign's XP budget table and party, once they have been read (`set_reads`).
     pub scale: Option<Arc<crate::difficulty::Scale>>,
     /// The campaign's creatures that can join a fight, once they have been read.
-    pub creatures: Option<crate::design::memo::Revised<Arc<Vec<Arc<RunCreature>>>>>,
+    creatures: ad_hoc::CreatureSearch,
     /// The groups linked in tonight’s plan. These come first in the panel.
     pub planned: PlannedGroups,
     pub ad_hoc: ad_hoc::AdHoc,
@@ -1458,7 +1458,7 @@ impl Run {
             focus_first_missing: true,
             groups: None,
             scale: None,
-            creatures: None,
+            creatures: Default::default(),
             planned: Default::default(),
             ad_hoc: ad_hoc::AdHoc::default(),
             group_totals: BTreeMap::new(),
@@ -12667,12 +12667,26 @@ mod tests {
             named("dire wolf"),
             named("wolf spider"),
             named("wolf"),
+            named("young werewolf"),
         ];
-        let found: Vec<_> = ad_hoc::matches_for(&known, "wolf")
+        let mut run = run();
+        run.set_creatures(&Arc::new(ad_hoc::RunCreatures::new(known.into())));
+        run.ad_hoc.query = "  WoLF ".into();
+        let (matches, _) = run.creature_matches();
+        let found: Vec<_> = matches
             .iter()
             .map(|creature| creature.lower.as_str())
             .collect();
-        assert_eq!(found, ["wolf", "wolf spider", "cinder wolf", "dire wolf"]);
+        assert_eq!(
+            found,
+            [
+                "wolf",
+                "wolf spider",
+                "cinder wolf",
+                "dire wolf",
+                "young werewolf"
+            ]
+        );
     }
 
     #[test]

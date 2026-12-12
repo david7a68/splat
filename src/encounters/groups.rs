@@ -3169,6 +3169,7 @@ mod tests {
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
         let names: Vec<_> = snapshot
             .run_creatures()
+            .rows()
             .iter()
             .map(|creature| creature.entry.name.as_str())
             .collect();

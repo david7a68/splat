@@ -4,6 +4,7 @@
 use crate::content_workspace::patch_fields;
 use crate::design::memo::Revised;
 use crate::design::text_draft::{KeptCompare, TextDraft};
+use crate::encounter_run::ad_hoc::RunCreatures;
 use crate::encounter_settings::CombatFolder;
 use crate::state_context::StateContext;
 use crate::{
@@ -2897,8 +2898,7 @@ struct Snapshot {
     /// plan lists them, so a line names the files; nothing can add or edit one.
     /// What a Session plan can name of the groups (`groups::plan_offer`): resolved by id first.
     plan_groups: Vec<Arc<crate::encounter_run::RunGroup>>,
-    run_creatures:
-        OnceLock<crate::design::memo::Revised<Arc<Vec<Arc<crate::encounter_run::RunCreature>>>>>,
+    run_creatures: OnceLock<Arc<RunCreatures>>,
     /// The party members (`members::source`) a run can let join late, from Arrivals.
     run_party: OnceLock<Arc<Vec<Arc<crate::encounter_run::RunCreature>>>>,
     /// Each creature's place in `creatures`, by its id (`Snapshot::creature_by_id`): made once
@@ -3011,11 +3011,9 @@ impl Snapshot {
             .find(entry.id, overrides.get("name").and_then(Value::as_str))
     }
     /// The live run's creature menu. It shares each entry's fields until a creature joins.
-    fn run_creatures(
-        &self,
-    ) -> &crate::design::memo::Revised<Arc<Vec<Arc<crate::encounter_run::RunCreature>>>> {
+    fn run_creatures(&self) -> &Arc<RunCreatures> {
         self.run_creatures.get_or_init(|| {
-            crate::design::memo::Revised::new(Arc::new(
+            Arc::new(RunCreatures::new(
                 self.creatures
                     .iter()
                     .filter(|creature| !creature.linked && creature.unavailable.is_none())
@@ -4403,6 +4401,28 @@ impl Encounters {
             seen: None,
         });
         snapshot.revision = Uuid::new_v4();
+    }
+
+    /// Give Arrivals a large catalogue without writing a folder of fixture notes.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_run_creatures(&mut self, names: impl Iterator<Item = String>) {
+        let snapshot = self.snapshot.as_mut().expect("a read of the encounters");
+        let mut rows = snapshot.run_creatures().rows().to_vec();
+        let wolf = rows.iter().find(|row| row.lower == "wolf").unwrap().clone();
+        rows.extend(names.enumerate().map(|(n, name)| {
+            let mut entry = (*wolf.entry).clone();
+            entry.id = Uuid::from_u128(n as u128 + 1);
+            entry.name = name;
+            Arc::new(crate::encounter_run::RunCreature {
+                lower: entry.name.to_lowercase(),
+                entry: Arc::new(entry),
+                npc_stat: None,
+                source: None,
+                detail: wolf.detail.clone(),
+                hp_missing: false,
+            })
+        }));
+        snapshot.run_creatures = OnceLock::from(Arc::new(RunCreatures::new(rows)));
     }
 
     /// Issue #1048: `encounters` more encounters, each with a group of its own, and `runs` saved
@@ -6191,7 +6211,7 @@ impl Encounters {
         if let Some(snapshot) = &self.snapshot {
             run.set_roster_names(snapshot.revision, &snapshot.known_creature_names);
             run.set_reads(snapshot.revision, snapshot.groups.shared(), &snapshot.scale);
-            run.creatures = Some(snapshot.run_creatures().clone());
+            run.set_creatures(snapshot.run_creatures());
             run.party = Some(Arc::clone(snapshot.run_party()));
         }
         run.planned = planned;
@@ -8525,6 +8545,7 @@ mod tests {
         assert!(
             !snapshot
                 .run_creatures()
+                .rows()
                 .iter()
                 .any(|creature| creature.entry.name == "Watchkeeper"),
             "the live run cannot add an NPC whose stat block is missing"
@@ -9483,7 +9504,7 @@ mod tests {
             query: "Rook Ambry".into(),
             ..Default::default()
         };
-        let group = form.group(form.check(arrivals).expect("the NPC has HP"));
+        let group = form.group(form.check(arrivals.rows()).expect("the NPC has HP"));
         let member = &group.members[0];
         assert_eq!(member.entry.id, other);
         assert_eq!(member.entry.stat("max_hp"), Some(23));
