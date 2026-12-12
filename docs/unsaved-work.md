@@ -11,7 +11,8 @@ has the original audit.
 | World and Lookup | Field edits, repairs, status, Log lines, Storyline outcomes, answers and generated NPCs. Each kind of new note keeps its own fields. | Save or add. Reopen the same kind of note under New. Type `/gen` in the same note to resume its NPC at the current cursor. |
 | Open threads | Unfinished tasks for each World entry and session | Open the same entry with that session in play. Save the thread to add the task to the session. |
 | Library and campaign packages | Source, repairs, forms, selections and moves excluded from review | Save, create, copy or apply. Check a change made outside Splat before replacing it. |
-| Settings | Campaign forms, folders, rules and recording instructions. The cookie and API key fields stay out of drafts. | Submit the form. An import waits for the matching campaign in the account. |
+| Campaign details | Changed name and folder fields for each campaign, even when another form is open | In Settings → Account and campaigns, choose Edit details for that campaign. Save or discard its changes. |
+| Settings | Add and import forms, folders, rules and recording instructions. The cookie and API key fields stay out of drafts. | Submit the form. An import waits for the matching campaign in the account. |
 | Encounter and group prep | Rosters, overrides, notes, creature edits, loot and rolled previews | Accept the pending choice and save its owner. |
 | Party and live run | Characters entered by hand, rest choices, pending arrivals, outcome and each participant’s DM note | Add, save or take the rest. Recovery sends no actions to a sheet. |
 | DM screen and Trackers | Pending tile settings, grid names and choices in a Due notice | Reopen the same settings to finish. Save the settings or act on the notice. |
@@ -28,8 +29,8 @@ the same path. When local storage fails, the rail reports the failure and the wi
 losing work.
 
 [Local storage](../src/recovery.rs) lives beside the UI state on this computer. The file
-`drafts-<campaign id>.json` belongs to one campaign. `drafts.json` holds account and recording
-forms and Library work started with no campaign open. These files can contain private notes.
+`drafts-<campaign id>.json` belongs to one campaign. `drafts.json` holds account, campaign details,
+Add, import and recording forms, plus Library work started with no campaign open. These files can contain private notes.
 They do not travel with the campaign. A checked write replaces only the bytes Splat read.
 
 An [editor](../crates/content/src/recovery.rs) reads its pending work when it has the right owner.
