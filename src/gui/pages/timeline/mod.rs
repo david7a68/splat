@@ -15,9 +15,10 @@ mod pickers;
 pub(crate) mod tests;
 
 use crate::design::outcome::{Choice, FaultMessage, MessageChoice, Notice, PaneFrame};
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::theme::{
-    Density, HAIRLINE_WIDTH, L, LIST_MEASURE, M, PANEL_MAX_WIDTH, PANEL_MIN_WIDTH, READER_MEASURE,
-    S, Type, TypeExt, XS, colors,
+    Density, HAIRLINE_WIDTH, L, LIST_MEASURE, M, PANEL_MAX_WIDTH, PANEL_MIN_WIDTH, S, Type, XS,
+    colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{ADD_KINDS, FILTERS};
@@ -42,8 +43,6 @@ pub struct State {
     pub(crate) index: crate::gui::kit::KeptIndex,
     /// The open event's form's scroll.
     pub(crate) form: ScrollHandle,
-    /// The open event's form opens at its top in the next draw.
-    pub(crate) form_top: bool,
     /// The form's `Link text` section is open.
     pub(crate) link_open: bool,
     /// The open event's column and its title line, as the last frame laid them out: their
@@ -95,11 +94,6 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
             .plan_names
             .set_targets(revision, app.encounters.plan_kept().names);
     }
-    app.timeline_page.places = app
-        .lookup
-        .index()
-        .map(|index| index.places())
-        .unwrap_or_default();
     app.timeline_page.modal = modal;
 }
 
@@ -133,6 +127,17 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    // Menus above the panes (and above a single open event) stay clear of Lookup.
+    div()
+        .relative()
+        .size_full()
+        .child(kit::layer::room_start(px(0.0)))
+        .child(page(root, window, cx))
+        .child(kit::layer::room_end())
+        .into_any_element()
+}
+
+fn page(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) -> AnyElement {
     let Some(campaign) = root.app.campaigns.active_campaign().map(|c| c.id) else {
         return div().into_any_element();
     };
@@ -219,7 +224,7 @@ pub(crate) fn render(
             kit::Button::primary("timeline-start", label)
         }
         .on_click(kit::clicked(cx, |root| {
-            let current = root.app.sessions.current();
+            let current = root.app.sessions.gv_list_playing();
             let id = root.app.timeline.add(Kind::Day, current);
             let app = &mut root.app;
             app.timeline_page.record_added(id, &mut app.timeline);
@@ -260,7 +265,7 @@ pub(crate) fn render(
         .filter(|id| root.app.timeline.position(id).is_some())
         .cloned();
     if !(narrow && open.is_some()) {
-        page = page.child(filters(root, page_width, cx));
+        page = page.child(filters(root, page_width, window, cx));
     }
     page = page.child(kit::gap(XS));
     root.app
@@ -279,11 +284,19 @@ pub(crate) fn render(
         let scope = detail_scope();
         let footer = list_footer(root, Some(id), &scope, cx);
         return page
-            .child(back)
+            .child(kit::h_flex().pl(back.hang()).child(back))
             .child(pane("timeline-detail-pane", &scope, form, footer))
             .into_any_element();
     }
-    let body = list::render(root, cx);
+    let content = page_width.min(LIST_MEASURE + detail_width(page_width));
+    let column = detail_column(page_width);
+    let width = column.width(content, cx);
+    let list_width = if open.is_some() {
+        content - width - S
+    } else {
+        page_width.min(LIST_MEASURE)
+    };
+    let body = list::render(root, list_width, cx);
     let scope = list_scope();
     let footer = list_footer(root, open.as_deref(), &scope, cx);
     let list = pane("timeline-list-pane", &scope, body, footer);
@@ -297,14 +310,11 @@ pub(crate) fn render(
     };
     // The two columns share the list's measure and the detail's natural width. Dragging
     // the detail wider takes room from the list.
-    let column = detail_column(page_width);
-    let content = page_width.min(LIST_MEASURE + detail_width(page_width));
-    let width = column.width(content, cx);
-    let form = detail::render(root, &id, width - S, window, cx);
+    let form = detail::render(root, &id, width - L - HAIRLINE_WIDTH, window, cx);
     let detail = detail_scope()
         .surface(div())
         .size_full()
-        .pl(S)
+        .pl(L)
         .border_l(HAIRLINE_WIDTH)
         .border_color(colors().hairline)
         .child(form);
@@ -523,7 +533,7 @@ fn comparison(root: &mut SplatRoot) -> AnyElement {
 
 /// Add an event of `kind` to the session new events go to, and open it.
 fn add_kind(root: &mut SplatRoot, kind: Kind) {
-    let current = root.app.sessions.current();
+    let current = root.app.sessions.gv_list_playing();
     let book = &mut root.app.timeline;
     let id = if kind == Kind::LongRest {
         book.add_long_rest(current)
@@ -543,22 +553,51 @@ fn add_word(kind: Kind) -> &'static str {
     }
 }
 
-/// Whether every kind of the Add strip fits on its line in `room` (`hanging_add_strip`'s fit):
-/// the buttons' natural widths and the gaps between them.
-fn strip_fits(window: &Window, room: Pixels) -> bool {
-    use crate::gui::pages::trackers::measure;
-    let buttons: Pixels = ADD_KINDS
-        .iter()
-        .map(|&kind| measure::button_width(window, add_word(kind), true))
-        .fold(px(0.0), |a, b| a + b);
-    buttons + XS * (ADD_KINDS.len() - 1) as f32 <= room
+const ADD_TO: &str = "Add to";
+const DESTINATION_WIDTH: Pixels = px(crate::design::tokens::READER_MEASURE / 4.0);
+
+/// Where new events and runs go. This belongs to Add even when the detail replaces the list.
+fn destination(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+    let current = root.app.sessions.gv_list_playing();
+    let mut new_events = kit::Picker::new(
+        "timeline-new-events-session",
+        "New events and runs",
+        pickers::Sessions,
+        cx,
+    )
+    .search_name("Find a session")
+    .clear("No session")
+    .width(DESTINATION_WIDTH);
+    new_events = match current.and_then(|id| Some((id, pickers::session_words(root, id)?))) {
+        Some((id, words)) => {
+            new_events.chosen(timeline::page::short_session(&words).to_owned(), Some(id))
+        }
+        None => new_events.chosen("No session", None),
+    };
+    kit::h_flex()
+        .id("timeline-destination")
+        .flex_none()
+        .with_tooltip("New events and runs go to this session. Changing it closes Notes for a different session.")
+        .gap(S)
+        .child(kit::secondary_text(ADD_TO))
+        .child(new_events.on_pick(|root, pick, _, cx| {
+            let chosen = match pick {
+                kit::Pick::Row(id) => Some(id),
+                kit::Pick::Clear | kit::Pick::Create(_) => None,
+            };
+            if chosen != root.app.sessions.gv_list_playing() {
+                root.app.timeline_page.new_events_to = Some(chosen);
+            }
+            cx.notify();
+            kit::Answer::Took
+        }))
 }
 
-/// `Add` and one quiet button for each kind; blocked while the file must be repaired. Fight and
+/// The destination and one quiet button for each kind; blocked while the file must be repaired. Fight and
 /// Long rest stay on the line; when the line has no room for every kind, the rarer kinds share
 /// `More Add actions`.
 fn add_strip(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     page_width: Pixels,
     window: &Window,
     cx: &mut Context<SplatRoot>,
@@ -569,30 +608,35 @@ fn add_strip(
         .unreadable()
         .is_some()
         .then_some("The timeline file must be repaired first.");
-    let label = div().ty(Type::Label).text_color(colors().text).child("Add");
-    let room =
-        page_width - crate::gui::pages::trackers::measure::width(window, Type::Label, "ADD") - XS;
-    let fits = strip_fits(window, room);
+    let buttons = ADD_KINDS.map(|kind| {
+        let button = kit::Button::quiet(
+            SharedString::from(format!("timeline-add-{}", kind.word())),
+            add_word(kind),
+        )
+        .icon(kind_icon(kind))
+        .name(format!("Add {}", add_word(kind)))
+        .when(kind == Kind::Encounter, |button| {
+            button.hint("Adds a fight to the timeline. To plan an encounter, use a session’s plan.")
+        })
+        .density(Density::Read)
+        .blocked(blocked);
+        (kind, button)
+    });
+    let destination_width =
+        kit::measure::width(window, Type::Small, ADD_TO) + S + DESTINATION_WIDTH;
+    let buttons_width = buttons
+        .iter()
+        .fold(px(0.0), |sum, (_, button)| sum + button.width(window))
+        + XS * (ADD_KINDS.len() - 1) as f32;
+    let fits = destination_width + M + buttons_width <= page_width;
     let shown = |kind: &Kind| fits || matches!(kind, Kind::Encounter | Kind::LongRest);
-    let mut strip = kit::h_flex().gap(XS).pb(S).child(label).children(
-        ADD_KINDS.iter().filter(|kind| shown(kind)).map(|&kind| {
-            kit::Button::quiet(
-                SharedString::from(format!("timeline-add-{}", kind.word())),
-                add_word(kind),
-            )
-            .icon(kind_icon(kind))
-            .name(format!("Add {}", add_word(kind)))
-            .when(kind == Kind::Encounter, |button| {
-                button.hint(
-                    "Adds a fight to the timeline. To plan an encounter, use a session’s plan.",
-                )
-            })
-            .density(Density::Read)
-            .blocked(blocked)
-            .on_click(kit::clicked(cx, move |root| {
-                add_kind(root, kind);
-            }))
-        }),
+    let mut strip = kit::h_flex().gap(XS).flex_none().children(
+        buttons
+            .into_iter()
+            .filter(|(kind, _)| shown(kind))
+            .map(|(kind, button)| {
+                button.on_click(kit::clicked(cx, move |root| add_kind(root, kind)))
+            }),
     );
     if !fits {
         let rest: Vec<Kind> = ADD_KINDS
@@ -625,14 +669,23 @@ fn add_strip(
         }
         strip = strip.child(more);
     }
-    strip
+    kit::wrapping_row()
+        .gap(M)
+        .pb(S)
+        .child(destination(root, cx))
+        .child(strip)
 }
 
-/// The filters: the kinds, the search, the session shown, and where new events go. At a width
-/// under `LIST_MEASURE` the kinds take a row of their own.
-fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) -> AnyElement {
+/// Keep the two list filters together when they wrap below the kinds.
+fn filters(
+    root: &SplatRoot,
+    page_width: Pixels,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    const SESSION_WIDTH: Pixels = px(150.0);
+    let search_width = px(160.0).min(page_width - S - SESSION_WIDTH);
     let page = &root.app.timeline_page;
-    let current = root.app.sessions.current();
     let chosen = FILTERS
         .iter()
         .position(|(filter, _)| *filter == page.filter)
@@ -648,7 +701,7 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
         .search()
         .placeholder("Search")
         .name("Search the timeline")
-        .width(px(160.0))
+        .width(search_width)
         .on_change(cx.listener(|root, words: &str, _, cx| {
             // A filter or a search changes the list, not the open event.
             root.app.timeline_page.search = words.to_owned();
@@ -662,7 +715,7 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
     )
     .search_name("Find a session")
     .clear("All sessions")
-    .width(px(150.0));
+    .width(SESSION_WIDTH);
     session = match page.session {
         None => session.chosen("All sessions", None),
         Some(id) => match pickers::session_words(root, id) {
@@ -678,48 +731,18 @@ fn filters(root: &SplatRoot, page_width: Pixels, cx: &mut Context<SplatRoot>) ->
         cx.notify();
         kit::Answer::Took
     });
-    let mut new_events = kit::Picker::new(
-        "timeline-new-events-session",
-        "Session for new events",
-        pickers::Sessions,
-        cx,
-    )
-    .search_name("Find a session")
-    .clear("No session")
-    .width(READER_MEASURE / 4.0);
-    new_events = match current.and_then(|id| Some((id, pickers::session_words(root, id)?))) {
-        Some((id, words)) => {
-            new_events.chosen(timeline::page::short_session(&words).to_owned(), Some(id))
-        }
-        None => new_events.chosen("No session", None),
-    };
-    let adds_to = kit::h_flex()
-        .gap(S)
-        .child(kit::secondary_text("Adds to"))
-        .child(new_events.on_pick(|root, pick, _, cx| {
-            let chosen = match pick {
-                kit::Pick::Row(id) => Some(id),
-                kit::Pick::Clear | kit::Pick::Create(_) => None,
-            };
-            if chosen != root.app.sessions.current() {
-                root.app.timeline_page.new_events_to = Some(chosen);
-            }
-            cx.notify();
-            kit::Answer::Took
-        }));
-    let controls = |row: gpui::Div| row.child(search).child(session).child(adds_to);
-    let row = kit::wrapping_row().gap(S);
-    if page_width >= LIST_MEASURE {
-        controls(row.child(tabs_box(tabs.into_any_element()))).into_any_element()
+    let controls = kit::h_flex().gap(S).child(search).child(session);
+    if tabs.width(window) + L + search_width + S + SESSION_WIDTH <= page_width {
+        kit::h_flex()
+            .gap(L)
+            .child(tabs)
+            .child(controls)
+            .into_any_element()
     } else {
         kit::v_flex()
             .gap(S)
             .child(tabs)
-            .child(controls(row))
+            .child(controls)
             .into_any_element()
     }
-}
-
-fn tabs_box(tabs: AnyElement) -> impl IntoElement {
-    div().flex_none().mr(M).child(tabs)
 }

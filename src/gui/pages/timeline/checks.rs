@@ -11,7 +11,7 @@ use super::detail::apply;
 use crate::gui::theme::{Density, L, S, Type, XS, XXL, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::checks::{self as logic, Act, Planned, View};
-use crate::timeline::page::DetailActs;
+use crate::timeline::page::{CheckReveal, DetailActs};
 use crate::timeline::{Check, Event};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, Pixels, Styled, Window, div,
@@ -139,8 +139,7 @@ pub(crate) fn render_in(
 ) -> AnyElement {
     let c = colors();
     state(root, host).follow(id);
-    // Round 29 G142: the check just rolled on the Timeline scrolls least into view with its
-    // result and offers, once (`reveal_checks`); another journey's reveal waits for its own.
+    // Only this journey may take its menu jump or a roll's request to show its result.
     let reveal = match host {
         Host::Timeline => {
             let page = &mut root.app.timeline_page;
@@ -166,13 +165,15 @@ pub(crate) fn render_in(
     let scope = kit::UndoScope::new(part(host, id, "block"));
     let mut column = scope.column().pb(L);
     // The label, then the table menu and the dice words.
-    let mut menu = kit::MenuButton::new(
-        part(host, id, "table"),
-        kit::Button::quiet(part(host, id, "table-button"), word.clone())
-            .icon(icons::DOWN)
-            .line_start()
-            .density(Density::Read),
-    );
+    let trigger = kit::Button::quiet(part(host, id, "table-button"), word)
+        .line_start()
+        .density(Density::Read);
+    // The Timeline form scrolls at the text edge, with no gutter for a leading icon.
+    let trigger = match host {
+        Host::Timeline => trigger.icon_after(icons::DOWN).fit(),
+        Host::Plan => trigger.icon(icons::DOWN),
+    };
+    let mut menu = kit::MenuButton::new(part(host, id, "table"), trigger);
     let mut names: Vec<_> = tables.iter().collect();
     names.sort_by(|a, b| a.name().cmp(b.name()).then(a.key.cmp(&b.key)));
     for table in names {
@@ -197,7 +198,9 @@ pub(crate) fn render_in(
     if let Some(dice) = dice {
         line = line.child(kit::secondary_text(format!("· {dice}")));
     }
-    column = column.child(kit::field("Encounter checks", None, None, line).pb(XS));
+    let table = kit::field("Encounter checks", None, None, line).pb(XS);
+    let align = (reveal == Some(CheckReveal::Table)).then_some(kit::reveal::Align::Top);
+    column = column.child(kit::reveal::revealed(table, align));
     if let Some(table) = block.table {
         if let Some(fault) = table.fault() {
             column = column.child(
@@ -267,7 +270,7 @@ pub(crate) fn render_in(
             cx,
         )
         .into_any_element();
-        let align = (reveal == Some(*at)).then_some(kit::reveal::Align::Least);
+        let align = (reveal == Some(CheckReveal::Result(*at))).then_some(kit::reveal::Align::Least);
         column = column.child(kit::reveal::revealed(line, align));
         if check.is_none()
             && let Some((Some(place), words)) = &problem

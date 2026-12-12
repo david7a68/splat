@@ -3368,20 +3368,39 @@ impl ContentIndex {
         found
     }
 
-    /// The campaign's locations, each with its name first, then its other names.
-    pub fn places(&self) -> Vec<(Uuid, Vec<String>)> {
-        self.world
+    fn location(&self, at: usize) -> Option<&Entry> {
+        let entry = &self.items[at].entry;
+        (entry.kind == "world" && world::world_type(entry) == world::WorldType::LOCATION)
+            .then_some(entry)
+    }
+
+    fn location_names(entry: &Entry) -> impl Iterator<Item = &str> {
+        std::iter::once(entry.name.as_str()).chain(world::aliases(entry))
+    }
+
+    /// Only a unique name or alias gets a link. File names alone do not count.
+    pub fn place_named(&self, lower: &str) -> Option<&Entry> {
+        name_looked_up();
+        let mut found = self
+            .link_names
+            .get(lower)?
             .iter()
-            .map(|&at| &self.items[at].entry)
-            .filter(|entry| {
-                entry.kind == "world" && world::world_type(entry) == world::WorldType::LOCATION
+            .filter_map(|&at| self.location(at))
+            .filter(|entry| Self::location_names(entry).any(|name| name.to_lowercase() == lower));
+        let entry = found.next()?;
+        found.next().is_none().then_some(entry)
+    }
+
+    /// The World word index includes aliases. Suggest the first matching name of
+    /// each location, in World order, even when several names match.
+    pub fn place_suggestions<'a>(&'a self, lower: &'a str) -> impl Iterator<Item = &'a str> {
+        self.world_words
+            .holding_phrase(lower)
+            .into_iter()
+            .filter_map(|doc| self.location(self.world[doc]))
+            .filter_map(move |entry| {
+                Self::location_names(entry).find(|name| name.to_lowercase().contains(lower))
             })
-            .map(|entry| {
-                let mut names = vec![entry.name.clone()];
-                names.extend(world::aliases(entry).into_iter().map(str::to_owned));
-                (entry.id, names)
-            })
-            .collect()
     }
 
     /// World entries whose place is this one, read once with the index.
@@ -7023,11 +7042,15 @@ mod tests {
     #[test]
     fn world_entries_form_a_tree_and_name_themselves_in_mentions() {
         let city = Uuid::new_v4();
-        let city_note = entry_note(city, "Ixdoash", "  type: location");
+        let city_note = entry_note(
+            city,
+            "Ixdoash",
+            "  type: location\n  aliases: [Port, Old Port, Dock]",
+        );
         let pit = entry_note(
             Uuid::new_v4(),
             "The Pit",
-            &format!("  type: location\n  in: {{id: {city}}}"),
+            &format!("  type: location\n  in: {{id: {city}}}\n  aliases: [Dock]"),
         );
         let gravel = entry_note(
             Uuid::new_v4(),
@@ -7070,7 +7093,12 @@ mod tests {
         let gravel = groups[&(0, "NPCs".to_owned())][0].0;
         let mentions = index.mentions_of(index.items[gravel].entry.id);
         assert_eq!(index.items[mentions[0]].entry.name, "Session 1");
-        assert_eq!(index.places().len(), 2);
+        assert_eq!(index.place_suggestions("").count(), 2);
+        assert_eq!(index.place_named("old port").unwrap().id, city);
+        assert!(index.place_named("locations/ixdoash").is_none(), "a path");
+        assert!(index.place_named("dock").is_none(), "two locations");
+        assert!(index.place_named("champion").is_none(), "an NPC");
+        assert_eq!(index.place_suggestions("por").collect::<Vec<_>>(), ["Port"]);
         // Search narrows the page, and a whole note's words count.
         assert_eq!(index.world_groups("champion").len(), 1);
     }

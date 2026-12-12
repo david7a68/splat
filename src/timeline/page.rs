@@ -373,6 +373,15 @@ thread_local! {
 
 pub use super::SessionLink;
 
+/// One destination for the journey's next draw. Starting checks needs a duration
+/// first if the field is empty. A new roll always shows its own result and offers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CheckReveal {
+    Length,
+    Table,
+    Result(u64),
+}
+
 #[derive(Default)]
 pub struct TimelinePage {
     /// The filters, with a revision.
@@ -418,19 +427,17 @@ pub struct TimelinePage {
     pub dated: Option<String>,
     /// The DM is playing that session after all.
     pub play_current: bool,
-    /// The campaign's locations and their other names, to suggest for an event's place.
-    pub places: Vec<(Uuid, Vec<String>)>,
+    /// The last Where suggestions, by the content snapshot and the words in the field.
+    pub place_help: Option<(u64, String, PlaceHelp)>,
     /// The DM asked to read this location.
     pub open_place: Option<Uuid>,
     /// The campaign's marked tables, for a journey's encounter checks.
     pub tables: Option<std::sync::Arc<splat_campaign::loot::Sources>>,
     /// Row 123: the campaign's fights and groups by name, for a check result's plan offer.
     pub plan_names: PlanNames,
-    pub focus_length: bool,
-    /// Round 29 G142: a roll was made in this journey (its id) at this check (its offset): the
-    /// journey's next draw scrolls least so that the check's result and its offer lines are in
-    /// view, once. Another selection, another journey's draw or a reopened page drops it.
-    pub reveal_checks: Option<(String, u64)>,
+    /// What to show on the next draw of this journey. A new selection or a return
+    /// to the page cancels the request.
+    pub reveal_checks: Option<(String, CheckReveal)>,
     /// What the DM typed in a journey's checks, and each journey's last result with its Undo.
     pub checks: checks::State,
     pub checks_done: checks::Results,
@@ -711,14 +718,15 @@ pub fn file_messages<'f, A: 'static>(
         }));
     }
     if book.unreadable().is_none()
-        && !book.conflict()
-        && let Some(error) = &book.error
+        && let Some(error) = book.retry_message()
     {
         messages.outcome(
-            FaultMessage::new(&FileFault::NotSaved(as_sentence(error))).choice(Choice::new(
-                MessageChoice::Choice("Try to save again"),
-                wrap(FileAct::SaveAgain),
-            )),
+            FaultMessage::new(&FileFault::NotSaved(as_sentence(error))).choice(
+                Choice::new(
+                    MessageChoice::Choice("Try to save again"),
+                    wrap(FileAct::SaveAgain),
+                ),
+            ),
         );
     }
     // The flags, one warning each, with the file's line (its path, `Edit in Obsidian` and `Show
@@ -788,6 +796,7 @@ impl TimelinePage {
     /// Open `selected`. An Add result stays: it belongs to its event, not to the selection.
     pub fn select(&mut self, selected: Option<String>) {
         if selected != self.selected {
+            self.reset_detail = true;
             self.place_refused = None;
         }
         self.selected = selected;
@@ -988,37 +997,42 @@ impl TimelinePage {
         }
     }
 
-    /// What the typed place could be: the one location it names (its first name), or up to five
-    /// names that contain it. The place stays text.
-    pub fn place_help_of(&self, place: &str) -> PlaceHelp {
-        let typed = place.trim().to_lowercase();
-        if typed.is_empty() {
+    /// The same words on two events have the same answer while the index stands.
+    pub fn place_help_of(
+        &mut self,
+        place: &str,
+        index: Option<&crate::lookup::ContentIndex>,
+    ) -> PlaceHelp {
+        let Some(index) = index else {
+            return PlaceHelp::None;
+        };
+        let place = place.trim();
+        if place.is_empty() {
             return PlaceHelp::None;
         }
-        let exact: Vec<_> = self
-            .places
-            .iter()
-            .filter(|(_, names)| names.iter().any(|name| name.to_lowercase() == typed))
-            .collect();
-        if let [(id, names)] = exact.as_slice() {
-            return PlaceHelp::Exact(*id, names[0].clone());
+        if let Some((seen, words, hint)) = &self.place_help
+            && *seen == index.generation()
+            && words == place
+        {
+            return hint.clone();
         }
-        let close: Vec<String> = self
-            .places
-            .iter()
-            .filter_map(|(_, names)| {
-                names
-                    .iter()
-                    .find(|name| name.to_lowercase().contains(&typed))
-            })
-            .take(5)
-            .cloned()
-            .collect();
-        if close.is_empty() {
-            PlaceHelp::None
+        let lower = place.to_lowercase();
+        let hint = if let Some(entry) = index.place_named(&lower) {
+            PlaceHelp::Exact(entry.id, entry.name.clone())
         } else {
-            PlaceHelp::Close(close)
-        }
+            let names: Vec<_> = index
+                .place_suggestions(&lower)
+                .take(5)
+                .map(str::to_owned)
+                .collect();
+            if names.is_empty() {
+                PlaceHelp::None
+            } else {
+                PlaceHelp::Close(names)
+            }
+        };
+        self.place_help = Some((index.generation(), place.to_owned(), hint.clone()));
+        hint
     }
 
     /// The header's words after `Timeline`: the count of events (and how many show while a filter
@@ -1267,9 +1281,6 @@ impl TimelinePage {
         checks::note_taken(book, length_taken);
         if let Some(act) = checks_act {
             self.checks.clear_problem();
-            if act == checks::Act::Start {
-                self.focus_length = book.events()[index].duration.trim().is_empty();
-            }
             // Row 123: `Plan “<name>”` writes the plan of the journey's session, by the plan's
             // own act; its result and Undo are in the list's footer.
             if let checks::Act::Plan(chosen) = &act {
@@ -1281,11 +1292,19 @@ impl TimelinePage {
                     Ok(Some(done)) => {
                         self.checks_done.keep(done);
                         self.reveal_checks = match &act {
-                            checks::Act::Roll(offsets) => offsets.iter().min().copied(),
-                            checks::Act::Enter(at, _) => Some(*at),
+                            checks::Act::Start
+                                if book.events()[index].duration.trim().is_empty() =>
+                            {
+                                Some(CheckReveal::Length)
+                            }
+                            checks::Act::Start => Some(CheckReveal::Table),
+                            checks::Act::Roll(offsets) => {
+                                offsets.iter().min().copied().map(CheckReveal::Result)
+                            }
+                            checks::Act::Enter(at, _) => Some(CheckReveal::Result(*at)),
                             _ => None,
                         }
-                        .map(|at| (id.clone(), at));
+                        .map(|target| (id.clone(), target));
                     }
                     Ok(None) => {}
                     Err(error) => self.checks.failed(&act, error),
@@ -1353,17 +1372,15 @@ impl Default for DetailActs {
     }
 }
 
-/// Why the open event cannot save now: the file cannot be read, a save failed, or it changed on
-/// disk under the draft.
-pub fn saving_blocked(book: &Book) -> Option<String> {
-    book.unreadable()
-        .or(book.error.as_deref())
-        .or(if book.conflict() {
-            Some("Changed on disk. Choose what to keep above.")
-        } else {
-            None
-        })
-        .map(str::to_owned)
+/// Short cause in the form. The file notice carries the explanation and its actions.
+pub fn saving_blocked(book: &Book) -> Option<&'static str> {
+    if book.unreadable().is_some() {
+        Some("Splat cannot read Timeline.md.")
+    } else if book.conflict() {
+        Some("Timeline.md changed on disk.")
+    } else {
+        book.error.as_ref().map(|error| error.cause)
+    }
 }
 
 /// The open event's save state's four words, in the room of the widest: Saved, Saving…,
@@ -1408,6 +1425,7 @@ pub fn saving_now(book: &Book, id: &str) -> usize {
 }
 
 /// What the typed place of an event could be (`TimelinePage::place_help_of`).
+#[derive(Clone)]
 pub enum PlaceHelp {
     None,
     /// The one location it names, by its first name: a link reads it.
@@ -1464,6 +1482,24 @@ pub fn header_kind(event: &Event) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn where_reads_a_name_once_until_it_or_the_index_changes() {
+        use crate::lookup::{ContentIndex, NAMES_LOOKED_UP};
+        let first = ContentIndex::default();
+        let next = ContentIndex::load(&[], None).unwrap();
+        let mut page = TimelinePage::default();
+        let before = NAMES_LOOKED_UP.get();
+        for (index, words, reads) in [
+            (&first, "Dock", 1),
+            (&first, "Dock", 1),
+            (&first, "Port", 2),
+            (&next, "Port", 3),
+        ] {
+            page.place_help_of(words, Some(index));
+            assert_eq!(NAMES_LOOKED_UP.get() - before, reads);
+        }
+    }
 
     #[test]
     fn the_session_filter_keeps_a_fight_that_went_on_in_it() {

@@ -467,7 +467,7 @@ fn event_parts(event: &Event, session: Option<&str>, result: &str, warning: bool
 /// A length the clock cannot count says so in these words, after the warning icon.
 pub const TIME_NOT_COUNTED: &str = "Not counted in the day’s time";
 
-/// How long's help, on Timeline and in the plan's open journey: the forms the clock counts.
+/// How long's help in the plan's open journey.
 pub const LENGTH_HELP: &str =
     "A number and a unit move the clock, such as 4 hours, 1 day or half a day.";
 
@@ -554,7 +554,7 @@ pub struct Book {
     /// What the last read found of the file (`unreadable`, `gone`): one state, so a file that
     /// went always says why.
     read: FileRead,
-    pub error: Option<String>,
+    pub error: Option<SaveError>,
     /// Each session's note name, for links in the file's body.
     pub session_links: BTreeMap<Uuid, String>,
     /// The length being typed in a journey's **How long**, on whichever page. One owner, so a
@@ -604,6 +604,29 @@ impl FailedRows {
             Some(rows) => rows.iter().map(|&at| &events[at]).collect(),
             None => events.iter().collect(),
         }
+    }
+}
+
+/// The short cause beside an event and the full explanation beside the file's retry.
+/// Keep them together so a read or retry clears both at once.
+#[derive(Debug)]
+pub struct SaveError {
+    pub cause: &'static str,
+    pub message: String,
+}
+
+impl From<String> for SaveError {
+    fn from(message: String) -> Self {
+        Self {
+            cause: "File cannot be saved",
+            message,
+        }
+    }
+}
+
+impl From<&str> for SaveError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
     }
 }
 
@@ -1511,7 +1534,7 @@ impl Book {
                 EditsMove::Conflict
             });
             self.reordered = saved.reordered;
-            self.error = retry;
+            self.error = retry.map(SaveError::from);
             self.run_write = saved.run_write;
         }
     }
@@ -1582,7 +1605,7 @@ impl Book {
                 before: rows.pick(before),
                 edited: rows.pick(&self.events),
                 reordered: self.reordered.clone(),
-                retry: self.error.clone().filter(|_| !self.conflict()),
+                retry: self.retry_message().map(str::to_owned),
                 run_write: self.run_write,
             }),
         );
@@ -1597,7 +1620,15 @@ impl Book {
         Ok((draft, disk))
     }
 
-    fn write(&mut self) -> Result<(), String> {
+    /// Autosave, explicit save and both repairs report a refused write the same way.
+    fn write(&mut self) {
+        if let Err(mut error) = self.try_write() {
+            error.message.insert_str(0, "The timeline was not saved. ");
+            self.error = Some(error);
+        }
+    }
+
+    fn try_write(&mut self) -> Result<(), SaveError> {
         let path = &self.path.clone().ok_or("No campaign is open.")?;
         let current = fs::read(path).ok();
         let outside = current != self.baseline;
@@ -1623,26 +1654,38 @@ impl Book {
         let text = self.text_for(&events, source)?;
         let parent = path.parent().ok_or("Invalid timeline location.")?;
         if !parent.is_dir() {
-            return Err(format!(
-                "Session folder is gone: {}. Choose folder in Sessions.",
-                parent.display()
-            ));
+            return Err(SaveError {
+                cause: "Session folder not found",
+                message: format!(
+                    "Session folder is gone: {}. Choose folder in Sessions.",
+                    parent.display()
+                ),
+            });
         }
         // The one conditional write: it checks the very file it replaces (`file_batch`).
-        use splat_campaign::file_batch::{Refusal, Written, write};
+        use splat_campaign::file_batch::{Written, write};
         let unsynced = match write(path, current.as_deref(), text.as_bytes()) {
             Written::Done(()) => None,
             // On disk: the baseline below moves, then the fault is shown.
-            outcome @ Written::Unsynced(..) => outcome.words(path),
-            Written::Refused(Refusal::Changed | Refusal::Exists) => {
+            outcome @ Written::Unsynced(..) => outcome.words(path).map(|message| SaveError {
+                cause: "Save not confirmed",
+                message,
+            }),
+            Written::Refused(refusal) => {
+                if let Some(fault) = refusal.fault(path) {
+                    return Err(SaveError {
+                        cause: fault.cause(),
+                        message: fault.message(),
+                    });
+                }
+                // A changed or newly occupied path needs a choice, not a retry.
                 self.move_edits(EditsMove::Conflict);
                 return Err("Timeline.md changed again on disk. Compare it before saving.".into());
             }
             outcome @ Written::NotRestored { .. } => {
                 self.move_edits(EditsMove::Conflict);
-                return Err(outcome.words(path).unwrap_or_default());
+                return Err(outcome.words(path).unwrap_or_default().into());
             }
-            outcome @ Written::Refused(_) => return Err(outcome.words(path).unwrap_or_default()),
         };
         self.flags = formats::parse_with_sessions(&text, &self.session_links).1;
         self.set_baseline(Some(text.into_bytes()), None);
@@ -1686,9 +1729,7 @@ impl Book {
         {
             return;
         }
-        if let Err(error) = self.write() {
-            self.error = Some(format!("The timeline was not saved. {error}"));
-        }
+        self.write();
     }
 
     /// `Try to save again`, after a failed or unconfirmed write: the write that waits for it
@@ -1718,22 +1759,23 @@ impl Book {
                     match self.merged_events(std::str::from_utf8(&bytes).unwrap(), true) {
                         Ok(merged) => self.accept_events(merged),
                         Err(error) => {
-                            self.error = Some(error);
+                            self.error = Some(error.into());
                             return;
                         }
                     }
                     self.set_baseline(Some(bytes), None);
                 }
                 Err(error) => {
-                    self.error = Some(format!("Timeline.md could not be read. {error}"));
+                    self.error = Some(SaveError {
+                        cause: "File cannot be read",
+                        message: format!("Timeline.md could not be read. {error}"),
+                    });
                     return;
                 }
             }
         }
         self.run_write = false;
-        if let Err(error) = self.write() {
-            self.error = Some(format!("The timeline was not saved. {error}"));
-        }
+        self.write();
     }
 
     /// The file went, and the DM keeps these events: they go where it was.
@@ -1743,9 +1785,7 @@ impl Book {
         self.resume_pending();
         // The restore waits until it is written: a failed one stays for the DM's retry (`save`).
         self.move_edits(EditsMove::Requested);
-        if let Err(error) = self.write() {
-            self.error = Some(format!("The timeline was not saved. {error}"));
-        }
+        self.write();
     }
 
     /// An edit is waiting for its pause before it saves.
@@ -1964,15 +2004,20 @@ impl Book {
         }
     }
 
+    /// A conflict waits for a choice, even when a failed write found it.
+    pub fn retry_message(&self) -> Option<&str> {
+        self.error
+            .as_ref()
+            .filter(|_| !self.conflict())
+            .map(|error| error.message.as_str())
+    }
+
     /// Why this event is not in `Timeline.md`, in the words the Timeline page shows, or none.
     pub fn event_not_saved(&self, id: &str) -> Option<String> {
         if !self.not_saved() || !self.event_unsaved(id) {
             return None;
         }
-        Some(match &self.error {
-            Some(error) if !self.conflict() => error.clone(),
-            _ => "Timeline changed on disk.".to_owned(),
-        })
+        Some(self.retry_message().unwrap_or("Timeline changed on disk.").to_owned())
     }
 
     /// Why the file cannot be read, or that it went: the book then saves nothing by itself.
@@ -3776,6 +3821,11 @@ mod tests {
         book.save();
         fs::set_permissions(dir.path(), open).unwrap();
         assert!(book.error.is_some(), "the save failed and says so");
+        assert_eq!(
+            book.error.as_ref().unwrap().cause,
+            "No permission to save",
+            "the event shows the file error's short cause"
+        );
         assert_eq!(fs::read_to_string(&path).unwrap(), before);
         book.save();
         let written = fs::read_to_string(&path).unwrap();
@@ -4313,6 +4363,7 @@ mod tests {
         fs::set_permissions(dir.path(), open).unwrap();
         assert!(!path.exists(), "the folder refused the restore");
         assert!(book.not_saved(), "the failed restore says so");
+        let message = book.retry_message().unwrap().to_owned();
         let mut drafts = splat_content::recovery::Drafts::default();
         book.recover(&mut drafts);
         drafts.restart();
@@ -4322,6 +4373,7 @@ mod tests {
         book.save_pending();
         assert!(!path.exists(), "recovery waits for an explicit retry");
         assert!(book.not_saved());
+        assert_eq!(book.retry_message(), Some(message.as_str()));
         assert_eq!(book.events, expected);
         // An unreadable file, moved with the session folder and then removed. Save again
         // must restore both events before the open fight reports its new round.
