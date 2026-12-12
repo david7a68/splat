@@ -146,9 +146,9 @@ fn packages_choose_and_discard() {
     shell.poll_until(200, |shell| {
         shell.read_app(|app| !app.campaign_content.loading())
     });
-    // The tab says what a package is, in the Library's words, and Add package… opens the
-    // Library's package form.
-    assert!(shell.shows_text(crate::library::presentation::PACKAGE_MEANS));
+    // The definition belongs where a package is added. Leave the space here for entries.
+    let definition = crate::library::presentation::PACKAGE_MEANS;
+    let repeated = shell.shows_text(definition);
     // A selection draft waits while the DM adds a package, and is there on the way back.
     let first = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns)[0].id);
     shell.click(&format!("id:content-use-{first}"));
@@ -157,6 +157,10 @@ fn packages_choose_and_discard() {
     assert!(
         shell.read_app(|app| app.library.forms().0),
         "Manage packages is open"
+    );
+    assert!(
+        !repeated && shell.shows_text(definition),
+        "only Manage packages needs the definition when the source list has packages"
     );
     shell.click("Campaign");
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Packages));
@@ -555,6 +559,22 @@ fn note_folder_keys_and_repair() {
         run_settings_read(&mut shell);
         let campaign = shell.campaign();
         let id = campaign.id;
+        let session = shell.expect_bounds("id:session_folder", "the session folder");
+        let edit = shell.expect_bounds("Edit details", "the campaign details");
+        let link = shell.bounds("D&D Beyond campaign link");
+        assert!(
+            shell.texts().iter().any(|(words, bounds)| {
+                words == &campaign.name
+                    && bounds.top() >= edit.top()
+                    && bounds.right() <= edit.right()
+            }) && link.is_some_and(|link| if width == 960 {
+                link.bottom() <= session.top()
+            } else {
+                link.right() < session.left()
+            }),
+            "the campaign and link come first, beside the folders when they fit: {size}"
+        );
+        shell.capture(&format!("folder-keys__00-link-and-folder__{size}"));
         let tab_to = |shell: &mut Shell, name: &str| {
             for _ in 0..5 {
                 shell.press("tab");
@@ -607,6 +627,8 @@ fn note_folder_keys_and_repair() {
                 .contains("splat_encounter_folder: Combat/Fights")
         );
         assert!(shell.read_app(|app| app.encounters.folder_unsaved(CombatFolder::Groups)));
+        shell.press("ctrl-k");
+        shell.capture(&format!("folder-keys__03-beside-lookup__{size}"));
     }
 }
 
@@ -628,10 +650,19 @@ fn rules_and_runs_discard_and_undo() {
         shell.read(|root| root.app.encounters.run_form().expect("the form").weigh_for)
     };
     assert_eq!(stated(&mut shell), None);
-    shell.click("Weigh fights for a stated party");
+    let fallback = format!("id:run_weigh_for-{}", shell.campaign().id);
+    shell.click(&fallback);
     assert_eq!(stated(&mut shell), Some((4, 1)));
     shell.click("Increase Level");
     assert_eq!(stated(&mut shell), Some((4, 2)));
+    let level = shell.expect_bounds("Increase Level", "the fallback stays editable");
+    assert!(
+        shell
+            .text_bounds(|text| text == "Using the campaign party")
+            .is_some_and(|state| state.bottom() <= level.top())
+            && shell.has_target("Use a fallback party"),
+        "show which party sets difficulty above the fallback values"
+    );
     shell.capture("campaign-rules__01b-stated-party__1200x800");
     let ties = |shell: &mut Shell| {
         shell.read_app(|app| app.encounters.run_form().expect("the form").roster_ties)
@@ -1067,6 +1098,10 @@ fn packages_review_and_apply() {
     shell.expect_bounds("Apply 1 change", "the list shows with its Apply");
     // The save row above names its own subject, so it does not read as the review's.
     assert!(shell.shows_text("Selections saved"));
+    assert!(
+        shell.shows_text("Saving selections leaves these changes for review."),
+        "say what Apply changes separately from Save selections"
+    );
     assert!(!shell.shows_text("No changes"));
     shell.expect_no_target(
         "Kept Rod (item): remove; no current entry uses it",
@@ -1848,6 +1883,12 @@ fn list_formats_campaign() {
         shell.click("Reload from disk");
         shell.wait_for_campaign_content();
         assert!(shell.has_target("Use Ashen Marches"));
+        let add = shell.expect_bounds("Add package…", "the source list action");
+        let edge = shell.expect_bounds("Resize campaign packages column", "the source list edge");
+        assert!(
+            add.top() >= edge.top() && add.right() <= edge.left(),
+            "Add package belongs in the source column clear of its splitter: {add:?} {edge:?}"
+        );
         list_capture(shell, size, "02-package-off");
         assert_eq!(fs::read_to_string(&path).unwrap(), after);
         let flagged = flagged_manifest(&after);

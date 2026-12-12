@@ -760,7 +760,7 @@ pub(crate) fn link_dropdown(
         dropdown = dropdown.blocked_choice(at, lock);
     }
     let dropdown = dropdown
-        .width(FORM_WIDTH)
+        // The picker fills the campaign column, which narrows beside the folder forms.
         .blocked(blocked)
         .on_select(cx.listener(move |root, index: &usize, _, cx| {
             if let Some((id, locked)) = ids.get(*index)
