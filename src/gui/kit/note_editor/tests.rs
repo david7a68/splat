@@ -7526,6 +7526,21 @@ fn a_quiet_frame_does_nothing() {
         tonight..tonight,
         "Tonight is folded"
     );
+    // Linux GPUI reports the shifted symbol without a Shift modifier.
+    #[cfg(target_os = "linux")]
+    {
+        let folded = || {
+            pair.draft
+                .borrow()
+                .snapshot()
+                .folds
+                .read(|folds| !folds.folds().is_empty())
+        };
+        shell.press("ctrl-}");
+        assert!(!folded(), "Ctrl+}} opens Tonight");
+        shell.press("ctrl-{");
+        assert!(folded(), "Ctrl+{{ folds Tonight");
+    }
     pair.note.set_caret_now(&mut shell, 0);
     let before = (read(), prepares());
     shell.type_text("y");
@@ -8433,6 +8448,33 @@ fn tab_from_the_open_block_reaches_the_links_beside_it() {
             "{key} from the open block goes to the link beside it"
         );
     }
+    // The stops either side of the folded words are neither the first nor last in
+    // the note. Empty headings put them beyond each other's visible rows.
+    let folded = format!(
+        "Lead.\n\n[Before](https://example.com/b)\n\n## First\n\n[Inside](https://example.com/i)\n\n### Child\n\nWords.\n\n{}## Next\n\n[After](https://example.com/a)\n",
+        "## Empty\n\n".repeat(100)
+    );
+    pair.reset_note_at(&mut shell, &folded, 0);
+    shell.press("tab tab");
+    assert_eq!(focused(), Some(format!("{FOCUSED}Section: First")));
+    shell.press("enter tab");
+    assert_eq!(
+        focused(),
+        Some(format!("{FOCUSED}Section: Next")),
+        "Tab skips the hidden link and child heading"
+    );
+    shell.press("shift-tab");
+    assert_eq!(
+        focused(),
+        Some(format!("{FOCUSED}Section: First")),
+        "Shift+Tab skips the folded section on the way back"
+    );
+    shell.press("space tab");
+    assert_eq!(
+        focused(),
+        Some(format!("{FOCUSED}Inside")),
+        "the link returns to Tab order"
+    );
 }
 
 /// Issue 982: what a quiet frame and one key cost with the whole of a 100 KB note selected

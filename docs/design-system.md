@@ -4041,12 +4041,13 @@ Timeline work.
   24 px tall and wide: a caret that points down while open and right while folded. Ctrl+Shift+[ folds the
   section the caret is in under its heading and puts the caret at the end of the heading line; on a heading
   with no words under it, it does nothing. Ctrl+Shift+] opens the fold of the heading the caret is on
-  (`note_editor::KEYS`, in the Keys panel as `In a note` on every page). A folded section shows its heading
-  only. The fold is the note's, never saved: the note's draft owns it (`note_editor::folds::FoldOwner`, in
-  each snapshot), so every view of the note in Write asks one owner, and it goes with the draft. A fold is
-  its heading line's and its words' bytes; after each change the owner checks it against the draft's
-  headings at its place (one read of the headings per change, only while a fold exists), and opens it
-  when the line or the section's end is not the same. A fold hides rows only: the Reader keeps the whole
+  (`note_editor::KEYS`, in the Keys panel as `In a note` on every page). Linux also accepts Ctrl+{ and
+  Ctrl+}, the keys GPUI reports for these shortcuts on US and UK keyboards. A folded section shows its
+  heading only, with one small gap (`S`) before the next heading. The fold is the note's, never saved.
+  Each snapshot shares the draft's `note_editor::folds::FoldOwner`. All Write views use this owner,
+  and the folds go away when the draft closes. Each fold tracks the byte ranges of its heading and body.
+  While a fold exists, the owner reads the headings once per change. It opens a fold if the heading line
+  or the end of the section has changed. A fold hides rows only. The Reader keeps the whole
   note (its blocks, controls and their state, the find and the jumps), and the hidden rows take no room
   and are no Tab stop. A view hides a folded section only when it draws its heading, so a tile on that
   section still shows its words. Each view checks its selection against the folds when the words, the
@@ -4054,8 +4055,8 @@ Timeline work.
   that folds over a caret moves that caret, to the end of the heading line, so no typed word goes into
   hidden words. An edit, Undo or Redo that touches the heading line or the words opens it; words from
   the file keep a fold only where its heading line is found with the same words under it. The find opens
-  every fold, at every depth, that holds a match, and a jump opens the folds around its target, then
-  lands.
+  every fold, at every depth, that holds a match. It scrolls to the current match once the folds open.
+  A jump opens the folds around its target, then lands.
 - `/` where a line or a word starts lists the commands: `Link a note` (the `/` becomes `[[`) and
   `Generate NPC` (a card with `Save to World`, `Roll again` and `Discard`; Enter saves it and links it).
   The letters typed after the `/` narrow the list (`/generate n` too); with only the `/`, Enter ends the

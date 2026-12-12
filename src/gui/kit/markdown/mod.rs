@@ -1545,14 +1545,17 @@ impl Markdown {
                             row.source.as_ref().is_some_and(|source| source.start < at)
                         })
                     };
-                    let hidden = placed::Hidden(Rc::new(
-                        folds
-                            .hidden
-                            .iter()
-                            .map(|(_, body)| row_of(body.start)..row_of(body.end))
-                            .filter(|rows| !rows.is_empty())
-                            .collect(),
-                    ));
+                    let hidden = placed::Hidden {
+                        ranges: Rc::new(
+                            folds
+                                .hidden
+                                .iter()
+                                .map(|(_, body)| row_of(body.start)..row_of(body.end))
+                                .filter(|rows| !rows.is_empty())
+                                .collect(),
+                        ),
+                        end: row_of(self.end.unwrap_or(self.source.len())),
+                    };
                     kept.hidden_rows = Some((made, hidden.clone()));
                     hidden
                 }

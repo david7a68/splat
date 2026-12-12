@@ -726,6 +726,8 @@ pub enum NoteKeyAct {
 const NOTE_EDITOR: &str = "NoteEditor";
 
 /// A note's own keys (the context `NoteEditor`), as the Keys panel lists them.
+/// On Linux GPUI gives a shifted symbol as the symbol alone: Shift+[ on a US
+/// keyboard arrives as { without Shift. Plain Ctrl+[ and Ctrl+] still indent lists.
 pub const KEYS: &[super::KeyRow<NoteKeyAct>] = &[
     super::KeyRow {
         action: NoteKeyAct::Insert,
@@ -739,12 +741,20 @@ pub const KEYS: &[super::KeyRow<NoteKeyAct>] = &[
     },
     super::KeyRow {
         action: NoteKeyAct::Fold,
-        chords: &[super::Chord::CtrlShift("[")],
+        chords: &[
+            super::Chord::CtrlShift("["),
+            #[cfg(target_os = "linux")]
+            super::Chord::Ctrl("{"),
+        ],
         words: "Fold the section the caret is in under its heading",
     },
     super::KeyRow {
         action: NoteKeyAct::Open,
-        chords: &[super::Chord::CtrlShift("]")],
+        chords: &[
+            super::Chord::CtrlShift("]"),
+            #[cfg(target_os = "linux")]
+            super::Chord::Ctrl("}"),
+        ],
         words: "Open the folded section of the heading at the caret",
     },
     super::KeyRow {
