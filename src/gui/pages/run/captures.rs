@@ -402,7 +402,8 @@ fn reader_drags(shell: &mut Shell) {
         entry.fields.get_mut("splat_creature").unwrap()["skills_text"] = "Perception +11".into();
         run.count_step();
     });
-    for label in ["Bite", "Strength +1", "Perception", "Dagger"] {
+    shell.click("Saves, skills and details");
+    for label in ["Bite", "Strength +1", "Init +2", "Perception", "Dagger"] {
         if label == "Dagger" {
             select(shell, PLAYER);
             shell.click("id:run-sheet-pages-Actions");
@@ -435,6 +436,15 @@ fn reader_drags(shell: &mut Shell) {
             (false, log),
             "drag on {label}"
         );
+        if label == "Init +2" {
+            let button = shell.bounds(&name).unwrap();
+            shell.drag(
+                point(button.left() + crate::gui::theme::S, center.y),
+                point(button.right() - crate::gui::theme::S, center.y),
+            );
+            assert_eq!(super::super::reader::tests::copy(shell), label);
+            assert_eq!(shell.read_run(Run::log_len), log);
+        }
         if label == "Perception" {
             shell.drag(at, point(at.x + px(55.), at.y));
             let copied = super::super::reader::tests::copy(shell);
