@@ -320,7 +320,17 @@ impl CombatSync {
         let Some(sheet) = self.remote.as_ref().filter(|_| self.enabled) else {
             return;
         };
-        let key = format!("{owner}/rest/{}", sheet.id);
+        self.recover_rest_for(drafts, owner, sheet.id);
+    }
+
+    /// A Party sheet keeps its identity when a stop puts the live read away.
+    pub(crate) fn recover_rest_for(
+        &mut self,
+        drafts: &mut splat_content::recovery::Drafts,
+        owner: &str,
+        id: u64,
+    ) {
+        let key = format!("{owner}/rest/{id}");
         if self.rest_form.is_none() {
             self.rest_form = drafts.restore(&key);
         }

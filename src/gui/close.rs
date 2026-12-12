@@ -23,6 +23,11 @@ pub fn prompt(
         crate::gui::kit::refresh_next_frame(window);
         return div().into_any_element();
     }
+    let only_party = items
+        .iter()
+        .all(|(_, work)| matches!(work, CloseWork::PartySync))
+        && app.recovery.campaign.is_some()
+        && app.recovery.error().is_none();
     let only_sync = matches!(items.as_slice(), [(_, CloseWork::Sync { .. })]);
     let conflict = app.encounters.run().and_then(|run| run.strip().conflict);
     let only_run_unsaved = matches!(items.as_slice(), [(_, CloseWork::Run)]);
@@ -48,6 +53,13 @@ pub fn prompt(
             },
             "Stop and close",
             "",
+        )
+    } else if only_party {
+        (
+            "Unconfirmed sheet changes",
+            "Review sheet changes",
+            "Close now",
+            "Closing keeps these changes on this computer. Splat will ask before sending them when you return.",
         )
     } else if only_run_unsaved {
         (
@@ -119,7 +131,7 @@ pub fn prompt(
     } else {
         title.to_owned()
     };
-    let loses = !background && (!only_sync || sync_loss);
+    let loses = !background && !only_party && (!only_sync || sync_loss);
     let mut dialog = kit::Dialog::new("unsaved-on-close", title);
     if !only_sync || conflict.is_none() || sync_loss {
         for (item, ..) in &items {
@@ -143,7 +155,7 @@ pub fn prompt(
     // Review conflict.
     let (review, connect) = (
         (only_sync || sync_loss) && conflict.is_some(),
-        (only_sync || sync_loss) && signed_out,
+        (only_party || only_sync || sync_loss) && signed_out,
     );
     if review || connect {
         let mut recovery = flex_row().gap(S).pt(S);
@@ -295,7 +307,7 @@ pub(super) fn resume(root: &mut SplatRoot, work: CloseWork) {
             }
         }
         CloseWork::Run | CloseWork::Sync { .. } => app.page = Page::Run,
-        CloseWork::PartySync => app.page = Page::Party,
+        CloseWork::PartySync => super::pages::party::review_changes(root),
         CloseWork::Background | CloseWork::Recovery => {}
     }
 }

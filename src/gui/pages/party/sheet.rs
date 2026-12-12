@@ -106,10 +106,10 @@ pub(super) fn view(
         column = column.child(sync_heading(root, cx));
     }
     let mut body = kit::v_flex().pt(S).pr(S).pb(L);
-    if editing {
+    if editing && let Some(owner) = root.app.party.selected_owner() {
         body = body.child(super::sync_editor::panel(
-            super::sync_editor::Host::Party,
-            Some(&root.app.party.combat),
+            super::sync_editor::Host::Party(owner),
+            root.app.party.combat(),
             window,
             cx,
         ));
@@ -193,12 +193,12 @@ fn scope() -> kit::UndoScope {
 }
 
 fn sync_footer(root: &SplatRoot, connected: bool, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
-    if !connected {
+    let Some(owner) = root.app.party.selected_owner().filter(|_| connected) else {
         return Vec::new();
-    }
+    };
     super::sync_editor::result(
-        super::sync_editor::Host::Party,
-        Some(&root.app.party.combat),
+        super::sync_editor::Host::Party(owner),
+        root.app.party.combat(),
         &scope(),
         cx,
     )
@@ -208,7 +208,11 @@ fn sync_footer(root: &SplatRoot, connected: bool, cx: &mut Context<SplatRoot>) -
 /// pane until the DM closes it or chooses a page.
 fn sync_heading(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     use splat_party::combat_sync::SyncState;
-    let state = root.app.party.combat.state();
+    let state = root
+        .app
+        .party
+        .combat()
+        .map_or(SyncState::Off, |sync| sync.state());
     let mut status = kit::Status::of(&crate::encounter_run::view::sync_status(state));
     let word = match state {
         SyncState::Off => "Off",

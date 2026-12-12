@@ -476,7 +476,7 @@ fn rail_status(
     } else {
         full
     };
-    let links = word == "Sync stopped"
+    let links = matches!(word, "Sync stopped" | "Party sync conflict")
         || word == "Session folder not found"
         || word == world::page::UNSAVED_NPC
         || draft_page(word).is_some();
@@ -531,7 +531,9 @@ fn rail_status(
         .hint(full)
         .on_click(kit::clicked(cx, move |root| {
             let app = &mut root.app;
-            if word == "Sync stopped" {
+            if matches!(word, "Sync stopped" | "Party sync conflict") && app.party.unconfirmed() {
+                super::pages::party::review_changes(root);
+            } else if word == "Sync stopped" {
                 app.party.wants_combat_sync = true;
                 app.page = Page::Party;
             } else if word == "Session folder not found" {

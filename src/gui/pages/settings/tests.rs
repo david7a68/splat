@@ -37,7 +37,9 @@ fn after_the_account_steps(shell: &mut Shell) {
     shell.settle();
     shell.update_app(|app| app.settings.simulate(Account::Connected));
     // Combat sync starts once the party's sheet is read (on a thread).
-    shell.poll_until(200, |shell| shell.read_app(|app| app.party.combat.enabled));
+    shell.poll_until(200, |shell| {
+        shell.read_app(|app| app.party.combat().is_some_and(|sync| sync.enabled))
+    });
     shell.update_app(|app| {
         app.settings.simulate(Account::NotConnected);
         app.settings.set_cookie("synthetic-not-a-real-cookie");

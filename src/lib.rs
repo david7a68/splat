@@ -856,6 +856,10 @@ impl Splat {
             Some("Wait for processing to finish, or cancel it, to change campaigns.")
         } else if self.campaign_content.applying() {
             Some("Wait until Apply has finished.")
+        } else if self.party.unconfirmed() && self.recovery.campaign.is_none() {
+            Some(
+                "Review your sheet changes in Party before changing campaigns. Splat cannot keep a local copy.",
+            )
         } else if self.rests.waiting() {
             // Its answer holds a sheet of this campaign's party, for this campaign's folder.
             Some("Wait for D&D Beyond to answer the rest to change campaigns.")
@@ -973,9 +977,14 @@ impl Splat {
                 CloseWork::Page(Page::Party),
             ));
         }
-        if self.party.unconfirmed() {
+        for sheet in self.party.pending_sheets() {
             items.push((
-                "D&D Beyond has not confirmed a change made on the Party page.".to_owned(),
+                format!(
+                    "{} · {}. {}",
+                    sheet.name,
+                    sheet.values.join(" · "),
+                    sheet.advice
+                ),
                 CloseWork::PartySync,
             ));
         }
@@ -2217,11 +2226,7 @@ impl Splat {
         self.party.sync(
             ctx,
             epoch,
-            active.as_ref().and_then(|c| {
-                c.dndbeyond_campaign_id
-                    .clone()
-                    .map(|remote| (c.id, remote, c.path.clone()))
-            }),
+            active.as_ref(),
             session.clone(),
             self.page == Page::Party,
         );

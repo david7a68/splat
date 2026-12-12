@@ -1,0 +1,276 @@
+//! A Party sync belongs to one sheet. Selection decides which editor to draw, never
+//! which sheet gets a reply. Only a selected sheet or one with work needs a sync.
+use super::Party;
+use crate::auth::Session;
+use crate::combat_sync::{CombatSync, SheetEdits, SyncState};
+use crate::state_context::StateContext;
+use splat_content::recovery::Drafts;
+use uuid::Uuid;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct SheetOwner {
+    local: Uuid,
+    pub campaign: u64,
+    pub character: u64,
+}
+
+impl SheetOwner {
+    fn of(reader: &crate::party_sync::Reader, id: &str) -> Option<Self> {
+        Some(Self {
+            local: reader.local_scope()?,
+            campaign: reader.remote_campaign()?.parse().ok()?,
+            character: id.parse().ok()?,
+        })
+    }
+
+    fn available(self, reader: &crate::party_sync::Reader) -> bool {
+        let id = self.character.to_string();
+        Self::of(reader, &id) == Some(self) && reader.sheets.contains_key(&id)
+    }
+}
+
+pub(super) struct Linked {
+    name: String,
+    sync: CombatSync,
+}
+
+impl Linked {
+    fn new(name: String) -> Self {
+        let mut sync = CombatSync::default();
+        sync.keep_all_unsent();
+        Self { name, sync }
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Draft {
+    campaign: u64,
+    character: u64,
+    name: String,
+    stopped: bool,
+    edits: SheetEdits,
+}
+
+pub struct PendingSheet {
+    pub owner: SheetOwner,
+    pub name: String,
+    pub values: Vec<String>,
+    pub advice: &'static str,
+}
+
+impl Party {
+    pub fn recover(&mut self, drafts: &mut Drafts) {
+        const KEY: &str = "party/sheet-edits";
+        self.by_hand.recover(drafts);
+        let Some(local) = self.campaign.filter(|&id| Some(id) == drafts.campaign()) else {
+            return;
+        };
+        if let Some(saved) = drafts.restore::<Vec<Draft>>(KEY) {
+            for draft in saved {
+                let owner = SheetOwner {
+                    local,
+                    campaign: draft.campaign,
+                    character: draft.character,
+                };
+                let sheet = self
+                    .linked
+                    .entry(owner)
+                    .or_insert_with(|| Linked::new(draft.name));
+                if !sheet.sync.pending_changes() {
+                    if draft.stopped {
+                        self.sync_turned_off.insert(owner);
+                        sheet.sync.stop();
+                    }
+                    sheet.sync.restore_edits(draft.edits);
+                }
+            }
+        }
+        let mut edits = Vec::new();
+        for (&owner, sheet) in &mut self.linked {
+            if sheet.sync.preparing_rest() || (owner.available(&self.reader) && sheet.sync.ready())
+            {
+                sheet
+                    .sync
+                    .recover_rest_for(drafts, "party", owner.character);
+            }
+            if let Some(values) = sheet.sync.sheet_edits() {
+                edits.push(Draft {
+                    campaign: owner.campaign,
+                    character: owner.character,
+                    name: sheet.name.clone(),
+                    stopped: self.sync_turned_off.contains(&owner),
+                    edits: values,
+                });
+            }
+        }
+        drafts.keep(KEY, (!edits.is_empty()).then_some(edits));
+    }
+
+    pub fn selected_owner(&self) -> Option<SheetOwner> {
+        SheetOwner::of(&self.reader, self.reader.selected.as_deref()?)
+    }
+
+    pub fn combat(&self) -> Option<&CombatSync> {
+        self.combat_for(self.reader.selected.as_deref()?)
+    }
+
+    pub fn combat_for(&self, id: &str) -> Option<&CombatSync> {
+        Some(&self.linked.get(&SheetOwner::of(&self.reader, id)?)?.sync)
+    }
+
+    /// A press still belongs to the sheet the control was drawn for.
+    pub fn editor_mut(&mut self, owner: SheetOwner) -> Option<&mut CombatSync> {
+        if self.selected_owner() != Some(owner) || self.by_hand.form.is_some() {
+            return None;
+        }
+        Some(&mut self.linked.get_mut(&owner)?.sync)
+    }
+
+    pub fn set_combat_sync(&mut self, owner: SheetOwner, enabled: bool) {
+        if let Some(sync) = self.editor_mut(owner) {
+            sync.set_enabled(enabled);
+            if enabled {
+                self.sync_turned_off.remove(&owner);
+            } else {
+                self.sync_turned_off.insert(owner);
+            }
+        }
+    }
+
+    pub(super) fn tick_combat(
+        &mut self,
+        ctx: &StateContext,
+        session: Option<Session>,
+        visible: bool,
+    ) {
+        let selected = self
+            .selected_owner()
+            .filter(|owner| owner.available(&self.reader));
+        if let Some(owner) = selected {
+            self.linked.entry(owner).or_insert_with(|| {
+                Linked::new(
+                    self.reader
+                        .member_name(&owner.character.to_string())
+                        .to_owned(),
+                )
+            });
+        }
+        let mut reads = Vec::new();
+        self.linked.retain(|&owner, sheet| {
+            let sync = &mut sheet.sync;
+            let chosen = Some(owner) == selected;
+            if !self.connected && sync.enabled {
+                self.sync_stopped = true;
+            }
+            let enabled = self.connected
+                && !self.sync_turned_off.contains(&owner)
+                && owner.available(&self.reader);
+            sync.set_enabled(enabled);
+            if enabled {
+                self.sync_stopped = false;
+                if (visible && chosen) || sync.has_work() {
+                    let id = owner.character.to_string();
+                    sync.tick(
+                        ctx,
+                        session.clone(),
+                        self.epoch,
+                        &owner.campaign.to_string(),
+                        &id,
+                    );
+                    if std::mem::take(&mut sync.updated)
+                        && let Some(record) = sync.record()
+                    {
+                        reads.push((id, record.clone()));
+                    }
+                }
+            }
+            chosen || sync.retain_for_party()
+        });
+        for (id, record) in reads {
+            self.take_read(id, record);
+        }
+    }
+
+    /// A rest consults each participant's own sync, including off-screen sheets.
+    pub fn sync_holds(&self, id: &str) -> Option<&'static str> {
+        let sync = self.combat_for(id)?;
+        if !sync.enabled {
+            return sync
+                .pending_changes()
+                .then_some("Turn on sync in Party to review the unsent changes.");
+        }
+        if sync.state() == SyncState::Conflict {
+            Some("Settle the conflicts first.")
+        } else if sync.busy() || sync.awaiting_action() {
+            Some("Wait for the current sheet read.")
+        } else if sync.pending_changes() {
+            Some("Wait until your changes reach D&D Beyond.")
+        } else {
+            None
+        }
+    }
+
+    pub fn sync_conflict(&self) -> bool {
+        self.linked
+            .values()
+            .any(|sheet| sheet.sync.enabled && sheet.sync.state() == SyncState::Conflict)
+    }
+
+    pub fn unconfirmed(&self) -> bool {
+        self.linked
+            .values()
+            .any(|sheet| sheet.sync.pending_changes())
+    }
+
+    pub fn pending_sheets(&self) -> impl Iterator<Item = PendingSheet> {
+        self.linked.iter().filter_map(|(&owner, sheet)| {
+            let sync = &sheet.sync;
+            let edits = sync.sheet_edits()?;
+            let advice = if !owner.available(&self.reader) {
+                "This sheet is no longer in the linked party. Keep these values for reference."
+            } else if !self.connected {
+                "Connect in Settings to compare these values with the sheet."
+            } else if !sync.enabled {
+                "Turn on sync for this sheet to compare the values."
+            } else if sync.read_only() {
+                "This sign-in cannot edit the sheet. Check your permissions on D&D Beyond."
+            } else if sync.state() == SyncState::Conflict {
+                "Choose which values to keep in Combat sync."
+            } else {
+                "Wait for D&D Beyond to confirm these changes."
+            };
+            Some(PendingSheet {
+                owner,
+                name: sheet.name.clone(),
+                values: edits.descriptions(),
+                advice,
+            })
+        })
+    }
+
+    pub fn can_open(&self, owner: SheetOwner) -> bool {
+        self.connected && owner.available(&self.reader)
+    }
+
+    pub fn can_discard(&self, owner: SheetOwner) -> bool {
+        self.linked.get(&owner).is_some_and(|sheet| {
+            (!sheet.sync.enabled || sheet.sync.read_only()) && sheet.sync.pending_changes()
+        })
+    }
+
+    pub fn discard_edits(&mut self, owner: SheetOwner) {
+        if self.can_discard(owner)
+            && let Some(sheet) = self.linked.get_mut(&owner)
+        {
+            sheet.sync.discard_edits();
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_sheet_read(&mut self, max_hp: i64, sheet: &serde_json::Value) {
+        let owner = self.selected_owner().expect("a selected character");
+        self.editor_mut(owner)
+            .unwrap()
+            .simulate_sheet(owner.character, max_hp, sheet);
+    }
+}
