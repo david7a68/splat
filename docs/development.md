@@ -32,7 +32,7 @@ or its inputs, review the text, links and commands as applicable.
 | Affected domain | Checks |
 | --- | --- |
 | Rust code in the app or workspace crates | Run formatting, Clippy and the tests for the affected packages. Include the callers that the trace reaches. |
-| App workflows, UI, rendering or captures | Run the affected pages' GUI tests (`devenv shell -- gui-test gui::pages::run`) and review their captures in `artifacts/screenshots/gpui/`. Before review, run all of them (`devenv shell -- gui-test`). |
+| App workflows, UI, rendering or captures | Use [focused GUI tests](#gui-tests) while editing. Before review, run the full GUI suite once on the proposed merge source and review the affected captures in `artifacts/screenshots/gpui/`. |
 | Scripts and command-line tools | Run the affected tests and exercise the changed command through its normal entry point. Check arguments, output, exit codes and file changes that callers depend on. |
 | Generators, schemas and bundled content | Run the relevant generator or verifier, compare the outputs and test the readers the trace reaches. See [SRD conversion checks](srd-definitions.md#reproduce-and-verify). |
 | Build, shell and test setup | Run the changed build, shell or check through its normal entry point. Follow any effect on its users. Use `devenv test` for the devenv setup. |
@@ -47,7 +47,11 @@ devenv shell -- cargo test --locked -p splat-content
 ```
 
 `devenv shell -- check` runs formatting and Clippy for the workspace.
-`devenv test` and `cargo test --locked --workspace` run every test, the GUI tests too.
+When checks overlap, run the widest one you need. An unfiltered
+`devenv shell -- cargo test --locked -p splat`, `devenv shell -- cargo test --locked --workspace`
+or `devenv test` already runs the full GUI suite and writes its captures. A successful run
+on the same source covers `devenv shell -- gui-test` too. If only the GUI suite is needed,
+use `devenv shell -- gui-test`.
 
 A script may change files that the app embeds through `crates/assets`,
 even when the app has no import of that script. Follow the generated files
@@ -261,7 +265,10 @@ take `Fn(&ClickEvent, &mut Window, &mut App)`, which `cx.listener` makes.
 (an Intel or AMD GPU when there is one, otherwise the software rasterizer), and writes its
 captures to `artifacts/screenshots/gpui/`, which git ignores. No test compares the pictures: look
 at the captures your change can affect. `gui-test <filter> [-- <test args>]` runs a subset, for
-example `devenv shell -- gui-test gui::pages::run -- --nocapture`.
+example `devenv shell -- gui-test gui::pages::run -- --nocapture`. To check several pages
+in one process, give all their filters together. For example,
+`devenv shell -- gui-test gui::pages::run -- gui::pages::encounters` runs tests matching
+either filter. Each test runs once even if both filters match.
 
 ### The harness
 
