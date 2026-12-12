@@ -425,25 +425,23 @@ impl CampaignContent {
                 )
             })
             .collect();
+        // Count before separating missing dependencies from the other errors. A missing
+        // entry can be the only issue, and it still needs a way to open its repair.
+        if errors.is_empty() && flags.is_empty() {
+            return None;
+        }
         let shown = self.repairs.is_empty()
             && !missing_package(catalogue, document)
             && removal_of(&self.results, active.id).is_none_or(|removed| removed.users.none());
-        let heading = if affected.is_empty() {
-            crate::content_actions::content_issue_count(errors.len() + flags.len())
-        } else {
-            let gone = format!(
-                "{} need a creature that is gone",
-                crate::design::count(affected.len(), "encounter", "encounters")
-            );
-            if flags.is_empty() {
-                gone
-            } else {
-                format!(
-                    "{gone} · {}",
-                    crate::design::count(flags.len(), "Campaign.md issue", "Campaign.md issues")
-                )
-            }
-        };
+        let mut heading = crate::content_actions::content_issue_count(errors.len() + flags.len());
+        if !affected.is_empty() {
+            heading.push_str(" · ");
+            heading.push_str(&crate::design::count(
+                affected.len(),
+                "affected encounter",
+                "affected encounters",
+            ));
+        }
         let missing = closure
             .missing_dependencies
             .iter()

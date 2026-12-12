@@ -556,9 +556,6 @@ fn issues(
             .collect();
         return Some(kit::v_flex().gap(XS).children(flags).into_any_element());
     }
-    if issues.errors.is_empty() && issues.flags.is_empty() {
-        return None;
-    }
     let flagged = !issues.flags.is_empty();
     let open = root.pages.campaigns.issues_open[usize::from(flagged)].unwrap_or(flagged);
     let mut section = Section::new("content-issues", issues.heading, open)

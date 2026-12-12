@@ -1941,6 +1941,11 @@ fn list_formats_campaign() {
         );
         list_capture(shell, size, "02-package-off");
         assert_eq!(fs::read_to_string(&path).unwrap(), after);
+        // A missing entry alone is a repair, even when Campaign.md has no flags.
+        shell.click("1 content issue to repair");
+        shell.expect_unclipped("Repair Lost Patrol");
+        list_capture(shell, size, "02b-missing-entry");
+        shell.click("1 content issue to repair");
         let flagged = flagged_manifest(&after);
         fs::write(&path, &flagged).unwrap();
         shell.click("Reload from disk");
@@ -1985,5 +1990,21 @@ fn list_formats_campaign() {
         );
         assert!(repaired.contains(&task.replacen("[x]", "[ ]", 1)));
         list_capture(shell, size, "05-repaired-choice");
+
+        // An outside change breaks two slots in the same encounter while a rule is flagged.
+        let wolf = shell.read_app(|app| {
+            app.campaigns.modules()[0]
+                .path
+                .join("Creatures/Cinder Wolf.md")
+        });
+        fs::rename(&wolf, wolf.with_extension("aside")).unwrap();
+        fs::write(&path, &flagged).unwrap();
+        shell.click_through(&["Packages", "Reload from disk"]);
+        shell.expect_campaign_content();
+        shell.press("ctrl-k");
+        shell.expect_index();
+        list_capture(shell, size, "06-issues-beside-lookup");
+        shell.expect_unclipped("3 content issues to repair · 1 affected encounter");
+        shell.expect_unclipped("Open Bridge Ambush");
     });
 }

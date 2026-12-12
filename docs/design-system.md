@@ -2135,7 +2135,10 @@ change; results explaining which entry an encounter will use are Small muted tex
 
 Campaign's header counts chosen entries only. Flags appear once in the content issue count. The count is a status:
 the warning icon and colour before its words (`⚠ 1 content issue to repair`), and it keeps its collapse. Encounters'
-count uses the same helper, words and size. Each flag's
+count uses the same helper, words and size. A missing entry counts once even when it is
+the only issue. When encounters have broken references, append their count after the total
+(`3 content issues to repair · 1 affected encounter`). The expanded list names the missing
+entries and offers the repairs. Each flag's
 repair choice and file line start at its words. Put `Save selections` directly below the tabs,
 before notices, repairs and review. Its clean state says `Selections saved`. Beside Apply, say
 `Saving selections leaves these changes for review.` If Apply is blocked, show its reason there.
