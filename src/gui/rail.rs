@@ -262,7 +262,8 @@ fn status_slot(
                 link,
                 move |_, _| {
                     v_flex()
-                        .w(theme::READER_MEASURE)
+                        .max_w(theme::READER_MEASURE)
+                        .min_w_0()
                         .gap(S)
                         .p(S)
                         .children(reasons.into_iter().map(kit::body_text))

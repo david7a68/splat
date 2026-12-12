@@ -2660,6 +2660,23 @@ fn an_encounters_own_groups() {
         "Undo move Ash Hounds",
         "a move to another encounter has Undo",
     );
+    let folder = if second == north { "North" } else { "South" };
+    let destination = format!("Watch Post · Encounters/{folder}");
+    let message = format!("Ash Hounds moves to {destination} when you save.");
+    let selected = shell.update(|root, _, _| {
+        root.app
+            .encounters
+            .owned_groups(&root.ctx)?
+            .cards
+            .into_iter()
+            .find(|card| card.name == "Ash Hounds")
+            .map(|card| card.fields.belongs_words)
+    });
+    assert_eq!(
+        (shown(&mut shell, &message), selected),
+        (true, Some(destination)),
+        "the move and Belongs to keep the chosen folder"
+    );
     let roster = roster_len(&mut shell);
     shell.update_and_notify(|root| {
         let app = &mut root.app;
@@ -2941,6 +2958,70 @@ fn the_encounters_loot_list() {
     shell.replace_in(&rolls, "1");
     shell.press("tab");
     assert_eq!(loot(&mut shell), rolled);
+    // A replacement belongs to its row even across a pane change, another copy
+    // of the same roll, removal of the preceding row and recovery.
+    shell.click_starting("Roll gems now for the encounter loot line");
+    let gem = shell
+        .visible_words()
+        .find(|words| words.ends_with(" gp)"))
+        .expect("the rolled gem above the table");
+    shell.click("Back to participants");
+    shell.expect_unclipped("Review roll for the encounter");
+    shell.click("Add item to the encounter");
+    shell.type_in("Add loot to the encounter", "Roll gems");
+    shell.click("Add as text");
+    shell.click("Back to participants");
+    shell.click_starting("More actions for the encounter loot line 1");
+    shell.click("Remove");
+    assert_eq!(loot(&mut shell), ["Roll gems", "Roll gems"]);
+    shell = shell.reopen("run-loot");
+    ready(&mut shell);
+    reads_done(&mut shell);
+    shell.click("Review roll for the encounter");
+    shell.click("Replace roll");
+    assert_eq!(loot(&mut shell), [gem.as_str(), "Roll gems"]);
+    shell.click("Undo change loot");
+    assert_eq!(loot(&mut shell), ["Roll gems", "Roll gems"]);
+    shell.click("Back to participants");
+    // Removing the actual target must not retarget the preview to its twin.
+    shell.click("Roll gems now for the encounter loot line 1");
+    shell.click("Back to participants");
+    shell.click_starting("More actions for the encounter loot line 1");
+    shell.click("Remove");
+    shell.expect_no_target(
+        "Review roll for the encounter",
+        "the roll left with its row",
+    );
+    assert_eq!(loot(&mut shell), ["Roll gems"]);
+    // While a description is empty, its quantity lives only in the recovered edit.
+    // Expanding a different row, removing it and Undo must all follow the same edit.
+    shell.type_in("Add loot to the encounter", "2× silk scarves");
+    shell.press("enter");
+    shell.click("Roll gems now for the encounter loot line 1");
+    shell.click("Increase loot rolls");
+    shell.click("the encounter loot line 2");
+    shell.press("ctrl-a backspace");
+    shell = shell.reopen("run-loot");
+    ready(&mut shell);
+    reads_done(&mut shell);
+    assert_eq!(loot(&mut shell), ["Roll gems", ""]);
+    shell.click("Replace roll");
+    assert_eq!(loot(&mut shell).len(), 3);
+    shell.click("Quantity for the encounter loot line 3");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("2"));
+    shell.click("Undo change loot");
+    shell.click("Back to participants");
+    shell.click("More actions for the encounter loot line 1");
+    shell.click("Remove");
+    assert_eq!(loot(&mut shell), [""]);
+    shell.click("Undo remove loot");
+    shell.click("More actions for the encounter loot line 2");
+    shell.click("Remove");
+    assert_eq!(loot(&mut shell), ["Roll gems"]);
+    shell.click("Undo remove loot");
+    shell.type_in("the encounter loot line 2", "silver bells");
+    assert_eq!(loot(&mut shell), ["Roll gems", "2× silver bells"]);
     // The arrow keys choose a suggestion: Down from the field takes the first, Down the next, Up
     // the one before; Enter adds the chosen one, not the words. The lines the suggestions add, top
     // to bottom: a table's roll, an item's link.

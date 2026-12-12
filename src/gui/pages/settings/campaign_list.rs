@@ -243,15 +243,14 @@ fn add_section(
     }
     // The name field's request for the keyboard opens the section.
     if root.app.campaigns.take_focus_name() {
-        root.pages.settings.add_open = true;
+        root.app.campaigns.set_form_open(true);
         root.pages.settings.focus_name = true;
     }
-    let open = root.pages.settings.add_open;
-    root.app.campaigns.set_form_open(open);
+    let open = root.app.campaigns.form_open();
     let mut section = Section::new("campaign-add-section", "Add campaign", open)
         .blocked(unwritable)
         .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {
-            root.pages.settings.add_open = *open;
+            root.app.campaigns.set_form_open(*open);
             if *open {
                 root.pages.settings.focus_name = true;
             }
@@ -316,7 +315,7 @@ pub(crate) fn add_form(
                 .line_start()
                 .on_click(kit::clicked(cx, |root| {
                     root.app.campaigns.cancel_form();
-                    root.pages.settings.add_open = false;
+                    root.app.campaigns.set_form_open(false);
                 })),
         );
     }
@@ -450,8 +449,8 @@ fn commit(root: &mut SplatRoot) {
     if root.app.campaigns.form_reason_words().is_some() || form_lock(root).is_some() {
         return;
     }
-    if (editing_in_place(root) || root.can_leave_campaign()) && root.app.campaigns.commit_form() {
-        root.pages.settings.add_open = false;
+    if editing_in_place(root) || root.can_leave_campaign() {
+        root.app.campaigns.commit_form();
     }
 }
 

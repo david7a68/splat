@@ -905,6 +905,31 @@ fn encounter_run_setup() {
     small.click("Brannoch Vale");
     assert_eq!(small.read_run(|run| run.panel), Panel::Reference);
     small.capture("encounter-run__12e-setup-card__960x1080");
+    // Both copies fit on one line with Roll, even when the name has the keyboard.
+    let player = small.expect_unclipped("Initiative for Brannoch Vale");
+    for name in ["Ember Cultist 1", "Ember Cultist 2"] {
+        let label = small.expect_unclipped(name);
+        let roll = small.expect_unclipped(&format!("Roll for {name}"));
+        let field = small.expect_unclipped(&format!("Initiative for {name}"));
+        let absent = small.expect_unclipped(&format!("Absent: {name}"));
+        let menu = small.expect_unclipped(&format!("More actions for {name}"));
+        assert_eq!(label.size.height, roll.size.height, "{name} wraps");
+        assert_eq!(field.left(), player.left());
+        assert!(label.right() <= roll.left() && roll.right() <= field.left());
+        assert!(absent.right() <= menu.left());
+        small.click(&format!("Initiative for {name}"));
+        small.press("shift-tab shift-tab");
+        let focused = small.expect_unclipped(name);
+        assert_eq!(
+            focused.center(),
+            label.center(),
+            "focus keeps the name in place"
+        );
+        assert!(
+            crate::gui::kit::probe::focused()
+                .is_some_and(|(focus, _)| focused.contains(&focus.center()))
+        );
+    }
     let skill = small
         .text_bounds(|words| words == "Animal Handling")
         .expect("skill name");

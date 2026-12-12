@@ -297,6 +297,7 @@ fn world_list_and_new_npc() {
         }
         shell.click("Note…");
         assert!(shell.has_text(|words| words.contains("New") && words.contains("Storyline")));
+        assert!(shell.shows_text("No world notes yet."));
         shell.capture(&format!("world-first__01-note-type__{label}"));
         shell.type_text("The guild");
         shell.type_in("Type (optional)", "quest");
@@ -307,7 +308,9 @@ fn world_list_and_new_npc() {
             "id:world-new-0",
             "the header takes over after the first save",
         );
-        shell.type_in("Search the world", "guild");
+        shell.type_in("Search the world", "absent");
+        assert!(shell.shows_text("Nothing here matches."));
+        shell.replace_in("Search the world", "guild");
         shell.click_through(&["New ▾", "Storyline…"]);
         shell.type_text("The crossing");
         shell.click("Create storyline");
@@ -5111,6 +5114,32 @@ fn world_unfinished_answers_and_threads_after_play() {
         assert_eq!(std::fs::read(&second).unwrap(), second_words);
         assert_eq!(std::fs::read(&first).unwrap(), first_words);
         shell.capture(&format!("{NAME}__03-new-play__{width}x{height}"));
+
+        // Keep the current draft while discarding only the earlier draft.
+        let old = shell.target_starting("Copy thread from Session 1");
+        let discard = shell.target_starting("Discard thread draft from Session 1");
+        shell.click("Add thread…");
+        let current = "[[Ira]] mends the sail.";
+        shell.replace_in("Thread", current);
+        shell.expect_unclipped(&discard);
+        shell.click(&discard);
+        shell.expect_unclipped("Keep draft");
+        shell.expect_unclipped("Discard thread draft");
+        shell.capture(&format!("{NAME}__04-discard__{width}x{height}"));
+        shell.press("enter");
+        shell.expect_unclipped(&old);
+        shell.expect_no_target("Keep draft", "Enter keeps the draft and closes the menu");
+        shell.click(&discard);
+        shell.press("down enter");
+        shell.expect_no_target(&old, "the earlier draft is gone");
+        shell.click("Thread");
+        shell.press("ctrl-a ctrl-c");
+        assert_eq!(shell.clipboard_text().as_deref(), Some(current));
+        let mut shell = shell.reopen(NAME);
+        show(&mut shell, ira);
+        shell.expect_no_target(&old, "the discarded draft stays gone after restart");
+        assert_eq!(std::fs::read(&second).unwrap(), second_words);
+        assert_eq!(std::fs::read(&first).unwrap(), first_words);
     }
 }
 

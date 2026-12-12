@@ -41,6 +41,8 @@ pub enum Press {
     Replace,
     /// The settings file is gone: make it again with the form's settings.
     MakeAgain,
+    /// Read both versions before choosing.
+    Compare,
     /// Fields changed in the form and in the file: the file's words go into the form.
     UseFile,
     /// Fields changed in the form and in the file: the form's words stay, and Save writes them.
@@ -465,7 +467,10 @@ impl ProcessingSettings {
             KeyState::Held(_, error) => {
                 Some(SettingsFault::KeyNotKept(error).cause().as_str().to_owned())
             }
-            KeyState::Unavailable(error) | KeyState::RemoveFailed(_, error) => Some(error.clone()),
+            KeyState::Unavailable(error) => Some(error.clone()),
+            KeyState::RemoveFailed(_, error) => Some(format!(
+                "{error} The key may still be saved. Try removing it again."
+            )),
             _ => None,
         };
         let slot_word = match slot {

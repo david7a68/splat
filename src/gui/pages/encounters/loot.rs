@@ -27,6 +27,7 @@ struct Undo {
     removed: usize,
     added: usize,
     removed_count: Option<String>,
+    removed_edit: Option<u32>,
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -89,22 +90,38 @@ impl LootState {
     }
 
     /// Existing rows after a removal, a roll replacement or Undo keep their own edits.
-    fn splice_counts(&mut self, at: usize, removed: usize, added: usize) {
+    fn splice_rows(&mut self, at: usize, removed: usize, added: usize) {
         self.count = None;
         self.before_count = None;
-        let later = self.invalid_counts.split_off(&at);
-        for (row, words) in later {
-            if row >= at + removed {
-                self.invalid_counts.insert(row - removed + added, words);
+        // Two rows can have identical words. Move each draft with its own row.
+        let shifted = |row: usize| {
+            if row < at {
+                Some(row)
+            } else if row < at + removed {
+                None
+            } else {
+                Some(row - removed + added)
+            }
+        };
+        if let Some((row, qty)) = self.editing {
+            self.editing = shifted(row).map(|row| (row, qty));
+        }
+        if let Some((row, _)) = &mut self.tables.replace {
+            if let Some(next) = shifted(*row) {
+                *row = next;
+            } else {
+                self.tables.finish();
+            }
+        }
+        for (row, words) in self.invalid_counts.split_off(&at) {
+            if let Some(next) = shifted(row) {
+                self.invalid_counts.insert(next, words);
             }
         }
     }
 
     fn show(&mut self, mode: Mode) {
         self.mode = mode;
-        if self.tables.replace.is_some() {
-            self.tables = tables::Tables::default();
-        }
         self.reason = None;
         self.highlight = None;
     }
@@ -225,9 +242,8 @@ impl List {
             if state.undo.as_ref().is_some_and(|undo| undo.after != lines) {
                 state.undo = None;
             }
-            if state.tables.replace.is_some() {
-                state.tables = tables::Tables::default();
-                state.mode = Mode::Quick;
+            if state.tables.replace.is_some() && state.tables.target(&lines).is_none() {
+                state.tables.finish();
             }
             match &self.owner {
                 LootOwner::Encounter => root.app.encounters.edit_draft(|draft| draft.loot(lines)),
@@ -265,12 +281,7 @@ impl List {
                 state.reason = Some("Correct the roll count first.".into());
                 return false;
             }
-            if !state
-                .tables
-                .replace
-                .as_ref()
-                .is_some_and(|(i, line)| *i == at && lines.get(at) == Some(line))
-            {
+            if state.tables.target(lines) != Some(at) {
                 state.reason = Some("The loot changed. Choose the roll again.".into());
                 return false;
             }
@@ -284,7 +295,7 @@ impl List {
             } else {
                 ("Added to loot.", "Undo add loot")
             };
-            state.splice_counts(at, removed, added);
+            state.splice_rows(at, removed, added);
             state.undo = Some(Undo {
                 before,
                 after: lines.clone(),
@@ -294,6 +305,7 @@ impl List {
                 removed,
                 added,
                 removed_count: None,
+                removed_edit: None,
             });
         }
         state.reason = None;
@@ -432,12 +444,14 @@ pub(super) fn list(
                 if let Some(undo) = state.undo.take()
                     && undo.after == *lines
                 {
-                    state.splice_counts(undo.at, undo.added, undo.removed);
+                    state.splice_rows(undo.at, undo.added, undo.removed);
                     if let Some(words) = undo.removed_count {
                         state.invalid_counts.insert(undo.at, words);
                     }
+                    if let Some(qty) = undo.removed_edit {
+                        state.editing = Some((undo.at, qty));
+                    }
                     *lines = undo.before;
-                    state.editing = None;
                 }
             });
             cx.notify();
@@ -577,7 +591,13 @@ impl List {
         let mut menu = Vec::new();
         match (parsed, catalog) {
             (Loot::Roll { key, .. }, _) if !editing => {
-                let blocked = invalid.then_some("Correct the roll count first.");
+                let blocked = if invalid {
+                    Some("Correct the roll count first.")
+                } else if !state.tables.idle() {
+                    Some("Finish or clear the pending roll first.")
+                } else {
+                    None
+                };
                 let table = catalog.and_then(|c| c.table(&key));
                 below = catalog.and_then(|_| match table {
                     Some(t) => t.fault(),
@@ -654,7 +674,7 @@ impl List {
                                         s.focus_edit.set(false);
                                         if lines.get(at).is_some_and(|l| l.trim().is_empty()) {
                                             lines.remove(at);
-                                            s.splice_counts(at, 1, 0);
+                                            s.splice_rows(at, 1, 0);
                                         }
                                     }
                                 });
@@ -671,10 +691,13 @@ impl List {
                         let before = lines.clone();
                         let removed = lines.remove(at);
                         let removed_count = state.invalid_counts.remove(&at);
-                        state.splice_counts(at, 1, 0);
+                        let removed_edit =
+                            state.editing.filter(|(row, _)| *row == at).map(|(_, n)| n);
+                        state.splice_rows(at, 1, 0);
                         state.undo = Some(Undo {
                             at,
                             removed_count,
+                            removed_edit,
                             removed: 1,
                             added: 0,
                             before,
@@ -682,7 +705,6 @@ impl List {
                             message: format!("Removed {}.", loot_editor::plain(&removed)),
                             action: "Undo remove loot",
                         });
-                        state.editing = None;
                     }
                 });
             })),

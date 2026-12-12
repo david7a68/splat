@@ -400,8 +400,7 @@ fn save_bonus(entry: &Entry, ability: &str) -> Option<i64> {
 /// How an armed d20 rolls, in words for its hint and rows: `advantage`. `None` for a plain
 /// roll.
 /// The armed hint for an attack the run rolls.
-const ROLL_HINT: &str =
-    "Click a target to roll against it. Enter applies the damage. Escape stops.";
+const ROLL_HINT: &str = "Click a target to roll against it. Enter applies Amount. Escape stops.";
 /// The armed hint for a player's attack: the player rolls, the DM types the damage.
 const PLAYER_HINT: &str = "Click a target, then type the player’s damage. Escape stops.";
 
@@ -639,7 +638,7 @@ impl Run {
             };
             // What waits to be sent first: a grant the DM made here and that D&D Beyond has
             // not confirmed is spent too, or it would be there to spend again.
-            if sync.ready() && has(sync.values()) == Some(true) {
+            if sync.ready() && !sync.read_only() && has(sync.values()) == Some(true) {
                 sync.set_group("inspiration", serde_json::json!({"inspiration": false}));
             }
             if sync.confirmed().and_then(has) == Some(false) && has(sync.values()) != Some(true) {

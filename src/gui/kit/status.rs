@@ -159,7 +159,7 @@ impl RenderOnce for StatusLink {
             {
                 link = link
                     .relative()
-                    .child(super::tooltip::blocked_reason(hint.clone()));
+                    .child(super::tooltip::anchored("blocked-reason", hint.clone()));
             }
             link = link.tooltip(tip(hint));
         }

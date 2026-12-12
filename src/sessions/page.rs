@@ -1159,11 +1159,9 @@ pub struct Sessions {
     move_run_here: Option<(Uuid, String)>,
     /// The open run moved to another session, with `Undo move`.
     moves: design::Results<kept::Page, kept::Moved>,
-    /// When a recording last stopped, and the campaign it was recorded in: the owner, so the
-    /// rail says it was kept only while that campaign is open (another campaign's rail never
-    /// says it). The owner update (`settle_words`) ends it `SAVED_WORD_FOR` after, on the frame
-    /// clock (`crate::frame_clock`); no reader reads the clock.
-    saved_at: Option<(Option<Uuid>, f64)>,
+    /// The last saved WAV and its stop time on the frame clock. The rail's word ends
+    /// when the file goes, the campaign changes or `SAVED_WORD_FOR` elapses.
+    saved_at: Option<(PathBuf, f64)>,
     /// The timed recording words as of the last owner update (`Recording saved` shown, `Hearing
     /// sound` shown), with their revision.
     timed_words: TimedWords,
@@ -1335,12 +1333,14 @@ fn processing_llm(settings: &ProcessingSettings) -> String {
     }
 }
 
+const RECORDED_CONTEXT: &str = "the recorded session’s name, notes and events";
+
 fn recording_destination(settings: &ProcessingSettings, plan: processing::AudioPlan) -> String {
     let llm = processing_llm(settings);
     let audio = match plan {
         processing::AudioPlan::TranscriptOnly => {
             return format!(
-                "Continue processing sends the raw transcript, this session’s name, notes and events to {llm}. The audio is not sent again."
+                "Continue processing sends the raw transcript, {RECORDED_CONTEXT} to {llm}. The audio is not sent again."
             );
         }
         processing::AudioPlan::Remaining { first, total } => {
@@ -1349,7 +1349,7 @@ fn recording_destination(settings: &ProcessingSettings, plan: processing::AudioP
         processing::AudioPlan::All => "Process sends the audio".to_owned(),
     };
     format!(
-        "{audio} and the session and campaign names to {} for a transcript. Then the transcript, this session’s name, notes and events go to {llm} twice: once to clean them, and once to check that work against the raw words.",
+        "{audio} and the session and campaign names to {} for a transcript. Then the transcript, {RECORDED_CONTEXT} go to {llm} twice: once to clean them, and once to check that work against the raw words.",
         processing::host(&settings.in_use().speech_url)
     )
 }
@@ -2070,9 +2070,9 @@ impl Sessions {
             .is_none_or(|look| now - look.at >= CHECK_DISK_EVERY.as_secs_f64())
         {
             self.last_check = Some(DiskLook::after(self.last_check, now));
-            // A saved recording's result ends with its file, also while nothing records: one
-            // look at each kept path at this bounded interval, never on every frame.
-            self.saved.disk_changed(|saved| saved.path.exists());
+            // Check the footer and rail at this bounded interval, even while
+            // nothing records. Neither needs a disk read on each frame.
+            self.check_saved_recordings();
             for retry in self
                 .alerts
                 .iter_mut()
@@ -2108,7 +2108,7 @@ impl Sessions {
         // Round 30 re-check N1 of PR 400: a kept `Recording saved: …` must end when its file goes
         // also with no input, so while one is kept the app wakes for the next disk check. Only
         // then: with nothing kept, this asks for no frame.
-        if !self.saved.is_empty() {
+        if self.saved_at.is_some() || !self.saved.is_empty() {
             let since = self.last_check.map_or(CHECK_DISK_EVERY, |look| {
                 Duration::from_secs_f64((now - look.at).clamp(0.0, CHECK_DISK_EVERY.as_secs_f64()))
             });
@@ -2461,6 +2461,7 @@ impl Sessions {
         self.threads = threads::State::default();
         // A saved recording's result is its campaign's: the change ends it, not only hides it.
         self.saved = design::Results::new();
+        self.saved_at = None;
         self.explicit_play = None;
         self.campaign = active.cloned();
         self.folder_error = None;
@@ -2595,6 +2596,15 @@ impl Sessions {
     /// Take the list and the unreadable names from the folder as last read (`folder_read`),
     /// after it changed.
     fn take_folder_read(&mut self) {
+        // Details, sync and Create can all change the newest note. Keep the
+        // live owner before replacing the list. A fight with no note yet
+        // can still take its first one.
+        if self.events_to == EventTarget::Latest
+            && self.play_lock().is_some()
+            && let Some(note) = self.notes.first()
+        {
+            self.events_to = EventTarget::WhileLive(note.id);
+        }
         self.timeline_links = None;
         let notes = self.folder_read.notes().to_vec();
         // A new, renamed or removed note: the campaign's content holds session notes too,
@@ -2692,8 +2702,20 @@ impl Sessions {
             row.title = recording_title(destination);
             self.recordings.sort_by(|a, b| b.name.cmp(&a.name));
         }
-        // A saved recording's result ends with its file, in whichever session it is.
+        self.check_saved_recordings();
+    }
+
+    // Leaving a tab can dismiss the footer before the rail's word expires.
+    // Both still end with their own WAV, whichever session is open.
+    fn check_saved_recordings(&mut self) {
         self.saved.disk_changed(|saved| saved.path.exists());
+        if self
+            .saved_at
+            .as_ref()
+            .is_some_and(|(path, _)| !path.exists())
+        {
+            self.saved_at = None;
+        }
     }
 
     /// Save what can be saved. Called on the way to anything that can lose a draft.
@@ -2800,11 +2822,18 @@ impl Sessions {
     /// Where new events and runs go: the newest session, unless the DM chose. Reading an
     /// older note does not change it, or tonight's run would file under last week.
     pub fn current(&self) -> Option<Uuid> {
-        match self.destination() {
-            Some(Some(id)) if self.notes.iter().any(|note| note.id == id) => Some(id),
-            Some(None) => None,
-            _ => self.notes.first().map(|note| note.id),
+        if let Some(choice) = self.destination() {
+            let id = choice?;
+            let present = self.ids.get(self.notes.revision()).map_or_else(
+                || self.notes.iter().any(|note| note.id == id),
+                |places| places.contains_key(&id),
+            );
+            // A live owner missing during sync must not hand play to another note.
+            if present || self.play_lock().is_some() {
+                return present.then_some(id);
+            }
         }
+        self.notes.first().map(|note| note.id)
     }
 
     /// A link to the note of the session being played, as a world entry's Log writes it. So
@@ -3033,7 +3062,7 @@ impl Sessions {
     /// Recheck when applying a choice from Timeline or Play. A fight or recording
     /// may have started since the picker opened. Playing the same session is safe.
     pub fn set_current(&mut self, session: Option<Uuid>) -> bool {
-        if self.play_lock().is_some() && session != self.gv_list_playing() {
+        if self.play_lock().is_some() && (session.is_none() || session != self.gv_list_playing()) {
             return false;
         }
         if self.explicit_play != session {
@@ -3752,9 +3781,7 @@ impl Sessions {
     /// A recording stopped a moment ago, and its file is kept. Its owner update
     /// (`settle_words`) ends it on the frame clock; this reads no clock.
     pub fn just_saved(&self) -> bool {
-        self.saved_at.is_some_and(|(campaign, _)| {
-            campaign == self.campaign.as_ref().map(|campaign| campaign.id)
-        })
+        self.saved_at.is_some()
     }
 
     /// The owner update of the page's timed results and words (ruling L9), at the end of
@@ -3784,7 +3811,6 @@ impl Sessions {
             }
             live.recorder.heard_just_now()
         });
-        // The word as its readers show it: also its campaign's (`just_saved`).
         self.timed_words.0.set((self.just_saved(), hearing));
     }
 
@@ -4252,14 +4278,11 @@ impl Sessions {
             None => audio(&path),
         };
         if tell && has_audio {
-            self.saved_at = Some((
-                self.campaign.as_ref().map(|campaign| campaign.id),
-                crate::frame_clock::now(),
-            ));
+            self.saved_at = Some((path.clone(), crate::frame_clock::now()));
             // The result is its recording's (`RecordingSaved`), not the page's one notice.
             self.saved.record(RecordingSaved {
                 owner: self.of_session(Some(session)),
-                path: path.clone(),
+                path,
             });
         } else if tell {
             self.say(
@@ -4872,10 +4895,6 @@ impl Sessions {
         )?;
         if self.explicit_play.is_none() && self.play_lock().is_none() {
             self.events_to = EventTarget::Latest;
-        } else if self.events_to == EventTarget::Latest
-            && let Some(id) = self.gv_list_playing()
-        {
-            self.events_to = EventTarget::WhileLive(id);
         }
         Ok(note.id)
     }

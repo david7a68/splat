@@ -24,7 +24,7 @@ fn add_from_switcher(shell: &mut Shell) {
         .expect("the switcher");
     shell.click_through(&[&switcher, "Add campaign"]);
     assert_eq!(shell.page(), Page::Settings);
-    assert!(shell.read(|root| root.pages.settings.add_open));
+    assert!(shell.read_app(|app| app.campaigns.form_open()));
     assert!(
         shell.read_app(|app| app.campaigns.editing().is_none() && !app.campaigns.import_open())
     );
@@ -738,6 +738,20 @@ fn recording_services_fit_the_page() {
         let mut shell = Shell::sized("settings-recording", Seed::Campaign, w as f32, h as f32);
         shell.click_through(&["Settings", "Recording and processing"]);
         shell.capture(&format!("settings-recording__05-services__{w}x{h}"));
+        shell.click_through(&[
+            "Speech service",
+            "whisper.cpp on this computer",
+            "Transcript and summary service",
+            "Ollama on this computer",
+        ]);
+        let local_keys = shell
+            .visible_words()
+            .filter(|words| words == "API key (optional)")
+            .count();
+        shell.capture(&format!("settings-recording__11-local-services__{w}x{h}"));
+        shell.click("Discard");
+        assert!(!shell.shows_text("API key (optional)"));
+        assert!(shell.has_text(|words| words.contains("For OpenAI,")));
         shell.click_through(&["Transcript and summary service", "Anthropic"]);
         let speech = shell.expect_bounds("Speech service", "speech choices");
         let summary = shell.expect_bounds("Transcript and summary service", "text choices");
@@ -779,6 +793,14 @@ fn recording_services_fit_the_page() {
             })
         };
         shell.click_through(&["Speech service", "Groq"]);
+        assert_eq!(
+            (
+                local_keys,
+                shell.has_text(|words| words.contains("For OpenAI,"))
+            ),
+            (2, false),
+            "both local keys are optional and Groq has no OpenAI model hint"
+        );
         assert_eq!(
             typing(&mut shell),
             ["", "text-fixture"],
@@ -839,6 +861,30 @@ fn recording_services_fit_the_page() {
             key.pending.is_none() && key.remove.is_none()
         })));
         assert!(!shell.read_app(|app| app.processing.has_key(KeySlot::Llm)));
+
+        // Both versions start alike. Read the last line of each before choosing.
+        use crate::processing::settings::view::Prompt;
+        let shared = "Preserve the speaker's name and the scene.\n".repeat(20);
+        let mine = format!("{shared}Leave pauses in.");
+        let theirs = format!("{shared}Remove pauses.");
+        shell
+            .update_and_notify(|root| root.app.processing.simulate_prompt_conflict(&mine, &theirs));
+        let use_file = "Use the file\u{2019}s words";
+        for choice in ["Compare changes", "Keep mine", use_file] {
+            shell.expect_unclipped(choice);
+        }
+        shell.click("Compare changes");
+        shell.expect_unclipped("Your draft");
+        shell.expect_unclipped("In the file");
+        shell.capture(&format!("settings-recording__10-compare__{w}x{h}"));
+        for words in [&mine, &theirs] {
+            shell.press("tab ctrl-a ctrl-c");
+            assert_eq!(shell.clipboard_text().as_deref(), Some(words.as_str()));
+        }
+        shell.press("escape");
+        assert!(shell.read_app(|app| app.processing.prompt(Prompt::Clean) == mine));
+        shell.click(use_file);
+        assert!(shell.read_app(|app| app.processing.prompt(Prompt::Clean) == theirs));
     }
 }
 
@@ -1099,6 +1145,7 @@ fn campaign_copy_registered() {
         shell.read_app(|app| app.campaigns.all().iter().any(|c| c.name == NAME)),
         "the copy is registered"
     );
+    shell.expect_no_target("Campaign name", "registering a copy closes Add");
     // The rail's status link wraps at the rail's edge ("Session folder not / found"), and is never
     // cut there.
     let status = shell.expect_bounds("Session folder not found", "the rail's status link");

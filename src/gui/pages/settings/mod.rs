@@ -28,8 +28,6 @@ pub struct State {
     account_open: bool,
     /// `How to get your sign-in cookie` is open.
     pub(crate) cookie_help_open: bool,
-    /// `Add campaign` is open.
-    pub(crate) add_open: bool,
     /// The add form's name field takes the keyboard in the next frame.
     pub(crate) focus_name: bool,
     /// `Add from D&D Beyond` is open (`None`: open while there is no campaign).

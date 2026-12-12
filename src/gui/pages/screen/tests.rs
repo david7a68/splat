@@ -5039,6 +5039,22 @@ fn section_tile_states() {
         }
         let threads = tile(&mut shell, "Open threads");
         let close = one_target(&mut shell, "Tab actions for Open threads");
+        let change = crate::gui::kit::probe::find_all("Change section")
+            .into_iter()
+            .find(|bounds| threads.contains(&bounds.center()))
+            .expect("the narrow tile keeps Change section");
+        assert_eq!(change.top(), close.top(), "one row of section controls");
+        assert!(
+            change.size.width >= MIN_TARGET
+                && change.size.height >= MIN_TARGET
+                && change.right() <= threads.right() - crate::gui::theme::SCROLL_BAR_WIDTH,
+            "Change section fits the header: {change:?} in {threads:?}"
+        );
+        let words = shell.update(|_, window, _| {
+            crate::gui::kit::measure::width(window, crate::gui::theme::Type::Body, "Change section")
+        });
+        let labelled = change.size.width >= words;
+        assert_eq!(labelled, window != SIZES[0], "show the words when they fit");
         assert!(
             close.left() >= threads.left(),
             "the close button stays clear of the adjacent tile’s scroll lane: {close:?}, {threads:?}"
@@ -5843,7 +5859,7 @@ fn arrange_mode_grids_tiles_and_row_height() {
         "two tabs: {tabs:?}"
     );
     shell.capture("screen-arrange-band__01-grids__1920x1080");
-    shell.click_through(&["More for grid “Table”", "Remove grid"]);
+    shell.click_through(&["More for grid “2 · Table”", "Remove grid"]);
     assert_eq!(
         shell.read_app(|app| app.screen.screen().unwrap().grids().len()),
         1,
@@ -6595,6 +6611,12 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
                 Some(height)
             );
             let narrow = tile_box(&mut shell, "narrow");
+            if window == SIZES[0] {
+                assert!(
+                    words_in(&mut shell, "narrow").contains("Quick actions · 4"),
+                    "the narrow stand-in identifies its actions and count"
+                );
+            }
             let control = |name: &str| {
                 crate::gui::kit::probe::find_all(name)
                     .into_iter()
@@ -8143,6 +8165,11 @@ fn the_party_tile_rests_the_party() {
                 )),
             "{words}"
         );
+        let member = shell.target_starting("Brannoch Vale · HP ");
+        assert!(
+            member.starts_with("Brannoch Vale · HP 62/62 · after the long rest"),
+            "{member}"
+        );
         shell.capture(&sized("screen-rests__02-result", window));
         shell.click("Dismiss this message");
         assert!(
@@ -8618,6 +8645,12 @@ fn placement_map_checks_the_preview_and_undo_keeps_other_tabs() {
         open(&mut shell);
         shell.click("id:pin-grid");
         shell.press("down enter");
+        let picker = shell.expect_bounds("id:pin-grid", "destination selector");
+        assert_eq!(
+            shell.expect_unclipped("2 · Table"),
+            picker,
+            "the picker identifies the second Table before confirmation"
+        );
         assert!(
             shell.has_text(|text| text.starts_with("New tile ·")),
             "the second grid can share the first grid’s name"

@@ -544,8 +544,10 @@ pub enum FailedAct {
     NotTicked { what: Thing, within: Name },
     /// A scene's tick cleared: `The scene “Talk to Hobb” was not unticked in Session 2.`
     NotUnticked { what: Thing, within: Name },
-    /// A plan row moved, or moved back: `The scene “Talk to Hobb” was not moved in Session 2.`
+    /// A plan row moved: `The scene “Talk to Hobb” was not moved in Session 2.`
     NotMoved { what: Thing, within: Name },
+    /// A plan row or Timeline event whose original move still stands.
+    NotMovedBack { what: Thing, within: Name },
     /// The Undo of a removal: `The entry “Take seal” was not put back into Trackers.md.`
     NotPutBack { what: Thing, into: Name },
     /// The plan's links: `No links to Hobb were changed.`
@@ -1029,6 +1031,11 @@ impl Refusal {
             FailedAct::NotMoved { what, within } => {
                 crate::sentence!("The {} was not moved in {}.", what.phrase(), place(within))
             }
+            FailedAct::NotMovedBack { what, within } => crate::sentence!(
+                "Undo failed. The {} was not moved back in {}.",
+                what.phrase(),
+                place(within)
+            ),
             FailedAct::NotPutBack { what, into } => crate::sentence!(
                 "The {} was not put back into {}.",
                 what.phrase(),

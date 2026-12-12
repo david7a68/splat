@@ -753,23 +753,20 @@ pub(super) fn render(
             crate::screen::Title::Words(words) => kit::measure::width(window, Type::Label, words),
         }
     };
-    let settings_button = active
+    let header_width = if has_strip {
+        tabs::preferred_width(tile.tabs(), window) + (Density::Read.control() + S) * 4.0
+    } else {
+        title_width + (Density::Read.control() + S) * 3.0
+    };
+    let (settings_button, settings_room) = active
         .as_ref()
         .filter(|(_, kind)| !arranging && matches!(kind, Kind::Section(_)))
-        .map(|(tab, _)| super::settings::section_button(root, tab, cx));
-    let settings_room = settings_button
-        .as_ref()
-        .map_or(px(0.0), |button| button.width(window) + S);
-    let actions_below = title_room
-        < if has_strip {
-            tabs::preferred_width(tile.tabs(), window)
-                + (Density::Read.control() + S) * 4.0
-                + settings_room
-        } else if settings_button.is_some() {
-            title_width + (Density::Read.control() + S) * 3.0 + settings_room
-        } else {
-            px(0.0)
-        };
+        .map_or((None, px(0.0)), |(tab, _)| {
+            let room = title_room - header_width - S;
+            let (button, width) = super::settings::section_button(root, tab, room, window, cx);
+            (Some(button), width + S)
+        });
+    let actions_below = has_strip && title_room < header_width + settings_room;
     let entry_fits = tabs::too_small(tile, crate::screen::ENTRY_LEAST).is_none();
     let entry_actions = !arranging
         && entry_fits
@@ -805,9 +802,17 @@ pub(super) fn render(
         (None, None)
     };
     let height = px(rect.height);
-    let mut title_controls = Vec::new();
     let mut controls = Vec::new();
+    let narrow = arranging && !has_strip && title_room < header_width;
+    let compact = match &active {
+        Some((_, Kind::QuickActions(quick))) if narrow => {
+            Some(format!("{title} · {}", quick.held().as_slice().len()))
+        }
+        _ => None,
+    };
+    let title_below = compact.is_some();
     let view = if let Some(swaps) = swaps {
+        let summary = compact.or_else(|| active.as_ref()?.1.summary());
         View {
             actions: super::arrange::tile_actions(swaps, revision, key, active.as_ref(), cx),
             warning: None,
@@ -815,7 +820,7 @@ pub(super) fn render(
                 key,
                 tile,
                 &swaps.titles[&tile.id],
-                active.as_ref().map(|(_, kind)| *kind),
+                summary,
                 cx,
             )),
         }
@@ -873,12 +878,7 @@ pub(super) fn render(
         if active.is_some() {
             controls.push(tabs::add_menu(key, tile, has_lookup, cx));
         }
-        if let Some(button) = settings_button {
-            if actions_below && !has_strip {
-                title_controls.append(&mut controls);
-            }
-            controls.push(button.into_any_element());
-        }
+        controls.extend(settings_button);
         view
     };
     let name = format!("screen-tile-{}-{}", key.grid().0, key.tile().0);
@@ -896,7 +896,9 @@ pub(super) fn render(
             let caption = div()
                 .id(part("title-words"))
                 .w_full()
-                .child(title_words(&title, if focused { c.text } else { c.muted }))
+                .when(!title_below, |caption| {
+                    caption.child(title_words(&title, if focused { c.text } else { c.muted }))
+                })
                 .with_tooltip(title.to_string());
             if let Some(tab) = selected {
                 let name = tab.kind().title().to_string();
@@ -946,18 +948,18 @@ pub(super) fn render(
     } else {
         (controls, actions, None)
     };
-    let title_gap = if title_room < title_width + (Density::Read.control() + S) * 3.0 {
-        px(0.0)
-    } else {
-        S
-    };
+    let title_gap =
+        if title_room < title_width + (Density::Read.control() + S) * 3.0 + settings_room {
+            px(0.0)
+        } else {
+            S
+        };
     let title_line = kit::h_flex()
         .gap(title_gap)
         .h(Density::Read.row())
         .flex_none()
         .pr(theme::SCROLL_BAR_WIDTH)
         .child(div().flex_1().min_w_0().child(heading))
-        .children(title_controls)
         .children(controls)
         .children(mark)
         .children(inline);

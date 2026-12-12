@@ -447,15 +447,21 @@ impl Campaigns {
             data.active_campaign_id = Some(campaign.id);
         }
         self.persist(data)?;
-        self.clear_form();
-        // A new result replaces the copy's registration result, and its Undo with it.
         if adding {
-            self.results.record(FormKept::Added {
+            self.finish_add(FormKept::Added {
                 id: campaign.id,
                 words: format!("Added {}.", campaign.name),
             });
+        } else {
+            self.clear_form();
         }
         Ok(())
+    }
+
+    fn finish_add(&mut self, result: FormKept) {
+        self.clear_form();
+        self.form_open = false;
+        self.results.record(result);
     }
 
     fn register_campaign_copy(&mut self) -> Result<(), String> {
@@ -483,8 +489,7 @@ impl Campaigns {
             copy.undo()?;
             return Err(error);
         }
-        self.clear_form();
-        self.results.record(FormKept::CopyRegistered {
+        self.finish_add(FormKept::CopyRegistered {
             words: copy_registered(&name),
             copy,
             id,

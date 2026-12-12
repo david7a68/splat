@@ -80,24 +80,41 @@ pub(super) fn render(
     }
     let mut column =
         kit::v_flex().child(kit::heading(kit::Heading::Section("Open threads"), false));
-    for (n, (&(_, _, session), words)) in pending.enumerate() {
+    for (&key, words) in pending {
+        let (_, _, session) = key;
+        let control = |name: &str| {
+            gpui::ElementId::Name(format!("world-thread-{name}-{campaign}-{id}-{session}").into())
+        };
         let label = root
             .app
             .sessions
             .gv_note_of(session)
             .map_or_else(|| "Unavailable session".to_owned(), |note| note.label());
-        let copy = words.clone();
+        let text = words.clone();
+        let copy = kit::Button::secondary(control("copy"), "Copy thread")
+            .name(format!("Copy thread from {label}"))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+            }));
+        let discard = kit::MenuButton::new(
+            control("confirm"),
+            kit::Button::quiet(control("discard"), "Discard…")
+                .name(format!("Discard thread draft from {label}")),
+        )
+        .heading(format!("Discard the draft from {label}?"))
+        .item(kit::MenuItem::new("Keep draft").on_click(|_, _, _| {}))
+        .item(
+            kit::MenuItem::new("Discard thread draft")
+                .rule_before()
+                .destructive()
+                .on_click(kit::clicked(cx, move |root| {
+                    root.pages.world.threads.drafts.remove(&key);
+                })),
+        );
         column = column
             .child(kit::secondary_text(format!("Draft · {label}")))
             .child(kit::body_text(words.clone()))
-            .child(
-                kit::Button::quiet(("world-thread-copy", n), "Copy thread")
-                    .name(format!("Copy thread from {label}"))
-                    .line_start()
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
-                    })),
-            );
+            .child(kit::wrapping_row().gap(theme::L).child(copy).child(discard));
     }
     let Some(threads) = threads else {
         return Some(column.into_any_element());

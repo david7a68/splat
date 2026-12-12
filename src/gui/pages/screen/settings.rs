@@ -328,20 +328,28 @@ const CHANGE_SECTION: &str = "Change section";
 pub(super) fn section_button(
     root: &SplatRoot,
     tab: &TabKey,
+    room: gpui::Pixels,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
-) -> kit::Button {
-    let id = format!(
-        "screen-change-section-{}-{}",
-        tab.grid().0,
-        tab.local_name()
-    );
+) -> (AnyElement, gpui::Pixels) {
+    let id = format!("screen-change-section-{}", tab.element_name());
     let selected = tab.clone();
-    kit::Button::quiet(id, CHANGE_SECTION)
+    let change = tile::on(root, tab, cx, move |root, _, window, cx| {
+        choose_section(root, SectionFor::Change(&selected), window, cx);
+    });
+    let button = kit::Button::quiet(id.clone(), CHANGE_SECTION)
         .plain()
-        .density(Density::Read)
-        .on_click(tile::on(root, tab, cx, move |root, _, window, cx| {
-            choose_section(root, SectionFor::Change(&selected), window, cx);
-        }))
+        .density(Density::Read);
+    let width = button.width(window);
+    if width <= room {
+        (button.on_click(change).into_any_element(), width)
+    } else {
+        let icon = kit::IconButton::new(id, crate::gui::icons::OUTLINE, CHANGE_SECTION);
+        (
+            icon.on_click(change).into_any_element(),
+            Density::Read.control(),
+        )
+    }
 }
 
 pub(super) fn quick_button(

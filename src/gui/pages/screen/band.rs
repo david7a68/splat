@@ -85,7 +85,7 @@ pub(super) fn render(
 /// In Play, and when the grid tabs would wrap in Arrange.
 pub(super) fn grid_name(shown: &ShownGrid, cx: &mut Context<SplatRoot>) -> AnyElement {
     if shown.grids.len() > 1 {
-        let trigger = kit::Button::quiet("screen-grid-picker-button", shown.grid.name.clone())
+        let trigger = kit::Button::quiet("screen-grid-picker-button", shown.label().to_owned())
             .line_start()
             .fit()
             .name("Switch grid")
@@ -104,7 +104,8 @@ pub(super) fn grid_name(shown: &ShownGrid, cx: &mut Context<SplatRoot>) -> AnyEl
         }
         menu.into_any_element()
     } else {
-        kit::text::one_line(Type::Small, colors().muted, shown.grid.name.clone()).into_any_element()
+        kit::text::one_line(Type::Small, colors().muted, shown.label().to_owned())
+            .into_any_element()
     }
 }
 
@@ -177,7 +178,7 @@ fn dot(
     else {
         return button.into_any_element();
     };
-    let preview = preview(root, grid, grid_width, row_height);
+    let preview = preview(root, grid, grid_name, grid_width, row_height);
     kit::layer::attach(
         div().child(button),
         &ElementId::Name(format!("screen-preview-{at}").into()),
@@ -190,7 +191,13 @@ fn dot(
 /// A grid's preview: its name in `Strong` and its outline, one hairline box for each tile at its
 /// place, `PREVIEW_WIDTH` wide. A row is at least one `Small` line and its padding high, so every
 /// box holds its tile's title in `Small` (cut with `…` in a narrow box). It draws no tile content.
-fn preview(root: &SplatRoot, grid: &Grid, grid_width: Pixels, row_height: f32) -> AnyElement {
+fn preview(
+    root: &SplatRoot,
+    grid: &Grid,
+    label: String,
+    grid_width: Pixels,
+    row_height: f32,
+) -> AnyElement {
     let titles = super::destinations(root, grid);
     let c = colors();
     let scale = PREVIEW_WIDTH / f32::from(grid_width).max(PREVIEW_WIDTH);
@@ -232,7 +239,7 @@ fn preview(root: &SplatRoot, grid: &Grid, grid_width: Pixels, row_height: f32) -
         .border(theme::HAIRLINE_WIDTH)
         .border_color(c.hairline)
         .rounded(theme::RADIUS_LAYER)
-        .child(kit::text::one_line(Type::Strong, c.text, grid.name.clone()))
+        .child(kit::text::one_line(Type::Strong, c.text, label.clone()))
         .child(outline);
-    kit::target(layer, format!("preview {}", grid.name)).into_any_element()
+    kit::target(layer, format!("preview {label}")).into_any_element()
 }

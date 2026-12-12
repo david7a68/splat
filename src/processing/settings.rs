@@ -25,7 +25,7 @@ enum SettingsFault<'a> {
     Unreadable(&'a str),
     /// The settings file Splat read or wrote is gone: its name.
     Gone(&'a str),
-    /// Fields the DM and an outside edit both changed: each with the file's words.
+    /// A short description of what the DM and an outside edit both changed.
     Conflict(&'a str),
     /// A change was not saved: the system's words.
     NotSaved(&'a str),
@@ -321,6 +321,10 @@ fn fields(config: &Config) -> serde_json::Map<String, serde_json::Value> {
     }
 }
 
+fn value_words(value: &serde_json::Value) -> &str {
+    value.as_str().unwrap_or("nothing")
+}
+
 /// The DM's words for a field of the settings file.
 fn field_words(field: &str) -> &str {
     match field {
@@ -613,6 +617,14 @@ impl ProcessingSettings {
         self.draft.input = Some(name.to_owned());
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_prompt_conflict(&mut self, mine: &str, theirs: &str) {
+        self.set_prompt(view::Prompt::Clean, mine);
+        let edits = self.edits();
+        self.saved.clean_prompt = theirs.to_owned();
+        self.apply_edits(edits);
+    }
+
     /// Both keys saved for the services chosen now, as after the DM saved them in Settings.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_keys(&mut self) {
@@ -835,6 +847,35 @@ impl ProcessingSettings {
         }
     }
 
+    /// Snapshot the conflicting fields only when the DM asks to read them.
+    pub fn comparison(&self) -> Option<(String, [String; 2])> {
+        let FileState::Conflict(conflicts) = &self.file else {
+            return None;
+        };
+        let draft = fields(&self.draft);
+        if let [(field, file)] = conflicts.as_slice() {
+            return Some((
+                field_words(field).to_owned(),
+                [
+                    value_words(&draft[field]).to_owned(),
+                    value_words(file).to_owned(),
+                ],
+            ));
+        }
+        let mut sides = [String::new(), String::new()];
+        for (field, file) in conflicts {
+            for (side, value) in sides.iter_mut().zip([&draft[field], file]) {
+                if !side.is_empty() {
+                    side.push_str("\n\n");
+                }
+                side.push_str(field_words(field));
+                side.push('\n');
+                side.push_str(value_words(value));
+            }
+        }
+        Some(("Recording settings".to_owned(), sides))
+    }
+
     /// A choice in the footer about the settings file: each one is a move of `FileState`.
     fn file_choice(&mut self, press: view::Press) {
         match (&self.file, press) {
@@ -933,16 +974,15 @@ impl ProcessingSettings {
                 ));
             }
             FileState::Conflict(conflicts) => {
-                let words = conflicts
-                    .iter()
-                    .map(|(field, theirs)| {
-                        let theirs = match theirs {
-                            serde_json::Value::String(text) => text.clone(),
-                            serde_json::Value::Null => "nothing".to_owned(),
-                            other => other.to_string(),
-                        };
-                        let short: String = theirs.chars().take(60).collect();
-                        let more = if short.len() < theirs.len() {
+                let words = match conflicts.as_slice() {
+                    [(field, file)] => {
+                        let theirs = value_words(file);
+                        let short: String = theirs
+                            .chars()
+                            .take(60)
+                            .map(|c| if c.is_control() { ' ' } else { c })
+                            .collect();
+                        let more = if theirs.chars().nth(60).is_some() {
                             "…"
                         } else {
                             ""
@@ -951,11 +991,15 @@ impl ProcessingSettings {
                             "{} in the file: \u{201c}{short}{more}\u{201d}",
                             field_words(field)
                         )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("; ");
+                    }
+                    _ => format!("{} settings differ", conflicts.len()),
+                };
                 messages.outcome(
                     FaultMessage::new(&SettingsFault::Conflict(&words))
+                        .choice(Choice::new(
+                            MessageChoice::Choice("Compare changes"),
+                            view::Press::Compare,
+                        ))
                         .choice(Choice::new(
                             MessageChoice::Choice("Keep mine"),
                             view::Press::KeepMine,
@@ -1372,6 +1416,28 @@ mod tests {
         );
         finish(&mut settings, KeySlot::Speech, Ok(()));
         assert!(settings.key_view(KeySlot::Speech).saved);
+        // A locked keyring at startup must not require a restart or a new key.
+        let KeyState::Saved(owner) = &settings.field(KeySlot::Speech).state else {
+            unreachable!();
+        };
+        let owner = owner.clone();
+        settings.field(KeySlot::Speech).state = KeyState::Unavailable("Locked.".into());
+        settings.set_key_typing(KeySlot::Speech, "replacement");
+        assert_eq!(
+            settings.key_view(KeySlot::Speech).retry,
+            Some("Check again")
+        );
+        settings.retry_key(KeySlot::Speech, &ctx);
+        let state = &mut settings.field(KeySlot::Speech).state;
+        let KeyState::Checking(rx) = state else {
+            panic!("retry must check the saved key");
+        };
+        let (tx, reply) = mpsc::channel();
+        *rx = reply;
+        tx.send(Ok(Some(owner))).unwrap();
+        state.poll();
+        assert!(settings.key_view(KeySlot::Speech).saved);
+        assert_eq!(settings.key_view(KeySlot::Speech).typing, "replacement");
     }
 
     #[test]

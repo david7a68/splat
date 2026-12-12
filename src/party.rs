@@ -99,15 +99,14 @@ impl PartyHeader {
     }
 }
 
-/// `HP here is from tonight’s fights, as of …`, while tonight's fights count.
+/// Where the session left the party's HP and which runs could not be read.
 pub fn tonight_words(party: &PartyState) -> Option<String> {
     let carry = party.tonight.as_ref()?;
     let mut parts = Vec::new();
-    if carry.full || !carry.values.is_empty() {
-        parts.push(format!(
-            "HP here is from tonight’s fights, as of {}.",
-            carry.from
-        ));
+    if !carry.values.is_empty() {
+        parts.push(format!("HP as of {}.", carry.from));
+    } else if carry.full {
+        parts.push("HP is full after the long rest.".to_owned());
     }
     if !carry.missing.is_empty() {
         parts.push(format!(

@@ -72,9 +72,29 @@ fn the_shell_at_its_sizes() {
     shell.click("Draft not read");
     assert!(shell.has_text(|s| s.contains("drafts.json") && s.contains("read")));
     assert!(shell.has_text(|s| s.contains("reopen Splat")));
+    check_draft_advice(&mut shell);
     shell.capture("gpui-shell__02-draft-not-read__960x640");
     shell.press("escape");
     assert_eq!(std::fs::read_to_string(path).unwrap(), "incomplete draft");
+}
+
+fn check_draft_advice(shell: &mut Shell) {
+    let (cause, advice) = shell.read_app(|app| {
+        (
+            app.recovery.error().unwrap().to_owned(),
+            app.recovery.advice(),
+        )
+    });
+    let edge = shell.update(|root, window, cx| root.rail_width(window, cx));
+    for words in [cause.as_str(), advice] {
+        let label = shell
+            .text_bounds(|line| line == words)
+            .expect("the full draft message");
+        assert!(
+            label.right() <= edge,
+            "draft message {label:?} exceeds rail {edge:?}"
+        );
+    }
 }
 
 /// A first launch (no campaign, no page kept) opens on the no-campaign state: the page's purpose
@@ -550,6 +570,7 @@ fn escape_takes_the_menu_and_lookup_before_the_page() {
     );
     shell.click_through(&["Library", "Draft not saved"]);
     assert!(shell.shows_text(&cause));
+    check_draft_advice(&mut shell);
     shell.capture("gpui-escape__01-local-write-error__1200x800");
     shell.press("escape");
     shell.press("enter");

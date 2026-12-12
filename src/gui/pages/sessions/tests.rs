@@ -263,6 +263,17 @@ fn session_notes_main_states() {
         "After the long rest",
         "the party strip keeps the planned rest"
     );
+    let member = shell.target_starting("Brannoch Vale · HP ");
+    assert!(
+        member.starts_with("Brannoch Vale · HP 62/62 · after the long rest"),
+        "{member}"
+    );
+    assert_eq!(
+        shell
+            .read_app(|app| splat_party_page::tonight_words(&app.party))
+            .as_deref(),
+        Some("HP is full after the long rest.")
+    );
     shell.capture("session-notes__24-note-conflict__1200x800");
     // The title line ends at the note: the title wraps and keeps clear of the note's state.
     let state = shell.expect_bounds("Note state", "the note's state");
@@ -1274,6 +1285,10 @@ fn session_recording_states() {
         !other.exists() && failed(&mut shell),
         "a different deletion keeps the failure"
     );
+    assert!(
+        shell.read_app(|app| app.sessions.just_saved()),
+        "deleting another WAV keeps the recent save"
+    );
     // Delete removes the files as the dialog saw them: a summary that a sync changes after the
     // DM chose Delete stays, and the result names it.
     shell.click(&menu);
@@ -1309,6 +1324,10 @@ fn session_recording_states() {
         "the audio is in the Trash"
     );
     assert!(!failed(&mut shell), "deleting the audio retired its alert");
+    assert!(
+        !shell.read_app(|app| app.sessions.just_saved()) && !shell.shows_text("Recording saved"),
+        "the rail stops reporting the deleted WAV as saved"
+    );
     shell.capture("session-recording__36-recording-delete-kept__1200x800");
 
     // A note comparison can replace the entire Recordings tab during a live recording.
@@ -1614,11 +1633,13 @@ fn recording_banner_priority() {
         settings.save_settings();
     });
     let disclosure = |text: &str| {
-        text.contains("api.anthropic.com") && text.contains("The audio is not sent again.")
+        text.contains("api.anthropic.com")
+            && text.contains("the recorded session’s name, notes and events")
+            && text.contains("The audio is not sent again.")
     };
     assert!(
         shell.has_text(disclosure),
-        "the retry names the new service and excludes audio"
+        "the retry names the new service, identifies the recorded session and excludes audio"
     );
     assert!(
         shell.has_text(
@@ -2659,10 +2680,9 @@ fn plan_order(shell: &mut Shell) {
     shell.click("Undo move Meet the ferryman");
     assert_eq!(read(&path), synced, "the refused Undo wrote nothing");
     assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text.contains("was not moved")),
+        shell.has_text(|text| {
+            text.contains("Undo failed. The scene “Meet the ferryman” was not moved back")
+        }),
         "the refused Undo says so: {:?}",
         shell.texts()
     );
@@ -2761,10 +2781,9 @@ fn plan_order(shell: &mut Shell) {
         "the Undo refuses: the last save holds words typed after the move"
     );
     assert!(
-        shell
-            .texts()
-            .iter()
-            .any(|(text, _)| text.contains("was not moved")),
+        shell.has_text(|text| {
+            text.contains("Undo failed. The scene “Cross the ford” was not moved back")
+        }),
         "the refused Undo says so: {:?}",
         shell.texts()
     );

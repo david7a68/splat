@@ -2,8 +2,8 @@
 //! Actions shared with the rest of Sessions live in `page.rs`.
 use super::plan::Target;
 use super::{
-    DraftState, Form, Note, Plan, ProcessingSettings, SessionAct, Sessions, Tab, Template, View,
-    form_reason,
+    DraftState, Form, Note, Plan, ProcessingSettings, RECORDED_CONTEXT, SessionAct, Sessions, Tab,
+    Template, View, form_reason,
 };
 use crate::design::CreateReasons as _;
 use crate::design::outcome::{PaneFrame, Press, plain};
@@ -195,13 +195,10 @@ impl Sessions {
 
     /// The destination for new events (`current`), by the map of ids: O(1) on a frame.
     pub fn gv_list_playing(&mut self) -> Option<Uuid> {
-        let to = self.destination();
-        match to {
-            Some(None) => return None,
-            Some(Some(id)) if self.note_places().contains_key(&id) => return Some(id),
-            _ => {}
+        if self.destination().flatten().is_some() {
+            self.note_places();
         }
-        self.notes.first().map(|note| note.id)
+        self.current()
     }
 
     /// The row of the list `model` at `row` (from `gv_list`), as `list_pane` words it;
@@ -3631,7 +3628,7 @@ impl Sessions {
                             "This disk has no Trash, so a review or warning that the new result does not have is deleted for good. You cannot undo this."
                         };
                         format!(
-                            "This sends the raw transcript, this session’s name, notes and events to {} twice. The audio is not sent again. It replaces the summary, the clean transcript and what the check changed. {gone} Events you added stay on the timeline.",
+                            "This sends the raw transcript, {RECORDED_CONTEXT} to {} twice. The audio is not sent again. It replaces the summary, the clean transcript and what the check changed. {gone} Events you added stay on the timeline.",
                             super::processing_llm(settings)
                         )
                     });

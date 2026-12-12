@@ -569,15 +569,29 @@ fn nothing_found_offers_new_entries() {
             "{action:?} ends at the text edge {edge:?}"
         );
     }
-    let whole = format!("New NPC “{name}”");
-    let tipped = |shell: &mut Shell| shell.texts().into_iter().any(|(words, _)| words == whole);
-    assert!(!tipped(&mut shell), "no hover yet");
-    shell.update(|_, window, cx| {
-        window.dispatch_event(pointer::hover(npc.center()), cx);
-    });
-    shell.wait(std::time::Duration::from_secs(1));
-    assert!(tipped(&mut shell), "the hover shows the whole words");
-    shell.capture("lookup-new__02-long-name__960x1080");
+    for (action, word) in [(npc, "New NPC"), (place, "New location")] {
+        let whole = format!("{word} “{name}”");
+        let tipped = |shell: &mut Shell| {
+            shell
+                .texts()
+                .into_iter()
+                .find_map(|(words, bounds)| (words == whole).then_some(bounds))
+        };
+        assert!(tipped(&mut shell).is_none(), "no hover yet on {word}");
+        shell.update(|_, window, cx| {
+            window.dispatch_event(pointer::hover(action.center()), cx);
+        });
+        shell.wait(std::time::Duration::from_secs(1));
+        let tip = tipped(&mut shell).expect("the hover shows the whole words");
+        assert!(
+            tip.top() >= npc.bottom().max(place.bottom())
+                || tip.bottom() <= npc.top().min(place.top()),
+            "{word} hint {tip:?} must clear both actions {npc:?} {place:?}"
+        );
+        if action == npc {
+            shell.capture("lookup-new__02-long-name__960x1080");
+        }
+    }
 }
 
 /// A World entry of `kind` at `path` in the open campaign.

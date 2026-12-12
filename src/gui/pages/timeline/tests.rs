@@ -303,6 +303,53 @@ fn add_to_keeps_the_live_session() {
         assert_eq!(shell.read_app(|app| app.sessions.current()), None);
     }
 
+    // Without an explicit Play, renumbering a note during a fight must not
+    // file the next turn under a different session.
+    let mut shell = Shell::new("timeline-live-rescan", Seed::Campaign);
+    new_session_on_page(&mut shell, "Harbor");
+    let harbor = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().clone());
+    new_session(&mut shell, "Watch");
+    let watch = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().clone());
+    shell.update_and_notify(|root| {
+        let app = &mut root.app;
+        let paused = app.encounters.paused_run().unwrap();
+        app.sessions.wants_saved_run = Some(paused.path.clone());
+    });
+    shell.click("id:nav-Timeline");
+    let (run, turn) = shell.read_run(|run| (run.id(), run.current()));
+    crate::sessions::update_details(&harbor, &harbor.title, &harbor.date, 30).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.refresh());
+    assert_eq!(
+        shell.read_app(|app| app.sessions.gv_notes()[0].id),
+        harbor.id
+    );
+    shell.click("id:run-strip-next-turn");
+    assert_ne!(shell.read_run(|run| run.current()), turn);
+    let fight = events(&mut shell)
+        .into_iter()
+        .find(|e| e.run == Some(run))
+        .unwrap();
+    assert!(fight.is_in(Some(watch.id)) && !fight.is_in(Some(harbor.id)));
+
+    // A temporary absence during sync does not make Harbor the live owner.
+    let aside = watch.path.with_extension("away");
+    fs::rename(&watch.path, &aside).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.refresh());
+    assert_eq!(shell.read_app(|app| app.sessions.current()), None);
+    assert_eq!(shell.update_app(|app| app.sessions.gv_list_playing()), None);
+    fs::rename(&aside, &watch.path).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.refresh());
+    assert_eq!(shell.read_app(|app| app.sessions.current()), Some(watch.id));
+    assert_eq!(shell.read_app(|app| app.sessions.chosen_session()), None);
+    shell.click_through(&["Back to fight", "Run options", "Pause fight"]);
+    if shell.has_target("Close now") {
+        shell.click("Close now");
+    }
+    assert_eq!(
+        shell.read_app(|app| app.sessions.current()),
+        Some(harbor.id)
+    );
+
     // Recording without Play: opening tomorrow's draft must not move tonight's
     // events or quick notes, even when the DM deliberately chose No session.
     for unassigned in [false, true] {

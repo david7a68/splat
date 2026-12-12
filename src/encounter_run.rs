@@ -8871,11 +8871,16 @@ mod tests {
         assert_eq!(run.syncs[&0].state(), SyncState::ReadOnly);
         assert_eq!(run.state.participants[0].hp(), Some(10));
         assert!(run.close_block().is_none());
-        run.syncs
-            .get_mut(&0)
-            .unwrap()
-            .set_group("inspiration", serde_json::json!({"inspiration": false}));
-        assert_eq!(run.syncs[&0].values()["inspiration"]["inspiration"], false);
+        run.spend_inspiration(0);
+        assert!(
+            run.spent_inspiration
+                .contains(&run.state.participants[0].key)
+        );
+        assert_eq!(
+            run.syncs[&0].values()["inspiration"]["inspiration"],
+            true,
+            "the run records the spend without queuing a read-only edit"
+        );
         assert!(
             !run.pending_sync(),
             "a read-only sheet has no write to finish"
@@ -9729,12 +9734,12 @@ mod tests {
         run.syncs.get_mut(&0).unwrap().set_group("slots", slots);
         assert_eq!(
             run.unsent_only_here_names(),
-            [name.clone()],
+            std::slice::from_ref(&name),
             "before sending"
         );
         offline_tick(&mut run);
         // A close would lose it, and the dialog says so.
-        assert_eq!(run.unsent_only_here_names(), [name.clone()]);
+        assert_eq!(run.unsent_only_here_names(), std::slice::from_ref(&name));
         // Within the session it is not dropped: the next first read asks.
         reconnect(&mut run);
         assert!(
@@ -9742,11 +9747,19 @@ mod tests {
             "waiting for the first read still risks the slot"
         );
         assert!(!run.closes_without_asking());
-        assert_eq!(run.unsent_only_here_names(), [name.clone()]);
+        assert_eq!(run.unsent_only_here_names(), std::slice::from_ref(&name));
         read_full_sheet(&mut run, max, &sheet(5, &[]));
         assert_eq!(run.syncs[&0].conflict_keys(), vec!["slots"]);
         assert_eq!(run.unsent_only_here_names(), [name], "an active conflict");
         assert_eq!(run.syncs[&0].values()["slots"]["level1"], 2);
+        // Losing write permission cannot turn a slot edit into a saved value.
+        let mut read_only = sheet(5, &[]);
+        read_only["canEdit"] = false.into();
+        read_full_sheet(&mut run, max, &read_only);
+        assert!(run.syncs[&0].read_only());
+        assert_eq!(run.syncs[&0].values()["slots"]["level1"], 2);
+        assert!(run.sync_loss().is_some(), "the slot would still be lost");
+        assert!(!run.closes_without_asking());
         // A reopened run has no such value, and no claim is made for it.
         let reopened = close_and_reopen(&mut run, campaign);
         assert!(reopened.unsent_only_here_names().is_empty());

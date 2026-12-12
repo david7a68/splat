@@ -366,9 +366,13 @@ fn run_rolls() {
         on_run(&mut shell, Run::disarm);
     }
     select(&mut shell, CASTER);
+    on_run(&mut shell, |run| {
+        run.run_command(Command::Tag(run.selected, "Blue".into()));
+    });
     shell.click_starting("Ember Burst");
     shell.click(ATTACKER);
     shell.click(TARGET);
+    assert!(shell.shows_text("Ember Cultist · Blue · Ember Burst"));
     shell.expect_unclipped("Roll damage");
     shell.click("Roll damage");
     shell.expect_unclipped("Half for those at or above DC");
@@ -1476,6 +1480,18 @@ fn run_lookup() {
         })),
         "the menu arms the selected creature’s action"
     );
+    // A signed correction still controls Enter while the attack is armed.
+    let target = index(&mut shell, TARGET);
+    on_run(&mut shell, |run| run.target(target, None));
+    for (words, hp) in [("=2", 2), ("+5", 7)] {
+        shell.replace_in("Amount", words);
+        assert!(shell.has_text(|text| text.contains("Enter applies Amount.")));
+        shell.press("enter");
+        assert_eq!(
+            shell.read_run(|run| run.state.participants[target].hp()),
+            Some(hp)
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

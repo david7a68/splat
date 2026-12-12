@@ -303,7 +303,7 @@ pub(super) fn band(
             cx.notify();
         }));
     let grid = shown.grid_key();
-    let name = shown.grid.name.clone();
+    let name = shown.label();
     let last = shown.grids.len() == 1;
     let rename_grid = grid.clone();
     let more = kit::MenuButton::icon(
@@ -680,7 +680,7 @@ pub(super) fn stand_in(
     key: &TileKey,
     tile: &Tile,
     title: &screen::Title,
-    active: Option<&Kind>,
+    summary: Option<String>,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let name = format!("{}-{}", key.grid().0, key.tile().0);
@@ -689,8 +689,7 @@ pub(super) fn stand_in(
         .size_full()
         .cursor_grab()
         .children(
-            active
-                .and_then(Kind::summary)
+            summary
                 .or_else(|| {
                     let tabs = tile.tabs().as_slice();
                     (!tabs.is_empty()

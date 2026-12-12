@@ -1277,12 +1277,10 @@ impl CombatSync {
         self.unsent_keys().map(|key| self.group_name(key)).collect()
     }
     fn unsent_keys(&self) -> impl Iterator<Item = &String> {
-        // Changes for a read-only character belong to this fight. There is no
-        // pending write that the DM could finish by waiting for sync.
+        // Losing permission to write does not save outstanding edits.
         self.unsent
             .keys()
             .chain(self.only_here().map(|(key, _)| key))
-            .take_while(|_| !self.read_only())
     }
     pub fn hp_conflicts_only(&self) -> bool {
         self.blocked.keys().all(|key| key == "hp")

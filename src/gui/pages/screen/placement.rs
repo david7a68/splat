@@ -340,7 +340,7 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
                 let answer = format!(
                     "Selected “{}” in {}, tile {}.",
                     kind.title(),
-                    p.grid.grid.name,
+                    p.grid.label(),
                     at + 1
                 );
                 root.pages.screen.pin_selection = Some(((root.app.page, p.revision), answer));
@@ -577,7 +577,7 @@ pub(crate) fn dialog(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Optio
     let entity = cx.entity().downgrade();
     let mut grids = kit::MenuButton::new(
         "pin-grids",
-        kit::Button::secondary("pin-grid", p.grid.grid.name.clone())
+        kit::Button::secondary("pin-grid", p.grid.label().to_owned())
             .icon(icons::DOWN)
             .fit(),
     );
@@ -608,7 +608,7 @@ pub(crate) fn dialog(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Optio
             .tile(&p.grid.grid)
             .map_or(String::new(), |t| format!(" · {}", titles[&t.id]));
         if existing {
-            return format!("Already pinned · {}{name}", p.grid.grid.name);
+            return format!("Already pinned · {}{name}", p.grid.label());
         }
         format!(
             "{}{name} · {} × {}",

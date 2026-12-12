@@ -949,8 +949,9 @@ pub(super) fn compact_actions(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let row = run.panel_row();
-    let name = run.state.participants[row].name.clone();
+    let actor = &run.state.participants[row];
     if let Some(armed) = run.armed_view() {
+        let name = actor.shown_name();
         let title = format!("{name} · {}", rolls::link_label(&armed.link));
         return kit::v_flex()
             .flex_none()
@@ -976,9 +977,7 @@ pub(super) fn compact_actions(
         .relative()
         .child(kit::markdown::select::entry(
             ("run-compact", row),
-            Some(crate::lookup::NoteFile::of(
-                &run.state.participants[row].definition,
-            )),
+            Some(crate::lookup::NoteFile::of(&actor.definition)),
         ))
         .gap(theme::XS)
         .h(px(rolls::BAR_BUTTONS + 4.0))
@@ -1016,7 +1015,7 @@ pub(super) fn compact_actions(
             .icon(tile_icon(&chip.link))
             .density(Density::Read)
             .hint(chip.text.clone())
-            .on_click(chip_click(cx, chip, row, &name)),
+            .on_click(chip_click(cx, chip, row, &actor.name)),
         );
     }
     if shown < chips.len() {
@@ -1028,7 +1027,7 @@ pub(super) fn compact_actions(
         );
         for (at, chip) in chips.iter().enumerate().skip(shown) {
             let mut item = kit::MenuItem::keyed(chip_key(run, row, at, chip), chip.label.clone())
-                .on_click(chip_click(cx, chip, row, &name));
+                .on_click(chip_click(cx, chip, row, &actor.name));
             if at < 9 {
                 item = item.key(format!("Ctrl+{}", at + 1));
             }

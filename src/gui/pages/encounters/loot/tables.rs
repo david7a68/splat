@@ -20,7 +20,7 @@ pub(super) struct Tables {
     page: usize,
     selected: Option<Selection>,
     // An existing deferred roll is replaced only when the DM accepts the preview
-    // or saves a different roll. Other edits to the list cancel this target.
+    // or saves a different roll. A change to this row cancels the target.
     pub replace: Option<(usize, String)>,
 }
 
@@ -68,7 +68,12 @@ impl Tables {
         self.replace.is_none() && self.selected.as_ref().is_none_or(|s| s.preview.is_none())
     }
 
-    fn finish(&mut self) {
+    pub(super) fn target(&self, lines: &[String]) -> Option<usize> {
+        let (at, line) = self.replace.as_ref()?;
+        (lines.get(*at) == Some(line)).then_some(*at)
+    }
+
+    pub(super) fn finish(&mut self) {
         self.replace = None;
         if let Some(sel) = &mut self.selected {
             sel.preview = None;

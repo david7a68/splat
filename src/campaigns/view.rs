@@ -188,16 +188,10 @@ impl Campaigns {
         }
     }
 
-    /// `Add campaign` or `Save details`: true when a campaign was added. A failure is the list's
-    /// error.
-    pub fn commit_form(&mut self) -> bool {
-        let editing = self.editing.is_some();
-        match self.save_form() {
-            Ok(()) => !editing,
-            Err(error) => {
-                self.error = Some(error);
-                false
-            }
+    /// Report a failed Add or Save details in the campaign list.
+    pub fn commit_form(&mut self) {
+        if let Err(error) = self.save_form() {
+            self.error = Some(error);
         }
     }
 

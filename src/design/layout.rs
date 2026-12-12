@@ -103,6 +103,15 @@ macro_rules! word {
     };
 }
 
+/// The folder alone tells two notes apart when the picker already shows the file name.
+pub fn picker_folder<'a>(path: &'a str, name: &str) -> Option<&'a str> {
+    let (folder, file) = path.rsplit_once('/')?;
+    file.strip_suffix(".md")
+        .unwrap_or(file)
+        .eq_ignore_ascii_case(name.trim())
+        .then_some(folder)
+}
+
 /// The space between two actions on a title line.
 pub const ACTION_GAP: f32 = XS;
 
