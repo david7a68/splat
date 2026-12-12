@@ -96,7 +96,7 @@ impl OriginalRow {
             .into_iter()
             .next()
             .ok_or("Cannot read the original event.")?;
-        let mut words = self.words.clone();
+        let mut words = self.words[source.head.range.clone()].to_owned();
         // A generated id depends on the old line number. Give the restored
         // heading that id explicitly without regenerating any of its fields.
         if source.missing_id {
@@ -131,12 +131,23 @@ impl OriginalRow {
         };
         // Removing the last fields can leave their gaps just outside the
         // shortened row. Reuse those lines once, including handwritten comments.
-        let gaps = source.gaps(&self.words);
-        let trailing = gaps
-            .strip_prefix(&kept)
-            .ok_or("The event's comments changed during Undo.")?;
-        if text[range.end..].starts_with(trailing) {
-            range.end += trailing.len();
+        let mut inside = kept.as_str();
+        let mut previous = source.head.range.end;
+        for line in &source.lines {
+            let gap = &self.words[previous..line.range.start];
+            if let Some(rest) = inside.strip_prefix(gap) {
+                inside = rest;
+                words.push_str(gap);
+            } else if inside.is_empty() && text[range.end..].starts_with(gap) {
+                range.end += gap.len();
+                words.push_str(gap);
+            }
+            // A gap changed outside the row belongs to the current file.
+            words.push_str(&self.words[line.range.clone()]);
+            previous = line.range.end;
+        }
+        if !inside.is_empty() {
+            return Err("The comments in this event changed during Undo.".into());
         }
         if range.end < text.len() && !words.ends_with('\n') {
             words.push_str(newline);
@@ -1028,9 +1039,8 @@ pub fn patch_with_rows(
         // Line endings belong to the slots. Even a file without a final
         // newline must keep two adjacent items on separate lines after a move.
         let contents = |row: &Row| {
-            let range = row.range();
-            let words = &after[range.clone()];
-            range.start..range.start + words.strip_suffix(newline).unwrap_or(words).len()
+            let last = row.lines.last().unwrap_or(&row.head);
+            row.head.range.start..last.range.start + last.text.len()
         };
         let chunks: HashMap<_, _> = current
             .iter()
@@ -1176,6 +1186,12 @@ mod tests {
             assert_eq!(
                 patch_with_rows(&item, &before, &sessions, false, &undo).unwrap(),
                 text
+            );
+            let synced = item.replace("My words", "New words");
+            let restored = patch_with_rows(&synced, &before, &sessions, false, &undo).unwrap();
+            assert_eq!(
+                restored.replace("%% splat id=t-road %%\n", ""),
+                synced.replace("- Travel: **Road** ^t-road", "## Day 1: Road")
             );
         }
     }
@@ -1456,15 +1472,19 @@ mod tests {
 
     #[test]
     fn a_result_edit_keeps_comments_properties_and_prose() {
-        let compact = "- Event: **A** ^a\n- Event: **B** ^b";
-        let before = parse(compact).0;
-        let mut moved = before.clone();
-        moved.reverse();
-        let after = patch(compact, &moved, &BTreeMap::new(), false).unwrap();
-        assert_eq!(
-            patch(&after, &before, &BTreeMap::new(), false).unwrap(),
-            compact
-        );
+        for compact in [
+            "- Event: **A** ^a\n- Event: **B** ^b",
+            "---\r\ntimeline_version: 2\r\n---\r\n\r\n- Event: **A** ^a\n- Event: **B** ^b",
+        ] {
+            let before = parse(compact).0;
+            let mut moved = before.clone();
+            moved.reverse();
+            let after = patch(compact, &moved, &BTreeMap::new(), false).unwrap();
+            assert_eq!(
+                patch(&after, &before, &BTreeMap::new(), false).unwrap(),
+                compact
+            );
+        }
         let new = "---\n# Keep this comment\ntags: [road]\ntimeline_version: 2\n---\n\n# Timeline\n\n## Day 1: Begins\n%% splat id=t-day %%\n\n- Encounter: **Bridge** ^t-fight\n  - Result: Round 1\n  - weather: rain\n\nA paragraph from the DM.\n";
         for separator in ["", "\n", "\nOn the old road.\n\n"] {
             let text = new
