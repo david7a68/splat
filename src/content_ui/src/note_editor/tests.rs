@@ -1097,6 +1097,7 @@ fn every_move_from_a_hold() {
     }
     // Track takes the input's seat as the edit left it. Widen grows the held seat.
     let edited = Seat {
+        cell: None,
         start: NoteByte::new(one.start().get() + 1),
         end: NoteByte::new(one.end().get() + 1),
     };

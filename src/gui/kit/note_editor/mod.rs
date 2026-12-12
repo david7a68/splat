@@ -393,6 +393,7 @@ impl RenderOnce for NoteEditor {
             probe,
             reveal,
             drawn,
+            tables,
             headings,
         } = state.update(cx, |state, cx| state.frame(&snapshot, given, window, cx));
         let name = self.name.clone().unwrap_or_default();
@@ -470,7 +471,7 @@ impl RenderOnce for NoteEditor {
             document(
                 &self.id,
                 (words, window_start..window_end),
-                (seat, selection, headings),
+                (seat, selection, headings, tables),
                 area,
                 &self.links,
                 (
@@ -706,6 +707,7 @@ gpui::actions!(
         FoldSection,
         /// Ctrl+Shift+] in a note: the folded section of the heading at the caret opens.
         OpenSection,
+        TableMenu,
     ]
 );
 
@@ -716,6 +718,8 @@ pub enum NoteKeyAct {
     Open,
     Nest,
     Unnest,
+    TableMenu,
+    Insert,
 }
 
 /// The key context of a note editor, its words and its text area.
@@ -723,6 +727,16 @@ const NOTE_EDITOR: &str = "NoteEditor";
 
 /// A note's own keys (the context `NoteEditor`), as the Keys panel lists them.
 pub const KEYS: &[super::KeyRow<NoteKeyAct>] = &[
+    super::KeyRow {
+        action: NoteKeyAct::Insert,
+        chords: &[super::Chord::CtrlAltArrows],
+        words: "Insert a table row or column in that direction",
+    },
+    super::KeyRow {
+        action: NoteKeyAct::TableMenu,
+        chords: &[super::Chord::Shift("f10")],
+        words: "Open the cell menu in a table",
+    },
     super::KeyRow {
         action: NoteKeyAct::Fold,
         chords: &[super::Chord::CtrlShift("[")],
@@ -736,7 +750,7 @@ pub const KEYS: &[super::KeyRow<NoteKeyAct>] = &[
     super::KeyRow {
         action: NoteKeyAct::Nest,
         chords: &[super::Chord::Plain("tab"), super::Chord::Ctrl("]")],
-        words: "In a list item: nest it under the item above (Escape, then Tab, moves on)",
+        words: "Nest a list item. Escape then Tab leaves the note.",
     },
     super::KeyRow {
         action: NoteKeyAct::Unnest,
@@ -752,6 +766,9 @@ pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
         KEYS,
         |key| {
             let action: Box<dyn Action> = match key {
+                // The note reads the arrow to choose the insertion direction.
+                NoteKeyAct::Insert => return Vec::new(),
+                NoteKeyAct::TableMenu => Box::new(TableMenu),
                 NoteKeyAct::Fold => Box::new(FoldSection),
                 NoteKeyAct::Open => Box::new(OpenSection),
                 NoteKeyAct::Nest | NoteKeyAct::Unnest => return Vec::new(),
@@ -820,10 +837,11 @@ type Documents = (Option<crate::lookup::NoteFile>, Option<uuid::Uuid>);
 fn document(
     id: &ElementId,
     (words, window): (SharedString, Range<usize>),
-    (seat, selection, headings): (
+    (seat, selection, headings, tables): (
         Option<Range<usize>>,
         Vec<Range<usize>>,
         super::markdown::HeadingFolds,
+        super::markdown::table::Editor,
     ),
     area: Option<AnyElement>,
     links: &Links,
@@ -865,6 +883,7 @@ fn document(
                 }))
         })
         .source_probe(probe)
+        .table_editor(tables)
         .heading_folds(headings)
         // The Reader says only what the press is on; the byte comes from the editor's one
         // answer for a point (`moves::byte_at`), as for a press in the open block and a drag.

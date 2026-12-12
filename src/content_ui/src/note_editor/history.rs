@@ -284,8 +284,14 @@ pub struct Logged {
     pub to: BodyRevision,
     pub changes: Arc<[Change]>,
     pub selection: Option<Selection>,
-    /// A step of the typing history (Undo or Redo).
-    pub step: bool,
+    kind: WriteKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WriteKind {
+    Edit,
+    Step,
+    RedoTable,
 }
 
 /// The note as a view follows it: its words, their revision and the log that leads to them.
@@ -304,6 +310,13 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// Only the editor that requested Redo should open the inserted cell.
+    pub fn redid_table(&self) -> bool {
+        self.log
+            .last()
+            .is_some_and(|entry| entry.to == self.revision && entry.kind == WriteKind::RedoTable)
+    }
+
     /// The headings of these words (`note_draft::headings::headings`): read once for this
     /// revision, the first time a feature or a view asks, and shared by every holder of it.
     pub fn headings(&self) -> Arc<crate::note_draft::headings::Headings> {
@@ -344,7 +357,7 @@ pub fn path(
             .flat_map(|logged| {
                 let stated = logged
                     .selection
-                    .filter(|_| !logged.step || asked == Some(logged.to));
+                    .filter(|_| logged.kind == WriteKind::Edit || asked == Some(logged.to));
                 let last = logged.changes.len().saturating_sub(1);
                 logged
                     .changes
@@ -395,6 +408,8 @@ pub enum Edit {
 /// change, and the view takes the words from its base: the next frame shows the thing as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Exact {
+    /// A structural table edit, with the caret inside the new cells.
+    Table(Replacement),
     /// The task box whose `[` is at `at` becomes checked (`done`) or not, as the DM pressed it;
     /// when it already is, or no box is there, nothing changes. The selection stays.
     SetTask { at: usize, done: bool },
@@ -426,7 +441,9 @@ impl Edit {
     /// The selection the edit leaves, when it states one.
     pub fn after(&self) -> Option<Selection> {
         match self {
-            Self::Replace { after, .. } => Some(*after),
+            Self::Replace { after, .. } | Self::Exact(Exact::Table(Replacement { after, .. })) => {
+                Some(*after)
+            }
             Self::Exact(Exact::Pick { range, text, .. } | Exact::Replace { range, text, .. }) => {
                 let end = range.start + text.len();
                 Some(Selection::of(end..end, false))
@@ -496,6 +513,7 @@ pub struct Stepped {
 /// selection where it is (a task box pressed, a write with no caret).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Step {
+    table: bool,
     at: usize,
     old: String,
     new: String,
@@ -688,16 +706,11 @@ impl Versions {
     }
 
     /// A change of the words: a fresh revision, logged with the selection it states.
-    fn logged(&mut self, changes: Vec<Change>, selection: Option<Selection>) -> BodyRevision {
-        self.log_change(changes, selection, false)
-    }
-
-    /// `logged`, for a write that is or is not a step of the typing history.
-    fn log_change(
+    fn logged(
         &mut self,
         changes: Vec<Change>,
         selection: Option<Selection>,
-        step: bool,
+        kind: WriteKind,
     ) -> BodyRevision {
         let to = BodyRevision::fresh();
         if self.log.len() == LOG {
@@ -709,7 +722,7 @@ impl Versions {
             to,
             changes: changes.into(),
             selection,
-            step,
+            kind,
         });
         self.revision = to;
         to
@@ -762,6 +775,7 @@ impl Versions {
             let range = carry(selection.range());
             Selection::of(range, selection.reversed())
         };
+        let table = matches!(edit, Edit::Exact(Exact::Table(_)));
         let (range, text, before, after, joining) = match edit {
             Edit::Replace {
                 range,
@@ -797,6 +811,12 @@ impl Versions {
                     made: false,
                 };
             }
+            Edit::Exact(Exact::Table(Replacement {
+                range,
+                text,
+                before,
+                after,
+            })) => (range, text, before, after, Joining::Alone),
             Edit::Exact(
                 Exact::Pick {
                     range,
@@ -809,15 +829,6 @@ impl Versions {
                     before,
                 },
             ) => {
-                let fits = |at: usize| at <= words.len() && words.is_char_boundary(at);
-                if range.start > range.end || !fits(range.start) || !fits(range.end) {
-                    return Applied {
-                        revision: from,
-                        from,
-                        carried,
-                        made: false,
-                    };
-                }
                 let end = range.start + text.len();
                 let caret = Selection::of(end..end, false);
                 (range, text, before, caret, Joining::Alone)
@@ -854,6 +865,14 @@ impl Versions {
                 )
             }
         };
+        let Some(old) = words.get(range.clone()) else {
+            return Applied {
+                revision: from,
+                from,
+                carried,
+                made: false,
+            };
+        };
         // The last guard: a view's words hold no `\r`; one that did has the selection after the
         // edit moved through the shorter text.
         let (new, after) = match normalise_line_endings(&text) {
@@ -876,7 +895,7 @@ impl Versions {
                 (normal, after)
             }
         };
-        let old = words[range.clone()].to_owned();
+        let old = old.to_owned();
         let change = Change {
             at: range.start,
             old: old.len(),
@@ -888,6 +907,7 @@ impl Versions {
             Joining::Task => {
                 self.history.close();
                 Step {
+                    table,
                     at: range.start,
                     old,
                     new,
@@ -910,6 +930,7 @@ impl Versions {
                     _ => &new,
                 };
                 Step {
+                    table,
                     open: if joining == Joining::Alone {
                         Open::Closed
                     } else {
@@ -925,7 +946,7 @@ impl Versions {
         };
         self.history.record(step);
         let stated = ((carried || restated) && joining != Joining::Task).then_some(after);
-        let revision = self.logged(vec![change], stated);
+        let revision = self.logged(vec![change], stated, WriteKind::Edit);
         Applied {
             revision,
             from,
@@ -964,6 +985,7 @@ impl Versions {
         let after = after.map(|after| clip(words, after));
         self.history.close();
         self.history.record(Step {
+            table: false,
             at: start,
             old,
             new: new_part,
@@ -971,7 +993,7 @@ impl Versions {
             after,
             open: Open::Closed,
         });
-        self.logged(changes, after);
+        self.logged(changes, after, WriteKind::Edit);
         true
     }
 
@@ -994,7 +1016,7 @@ impl Versions {
             *words = new.into_owned();
         }
         self.history = History::default();
-        self.logged(changes, None);
+        self.logged(changes, None, WriteKind::Edit);
     }
 
     /// Undo the last step: its exact bytes and the selection before it. `None` with none (or
@@ -1030,8 +1052,13 @@ impl Versions {
         words.replace_range(step.at..step.at + current.len(), restored);
         let selection = selection.map(|selection| clip(words, selection));
         step.open = Open::Closed;
+        let kind = if step.table && !back {
+            WriteKind::RedoTable
+        } else {
+            WriteKind::Step
+        };
         to.push(step);
-        let revision = self.log_change(vec![change], selection, true);
+        let revision = self.logged(vec![change], selection, kind);
         Some(Stepped {
             revision,
             change,

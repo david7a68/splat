@@ -31,6 +31,7 @@ use gpui::{
 };
 use gpui_component::FocusTrapElement as _;
 use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
+use splat_content_ui::note_editor::table::Size;
 use splat_content_ui::note_editor::{LinkContext, NoteByte, NoteModel, Stamped, Toward, slice};
 use splat_content_ui::npc_generator::Generated;
 use std::cell::Cell;
@@ -90,6 +91,7 @@ fn chosen(model: &NoteModel) -> Option<Chosen> {
 pub(crate) enum Command {
     Link,
     GenerateNpc,
+    Table(Result<Size, &'static str>),
 }
 
 const COMMANDS: [Command; 2] = [Command::Link, Command::GenerateNpc];
@@ -99,14 +101,21 @@ impl Command {
         match self {
             Self::Link => "Link a note",
             Self::GenerateNpc => "Generate NPC",
+            Self::Table(_) => "Insert table",
         }
     }
 
-    fn hint(self) -> &'static str {
+    fn hint(self) -> gpui::SharedString {
         match self {
             Self::Link => "Find a note and link it",
             Self::GenerateNpc => "Roll a new NPC and link it",
+            Self::Table(Err(reason)) => reason,
+            Self::Table(Ok(size)) => {
+                return format!("{} × {} · First row is the header", size.rows, size.columns)
+                    .into();
+            }
         }
+        .into()
     }
 
     /// The letters typed after the `/` begin the command (`generate n`), or one of its words.
@@ -117,15 +126,44 @@ impl Command {
     }
 }
 
-/// The commands the letters after a `/` match; none (the menu closes) for a new line, too many
-/// letters, or no match.
-fn commands(typed: &str) -> Vec<Command> {
+/// Keep partial dimensions in the picker without making them actionable.
+fn table_command(typed: &str) -> Option<Command> {
+    let typed = typed.to_lowercase();
+    if "table".starts_with(&typed) || "insert table".starts_with(&typed) {
+        return Some(Command::Table(Ok(Size::DEFAULT)));
+    }
+    let size = typed
+        .strip_prefix("table ")
+        .or_else(|| typed.strip_prefix("insert table "))
+        .unwrap_or(&typed);
+    let digits = |s: &str| s.bytes().all(|c| c.is_ascii_digit());
+    let Some((r, c)) = size.split_once(['x', '×']) else {
+        return digits(size).then_some(Command::Table(Err("Type rows × columns, such as /4x3.")));
+    };
+    if !digits(r) || !digits(c) || r.is_empty() {
+        return None;
+    }
+    Some(Command::Table(if c.is_empty() {
+        Err("Type the number of columns.")
+    } else if r.trim_matches('0').is_empty() || c.trim_matches('0').is_empty() {
+        Err("Use at least 1 row and 1 column.")
+    } else {
+        r.parse()
+            .ok()
+            .zip(c.parse().ok())
+            .and_then(|(rows, cols)| Size::checked(rows, cols))
+            .ok_or("Use positive sizes up to 10,000 cells.")
+    }))
+}
+
+fn commands(typed: &str, block: bool) -> Vec<Command> {
     if typed.contains('\n') || typed.chars().count() > LONGEST_COMMAND {
         return Vec::new();
     }
     COMMANDS
         .into_iter()
         .filter(|command| command.matches(typed))
+        .chain(block.then(|| table_command(typed)).flatten())
         .collect()
 }
 
@@ -149,7 +187,7 @@ fn link_words(typed: &str) -> Option<&str> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
     Notes,
-    Commands,
+    Commands(bool),
 }
 
 /// What the picker's rows read (the picker's view): the editor's link source, as its host gave
@@ -196,7 +234,7 @@ impl PickerSource<LinkView> for Rows {
 
     fn find(&self, view: &LinkView, words: &str) -> Found {
         match view.mode {
-            Mode::Commands => Found::Commands(commands(words)),
+            Mode::Commands(block) => Found::Commands(commands(words, block)),
             Mode::Notes => {
                 let (found, all) = match &view.links {
                     Some(links) if !words.trim().is_empty() => links.find(words, BEST),
@@ -223,7 +261,13 @@ impl PickerSource<LinkView> for Rows {
                 .map(|&command| PickerRow {
                     key: LinkKey::Command(command),
                     words: command.word().into(),
-                    detail: Some(Detail::Words(command.hint().into())),
+                    detail: Some(Detail::Words(
+                        if matches!(command, Command::Table(_)) && found.len() > 1 {
+                            "3 × 3 · Set size with /4x3".into()
+                        } else {
+                            command.hint()
+                        },
+                    )),
                 })
                 .collect(),
             Found::Notes(found) => {
@@ -266,7 +310,7 @@ enum Stage {
     /// `[[` and the words typed after it (`Open::range`): they find notes.
     Link,
     /// `/` and the letters typed after it: they find commands.
-    Command,
+    Command(bool),
     /// Ctrl+K on the selected words (`selected`, as the DM selected them): the link shows
     /// `shown` over `Open::range` (white space left out, a link taken whole); the search field
     /// finds notes. Any change of the words or the selection closes it.
@@ -312,7 +356,7 @@ pub(in crate::gui::kit::note_editor) struct Links {
     /// Why the last pasted or dropped image went in as no embed (`attach`), or a dropped entry as
     /// no link (`drop_entry`), under the note. It ends at its Dismiss or at the next paste or
     /// drop.
-    refused: Option<String>,
+    pub(super) refused: Option<String>,
 }
 
 /// A note the picker made and the link it wrote to it: the result line under the note.
@@ -379,7 +423,14 @@ impl NoteState {
         let (stage, start) = if before.ends_with("[[") && !before.ends_with("[[[") {
             (Stage::Link, caret - 2)
         } else if starts_command(words, caret) {
-            (Stage::Command, caret - 1)
+            (
+                Stage::Command(
+                    (caret == 1 || words[..caret - 1].ends_with('\n'))
+                        && (caret == words.len() || words[caret..].starts_with('\n'))
+                        && model.link_context(caret - 1) == Some(LinkContext::Prose),
+                ),
+                caret - 1,
+            )
         } else {
             return;
         };
@@ -451,7 +502,7 @@ impl NoteState {
     ) -> Option<Hosted<LinkView, Rows>> {
         let mode = match stage {
             Stage::Link | Stage::Selection { .. } => Mode::Notes,
-            Stage::Command => Mode::Commands,
+            Stage::Command(block) => Mode::Commands(*block),
             Stage::Npc(_) => return None,
         };
         let view = self.links_state.view.clone()?;
@@ -459,7 +510,7 @@ impl NoteState {
         let state = cx.weak_entity();
         let (id, name) = match mode {
             Mode::Notes => ("note-links", "Notes to link"),
-            Mode::Commands => ("note-commands", "Commands"),
+            Mode::Commands(_) => ("note-commands", "Commands"),
         };
         Some(Hosted::new(
             id,
@@ -506,7 +557,7 @@ impl NoteState {
                 })
                 .cloned(),
             Stage::Npc(_) => model.read(&open.range).cloned(),
-            Stage::Link | Stage::Command => model.typed_range(&open.range).filter(|range| {
+            Stage::Link | Stage::Command(_) => model.typed_range(&open.range).filter(|range| {
                 model.selection().is_some_and(|selection| {
                     selection.range() == (range.end.get()..range.end.get())
                 })
@@ -519,9 +570,9 @@ impl NoteState {
         let held = words.get(range.start.get()..range.end.get()).unwrap_or("");
         let typed: Option<String> = match &open.stage {
             Stage::Link => held.strip_prefix("[[").and_then(link_words),
-            Stage::Command => held
+            Stage::Command(block) => held
                 .strip_prefix('/')
-                .filter(|typed| !commands(typed).is_empty()),
+                .filter(|typed| !commands(typed, *block).is_empty()),
             Stage::Selection { .. } | Stage::Npc(_) => Some(""),
         }
         .map(str::to_owned);
@@ -530,7 +581,7 @@ impl NoteState {
             return;
         };
         open.range = model.stamp(range);
-        if matches!(open.stage, Stage::Link | Stage::Command)
+        if matches!(open.stage, Stage::Link | Stage::Command(_))
             && let Some(list) = &open.list
         {
             list.set_words(&typed, cx);
@@ -584,6 +635,26 @@ impl NoteState {
                 if let Some((start, _)) = self.links_write_keep("", window, cx) {
                     self.links_restage(Stage::Npc(links.roll_npc()), start..start, cx);
                 }
+            }
+            Pick::Row(LinkKey::Command(Command::Table(size))) => {
+                let Ok(size) = size else { return };
+                self.dm(window, cx, |_, _, _| ());
+                let Some(range) = self.links_range() else {
+                    return;
+                };
+                let edit = self.dm(window, cx, |model, _, _| {
+                    let typed = model.source().get(range.clone())?.strip_prefix('/')?;
+                    if table_command(typed) != Some(Command::Table(Ok(size))) {
+                        return None;
+                    }
+                    model.create_table(range, size)
+                });
+                if let Some(edit) = edit {
+                    self.note.edited(edit);
+                    self.flush(window, cx);
+                    self.keyboard_to_note(window, cx);
+                }
+                self.links_close(cx);
             }
             Pick::Clear => {}
         }
@@ -1335,6 +1406,39 @@ pub(super) fn layer(
     ) {
         (Some(rows), _) => {
             column = column.child(rows);
+            if let Some(list) = &shown.list
+                && !words_empty
+                && state
+                    .read(cx)
+                    .links_state
+                    .open
+                    .as_ref()
+                    .is_some_and(|o| matches!(o.stage, Stage::Command(true)))
+                && let Some(Command::Table(Ok(size))) = table_command(&list.words(cx))
+                && size.rows <= 6
+                && size.columns <= 6
+            {
+                let grid = crate::gui::kit::v_flex()
+                    .gap(theme::HAIRLINE_WIDTH)
+                    .children((0..size.rows).map(|r| {
+                        crate::gui::kit::flex_row()
+                            .gap(theme::HAIRLINE_WIDTH)
+                            .children((0..size.columns).map(|_| {
+                                div().w(theme::M).h(S).bg(if r == 0 {
+                                    c.accent
+                                } else {
+                                    c.field_border
+                                })
+                            }))
+                    }));
+                column = column.child(crate::gui::kit::flex_row().gap(S).child(grid).child(
+                    crate::gui::kit::text(
+                        Type::Small,
+                        c.muted,
+                        format!("{} rows × {} columns", size.rows, size.columns),
+                    ),
+                ));
+            }
             let all = state
                 .read(cx)
                 .links_state
@@ -1525,8 +1629,28 @@ mod tests {
             "the whole command"
         );
         assert!(Command::Link.matches("LIN"));
-        assert!(commands(" ").is_empty(), "a space alone is no command");
-        assert!(commands("x").is_empty());
+        assert!(
+            commands(" ", true).is_empty(),
+            "a space alone is no command"
+        );
+        assert!(commands("x", true).is_empty());
+        assert!(commands("4x3", false).is_empty());
+        for input in ["4x3", "4X3", "4×3", "table 4x3"] {
+            assert_eq!(
+                commands(input, true),
+                [Command::Table(Ok(Size {
+                    rows: 4,
+                    columns: 3
+                }))]
+            );
+        }
+        for input in ["4", "table 4x", "0x1", "1x0", "200x200"] {
+            assert!(
+                matches!(&commands(input, true)[..], [Command::Table(Err(_))]),
+                "{input}"
+            );
+        }
+        assert_eq!(commands("table", true), [Command::Table(Ok(Size::DEFAULT))]);
         assert_eq!(link_words("Bran"), Some("Bran"));
         assert_eq!(link_words("Bran\n"), None, "a new line ends the link");
         assert_eq!(link_words("Bran]]"), None, "a closed link ends it");
