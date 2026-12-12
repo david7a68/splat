@@ -4652,6 +4652,13 @@ fn notes_panel_beside_another_page() {
             "# Keep\n\nStone walls.\n\n## Floodgate\n\nThe wheel is rusted.\n",
         )
         .unwrap();
+        let tower = splat_content::content::formats::fixture(
+            "Tower.md",
+            &format!("splat_id: {}\nsplat_kind: world\nsplat_name: Tower\nsplat_world:\n  type: location\n", crate::hermetic::new_uuid()),
+            "## Watchpost\n\nThe guard sleeps.\n",
+        ).unwrap();
+        std::fs::write(dir.join("Tower.md"), &tower).unwrap();
+        std::fs::write(dir.join("Tower copy.md"), &tower).unwrap();
         app.lookup.refresh();
         app.lookup.wait_for_load();
     });
@@ -4691,6 +4698,26 @@ fn notes_panel_beside_another_page() {
     shell.click("Note");
     let note = shell.bounds("Note text").expect("the Session page's note");
     dropped_link(&mut shell, from, note.center(), &file);
+    shell.replace_in(crate::lookup::SEARCH_NAME, "Watchpost");
+    for path in ["Tower.md", "Tower copy.md"] {
+        let (row, file) = shell
+            .read_app(|app| {
+                let lookup = &app.lookup;
+                (0..lookup.result_count()).find_map(|at| {
+                    let file = lookup.result_file(at)?;
+                    (file.path == path
+                        && file.heading.as_deref() == Some("Watchpost")
+                        && lookup.result_row(at)?.detail.contains(path))
+                    .then_some((at, file))
+                })
+            })
+            .expect("each copy lists the heading with its own file");
+        let from = shell
+            .expect_bounds(&format!("id:lookup-result-{row}"), path)
+            .center();
+        let note = shell.bounds("Note text").unwrap();
+        dropped_link(&mut shell, from, note.center(), &file);
+    }
     shell.click("Close Lookup");
 }
 
@@ -4736,10 +4763,9 @@ fn dropped_link(
     shell.drag(from, to);
     let link = shell.read_app(|app| {
         let index = app.lookup.index().expect("the index");
-        let at = index.at_entry_file(file).expect("the entry's item");
-        crate::gui::links::written_link(
+        crate::gui::links::written_entry_link(
             &index,
-            at,
+            file,
             None,
             splat_content_ui::note_editor::LinkContext::Prose,
         )

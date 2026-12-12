@@ -72,6 +72,8 @@ pub(crate) fn next_made() -> u64 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hit {
     Entry(usize),
+    /// A typed World note and a heading within its current revision.
+    Heading(usize, usize),
     Written(usize),
 }
 
@@ -291,6 +293,9 @@ pub struct Item {
     duplicate_identity: bool,
     /// For notes and world entries, whose words can also be searched.
     lower_body: TextWords,
+    /// Typed notes can gain and lose headings in a one-file index update. Keep them
+    /// on the note so editing one does not renumber the other search results.
+    headings: Vec<String>,
     /// A note's or a world entry's text, one fact at a time.
     pub lines: Vec<Line>,
     /// A world entry's whole file text as the index read it: a hash, so a check can tell
@@ -1242,6 +1247,7 @@ fn entry_item(entry: Entry, from: ItemSource) -> Item {
         reading: std::sync::OnceLock::new(),
         first_line: std::sync::OnceLock::new(),
         properties: None,
+        headings: Vec::new(),
         duplicate_identity: from.duplicate_identity,
         lower: entry.name.to_lowercase(),
         subtitle: if from.duplicate_identity {
@@ -1298,6 +1304,11 @@ fn finish_world_entry(
     {
         item.reminders = world::stories::read(text);
     }
+    if item.private {
+        item.headings = world::headings(&item.entry.body);
+        item.headings
+            .retain(|heading| !heading.eq_ignore_ascii_case(&item.entry.name));
+    }
     item.entry.body =
         world::with_named_links_keeping_embeds(&item.entry.body, images, session_names).into();
 }
@@ -1334,6 +1345,7 @@ fn note_items(
         reading: std::sync::OnceLock::new(),
         first_line: std::sync::OnceLock::new(),
         properties: None,
+        headings: Vec::new(),
         entry,
     };
     // The reader already shows the name as the title.
@@ -3008,8 +3020,12 @@ impl ContentIndex {
     /// headings with the same words, a link finds the first, in Obsidian too.
     pub fn link_to(&self, position: usize) -> String {
         let (at, heading) = self.target_of(position);
+        self.link_to_section(at, heading.as_deref())
+    }
+
+    /// A link to the note at `at`, optionally at one of its headings.
+    pub fn link_to_section(&self, at: usize, heading: Option<&str>) -> String {
         let linked = heading
-            .as_deref()
             .map(crate::note_draft::headings::link_heading_words)
             .filter(|words| !words.is_empty());
         let heading = heading.filter(|_| linked.is_some());
@@ -3034,7 +3050,6 @@ impl ContentIndex {
         }
         .map_or_else(|| item.entry.id.to_string(), str::to_owned);
         let shown = heading
-            .as_deref()
             .unwrap_or(name)
             .split(|c: char| c.is_whitespace() || matches!(c, '|' | '[' | ']'))
             .filter(|word| !word.is_empty())
@@ -3649,7 +3664,7 @@ impl ContentIndex {
     }
 
     /// The note a result opens, and the heading to show, for a heading's result.
-    fn target_of(&self, position: usize) -> (usize, Option<String>) {
+    pub fn target_of(&self, position: usize) -> (usize, Option<String>) {
         if let Source::Heading(note, heading) = &self.items[position].source
             && let Some(note) = self.position(*note)
         {
@@ -3702,7 +3717,8 @@ impl ContentIndex {
         })
     }
 
-    /// The item of `file`: that file in that folder, and its heading's item when it names one.
+    /// The item of `file`: the file in that folder, or a plain note's own heading item.
+    /// For typed notes the caller passes the checked heading to `link_to_section`.
     /// The one way a handed-on entry becomes an item, for the Library's rows and Lookup's. O(the
     /// files of its id), or one look by path for a campaign file. Why there is none, in the DM's
     /// words: the id is another folder's file (two packages claim it, and Splat reads the other),
@@ -3737,6 +3753,10 @@ impl ContentIndex {
         let Some(heading) = &file.heading else {
             return Ok(at);
         };
+        // A typed note owns its headings. A plain note's heading has its own item.
+        if self.items[at].headings.contains(heading) {
+            return Ok(at);
+        }
         // A heading's item is known by its path in its note (`Note.md#Heading`).
         let path = format!("{}#{heading}", file.path);
         self.position(crate::world::note_id(&path))
@@ -7586,6 +7606,7 @@ mod tests {
             reading: std::sync::OnceLock::new(),
             first_line: std::sync::OnceLock::new(),
             properties: None,
+            headings: Vec::new(),
         }
     }
 

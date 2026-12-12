@@ -642,6 +642,7 @@ fn result_keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
             .map(|row| lookup.result_id(row).map(SharedString::from))
             .collect()
     });
+    let rows = std::rc::Rc::clone(&index);
     let keys = kit::Keys::new(
         count,
         crate::lookup::Lookup::rows_listed(),
@@ -655,7 +656,17 @@ fn result_keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
         root.app.lookup.arrow_to(row);
         cx.notify();
     })
-    .rows(move |_| std::rc::Rc::clone(&index), result_commands);
+    .rows(
+        move |_| std::rc::Rc::clone(&index),
+        move |root, id| {
+            use kit::RowIds as _;
+            if root.app.lookup.results_made() != made {
+                return Vec::new();
+            }
+            rows.row_of(id)
+                .map_or_else(Vec::new, |row| result_commands(root, row))
+        },
+    );
     if new {
         // New matches: the keys start on the match they opened, so Down goes on to the next.
         root.pages.lookup.result_keys.reset();
@@ -668,17 +679,13 @@ fn result_keys(root: &mut SplatRoot) -> kit::Keys<SplatRoot> {
 }
 
 /// What a result's row does from its keys and its menu: the one list of its commands.
-fn result_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRoot>> {
-    // The row's id names its match, its item in the index (`Lookup::result_id`): no row is
-    // read to find it, and two files of one id are two items. The link is made now, from the
-    // index the row was drawn from.
-    // The one writer of a link (`written_link`): a link that would not read back to this item
-    // is no Copy link.
-    let Some(link) = root.app.lookup.result_position_of(id).and_then(|position| {
+fn result_commands(root: &mut SplatRoot, row: usize) -> Vec<kit::RowCommand<SplatRoot>> {
+    // Copy names exactly the file and heading a drag of this result carries.
+    let Some(link) = root.app.lookup.result_file(row).and_then(|file| {
         let index = root.app.lookup.index()?;
-        crate::gui::links::written_link(
+        crate::gui::links::written_entry_link(
             &index,
-            position,
+            &file,
             None,
             splat_content_ui::note_editor::LinkContext::Prose,
         )

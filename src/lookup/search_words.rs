@@ -64,6 +64,11 @@ impl Lookup {
                 self.show_typed(Landing::Entry(position));
                 self.reader.show_heading(heading);
             }
+            Some(Hit::Heading(at, n)) => {
+                self.show_typed(Landing::Entry(*at));
+                self.reader
+                    .show_heading(Some(index.items[*at].headings[*n].clone()));
+            }
             Some(Hit::Written(top)) => self.show_typed(Landing::Written(*top)),
             None => self.show_nothing_typed(),
         }
