@@ -99,7 +99,7 @@ src/gui/pages/reader/entry/tiles.rs reader-button 2
 # Run: a participant's plain name, staged (`plain-name`): the accessible names of a row's
 # controls (`Heal Guard 2`, `Initiative for Guard 2`), which tests find the row's controls by,
 # the roster plan's hash, and Setup's rows. What the DM reads shows the tag (`shown_name`).
-src/gui/pages/run/panel.rs plain-name 8
+src/gui/pages/run/panel.rs plain-name 7
 src/gui/pages/run/roster.rs plain-name 12
 src/gui/pages/run/setup.rs plain-name 5
 # Run: Begin combat's button (Enter after the last initiative goes there) and the first
@@ -121,7 +121,7 @@ src/gui/pages/screen/band.rs page-focus 2
 src/gui/pages/screen/mod.rs page-focus 1
 # The live roster retains keyboard focus for F6 while Amount lives on the selected card.
 src/gui/pages/run/live.rs page-focus 3
-src/gui/pages/screen/tile.rs page-focus 10
+src/gui/pages/screen/tile.rs page-focus 9
 # Session page: the plan column beside the note (the Notes panel is
 # never beside the Session page, which has the note itself).
 src/gui/pages/sessions/note.rs page-focus 1

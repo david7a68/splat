@@ -697,20 +697,35 @@ impl RowFocus {
     }
 }
 
+/// Keep one whole control under the title. Only the shortest rows need part of the
+/// gap below them. Their neighbours stay put, including the next row's frame in Arrange.
+fn body_min(arranging: bool) -> Pixels {
+    if arranging {
+        theme::MIN_TARGET
+    } else {
+        Density::Read.control() + theme::HAIRLINE_WIDTH
+    }
+}
+
+pub(super) fn height(saved: f32, arranging: bool) -> f32 {
+    let minimum = Density::Read.row() + theme::UNDERLINE_WIDTH + body_min(arranging);
+    saved.max(f32::from(minimum))
+}
+
 /// Draw `tile` in its box `rect`; it is tile `number` in reading order (Alt+number).
 pub(super) fn render(
     root: &mut SplatRoot,
     key: &TileKey,
     tile: &Tile,
     rect: Rect,
-    (number, has_lookup, swaps): (usize, bool, Option<std::rc::Rc<crate::screen::ShownGrid>>),
+    (number, has_lookup, swaps): (usize, bool, Option<&std::rc::Rc<super::Swaps>>),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
     let selected = super::selected(root, key, tile).map(|selected| selected.tab());
     let active = selected.map(|tab| (key.tab_key(tab), tab.kind()));
-    let arranging = root.pages.screen.mode.last().arranging();
+    let arranging = swaps.is_some();
     let revision = root.app.screen.revision();
     let state = root.pages.screen.tile(key, cx);
     let focus = state.focus.clone();
@@ -738,23 +753,20 @@ pub(super) fn render(
             crate::screen::Title::Words(words) => kit::measure::width(window, Type::Label, words),
         }
     };
-    let settings_button = active
+    let header_width = if has_strip {
+        tabs::preferred_width(tile.tabs(), window) + (Density::Read.control() + S) * 4.0
+    } else {
+        title_width + (Density::Read.control() + S) * 3.0
+    };
+    let (settings_button, settings_room) = active
         .as_ref()
         .filter(|(_, kind)| !arranging && matches!(kind, Kind::Section(_)))
-        .map(|(tab, _)| super::settings::section_button(root, tab, cx));
-    let settings_room = settings_button
-        .as_ref()
-        .map_or(px(0.0), |button| button.width(window) + S);
-    let actions_below = title_room
-        < if has_strip {
-            tabs::preferred_width(tile.tabs(), window)
-                + (Density::Read.control() + S) * 4.0
-                + settings_room
-        } else if settings_button.is_some() {
-            title_width + (Density::Read.control() + S) * 3.0 + settings_room
-        } else {
-            px(0.0)
-        };
+        .map_or((None, px(0.0)), |(tab, _)| {
+            let room = title_room - header_width - S;
+            let (button, width) = super::settings::section_button(root, tab, room, window, cx);
+            (Some(button), width + S)
+        });
+    let actions_below = has_strip && title_room < header_width + settings_room;
     let entry_fits = tabs::too_small(tile, crate::screen::ENTRY_LEAST).is_none();
     let entry_actions = !arranging
         && entry_fits
@@ -790,23 +802,25 @@ pub(super) fn render(
         (None, None)
     };
     let height = px(rect.height);
-    let mut title_controls = Vec::new();
     let mut controls = Vec::new();
-    let view = if arranging {
+    let narrow = arranging && !has_strip && title_room < header_width;
+    let compact = match &active {
+        Some((_, Kind::QuickActions(quick))) if narrow => {
+            Some(format!("{title} · {}", quick.held().as_slice().len()))
+        }
+        _ => None,
+    };
+    let title_below = compact.is_some();
+    let view = if let Some(swaps) = swaps {
+        let summary = compact.or_else(|| active.as_ref()?.1.summary());
         View {
-            actions: super::arrange::tile_actions(
-                swaps,
-                revision,
-                key,
-                &title,
-                active.as_ref(),
-                cx,
-            ),
+            actions: super::arrange::tile_actions(swaps, revision, key, active.as_ref(), cx),
             warning: None,
             body: Body::Content(super::arrange::stand_in(
                 key,
                 tile,
-                active.as_ref().map(|(_, kind)| *kind),
+                &swaps.titles[&tile.id],
+                summary,
                 cx,
             )),
         }
@@ -864,12 +878,7 @@ pub(super) fn render(
         if active.is_some() {
             controls.push(tabs::add_menu(key, tile, has_lookup, cx));
         }
-        if let Some(button) = settings_button {
-            if actions_below && !has_strip {
-                title_controls.append(&mut controls);
-            }
-            controls.push(button.into_any_element());
-        }
+        controls.extend(settings_button);
         view
     };
     let name = format!("screen-tile-{}-{}", key.grid().0, key.tile().0);
@@ -887,7 +896,9 @@ pub(super) fn render(
             let caption = div()
                 .id(part("title-words"))
                 .w_full()
-                .child(title_words(&title, if focused { c.text } else { c.muted }))
+                .when(!title_below, |caption| {
+                    caption.child(title_words(&title, if focused { c.text } else { c.muted }))
+                })
                 .with_tooltip(title.to_string());
             if let Some(tab) = selected {
                 let name = tab.kind().title().to_string();
@@ -937,13 +948,18 @@ pub(super) fn render(
     } else {
         (controls, actions, None)
     };
+    let title_gap =
+        if title_room < title_width + (Density::Read.control() + S) * 3.0 + settings_room {
+            px(0.0)
+        } else {
+            S
+        };
     let title_line = kit::h_flex()
-        .gap(S)
+        .gap(title_gap)
         .h(Density::Read.row())
         .flex_none()
         .pr(theme::SCROLL_BAR_WIDTH)
         .child(div().flex_1().min_w_0().child(heading))
-        .children(title_controls)
         .children(controls)
         .children(mark)
         .children(inline);
@@ -964,11 +980,13 @@ pub(super) fn render(
                 })
                 .bg(if focused { c.accent } else { c.hairline }),
         );
+    let body_room = height - Density::Read.row() - action_room - theme::UNDERLINE_WIDTH;
+    let gap = (body_room - body_min(arranging)).clamp(px(0.0), S);
     let header = kit::v_flex()
         .child(title_line)
         .children(below)
         .child(rule)
-        .child(kit::gap(S));
+        .child(kit::gap(gap));
     let mut pane = kit::Pane::new(pane_id(&key.grid().0, &key.tile().0))
         .flush()
         .header(header);
@@ -1056,8 +1074,8 @@ pub(super) fn render(
             .child(div().relative().size_full().child(content).child(overlay)),
         (None, None) => pane.fixed().child(content),
     };
-    let layer = if arranging {
-        super::arrange::tile_layer(key, tile, (width, height), cx)
+    let layer = if let Some(swaps) = swaps {
+        super::arrange::tile_layer(key, &swaps.titles[&tile.id], (width, height), cx)
     } else {
         Vec::new()
     };
@@ -1080,9 +1098,8 @@ pub(super) fn render(
     } else {
         tile_scope.surface(tile_box)
     };
-    let tile_box = tile_box
+    let tile_box = kit::focus::tab_stop(tile_box, &focus, kit::focus::Ring::None, window, cx)
         .size_full()
-        .track_focus(&focus)
         .child(kit::pane_step::takes_keyboard(tile_scope.name(), &focus))
         .aria_label(format!("{title}, tile {number}"))
         .role(gpui::Role::Group)

@@ -27,7 +27,20 @@ pub(super) fn view(root: &mut SplatRoot, room: &Room, cx: &mut Context<SplatRoot
                 c.turn.current,
                 strip.current.clone().unwrap_or_else(|| "?".to_owned()),
             ));
-        if let Some(next) = &strip.next {
+        if let Some((words, _, full)) = run.turn_reminders() {
+            column = column.child(crate::gui::pages::run::turn_reminder(
+                ElementId::Name(
+                    format!(
+                        "screen-{}-{}-reminders",
+                        room.key.grid().0,
+                        room.key.tile().0
+                    )
+                    .into(),
+                ),
+                words,
+                full,
+            ));
+        } else if let Some(next) = &strip.next {
             column = column.child(kit::text::one_line(
                 Type::Small,
                 c.muted,

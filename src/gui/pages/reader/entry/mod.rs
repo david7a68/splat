@@ -397,8 +397,7 @@ pub(super) struct Out<'w> {
     pub ctx: Option<StateContext>,
     /// The file of the entry shown: its links resolve from it.
     pub document: Option<crate::lookup::NoteFile>,
-    /// The entry's name: a roll pressed in its parts is kept under it (`rolls::set_entry` at the
-    /// press, as the reader drawn last is not the one pressed).
+    /// Every roll button passes this entry's name at the press.
     pub name: SharedString,
     pub on_open: Option<OnOpen>,
     pub on_note: Option<OnNote>,
@@ -741,9 +740,6 @@ impl EntryView {
             _ => None,
         };
         let ctx = host(cx);
-        if let Some(ctx) = &ctx {
-            crate::rolls::set_entry(ctx, &text.name);
-        }
         let entry = text.entry.as_ref();
         let keys = window
             .use_keyed_state(parts::child(&self.id, "keyboard"), cx, |_, _| {

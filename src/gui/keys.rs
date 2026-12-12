@@ -44,8 +44,8 @@ kit::key_table::actions! {
     pub(crate) AppKey, APP_KEYS {
         Keys [Chord::Plain("f1")] => "Show or hide these keys",
         Lookup [Chord::Ctrl("k")] =>
-            "Open Lookup, or move into it when it is open. In it, Ctrl+K closes it. \
-         In a note with words selected, it links them",
+            "Open or focus Lookup. Press again to close the panel. The Lookup tile stays open. \
+             In a note, link the selected words",
         Notes [Chord::Ctrl("j")] => "Open or close this session\u{2019}s notes beside the page",
         Trackers [Chord::Ctrl("t")] => "Open or close Trackers",
         Find [Chord::Ctrl("f")] =>
@@ -63,13 +63,13 @@ kit::key_table::actions! {
             "The next tab: of the row of tabs where the keyboard is, or over the page it is in",
         PreviousTab [Chord::CtrlShift("tab")] => "The tab before",
         Escape [Chord::Plain("escape")] =>
-            "Close the open menu or dialog, then Notes, then Lookup; then the page\u{2019}s own step back",
+            "Close the menu or dialog, then Notes, then the Lookup panel. Then step back on the page",
         Undo [Chord::Ctrl("z")] =>
-            "Press the newest Undo of the pane, panel, tile or form where the keyboard is",
+            "Undo edits in a field or note. Elsewhere, use the latest Undo in the active pane, panel, tile or form",
         Settings [Chord::Ctrl(",")] => "Open Settings",
         FullScreen [Chord::Plain("f11")] => "Full screen, or back to a window",
         Quit [Chord::Ctrl("q")] =>
-            "Quit. Work that is not saved asks first, as the window\u{2019}s close button does",
+            "Quit. Splat keeps local drafts and asks first if you could lose work or need to make a choice",
     }
 }
 
@@ -193,11 +193,14 @@ pub(crate) fn sections(page: Page) -> Vec<Section> {
     // A note's own keys, while its words have the keyboard (Write): on every page, as the
     // keys are bound in the editor's own key context (`kit::note_editor::bindings`), and a note
     // editor can be on any page (Lookup, the Notes panel beside Run, a page's own note).
-    all.push(Section::in_field(
-        "In a note",
-        "a note’s words have the keyboard",
-        kit::note_editor::KEYS,
-    ));
+    all.push(
+        Section::in_field(
+            "In a note",
+            "a note’s words have the keyboard",
+            kit::note_editor::KEYS,
+        )
+        .note("In a table, Tab moves to the next cell, Shift+Tab goes back and Enter moves down."),
+    );
     all.push(Section::new("On every page", APP_KEYS).orders(ORDERED));
     all
 }
@@ -220,7 +223,7 @@ pub(crate) fn toggle(root: &mut SplatRoot, window: &mut Window, cx: &mut Context
         kit::menu::close_open_popup(window, cx);
     } else if !root.modal_open(window, cx) {
         root.reported = None;
-        kit::menu::open_popup(layer_id(), window, cx);
+        kit::menu::open_for_reading(layer_id(), window, cx);
     }
     cx.notify();
 }
@@ -235,8 +238,7 @@ pub(crate) fn toggle_keys(
     toggle(root, window, cx);
 }
 
-/// Ctrl+Q: the window's close path, as its close button takes it: work that is not saved opens
-/// the close prompt; else the window closes, and with it the app.
+/// Ctrl+Q takes the same close path as the window's close button.
 pub(crate) fn quit(
     root: &mut SplatRoot,
     _: &Quit,
@@ -354,11 +356,7 @@ pub(crate) fn layer(
     )
 }
 
-/// The Keys panel: `Report a problem`, then the shown page's keys and the app's. The button is
-/// the panel's one Tab stop, and the keyboard goes to it as the panel opens (`kit::menu`'s first
-/// stop), so it stands at the top: the panel opens at its top, with the page's own keys in view,
-/// however long the list is. A list taller than the panel scrolls by key (`kit::menu`'s popover
-/// keys: Down, Up, Page Down, Page Up, Home and End).
+/// The panel opens for reading. Tab reaches its one action, `Report a problem`.
 fn panel(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let c = colors();
     kit::target(
@@ -387,7 +385,14 @@ pub(crate) fn report_section(
         .density(Density::Read)
         .line_start()
         .hint(REPORT_HINT)
-        .on_click(cx.listener(move |root, _, _, cx| {
+        .on_click(cx.listener(move |root, event, window, cx| {
+            // After Tab, a key or the wheel can scroll the button out of view.
+            if let gpui::ClickEvent::Keyboard(press) = event
+                && let Some(scroll) = kit::menu::layer_scroll(window, cx)
+                && !scroll.bounds().contains(&press.bounds.center())
+            {
+                return;
+            }
             report_problem(cx);
             root.reported = Some(id);
             cx.notify();

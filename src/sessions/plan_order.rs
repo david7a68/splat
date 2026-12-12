@@ -429,6 +429,9 @@ impl Sessions {
         let session = self.selected;
         let words = match refused {
             Refused::Nothing => return,
+            Refused::Timeline(why) if undo => {
+                format!("Undo failed. “{name}” was not moved back. {why}")
+            }
             Refused::Timeline(why) => format!("“{name}” was not moved. {why}"),
             Refused::Note(fault) => {
                 let within = self
@@ -453,15 +456,16 @@ impl Sessions {
                         design::results::Fallback::ThisScene,
                     )),
                 );
+                let act = if undo {
+                    design::results::FailedAct::NotMovedBack { what, within }
+                } else {
+                    design::results::FailedAct::NotMoved { what, within }
+                };
                 let (cause, step) = kept::note_cause(&fault, undo);
-                design::results::Refusal::new(
-                    design::results::FailedAct::NotMoved { what, within },
-                    cause,
-                    design::results::Recovery::First(step),
-                )
-                .words()
-                .as_str()
-                .to_owned()
+                design::results::Refusal::new(act, cause, design::results::Recovery::First(step))
+                    .words()
+                    .as_str()
+                    .to_owned()
             }
         };
         self.say(Tone::Warning, words, session);

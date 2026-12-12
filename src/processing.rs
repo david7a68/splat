@@ -11,7 +11,7 @@ use crate::state_context::StateContext;
 #[path = "processing/settings.rs"]
 pub mod settings;
 
-use crate::recording::Layout;
+use crate::{credentials::KeySlot, recording::Layout};
 use reqwest::{
     Url,
     blocking::{Client, Response, multipart},
@@ -168,7 +168,8 @@ pub struct Config {
     pub provider: Provider,
     pub llm_url: String,
     pub llm_model: String,
-    /// The address each saved key was saved for. A key never goes anywhere else.
+    /// The addresses of the last Save key presses. Only the keyring entry can
+    /// tell us which service owns the key that actually made it to disk.
     pub speech_key_for: String,
     pub llm_key_for: String,
     pub clean_prompt: String,
@@ -250,7 +251,28 @@ pub fn host(text: &str) -> String {
 }
 
 fn same_service(saved_for: &str, url: &str) -> bool {
-    !saved_for.trim().is_empty() && host(saved_for) == host(url)
+    // Match what endpoint() uses, including scheme, port and any base path.
+    match (service_url(saved_for), service_url(url)) {
+        (Ok(a), Ok(b)) => a.as_str().trim_end_matches('/') == b.as_str().trim_end_matches('/'),
+        _ => false,
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct KeyService {
+    pub slot: KeySlot,
+    provider: Provider,
+    pub address: String,
+}
+
+impl KeyService {
+    pub fn matches(&self, slot: KeySlot, config: &Config) -> bool {
+        let (provider, address) = config.service(slot);
+        self.slot == slot
+            && self.provider == provider
+            && provider != Provider::CodexCli
+            && same_service(&self.address, address)
+    }
 }
 
 fn endpoint(base: &str, path: &str) -> Result<Url, String> {
@@ -260,7 +282,23 @@ fn endpoint(base: &str, path: &str) -> Result<Url, String> {
 }
 
 impl Config {
-    /// Is the saved speech key for the service chosen now?
+    fn service(&self, slot: KeySlot) -> (Provider, &str) {
+        match slot {
+            KeySlot::Speech => (Provider::OpenAiCompatible, &self.speech_url),
+            KeySlot::Llm => (self.provider, &self.llm_url),
+        }
+    }
+
+    pub(crate) fn key_service(&self, slot: KeySlot) -> Option<KeyService> {
+        let (provider, address) = self.service(slot);
+        (provider != Provider::CodexCli && service_url(address).is_ok()).then(|| KeyService {
+            slot,
+            provider,
+            address: address.to_owned(),
+        })
+    }
+
+    /// These compare settings only. They cannot authorize use of a secret.
     pub fn speech_key_fits(&self) -> bool {
         same_service(&self.speech_key_for, &self.speech_url)
     }
@@ -721,6 +759,32 @@ impl Transcript {
     }
 }
 
+/// The audio the DM agreed to send. Only the worker knows the actual WAV cuts.
+/// A mismatch stops the job before either service receives anything.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioPlan {
+    All,
+    Remaining { first: u64, total: u64 },
+    TranscriptOnly,
+}
+
+impl AudioPlan {
+    pub(crate) fn read(recording: &Path) -> Self {
+        Self::of(Transcript::read(&transcript_path(recording)).as_ref())
+    }
+
+    fn of(transcript: Option<&Transcript>) -> Self {
+        match transcript {
+            Some(t) if t.complete() => Self::TranscriptOnly,
+            Some(t) if t.parts_done < t.parts => Self::Remaining {
+                first: t.parts_done + 1,
+                total: t.parts,
+            },
+            _ => Self::All,
+        }
+    }
+}
+
 /// How far a transcript got when it is not finished: parts done, and parts in all.
 pub fn transcript_short_of(recording: &Path) -> Option<(u64, u64)> {
     Transcript::read(&transcript_path(recording))
@@ -917,27 +981,63 @@ fn speech_prompt(hint: &str, so_far: &str) -> String {
         .join("\n\n")
 }
 
-fn transcribe(
-    request: &Request,
-    cancel: &AtomicBool,
-    report: &dyn Fn(Progress),
-) -> Result<String, String> {
-    report(Progress::Reading);
+struct RecordingInput {
+    layout: Layout,
+    plan: Vec<crate::recording::Part>,
+    transcript: Transcript,
+    baseline: Option<Vec<u8>>,
+}
+
+/// Check the same cuts and transcript bytes the job goes on to use. Never
+/// fall back to uploading the whole recording when a transcript stops fitting.
+fn recording_input(request: &Request, approved: AudioPlan) -> Result<RecordingInput, String> {
     let layout = Layout::read(&request.recording)?;
     let plan = layout.parts(&request.recording, PART_SECONDS, PART_MAX_BYTES)?;
     let parts = plan.len() as u64;
     let path = transcript_path(&request.recording);
-    // One read: the bytes are the next write's baseline, and the parse is of those bytes.
-    let (mut baseline, text) = read_file(&path)?.unzip();
-    let mut transcript = text
-        .as_deref()
-        .and_then(Transcript::parse)
-        .filter(|old| old.parts == parts)
-        .unwrap_or(Transcript {
-            parts_done: 0,
+    let (baseline, text) = read_file(&path)?.unzip();
+    let saved = text.as_deref().and_then(Transcript::parse);
+    if text.is_some()
+        && saved
+            .as_ref()
+            .is_none_or(|t| t.parts == 0 || t.parts_done > t.parts)
+    {
+        return Err("The raw transcript has no valid part count. Nothing was sent. Check the transcript before processing.".into());
+    }
+    if saved.as_ref().is_some_and(|old| old.parts != parts) {
+        return Err("The recording and raw transcript have different part counts. Nothing was sent. Restore the matching files before processing.".into());
+    }
+    if AudioPlan::of(saved.as_ref()) != approved
+        || (request.replace.is_some() && approved != AudioPlan::TranscriptOnly)
+    {
+        return Err("The raw transcript changed. Nothing was sent. Check what processing will send before trying again.".into());
+    }
+    Ok(RecordingInput {
+        layout,
+        plan,
+        transcript: saved.unwrap_or(Transcript {
             parts,
-            body: String::new(),
-        });
+            ..Transcript::default()
+        }),
+        baseline,
+    })
+}
+
+fn transcribe(
+    request: &Request,
+    approved: AudioPlan,
+    cancel: &AtomicBool,
+    report: &dyn Fn(Progress),
+) -> Result<String, String> {
+    report(Progress::Reading);
+    let RecordingInput {
+        layout,
+        plan,
+        mut transcript,
+        mut baseline,
+    } = recording_input(request, approved)?;
+    let parts = transcript.parts;
+    let path = transcript_path(&request.recording);
     if transcript.complete() {
         return Ok(transcript.body);
     }
@@ -1427,15 +1527,26 @@ fn clean_and_review(
     outputs.finish(warning)
 }
 
+#[cfg(test)]
 fn run(
     request: &Request,
+    cancel: &AtomicBool,
+    report: &dyn Fn(Progress),
+) -> Result<Option<String>, String> {
+    // The test acts on the disclosure before the worker reports Reading.
+    run_approved(request, AudioPlan::read(&request.recording), cancel, report)
+}
+
+fn run_approved(
+    request: &Request,
+    approved: AudioPlan,
     cancel: &AtomicBool,
     report: &dyn Fn(Progress),
 ) -> Result<Option<String>, String> {
     // What processing may replace is what the DM agreed to (`Replace`); what it may make is what
     // is not there now, before any service is asked.
     let outputs = Outputs::read(&request.recording, request.replace.as_ref());
-    let raw = transcribe(request, cancel, report)?;
+    let raw = transcribe(request, approved, cancel, report)?;
     clean_and_review(request, &raw, outputs, cancel, report)
 }
 
@@ -1501,11 +1612,12 @@ impl Job {
 pub fn start(
     ctx: &StateContext,
     mut request: Request,
+    approved: AudioPlan,
     load_keys: impl FnOnce(&mut Request) -> Result<(), String> + Send + 'static,
 ) -> Job {
     #[cfg(any(test, feature = "test-support"))]
     if cfg!(any(test, feature = "test-support")) {
-        return start_simulated(request);
+        return start_simulated(request, approved);
     }
 
     let (tx, messages) = mpsc::channel();
@@ -1521,7 +1633,8 @@ pub fn start(
                 ctx.request_repaint();
             }
         };
-        let result = load_keys(&mut request).and_then(|()| run(&request, &flag, &report));
+        let result =
+            load_keys(&mut request).and_then(|()| run_approved(&request, approved, &flag, &report));
         let _ = tx.send(Message::Done(result));
         ctx.request_repaint();
     });
@@ -1542,11 +1655,12 @@ thread_local! {
 
 /// No service in a test build: fixed words, written where the real ones go.
 #[cfg(any(test, feature = "test-support"))]
-fn start_simulated(request: Request) -> Job {
-    LAST_CONTEXT.with(|last| *last.borrow_mut() = Some(request.context.clone()));
+fn start_simulated(request: Request, approved: AudioPlan) -> Job {
     let (tx, messages) = mpsc::channel();
     // The same writes as a real run, each while its file holds what the job read at its start.
     let write = || -> Result<Option<String>, String> {
+        recording_input(&request, approved)?;
+        LAST_CONTEXT.with(|last| *last.borrow_mut() = Some(request.context.clone()));
         let mut outputs = Outputs::read(&request.recording, request.replace.as_ref());
         Transcript {
             parts_done: 1,
@@ -2346,6 +2460,43 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("Second part."), "{text}");
+
+        // A synced WAV may no longer match the transcript. Neither Continue
+        // processing nor Process again may fall back to sending the full WAV.
+        let raw = transcript_path(&cut_off);
+        let refuse = |request: &Request, on_read: &dyn Fn()| {
+            let result = run(request, &AtomicBool::new(false), &|progress| {
+                assert_eq!(progress, Progress::Reading, "no service should be asked");
+                on_read();
+            });
+            assert!(result.unwrap_err().contains("Nothing was sent"));
+        };
+        silent(&cut_off, 32_000);
+        for replace in [false, true] {
+            request.replace = replace.then(|| Replace::of(&cut_off));
+            refuse(&request, &|| {});
+            assert_eq!(fs::read_to_string(&raw).unwrap(), text);
+        }
+
+        // The number of parts still fits, but sync changes where the job would
+        // resume after the DM agreed to send only the transcript.
+        silent(&cut_off, 16_000_u64 * 2 * 60 * 10 + 1);
+        let partial = text.replace("transcript_parts_done: 2", "transcript_parts_done: 1");
+        assert_ne!(partial, text);
+        request.replace = None;
+        refuse(&request, &|| fs::write(&raw, &partial).unwrap());
+        // Process again never authorizes audio, even on an already partial file.
+        request.replace = Some(Replace::of(&cut_off));
+        refuse(&request, &|| {});
+        assert_eq!(fs::read_to_string(&raw).unwrap(), partial);
+
+        request.replace = None;
+        fs::write(&raw, "Notes with no part counts.").unwrap();
+        refuse(&request, &|| {});
+        assert_eq!(
+            fs::read_to_string(&raw).unwrap(),
+            "Notes with no part counts."
+        );
     }
 
     #[test]
@@ -2474,6 +2625,14 @@ mod tests {
         assert!(config.speech_key_fits());
         assert!(!config.llm_key_fits());
         assert!(!Config::default().speech_key_fits());
+        for other in [
+            "https://api.openai.com:8443/v1",
+            "https://api.openai.com/other",
+        ] {
+            assert!(!same_service(&config.speech_key_for, other), "{other}");
+        }
+        assert!(!same_service("http://localhost:1", "http://localhost:2"));
+        assert!(!same_service("localhost", "http://localhost"));
     }
 
     #[test]

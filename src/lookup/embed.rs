@@ -78,16 +78,16 @@ impl crate::design::outcome::Fault for Fault {
     fn cause(&self) -> crate::design::outcome::Sentence {
         match self {
             Self::Missing { name } => crate::sentence!(
-                "No note is named {}, so its embed shows nothing. Fix the name in Write.",
+                "No note is named {}, so its embed shows nothing. Correct the note name in the embed.",
                 name
             ),
             Self::NoSection { name, heading } => crate::sentence!(
-                "{} has no heading “{}”, so its embed shows nothing. Fix the heading in Write.",
+                "{} has no heading “{}”, so its embed shows nothing. Correct the heading in the embed.",
                 name,
                 heading
             ),
             Self::Many { name, count } => crate::sentence!(
-                "{} notes are named {}, so its embed shows nothing. Add the note’s folder to the embed in Write.",
+                "{} notes are named {}, so its embed shows nothing. Add the note’s folder to the embed.",
                 count,
                 name
             ),

@@ -95,6 +95,7 @@ fn sync_alert(run: &Run, width: Pixels, window: &Window) -> Option<SyncAlert> {
     };
     let room = width
         - undo
+        - redo_width(window)
         - recording
         - theme::L
         - theme::S
@@ -415,13 +416,30 @@ pub(super) fn live(
             button
         }
     });
+    let options = kit::Button::quiet("run-options", "Run options")
+        .line_start()
+        .icon_after(icons::DOWN)
+        .density(Density::Read);
+    let log = reference("run-log", "Log", Panel::Log, cx);
+    let prep = reference("run-prep-open", "Prep", Panel::Encounter, cx);
+    // Count both gaps around the spacer and the menu's trailing chevron.
+    let actions_width = options.width(window) - options.hang()
+        + theme::XS
+        + measure::icon_width(window, Type::Body, icons::DOWN)
+        + add.width(window)
+        + log.width(window)
+        + prep.width(window)
+        + sync
+            .as_ref()
+            .map_or(px(0.), |button| button.width(window) + theme::XS)
+        + theme::XS * 5.;
     let actions = kit::h_flex()
         .gap(theme::XS)
         .flex_wrap()
-        .child(super::footer::options(run, cx))
+        .child(super::footer::options(run, options, cx))
         .child(add)
-        .child(reference("run-log", "Log", Panel::Log, cx))
-        .child(reference("run-prep-open", "Prep", Panel::Encounter, cx))
+        .child(log)
+        .child(prep)
         .children(sync)
         .when(run.strip().not_saved, |bar| {
             bar.child(super::save_status(run))
@@ -431,18 +449,8 @@ pub(super) fn live(
         || sync_alert(run, width, window).is_some()
         || run.turn_reminders().is_some()
         || sheet_in_header(run, width, window).is_some();
-    let room = width
-        - px(if add_words { 364.0 } else { 274.0 })
-        - if run.linked_participants().is_empty() {
-            px(0.0)
-        } else {
-            px(120.0)
-        }
-        - redo_width(run, window);
-    let separate = notice
-        || width < px(530.)
-        || run.strip().not_saved
-        || (run.step_count() == 0 && room < empty_undo_min_width(run, window));
+    let room = width - actions_width - redo_width(window);
+    let separate = notice || run.strip().not_saved || room < empty_undo_min_width(run, window);
 
     kit::v_flex()
         .flex_none()
@@ -491,26 +499,30 @@ fn notice_line(
             + theme::XS
             + measure::width(window, Type::Small, words)
     };
-    let mut undo_room_now = undo_room(run, line, window);
-    if sheet.is_some()
-        && strip.conflict.is_some()
-        && let Some((_, count, _)) = &reminders
-    {
-        let reserved = reminder_width(count) + theme::S + theme::XS * 2.0;
-        if undo_room_now - reserved >= undo_width(window, "Undo", false) {
-            undo_room_now -= reserved;
-        }
-    }
     let (notice, state) = notice_width(run, line, window);
     // `Next: …` gives way to the reminders (the roster marks NEXT on its row).
     let notice = if state { notice } else { px(0.0) };
     // The line's `XS` gaps stand each side of the `S` spacer before the reminders.
-    let room = line
-        - notice
-        - undo_shown_width(run, undo_room_now, window)
-        - theme::L
-        - theme::S
-        - theme::XS * 2.0;
+    let available = line - notice - theme::L - theme::S - theme::XS * 2.0;
+    let mut undo_room_now = undo_room(run, line, window);
+    if let Some((whole, count, _)) = &reminders {
+        // Shorten the previous step before a reminder for this turn. A state notice
+        // keeps priority. Beside a sheet change and conflict, reserve at least the count.
+        let reserve = if !state {
+            Some(whole)
+        } else if sheet.is_some() && strip.conflict.is_some() {
+            Some(count)
+        } else {
+            None
+        };
+        if let Some(words) = reserve {
+            let less = available - redo_width(window) - reminder_width(words);
+            if less >= undo_width(window, "Undo", false) {
+                undo_room_now = undo_room_now.min(less);
+            }
+        }
+    }
+    let room = available - undo_shown_width(run, undo_room_now, window);
     let reminder = reminders.and_then(|(whole, count, full)| {
         [whole, count]
             .into_iter()
@@ -557,7 +569,7 @@ fn notice_line(
                         kit::Status::new(alert.icon, alert.words.clone(), alert.color),
                     )
                     .hint(alert.full.clone())
-                    .on_click(on_run(cx, |run| run.review_conflict())),
+                    .on_click(kit::clicked(cx, |root| super::review_conflict(root, None))),
                 ),
             );
         } else {
@@ -608,19 +620,9 @@ fn notice_line(
             .child(sheet_notice(form, detail, cx));
     }
     if let Some((words, full)) = reminder {
-        left = left.child(kit::gap(px(0.0)).w(theme::S)).child(kit::target(
-            div()
-                .id("run-turn-reminders")
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(theme::XS)
-                .min_w_0()
-                .child(kit::icon(icons::PIN, Type::Small, c.result.info))
-                .child(kit::text::one_line(Type::Small, c.text, words))
-                .with_tooltip(full.clone()),
-            full,
-        ));
+        left = left
+            .child(kit::gap(px(0.0)).w(theme::S))
+            .child(super::turn_reminder("run-turn-reminders", words, full));
     }
     kit::h_flex()
         .gap(theme::L)
@@ -667,7 +669,7 @@ pub(super) fn sheet_in_header(run: &Run, width: Pixels, window: &Window) -> Opti
 /// form with its target.
 fn undo_room(run: &Run, width: Pixels, window: &Window) -> Pixels {
     let (notice, state) = notice_width(run, width, window);
-    let room = width - notice - theme::L - redo_width(run, window);
+    let room = width - notice - theme::L - redo_width(window);
     if state {
         return room;
     }
@@ -744,7 +746,7 @@ pub(super) fn undo_words(run: &Run, room: Pixels, window: &Window) -> (String, b
 
 /// The width Undo takes on the line in `room`: its button, or `Nothing to undo` beside it.
 fn undo_shown_width(run: &Run, room: Pixels, window: &Window) -> Pixels {
-    let redo = redo_width(run, window);
+    let redo = redo_width(window);
     if run.step_count() == 0 {
         return empty_undo_width(run, window)
             + theme::S
@@ -755,30 +757,30 @@ fn undo_shown_width(run: &Run, room: Pixels, window: &Window) -> Pixels {
     undo_width(window, &words, key) + redo
 }
 
-/// The room Redo takes after Undo, with its gap: none while there is nothing to redo.
-fn redo_width(run: &Run, window: &Window) -> Pixels {
-    if run.redo_step().is_some() {
-        measure::button_width(window, "Redo", true, None) + theme::S
-    } else {
-        px(0.0)
-    }
+/// Keep Redo's place empty until a step is available. A second click on Undo must
+/// never land on Redo, even when the two steps have very different names.
+fn redo_width(window: &Window) -> Pixels {
+    measure::button_width(window, "Redo", true, None).ceil() + theme::S
 }
 
 /// Redo after Undo, while a step Undo took back can come back (`Run::redo_step`): `Redo`, its
 /// whole label its name and hover. Its key is Ctrl+Shift+Z.
-pub(super) fn redo(run: &Run, cx: &mut Context<SplatRoot>) -> Option<impl IntoElement> {
-    let label = run.redo_label()?;
-    Some(
-        kit::Button::secondary("run-redo", "Redo")
-            .icon(icons::REDO)
-            .density(Density::Read)
-            .name(label.clone())
-            .hint(format!("{label} (Ctrl+Shift+Z)"))
-            .on_click(on_run(cx, |run| {
-                run.redo();
-                run.follow_with_keyboard();
-            })),
-    )
+pub(super) fn redo(run: &Run, window: &Window, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+    kit::h_flex()
+        .flex_none()
+        .justify_end()
+        .w(redo_width(window) - theme::S)
+        .children(run.redo_label().map(|label| {
+            kit::Button::secondary("run-redo", "Redo")
+                .icon(icons::REDO)
+                .density(Density::Read)
+                .name(label.clone())
+                .hint(format!("{label} (Ctrl+Shift+Z)"))
+                .on_click(on_run(cx, |run| {
+                    run.redo();
+                    run.follow_with_keyboard();
+                }))
+        }))
 }
 
 /// The shortest explanation beside a blocked Undo, including the gap and the button.
@@ -871,7 +873,7 @@ fn undo(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -
                 )
                 .fixed_width(),
             )
-            .children(redo(run, cx));
+            .child(redo(run, window, cx));
     }
     // Measured (`undo_words`): it never shows `Ctrl+Z`; its key is `U`, and Ctrl+Z.
     let (words, key) = undo_words(run, room, window);
@@ -888,5 +890,5 @@ fn undo(run: &Run, room: Pixels, window: &Window, cx: &mut Context<SplatRoot>) -
         )
         .fixed_width(),
     )
-    .children(redo(run, cx))
+    .child(redo(run, window, cx))
 }

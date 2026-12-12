@@ -1247,6 +1247,11 @@ impl CombatSync {
     pub fn unconfirmed(&self) -> bool {
         !self.read_only() && ((self.enabled && (self.writing() || self.dirty())) || self.stranded())
     }
+    /// Work that still needs attention, including values a close would lose
+    /// while reconnecting or after the sheet stops accepting writes.
+    pub fn pending_changes(&self) -> bool {
+        self.unconfirmed() || self.unsent_only_here()
+    }
     /// This session cannot edit the sheet, so a value that differs is the run's own to keep.
     pub fn read_only(&self) -> bool {
         self.remote.as_ref().is_some_and(|remote| !remote.can_edit)
@@ -1268,22 +1273,35 @@ impl CombatSync {
     pub fn stopped_after_read(&self) -> bool {
         !self.enabled && self.remote.is_some()
     }
-    /// Sync is off, and values only this sync holds have not gone. A close loses them.
+    /// Closing loses these edits even while sync is on. Between a restart and the first
+    /// read they live in `unsent`, until the sheet confirms them or shows a conflict.
     pub fn unsent_only_here(&self) -> bool {
-        !self.enabled && !self.only_here().is_empty()
+        self.unsent_keys().next().is_some()
     }
-    fn only_here(&self) -> Groups {
-        self.desired
-            .iter()
-            .filter(|(key, value)| {
-                (self.keeps_all_unsent || !KEPT_BY_THE_RUN.contains(&key.as_str()))
-                    && self.remote.as_ref().and_then(|r| r.groups.get(*key)) != Some(*value)
-            })
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect()
+    pub fn unsent_group_names(&self) -> Vec<String> {
+        self.unsent_keys().map(|key| self.group_name(key)).collect()
+    }
+    fn unsent_keys(&self) -> impl Iterator<Item = &String> {
+        // Losing permission to write does not save outstanding edits.
+        self.unsent
+            .keys()
+            .chain(self.only_here().map(|(key, _)| key))
+    }
+    pub fn hp_conflicts_only(&self) -> bool {
+        self.blocked.keys().all(|key| key == "hp")
+    }
+    fn only_here(&self) -> impl Iterator<Item = (&String, &Value)> {
+        self.desired.iter().filter(|(key, value)| {
+            (self.keeps_all_unsent || !KEPT_BY_THE_RUN.contains(&key.as_str()))
+                && self.remote.as_ref().and_then(|r| r.groups.get(*key)) != Some(*value)
+        })
     }
     fn keep_unsent(&mut self) {
-        self.unsent.extend(self.only_here());
+        let edits: Groups = self
+            .only_here()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        self.unsent.extend(edits);
     }
     /// What D&D Beyond last confirmed.
     pub fn confirmed(&self) -> Option<&Groups> {
@@ -1624,7 +1642,7 @@ impl CombatSync {
         self.blocked.extend(outcome.blocked);
         // Back from a stop: an unsent value the sheet does not have is the DM's to settle.
         for (key, value) in std::mem::take(&mut self.unsent) {
-            if outcome.remote.groups.get(&key).is_some_and(|v| v != &value) {
+            if outcome.remote.groups.get(&key) != Some(&value) {
                 self.hold_conflict(&key, value);
             }
         }
@@ -2001,17 +2019,51 @@ mod tests {
     }
     #[test]
     fn the_party_page_keeps_an_unsent_hp_change_across_a_restart() {
+        for can_edit in [true, false] {
+            let mut party = crate::party::Party::default();
+            let sync = &mut party.combat;
+            sync.keep_all_unsent();
+            sync.enabled = true;
+            sync.remote = Some(remote());
+            *sync.desired.write() = remote().groups;
+            sync.desired.write().get_mut("hp").unwrap()["removedHitPoints"] = 8.into();
+            sync.stop();
+            sync.start();
+            let waiting = party.unconfirmed();
+            let mut sheet = remote();
+            sheet.can_edit = can_edit;
+            party.combat.accept_read(sheet);
+            assert_eq!(party.combat.conflict_keys(), ["hp"]);
+            assert_eq!(party.combat.desired["hp"]["removedHitPoints"], 8);
+            assert_eq!(
+                (waiting, party.unconfirmed()),
+                (true, true),
+                "closing loses the edit before the first read and after losing permission"
+            );
+            party.combat.use_remote("hp");
+            assert!(!party.unconfirmed());
+        }
+    }
+    #[test]
+    fn reconnecting_keeps_an_edit_to_a_removed_resource_until_review() {
         let mut sync = CombatSync::default();
-        sync.keep_all_unsent();
-        sync.enabled = true;
-        sync.remote = Some(remote());
-        *sync.desired.write() = remote().groups;
-        sync.desired.write().get_mut("hp").unwrap()["removedHitPoints"] = 8.into();
-        sync.stop();
         sync.start();
         sync.accept_read(remote());
-        assert_eq!(sync.conflict_keys(), ["hp"]);
-        assert_eq!(sync.desired["hp"]["removedHitPoints"], 8);
+        let mut slots = sync.values()["slots"].clone();
+        slots["level1"] = 2.into();
+        sync.set_group("slots", slots.clone());
+        sync.stop();
+        sync.start();
+        let mut sheet = remote();
+        sheet.groups.remove("slots");
+        sync.accept_read(sheet);
+        assert_eq!(sync.conflict_keys(), ["slots"]);
+        assert_eq!(sync.values()["slots"], slots);
+        assert!(sync.conflict_rows()[0].keep_blocked.is_some());
+        assert!(sync.unsent_only_here());
+        sync.use_remote("slots");
+        assert!(sync.conflict_keys().is_empty());
+        assert!(!sync.unsent_only_here());
     }
     #[test]
     fn exact_hp_payload_preserves_untouched_damage_when_only_temp_hp_changes() {

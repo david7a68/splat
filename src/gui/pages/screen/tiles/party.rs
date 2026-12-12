@@ -12,9 +12,8 @@
 //! `Short rest for Mira` (hover and accessible name), while the table at its fullest fits beside
 //! them; else they go, and the table takes the room. Its menu (a right-click, Shift+F10, the Menu
 //! key) always holds them, and the party's rests after a rule. The foot under the rows holds the
-//! party's: `Party` and the same two icons. Every rest asks first in this tile's footer and goes
-//! to D&D Beyond (`crate::rests`); each control is off with the reason `Splat::rest_blocker`
-//! gives.
+//! party's: `Party` and the same two icons. Rests sent to D&D Beyond ask first in the footer.
+//! Without a connection or linked players the party rest adds only the Timeline event.
 //!
 //! **Cost.** The glances, their measures and the fit are worked out once for each change of
 //! what they read (`Kept`): the party's members and sheets and tonight's fights (by revision),
@@ -201,7 +200,16 @@ fn asked_in(key: &crate::screen::TabKey) -> AskedIn {
     }
 }
 
-/// A press of a rest in this tile: it asks in this tile's footer (`Splat::ask_rest`).
+/// The foot and row menu name the same destination.
+fn party_rest_label(root: &SplatRoot, rest: Rest) -> String {
+    if root.app.rest_on_sheets(&Who::Party) {
+        format!("{} for the party", rest.title())
+    } else {
+        format!("Add {} to Timeline", rest.title())
+    }
+}
+
+/// A press of a rest in this tile (`Splat::ask_rest`).
 fn ask(rest: Rest, who: Who, asked_in: &AskedIn) -> tile::RowAct {
     let asked_in = asked_in.clone();
     std::rc::Rc::new(move |root, _, cx| {
@@ -218,10 +226,10 @@ fn foot(
     asked_in: &AskedIn,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let blocked = root.app.rest_blocker(&Who::Party);
+    let blocked = root.app.tile_rest_blocker(&Who::Party);
     let buttons = Rest::BOTH.into_iter().map(|rest| {
         let act = ask(rest, Who::Party, asked_in);
-        let name = format!("{} for the party", rest.title());
+        let name = party_rest_label(root, rest);
         kit::Button::quiet(id(room, &format!("party-{}", rest_key(rest))), "")
             .icon(rest.icon())
             .name(name.clone())
@@ -437,8 +445,8 @@ fn item(
     };
     let member = glance.id.clone();
     let one = Who::One(member.clone());
-    let for_one = root.app.rest_blocker(&one);
-    let for_party = root.app.rest_blocker(&Who::Party);
+    let for_one = root.app.tile_rest_blocker(&one);
+    let for_party = root.app.tile_rest_blocker(&Who::Party);
     let first = glance.name.clone();
     let asides = if projection.asides {
         Rest::BOTH
@@ -469,7 +477,7 @@ fn item(
             .into_iter()
             .enumerate()
             .map(|(n, rest)| MenuChoice {
-                label: format!("{} for the party", rest.title()),
+                label: party_rest_label(root, rest),
                 blocked: for_party.clone(),
                 rule_before: n == 0,
                 act: ask(rest, Who::Party, asked_in),

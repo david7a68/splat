@@ -194,17 +194,17 @@ pub(super) fn list(
         }
         column = column.child(kit::rule());
     }
-    let campaigns = &root.app.campaigns;
-    let forms_closed = campaigns.editing().is_none() && !campaigns.import_open();
-    if session.is_some() || forms_closed {
+    let expanded = root.pages.settings.import_open.unwrap_or(all.is_empty());
+    let import_visible = session.is_some() && expanded && root.app.campaigns.import_open();
+    let show_add = editing.is_none() && !import_visible;
+    if session.is_some() || show_add {
         column = column.child(kit::gap(S));
     }
     if let Some(session) = session.clone() {
-        column = column.child(import(root, session, unwritable, window, cx));
+        column = column.child(import(root, session, expanded, unwritable, window, cx));
     }
-    let campaigns = &root.app.campaigns;
-    if campaigns.editing().is_none() && !campaigns.import_open() {
-        column = column.child(add_section(root, unwritable, window, cx));
+    if show_add {
+        column = column.child(add_section(root, unwritable, cx));
         // At first launch the account's own invitation follows the local form directly.
         if stacked && !all.is_empty() && session.is_none() && root.app.campaigns.form_open() {
             column = column.child(import_hint(cx));
@@ -230,30 +230,31 @@ fn import_hint(cx: &mut Context<SplatRoot>) -> AnyElement {
         .into_any_element()
 }
 
-/// `Add campaign`: a caret section while there are campaigns, else the form itself.
+/// Show the first local form directly unless an unfinished import owns the fields.
 fn add_section(
     root: &mut SplatRoot,
     unwritable: Option<&'static str>,
-    _: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    if root.app.campaigns.all().is_empty() {
+    // A folded import still owns the fields until the DM chooses the local form.
+    let importing = root.app.campaigns.import_open();
+    if !importing && root.app.campaigns.all().is_empty() {
         root.app.campaigns.set_form_open(true);
         return add_form(root, true, unwritable, cx);
     }
     // The name field's request for the keyboard opens the section.
-    if root.app.campaigns.take_focus_name() {
-        root.pages.settings.add_open = true;
+    if !importing && root.app.campaigns.take_focus_name() {
+        root.app.campaigns.set_form_open(true);
         root.pages.settings.focus_name = true;
     }
-    let open = root.pages.settings.add_open;
-    root.app.campaigns.set_form_open(open);
+    let open = !importing && root.app.campaigns.form_open();
     let mut section = Section::new("campaign-add-section", "Add campaign", open)
         .blocked(unwritable)
         .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {
-            root.pages.settings.add_open = *open;
             if *open {
-                root.pages.settings.focus_name = true;
+                root.app.campaigns.focus_add();
+            } else {
+                root.app.campaigns.set_form_open(false);
             }
         }));
     if open {
@@ -316,7 +317,7 @@ pub(crate) fn add_form(
                 .line_start()
                 .on_click(kit::clicked(cx, |root| {
                     root.app.campaigns.cancel_form();
-                    root.pages.settings.add_open = false;
+                    root.app.campaigns.set_form_open(false);
                 })),
         );
     }
@@ -354,6 +355,9 @@ pub(crate) fn add_form(
             .pb(XS),
         )
         .child(kit::help(crate::campaigns::FOLDER_HELP))
+        .child(kit::help(
+            "An existing Campaign.md sets the name. Rename it later with Edit details.",
+        ))
         .child(kit::gap(XS))
         .child(kept)
         .into_any_element()
@@ -447,8 +451,8 @@ fn commit(root: &mut SplatRoot) {
     if root.app.campaigns.form_reason_words().is_some() || form_lock(root).is_some() {
         return;
     }
-    if (editing_in_place(root) || root.can_leave_campaign()) && root.app.campaigns.commit_form() {
-        root.pages.settings.add_open = false;
+    if editing_in_place(root) || root.can_leave_campaign() {
+        root.app.campaigns.commit_form();
     }
 }
 
@@ -592,16 +596,12 @@ pub(crate) fn remove_dialog(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Op
 fn import(
     root: &mut SplatRoot,
     session: Session,
+    open: bool,
     unwritable: Option<&'static str>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let open = root
-        .pages
-        .settings
-        .import_open
-        .unwrap_or_else(|| root.app.campaigns.all().is_empty());
     let mut section = Section::new("campaign-import-section", "Add from D&D Beyond", open)
         .blocked(unwritable)
         .on_toggle(crate::gui::kit::on_edit(cx, |root, open: &bool| {

@@ -2372,7 +2372,7 @@ impl Book {
                     return Ok((act.owner.id.clone(), before.clone(), after.clone()));
                 }
                 Err(Refusal::new(
-                    FailedAct::NotMoved {
+                    FailedAct::NotMovedBack {
                         what: Thing::new(
                             Kind::Event,
                             Name::new(act.label.as_str())
@@ -4805,8 +4805,9 @@ mod tests {
         assert!(
             book.placed_shown()
                 .next()
-                .is_some_and(|shown| shown.refusal().is_some()),
-            "the refused Undo keeps its reason on screen"
+                .and_then(|shown| shown.refusal())
+                .is_some_and(|why| why.words().as_str().starts_with("Undo failed.")),
+            "the refusal identifies the failed Undo and keeps its reason on screen"
         );
     }
 }

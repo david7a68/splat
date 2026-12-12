@@ -206,6 +206,14 @@ fn run_rolls() {
     shell.click(ATTACKER);
     shell.click(TARGET);
     assert_eq!(shell.read_run(|run| run.save_targets().len()), 2);
+    let wolf = shell.expect_unclipped("Selected: Cinder Wolf 1");
+    let caster = shell
+        .text_bounds(|words| words == "Action by Ember Cultist")
+        .expect("the caster heads its own stat block");
+    let ac = shell
+        .text_bounds(|words| words == "AC 12")
+        .expect("the caster’s AC");
+    assert!(wolf.bottom() <= caster.top() && caster.bottom() <= ac.top());
     shell.capture("run-rolls__07-save-targets__1200x800");
     let before = shell.read_run(|run| {
         (
@@ -214,6 +222,17 @@ fn run_rolls() {
         )
     });
     shell.click("Roll damage");
+    assert!(shell.has_text(|words| words.contains("Enter applies full damage")));
+    let damage = shell.read_run(|run| {
+        assert_eq!(run.save_on_row(target), Some(("DEX".into(), 15)));
+        assert!(run.halved.is_empty());
+        run.amount.parse::<i64>().unwrap()
+    });
+    shell.capture("run-rolls__07b-save-full__1200x800");
+    shell.click("Half for those at or above DC");
+    assert_eq!(shell.read_run(|run| run.halved.clone()), [target].into());
+    assert!(shell.has_text(|words| words.contains("half damage to marked targets")));
+    shell.capture("run-rolls__07c-save-half__1200x800");
     shell.press("enter");
     let after = shell.read_run(|run| {
         (
@@ -222,7 +241,25 @@ fn run_rolls() {
         )
     });
     assert_ne!(before, after, "the save’s damage is applied");
+    assert!(!shell.shows_text("Action by Ember Cultist"));
+    assert_eq!(
+        after,
+        (
+            before.0.map(|hp| hp - damage),
+            before.1.map(|hp| hp - damage / 2)
+        )
+    );
     shell.capture("run-rolls__08-save-applied__1200x800");
+    shell.click("id:run-undo");
+    shell.read_run(|run| {
+        assert_eq!(
+            run.state.participants[index_in(run, ATTACKER)].hp(),
+            before.0
+        );
+        assert_eq!(run.state.participants[target].hp(), before.1);
+        assert_eq!(run.halved, [target].into());
+    });
+    shell.press("enter");
     on_run(&mut shell, Run::disarm);
 
     // A player rolls their own dice: the tile, on the Actions page of the linked sheet, only
@@ -236,6 +273,7 @@ fn run_rolls() {
     );
     shell.click(ATTACKER);
     assert!(shell.read_run(|run| run.armed.is_some()));
+    assert!(shell.shows_text("Action by Iselle Marrowind"));
     shell.capture("run-rolls__09-player-attack__1200x800");
     shell.press("enter escape");
 
@@ -327,6 +365,23 @@ fn run_rolls() {
         );
         on_run(&mut shell, Run::disarm);
     }
+    select(&mut shell, CASTER);
+    on_run(&mut shell, |run| {
+        run.run_command(Command::Tag(run.selected, "Blue".into()));
+    });
+    shell.click_starting("Ember Burst");
+    shell.click(ATTACKER);
+    shell.click(TARGET);
+    assert!(shell.shows_text("Ember Cultist · Blue · Ember Burst"));
+    shell.expect_unclipped("Roll damage");
+    shell.click("Roll damage");
+    shell.expect_unclipped("Half for those at or above DC");
+    shell.expect_unclipped("Reroll damage");
+    shell.expect_unclipped("Stop");
+    shell.capture("run-rolls__11b-save-beside-lookup__1200x800");
+    shell.click("Stop");
+    assert!(shell.lookup_open());
+    assert!(shell.read_run(|run| run.armed.is_none()));
     shell.press("escape");
     if shell.lookup_open() {
         shell.press("escape");
@@ -377,6 +432,16 @@ fn run_rolls() {
         hint.right() <= shell.size().width - crate::gui::theme::S,
         "the full attack hint fits inside the card: {hint:?}"
     );
+    shell.click("Stop");
+    select(&mut shell, PLAYER);
+    open_lookup(&mut shell);
+    shell.click_starting("Dagger");
+    shell.click(ATTACKER);
+    shell.expect_unclipped("Roll for them");
+    shell.expect_unclipped("Stop");
+    shell.capture("run-rolls__09b-player-beside-lookup__960x640");
+    shell.click("Stop");
+    assert!(shell.lookup_open() && shell.read_run(|run| run.armed.is_none()));
 }
 
 fn reader_drags(shell: &mut Shell) {
@@ -634,7 +699,7 @@ fn run_add_creature() {
         shell.click(field);
         shell.type_text(words);
     }
-    assert!(shell.read_run(|run| run.creature_add().blocked.is_none()));
+    assert!(shell.read_run(|run| run.creature_add().blocked().is_none()));
     shell.capture("run-add-creature__03-arrivals-made-up-ready__1200x800");
     assert_eq!(
         (
@@ -648,6 +713,26 @@ fn run_add_creature() {
     );
 
     let before = count(&mut shell);
+    let log = shell.read_run(Run::log_len);
+    shell.type_text("x");
+    shell.press("enter");
+    assert_eq!(
+        count(&mut shell),
+        before,
+        "Enter cannot roll for a malformed initiative"
+    );
+    shell.click("id:run-creature-add");
+    assert_eq!(
+        count(&mut shell),
+        before,
+        "a malformed initiative cannot roll"
+    );
+    assert_eq!(shell.read_run(Run::log_len), log);
+    assert_eq!(shell.read_run(|run| run.ad_hoc.total.clone()), "9x");
+    assert!(shell.has_text(|words| words.contains("Enter a whole number")));
+    shell.capture("run-add-creature__03b-invalid-total__1200x800");
+    shell.click("New creature initiative total");
+    shell.press("end backspace");
     shell.click("Add Ghost of the Mill to the initiative list");
     assert_eq!(count(&mut shell), before + 1, "the ghost joins");
     shell.capture("run-add-creature__04-arrivals-made-up-added__1200x800");
@@ -800,6 +885,18 @@ fn run_add_creature() {
         title.size.width
     );
     shell.capture("run-add-creature__08-arrivals-found-chosen__1200x800");
+    shell.type_in("New creature initiative total", "-");
+    shell.click("Choose another creature");
+    assert_eq!(
+        shell.read_run(|run| (run.ad_hoc.count.clone(), run.ad_hoc.total.clone())),
+        ("2".into(), "-".into())
+    );
+    shell.click(FIELD);
+    shell.type_text("wolf");
+    shell.click("id:run-creature-Wolf");
+    assert!(shell.read_run(|run| run.creature_add().blocked().is_some()));
+    shell.click("New creature initiative total");
+    shell.press("ctrl-a backspace");
 
     let before = count(&mut shell);
     shell.click("Add Wolf to the initiative list");
@@ -838,6 +935,11 @@ fn run_add_creature() {
     choose_group(&mut shell, RIDERS);
     let add = format!("Add {RIDERS} to the initiative list");
     assert!(shell.has_target(&add), "Arrivals lists {RIDERS}");
+    assert!(
+        kit::probe::names()
+            .iter()
+            .any(|name| name.starts_with("id:run-arrival-total-") && name.ends_with("-Total"))
+    );
     shell.capture("run-add-creature__11-arrivals-add-waits-for-a-total__1200x800");
 
     let mut shell = Shell::small("run-add-creature", Seed::Groups);
@@ -1378,6 +1480,18 @@ fn run_lookup() {
         })),
         "the menu arms the selected creature’s action"
     );
+    // A signed correction still controls Enter while the attack is armed.
+    let target = index(&mut shell, TARGET);
+    on_run(&mut shell, |run| run.target(target, None));
+    for (words, hp) in [("=2", 2), ("+5", 7)] {
+        shell.replace_in("Amount", words);
+        assert!(shell.has_text(|text| text.contains("Enter applies Amount.")));
+        shell.press("enter");
+        assert_eq!(
+            shell.read_run(|run| run.state.participants[target].hp()),
+            Some(hp)
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2241,13 +2355,8 @@ fn a_prep_link_comes_into_view_on_tab() {
         "the Prep panel builds only the rows near its view: {prep:?}"
     );
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
-    let key = shell.read_run(|run| run.state.participants[run.selected].key.clone());
-    let column = shell.read(|root| {
-        root.pages
-            .run
-            .panel_scroll(&format!("run-panel-body-{:?}-{key}", Panel::Encounter))
-            .bounds()
-    });
+    let id = shell.read_run(|run| super::panel::body_id(run, Panel::Encounter, run.selected));
+    let column = shell.read(|root| root.pages.run.panel_scroll(&id).bounds());
     let ring = format!("{}+6", kit::markdown::FOCUSED);
     assert!(
         shell
@@ -2262,6 +2371,14 @@ fn a_prep_link_comes_into_view_on_tab() {
                 place.top() >= column.top() && place.bottom() <= column.bottom(),
                 "the focused link is in the panel’s view: {place:?} in {column:?}"
             );
+            for control in [TARGET, "Next turn"] {
+                shell.click(control);
+                assert_eq!(
+                    shell.expect_unclipped("+6").top(),
+                    place.top(),
+                    "Prep keeps its place after {control}"
+                );
+            }
             return;
         }
     }
@@ -2379,6 +2496,11 @@ fn live_spellbook() {
             shell.read_run(|run| run.dock_roll.as_ref().unwrap().expression.clone()),
             "1d100"
         );
+        let line = shell.read_run(|run| run.dock_roll.as_ref().unwrap().line());
+        assert!(
+            line.contains("Teleport: 1d100: ["),
+            "one destination roll: {line}"
+        );
         shell.expect_no_target("id:run-transfer", "a destination die is not damage");
         shell.click("Reactions");
         shell.click_starting("Spend Protective Magic");
@@ -2388,9 +2510,25 @@ fn live_spellbook() {
         shell.expect_bounds("10d6", "level five");
         capture(&mut shell, "08-lich");
         shell.click("Legendary");
-        shell.click_starting("Spend Legendary actions");
+        shell.expect_unclipped("Active section: Legendary");
+        let spend = shell.expect_unclipped("Spend Legendary actions · 3 of 3 left");
+        shell.click_at(spend.center());
         assert_eq!(left(&mut shell, lich, "Legendary actions"), 2);
         capture(&mut shell, "09-legendary");
+        shell.expect_unclipped("Active section: Legendary");
+        let next = shell.expect_unclipped("Spend Legendary actions · 2 of 3 left");
+        assert_eq!(
+            next.top(),
+            spend.top(),
+            "spending keeps the counter in place"
+        );
+        shell.scroll(
+            next.center(),
+            gpui::ScrollDelta::Lines(point(0.0, 1000.0)),
+            gpui::Modifiers::default(),
+        );
+        shell.settle();
+        shell.expect_unclipped("Active section: Stats");
         on_run(&mut shell, |run| run.select(dragon));
         capture(&mut shell, "10-dragon");
         shell.click_starting("Spend Legendary Resistance");

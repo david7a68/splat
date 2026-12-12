@@ -31,6 +31,14 @@ pub enum PageShown {
     Group,
 }
 
+/// The one button that shows and handles Ctrl+S.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SaveTarget {
+    Creature,
+    Group,
+    Encounter,
+}
+
 /// A footer line (`design::outcome::plain`): a kept result's press carries its store's ticket,
 /// so it reaches only the entry the line showed (`Encounters::footer_press`).
 pub type Line = PlainLine<FooterPress>;
@@ -230,6 +238,8 @@ pub struct RunRow {
 pub struct ReadyRow {
     pub path: String,
     pub name: String,
+    /// Only a duplicate has a file in its displayed name. Search still indexes the note name.
+    search_name: Option<String>,
     pub detail: String,
     /// The difficulty's form after the detail: each part with whether it is the word.
     pub form: Vec<(String, bool)>,
@@ -316,7 +326,7 @@ impl LedgerSearch {
         let ready = ledger.ready.iter().enumerate().map(|(at, row)| {
             (
                 RowKey::Encounter(row.path.clone()),
-                row.name.as_str(),
+                row.search_name.as_deref().unwrap_or(&row.name),
                 LedgerRow::Ready(at),
             )
         });
@@ -458,12 +468,24 @@ impl Encounters {
         })
     }
 
-    /// Ctrl+S from the page: the open creature while it has changes, else the open group or
-    /// encounter (`save_by_key`). Only while an editor is open.
+    pub fn save_target(&self) -> Option<SaveTarget> {
+        if self.creature_dirty() {
+            Some(SaveTarget::Creature)
+        } else if self.group_draft.is_some() {
+            Some(SaveTarget::Group)
+        } else {
+            self.draft.as_ref().map(|_| SaveTarget::Encounter)
+        }
+    }
+
     pub fn save_by_key_now(&mut self, ctx: &StateContext, active: &Campaign, modules: &[Module]) {
-        if self.creature.is_some() || self.draft.is_some() || self.group_draft.is_some() {
-            self.save_key = true;
-            self.save_by_key(ctx, active, modules);
+        match self.save_target() {
+            Some(SaveTarget::Creature) => self.save_creature(active, modules),
+            Some(SaveTarget::Group) => self.save_group_draft(ctx, active, modules),
+            Some(SaveTarget::Encounter) if self.encounter_dirty() && !self.save_refused => {
+                self.save_draft(ctx, active, modules)
+            }
+            _ => {}
         }
     }
 
@@ -843,9 +865,11 @@ fn ready_rows(
                 None => (detail, Vec::new()),
             };
             let difficulty = (!row.unfinished_run).then_some(&template.difficulty);
+            let label = BelongsRow::saved_label(templates, template);
             ReadyRow {
                 path: template.path.clone(),
-                name: template.name.clone(),
+                search_name: label.as_ref().map(|_| template.name.clone()),
+                name: label.unwrap_or_else(|| template.name.clone()),
                 detail,
                 form,
                 budgets: difficulty
@@ -912,13 +936,15 @@ fn group_sets(snapshot: &Snapshot, blocked: Option<&'static str>) -> Vec<GroupSe
             rows: any,
         });
     }
-    for (id, name) in snapshot.encounter_choices() {
+    for template in snapshot.templates.iter() {
         let own: Vec<_> = snapshot
             .groups
-            .for_encounter(id)
+            .for_encounter(template.id)
             .map(|group| row(group))
             .collect();
         if !own.is_empty() {
+            let label = BelongsRow::saved_label(&snapshot.templates, template);
+            let name = label.as_deref().unwrap_or(&template.name);
             sets.push(GroupSet {
                 title: format!("For {name}"),
                 rows: own,
@@ -1422,6 +1448,7 @@ impl Encounters {
         let roster_reason = Entry::parse(&draft.path, &draft.source)
             .ok()
             .and_then(|entry| roster_fault_reason(&draft.path, &roster_faults(&entry, names)));
+        let pending_move = draft.pending_move.clone();
         let empty_group = draft.empty_group_reason();
         let roster_empty = draft.setup.roster.is_empty();
         let draft_origin = draft.origin;
@@ -1466,7 +1493,7 @@ impl Encounters {
         if self.message.is_some() {
             state = state.just_saved();
         }
-        self.save_refused = dirty && !state.can_save();
+        self.save_refused = dirty && (!state.can_save() || pending_move.is_some());
         let head = design::EditorHead::new(
             design::EditorKind::Encounter {
                 from_session: self.from_session.is_some(),
@@ -1513,7 +1540,7 @@ impl Encounters {
                 state.save_weight(),
                 design::save_row::SaveWeight::Primary
             ),
-            save_blocked: state.save_blocked().map(str::to_owned),
+            save_blocked: pending_move.clone().or_else(|| state.save_blocked().map(str::to_owned)),
             // Its press saves a changed draft first, and its word says so.
             start_word: if own_open && dirty {
                 "Save and go to the run"
@@ -1525,7 +1552,9 @@ impl Encounters {
                 START_FIGHT
             },
             start_primary: own_open || !(run_blocks || dirty),
-            start_blocked: if own_open {
+            start_blocked: if pending_move.is_some() {
+                pending_move.clone()
+            } else if own_open {
                 creature_dirty.then(|| BLOCKED_BY_CREATURE.to_owned())
             } else if unfinished.is_some() {
                 run_blocks
@@ -1545,7 +1574,7 @@ impl Encounters {
             } else {
                 "Save this encounter and start a run."
             },
-            start_another: unfinished.as_ref().map(|_| start_blocked),
+            start_another: unfinished.as_ref().map(|_| pending_move.or(start_blocked)),
             run_open: run_blocks && !own_open,
             state: (status.icon.to_owned(), status.word.to_owned(), status.color),
             discard: (state.discard_shown() || self.has_staged())
@@ -2464,7 +2493,7 @@ impl Encounters {
         let Some(group) = matches.group(at).filter(|group| group.problem.is_none()) else {
             return;
         };
-        draft.add_rows(group.name.clone(), |draft| {
+        draft.add_rows(format!("{} to the roster", group.name), |draft| {
             for member in &group.members {
                 let side = member.overrides.side.as_deref().unwrap_or(&group.side);
                 let party = row_count::is_party(side);

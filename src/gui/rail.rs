@@ -1,12 +1,10 @@
 //! The rail keeps one place per section. Encounters owns the list, builder and fight.
 //! The status slot grows up from the bottom group so its controls stay in place.
 use super::{SplatRoot, icons, kit, theme};
-use crate::gui::kit::{h_flex, v_flex};
+use crate::gui::kit::{WithTooltip as _, h_flex, v_flex};
 use crate::gui::theme::TypeFace;
-use crate::{Page, SettingsTab, draft_page, encounters, world};
-use gpui::{
-    Context, Div, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*, px,
-};
+use crate::{CloseWork, Page, SettingsTab, draft_page, encounters, world};
+use gpui::{Context, Div, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use theme::{RAIL_ITEM_GAP, S, Type, XS, colors};
 
 /// The campaign switcher's slot: two `Small` lines of a long name and its frame.
@@ -77,6 +75,16 @@ pub fn render(
         )
         .child(kit::gap(XS))
         .child(switcher(root, cx))
+        .children(root.app.campaigns.switch_error().map(|reason| {
+            let status = kit::Status::new(icons::ERROR, "Switch failed", c.result.error);
+            kit::status_link("rail-switch-error", status)
+                .hint(format!("{reason} Open Settings to review the campaigns."))
+                .show_hint_on_focus()
+                .on_click(cx.listener(|root, _, _, cx| {
+                    root.app.settings_tab = SettingsTab::Account;
+                    root.show_page(Page::Settings, cx);
+                }))
+        }))
         .child(kit::gap(S))
         .child(
             kit::NavItem::new("nav-screen", icons::SCREEN, Page::Screen.name())
@@ -111,8 +119,8 @@ pub fn render(
     let mut statuses = root.app.statuses(connection).into_iter();
     // The account line sits last, below Settings.
     let account = statuses.next();
-    let slot = status_slot(root, statuses.collect(), cx);
-    let lower = lower_group(root, page, account, cx);
+    let slot = status_slot(root, statuses.collect(), window, cx);
+    let lower = lower_group(root, page, account, window, cx);
     div()
         .id("rail")
         .flex()
@@ -135,34 +143,43 @@ fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
     let campaigns = &root.app.campaigns;
     let blocked = root.app.blocked_switch();
     let lock = campaigns.switcher_lock(blocked).map(str::to_owned);
-    let label = campaigns.switcher_label().to_owned();
-    let all: Vec<_> = campaigns
-        .all()
-        .iter()
-        .map(|campaign| (campaign.id, campaign.name.clone()))
-        .collect();
+    let all = campaigns.all();
     let active = campaigns.active_id();
-    // The DM's campaigns first; `No campaign` and `Add campaign` last, after a rule.
-    let mut options: Vec<SharedString> = Vec::new();
-    let mut ids = Vec::new();
-    for (id, name) in &all {
-        options.push(name.clone().into());
-        ids.push(Some(*id));
+    let chosen = all.iter().position(|campaign| Some(campaign.id) == active);
+    let ids: Vec<_> = all.iter().map(|campaign| campaign.id).collect();
+    // Put the distinguishing folder first, where it stays visible in a narrow rail.
+    let mut uses = std::collections::HashMap::new();
+    let labels = all.iter().map(|campaign| {
+        campaign
+            .path
+            .ancestors()
+            .map(move |prefix| (&campaign.name, campaign.path.strip_prefix(prefix).unwrap()))
+    });
+    for key in labels.clone().flatten() {
+        *uses.entry(key).or_insert(0) += 1;
     }
-    if !all.is_empty() {
-        options.push("No campaign".into());
-        ids.push(None);
-    }
-    let chosen = ids
+    let options: Vec<_> = all
         .iter()
-        .position(|id| *id == active)
-        .filter(|_| active.is_some());
-    // Each choice is its campaign's id: two campaigns of one name stay two.
-    let keys = ids.iter().map(|id| format!("{id:?}"));
+        .zip(labels)
+        .map(|(campaign, mut choices)| {
+            let label = match choices.find(|key| uses[key] == 1) {
+                Some((name, suffix)) if !suffix.as_os_str().is_empty() => {
+                    format!("{} · {name}", suffix.display())
+                }
+                _ => campaign.name.clone(),
+            };
+            (campaign.id.to_string(), label)
+        })
+        .chain((!all.is_empty()).then(|| ("none".into(), "No campaign".to_owned())))
+        .collect();
+    let label = chosen.map_or_else(
+        || campaigns.switcher_label().to_owned(),
+        |i| options[i].1.clone(),
+    );
     let mut dropdown = kit::Dropdown::keyed(
         "active-campaign",
         format!("Active campaign: {label}"),
-        keys.zip(options),
+        options,
         chosen,
     )
     .group_at(all.len())
@@ -172,9 +189,7 @@ fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
     .blocked(lock)
     .lock_when_blocked()
     .on_select(cx.listener(move |root, index: &usize, _, cx| {
-        let Some(id) = ids.get(*index).copied() else {
-            return;
-        };
+        let id = ids.get(*index).copied();
         if id != root.app.campaigns.active_id()
             && root
                 .app
@@ -206,10 +221,31 @@ fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
 fn status_slot(
     root: &mut SplatRoot,
     statuses: Vec<crate::design::Status<'static>>,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let app = &root.app;
     let mut slot = v_flex().gap(RAIL_ITEM_GAP);
+    if let Some((_, roll)) = &app.number_preview {
+        let detail = roll.detail.clone();
+        let status = kit::Status::new(icons::DICE, roll.total.clone(), colors().accent);
+        let link = kit::status_link("rail-preview", status).hint(detail.clone());
+        slot = slot.child(
+            v_flex()
+                .min_w_0()
+                .child(kit::secondary_text(format!("Preview · {}", roll.entry)).truncate())
+                .child(kit::Popover::on_status(
+                    "rail-roll-detail",
+                    link,
+                    move |_, _| {
+                        kit::body_text(detail)
+                            .max_w(theme::READER_MEASURE)
+                            .p(S)
+                            .into_any_element()
+                    },
+                )),
+        );
+    }
     if let (Some(status), Some(words)) = (
         app.sessions.rail_recording_status(),
         app.sessions.recording_detail(),
@@ -232,6 +268,43 @@ fn status_slot(
                     root.show_page(Page::Sessions, cx);
                 })),
         );
+    }
+    if let Some(state) = app.recovery.status() {
+        let status = kit::Status::of(&state);
+        let reasons: Vec<_> = app.recovery.errors().map(str::to_owned).collect();
+        if !reasons.is_empty() {
+            let advice = app.recovery.advice();
+            let link = kit::status_link("rail-draft-error", status)
+                .hint(format!("{advice} {}", reasons.join(" ")))
+                .show_hint_on_focus();
+            slot = slot.child(kit::Popover::on_status(
+                "rail-draft-help",
+                link,
+                move |_, _| {
+                    v_flex()
+                        .max_w(theme::READER_MEASURE)
+                        .min_w_0()
+                        .gap(S)
+                        .p(S)
+                        .child(kit::secondary_text(advice))
+                        .children(reasons.into_iter().map(kit::body_text))
+                        .into_any_element()
+                },
+            ));
+        } else {
+            slot = slot.child(kit::status(&status));
+        }
+    }
+    for (owner, word, _) in app.pending_forms() {
+        let status = kit::Status::new(icons::DRAFT, word, colors().document.unsaved);
+        slot = slot.child(
+            kit::status_link(word, status).on_click(kit::clicked(cx, move |root| {
+                super::close::resume(root, owner);
+            })),
+        );
+    }
+    if app.any_unsaved_edits() {
+        slot = slot.child(world_drafts(root, window, cx));
     }
     for (index, state) in statuses.into_iter().enumerate() {
         slot = slot.child(rail_status(root, ("rail-status", index), state, false, cx));
@@ -283,6 +356,40 @@ fn status_slot(
         );
     }
     slot
+}
+
+/// Open a lone draft directly. Name the reader when there is a choice.
+fn world_drafts(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Div {
+    const MENU: &str = "rail-world-drafts";
+    let status = kit::Status::new(icons::DRAFT, crate::WORLD_DRAFT, colors().document.unsaved);
+    let link =
+        kit::status_link("rail-world", status).on_click(cx.listener(|root, _, window, cx| {
+            match root.app.world_edits().as_slice() {
+                [] => return,
+                [(_, owner)] => super::close::resume(root, *owner),
+                _ => kit::menu::open_popup(MENU, window, cx),
+            }
+            cx.notify();
+        }));
+    let id = gpui::ElementId::from(MENU);
+    let column = v_flex().child(link);
+    if !kit::menu::is_open(&id, window, cx) {
+        return column;
+    }
+    let mut menu = kit::LayerMenu::new(id);
+    for (name, owner) in root.app.world_edits() {
+        let (reader, id) = match owner {
+            CloseWork::World(id) => ("World", id),
+            CloseWork::Lookup(id) => ("Lookup", id),
+            _ => unreachable!("only note edits are listed"),
+        };
+        menu = menu.item(
+            kit::MenuItem::keyed(format!("{reader}-{id}"), format!("{name} · {reader}")).on_click(
+                kit::clicked(cx, move |root| super::close::resume(root, owner)),
+            ),
+        );
+    }
+    column.child(menu)
 }
 
 /// The trackers' sign (`Splat::trackers_status`): `Due N` while notices are due, or `Trackers not
@@ -380,6 +487,11 @@ fn rail_status(
             ..state
         });
         return v_flex()
+            .id(id.into())
+            .role(gpui::Role::Label)
+            .aria_label(word)
+            .aria_description(full.clone())
+            .with_tooltip(full)
             .min_h(theme::Type::Small.line_px() * 2.0)
             .child(kit::status(&status))
             .child(
@@ -403,6 +515,11 @@ fn rail_status(
             });
         return if account {
             div()
+                .id(id.into())
+                .role(gpui::Role::Label)
+                .aria_label(word)
+                .aria_description(full.clone())
+                .with_tooltip(full)
                 .min_h(theme::Type::Small.line_px() * 2.0)
                 .child(line)
                 .into_any_element()
@@ -427,6 +544,8 @@ fn rail_status(
                     app.notes_give_way();
                     app.lookup.show_generated();
                 }
+            } else if word == crate::LIBRARY_DRAFT {
+                super::close::resume(root, CloseWork::Library);
             } else if let Some((page, tab)) = draft_page(word) {
                 if word == encounters::GROUP_DRAFT && app.encounters.group_open_in_plan() {
                     app.page = Page::Sessions;
@@ -444,9 +563,12 @@ fn lower_group(
     root: &mut SplatRoot,
     page: Option<Page>,
     account: Option<crate::design::Status<'static>>,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let app = &root.app;
+    let trackers = app.lookup.on_trackers();
+    let wide = width(root, window, cx) >= theme::RAIL_WIDE_WIDTH;
     let mut lower = v_flex()
         .gap(RAIL_ITEM_GAP)
         .pt(XS)
@@ -456,19 +578,30 @@ fn lower_group(
                 icons::SEARCH,
                 "Lookup",
                 "Ctrl+K",
-                app.lookup.drawn(),
+                app.lookup.drawn() && !trackers,
             )
             .hint("Search everything, beside this page (Ctrl+K)")
-            .on_click(cx.listener(|root, _, window, cx| root.lookup_key(window, cx))),
+            .on_click(cx.listener(move |root, _, window, cx| {
+                // The rail names a view. Ctrl+K still focuses or closes the current panel.
+                let lookup = &mut root.app.lookup;
+                if lookup.place() != crate::lookup::Place::Arranged {
+                    lookup.back_from_trackers();
+                }
+                if lookup.place() == crate::lookup::Place::Panel && trackers {
+                    lookup.take_keyboard();
+                    cx.notify();
+                } else {
+                    root.lookup_key(window, cx);
+                }
+            })),
         )
         .child(
             kit::NavToggle::new(
                 "nav-trackers",
                 icons::BELL,
                 "Trackers",
-                // The word fills the rail's natural width: the key is in its hint.
-                "",
-                app.lookup.on_trackers(),
+                if wide { "Ctrl+T" } else { "" },
+                trackers,
             )
             .hint("The house rules’ trackers, beside this page (Ctrl+T)")
             .on_click(cx.listener(|root, _, window, cx| {

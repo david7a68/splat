@@ -191,6 +191,9 @@ pub(super) struct GroupDraft {
     /// by a clone, so a discarded draft and the clean draft that replaces it (same note, same
     /// `id`) never share a result.
     results_key: super::results_key::ResultsKey,
+    /// Only an untouched copy made by For later can be undone as a copy.
+    #[serde(skip)]
+    untouched_copy: Option<Arc<()>>,
     /// Changes at each edit of the draft (`touch`), and only then; a new draft has its own. Save's
     /// cached check is keyed by it (FN5, review of PR 299).
     #[serde(skip, default = "next_revision")]
@@ -571,6 +574,7 @@ impl GroupDraft {
             drop_refusal: None,
             results_ended: false,
             results_key: super::results_key::ResultsKey::new(),
+            untouched_copy: None,
             revision: next_revision(),
             members_saved: None,
         }
@@ -612,6 +616,7 @@ impl GroupDraft {
             drop_refusal: None,
             results_ended: false,
             results_key: super::results_key::ResultsKey::new(),
+            untouched_copy: None,
             revision: next_revision(),
             members_saved: None,
             saved_name: entry.name.clone(),
@@ -643,13 +648,18 @@ impl GroupDraft {
     pub(super) fn results_watch(&self) -> super::results_key::KeyWatch {
         self.results_key.watch()
     }
-    /// Give this group the owner `earlier` had, and change nothing else: Undo of a move.
-    pub(super) fn take_owner_from(&mut self, earlier: &GroupDraft) {
-        self.setup.encounter = earlier.setup.encounter.clone();
+    /// Move only the ownership. Members, notes and their results stay with the group.
+    pub(super) fn set_owner(&mut self, owner: Option<EntryRef>) {
+        self.setup.encounter = owner;
         self.touch();
     }
     /// The draft changed: Save's cached check runs again.
     pub(super) fn touch(&mut self) {
+        self.untouched_copy = None;
+        self.invalidate_check();
+    }
+    /// Preparing a write can change the path even if the write later fails.
+    fn invalidate_check(&mut self) {
         self.revision = next_revision();
     }
     /// No member that Save would write: Save refuses the group.
@@ -708,7 +718,7 @@ impl GroupDraft {
 
     pub(super) fn set_new_path(&mut self, path: String) {
         self.path = path;
-        self.touch();
+        self.invalidate_check();
     }
     pub(super) fn path(&self) -> &str {
         &self.path
@@ -1058,7 +1068,7 @@ impl GroupDraft {
         Ok(())
     }
     pub(super) fn check_disk(&mut self, campaign: &Campaign) -> Result<(), String> {
-        self.touch();
+        self.invalidate_check();
         self.recovery.check(
             &campaign.path,
             &mut self.path,
@@ -2134,10 +2144,6 @@ impl GroupEdit<'_> {
             self.0.setup.side = side.trim().to_lowercase();
             self.0.touch();
         }
-    }
-    pub fn belongs(&mut self, encounter: Option<Uuid>) {
-        self.0.setup.encounter = encounter.map(EntryRef::id);
-        self.0.touch();
     }
     pub fn notes(&mut self, words: &str) {
         self.0.notes = words.to_owned().into();

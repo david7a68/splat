@@ -1259,7 +1259,7 @@ thread_local! {
 #[path = "problems.rs"]
 mod problems;
 use problems::BrokenLinks;
-pub use problems::{IssueLines, IssueLinks, IssueRows};
+pub use problems::{IssueLines, IssueLinks, IssuePages, IssueRows};
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -1271,7 +1271,7 @@ thread_local! {
     pub static ISSUE_ROWS_MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// A broken-link row of the issues menu, as its press keeps it: the rows it was drawn from and
+/// A file row of the issues menu, as its press keeps it: the rows it was drawn from and
 /// its note. [`Loaded::issue_note`] reads it only while those rows stand, so a press on a row
 /// whose links a later change fixed (or a load moved) does nothing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1284,8 +1284,10 @@ pub struct IssueLink {
 #[derive(Clone)]
 pub struct Diagnostic {
     pub file: FileId,
-    /// The menu line: the file (with its owner when another owner has the same path) and the problem.
+    /// The file (with its owner when another owner has the same path) and the problem.
     pub text: String,
+    /// The reader's line-specific correction, when the original text is a parser diagnostic.
+    pub correction: Option<String>,
 }
 
 /// Marks a checked entry whose path another owner shares, so its problems go back to its own note.
@@ -1915,6 +1917,7 @@ impl Loaded {
         Diagnostic {
             file: Self::file_key(note),
             text: format!("{}: {message}", self.file_label(note)),
+            correction: None,
         }
     }
 

@@ -1,11 +1,12 @@
 //! Settings for recording and processing: which input, which speech service, which LLM.
 //! The choices live in a small file beside the settings file. Keys live in the keyring.
 use super::{
-    ANTHROPIC_MODEL, ANTHROPIC_URL, CODEX_MODEL, Config, OPENAI_SPEECH_MODEL, OPENAI_URL, Provider,
+    ANTHROPIC_MODEL, ANTHROPIC_URL, CODEX_MODEL, Config, KeyService, OPENAI_SPEECH_MODEL,
+    OPENAI_URL, Provider,
 };
 use crate::state_context::StateContext;
 use crate::{
-    credentials::{self, KeySlot},
+    credentials::{self, KeySlot, ProcessingKey},
     design::outcome::{Fault, FaultMessage, Messages, Notice, Sentence, Severity},
     recording::{self, Probe},
 };
@@ -24,13 +25,13 @@ enum SettingsFault<'a> {
     Unreadable(&'a str),
     /// The settings file Splat read or wrote is gone: its name.
     Gone(&'a str),
-    /// Fields the DM and an outside edit both changed: each with the file's words.
+    /// A short description of what the DM and an outside edit both changed.
     Conflict(&'a str),
     /// A change was not saved: the system's words.
     NotSaved(&'a str),
     /// No recorder is installed on this computer.
     NoRecorder,
-    /// The keyring did not keep or remove a key: its words. Splat holds the key until it closes.
+    /// The keyring did not save a key. Splat holds the key until it closes.
     KeyNotKept(&'a str),
     /// The saved key is for another service, so Splat does not send it.
     KeyForAnother { owner: &'a str, target: &'a str },
@@ -78,9 +79,9 @@ impl Fault for SettingsFault<'_> {
             ),
             Self::KeyNotKept(error) => Sentence::outside(*error)
                 .unwrap_or(sentence!("The key was not saved on this computer."))
-                .then(sentence!("Splat keeps the key until it closes.")),
+                .then(sentence!("Splat keeps this key until it closes. An older key may still be saved.")),
             Self::KeyForAnother { owner, target } => sentence!(
-                "The saved key is for {}, so Splat will not send it to {}.",
+                "This key is for {}, so Splat will not send it to {}.",
                 owner,
                 target
             ),
@@ -320,6 +321,10 @@ fn fields(config: &Config) -> serde_json::Map<String, serde_json::Value> {
     }
 }
 
+fn value_words(value: &serde_json::Value) -> &str {
+    value.as_str().unwrap_or("nothing")
+}
+
 /// The DM's words for a field of the settings file.
 fn field_words(field: &str) -> &str {
     match field {
@@ -336,12 +341,20 @@ fn field_words(field: &str) -> &str {
     }
 }
 
-/// A key the DM is typing, and whether one is saved.
+/// A field's identity changes with its service, even when the text is empty
+/// but the input still has an Undo history.
 #[derive(Default)]
 struct KeyField {
     typing: String,
-    saved: bool,
-    error: Option<String>,
+    revision: u64,
+    state: KeyState,
+}
+
+impl KeyField {
+    fn clear(&mut self) {
+        self.typing.zeroize();
+        self.revision += 1;
+    }
 }
 
 impl Drop for KeyField {
@@ -350,17 +363,121 @@ impl Drop for KeyField {
     }
 }
 
-/// A key Splat holds for this run of the app (the keyring did not keep it), together with the
-/// service it was saved for: one value, so a held key goes only to its own service.
-struct HeldKey {
-    key: Zeroizing<String>,
-    service: String,
+type KeyReply<T> = mpsc::Receiver<Result<T, String>>;
+
+/// Each operation owns its reply channel. A superseded read cannot report
+/// into a new state. Only one write or removal can run per slot.
+#[derive(Default)]
+enum KeyState {
+    #[default]
+    Empty,
+    Checking(KeyReply<Option<KeyService>>),
+    Unavailable(String),
+    Saving(ProcessingKey, KeyReply<()>),
+    Saved(KeyService),
+    Held(ProcessingKey, String),
+    Removing(Option<KeyService>, KeyReply<()>),
+    RemoveFailed(Option<KeyService>, String),
 }
 
-enum Reply {
-    Saved(KeySlot, Result<(), String>),
-    Forgot(KeySlot, Result<(), String>),
-    Found(KeySlot, bool),
+impl KeyState {
+    fn task<T: Send + 'static>(
+        ctx: &StateContext,
+        work: impl FnOnce() -> Result<T, String> + Send + 'static,
+    ) -> KeyReply<T> {
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.waker();
+        credentials::in_background(move || {
+            let _ = tx.send(work());
+            ctx.request_repaint();
+        });
+        rx
+    }
+
+    fn check(slot: KeySlot, ctx: &StateContext) -> Self {
+        Self::Checking(Self::task(ctx, move || {
+            Ok(credentials::load_key(slot)?.map(|key| key.service))
+        }))
+    }
+
+    fn poll(&mut self) {
+        fn reply<T>(rx: &KeyReply<T>) -> Option<Result<T, String>> {
+            match rx.try_recv() {
+                Ok(result) => Some(result),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Some(Err("The keyring stopped responding.".into()))
+                }
+            }
+        }
+        let next = match self {
+            Self::Checking(rx) => reply(rx).map(|result| match result {
+                Ok(Some(owner)) => Self::Saved(owner),
+                Ok(None) => Self::Empty,
+                Err(error) => Self::Unavailable(error),
+            }),
+            Self::Saving(key, rx) => reply(rx).map(|result| match result {
+                Ok(()) => Self::Saved(key.service.clone()),
+                Err(error) => Self::Held(key.clone(), error),
+            }),
+            Self::Removing(owner, rx) => reply(rx).map(|result| match result {
+                Ok(()) => Self::Empty,
+                Err(error) => Self::RemoveFailed(owner.clone(), error),
+            }),
+            _ => None,
+        };
+        if let Some(next) = next {
+            *self = next;
+        }
+    }
+
+    fn writing(&self) -> bool {
+        matches!(self, Self::Saving(..) | Self::Removing(..))
+    }
+
+    fn service(&self) -> Option<&KeyService> {
+        match self {
+            Self::Saved(service) => Some(service),
+            Self::Saving(key, _) | Self::Held(key, _) => Some(&key.service),
+            _ => None,
+        }
+    }
+
+    fn held(&self) -> Option<&ProcessingKey> {
+        match self {
+            Self::Saving(key, _) | Self::Held(key, _) => Some(key),
+            _ => None,
+        }
+    }
+}
+
+/// Take the source with the request, then verify the actual key against
+/// that request's configuration on the worker. Never fall back to a key
+/// still on disk during removal or after a failed replacement.
+enum RequestKey {
+    None,
+    Keyring,
+    Held(ProcessingKey),
+}
+
+impl RequestKey {
+    fn load(
+        self,
+        slot: KeySlot,
+        config: &Config,
+        read: impl FnOnce(KeySlot) -> Result<Option<ProcessingKey>, String>,
+    ) -> Result<Option<Zeroizing<String>>, String> {
+        let key = match self {
+            Self::None => return Ok(None),
+            Self::Held(key) => Some(key),
+            Self::Keyring => read(slot)?,
+        };
+        key.and_then(|key| key.for_service(slot, config))
+            .map(Some)
+            .ok_or_else(|| {
+                "The saved key changed. Check the service and key in Settings.".to_owned()
+            })
+    }
 }
 
 #[derive(Default)]
@@ -389,10 +506,6 @@ pub struct ProcessingSettings {
     codex_found: bool,
     speech_key: KeyField,
     llm_key: KeyField,
-    replies: Option<(mpsc::Sender<Reply>, mpsc::Receiver<Reply>)>,
-    /// A failed save to the keyring keeps the key for this run of the app only.
-    held_speech_key: Option<HeldKey>,
-    held_llm_key: Option<HeldKey>,
     /// `Reset` of an instruction: the DM's words it replaced, with Undo
     /// (`view::PromptReset`). It ends with the DM's next edit of that instruction, its next
     /// Reset, its Undo, Discard, and a read of the file that replaces the instruction.
@@ -412,16 +525,9 @@ impl ProcessingSettings {
         self.probing = Some(recording::probe());
         // Test builds behave the same on every computer.
         self.codex_found = cfg!(any(test, feature = "test-support")) || recording::on_path("codex");
-        let (tx, rx) = mpsc::channel();
         for slot in [KeySlot::Speech, KeySlot::Llm] {
-            let (tx, ctx) = (tx.clone(), ctx.waker());
-            credentials::in_background(move || {
-                let found = credentials::load_key(slot).is_ok_and(|key| key.is_some());
-                let _ = tx.send(Reply::Found(slot, found));
-                ctx.request_repaint();
-            });
+            self.field(slot).state = KeyState::check(slot, ctx);
         }
-        self.replies = Some((tx, rx));
     }
 
     /// The settings in use by recording and processing: the saved ones, never the form's.
@@ -453,25 +559,15 @@ impl ProcessingSettings {
         } else if self.probing.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
-        let Some(replies) = self.replies.take() else {
-            return;
-        };
-        while let Ok(reply) = replies.1.try_recv() {
-            match reply {
-                Reply::Found(slot, found) => self.field(slot).saved = found,
-                Reply::Saved(slot, result) => {
-                    let field = self.field(slot);
-                    field.saved = result.is_ok();
-                    field.error = result.err();
-                }
-                Reply::Forgot(slot, result) => {
-                    let field = self.field(slot);
-                    field.saved = result.is_err();
-                    field.error = result.err();
-                }
-            }
+        self.speech_key.state.poll();
+        self.llm_key.state.poll();
+    }
+
+    fn key(&self, slot: KeySlot) -> &KeyField {
+        match slot {
+            KeySlot::Speech => &self.speech_key,
+            KeySlot::Llm => &self.llm_key,
         }
-        self.replies = Some(replies);
     }
 
     fn field(&mut self, slot: KeySlot) -> &mut KeyField {
@@ -481,20 +577,14 @@ impl ProcessingSettings {
         }
     }
 
-    fn held(&mut self, slot: KeySlot) -> &mut Option<HeldKey> {
-        match slot {
-            KeySlot::Speech => &mut self.held_speech_key,
-            KeySlot::Llm => &mut self.held_llm_key,
+    /// Every way the form can change, including a file merge and Undo.
+    fn replace_draft(&mut self, draft: Config) {
+        for slot in [KeySlot::Speech, KeySlot::Llm] {
+            if self.draft.service(slot) != draft.service(slot) {
+                self.field(slot).clear();
+            }
         }
-    }
-
-    /// The held key of `slot`, only while the settings in use name its service.
-    fn held_for_use(&self, slot: KeySlot) -> Option<&HeldKey> {
-        let (held, url) = match slot {
-            KeySlot::Speech => (&self.held_speech_key, &self.saved.speech_url),
-            KeySlot::Llm => (&self.held_llm_key, &self.saved.llm_url),
-        };
-        held.as_ref().filter(|held| held.service == *url)
+        self.draft = draft;
     }
 
     pub fn tool(&self) -> Option<recording::Tool> {
@@ -527,24 +617,49 @@ impl ProcessingSettings {
         self.draft.input = Some(name.to_owned());
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_prompt_conflict(&mut self, mine: &str, theirs: &str) {
+        self.set_prompt(view::Prompt::Clean, mine);
+        let edits = self.edits();
+        self.saved.clean_prompt = theirs.to_owned();
+        self.apply_edits(edits);
+    }
+
     /// Both keys saved for the services chosen now, as after the DM saved them in Settings.
     #[cfg(any(test, feature = "test-support"))]
     pub fn simulate_keys(&mut self) {
-        self.speech_key.saved = true;
-        self.llm_key.saved = true;
+        for slot in [KeySlot::Speech, KeySlot::Llm] {
+            if let Some(service) = self.saved.key_service(slot) {
+                self.field(slot).state = KeyState::Saved(service);
+            }
+        }
         self.saved.speech_key_for = self.saved.speech_url.clone();
         self.saved.llm_key_for = self.saved.llm_url.clone();
-        self.draft = self.saved.clone();
+        self.replace_draft(self.saved.clone());
     }
 
     /// A key for the service in use. A key saved or held for another service does not count,
     /// because it must never be sent to a different company.
     pub fn has_key(&self, slot: KeySlot) -> bool {
-        let (saved, fits) = match slot {
-            KeySlot::Speech => (self.speech_key.saved, self.saved.speech_key_fits()),
-            KeySlot::Llm => (self.llm_key.saved, self.saved.llm_key_fits()),
-        };
-        (saved && fits) || self.held_for_use(slot).is_some()
+        self.key(slot)
+            .state
+            .service()
+            .is_some_and(|service| service.matches(slot, &self.saved))
+    }
+
+    /// Unlike a settings edit, a key never goes into a recovery file.
+    pub fn key_close_warning(&self) -> Option<&'static str> {
+        let fields = [&self.speech_key, &self.llm_key];
+        if fields.iter().any(|field| field.state.writing()) {
+            Some("Closing now may interrupt saving or removing an API key.")
+        } else if fields
+            .iter()
+            .any(|field| !field.typing.trim().is_empty() || field.state.held().is_some())
+        {
+            Some("An API key you entered has not been saved.")
+        } else {
+            None
+        }
     }
 
     /// The first thing that stops Process. A service on this computer needs no key.
@@ -563,14 +678,27 @@ impl ProcessingSettings {
         })
     }
 
-    /// A copy of any key held only for this run, for the service in use. Keys in the keyring
-    /// load on the worker.
-    pub fn held_keys(&self) -> (Option<Zeroizing<String>>, Option<Zeroizing<String>>) {
-        (
-            self.held_for_use(KeySlot::Speech)
-                .map(|held| held.key.clone()),
-            self.held_for_use(KeySlot::Llm).map(|held| held.key.clone()),
-        )
+    fn request_key(&self, slot: KeySlot) -> RequestKey {
+        if !self.has_key(slot) {
+            return RequestKey::None;
+        }
+        match self.key(slot).state.held() {
+            Some(key) => RequestKey::Held(key.clone()),
+            None => RequestKey::Keyring,
+        }
+    }
+
+    pub(crate) fn key_loader(
+        &self,
+    ) -> impl FnOnce(&mut super::Request) -> Result<(), String> + Send + 'static {
+        let speech = self.request_key(KeySlot::Speech);
+        let llm = self.request_key(KeySlot::Llm);
+        move |request| {
+            request.speech_key =
+                speech.load(KeySlot::Speech, &request.config, credentials::load_key)?;
+            request.llm_key = llm.load(KeySlot::Llm, &request.config, credentials::load_key)?;
+            Ok(())
+        }
     }
 
     /// Why a write must wait for the DM: the file's state in words, or `None` in step.
@@ -591,12 +719,12 @@ impl ProcessingSettings {
     /// waits for the DM, it writes once more over what it just read, so the outside words stay
     /// and only the DM's changes go on top. Otherwise nothing is written, and the file's state
     /// says what waits for the DM. The settings written, on success.
-    fn write_settings(&mut self, settings: impl Fn(&Self) -> Config) -> Result<Config, ()> {
+    fn write_settings(&mut self, settings: impl Fn(&Self) -> Option<Config>) -> Result<Config, ()> {
         for _ in 0..2 {
             if self.file != FileState::InStep {
                 return Err(());
             }
-            let config = settings(self);
+            let config = settings(self).ok_or(())?;
             match self.store.save(&config) {
                 Ok(()) => {
                     self.save_error = None;
@@ -712,11 +840,40 @@ impl ProcessingSettings {
             }
         }
         if let Ok(draft) = serde_json::from_value(serde_json::Value::Object(merged)) {
-            self.draft = draft;
+            self.replace_draft(draft);
         }
         if !conflicts.is_empty() && self.file == FileState::InStep {
             self.file = FileState::Conflict(conflicts);
         }
+    }
+
+    /// Snapshot the conflicting fields only when the DM asks to read them.
+    pub fn comparison(&self) -> Option<(String, [String; 2])> {
+        let FileState::Conflict(conflicts) = &self.file else {
+            return None;
+        };
+        let draft = fields(&self.draft);
+        if let [(field, file)] = conflicts.as_slice() {
+            return Some((
+                field_words(field).to_owned(),
+                [
+                    value_words(&draft[field]).to_owned(),
+                    value_words(file).to_owned(),
+                ],
+            ));
+        }
+        let mut sides = [String::new(), String::new()];
+        for (field, file) in conflicts {
+            for (side, value) in sides.iter_mut().zip([&draft[field], file]) {
+                if !side.is_empty() {
+                    side.push_str("\n\n");
+                }
+                side.push_str(field_words(field));
+                side.push('\n');
+                side.push_str(value_words(value));
+            }
+        }
+        Some(("Recording settings".to_owned(), sides))
     }
 
     /// A choice in the footer about the settings file: each one is a move of `FileState`.
@@ -746,7 +903,7 @@ impl ProcessingSettings {
                         fields.insert(field, theirs);
                     }
                     if let Ok(draft) = serde_json::from_value(serde_json::Value::Object(fields)) {
-                        self.draft = draft;
+                        self.replace_draft(draft);
                     }
                 }
                 self.file = FileState::InStep;
@@ -817,16 +974,15 @@ impl ProcessingSettings {
                 ));
             }
             FileState::Conflict(conflicts) => {
-                let words = conflicts
-                    .iter()
-                    .map(|(field, theirs)| {
-                        let theirs = match theirs {
-                            serde_json::Value::String(text) => text.clone(),
-                            serde_json::Value::Null => "nothing".to_owned(),
-                            other => other.to_string(),
-                        };
-                        let short: String = theirs.chars().take(60).collect();
-                        let more = if short.len() < theirs.len() {
+                let words = match conflicts.as_slice() {
+                    [(field, file)] => {
+                        let theirs = value_words(file);
+                        let short: String = theirs
+                            .chars()
+                            .take(60)
+                            .map(|c| if c.is_control() { ' ' } else { c })
+                            .collect();
+                        let more = if theirs.chars().nth(60).is_some() {
                             "…"
                         } else {
                             ""
@@ -835,11 +991,15 @@ impl ProcessingSettings {
                             "{} in the file: \u{201c}{short}{more}\u{201d}",
                             field_words(field)
                         )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("; ");
+                    }
+                    _ => format!("{} settings differ", conflicts.len()),
+                };
                 messages.outcome(
                     FaultMessage::new(&SettingsFault::Conflict(&words))
+                        .choice(Choice::new(
+                            MessageChoice::Choice("Compare changes"),
+                            view::Press::Compare,
+                        ))
                         .choice(Choice::new(
                             MessageChoice::Choice("Keep mine"),
                             view::Press::KeepMine,
@@ -867,17 +1027,20 @@ impl ProcessingSettings {
             }
             _ => {}
         }
-        if let Some(problem) = self.problem() {
+        let changed_service = [KeySlot::Speech, KeySlot::Llm]
+            .into_iter()
+            .any(|slot| self.draft.service(slot) != self.saved.service(slot));
+        if changed_service {
+            messages.outcome(Notice::new(crate::sentence!(
+                "Select Save settings to switch services. Save each API key separately."
+            )));
+        } else if let Some(problem) = self.problem() {
             let problem = if problem.starts_with("Save an API key for this speech service") {
-                let host = super::host(&self.saved.speech_url);
-                format!(
-                    "Save an {} key under Speech service.",
-                    if host == "api.openai.com" {
-                        "OpenAI"
-                    } else {
-                        &host
-                    }
-                )
+                let (provider, address) = self.draft.service(KeySlot::Speech);
+                match key_service_name(provider, address) {
+                    "OpenAI" => "Save an OpenAI key under Speech service.".to_owned(),
+                    name => format!("Save a key for {name} under Speech service."),
+                }
             } else {
                 problem.replace(" in Settings", "")
             };
@@ -893,27 +1056,29 @@ impl ProcessingSettings {
 #[path = "settings/view.rs"]
 pub mod view;
 
-/// The service a key was saved for, by its address.
-fn key_service_name(saved_for: &str) -> &str {
-    if saved_for.contains("api.openai.com") {
-        "OpenAI"
-    } else if saved_for.contains("anthropic.com") {
-        "Anthropic"
-    } else if saved_for.contains("groq.com") {
-        "Groq"
-    } else if saved_for.contains("googleapis.com") {
-        "Gemini"
-    } else if saved_for.contains("openrouter.ai") {
-        "OpenRouter"
-    } else {
-        saved_for
-            .trim_start_matches("https://")
-            .trim_start_matches("http://")
-            .split('/')
-            .next()
-            .filter(|s| !s.is_empty())
-            .unwrap_or("this service")
+/// Only a preset with the same API and base address can use its short name.
+/// A custom service may share a host with a preset or another service.
+fn key_service_name(provider: Provider, address: &str) -> &str {
+    let address = address.trim().trim_end_matches('/');
+    if address.is_empty() {
+        return "this service";
     }
+    SPEECH_CHOICES
+        .iter()
+        .chain(&LLM_CHOICES)
+        .find(|(_, kind, url, _)| *kind == provider && *url == address)
+        .map_or_else(
+            || {
+                address
+                    .split(['?', '#'])
+                    .next()
+                    .unwrap_or_default()
+                    .rsplit('@')
+                    .next()
+                    .unwrap_or_default()
+            },
+            |(name, ..)| name,
+        )
 }
 
 #[cfg(test)]
@@ -984,10 +1149,19 @@ mod tests {
         settings.set_prompt(Prompt::Clean, "My first pass words.");
         let mut drafts = splat_content::recovery::Drafts::new(None);
         settings.speech_key.typing = "private-key-input".into();
-        settings.held_llm_key = Some(HeldKey {
-            key: Zeroizing::new("private-key-in-use".into()),
-            service: "my service".into(),
-        });
+        settings.llm_key.state = KeyState::Held(
+            ProcessingKey::new(
+                Config {
+                    provider: Provider::Anthropic,
+                    llm_url: ANTHROPIC_URL.into(),
+                    ..Config::default()
+                }
+                .key_service(KeySlot::Llm)
+                .unwrap(),
+                "private-key-in-use",
+            ),
+            "locked".into(),
+        );
         settings.recover(&mut drafts);
         let bytes = serde_json::to_string(&drafts).unwrap();
         assert!(!bytes.contains("private-key"));
@@ -1164,6 +1338,27 @@ mod tests {
         );
     }
 
+    fn key_in_use(settings: &ProcessingSettings, slot: KeySlot) -> Option<Zeroizing<String>> {
+        settings
+            .request_key(slot)
+            .load(slot, settings.in_use(), |_| {
+                panic!("unexpected fallback to the keyring")
+            })
+            .unwrap()
+    }
+
+    /// Complete the outstanding write with a controlled result, without a live keyring.
+    fn finish(settings: &mut ProcessingSettings, slot: KeySlot, result: Result<(), String>) {
+        let state = &mut settings.field(slot).state;
+        let (KeyState::Saving(_, rx) | KeyState::Removing(_, rx)) = state else {
+            panic!("no pending change")
+        };
+        let (tx, reply) = mpsc::channel();
+        *rx = reply;
+        tx.send(result).unwrap();
+        state.poll();
+    }
+
     /// A key goes only to the service it was saved for. A Save key that cannot write the
     /// settings file changes nothing: the key in use stays, and the typed key waits for a retry.
     #[test]
@@ -1178,9 +1373,12 @@ mod tests {
         settings.set_key_typing(KeySlot::Speech, "key-of-a");
         settings.save_key(KeySlot::Speech, &ctx);
         assert_eq!(
-            settings.held_keys().0.as_deref().map(String::as_str),
+            key_in_use(&settings, KeySlot::Speech)
+                .as_deref()
+                .map(String::as_str),
             Some("key-of-a")
         );
+        finish(&mut settings, KeySlot::Speech, Err("Locked.".into()));
         // The DM chooses another service in the form and types its key; the write fails.
         let other = SPEECH_CHOICES
             .iter()
@@ -1192,12 +1390,218 @@ mod tests {
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
         settings.save_key(KeySlot::Speech, &ctx);
+        assert!(
+            settings.save_error.is_some(),
+            "the file write was attempted"
+        );
         assert_eq!(
-            settings.held_keys().0.as_deref().map(String::as_str),
+            key_in_use(&settings, KeySlot::Speech)
+                .as_deref()
+                .map(String::as_str),
             Some("key-of-a"),
             "the key in use is still A's, for A's service"
         );
         assert_eq!(settings.key_view(KeySlot::Speech).typing, "key-of-b");
         assert_eq!(settings.in_use().speech_key_for, first_url);
+        settings.discard_settings();
+        assert!(
+            settings.key_view(KeySlot::Speech).typing.is_empty(),
+            "Discard clears the pasted key"
+        );
+        assert!(settings.key_view(KeySlot::Speech).retry.is_some());
+        settings.retry_key(KeySlot::Speech, &ctx);
+        assert_eq!(
+            key_in_use(&settings, KeySlot::Speech).unwrap().as_str(),
+            "key-of-a"
+        );
+        finish(&mut settings, KeySlot::Speech, Ok(()));
+        assert!(settings.key_view(KeySlot::Speech).saved);
+        // A locked keyring at startup must not require a restart or a new key.
+        let KeyState::Saved(owner) = &settings.field(KeySlot::Speech).state else {
+            unreachable!();
+        };
+        let owner = owner.clone();
+        settings.field(KeySlot::Speech).state = KeyState::Unavailable("Locked.".into());
+        settings.set_key_typing(KeySlot::Speech, "replacement");
+        assert_eq!(
+            settings.key_view(KeySlot::Speech).retry,
+            Some("Check again")
+        );
+        settings.retry_key(KeySlot::Speech, &ctx);
+        let state = &mut settings.field(KeySlot::Speech).state;
+        let KeyState::Checking(rx) = state else {
+            panic!("retry must check the saved key");
+        };
+        let (tx, reply) = mpsc::channel();
+        *rx = reply;
+        tx.send(Ok(Some(owner))).unwrap();
+        state.poll();
+        assert!(settings.key_view(KeySlot::Speech).saved);
+        assert_eq!(settings.key_view(KeySlot::Speech).typing, "replacement");
+    }
+
+    #[test]
+    fn pasted_keys_belong_to_the_service_shown_when_pasted() {
+        use KeySlot::{Llm, Speech};
+        let mut settings = ProcessingSettings::default();
+        assert!(footer(&settings).contains("Save an OpenAI key"));
+        settings.choose_service(Speech, "Groq");
+        let advice = footer(&settings);
+        assert!(
+            advice.contains("Save settings") && !advice.contains("OpenAI"),
+            "{advice}"
+        );
+        settings.discard_settings();
+        assert!(footer(&settings).contains("Save an OpenAI key"));
+        settings.choose_service(Llm, "Anthropic");
+        settings.set_key_typing(Llm, "text");
+        settings.set_key_typing(Speech, "speech");
+        let old_input = settings.key_view(Speech).revision;
+        settings.set_setting(view::Setting::SpeechModel, "other model");
+        assert_eq!(settings.key_view(Speech).typing, "speech");
+        settings.set_setting(view::Setting::SpeechUrl, "https://speech.example");
+        assert!(
+            settings.key_view(Speech).typing.is_empty(),
+            "the address changed"
+        );
+        settings.edit_key(Speech, old_input, "late edit");
+        assert!(
+            settings.key_view(Speech).typing.is_empty(),
+            "ignore a replaced input"
+        );
+        assert_eq!(settings.key_view(Llm).typing, "text");
+        settings.choose_service(Llm, "OpenAI");
+        assert!(
+            settings.key_view(Llm).typing.is_empty(),
+            "the provider changed"
+        );
+        settings.set_key_typing(Llm, "replacement");
+        settings.choose_service(Llm, LLM_CHOICES[0].0);
+        settings.choose_service(Llm, "OpenAI");
+        assert!(
+            settings.key_view(Llm).typing.is_empty(),
+            "Codex hid the field"
+        );
+    }
+
+    #[test]
+    fn each_key_keeps_its_owner_through_failure_quit_and_removal() {
+        for (slot, other) in [(KeySlot::Speech, "Groq"), (KeySlot::Llm, "Anthropic")] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("session-processing.json");
+            let ctx = StateContext::new();
+            let mut settings = ProcessingSettings::in_file(path.clone());
+            settings.choose_service(slot, "OpenAI");
+            settings.save_settings();
+            let first = settings.in_use().key_service(slot).unwrap();
+            let old = ProcessingKey::new(first.clone(), "previous");
+            let (found, rx) = mpsc::channel();
+            settings.field(slot).state = KeyState::Checking(rx);
+            settings.choose_service(slot, other);
+            settings.save_settings();
+            settings.set_key_typing(slot, "replacement");
+            settings.save_key(slot, &ctx);
+            assert!(
+                found.send(Ok(Some(first.clone()))).is_err(),
+                "late read retired"
+            );
+            let saving = settings.key_view(slot);
+            assert!(!saving.saved && saving.pending.is_some() && saving.remove.is_none());
+            assert!(settings.key_close_warning().is_some());
+            settings.remove_key(slot, &ctx);
+            settings.set_key_typing(slot, "next");
+            settings.save_key(slot, &ctx);
+            assert_eq!(
+                settings.key_view(slot).typing,
+                "next",
+                "one operation at a time"
+            );
+            finish(&mut settings, slot, Err("Locked.".into()));
+            let failed = settings.key_view(slot);
+            assert!(!failed.saved && failed.held && failed.pending.is_none());
+            assert!(failed.not_kept.unwrap().contains("until it closes"));
+            assert_eq!(key_in_use(&settings, slot).unwrap().as_str(), "replacement");
+            settings.set_key_typing(slot, "");
+            assert!(
+                settings.key_close_warning().is_some(),
+                "a failed save leaves the only copy of the replacement in memory"
+            );
+            drop(settings);
+
+            // A quit before the write finishes has the same two persisted values:
+            // the new address in the settings file and the old entry in the keyring.
+            let mut settings = ProcessingSettings::in_file(path);
+            settings.field(slot).state = KeyState::Saved(first);
+            assert!(
+                !settings.has_key(slot),
+                "the file cannot relabel the old key"
+            );
+            assert!(key_in_use(&settings, slot).is_none());
+            let warning = settings.key_view(slot).for_another.unwrap();
+            assert!(warning.contains("OpenAI") && warning.contains(other));
+            settings.set_key_typing(slot, "new");
+            settings.save_key(slot, &ctx);
+            finish(&mut settings, slot, Ok(()));
+            assert!(settings.has_key(slot));
+            let read = |entry| {
+                settings
+                    .request_key(slot)
+                    .load(slot, settings.in_use(), |_| Ok(Some(entry)))
+            };
+            assert!(
+                read(old).is_err(),
+                "a stale worker must validate the entry it actually reads"
+            );
+            let current = ProcessingKey::new(settings.in_use().key_service(slot).unwrap(), "new");
+            assert_eq!(read(current).unwrap().unwrap().as_str(), "new");
+            let previous = settings.key_view(slot).remove.unwrap();
+            settings.set_key_typing(slot, "another key for the same service");
+            settings.save_key(slot, &ctx);
+            finish(&mut settings, slot, Ok(()));
+            settings.confirm_removal(&previous, &ctx);
+            assert!(
+                settings.has_key(slot),
+                "an old confirmation cannot delete a replacement"
+            );
+            let current = settings.key_view(slot).remove.unwrap();
+            settings.confirm_removal(&current, &ctx);
+            assert!(settings.key_view(slot).pending.is_some());
+            assert!(key_in_use(&settings, slot).is_none());
+            finish(&mut settings, slot, Err("Could not remove the key.".into()));
+            let failed = settings.key_view(slot);
+            assert!(!failed.saved && !failed.held && failed.remove.is_some());
+            assert_eq!(
+                failed.not_kept.as_deref(),
+                Some(
+                    "Could not remove the key. The key may still be saved. Try removing it again."
+                )
+            );
+            assert!(key_in_use(&settings, slot).is_none());
+            settings.remove_key(slot, &ctx);
+            finish(&mut settings, slot, Ok(()));
+            assert!(settings.key_view(slot).remove.is_none());
+            assert!(settings.key_close_warning().is_none());
+        }
+    }
+
+    #[test]
+    fn a_key_save_cannot_follow_an_outside_change_of_service() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session-processing.json");
+        let mut settings = ProcessingSettings::in_file(path.clone());
+        settings.set_key_typing(KeySlot::Speech, "pasted");
+        let other = Config {
+            speech_url: SPEECH_CHOICES[1].2.into(),
+            ..Config::default()
+        };
+        fs::write(&path, serde_json::to_vec(&other).unwrap()).unwrap();
+        settings.save_key(KeySlot::Speech, &StateContext::new());
+        assert_eq!(
+            settings.in_use(),
+            &other,
+            "Save key stopped when the service changed"
+        );
+        assert!(settings.key_view(KeySlot::Speech).typing.is_empty());
+        assert!(!settings.key_view(KeySlot::Speech).held);
     }
 }

@@ -23,13 +23,12 @@ pub fn prompt(
         crate::gui::kit::refresh_next_frame(window);
         return div().into_any_element();
     }
-    let only_sync = matches!(items.as_slice(), [(_, CloseWork::Sync)]);
+    let only_sync = matches!(items.as_slice(), [(_, CloseWork::Sync { .. })]);
     let conflict = app.encounters.run().and_then(|run| run.strip().conflict);
     let only_run_unsaved = matches!(items.as_slice(), [(_, CloseWork::Run)]);
-    let sync_loss = app
-        .encounters
-        .run()
-        .is_some_and(|run| !run.unsent_only_here_names().is_empty());
+    let sync_loss = items
+        .iter()
+        .any(|(_, work)| matches!(work, CloseWork::Sync { loses: true }));
     let background = items
         .iter()
         .all(|(_, work)| matches!(work, CloseWork::Background));
@@ -72,8 +71,19 @@ pub fn prompt(
             } else {
                 "Close now"
             },
-            if conflict.is_some() {
-                "Choose which HP to keep, or close and choose next time."
+            if sync_loss && conflict.is_some() {
+                "Review the conflict. Wait for D&D Beyond to confirm your changes before closing."
+            } else if sync_loss && signed_out {
+                "Connect and finish sync before closing to keep these changes."
+            } else if sync_loss {
+                "Keep running and finish sync before closing to keep these changes."
+            } else if conflict.is_some()
+                && let Some(advice) = app
+                    .encounters
+                    .run()
+                    .and_then(|run| run.conflict_advice(false))
+            {
+                advice
             } else if signed_out {
                 "Connect to send these changes. Closing keeps the saved run."
             } else {
@@ -85,7 +95,9 @@ pub fn prompt(
             "Unsaved changes",
             "Keep editing",
             "Discard and close",
-            if can_save {
+            if sync_loss {
+                "Finish sync before closing to keep your changes to the sheet."
+            } else if can_save {
                 "Save and close, keep editing, or close and lose these changes."
             } else {
                 "Keep editing, or close and lose these changes."
@@ -109,9 +121,19 @@ pub fn prompt(
     };
     let loses = !background && (!only_sync || sync_loss);
     let mut dialog = kit::Dialog::new("unsaved-on-close", title);
-    if !only_sync || conflict.is_none() {
+    if !only_sync || conflict.is_none() || sync_loss {
         for (item, ..) in &items {
             dialog = dialog.child(kit::body_text(item.clone()));
+        }
+    }
+    // A named editor can already own the only unsaved work. Keep its Save
+    // action and still explain why the local copy failed.
+    if !items
+        .iter()
+        .any(|(_, work)| matches!(work, CloseWork::Recovery))
+    {
+        for error in app.recovery.errors() {
+            dialog = dialog.child(kit::secondary_text(error.to_owned()));
         }
     }
     if !advice.is_empty() {
@@ -119,7 +141,10 @@ pub fn prompt(
     }
     // The recovery actions above the line (`close_recovery_actions`): Connect to sync before
     // Review conflict.
-    let (review, connect) = (only_sync && conflict.is_some(), only_sync && signed_out);
+    let (review, connect) = (
+        (only_sync || sync_loss) && conflict.is_some(),
+        (only_sync || sync_loss) && signed_out,
+    );
     if review || connect {
         let mut recovery = flex_row().gap(S).pt(S);
         if connect {
@@ -140,9 +165,7 @@ pub fn prompt(
                 kit::Button::secondary("close-review", "Review conflict").on_click(kit::clicked(
                     cx,
                     |root| {
-                        if let Some(run) = root.app.encounters.run_mut() {
-                            run.review_conflict();
-                        }
+                        super::pages::run::review_conflict(root, None);
                         root.app.lookup.open = false;
                         root.app.sessions.notes_open = false;
                         root.app.page = Page::Run;
@@ -220,45 +243,61 @@ fn keep_editing(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     let app = &mut root.app;
     app.confirm_close = false;
     if let Some((_, work)) = app.unsaved_items().first() {
-        match *work {
-            CloseWork::Library => {
-                app.page = Page::Library;
-                app.library.refocus_draft();
-            }
-            CloseWork::Settings(form) => {
-                let (page, tab) = form.place();
-                app.go_to(page, Some(tab));
-            }
-            CloseWork::Session(item) => {
-                app.page = Page::Sessions;
-                app.sessions.keep_editing(item);
-                root.pages.sessions.focus_template = app.sessions.gv_templates_shown();
-            }
-            CloseWork::WorldNpc => {
-                app.page = Page::World;
-                app.world_page.open_held();
-            }
-            CloseWork::World(id) => {
-                app.page = Page::World;
-                app.world_page.press_note(id);
-            }
-            CloseWork::LookupNpc => {
-                app.notes_give_way();
-                app.lookup.show_generated();
-            }
-            CloseWork::Lookup(id) => app.open_in_lookup(id),
-            CloseWork::Page(page) => {
-                app.page = page;
-                if page == Page::Encounters {
-                    app.encounters.refocus_draft();
-                }
-            }
-            CloseWork::Run | CloseWork::Sync => app.page = Page::Run,
-            CloseWork::PartySync => app.page = Page::Party,
-            CloseWork::Background | CloseWork::Recovery => {}
-        }
+        resume(root, *work);
     }
     cx.notify();
+}
+
+/// The rail and Keep editing lead to the same reader, note or form.
+pub(super) fn resume(root: &mut SplatRoot, work: CloseWork) {
+    let app = &mut root.app;
+    match work {
+        CloseWork::Entry => {
+            app.page = Page::Library;
+            app.library.open_new_entry();
+        }
+        CloseWork::Packages => {
+            app.page = Page::Library;
+            if !app.library.forms().0 {
+                app.library.toggle_package_form();
+            }
+        }
+        CloseWork::Library => {
+            app.page = Page::Library;
+            app.library.refocus_draft();
+        }
+        CloseWork::Settings(form) => {
+            let (page, tab) = form.place();
+            app.go_to(page, Some(tab));
+        }
+        CloseWork::Session(item) => {
+            app.page = Page::Sessions;
+            app.sessions.keep_editing(item);
+            root.pages.sessions.focus_template = app.sessions.gv_templates_shown();
+        }
+        CloseWork::WorldNpc => {
+            app.page = Page::World;
+            app.world_page.open_held();
+        }
+        CloseWork::World(id) => {
+            app.page = Page::World;
+            app.world_page.press_note(id);
+        }
+        CloseWork::LookupNpc => {
+            app.notes_give_way();
+            app.lookup.show_generated();
+        }
+        CloseWork::Lookup(id) => app.open_in_lookup(id),
+        CloseWork::Page(page) => {
+            app.page = page;
+            if page == Page::Encounters {
+                app.encounters.refocus_draft();
+            }
+        }
+        CloseWork::Run | CloseWork::Sync { .. } => app.page = Page::Run,
+        CloseWork::PartySync => app.page = Page::Party,
+        CloseWork::Background | CloseWork::Recovery => {}
+    }
 }
 
 /// Close and lose what is unsaved.

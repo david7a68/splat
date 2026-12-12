@@ -151,7 +151,7 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context
 }
 
 /// Ctrl+S on this page (the root's one owner calls it, `pages::save_key`): the open creature
-/// while it has changes, else the encounter or group (`Encounters::save_shortcut`). The Session
+/// while it has changes, else the encounter or group (`Encounters::save_target`). The Session
 /// page's plan calls it for a group open there.
 pub(crate) fn save_key(root: &mut SplatRoot, _: &mut Context<SplatRoot>) {
     common::with_page(root, |page, ctx, active, campaigns| {

@@ -2,7 +2,7 @@
 //! plan's Add for the session being played) or for one player (a party tile row). One owner,
 //! [`Rests`], keeps the three things a rest has:
 //!
-//! - **The ask.** A rest goes to D&D Beyond, which has no Undo, so a press first asks in the
+//! - **The ask.** A rest sent to D&D Beyond has no Undo, so a press first asks in the
 //!   view it was pressed in (`AskedIn`): `Take a long rest for the party? It goes to 5 sheets on
 //!   D&D Beyond, which cannot undo it.` with `Cancel` and `Take long rest`. Only the press of
 //!   that line takes the rest, by its ticket.
@@ -17,12 +17,8 @@
 //!   words say so. In the plan, the Timeline's own Add line shows the event and its Undo. A rest for one player adds no event and has no Undo. The result says
 //!   what each sheet answered, and a fault line names each sheet that did not take it.
 //!
-//! What stops a rest is one function, [`rest_blocker`](crate::Splat::rest_blocker): no
-//! connection to D&D Beyond, an open run, a rest still waiting for D&D Beyond, for one player
-//! their sheet not read or with changes on their way, and for a party rest no session being
-//! played or a Timeline that cannot be read. In a party rest, a sheet that cannot take it stops
-//! only itself: it is that sheet's line in the fault. A control that offers a rest shows the
-//! words, and the press checks them again.
+//! Without a connection or linked players, the party tile records only the Timeline event.
+//! The plan does the same. A single player's rest always needs their sheet.
 use crate::design::outcome::{
     Choice, Fault, FaultMessage, KeptLine, KeptOutcome, Lost, MessageChoice, Offer, PaneFrame,
     Said, Sentence, Severity, UndoStep, Verb,
@@ -501,15 +497,25 @@ impl crate::Splat {
             .collect()
     }
 
-    /// Why `who` cannot take a rest now, in the words a control shows; `None` when they can.
-    /// Every control that offers a rest, and the press that takes it, ask this one function.
-    pub(crate) fn rest_blocker(&mut self, who: &Who) -> Option<String> {
-        let resting = self.resting(who);
-        if resting.is_empty() {
-            return Some("No players in this campaign’s party yet.".to_owned());
+    /// One player's rest always needs their sheet. A party with no linked sheets
+    /// or no connection can record a rest on the Timeline alone.
+    pub(crate) fn rest_on_sheets(&self, who: &Who) -> bool {
+        *who != Who::Party || (self.party.connected() && !self.party.reader.members.is_empty())
+    }
+
+    /// The tile and its press check the same destination.
+    pub(crate) fn tile_rest_blocker(&mut self, who: &Who) -> Option<String> {
+        if self.rest_on_sheets(who) {
+            self.rest_blocker(who)
+        } else {
+            self.rest_hold(who)
         }
-        if !self.party.connected() {
-            return Some("Connect to D&D Beyond in Settings to send rests to the sheets.".into());
+    }
+
+    /// What holds a rest even when no sheet will be sent one.
+    fn rest_hold(&mut self, who: &Who) -> Option<String> {
+        if !self.party.has_members() {
+            return Some("No players in this campaign’s party yet.".into());
         }
         if self.encounters.has_run() {
             return Some("Close the run before a rest.".to_owned());
@@ -518,15 +524,31 @@ impl crate::Splat {
             return Some("Wait for D&D Beyond to answer the last rest.".to_owned());
         }
         if *who == Who::Party {
-            if resting.iter().all(|(id, _)| self.sheet_holds(id).is_some()) {
-                return Some("No player’s sheet can take a rest now.".to_owned());
-            }
             if self.timeline.unreadable().is_some() {
                 return Some("The Timeline cannot be read, so the rest cannot go on it.".into());
             }
             if self.sessions.gv_played().is_none() {
                 return Some("No session is being played.".to_owned());
             }
+        }
+        None
+    }
+
+    /// Why the rest cannot go to D&D Beyond. A confirmed send never silently changes
+    /// to a Timeline-only rest when the connection changes.
+    pub(crate) fn rest_blocker(&mut self, who: &Who) -> Option<String> {
+        if let Some(reason) = self.rest_hold(who) {
+            return Some(reason);
+        }
+        if !self.party.connected() {
+            return Some("Connect to D&D Beyond in Settings to send rests to the sheets.".into());
+        }
+        let resting = self.resting(who);
+        if resting.is_empty() {
+            return Some("No linked sheet for this rest.".to_owned());
+        }
+        if *who == Who::Party && resting.iter().all(|(id, _)| self.sheet_holds(id).is_some()) {
+            return Some("No player’s sheet can take a rest now.".to_owned());
         }
         // One player's sheet stops only that player's rest: in a party rest it is that sheet's
         // own answer (`sheet_holds`).
@@ -556,8 +578,7 @@ impl crate::Splat {
         let played = self.sessions.gv_played();
         played.is_some()
             && self.sessions.gv_selected() == played
-            && !self.party.reader.members.is_empty()
-            && self.party.connected()
+            && self.rest_on_sheets(&Who::Party)
     }
 
     /// Why the plan's Add of a rest cannot act now: the party's rest's reason, while the Add is
@@ -570,15 +591,26 @@ impl crate::Splat {
         }
     }
 
-    /// A rest pressed in `asked_in`: it asks there first. A press while the rest is blocked
-    /// does nothing (its control is off and says why).
+    /// Ask before sending to a sheet. A Timeline event on its own has Undo.
     pub(crate) fn ask_rest(&mut self, rest: Rest, who: Who, asked_in: AskedIn) {
-        if self.rest_blocker(&who).is_some() {
+        if self.tile_rest_blocker(&who).is_some() {
             return;
         }
         let Some(owner) = self.party_of() else {
             return;
         };
+        if !self.rest_on_sheets(&who) {
+            if let Some(event) = self.add_rest_event(rest) {
+                self.rests.held = Some(self.rests.done.record_held(Rested {
+                    owner,
+                    rest,
+                    who,
+                    event: Some(event),
+                    sheets: Vec::new(),
+                }));
+            }
+            return;
+        }
         // The sheets the rest will go to: in a party rest, a sheet that cannot take it now is not
         // counted (it is named in the fault line when the rest is taken).
         let names = self
@@ -735,7 +767,9 @@ impl crate::Splat {
     /// Each frame: D&D Beyond's answers, the Timeline the result rests on, and the plan's ask,
     /// which ends when the plan no longer shows the session being played.
     pub(crate) fn follow_rests(&mut self) {
-        if self.page != crate::Page::Sessions || !self.plan_rest_asks() {
+        if !self.party.connected() {
+            self.rests.end_asks(|_| true);
+        } else if self.page != crate::Page::Sessions || !self.plan_rest_asks() {
             self.rests.end_asks(|asked_in| *asked_in == AskedIn::Plan);
         }
         let mut answered = Vec::new();

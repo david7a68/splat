@@ -137,6 +137,11 @@ pub fn own_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHan
         .clone()
 }
 
+/// A control's own Tab stop, also available to a caller that jumps to it.
+pub fn own_stop(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
+    own_handle(id, window, cx).tab_stop(true)
+}
+
 /// `element` as a Tab stop on `focus`: the handle tracked, `ring` shown while the keyboard is on
 /// it, and, in the frame a key gives it the keyboard, brought into view (`due`). The caller
 /// sets the handle's `tab_stop` (a blocked menu item's is off).
@@ -193,7 +198,7 @@ impl gpui::RenderOnce for Stop {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focus = match self.focus {
             Some(focus) => focus,
-            None => own_handle(&self.id, window, cx).tab_stop(true),
+            None => own_stop(&self.id, window, cx),
         };
         tab_stop(self.element, &focus, self.ring, window, cx)
     }

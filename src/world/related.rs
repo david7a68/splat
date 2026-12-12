@@ -2,7 +2,9 @@
 //! here: what is in this place, what is part of this group, the events that concern it, and
 //! each line elsewhere that names it. See `docs/design/world-data.md`.
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
-use super::{Role, WorldType, date_words, lines::Line, type_group, type_label, world_type};
+use super::{
+    Role, WorldType, date_words, lines::Line, stories, type_group, type_label, world_type,
+};
 use crate::lookup::{ContentIndex, Item, Mention};
 use std::collections::BTreeMap;
 
@@ -114,7 +116,7 @@ fn page_facts(index: &ContentIndex, position: usize) -> PageFacts {
 /// What is here, who is part of this, its history, and what other pages say about it, as data.
 pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     let mut facts = RelatedFacts::default();
-    if super::stories::is_story(item) {
+    if stories::is_story(item) {
         let mut seen = std::collections::HashSet::new();
         for target in item.lines.iter().flat_map(Line::link_targets) {
             if let super::Go::Item(at, _) = index.follow(target, item)
@@ -177,6 +179,12 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     if mentions.is_empty() {
         return facts;
     }
+    let mut shown: Vec<_> = index
+        .position(item.entry.id)
+        .into_iter()
+        .flat_map(|at| stories::cues(index, at))
+        .take(stories::INLINE)
+        .collect();
     let mut names = vec![item.entry.name.to_lowercase()];
     names.extend(super::aliases(&item.entry).iter().map(|a| a.to_lowercase()));
     type Pages<'a> = Vec<(usize, Vec<&'a Line>)>;
@@ -184,6 +192,7 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     for page in mentions.chunk_by(|a, b| a.source == b.source) {
         let source = page[0].source;
         let said = listed.contains(&source);
+        let prompted = shown.iter().any(|&(story, _)| story == source);
         let summary = index.items[source].summary();
         let lines: Vec<&Line> = page
             .iter()
@@ -195,6 +204,16 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
                     .any(|shown| shown.source == source && shown.line == line))
                 .then(|| &index.items[source].lines[line])
             })
+            .filter(|line| {
+                // Consume one occurrence per visible cue, even for identical bullets.
+                if let Some(i) = shown.iter().position(|&(story, n)| {
+                    story == source && index.items[story].reminders[n].matches(line)
+                }) {
+                    shown.swap_remove(i);
+                    return false;
+                }
+                true
+            })
             .filter(|line| !line.bare)
             .filter(|line| {
                 line.task.is_none() || index.items[source].note_role() != Some(Role::Session)
@@ -202,7 +221,7 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
             .filter(|line| !(said && line.label.is_none() && line.text == summary))
             .collect();
         if lines.is_empty() {
-            if !said {
+            if !said && !prompted {
                 facts.also.push((source, source_name(index, item, source)));
             }
         } else {

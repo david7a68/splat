@@ -317,14 +317,18 @@ pub(super) fn entries_column(
                 Section::Characters => "Characters",
                 _ => label,
             });
+        // Stack the filters before a section name breaks mid-word beside Lookup.
+        let filter = || div().flex_1().min_w(px(136.0));
         column = column.child(
             kit::flex_row()
-                .gap(S)
+                .flex_wrap()
+                .gap_x(S)
+                .gap_y(XS)
                 .pb(XS)
-                .child(div().flex_1().min_w_0().child(scope_menu(root, cx)))
+                .child(filter().child(scope_menu(root, cx)))
                 .when(!sections.is_empty(), |line| {
                     line.child(
-                        div().flex_1().min_w_0().child(
+                        filter().child(
                             kit::Dropdown::new("library-section", "Section", labels, chosen)
                                 .placeholder(if list.searching { "Browse" } else { "Section" })
                                 .on_select(cx.listener(move |root, at: &usize, _, cx| {
@@ -642,8 +646,8 @@ fn entry_commands(root: &mut SplatRoot, id: &str) -> Vec<kit::RowCommand<SplatRo
     ]
 }
 
-/// The campaign scope with no entries of its own: the scope drop-down, then a pane with the New
-/// entry form or the empty state, and the page's footer.
+/// The campaign scope with no entries of its own: the scope drop-down, then a pane with
+/// the open form or the empty state, and the page's footer.
 pub(super) fn empty_scope(
     root: &mut SplatRoot,
     _width: f32,
@@ -651,9 +655,8 @@ pub(super) fn empty_scope(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let (_, new_form) = root.app.library.forms();
-    let body = if new_form {
-        forms::new_entry(root, window, cx)
+    let body = if let Some(form) = forms::active(root, window, cx) {
+        form
     } else {
         kit::v_flex()
             .items_start()

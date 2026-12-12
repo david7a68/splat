@@ -48,12 +48,11 @@ pub struct PartyHeader {
 }
 
 impl PartyHeader {
-    pub fn of(party: &PartyState, connected: bool, linked: bool) -> Self {
+    pub fn of(party: &PartyState, connected: bool, linked: bool, showing_sheet: bool) -> Self {
         let reader = &party.reader;
-        let ready = party.combat.ready();
-        let fetched = reader
-            .selected
-            .as_ref()
+        let selected = party.selected_sheet().filter(|_| showing_sheet);
+        let ready = selected.is_some() && party.combat.ready();
+        let fetched = selected
             .and_then(|id| reader.sheet(id))
             .filter(|_| !ready)
             .map(|record| format!(" · Fetched {}", record_age(record)))
@@ -67,10 +66,9 @@ impl PartyHeader {
         } else {
             None
         };
-        let checked =
-            reader.selected.as_ref().is_some_and(|id| {
-                reader.online_ids.contains(id) && !reader.errors.contains_key(id)
-            }) && reader.error.is_none();
+        let checked = selected
+            .is_some_and(|id| reader.online_ids.contains(id) && !reader.errors.contains_key(id))
+            && reader.error.is_none();
         let (icon, word) = if !connected {
             (icons::OFFLINE, "Not connected")
         } else if ready {
@@ -101,15 +99,14 @@ impl PartyHeader {
     }
 }
 
-/// `HP here is from tonight’s fights, as of …`, while tonight's fights count.
+/// Where the session left the party's HP and which runs could not be read.
 pub fn tonight_words(party: &PartyState) -> Option<String> {
     let carry = party.tonight.as_ref()?;
     let mut parts = Vec::new();
-    if carry.full || !carry.values.is_empty() {
-        parts.push(format!(
-            "HP here is from tonight’s fights, as of {}.",
-            carry.from
-        ));
+    if !carry.values.is_empty() {
+        parts.push(format!("HP as of {}.", carry.from));
+    } else if carry.full {
+        parts.push("HP is full after the long rest.".to_owned());
     }
     if !carry.missing.is_empty() {
         parts.push(format!(

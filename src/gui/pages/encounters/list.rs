@@ -13,7 +13,7 @@ use gpui::{
 use splat_encounters_ui::encounters::model::{
     Body, GroupRow, Ledger, LedgerFound, LedgerRow, PastRow, ReadRun, ReadyRow, RunRow,
 };
-use splat_encounters_ui::encounters::{Encounters, ListAction, Story};
+use splat_encounters_ui::encounters::{Encounters, ListAction, Story, content_issue_count};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -147,15 +147,9 @@ pub(super) fn render(
 /// `N content issues to repair`, closed until the DM opens it; each issue under it.
 fn issues_block(issues: &[String], open: bool, cx: &mut Context<SplatRoot>) -> Option<Div> {
     (!issues.is_empty()).then(|| {
-        let count = issues.len();
-        let title = if count == 1 {
-            "1 content issue to repair".to_owned()
-        } else {
-            format!("{count} content issues to repair")
-        };
         kit::v_flex()
             .child(
-                kit::Section::new("encounters-issues", title, open)
+                kit::Section::new("encounters-issues", content_issue_count(issues.len()), open)
                     .warning()
                     .on_toggle(kit::on_edit(cx, |root, open: &bool| {
                         root.pages.encounters.issues_open = *open;
@@ -468,9 +462,12 @@ fn ledger_body(
     let details = details::pane(&root.app.encounters, ledger, slot, &scroll, window, cx);
     let left = kit::v_flex()
         .size_full()
+        .relative()
+        .child(kit::layer::room_start(theme::SCROLL_BAR_WIDTH))
         .child(search_line(&words, &keys, cx))
         .children(pinned.map(|(section, counts)| tabs(section, counts, cx)))
-        .child(div().flex_1().min_h_0().child(ledger_list));
+        .child(div().flex_1().min_h_0().child(ledger_list))
+        .child(kit::layer::room_end());
     let panes = if width < theme::PANEL_MIN_WIDTH * 2.0 + L {
         // Lookup can take half a small window. Keep both views and their scroll lanes.
         kit::v_flex()
@@ -652,8 +649,17 @@ fn run_items(row: &RunRow) -> Vec<RowItem> {
 }
 
 fn ready_items(row: &ReadyRow) -> Vec<RowItem> {
-    vec![
+    let mut items = ready_more(row);
+    items.insert(
+        0,
         RowItem::new("Edit encounter", ListAction::Edit(row.path.clone())),
+    );
+    items
+}
+
+/// The detail pane already offers Edit beside its menu.
+fn ready_more(row: &ReadyRow) -> Vec<RowItem> {
+    vec![
         RowItem::new("Duplicate", ListAction::Duplicate(row.path.clone())),
         // Where Remove cannot act, it says why in its place (T6).
         RowItem::new("Remove", ListAction::RemoveEncounter(row.path.clone()))

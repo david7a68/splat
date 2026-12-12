@@ -203,7 +203,7 @@ pub(crate) fn view(
     } else if !has_words {
         column = column.children(recent(root, window, cx));
     }
-    column = column.children(creation(root, cx));
+    column = column.children(creation(root, window, cx));
     let lookup = &root.app.lookup;
     if lookup.generated_on_screen() {
         return column.child(card(root, cx)).into_any_element();
@@ -709,7 +709,11 @@ fn result_commands(root: &mut SplatRoot, row: usize) -> Vec<kit::RowCommand<Spla
 }
 
 /// The field already shows the proposed name. Keep it in each action's help and accessible name.
-fn creation(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+fn creation(
+    root: &SplatRoot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     let lookup = &root.app.lookup;
     let name = lookup.new_name();
     let generate = lookup.offers_generate();
@@ -717,7 +721,9 @@ fn creation(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         return None;
     }
     let mut actions = Vec::new();
+    let mut hint = None;
     if let Some(name) = name {
+        let hovered = window.use_keyed_state("lookup-new-hover", cx, |_, _| None::<usize>);
         for (at, (word, kind)) in [
             ("New NPC", crate::world::WorldType::NPC),
             ("New location", crate::world::WorldType::LOCATION),
@@ -726,10 +732,27 @@ fn creation(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         .enumerate()
         {
             let full = SharedString::from(format!("{word} “{name}”"));
+            if *hovered.read(cx) == Some(at) {
+                hint = Some(full.clone());
+            }
+            let mark = div()
+                .id(("lookup-new-hover", at))
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .on_hover(
+                    window.listener_for(&hovered, move |active, over: &bool, _, cx| {
+                        if *over || *active == Some(at) {
+                            *active = over.then_some(at);
+                            cx.notify();
+                        }
+                    }),
+                );
             actions.push(
                 Button::quiet(("lookup-new", at), word)
-                    .name(full.clone())
-                    .hint(full)
+                    .name(full)
+                    .mark(mark)
                     .density(Density::Read)
                     .on_click(kit::clicked(cx, move |root| {
                         root.app.lookup.create_named(&kind);
@@ -747,7 +770,12 @@ fn creation(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement>
         );
     }
     // A wrapped action starts its line at the text edge, as the first does.
-    Some(kit::button::line(actions).into_any_element())
+    // Anchor the hint to the whole row so it clears both actions, even when they wrap.
+    let row = kit::button::line(actions).relative();
+    Some(
+        row.children(hint.map(|words| kit::tooltip::anchored("lookup-new-hint", words)))
+            .into_any_element(),
+    )
 }
 
 /// The held NPC's card (`generator_card`, Lookup's form: a link to use your own names).

@@ -36,18 +36,15 @@ pub fn tip_box(words: SharedString) -> gpui::Div {
     tip.child(words)
 }
 
-/// Only one control per window has the keyboard. Its reason wraps even inside a single-line
-/// button and opens above it when there is no room below.
-pub(super) fn blocked_reason(words: SharedString) -> gpui::Div {
-    super::layer::passive(
-        &gpui::ElementId::Name("blocked-reason".into()),
-        move |width, _| {
-            tip_box(words)
-                .max_w(width.min(TOOLTIP_WIDTH))
-                .whitespace_normal()
-                .into_any_element()
-        },
-    )
+/// Wrap a hint clear of its whole control or action row, even in a single-line button.
+/// Open above when there is no room below.
+pub fn anchored(id: &'static str, words: SharedString) -> gpui::Div {
+    super::layer::passive(&gpui::ElementId::Name(id.into()), move |width, _| {
+        tip_box(words)
+            .max_w(width.min(TOOLTIP_WIDTH))
+            .whitespace_normal()
+            .into_any_element()
+    })
 }
 
 /// Build a tooltip view of `words` (for `StatefulInteractiveElement::tooltip`).

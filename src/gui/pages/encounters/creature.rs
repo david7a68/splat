@@ -7,7 +7,9 @@ use super::common::with_page;
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, kit};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, div, px};
-use splat_encounters_ui::encounters::model::{CreatureAct, CreatureField, CreatureView};
+use splat_encounters_ui::encounters::model::{
+    CreatureAct, CreatureField, CreatureView, SaveTarget,
+};
 
 fn act(
     cx: &mut Context<SplatRoot>,
@@ -31,7 +33,11 @@ fn field(
 }
 
 /// The pane.
-pub(super) fn pane(view: &CreatureView, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn pane(
+    root: &SplatRoot,
+    view: &CreatureView,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     if let Some(disk) = &view.disk {
         return super::disk::view(
@@ -94,8 +100,7 @@ pub(super) fn pane(view: &CreatureView, cx: &mut Context<SplatRoot>) -> AnyEleme
         .min_h(Density::Read.control())
         .child(div().flex_1().child(state))
         .child(
-            kit::Button::secondary("creature-save", "Save creature")
-                .key("Ctrl+S")
+            super::common::save_button(&root.app.encounters, SaveTarget::Creature, false)
                 .blocked(view.save_blocked.clone())
                 .on_click(act(cx, CreatureAct::Save)),
         );

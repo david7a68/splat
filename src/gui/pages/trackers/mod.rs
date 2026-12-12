@@ -20,8 +20,8 @@ use crate::gui::theme::{
 use crate::gui::{SplatRoot, icons, kit};
 use crate::trackers::ledger::NoticeRef;
 use crate::trackers::view::{
-    Act, ActOn, Asked, AskedIn, Asker, DueRow, HouseRuleStep, LineWords, MAKE_HOUSE_RULE,
-    RULES_ROUTE, TrackerLine, TrackerPress, house_rule_step,
+    Act, ActOn, Asked, AskedIn, Asker, AskingView, DueRow, HouseRuleStep, LineWords,
+    MAKE_HOUSE_RULE, RULES_ROUTE, TrackerLine, TrackerPress, house_rule_step,
 };
 use crate::trackers::{TrackerFault, Trackers};
 use gpui::{
@@ -58,14 +58,15 @@ pub(crate) fn amount_in_place(
     words: &str,
     field: kit::TextField,
     width: Pixels,
+    invalid: bool,
 ) -> AnyElement {
     let field = field
         .placeholder("Amount")
         .name(words.to_owned())
         .tight()
         .width(measure::amount_width(window));
-    action_slot(width)
-        .items_center()
+    let line = kit::h_flex()
+        .w_full()
         .gap(S)
         .h(Density::Read.control())
         .child(
@@ -73,8 +74,23 @@ pub(crate) fn amount_in_place(
                 .flex_1()
                 .min_w_0(),
         )
-        .child(div().flex_none().child(field))
+        .child(div().flex_none().child(field));
+    action_slot(width)
+        .child(
+            kit::v_flex()
+                .w_full()
+                .child(line)
+                .children(invalid.then(number_help)),
+        )
         .into_any_element()
+}
+
+fn number_help() -> impl IntoElement {
+    kit::Message::new(
+        crate::design::Tone::Warning,
+        "Type a whole number. Enter applies it. Escape cancels.",
+    )
+    .small()
 }
 
 /// This area's GPUI-only state, kept in `root.pages.trackers`.
@@ -172,7 +188,9 @@ impl Hold {
 /// The lines stand above their actions, so a wider number never moves a button.
 struct TrackerView {
     key: String,
-    title: Option<String>,
+    note: uuid::Uuid,
+    name: String,
+    grouped: bool,
     pin: bool,
     lines: Vec<LineWords>,
     /// Each action keeps its width when the keyboard gives it a thicker border.
@@ -209,7 +227,9 @@ fn lay(state: &mut State, trackers: &Trackers, window: &Window) {
             }
             Some(TrackerView {
                 key: tracker.key.clone(),
-                title: (!def.per.is_empty()).then(|| def.name.clone()),
+                note: tracker.note,
+                name: def.name.clone(),
+                grouped: !def.per.is_empty(),
                 pin: def.pin,
                 lines: crate::trackers::view::line_words(rules, &trackers.state, &tracker.key, def),
                 action_widths: def
@@ -412,7 +432,7 @@ pub(crate) fn render_body(
 /// act with `Undo: <label>` and `Add to Timeline`, or `Added to the Timeline.` with `Undo add`.
 fn footer(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Vec<AnyElement> {
     let frame = PaneFrame::new();
-    let lines = crate::trackers::view::messages(&frame, &root.app.trackers).into_plain();
+    let lines = crate::trackers::view::messages(&frame, &root.app.trackers);
     super::screen::embedded_results(
         root,
         window,
@@ -489,11 +509,12 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         }
     }
     // Only a field opened on Trackers is drawn here; one open in a tile stays the tile's.
-    let asking = trackers
-        .asking(&AskedIn::Trackers)
-        .map(|asking| (asking.asked.clone(), asking.typed.to_owned()));
-    // Each action's press carries the owner the lines were drawn for (`trackers::view::Asker`).
-    let asker = trackers.asker(AskedIn::Trackers);
+    let controls = Controls {
+        asking: trackers.asking(&AskedIn::Trackers),
+        focus,
+        asker: trackers.asker(AskedIn::Trackers),
+        back: root.app.lookup.take_tracker_focus(),
+    };
     let pinned: Vec<&TrackerView> = laid.trackers.iter().filter(|t| t.pin).collect();
     if !pinned.is_empty() {
         column = column.child(kit::group_heading(
@@ -509,9 +530,7 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         })),
     );
     for tracker in pinned {
-        column = column.child(tracker_lines(
-            laid, tracker, &asking, focus, &asker, window, cx,
-        ));
+        column = column.child(tracker_lines(laid, tracker, &controls, window, cx));
     }
     let more: Vec<&TrackerView> = laid.trackers.iter().filter(|t| !t.pin).collect();
     if !more.is_empty() {
@@ -528,9 +547,7 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         ));
         if open {
             for tracker in more {
-                column = column.child(tracker_lines(
-                    laid, tracker, &asking, focus, &asker, window, cx,
-                ));
+                column = column.child(tracker_lines(laid, tracker, &controls, window, cx));
             }
         }
     }
@@ -555,8 +572,18 @@ pub(crate) fn section_heading(
     open: bool,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
+    focused_heading(id.into(), title, count, open, None, on_click)
+}
+
+fn focused_heading(
+    id: ElementId,
+    title: &str,
+    count: usize,
+    open: bool,
+    focus: Option<gpui::FocusHandle>,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
     let c = colors();
-    let id: ElementId = id.into();
     let heading = div()
         .id(id.clone())
         .flex()
@@ -578,7 +605,7 @@ pub(crate) fn section_heading(
         .on_click(on_click);
     let heading = kit::named_target(heading, gpui::Role::Button, title.to_owned());
     let heading = kit::target(heading, kit::button::element_name(&id));
-    kit::focus::stop(heading, id, None, kit::focus::Ring::Border)
+    kit::focus::stop(heading, id, focus, kit::focus::Ring::Border)
 }
 
 /// One Due row: its words, its rolls with why each is blocked, the rolls' results, a check for
@@ -725,26 +752,59 @@ fn due_row(
     block.child(kit::flex_row().justify_end().child(finish))
 }
 
+struct Controls<'a> {
+    asking: Option<AskingView<'a>>,
+    focus: bool,
+    asker: Asker,
+    back: Option<(uuid::Uuid, String)>,
+}
+
 /// One name and value above each group of quick actions, also for an instance under a title.
 fn tracker_lines(
     laid: &Laid,
     tracker: &TrackerView,
-    asking: &Option<(Asked, String)>,
-    focus: bool,
-    asker: &Asker,
-    window: &Window,
+    controls: &Controls<'_>,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
-    let indent = if tracker.title.is_some() { L } else { px(0.0) };
+    let asker = &controls.asker;
+    let indent = if tracker.grouped { L } else { px(0.0) };
+    let (note, member) = (tracker.note, tracker.key.clone());
+    let history_id = ElementId::Name(format!("trackers-history-{note}-{member}").into());
+    let handle = kit::focus::own_handle(&history_id, window, cx);
+    let back = controls
+        .back
+        .as_ref()
+        .is_some_and(|(id, key)| *id == note && *key == member);
+    if back {
+        window.focus(&handle, cx);
+    }
+    let history = kit::Button::quiet(history_id, "History")
+        .density(Density::Read)
+        .name(format!("History of {}", tracker.name))
+        .track(&handle)
+        .on_click(kit::clicked(cx, move |root| {
+            root.app.lookup.open_tracker_history(note, member.clone());
+        }));
+    let mut history = Some(
+        div()
+            .flex_none()
+            .child(history)
+            .children(back.then(|| kit::reveal::reveal(kit::reveal::Align::Least))),
+    );
     let mut block = kit::v_flex().pb(S);
-    if let Some(title) = &tracker.title {
+    if tracker.grouped {
         block = block.child(
-            div()
+            kit::h_flex()
+                .gap(S)
                 .min_h(Density::Read.control())
-                .flex()
-                .items_center()
-                .child(kit::text(Type::Strong, c.text, title.clone())),
+                .child(
+                    kit::text(Type::Strong, c.text, tracker.name.clone())
+                        .flex_1()
+                        .min_w_0(),
+                )
+                .children(history.take()),
         );
     }
     for words in &tracker.lines {
@@ -766,32 +826,16 @@ fn tracker_lines(
             )
             .into(),
         );
-        let setting = words.twin == 0
-            && asking
-                .as_ref()
-                .is_some_and(|(asked, _)| *asked == Asked::Value(this_line.clone()));
+        let asking = controls.asking.filter(|_| words.twin == 0);
+        let setting =
+            asking.filter(|ask| matches!(ask.asked, Asked::Value(line) if line == &this_line));
         let value_name = format!("{SET_VALUE}: {}", words.name);
-        let value: AnyElement = if setting {
-            let typed = asking.as_ref().map_or(String::new(), |(_, t)| t.clone());
-            kit::TextField::new(value_id, typed)
+        let value: AnyElement = if let Some(ask) = setting {
+            number_field(value_id, ask, controls.focus, cx)
                 .placeholder(SET_VALUE)
                 .name(value_name)
                 .tight()
                 .width(measure::amount_width(window))
-                .focus_selected(focus)
-                .on_change(cx.listener(|root, words: &str, _, cx| {
-                    root.app.trackers.set_typed(&AskedIn::Trackers, words);
-                    cx.notify();
-                }))
-                .on_enter(act(cx, |root| {
-                    root.app.trackers.end_asking(&AskedIn::Trackers, true)
-                }))
-                .on_escape(act(cx, |root| {
-                    root.app.trackers.end_asking(&AskedIn::Trackers, false)
-                }))
-                .on_blur(act(cx, |root| {
-                    root.app.trackers.end_asking(&AskedIn::Trackers, false)
-                }))
                 .into_any_element()
         } else {
             let (number, by) = (words.number, asker.clone());
@@ -828,10 +872,7 @@ fn tracker_lines(
         };
         let actions = words.actions.iter().map(|(at, action)| {
             // A line that `per` names twice draws the field once, on its first line.
-            let here = words.twin == 0
-                && asking
-                    .as_ref()
-                    .is_some_and(|(asked, _)| asked.amount() == Some(action));
+            let here = asking.filter(|ask| ask.asked.amount() == Some(action));
             let id = ElementId::Name(
                 format!(
                     "trackers-action-{key}-{}-{}-{at}",
@@ -841,25 +882,9 @@ fn tracker_lines(
                 .into(),
             );
             let width = tracker.action_widths[*at];
-            if here {
-                let typed = asking.as_ref().map_or(String::new(), |(_, t)| t.clone());
-                let field = kit::TextField::new(id, typed)
-                    .focus(focus)
-                    .on_change(kit::on_edit(cx, |root, words: &str| {
-                        root.app.trackers.set_typed(&AskedIn::Trackers, words);
-                    }))
-                    // Enter is the press: the action keeps its place as a click's does.
-                    .on_enter(act(cx, |root| {
-                        root.pages.trackers.hold.press();
-                        root.app.trackers.end_asking(&AskedIn::Trackers, true)
-                    }))
-                    .on_escape(act(cx, |root| {
-                        root.app.trackers.end_asking(&AskedIn::Trackers, false)
-                    }))
-                    .on_blur(act(cx, |root| {
-                        root.app.trackers.end_asking(&AskedIn::Trackers, false)
-                    }));
-                return amount_in_place(window, &action.label, field, width);
+            if let Some(ask) = here {
+                let field = number_field(id, ask, controls.focus, cx);
+                return amount_in_place(window, &action.label, field, width, ask.invalid);
             }
             let by = asker.clone();
             let action = action.clone();
@@ -878,8 +903,11 @@ fn tracker_lines(
             .pl(indent)
             .min_h(Density::Read.control())
             .child(name)
+            .children(history.take())
             .child(value);
-        block = block.child(row);
+        block = block
+            .child(row)
+            .children(setting.filter(|ask| ask.invalid).map(|_| number_help()));
         if !words.actions.is_empty() {
             block = block.child(
                 kit::wrapping_row()
@@ -895,6 +923,34 @@ fn tracker_lines(
         }
     }
     block
+}
+
+/// The value and amount fields share the same edit, confirmation and cancellation.
+fn number_field(
+    id: ElementId,
+    ask: AskingView<'_>,
+    focus: bool,
+    cx: &Context<SplatRoot>,
+) -> kit::TextField {
+    let amount = ask.asked.amount().is_some();
+    kit::TextField::new(id, ask.typed.to_owned())
+        .focus(focus && amount)
+        .focus_selected(focus && !amount)
+        .on_change(kit::on_edit(cx, |root, words: &str| {
+            root.app.trackers.set_typed(&AskedIn::Trackers, words);
+        }))
+        .on_enter(act(cx, move |root| {
+            root.app.trackers.end_asking(&AskedIn::Trackers, true);
+            if amount && root.app.trackers.pressed() {
+                root.pages.trackers.hold.press();
+            }
+        }))
+        .on_escape(act(cx, cancel_number))
+        .on_blur(act(cx, cancel_number))
+}
+
+fn cancel_number(root: &mut SplatRoot) {
+    root.app.trackers.end_asking(&AskedIn::Trackers, false);
 }
 
 /// A handler with no event (a field's Enter, Escape or focus lost) that changes the root, then

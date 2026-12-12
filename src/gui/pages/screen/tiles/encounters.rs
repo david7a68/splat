@@ -32,7 +32,7 @@ use crate::gui::theme::TypeFace;
 use crate::gui::theme::{MIN_TARGET, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::screen::{FreeWords, TabKey, TileAnswer};
-use crate::sessions::page::gpui_facade::{Coming, ComingRow, PlanAct, SecondLine};
+use crate::sessions::page::gpui_facade::{Coming, ComingRow, PlanAct, PlayedFault, SecondLine};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::FluentBuilder as _, px,
@@ -40,8 +40,8 @@ use gpui::{
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// The words with nothing to come, and with no plan at all.
-pub(crate) const NOTHING_LEFT: &str = "Nothing left in the plan";
+/// The plan may still have scenes and other work.
+pub(crate) const NOTHING_LEFT: &str = "No fights or groups left.";
 
 /// The least width a row's name keeps before its act gives way to its icon alone.
 pub(crate) const NAME_LEAST: f32 = 96.0;
@@ -66,29 +66,19 @@ pub(super) fn view(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> View {
-    let found = coming(root);
-    let Some((coming, blocked)) = found
-        .as_ref()
-        .filter(|(coming, _)| !coming.rows.is_empty())
-        .cloned()
-    else {
-        // No plan, nothing left in it, or a plan that cannot be read (its fault, with no act):
-        // the rows' list goes once (the contract lets the rows' state go when the body is not
-        // rows).
-        root.pages
-            .screen
-            .tab(&room.key, cx)
-            .kind
-            .encounters
-            .list
-            .forget();
-        return match found.and_then(|(coming, _)| coming.fault.clone()) {
-            Some(fault) => View::body(Body::Empty {
-                words: fault.words().into(),
-                action: None,
-            }),
-            None => empty(),
-        };
+    let (coming, blocked) = match coming(root) {
+        Some((coming, blocked)) if !coming.rows.is_empty() => (coming, blocked),
+        found => {
+            let tab = root.pages.screen.tab(&room.key, cx);
+            tab.kind.encounters.list.forget();
+            let Some((plan, _)) = found else {
+                return View::body(Body::Empty {
+                    words: super::section::NO_NOTE.into(),
+                    action: Some(super::section::open_session(root, &room.key, cx)),
+                });
+            };
+            return View::body(empty(&plan));
+        }
     };
     let list = rows_of(root, &room.key, &coming, cx);
     let key = room.key.clone();
@@ -114,12 +104,23 @@ pub(super) fn view(
     ))
 }
 
-/// The empty state.
-fn empty() -> View {
-    View::body(Body::Empty {
-        words: NOTHING_LEFT.into(),
-        action: None,
-    })
+/// An unreadable plan is a fault in the note, never an empty list.
+fn empty(plan: &Coming) -> Body {
+    match &plan.fault {
+        Some(fault) => Body::Missing {
+            words: fault.words().into(),
+            next: Some(match fault {
+                PlayedFault::TwoFiles(_) => {
+                    "Merge the notes and keep one copy in the campaign.".into()
+                }
+                _ => "Check the file, then open it in Session.".into(),
+            }),
+        },
+        None => Body::Empty {
+            words: NOTHING_LEFT.into(),
+            action: None,
+        },
+    }
 }
 
 /// The rows the tile declares for the plan's list `coming`: kept while the list is the same

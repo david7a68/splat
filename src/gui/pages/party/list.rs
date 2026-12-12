@@ -84,7 +84,7 @@ pub(super) fn list(
     // One member is open: a member made by hand, else a linked member's sheet.
     let hand_selected = party.by_hand.selected;
     let unsaved = party.by_hand.unsaved();
-    let selected = reader.selected.clone().filter(|_| hand_selected.is_none());
+    let selected = party.selected_sheet();
     let mut rows = Vec::new();
     for member in &reader.members {
         let record = reader.sheet(&member.id);
@@ -120,7 +120,7 @@ pub(super) fn list(
             local_edits: reader.conflicts.contains_key(&member.id),
             guest: false,
             manual: false,
-            selected: selected.as_deref() == Some(member.id.as_str()),
+            selected: selected == Some(member.id.as_str()),
             unsaved: false,
         };
         rows.push(data);

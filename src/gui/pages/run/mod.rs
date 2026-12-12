@@ -38,6 +38,20 @@ use gpui::{
 
 pub(crate) use keys::{KeySource, key_listener};
 pub(crate) use strip::render_strip;
+pub(crate) use strip::turn_reminder;
+
+/// All conflict links reveal the choices at the start of the right character's card.
+pub(crate) fn review_conflict(root: &mut SplatRoot, key: Option<&str>) {
+    if let Some(run) = root.app.encounters.run_mut()
+        && let Some(index) = run.review_conflict(key)
+    {
+        let id = panel::body_id(run, run.panel, index);
+        root.pages
+            .run
+            .panel_scroll(&id)
+            .set_offset(Default::default());
+    }
+}
 
 impl State {
     /// The scroll of the side panel body `id` (made once).

@@ -449,12 +449,26 @@ fn class_rows(entry: &Entry) -> usize {
 /// comments, a stat's `unit`, a class's subclass). A change that Splat cannot make in place
 /// is refused with the reason, and nothing is written.
 pub fn edited_note(baseline: &str, saved: &Form, form: &Form) -> Result<String, String> {
-    let values = form.check()?;
     // The note as Splat reads it, so a save writes `\n` lines and no byte-order mark.
     let text = plain(baseline);
-    let original = Entry::parse("note.md", &text)?;
-    let mut changes: Vec<in_place::Change> = Vec::new();
+    let (original, changes) = edit_plan(&text, saved, form)?;
+    if changes.is_empty() {
+        return Ok(baseline.to_owned());
+    }
+    in_place::patch(&text, &original, &changes)
+}
+
+/// Save and Undo use the same paths, including the second level in a class row
+/// and the whole mapping when a stat is cleared.
+fn edit_plan(
+    text: &str,
+    saved: &Form,
+    form: &Form,
+) -> Result<(Entry, Vec<in_place::Change>), String> {
     use in_place::Step::{First, Key};
+    let values = form.check()?;
+    let original = Entry::parse("note.md", text)?;
+    let mut changes = Vec::new();
     if saved.name.trim() != form.name.trim() {
         changes.push((vec![Key("splat_name")], Some(values.name.as_str().into())));
     }
@@ -510,10 +524,7 @@ pub fn edited_note(baseline: &str, saved: &Form, form: &Form) -> Result<String, 
             Some(values.guest.into()),
         ));
     }
-    if changes.is_empty() {
-        return Ok(baseline.to_owned());
-    }
-    in_place::patch(&text, &original, &changes)
+    Ok((original, changes))
 }
 
 /// Changes to values of a note's data, each made on its own line(s), so every other byte stays.
@@ -522,6 +533,7 @@ pub fn edited_note(baseline: &str, saved: &Form, form: &Form) -> Result<String, 
 /// hold exactly the original values with the changes, or nothing is returned.
 mod in_place {
     use super::{Entry, Mapping, Value};
+    use std::ops::Range;
 
     /// A step of a path into a field: a key of a mapping, or the first row of a list.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -557,11 +569,32 @@ mod in_place {
         owner: Option<usize>,
     }
 
+    type Target = (Vec<Step>, String);
+
+    /// What the edit would replace, including comments and unshown properties.
+    /// Byte offsets may move when an unrelated part of the note changes.
+    pub fn targets(
+        text: &str,
+        saved: &super::Form,
+        form: &super::Form,
+    ) -> Result<Vec<Target>, String> {
+        let text = super::plain(text);
+        let (_, changes) = super::edit_plan(&text, saved, form)?;
+        changes
+            .into_iter()
+            .map(|(path, value)| {
+                let (range, _) = change(&text, &path, value.as_ref())?;
+                Ok((path, text[range].to_owned()))
+            })
+            .collect()
+    }
+
     pub fn patch(text: &str, original: &Entry, changes: &[Change]) -> Result<String, String> {
         let mut after = text.to_owned();
         let mut expected = (*original.fields).clone();
         for (path, value) in changes {
-            after = change(&after, path, value.as_ref())?;
+            let (range, replacement) = change(&after, path, value.as_ref())?;
+            after.replace_range(range, &replacement);
             set(&mut expected, path, value.clone())?;
         }
         let read = Entry::parse(&original.path, &after).map_err(|_| CANNOT.to_owned())?;
@@ -812,8 +845,12 @@ mod in_place {
             .ok_or_else(|| CANNOT.to_owned())
     }
 
-    /// The note with one change made in place.
-    fn change(text: &str, path: &[Step], value: Option<&Value>) -> Result<String, String> {
+    /// One replacement in the note, from the first byte it will change to the last.
+    fn change(
+        text: &str,
+        path: &[Step],
+        value: Option<&Value>,
+    ) -> Result<(Range<usize>, String), String> {
         let (lines, path) = data(text, path)?;
         if path.is_empty() {
             return Err(CANNOT.into());
@@ -828,9 +865,6 @@ mod in_place {
         // The data's end: where a line after its last one would start.
         let end = lines.last().map_or(0, |line| line.start + line.len);
         let at_line = |at: usize| lines.get(at).map_or(end, |line| line.start);
-        let splice = |from: usize, to: usize, with: &str| {
-            format!("{}{with}{}", &text[..at_line(from)], &text[at_line(to)..])
-        };
         for (n, step) in path.iter().enumerate() {
             let last = n + 1 == path.len();
             let Step::Key(name) = step else {
@@ -857,7 +891,7 @@ mod in_place {
                         if !own_line {
                             return Err(CANNOT.into());
                         }
-                        return Ok(splice(at, under.to, ""));
+                        return Ok((at_line(at)..at_line(under.to), String::new()));
                     };
                     let scalar = serde_yaml_ng::to_string(value).map_err(|e| e.to_string())?;
                     let scalar = scalar.trim_end();
@@ -866,17 +900,17 @@ mod in_place {
                         let line = &lines[at];
                         let from = line.start + line.prefix + range.start;
                         let to = line.start + line.prefix + range.end;
-                        return Ok(format!("{}{scalar}{}", &text[..from], &text[to..]));
+                        return Ok((from..to, scalar.to_owned()));
                     }
                     if !own_line {
                         return Err(CANNOT.into());
                     }
                     let lines_of = written(name, value, col, prefix(at))?;
-                    return Ok(splice(at, under.to, &lines_of));
+                    return Ok((at_line(at)..at_line(under.to), lines_of));
                 }
                 None => {
                     let Some(value) = value else {
-                        return Ok(text.to_owned());
+                        return Ok((0..0, String::new()));
                     };
                     // The rest of the path is new: one nested value under this block.
                     let mut nested = value.clone();
@@ -895,7 +929,8 @@ mod in_place {
                         .find(|at| content(lines[*at].words))
                         .unwrap_or(block.from.saturating_sub(1));
                     let lines_of = written(name, &nested, col, prefix(last_line))?;
-                    return Ok(splice(last_line + 1, last_line + 1, &lines_of));
+                    let at = at_line(last_line + 1);
+                    return Ok((at..at, lines_of));
                 }
             }
         }
@@ -1142,8 +1177,7 @@ crate::design::results::result_scope!(FormOf, ());
 /// ends with the next edit, Save or Discard of the same form, its Undo, a change of the
 /// member's note on disk, and a change of campaign. A Discard of another form leaves it.
 pub struct Dropped {
-    of: FormOf,
-    form: Form,
+    draft: Draft,
     /// The note's bytes when its form was discarded; `None` for the new character.
     text: Option<String>,
 }
@@ -1152,7 +1186,7 @@ impl crate::design::results::Kept for Dropped {
     type Owner = FormOf;
     const ENDS: crate::design::results::Ends = crate::design::results::Ends::UNDO_WHILE_FILES_MATCH;
     fn owner(&self) -> FormOf {
-        self.of
+        self.draft.of()
     }
 }
 
@@ -1165,6 +1199,16 @@ impl Draft {
     }
 }
 
+/// Guidance is separate from the last failed Save. A decision never survives a restart.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Prompt {
+    #[default]
+    None,
+    Stay,
+    Changed(String),
+    ConfirmDiscard(String),
+}
+
 /// The form open on the Party page.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Draft {
@@ -1175,6 +1219,8 @@ pub struct Draft {
     /// Why the last Save did not write. It ends at the next change or Save.
     #[serde(skip)]
     pub error: Option<String>,
+    #[serde(skip)]
+    pub prompt: Prompt,
     /// Why the class and level are shown but cannot change here ([`locked`]).
     pub locked: Option<String>,
 }
@@ -1182,6 +1228,52 @@ pub struct Draft {
 impl Draft {
     pub fn dirty(&self) -> bool {
         self.form != self.saved
+    }
+
+    /// The same advice applies on refocus and after Undo. An incomplete form
+    /// cannot be compared with the new note until the DM finishes that field.
+    fn changed_note(&self, path: &str, advice: &str) -> Prompt {
+        let words = match self.form.problem() {
+            Some(problem) => format!(
+                "{path} changed. {problem} Finish the form, then choose Discard and Undo discard to check your edits against the current note."
+            ),
+            None => format!("{path} changed. {advice}"),
+        };
+        Prompt::Changed(words)
+    }
+
+    /// Carry only the DM's edits to the reloaded form. If the same field changed
+    /// outside Splat, keep the old baseline so Save cannot replace that change.
+    fn restore(&mut self, mut prior: Draft) {
+        let fields = [Field::Name, Field::Level, Field::Class]
+            .into_iter()
+            .chain(STATS.map(|(_, field)| field));
+        for field in fields {
+            if prior.form.value(field) != prior.saved.value(field) {
+                self.form.set(field, prior.form.value(field));
+            }
+        }
+        if prior.form.guest != prior.saved.guest {
+            self.form.guest = prior.form.guest;
+        }
+        let (Some((_, _, old)), Some((_, path, now))) = (&prior.of, &self.of) else {
+            return;
+        };
+        if old == now {
+            return;
+        }
+        if let Ok(before) = in_place::targets(old, &prior.saved, &prior.form)
+            && let Ok(after) = in_place::targets(now, &self.saved, &self.form)
+            && before == after
+        {
+            return;
+        }
+        prior.error = None;
+        prior.prompt = prior.changed_note(
+            path,
+            "Splat cannot combine these changes safely. Copy your edits before discarding this draft.",
+        );
+        *self = prior;
     }
 }
 
@@ -1219,6 +1311,7 @@ impl ByHand {
             } else {
                 self.selected = draft.of.as_ref().map(|(id, ..)| *id);
                 self.form = Some(draft);
+                self.refresh_form();
             }
         }
         drafts.keep(KEY, self.form.as_ref().filter(|draft| draft.dirty()));
@@ -1257,17 +1350,47 @@ impl ByHand {
         self.read.set(read);
         // A discarded form's Undo stays only while its note holds what it held then.
         let members = &self.read.members;
-        self.dropped.disk_changed(|dropped| match dropped.of {
-            FormOf::New => true,
-            FormOf::Member(id) => members
-                .iter()
-                .any(|m| m.id == id && Some(&m.text) == dropped.text.as_ref()),
-        });
+        self.dropped
+            .disk_changed(|dropped| match dropped.draft.of() {
+                FormOf::New => true,
+                FormOf::Member(id) => members
+                    .iter()
+                    .any(|m| m.id == id && Some(&m.text) == dropped.text.as_ref()),
+            });
         if self
             .selected
             .is_some_and(|id| !self.members().iter().any(|m| m.id == id))
         {
             self.selected = None;
+        }
+        self.refresh_form();
+    }
+
+    /// Follow the member by id. A clean form follows its row immediately.
+    /// Only the DM can give up a changed form, even if its row disappeared.
+    fn refresh_form(&mut self) {
+        let Some(draft) = &mut self.form else { return };
+        let Some((id, path, text)) = &draft.of else {
+            return;
+        };
+        let current = self.read.members.iter().find(|m| m.id == *id);
+        self.selected = current.map(|m| m.id);
+        if current.is_some_and(|m| m.path == *path && m.text == *text) {
+            if !matches!(draft.prompt, Prompt::Stay) {
+                draft.prompt = Prompt::None;
+            }
+        } else if !draft.dirty() {
+            let id = *id;
+            self.select(id);
+        } else if current.is_some() {
+            draft.prompt = draft.changed_note(
+                path,
+                "Discard to see the current note. You can undo the discard.",
+            );
+        } else if !matches!(draft.prompt, Prompt::ConfirmDiscard(_)) {
+            draft.prompt = Prompt::Changed(format!(
+                "Check {path}. Splat needs one readable note for this character."
+            ));
         }
     }
 
@@ -1307,7 +1430,7 @@ impl ByHand {
     pub fn may_leave(&mut self) -> bool {
         match &mut self.form {
             Some(draft) if draft.dirty() => {
-                draft.error = Some(SAVE_OR_DISCARD.into());
+                draft.prompt = Prompt::Stay;
                 false
             }
             _ => true,
@@ -1328,13 +1451,13 @@ impl ByHand {
             saved: form.clone(),
             form,
             error: None,
+            prompt: Prompt::None,
             locked: None,
         });
     }
 
     /// Select a by-hand member, with its form open on what its note holds.
     pub fn select(&mut self, id: Uuid) {
-        self.selected = Some(id);
         self.form = self.member(id).and_then(|member| {
             let entry = Entry::parse(&member.path, &plain(&member.text)).ok()?;
             let form = Form::of(&entry);
@@ -1343,9 +1466,11 @@ impl ByHand {
                 saved: form.clone(),
                 form,
                 error: None,
+                prompt: Prompt::None,
                 locked: locked(&entry),
             })
         });
+        self.selected = self.form.as_ref().map(|_| id);
     }
 
     /// The DM typed `words` in a value of the open form.
@@ -1355,8 +1480,7 @@ impl ByHand {
                 return;
             }
             draft.form.set(field, words);
-            draft.error = None;
-            self.dropped.owner_changed(&draft.of());
+            self.edited();
         }
     }
 
@@ -1364,8 +1488,18 @@ impl ByHand {
     pub fn set_guest(&mut self, guest: bool) {
         if let Some(draft) = &mut self.form {
             draft.form.guest = guest;
+            self.edited();
+        }
+    }
+
+    fn edited(&mut self) {
+        if let Some(draft) = &mut self.form {
             draft.error = None;
+            draft.prompt = Prompt::None;
             self.dropped.owner_changed(&draft.of());
+            if !draft.dirty() {
+                self.refresh_form();
+            }
         }
     }
 
@@ -1373,24 +1507,49 @@ impl ByHand {
     /// program shows); a new member's form goes back to empty. The values it dropped stay for
     /// `Undo discard` ([`Dropped`]).
     pub fn discard(&mut self) {
-        let Some(draft) = self.form.take() else {
+        let Some(mut draft) = self.form.take() else {
             return;
         };
         self.reload();
         match &draft.of {
-            Some((id, ..)) => self.select(*id),
+            Some((id, path, _)) => {
+                self.select(*id);
+                if self.form.is_none() && draft.dirty() {
+                    let reason = if self.files_of(*id).len() > 1 {
+                        format!("Two notes hold {}.", draft.saved.name)
+                    } else {
+                        format!("Splat cannot read this character from {path}.")
+                    };
+                    draft.prompt = Prompt::ConfirmDiscard(format!(
+                        "{reason} Discard your edits? You cannot undo this."
+                    ));
+                    self.form = Some(draft);
+                    return;
+                }
+            }
             None => self.add(),
         }
-        let text = match &draft.of {
-            Some((id, ..)) => self.member(*id).map(|member| member.text.clone()),
-            None => None,
-        };
-        if draft.dirty() && self.form.is_some() {
-            self.dropped.record(Dropped {
-                of: draft.of(),
-                form: draft.form,
-                text,
-            });
+        if draft.dirty() {
+            let text = self
+                .form
+                .as_ref()
+                .and_then(|d| d.of.as_ref())
+                .map(|(_, _, text)| text.clone());
+            self.dropped.record(Dropped { draft, text });
+        }
+    }
+
+    /// Only the form that asked can lose its words. An edit cancels the question.
+    pub fn answer_discard(&mut self, owner: FormOf, discard: bool) {
+        let Some(draft) = &mut self.form else { return };
+        if draft.of() != owner || !matches!(draft.prompt, Prompt::ConfirmDiscard(_)) {
+            return;
+        }
+        if discard {
+            self.form = None;
+            self.selected = None;
+        } else {
+            draft.prompt = Prompt::None;
         }
     }
 
@@ -1417,15 +1576,13 @@ impl ByHand {
     /// `Undo discard` of the line `ticket` names: its values go back into their own form, while
     /// it is open. Another form's line is never undone here.
     pub fn undo_discard(&mut self, ticket: crate::design::results::Ticket) {
+        self.reload();
         let open = self.form.as_ref().map(Draft::of);
         let undone = self.dropped.undo_by(ticket, |dropped| {
-            (Some(dropped.of) == open)
-                .then(|| dropped.form.clone())
-                .ok_or(())
+            (Some(dropped.draft.of()) == open).then_some(()).ok_or(())
         });
-        if let (Ok((_, form)), Some(draft)) = (undone, &mut self.form) {
-            draft.form = form;
-            draft.error = None;
+        if let (Ok((dropped, ())), Some(draft)) = (undone, &mut self.form) {
+            draft.restore(dropped.draft);
         }
     }
 
@@ -1588,6 +1745,7 @@ impl ByHand {
         let Some(draft) = &mut self.form else {
             return;
         };
+        let prompt = std::mem::take(&mut draft.prompt);
         if let Some(reason) = disputed {
             draft.error = Some(reason);
             return;
@@ -1607,7 +1765,14 @@ impl ByHand {
                 reason = "a party member’s note, not a world note"
             )]
             let wrote = crate::library::write_note(&root, &path, baseline.as_deref(), &text);
-            wrote.map(|entry| entry.id)
+            match wrote {
+                Err(error) if error == crate::library::NOTE_CHANGED.as_str() => Err(match prompt {
+                    Prompt::Changed(words) => words,
+                    // The note changed after the folder read.
+                    _ => format!("{path} changed. Check the note before discarding your edits."),
+                }),
+                other => other.map(|entry| entry.id),
+            }
         });
         match written {
             Ok(id) => {
@@ -1814,6 +1979,44 @@ mod tests {
                 .replacen("name: Rogue #", "name: Ranger #", 1),
             "the class row keeps its subclass and comment"
         );
+
+        // Discard and Undo must protect the bytes Save replaces, even where the
+        // outside change is invisible in the form.
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("Characters/Ana.md");
+        std::fs::create_dir(file.parent().unwrap()).unwrap();
+        let mut overwritten = Vec::new();
+        for (field, typed, old, new) in [
+            (Field::Level, "6", "level: 3", "level: 4"),
+            (Field::Class, "", "subclass: Thief", "subclass: Scout"),
+            (
+                Field::Insight,
+                "",
+                "value: 11",
+                "value: 11\n>     unit: points",
+            ),
+        ] {
+            let outside = one.replacen(old, new, 1);
+            assert_ne!(one, outside, "{field:?} has an outside edit");
+            std::fs::write(&file, &one).unwrap();
+            let mut party = ByHand::default();
+            party.sync(Some((Uuid::new_v4(), root.path().to_path_buf())));
+            party.select(entry.id);
+            party.edit(field, typed);
+            std::fs::write(&file, &outside).unwrap();
+            party.discard();
+            let ticket = party.discarded().unwrap().ticket_for_caller_test();
+            party.undo_discard(ticket);
+            assert_eq!(party.form.as_ref().unwrap().form.value(field), typed);
+            party.save();
+            if std::fs::read_to_string(&file).unwrap() != outside
+                || !party.dirty()
+                || party.form.as_ref().unwrap().error.is_none()
+            {
+                overwritten.push(field);
+            }
+        }
+        assert!(overwritten.is_empty(), "lost conflict for {overwritten:?}");
     }
 
     #[test]
@@ -1934,6 +2137,15 @@ mod tests {
         party.select(ana);
         party.edit(Field::Level, "5");
         party.edit(Field::MaxHp, "30");
+        // The DM changed level and HP. A sync changed AC and the note's prose.
+        let file = root.path().join("Characters/Ana.md");
+        let outside = format!(
+            "{}\nA promise to Bex.\n",
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .replace("value: 15", "value: 17")
+        );
+        std::fs::write(&file, &outside).unwrap();
         party.discard();
         assert_eq!(level(&party), "2", "Discard puts the saved values back");
         let ticket = party
@@ -1948,6 +2160,61 @@ mod tests {
             "Undo puts A's values back"
         );
         assert!(party.discarded().is_none(), "the Undo is used");
+        assert_eq!(form.armor_class, "17", "Undo keeps the outside AC");
+        party.save();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            outside
+                .replace("level: 2", "level: 5")
+                .replace("value: 18", "value: 30"),
+            "Save writes only the two edits that Undo restored"
+        );
+        // The DM is still typing HP when a sync changes only the prose.
+        party.edit(Field::MaxHp, "3x");
+        let before = std::fs::read_to_string(&file).unwrap();
+        let latest = format!("{before}\nBex was here.\n");
+        std::fs::write(&file, &latest).unwrap();
+        party.discard();
+        party.undo_discard(party.discarded().unwrap().ticket_for_caller_test());
+        let draft = party.form.as_ref().unwrap();
+        assert_eq!(draft.form.max_hp, "3x");
+        assert_eq!(draft.of.as_ref().unwrap().2, before);
+        assert!(
+            matches!(&draft.prompt, Prompt::Changed(words)
+                if words.contains("Characters/Ana.md changed")
+                    && words.contains("Hit points must be a whole number from 1 to 9,999.")
+                    && words.contains("Discard and Undo discard")),
+            "name the unfinished field and how to retry: {:?}",
+            draft.prompt
+        );
+        party.edit(Field::MaxHp, "31");
+        party.save();
+        assert!(
+            party.dirty(),
+            "fixing the number alone cannot bypass the guard"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), latest);
+        party.discard();
+        party.undo_discard(party.discarded().unwrap().ticket_for_caller_test());
+        party.save();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            latest.replace("value: 30", "value: 31"),
+            "the retry keeps the outside prose"
+        );
+        // When both changed the same field, Undo must keep the original write guard.
+        party.edit(Field::Level, "6");
+        let conflict = std::fs::read_to_string(&file)
+            .unwrap()
+            .replace("level: 5", "level: 7");
+        std::fs::write(&file, &conflict).unwrap();
+        party.discard();
+        assert_eq!(level(&party), "7");
+        party.undo_discard(party.discarded().unwrap().ticket_for_caller_test());
+        assert_eq!(level(&party), "6");
+        party.save();
+        assert!(party.dirty() && party.form.as_ref().unwrap().error.is_some());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), conflict);
         // B's result is still there, in B's form only.
         party.discard();
         party.select(bex);
@@ -2078,5 +2345,33 @@ mod tests {
                 "both files stay"
             );
         }
+        // With no single readable note, one press cannot discard without Undo.
+        for fault in ["duplicate", "broken", "missing"] {
+            match fault {
+                "broken" => {
+                    std::fs::remove_file(&copy).unwrap();
+                    std::fs::write(&file, "---\nsplat_party: [\n").unwrap();
+                }
+                "missing" => std::fs::remove_file(&file).unwrap(),
+                _ => {}
+            }
+            party.discard();
+            assert_eq!(party.unsaved(), Some(FormOf::Member(id)), "{fault}");
+            assert!(party.discarded().is_none());
+            party.recover(&mut drafts);
+            drafts.restart();
+            party = ByHand::default();
+            party.sync(open());
+            party.recover(&mut drafts);
+            let draft = party.form.as_ref().expect("the draft survives a restart");
+            assert_eq!(draft.form.level, "4");
+            assert_eq!(draft.of.as_ref().unwrap().2, saved);
+        }
+        assert!(!file.exists() && !copy.exists());
+        std::fs::write(&file, &saved).unwrap();
+        party.discard();
+        assert!(!party.dirty());
+        party.undo_discard(party.discarded().unwrap().ticket_for_caller_test());
+        assert_eq!(party.form.as_ref().unwrap().form.level, "4");
     }
 }

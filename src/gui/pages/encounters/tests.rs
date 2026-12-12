@@ -353,9 +353,14 @@ fn encounter_list() {
     assert_eq!(
         (
             plans(&mut shell),
-            shell.bounds("Open Shrine of Cinders").is_some()
+            shell
+                .bounds("Open Shrine of Cinders · Encounters")
+                .is_some(),
+            shell
+                .bounds("Open Shrine of Cinders · Encounters/Shrine of Cinders again.md")
+                .is_some()
         ),
-        (Vec::<String>::new(), true),
+        (Vec::<String>::new(), true, true),
         "a name that two encounters share plans neither"
     );
     std::fs::remove_file(encounters.join("Shrine of Cinders again.md")).unwrap();
@@ -414,14 +419,66 @@ fn encounter_list() {
         shell.press("down");
         assert!(shown(&mut shell, notes) && !shown(&mut shell, paused_notes));
         shell.capture(&format!("encounter-build__01d-ready-loot__{w}x{h}"));
+        shell.expect_unclipped("id:ledger-edit");
         shell.click_starting("id:details-menu:Encounters/Shrine of Cinders");
+        shell.expect_no_target("Edit encounter", "Edit is already beside this menu");
+        shell.expect_unclipped("Duplicate");
+        shell.expect_unclipped("Remove");
         shell.capture(&format!("encounter-build__01e-ready-actions__{w}x{h}"));
+        shell.press("escape");
+        shell.click_starting("id:menu:Encounters/Shrine of Cinders");
+        shell.capture(&format!("encounter-build__01f-ledger-menu__{w}x{h}"));
+        ledger_menu_fits(&mut shell);
+        shell.press("escape");
+        shell.click_starting("Select Shrine of Cinders");
+        shell.press("shift-f10");
+        ledger_menu_fits(&mut shell);
         shell.press("escape");
         shell.scroll_into_view("Open 2× Veilglass Lantern in Lookup");
         shell.click("Open 2× Veilglass Lantern in Lookup");
         assert_eq!(
             shell.lookup_entry_name().as_deref(),
             Some("Veilglass Lantern")
+        );
+        if w == 960.0 {
+            shell.expect_no_target("column encounters_list_panel", "Lookup stacks the details");
+            shell.click_starting("id:menu:Encounters/Shrine of Cinders");
+            shell.capture("encounter-build__01g-stacked-menu__960x640");
+            ledger_menu_fits(&mut shell);
+            let right = shell
+                .expect_unclipped("Search encounters, groups and runs by name")
+                .right();
+            let ac = shell
+                .text_bounds(|text| text.replace('\u{200a}', "") == "AC")
+                .expect("the last stat heading in the details");
+            assert!(
+                ac.right() < right - crate::gui::theme::SCROLL_BAR_WIDTH,
+                "the last stat needs space before the scroll bar: {ac:?}, pane edge {right:?}"
+            );
+            shell.press("escape");
+            shell.click("Close Lookup");
+            let column = shell.expect_unclipped("column encounters_list_panel");
+            shell.drag(
+                point(column.right(), column.center().y),
+                point(column.left(), column.center().y),
+            );
+            let narrow = shell.expect_unclipped("column encounters_list_panel");
+            assert!(narrow.size.width < column.size.width);
+            shell.click_starting("id:menu:Encounters/Shrine of Cinders");
+            shell.capture("encounter-build__01h-narrow-menu__960x640");
+            ledger_menu_fits(&mut shell);
+        }
+    }
+}
+
+fn ledger_menu_fits(shell: &mut Shell) {
+    let search = shell.expect_unclipped("Search encounters, groups and runs by name");
+    let right = search.right() - crate::gui::theme::SCROLL_BAR_WIDTH;
+    for action in ["Edit encounter", "Duplicate", "Remove"] {
+        let item = shell.expect_unclipped(action);
+        assert!(
+            item.left() >= search.left() && item.right() <= right,
+            "{action} crosses the ledger's scroll lane or splitter: {item:?}, right edge {right:?}"
         );
     }
 }
@@ -650,14 +707,13 @@ fn a_new_encounter_is_built_saved_and_removed() {
         window.dispatch_event(crate::gui::harness::pointer::hover(add.center()), cx);
     });
     shell.wait(std::time::Duration::from_secs(1));
+    let preview = shell
+        .text_bounds(|words| words == "Fight after: XP 200 · Low")
+        .expect("the XP preview includes Cinder Wolf");
+    assert_eq!(shell.expect_unclipped("Add Cinder Wolf"), add);
     assert!(
-        shell.shows_text("Fight after: XP 200 · Low"),
-        "the preview includes the creature: {:?}",
-        shell
-            .texts()
-            .into_iter()
-            .filter(|(s, _)| s.contains("Fight after"))
-            .collect::<Vec<_>>()
+        preview.top() >= add.bottom() || preview.bottom() <= add.top(),
+        "the XP preview {preview:?} must clear Add {add:?}"
     );
     shell.capture("encounter-build__03a-xp-preview__1200x800");
     // Row 8: a result says its XP beside its CR, and the results can go by challenge rating,
@@ -821,6 +877,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
     let menu = shell.target_starting("id:menu:Encounters/Ashfall Crossing");
     shell.click(&menu);
     shell.capture("encounter-build__13-encounter-menu-remove__1200x800");
+    ledger_menu_fits(&mut shell);
     shell.click("Remove");
     let after = shell.read_app(|app| app.encounters.saved_names());
     assert!(
@@ -1130,6 +1187,36 @@ fn a_new_encounter_is_built_saved_and_removed() {
         saved,
         "a blocked Remove removes nothing"
     );
+
+    // Shared groups can join either encounter. Only the source owns Shrine Reserve.
+    let mut shell = Shell::new("encounter-build", Seed::OwnedGroups);
+    ready(&mut shell);
+    let group = shell
+        .campaign()
+        .path
+        .join("Encounter Groups/Shrine Reserve.md");
+    let original = std::fs::read(&group).unwrap();
+    duplicate(&mut shell);
+    reads_done(&mut shell);
+    assert!(shown(
+        &mut shell,
+        "Made Shrine of Cinders copy from Shrine of Cinders. One group stayed with the original."
+    ));
+    let groups = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            let page = &mut root.app.encounters;
+            assert_eq!(page.find_groups("Rival Team").unwrap().len(), 1);
+            page.owned_groups(&root.ctx).unwrap().count
+        })
+    };
+    assert_eq!(groups(&mut shell), 0);
+    shell.click("id:encounter-back");
+    ready(&mut shell);
+    shell.click("Undo copy encounter Shrine of Cinders copy");
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    assert_eq!(groups(&mut shell), 1);
+    assert_eq!(std::fs::read(group).unwrap(), original);
 }
 
 /// A roster row's menu moves, duplicates and removes it; Ctrl+S saves; Discard brings the
@@ -1608,6 +1695,23 @@ fn a_new_group_needs_a_creature() {
     shell.capture("encounter-groups__09-group-saved__1200x800");
 }
 
+/// Ordinary results fit beside Add, in one column just inside the scroll lane.
+fn compact_adds(shell: &mut Shell) {
+    let name = shell.expect_unclipped("Adult Black Dragon");
+    let add = shell.expect_unclipped("Add Adult Black Dragon");
+    let next = shell.expect_unclipped("Add Adult Blue Dragon");
+    let right = shell.expect_unclipped("Results").right() - crate::gui::theme::SCROLL_BAR_WIDTH;
+    assert!(
+        add.left() >= name.right() && add.top() < name.bottom(),
+        "Add {add:?} belongs beside the name {name:?}"
+    );
+    assert_eq!(add.left(), next.left(), "Add has one column");
+    assert!(
+        add.right() <= right && right - add.right() <= crate::gui::theme::S,
+        "Add ends just inside the scroll lane at {right:?}: {add:?}"
+    );
+}
+
 /// Both editors at the smallest window.
 #[test]
 fn the_editors_at_the_smallest_window() {
@@ -1616,15 +1720,7 @@ fn the_editors_at_the_smallest_window() {
     let edit = shell.target_starting("id:edit:Encounters/");
     shell.click(&edit);
     assert!(shell.encounter_editor_open());
-    // Too narrow for the facts and Add side by side: each Add is on its own line under its
-    // result's facts, never over them.
-    let name = shell.expect_bounds("Adult Black Dragon", "a result's name");
-    let add = shell.expect_bounds("Add Adult Black Dragon", "its Add");
-    assert!(
-        add.top()
-            >= name.bottom() + shell.read(|_| crate::gui::theme::Type::Small.line_px()) - px(0.5),
-        "Add at {add:?} is under the facts of the name at {name:?}"
-    );
+    compact_adds(&mut shell);
     shell.capture("encounter-build__09-saved-roster__960x640");
     let first = shell.target_starting("Increase How many of");
     let before = roster_difficulty(&mut shell);
@@ -1778,10 +1874,27 @@ fn the_editors_at_the_smallest_window() {
         );
         let text = splat::content::formats::fixture("Notes/Barrow.md", &fields, "").unwrap();
         crate::test_support::write_note_fixture(&campaign.path, "Notes/Barrow.md", None, &text).unwrap();
+        let fields = format!(
+            "splat_id: {}\nsplat_kind: world\nsplat_name: Aster\nsplat_world:\n  type: npc\n  creature: {{id: {}}}\n",
+            crate::hermetic::new_uuid(),
+            crate::hermetic::new_uuid()
+        );
+        let npc = "NPCs/Aster.md";
+        let text = splat_content::content::formats::fixture(npc, &fields, "").unwrap();
+        crate::test_support::write_note_fixture(&campaign.path, npc, None, &text).unwrap();
         let modules = app.campaigns.modules().to_vec();
         app.encounters.refresh_now(&campaign, &modules);
     });
     ready(&mut shell);
+    // Too narrow for the facts and Add side by side: each Add is on its own line under its
+    // result's facts, never over them.
+    let name = shell.expect_bounds("Adult Black Dragon", "a result's name");
+    let add = shell.expect_bounds("Add Adult Black Dragon", "its Add");
+    assert!(
+        add.top()
+            >= name.bottom() + shell.read(|_| crate::gui::theme::Type::Small.line_px()) - px(0.5),
+        "Add at {add:?} is under the facts of the name at {name:?}"
+    );
     shell.replace_in("Find a creature or party member", "barrow");
     let name = shell.expect_bounds(LONG, "the long name’s result");
     let picture = shell.screenshot();
@@ -1862,6 +1975,12 @@ fn the_editors_at_the_smallest_window() {
         empty,
         "the list draws its bar in its lane"
     );
+    // A missing stat block still has room for the blocked Add and the repair action together.
+    shell.replace_in("Find a creature or party member", "Aster");
+    let blocked = shell.expect_unclipped("Add Aster");
+    let repair = shell.expect_unclipped("Open in World");
+    assert!(blocked.right() <= repair.left() && blocked.center().y == repair.center().y);
+    shell.capture("encounter-build__09d-unavailable-npc__960x640");
     let mut shell = Shell::small("encounter-groups", Seed::Groups);
     ready(&mut shell);
     open_group(&mut shell, "Rival Team");
@@ -1874,6 +1993,16 @@ fn the_editors_at_the_smallest_window() {
     shell.settle();
     shell.expect_bounds("Hostile to the party: watch", "a custom side has a choice");
     shell.capture("encounter-groups__02a-hostile-side__960x640");
+    compact_adds(&mut shell);
+    let add = shell.expect_unclipped("Add Adult Black Dragon");
+    for _ in 0..20 {
+        shell.click_at(add.center());
+        assert_eq!(shell.expect_unclipped("Add Adult Black Dragon"), add);
+    }
+    assert_eq!(
+        shell.read_app(|app| app.encounters.group_members().unwrap().last().unwrap().1),
+        20
+    );
 
     // In a wide editor a result's cells as drawn fit beside its Add: a large HP widens its
     // cell, and the AC after it stays inside the facts, before Add, as does the package after
@@ -2022,6 +2151,36 @@ fn a_rows_changes_are_edited_in_its_form() {
     assert!(title.starts_with("Changes for "), "{title}");
     shell.expect_bounds("Done with changes", "the form shows its Done");
     shell.capture("run-overrides__03-slot-changes-open__1200x800");
+    // A creature's unsubmitted reward belongs to this row, even in the item picker.
+    let words = "one brass token";
+    let loot_field = shell.target_starting("id:loot-add:changes:");
+    shell.scroll_into_view(&loot_field);
+    shell.type_in(&loot_field, words);
+    shell.click_starting("id:loot-items:changes:");
+    shell = shell.reopen("run-overrides");
+    ready(&mut shell);
+    assert!(
+        shell.encounter_editor_open(),
+        "the creature's words revived the draft"
+    );
+    if !shell.has_target("Done with changes") {
+        shell.click(&change);
+    }
+    shell.scroll_into_view(&loot_field);
+    shell.click(&loot_field);
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some(words));
+    assert!(!shell.encounter_dirty(), "recovery left the row alone");
+    shell.click("Clear item");
+    assert!(shell.read_app(|app| app.encounters.plan_group_blocked().is_none()));
+    shell = shell.reopen("run-overrides");
+    ready(&mut shell);
+    assert!(
+        !shell.encounter_editor_open(),
+        "Clear left no pending draft"
+    );
+    open_encounter(&mut shell, crate::fixtures::RUN_ARENA);
+    shell.click(&change);
     // The open row's `Other…` side keeps the words typed one key at a time: one side, `night watch`,
     // and no side for each letter.
     other_side(&mut shell, "id:roster-side:", "night watch");
@@ -2229,7 +2388,9 @@ fn an_encounters_own_groups() {
     shell.capture("encounter-owned-groups__04b-group-finder__1200x800");
     shell.type_in("Find a group", "rival");
     let before = roster_len(&mut shell);
+    let before_xp = roster_difficulty(&mut shell);
     shell.click("Add Rival Team");
+    let starting_xp = roster_difficulty(&mut shell);
     let rows = roster_lines(&mut shell);
     assert_eq!(rows.len(), before + 2);
     assert_eq!(rows[before].0, "Rival Captain");
@@ -2268,11 +2429,73 @@ fn an_encounters_own_groups() {
     };
     assert_eq!(copied(&mut shell), Some(2));
     shell.capture("encounter-owned-groups__04c-for-later__1200x800");
+    assert!(shown(&mut shell, "Copied Rival Team for later."));
+    assert!(shown(&mut shell, "Added Rival Team to the roster."));
+    assert_eq!(roster_difficulty(&mut shell), starting_xp);
+    shell.replace_in("Read-aloud and notes", "A bell rings.");
+    shell.click("Undo copy Rival Team");
+    assert_eq!(copied(&mut shell), None);
+    assert_eq!(roster_lines(&mut shell), starting);
+    shell.click("Copy Rival Team for later");
+    shell.click("Undo add Rival Team to the roster");
+    assert_eq!(roster_len(&mut shell), before);
+    assert_eq!(roster_difficulty(&mut shell), before_xp);
+    assert_eq!(copied(&mut shell), Some(2));
+    let notes = shell.update(|root, _, _| {
+        root.app
+            .encounters
+            .roster_view(&root.ctx, &root.app.party, true)
+            .unwrap()
+            .notes
+    });
+    assert_eq!(notes, "A bell rings.");
+    shell.click("Add Rival Team");
+    assert_eq!(roster_lines(&mut shell), starting);
+    shell.replace_in("Group name: Rival Team", "Rival Scouts");
+    shell.expect_no_target("Undo copy Rival Team", "editing the copy ends its Undo");
+    shell.replace_in("Group name: Rival Scouts", "Rival Team");
+    // A shared group already has this name. The move has to leave its copy editable.
+    shell.click_through(&[
+        "More actions for Rival Team",
+        "Make available to any encounter",
+    ]);
+    assert_eq!(
+        copied(&mut shell),
+        Some(2),
+        "the conflicting group stays in view"
+    );
+    shell.scroll_into_view("Group name: Rival Team");
+    shell.expect_unclipped("Group name: Rival Team");
+    shell.click("Undo move Rival Team");
     shell.click("Save encounter");
     assert!(!shell.encounter_dirty());
     assert_eq!(copied(&mut shell), Some(2));
     assert_eq!(std::fs::read(file).unwrap(), original);
     shell.click("id:participant-creatures");
+    // Start from a fresh copy, separate from the rename check above.
+    let mut shell = Shell::new("encounter-owned-groups", Seed::OwnedGroups);
+    ready(&mut shell);
+    open_encounter(&mut shell, "Shrine of Cinders");
+    shell.click("id:participant-groups");
+    shell.type_in("Find a group", "rival");
+    shell.click("Copy Rival Team for later");
+    // A pending member edit belongs to the copy even before Add changes its note.
+    let member = shell.update(|root, _, _| {
+        root.app
+            .encounters
+            .owned_groups(&root.ctx)
+            .unwrap()
+            .cards
+            .iter()
+            .find(|card| card.name == "Rival Team")
+            .unwrap()
+            .index
+    });
+    shell.expect_bounds("Undo copy Rival Team", "the new copy still has Undo");
+    shell.click(&format!("id:member-edit-{member}-0"));
+    shell.type_in("Other effect", "A silver mark");
+    shell.expect_no_target("Undo copy Rival Team", "Undo cannot lose the typed effect");
+    assert_eq!(copied(&mut shell), Some(2));
     // The groups end the roster's column: a tall window shows them whole, so its presses land.
     let mut shell = Shell::sized("encounter-owned-groups", Seed::OwnedGroups, 1200.0, 1800.0);
     // Two encounters of one name in two folders, for Move to.
@@ -2317,9 +2540,41 @@ fn an_encounters_own_groups() {
         "a new group for the encounter"
     );
     shell.capture("encounter-owned-groups__05-new-group-in-the-encounter__1200x1800");
-    // The new group takes what the search adds.
-    shell.type_text("Ash Hounds");
+    // The card's picker and the menu change the same owner. Even a nameless, empty
+    // group remains editable, and neither move may take the next Add with it.
+    shell.press("backspace");
+    let belongs = shell.target_starting(&format!("id:group-belongs:Owned({before}):"));
+    shell.type_in(&belongs, "watch post");
+    shell.press("enter");
+    shell.expect_unclipped("Group name: ");
+    shell.type_in("Group name: ", "Ash Hounds");
+    shell.capture("encounter-owned-groups__05b-moving-group__1200x1800");
+    shell.click_through(&[
+        "More actions for Shrine Reserve",
+        "Make available to any encounter",
+    ]);
+    let roster = roster_len(&mut shell);
     shell.type_in("Find a creature or party member", "wolf");
+    shell.click_starting("id:add:");
+    assert_eq!(
+        roster_len(&mut shell),
+        roster + 1,
+        "Add goes to the roster after a move"
+    );
+    shell.click("Undo move group");
+    assert_eq!(count(&mut shell), before, "the other move stands");
+    shell.click("Undo move Shrine Reserve");
+    assert_eq!(count(&mut shell), before + 1);
+    assert_eq!(
+        roster_len(&mut shell),
+        roster + 1,
+        "Undo kept the unrelated addition"
+    );
+    shell.expect_unclipped("Group name: Ash Hounds");
+    shell.click_starting("Undo add ");
+    shell.click("Add creatures to Ash Hounds");
+    // The new group takes what the search adds.
+    shell.replace_in("Find a creature or party member", "wolf");
     let add = shell.target_starting("id:add:");
     let roster = roster_len(&mut shell);
     shell.click(&add);
@@ -2405,7 +2660,76 @@ fn an_encounters_own_groups() {
         before,
         "the group moved out of this encounter"
     );
+    shell.expect_bounds(
+        "Undo move Ash Hounds",
+        "a move to another encounter has Undo",
+    );
+    let folder = if second == north { "North" } else { "South" };
+    let destination = format!("Watch Post · Encounters/{folder}");
+    let message = format!("Ash Hounds moves to {destination} when you save.");
+    let selected = shell.update(|root, _, _| {
+        root.app
+            .encounters
+            .owned_groups(&root.ctx)?
+            .cards
+            .into_iter()
+            .find(|card| card.name == "Ash Hounds")
+            .map(|card| card.fields.belongs_words)
+    });
+    assert_eq!(
+        (shown(&mut shell, &message), selected),
+        (true, Some(destination)),
+        "the move and Belongs to keep the chosen folder"
+    );
+    let roster = roster_len(&mut shell);
+    shell.update_and_notify(|root| {
+        let app = &mut root.app;
+        let index = app.lookup.index().unwrap();
+        let at = index
+            .items
+            .iter()
+            .position(|item| item.entry.name == "Cinder Wolf")
+            .unwrap();
+        let file = index.entry_file(at).unwrap();
+        assert!(app.encounters.add_dropped(
+            splat_encounters_ui::encounters::model::Roster::Encounter,
+            &file
+        ));
+    });
+    shell.settle();
+    assert_eq!(
+        roster_len(&mut shell),
+        roster + 1,
+        "a drop goes to the roster after a move"
+    );
+    shell.click("Undo add Cinder Wolf");
+    // A moving group's form disappears on Save. Keep both pending fields until each
+    // is finished. The encounter's own pending reward stays with the encounter.
+    shell.click(&format!("id:member-edit-{before}-0"));
+    let field = shell.target_starting("id:loot-add:changes:");
+    shell.type_in(&field, "A copper key");
+    shell.press("ctrl-s");
+    shell.expect_bounds(
+        "Group name: Ash Hounds",
+        "Save waits for this member's loot",
+    );
+    shell.type_in("Other effect", "A silver mark");
+    shell.click(&field);
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("A copper key"));
+    shell.press("backspace");
     shell.click("Save encounter");
+    shell.expect_bounds("Group name: Ash Hounds", "Save waits for the other effect");
+    shell.click("Other effect");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("A silver mark"));
+    shell.press("backspace");
+    shell.click("Done with changes");
+    shell.type_in("Add loot to the encounter", "A separate reward");
+    shell.click("Add creatures to Ash Hounds");
+    shell.click("Save encounter");
+    shell.expect_no_target("Group name: Ash Hounds", "the move took effect");
+    shell.expect_no_target("Undo move Ash Hounds", "Save ended Undo");
     let saved = shell.read_app(|app| {
         let campaign = app.campaigns.active_campaign().unwrap();
         std::fs::read_dir(campaign.path.join("Encounter Groups"))
@@ -2420,6 +2744,35 @@ fn an_encounters_own_groups() {
         saved.contains(&second.to_string()),
         "the group belongs to the second Watch Post by its id: {saved}"
     );
+    // The saved ledger keeps the destination distinct even with another reward pending.
+    shell.update(|root, _, _| {
+        use splat_encounters_ui::encounters::{Story, model::Body};
+        let app = &mut root.app;
+        let story = Story {
+            events: app.timeline.run_events(),
+            sessions: &|| app.sessions.links(),
+            planned: app.sessions.planned(),
+            revision: None,
+        };
+        let body = app.encounters.ledger_data(&story);
+        let Body::Ledger(ledger) = body.as_ref() else {
+            panic!("the campaign has a ledger")
+        };
+        for side in ["North", "South"] {
+            let label = format!("Watch Post · Encounters/{side}");
+            assert!(
+                ledger.ready.iter().any(|row| row.name == label),
+                "missing {label}"
+            );
+        }
+        let owner = format!("For Watch Post · Encounters/{folder}");
+        assert!(
+            ledger.groups.iter().any(
+                |set| set.title == owner && set.rows.iter().any(|row| row.name == "Ash Hounds")
+            ),
+            "Ash Hounds belongs to {owner}"
+        );
+    });
     // Move to's picker at the smallest window: its layer stays clear of the window's edge.
     let mut shell = Shell::sized("encounter-owned-groups", Seed::OwnedGroups, 960.0, 1080.0);
     ready(&mut shell);
@@ -2501,6 +2854,23 @@ fn the_encounters_loot_list() {
     );
     open_encounter(&mut shell, crate::fixtures::RUN);
     let before = loot(&mut shell);
+    // A description can be the only unfinished work. It is still a description in
+    // Add item, at the default quantity, until Add as text or an explicit clear.
+    let words = "a key wrapped in blue thread";
+    shell.type_in("Add loot to the encounter", words);
+    shell.click("Add item to the encounter");
+    shell = shell.reopen("run-loot");
+    ready(&mut shell);
+    reads_done(&mut shell);
+    assert_eq!(
+        loot(&mut shell),
+        before,
+        "recovery does not submit the description"
+    );
+    shell.click("Add as text");
+    assert_eq!(loot(&mut shell).last().map(String::as_str), Some(words));
+    shell.click("Undo add loot");
+    shell.click("Back to participants");
     shell.click("Generate loot for the encounter");
     shell.type_in("Find a roll table", "gem");
     shell.click("Choose gems");
@@ -2567,6 +2937,148 @@ fn the_encounters_loot_list() {
     shell.capture("run-loot__06-loot-removed__1200x1400");
     shell.click("Undo remove loot");
     assert_eq!(loot(&mut shell), rolled, "Undo puts it back");
+    // Typing 25 sends two separate changes. Neither blur nor Save can accept its prefix.
+    let rolls = format!("Rolls on gems, the encounter loot line {}", rolled.len());
+    let items = format!("Quantity for the encounter loot line {}", rolled.len() - 1);
+    shell.replace_in(&rolls, "2");
+    shell.type_text("5");
+    shell.press("tab");
+    shell.replace_in(&items, "0");
+    shell.press("tab");
+    assert_eq!(loot(&mut shell), rolled);
+    assert!(shown(&mut shell, "Enter 1–20. Esc keeps 1."));
+    assert!(shown(&mut shell, "Enter 1–999999. Esc keeps 1."));
+    shell.capture("run-loot__08-invalid-counts__1200x1400");
+    shell.click("Save encounter");
+    let saved = std::fs::read_to_string(
+        shell
+            .campaign()
+            .path
+            .join(format!("Encounters/{}.md", crate::fixtures::RUN)),
+    )
+    .unwrap();
+    assert!(saved.contains("Roll gems") && !saved.contains("Roll 2× gems"));
+    shell = shell.reopen("run-loot");
+    ready(&mut shell);
+    reads_done(&mut shell);
+    shell.click(&rolls);
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("25"));
+    shell.click(&format!(
+        "More actions for the encounter loot line {}",
+        rolled.len() - 1
+    ));
+    shell.click("Remove");
+    let shifted = format!(
+        "Rolls on gems, the encounter loot line {}",
+        rolled.len() - 1
+    );
+    shell.click(&shifted);
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("25"));
+    shell.click("Undo remove loot");
+    shell.replace_in(&rolls, "20");
+    shell.press("tab");
+    assert_eq!(loot(&mut shell).last().unwrap(), "Roll 20× gems");
+    shell.click(&items);
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("0"));
+    shell.press("backspace tab");
+    assert!(shown(&mut shell, "Enter 1–999999. Esc keeps 1."));
+    shell.click(&items);
+    shell.press("escape");
+    assert!(!shown(&mut shell, "Enter 1–999999. Esc keeps 1."));
+    shell.replace_in(&rolls, "1");
+    shell.press("tab");
+    assert_eq!(loot(&mut shell), rolled);
+    // A replacement belongs to its row even across a pane change, another copy
+    // of the same roll, removal of the preceding row and recovery.
+    shell.click_starting("Roll gems now for the encounter loot line");
+    let gem = shell
+        .visible_words()
+        .find(|words| words.ends_with(" gp)"))
+        .expect("the rolled gem above the table");
+    shell.click("Back to participants");
+    shell.expect_unclipped("Review roll for the encounter");
+    shell.click("Add item to the encounter");
+    shell.type_in("Add loot to the encounter", "Roll gems");
+    shell.click("Add as text");
+    shell.click("Back to participants");
+    shell.click_starting("More actions for the encounter loot line 1");
+    shell.click("Remove");
+    assert_eq!(loot(&mut shell), ["Roll gems", "Roll gems"]);
+    shell = shell.reopen("run-loot");
+    ready(&mut shell);
+    reads_done(&mut shell);
+    shell.click("Review roll for the encounter");
+    shell.click("Replace roll");
+    assert_eq!(loot(&mut shell), [gem.as_str(), "Roll gems"]);
+    shell.click("Undo change loot");
+    assert_eq!(loot(&mut shell), ["Roll gems", "Roll gems"]);
+    shell.click("Back to participants");
+    // Removing the actual target must not retarget the preview to its twin.
+    shell.click("Roll gems now for the encounter loot line 1");
+    shell.click("Back to participants");
+    shell.click_starting("More actions for the encounter loot line 1");
+    shell.click("Remove");
+    shell.expect_no_target(
+        "Review roll for the encounter",
+        "the roll left with its row",
+    );
+    assert_eq!(loot(&mut shell), ["Roll gems"]);
+    // While a description is empty, its quantity lives only in the recovered edit.
+    // Expanding a different row, removing it and Undo must all follow the same edit.
+    shell.type_in("Add loot to the encounter", "2× silk scarves");
+    shell.press("enter");
+    shell.click("Roll gems now for the encounter loot line 1");
+    shell.click("Increase loot rolls");
+    shell.click("the encounter loot line 2");
+    shell.press("ctrl-a backspace");
+    shell = shell.reopen("run-loot");
+    ready(&mut shell);
+    reads_done(&mut shell);
+    assert_eq!(loot(&mut shell), ["Roll gems", ""]);
+    shell.click("Replace roll");
+    assert_eq!(loot(&mut shell).len(), 3);
+    shell.click("Quantity for the encounter loot line 3");
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("2"));
+    shell.click("Undo change loot");
+    shell.click("Back to participants");
+    shell.click("More actions for the encounter loot line 1");
+    shell.click("Remove");
+    assert_eq!(loot(&mut shell), [""]);
+    shell.click("Undo remove loot");
+    shell.click("More actions for the encounter loot line 2");
+    shell.click("Remove");
+    assert_eq!(loot(&mut shell), ["Roll gems"]);
+    shell.click("Undo remove loot");
+    shell.type_in("the encounter loot line 2", "silver bells");
+    assert_eq!(loot(&mut shell), ["Roll gems", "2× silver bells"]);
+    // A recovered blank description has no line on which to store the count.
+    shell.press("ctrl-a backspace");
+    shell = shell.reopen("run-loot");
+    ready(&mut shell);
+    reads_done(&mut shell);
+    assert_eq!(loot(&mut shell), ["Roll gems", ""]);
+    let quantity = "Quantity for the encounter loot line 2";
+    shell.replace_in(quantity, "4");
+    shell.click("Add loot to the encounter");
+    shell.click(quantity);
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("4"));
+    shell.press("ctrl-a");
+    shell.type_text("5000000");
+    shell.press("escape");
+    // Editing a different description must leave the blank row's quantity alone.
+    shell.type_in("Add loot to the encounter", "a scarf");
+    shell.press("enter");
+    shell.replace_in("the encounter loot line 3", "a blue scarf");
+    shell.type_in("the encounter loot line 2", "copper bells");
+    assert_eq!(
+        loot(&mut shell),
+        ["Roll gems", "4× copper bells", "a blue scarf"]
+    );
     // The arrow keys choose a suggestion: Down from the field takes the first, Down the next, Up
     // the one before; Enter adds the chosen one, not the words. The lines the suggestions add, top
     // to bottom: a table's roll, an item's link.
@@ -2701,6 +3213,7 @@ fn browse_loot_sources() {
                 "Choose gems",
                 "closing the picker restores the participant pane",
             );
+            compact_adds(&mut shell);
             shell.capture("encounter-build__09b-participants__1920x1080");
             shell.click_through(&["Filter creatures", "Habitat"]);
             shell.capture("encounter-build__09c-habitat__1920x1080");
@@ -2753,6 +3266,7 @@ fn browse_loot_sources() {
         );
         shell.click("Open Veilglass Lantern in Lookup");
         shell.capture(&format!("loot-sources__03-linked__{width}x{height}"));
+        shell.expect_unclipped("Review roll for the encounter");
         assert_eq!(
             shell.lookup_entry_name().as_deref(),
             Some("Veilglass Lantern"),
@@ -2766,8 +3280,19 @@ fn browse_loot_sources() {
         );
         // Adding an item did not accept the table preview. Keep that choice until Clear.
         assert!(shell.read_app(|app| app.encounters.plan_group_blocked().is_some()));
-        shell.click("Generate loot for the encounter");
+        shell.expect_unclipped("Review roll");
+        shell.click("Review roll for the encounter");
         shell.click_starting("id:loot-clear:encounter:");
+        shell.click("Choose a different roll table");
+        shell.click("Choose gems");
+        shell.click_starting("id:loot-clear:encounter:");
+        shell.click("Add item to the encounter");
+        shell.click("Increase loot quantity");
+        shell.click("Back to participants");
+        shell.expect_unclipped("Review item");
+        shell.click("Review item for the encounter");
+        shell.click("Clear item");
+        assert_eq!(loot(&mut shell), lines);
         shell.click("id:encounter-back");
         assert!(
             shell.read(|root| root.pages.encounters.loot.is_empty()),
@@ -2785,6 +3310,19 @@ fn browse_loot_sources() {
             "the old addition belongs to the previous draft",
         );
     }
+}
+
+fn expect_save_key(shell: &mut Shell, owner: &str) {
+    let button = shell.expect_unclipped(owner);
+    let hints: Vec<_> = shell
+        .texts()
+        .into_iter()
+        .filter(|(text, _)| text == "Ctrl+S")
+        .collect();
+    assert!(
+        matches!(hints.as_slice(), [(_, hint)] if button.contains(&hint.center())),
+        "only {owner} should show Ctrl+S: {hints:?}"
+    );
 }
 
 /// Every Markdown file under `folder`.
@@ -2856,6 +3394,7 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     );
     assert!(shell.bounds("Save creature").is_some());
     shell.capture("encounter-build__15-make-it-yours__1200x800");
+    expect_save_key(&mut shell, "Save creature");
     assert_eq!(
         shell.update(|root, _, _| root
             .app
@@ -2901,6 +3440,7 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
         shell.type_text(words);
     }
     shell.capture("encounter-build__15b-new-creature__1200x800");
+    expect_save_key(&mut shell, "Save creature");
     shell.click("Save creature");
     let refused =
         shell.update_app(|app| app.encounters.creature_view().and_then(|view| view.error));
@@ -2944,8 +3484,15 @@ fn a_creature_made_yours_is_edited_beside_the_roster() {
     shell.capture("encounter-build__15c-set-cr__1200x800");
     shell.click("Set the CR of Ash Wight");
     assert!(shell.read(|root| root.app.encounters.creature_open()));
+    expect_save_key(&mut shell, "Save encounter");
     shell.type_text("1/2");
-    shell.click("Save creature");
+    expect_save_key(&mut shell, "Save creature");
+    let encounter = shell.read_app(|app| campaign.join(app.encounters.draft_path().unwrap()));
+    let original = std::fs::read(&encounter).unwrap();
+    assert!(shell.encounter_dirty());
+    shell.press("ctrl-s");
+    assert!(shell.encounter_dirty(), "Ctrl+S saved only the creature");
+    assert_eq!(std::fs::read(encounter).unwrap(), original);
     let refused = shell.update_app(|app| {
         app.encounters
             .creature_view()
@@ -3304,6 +3851,16 @@ fn the_narrow_editor_takes_turns_and_a_dragged_width_is_kept() {
         "Find a creature or party member",
         "the Add tab shows the search",
     );
+    shell.click("New creature");
+    shell.type_text("Mist Cat");
+    expect_save_key(&mut shell, "Save creature");
+    shell.click_starting("Roster ");
+    assert!(
+        !shown(&mut shell, "Ctrl+S"),
+        "the roster cannot claim the creature's shortcut"
+    );
+    shell.click("This creature");
+    expect_save_key(&mut shell, "Save creature");
     let mut shell = Shell::new("column-resize", Seed::Campaign);
     ready(&mut shell);
     shell.update(|_, _, cx| {
@@ -3836,6 +4393,7 @@ fn list_formats_group() {
                 "the member warning links to its group file",
             );
         }
+        compact_adds(shell);
         list_capture(shell, size, "09-flagged-cell");
         // An unread row is an error. Repair the cell on disk, as the DM
         // can in a text editor, then open that member's changes in Splat.

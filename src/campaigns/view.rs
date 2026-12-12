@@ -79,10 +79,6 @@ impl Campaigns {
             data.active_campaign_id = data.campaigns.first().map(|c| c.id);
             data.active_campaign_id
         });
-        if opened.is_some() {
-            // Another campaign: a discarded details draft was the removed campaign's.
-            self.end_discard();
-        }
         let before = self
             .store
             .as_ref()
@@ -90,8 +86,6 @@ impl Campaigns {
             .map(<[u8]>::to_vec);
         match self.persist(data) {
             Ok(()) => {
-                // The result of registering a removed campaign ends with it, and its Undo.
-                self.results.owner_changed(&super::FormResult::Added);
                 let written = self
                     .store
                     .as_ref()
@@ -194,16 +188,10 @@ impl Campaigns {
         }
     }
 
-    /// `Add campaign` or `Save details`: true when a campaign was added. A failure is the list's
-    /// error.
-    pub fn commit_form(&mut self) -> bool {
-        let editing = self.editing.is_some();
-        match self.save_form() {
-            Ok(()) => !editing,
-            Err(error) => {
-                self.error = Some(error);
-                false
-            }
+    /// Report a failed Add or Save details in the campaign list.
+    pub fn commit_form(&mut self) {
+        if let Err(error) = self.save_form() {
+            self.error = Some(error);
         }
     }
 

@@ -1,5 +1,6 @@
 //! The outline and the live reader are views of the session draft. Only an explicit
 //! play action changes the session that receives notes and events.
+use crate::gui::kit::RowIds;
 use crate::gui::{
     SplatRoot, icons, kit,
     theme::{self, Density, L, S, Type, XS, colors},
@@ -25,6 +26,14 @@ pub(super) enum Pane {
     Previous(Uuid),
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum SectionSize {
+    Hidden,
+    #[default]
+    Compact,
+    Expanded,
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     chosen: Option<Scene>,
@@ -34,7 +43,7 @@ pub(crate) struct State {
     live_scroll: ScrollHandle,
     model: Option<Rc<Outline>>,
     pub(super) pane: Pane,
-    pub(super) collapsed: bool,
+    section_size: SectionSize,
     pub(crate) notes_origin: Option<gpui::FocusHandle>,
     error: Option<String>,
 }
@@ -50,6 +59,10 @@ impl State {
         if self.model.as_ref().is_none_or(|m| m.revision != s.revision) {
             self.error = None;
             let model = Outline::new(id, s);
+            let before = self
+                .model
+                .as_ref()
+                .and_then(|old| old.find(self.chosen.as_ref()));
             // Follow a rename through the editor's log. A deleted heading has no
             // place to follow. Moving a section keeps its name and subtree.
             if let Some(old) = &self.model
@@ -60,8 +73,8 @@ impl State {
                         continue;
                     };
                     let heading = &old.headings.as_slice()[at];
-                    if let Some(matches) = model.places.get(&heading.key) {
-                        if matches.len() == 1 && old.places[&heading.key].len() == 1 {
+                    if let Some(matches) = model.order.places.get(&heading.key) {
+                        if matches.len() == 1 && old.order.places[&heading.key].len() == 1 {
                             continue;
                         }
                         // A move or Undo can change the order of repeated headings.
@@ -91,6 +104,13 @@ impl State {
                     }
                 }
             }
+            // Position keys belong to this note. Undo can also move a heading
+            // without going through the outline buttons.
+            if self.model.as_ref().is_some_and(|old| old.session != id)
+                || before != model.find(self.chosen.as_ref())
+            {
+                self.outline.reset();
+            }
             self.model = Some(Rc::new(model));
         }
         self.model.as_ref().unwrap().clone()
@@ -102,13 +122,47 @@ enum Line {
     Link(String),
 }
 
+/// The outline and both heading menus number the same names in note order.
+pub(super) struct HeadingOrder {
+    places: HashMap<HeadingKey, Vec<usize>>,
+    occurrences: Vec<usize>,
+}
+
+impl HeadingOrder {
+    pub(super) fn new(headings: &Headings) -> Self {
+        let mut places = HashMap::<HeadingKey, Vec<usize>>::new();
+        let mut occurrences = Vec::with_capacity(headings.as_slice().len());
+        for (at, heading) in headings.iter().enumerate() {
+            let same = places.entry(heading.key.clone()).or_default();
+            occurrences.push(same.len());
+            same.push(at);
+        }
+        Self {
+            places,
+            occurrences,
+        }
+    }
+
+    pub(super) fn label(&self, at: usize, heading: &sessions::Heading) -> String {
+        let count = self.places[&heading.key].len();
+        if count == 1 {
+            return heading.words.clone();
+        }
+        format!(
+            "{} · {} of {count}",
+            heading.words,
+            self.occurrences[at] + 1
+        )
+    }
+}
+
 /// The outline belongs to the editor revision. Only visible links need a lookup.
 struct Outline {
     session: Uuid,
     revision: BodyRevision,
     rows: Vec<Line>,
     index: Rc<kit::RowIndex>,
-    places: HashMap<HeadingKey, Vec<usize>>,
+    order: HeadingOrder,
     earlier: Vec<Option<usize>>,
     words: Arc<str>,
     headings: Arc<Headings>,
@@ -117,8 +171,7 @@ impl Outline {
     fn new(session: Uuid, s: &Snapshot) -> Self {
         let h = s.headings();
         let mut rows = Vec::new();
-        let mut places = HashMap::<HeadingKey, Vec<usize>>::new();
-        let mut earlier = Vec::new();
+        let mut earlier = Vec::with_capacity(h.as_slice().len());
         let mut stack: Vec<usize> = Vec::new();
         let mut links = crate::world::visible_links(&s.words)
             .filter(|(_, _, name)| !name.starts_with("Timeline#"))
@@ -128,7 +181,6 @@ impl Outline {
             {
                 rows.push(Line::Link(name));
             }
-            places.entry(item.key.clone()).or_default().push(at);
             // Only the latest heading at each enclosing level can be a sibling.
             while stack
                 .last()
@@ -154,27 +206,32 @@ impl Outline {
             revision: s.revision,
             rows,
             index,
-            places,
+            order: HeadingOrder::new(&h),
+            earlier,
             words: s.words.clone(),
             headings: h,
-            earlier,
         }
     }
     fn section(&self, i: usize) -> &str {
         self.words[self.headings.as_slice()[i].lines.start..self.headings.section_end(i)].trim_end()
     }
     fn scene(&self, at: usize) -> Scene {
-        let name = self.headings.as_slice()[at].key.clone();
-        let occurrence = self.places[&name].binary_search(&at).unwrap();
         Scene {
             session: self.session,
-            name,
-            occurrence,
+            name: self.headings.as_slice()[at].key.clone(),
+            occurrence: self.order.occurrences[at],
         }
+    }
+    fn label(&self, at: usize) -> String {
+        self.order.label(at, &self.headings.as_slice()[at])
     }
     fn find(&self, scene: Option<&Scene>) -> Option<usize> {
         let scene = scene.filter(|s| s.session == self.session)?;
-        self.places.get(&scene.name)?.get(scene.occurrence).copied()
+        self.order
+            .places
+            .get(&scene.name)?
+            .get(scene.occurrence)
+            .copied()
     }
 }
 
@@ -260,6 +317,7 @@ fn change(
     let at = h.starting_at(start).unwrap();
     let model = state.outline(id, &s);
     state.chosen = Some(model.scene(at));
+    state.outline.reset();
     state.error = None;
     let range = h.as_slice()[at].text.clone();
     if sessions.gv_reading_note() {
@@ -288,6 +346,18 @@ fn choose(root: &mut SplatRoot, model: &Outline, at: usize, cx: &mut Context<Spl
     cx.notify();
 }
 
+/// The empty DM screen names a prepared session. Never follow a later change of destination.
+pub(crate) fn play_prepared(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) {
+    if root.app.sessions.gv_list_playing() != Some(id) {
+        return;
+    }
+    root.app.sessions.select(Some(id));
+    go(root, id, true, cx);
+    if root.app.sessions.gv_explicit_play() != Some(id) {
+        root.show_page(crate::Page::Sessions, cx);
+    }
+}
+
 fn go(root: &mut SplatRoot, id: Uuid, show: bool, cx: &mut Context<SplatRoot>) {
     if root.app.sessions.gv_selected() != Some(id) {
         return;
@@ -298,14 +368,8 @@ fn go(root: &mut SplatRoot, id: Uuid, show: bool, cx: &mut Context<SplatRoot>) {
         if !root.app.sessions.gv_start_play(id) {
             return;
         }
-        let scene = root.app.sessions.gv_note_snapshot().and_then(|s| {
-            let model = state.outline(id, &s);
-            model
-                .find(state.chosen.as_ref())
-                .or_else(|| (!model.headings.as_slice().is_empty()).then_some(0))
-                .map(|at| model.scene(at))
-        });
-        state.show(scene);
+        // The play bar chooses the starting section from the same outline as the menu.
+        state.show(None);
     }
     state.prep = Some(id);
     root.app.lookup.close();
@@ -331,11 +395,10 @@ pub(super) fn play_button(
     .density(Density::Read)
     .blocked(if sessions.gv_locked() {
         Some("Choose what to keep before playing.")
+    } else if returning || sessions.gv_list_playing() == Some(id) {
+        None
     } else {
-        (!returning
-            && (sessions.gv_open_run() || sessions.recording())
-            && sessions.gv_list_playing() != Some(id))
-        .then_some("Finish the fight or recording before switching sessions.")
+        sessions.play_lock()
     })
     .on_click(cx.listener(move |root, _, _, cx| go(root, id, false, cx)))
 }
@@ -358,7 +421,8 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         .child(kit::text(Type::Label, colors().muted, "Outline"))
         .child(div().flex_1())
         .child(
-            kit::Button::quiet("outline-add", "Scene")
+            kit::Button::quiet("outline-add", "Heading")
+                .hint("Insert a Markdown heading after this section")
                 .icon(icons::ADD)
                 .density(Density::Read)
                 .on_click(cx.listener(move |root, _, window, cx| {
@@ -446,7 +510,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                     .blocked(if root.app.screen.screen().is_err() {
                         Some("Fix DM screen.json before pinning.")
                     } else {
-                        (model.places[&h.as_slice()[at].key].len() != 1)
+                        (model.order.places[&h.as_slice()[at].key].len() != 1)
                             .then_some("Give this heading a unique name before pinning.")
                     })
                     .on_click(cx.listener(move |root, _, window, cx| {
@@ -495,8 +559,13 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
             }
         },
     )
-    .start_at(at.map(|j| format!("heading-{j}")))
     .rows(move |_| index.clone(), |_, _| Vec::new());
+    if keys.active(root).is_none()
+        && let Some(at) = at
+        && let Some(row) = model.index.row_of(&format!("heading-{at}"))
+    {
+        keys.set_active(root, row);
+    }
     let row_keys = keys.clone();
     let list = keys.fill(
         "outline-scroll",
@@ -512,7 +581,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                             Line::Heading(j) => {
                                 let item = &h.as_slice()[*j];
                                 (
-                                    item.words.clone(),
+                                    model.label(*j),
                                     S * f32::from(item.level.saturating_sub(1)),
                                     at == Some(*j),
                                     live == Some(*j),
@@ -608,11 +677,12 @@ pub(crate) fn play_bar(
     {
         let state = &mut root.pages.sessions.planner;
         let model = state.outline(id, &s);
+        if state.live.as_ref().is_none_or(|live| live.session != id) && !h.as_slice().is_empty() {
+            let start = model.find(state.chosen.as_ref()).unwrap_or(0);
+            state.show(Some(model.scene(start)));
+        }
         let at = model.find(state.live.as_ref());
-        let title = at.map_or_else(
-            || "Choose scene".to_string(),
-            |i| h.as_slice()[i].words.clone(),
-        );
+        let title = at.map_or_else(|| "Choose section".to_string(), |i| model.label(i));
         let mut menu = kit::MenuButton::new(
             "play-scenes",
             kit::Button::secondary("play-current", title)
@@ -627,17 +697,17 @@ pub(crate) fn play_bar(
                 .headings
                 .iter()
                 .enumerate()
-                .map(|(i, item)| {
+                .map(|(i, _)| {
                     let entity = entity.clone();
                     let scenes = scenes.clone();
-                    kit::MenuItem::keyed(format!("live-{i}"), item.words.clone()).on_click(
-                        move |_, _, cx| {
+                    kit::MenuItem::keyed(format!("live-{i}"), scenes.label(i))
+                        .checked(at == Some(i))
+                        .on_click(move |_, _, cx| {
                             let _ = entity.update(cx, |root, cx| {
                                 root.pages.sessions.planner.show(Some(scenes.scene(i)));
                                 cx.notify();
                             });
-                        },
-                    )
+                        })
                 })
                 .collect()
         });
@@ -645,18 +715,48 @@ pub(crate) fn play_bar(
             bar = bar.child(div().max_w(theme::LIST_MEASURE).child(menu));
         }
         if let Some(at) = at {
-            let folded = state.collapsed;
-            bar = bar.child(
-                kit::IconButton::new(
+            let size_button = |id: &'static str, icon: &'static str, label: &'static str, size| {
+                kit::IconButton::new(id, icon, label).on_click(kit::clicked(cx, move |root| {
+                    root.pages.sessions.planner.section_size = size;
+                }))
+            };
+            let height = window.viewport_size().height;
+            if state.section_size == SectionSize::Hidden {
+                bar = bar.child(size_button(
                     "live-fold",
-                    if folded { icons::DOWN } else { icons::UP },
-                    if folded { "Show scene" } else { "Hide scene" },
-                )
-                .on_click(kit::clicked(cx, move |root| {
-                    root.pages.sessions.planner.collapsed = !folded
-                })),
-            );
-            if !folded {
+                    icons::DOWN,
+                    "Show section",
+                    SectionSize::Compact,
+                ));
+            } else {
+                let (toggle, height) = match state.section_size {
+                    SectionSize::Expanded => (
+                        size_button(
+                            "live-size",
+                            icons::SUBTRACT,
+                            "Shrink section",
+                            SectionSize::Compact,
+                        ),
+                        height * 0.5,
+                    ),
+                    _ => (
+                        size_button(
+                            "live-size",
+                            icons::ADD,
+                            "Expand section",
+                            SectionSize::Expanded,
+                        ),
+                        (height * 0.22).min(Density::Read.row() * 8.0),
+                    ),
+                };
+                bar = bar
+                    .child(size_button(
+                        "live-fold",
+                        icons::UP,
+                        "Hide section",
+                        SectionSize::Hidden,
+                    ))
+                    .child(toggle);
                 let text = kit::markdown::Markdown::new(
                     ("live-section", id.as_u128() as u64),
                     s.words.clone(),
@@ -678,17 +778,14 @@ pub(crate) fn play_bar(
                         .live(&index, s.revision, at, model.section(at), cx)
                 });
                 scene = Some(
-                    div()
-                        .h((window.viewport_size().height * 0.22).min(Density::Read.row() * 8.0))
-                        .py(S)
-                        .child(kit::scroll::scroll_column_with(
-                            "live-reader",
-                            &state.live_scroll,
-                            kit::v_flex()
-                                .max_w(theme::READER_MEASURE)
-                                .children(reminder)
-                                .child(text),
-                        )),
+                    div().h(height).py(S).child(kit::scroll::scroll_column_with(
+                        "live-reader",
+                        &state.live_scroll,
+                        kit::v_flex()
+                            .max_w(theme::READER_MEASURE)
+                            .children(reminder)
+                            .child(text),
+                    )),
                 );
             }
         }
@@ -698,14 +795,12 @@ pub(crate) fn play_bar(
             kit::Button::quiet("play-end", "End play")
                 .density(Density::Read)
                 .hint("Return to prep and let the next new session become current")
-                .blocked(
-                    (root.app.sessions.gv_open_run() || root.app.sessions.recording())
-                        .then_some("Finish the fight or recording first."),
-                )
+                .blocked(root.app.sessions.play_lock())
                 .on_click(cx.listener(move |root, _, _, cx| {
-                    root.app.sessions.gv_end_play();
-                    root.pages.sessions.planner.show(None);
-                    root.show_page(crate::Page::Sessions, cx);
+                    if root.app.sessions.gv_end_play() {
+                        root.pages.sessions.planner.show(None);
+                        root.show_page(crate::Page::Sessions, cx);
+                    }
                 })),
         );
     }
@@ -716,21 +811,8 @@ pub(crate) fn play_bar(
             .selected(root.app.sessions.notes_open)
             .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx))),
     );
-    if let Some(run) = root.app.encounters.paused_run() {
-        let path = run.path.clone();
-        bar = bar.child(
-            kit::Button::secondary("play-resume", "Resume")
-                .icon(icons::RUN)
-                .density(Density::Read)
-                .on_click(cx.listener(move |root, _, _, cx| {
-                    if root.app.encounters.paused_run_count() > 1 {
-                        root.show_page(crate::Page::Encounters, cx);
-                    } else if let Some(active) = root.app.campaigns.active_campaign() {
-                        root.app.encounters.open_saved_run(&path, &active);
-                        cx.notify();
-                    }
-                })),
-        );
+    if let Some(resume) = super::super::screen::resume_button(root, false, cx) {
+        bar = bar.child(resume.density(Density::Read));
     }
     if root.app.sessions.recording() {
         bar = bar.child(

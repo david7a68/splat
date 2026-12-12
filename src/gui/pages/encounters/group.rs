@@ -12,7 +12,7 @@ use gpui::{
 };
 use splat_encounters_ui::encounters::model::{
     ANY_ENCOUNTER, BelongsDetail, BelongsMatches, BelongsRevision, ChangesOf, GroupAt, GroupFields,
-    GroupView, HeadAct, MemberAct, MemberRow, Roster,
+    GroupView, HeadAct, MemberAct, MemberRow, Roster, SaveTarget,
 };
 use uuid::Uuid;
 
@@ -62,6 +62,7 @@ pub(super) fn render(
     let add_width = super::editor::natural_add_width(content, window);
     let members_width = (content - add_width).clamp(PANEL_MIN_WIDTH, LIST_MEASURE);
     let head = head(
+        root,
         &view,
         if narrow { content } else { members_width },
         focus_name,
@@ -143,7 +144,13 @@ pub(super) fn render(
     )
 }
 
-fn head(view: &GroupView, column: gpui::Pixels, focus: bool, cx: &mut Context<SplatRoot>) -> Div {
+fn head(
+    root: &SplatRoot,
+    view: &GroupView,
+    column: gpui::Pixels,
+    focus: bool,
+    cx: &mut Context<SplatRoot>,
+) -> Div {
     let back = back_line(
         "group-back",
         view.back.word,
@@ -153,12 +160,12 @@ fn head(view: &GroupView, column: gpui::Pixels, focus: bool, cx: &mut Context<Sp
             page.group_head_act(ctx, active, campaigns.modules(), HeadAct::Back);
         }),
     );
-    let save = kit::Button::primary_when(view.save_primary, "group-save", "Save group")
-        .blocked(view.save_blocked.clone())
-        .key("Ctrl+S")
-        .on_click(on_page(cx, |page, ctx, active, campaigns| {
-            page.group_head_act(ctx, active, campaigns.modules(), HeadAct::Save);
-        }));
+    let save =
+        super::common::save_button(&root.app.encounters, SaveTarget::Group, view.save_primary)
+            .blocked(view.save_blocked.clone())
+            .on_click(on_page(cx, |page, ctx, active, campaigns| {
+                page.group_head_act(ctx, active, campaigns.modules(), HeadAct::Save);
+            }));
     let name = super::editor::head_name(column).child(
         kit::TextField::new(
             ElementId::Name(format!("group-name:{}", view.id).into()),
@@ -242,9 +249,7 @@ pub(super) fn fields(
                         kit::Pick::Row(id) => Some(id),
                         kit::Pick::Clear | kit::Pick::Create(_) => None,
                     };
-                    root.app
-                        .encounters
-                        .edit_group_at(at, |group| group.belongs(encounter));
+                    root.app.encounters.group_belongs_to(at, encounter);
                     cx.notify();
                     kit::Answer::Took
                 }),

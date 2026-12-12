@@ -57,7 +57,8 @@ pub struct RepairRow {
     /// The message's words (`ContentFault::Unreadable`): the file and, while closed, what is
     /// wrong.
     pub words: String,
-    pub open: bool,
+    /// The open editor's save row. A closed editor cannot take Ctrl+S.
+    pub state: Option<DraftState<'static>>,
     /// What is wrong, for the message (none while the editor is open).
     pub problem: Option<String>,
     /// The draft and the line Save's check marks.
@@ -205,8 +206,8 @@ pub struct Issues {
     pub shown: bool,
     /// Other errors, in their words.
     pub errors: Vec<String>,
-    /// Missing dependencies: their words, then each owner's repair (`Repair X`, its file).
-    pub missing: Vec<(String, Vec<(String, std::path::PathBuf)>)>,
+    /// Missing dependencies, with one repair per owner of the missing link.
+    pub missing: Vec<(String, Vec<(String, crate::requests::LibraryRepair)>)>,
     /// Campaign entries that need something gone, each a way to open it.
     pub affected: Vec<(Uuid, String)>,
 }
@@ -275,13 +276,23 @@ impl CampaignContent {
         &self,
         campaigns: &Campaigns,
         active: &Campaign,
+        missing_folder: bool,
     ) -> (Option<(String, Option<&'static str>)>, Option<String>) {
-        let error = self.error.as_ref().map(|error| {
+        let error = self.error.as_ref().and_then(|error| {
+            // The folder message already gives this exact read failure and both repairs.
+            if missing_folder
+                && *error
+                    == splat_content::file_fault::on_read(&active.path)(
+                        std::io::ErrorKind::NotFound.into(),
+                    )
+            {
+                return None;
+            }
             if error.contains(MISSING_CAMPAIGN) {
                 let (preview, action) = campaigns.campaign_write_preview(active);
-                (preview, Some(action))
+                Some((preview, Some(action)))
             } else {
-                (error.clone(), None)
+                Some((error.clone(), None))
             }
         });
         (error, self.reconcile.error.clone())
@@ -414,25 +425,23 @@ impl CampaignContent {
                 )
             })
             .collect();
+        // Count before separating missing dependencies from the other errors. A missing
+        // entry can be the only issue, and it still needs a way to open its repair.
+        if errors.is_empty() && flags.is_empty() {
+            return None;
+        }
         let shown = self.repairs.is_empty()
             && !missing_package(catalogue, document)
             && removal_of(&self.results, active.id).is_none_or(|removed| removed.users.none());
-        let heading = if affected.is_empty() {
-            crate::content_actions::content_issue_count(errors.len() + flags.len())
-        } else {
-            let gone = format!(
-                "{} need a creature that is gone",
-                crate::design::count(affected.len(), "encounter", "encounters")
-            );
-            if flags.is_empty() {
-                gone
-            } else {
-                format!(
-                    "{gone} · {}",
-                    crate::design::count(flags.len(), "Campaign.md issue", "Campaign.md issues")
-                )
-            }
-        };
+        let mut heading = crate::content_actions::content_issue_count(errors.len() + flags.len());
+        if !affected.is_empty() {
+            heading.push_str(" · ");
+            heading.push_str(&crate::design::count(
+                affected.len(),
+                "affected encounter",
+                "affected encounters",
+            ));
+        }
         let missing = closure
             .missing_dependencies
             .iter()
@@ -444,7 +453,13 @@ impl CampaignContent {
                         let path = catalogue.file_path_of(*id)?;
                         Some((
                             format!("Repair {}", catalogue.entries[id].entry.name),
-                            path.to_path_buf(),
+                            crate::requests::LibraryRepair {
+                                path: path.to_path_buf(),
+                                link: issue
+                                    .target
+                                    .clone()
+                                    .map(|target| (target, issue.message.clone())),
+                            },
                         ))
                     })
                     .collect();
@@ -861,6 +876,7 @@ impl CampaignContent {
     /// `open` says whose editor is open. While the editor is open, the message keeps the same
     /// words and the cause moves to the save row (round 25 FD1).
     pub fn repair_rows(&self, open: &dyn Fn(&str) -> bool) -> Vec<RepairRow> {
+        let owner = self.repair_owner(open);
         self.repairs
             .iter()
             .map(|repair| {
@@ -879,7 +895,8 @@ impl CampaignContent {
                 RepairRow {
                     path: repair.path.clone(),
                     words,
-                    open,
+                    state: open
+                        .then(|| Self::repair_state(repair, owner == Some(repair.path.as_str()))),
                     problem,
                     draft: repair.draft.as_str().to_owned(),
                     error_line: repair.error_line,
@@ -890,45 +907,31 @@ impl CampaignContent {
 
     /// The repair whose Save is the one primary on the screen: the active repair's, else the
     /// last open one with changes Save would write. None while an open run owns `Next turn`.
-    pub fn repair_owner(&self, open: &dyn Fn(&str) -> bool) -> Option<String> {
+    fn repair_owner(&self, open: &dyn Fn(&str) -> bool) -> Option<&str> {
         if self.run_open {
             return None;
         }
-        let changed: Vec<&str> = self
-            .repairs
-            .iter()
-            .filter(|repair| {
-                repair.dirty()
-                    && repair.refusal.is_none()
-                    && repair.failure.is_none()
-                    && open(&repair.path)
-            })
-            .map(|repair| repair.path.as_str())
-            .collect();
-        self.active_repair
-            .as_deref()
-            .filter(|path| changed.contains(path))
-            .or(changed.last().copied())
-            .map(str::to_owned)
+        let mut owner = None;
+        for repair in &self.repairs {
+            if open(&repair.path)
+                && repair.dirty()
+                && repair.refusal.is_none()
+                && repair.failure.is_none()
+            {
+                owner = Some(repair.path.as_str());
+                if owner == self.active_repair.as_deref() {
+                    break;
+                }
+            }
+        }
+        owner
     }
 
-    /// The save row's state of the repair at `path`: its word, Discard, the switch reason and
-    /// Save's lock and weight (`owner`: the repair that holds the primary).
-    pub fn repair_state(
-        &self,
-        path: &str,
-        owner: Option<&str>,
-    ) -> Option<crate::design::DraftState<'_>> {
-        use crate::design::save_row::{Changed, DraftOrigin, Primary};
-        let repair = self.repairs.iter().find(|repair| repair.path == path)?;
-        let mut state = crate::design::DraftState::new(
-            DraftOrigin::Saved, // a repair edits a file on disk
-            if repair.dirty() {
-                Changed::Yes
-            } else {
-                Changed::No
-            },
-            if owner == Some(path) {
+    fn repair_state(repair: &super::Repair, primary: bool) -> DraftState<'static> {
+        let mut state = DraftState::new(
+            DraftOrigin::Saved,
+            repair.dirty().into(),
+            if primary {
                 Primary::Draft
             } else {
                 Primary::Elsewhere
@@ -941,7 +944,7 @@ impl CampaignContent {
         if repair.failure.is_some() {
             state = state.not_saved();
         }
-        Some(state)
+        state
     }
 
     /// The repair at `path` became the one the DM works in (an edit, or the editor took the

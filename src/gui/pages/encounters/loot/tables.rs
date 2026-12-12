@@ -20,7 +20,7 @@ pub(super) struct Tables {
     page: usize,
     selected: Option<Selection>,
     // An existing deferred roll is replaced only when the DM accepts the preview
-    // or saves a different roll. Other edits to the list cancel this target.
+    // or saves a different roll. A change to this row cancels the target.
     pub replace: Option<(usize, String)>,
 }
 
@@ -66,6 +66,18 @@ impl Selection {
 impl Tables {
     pub(super) fn idle(&self) -> bool {
         self.replace.is_none() && self.selected.as_ref().is_none_or(|s| s.preview.is_none())
+    }
+
+    pub(super) fn target(&self, lines: &[String]) -> Option<usize> {
+        let (at, line) = self.replace.as_ref()?;
+        (lines.get(*at) == Some(line)).then_some(*at)
+    }
+
+    pub(super) fn finish(&mut self) {
+        self.replace = None;
+        if let Some(sel) = &mut self.selected {
+            sel.preview = None;
+        }
     }
 
     fn select(&mut self, table: &Table, count: u32) {
@@ -167,10 +179,7 @@ impl List {
                 };
                 let replace = state.tables.replace.as_ref().map(|(i, _)| *i);
                 if list.add(lines, state, rewards, replace) {
-                    state.tables.replace = None;
-                    if let Some(sel) = &mut state.tables.selected {
-                        sel.preview = None;
-                    }
+                    state.tables.finish();
                 }
             });
         }
@@ -241,32 +250,41 @@ impl List {
     ) -> Div {
         let tables = &state.tables;
         let mut panel = kit::v_flex().gap(XS);
+        let clear = (!tables.idle()).then(|| {
+            kit::Button::quiet(self.id("clear"), "Clear roll").on_click(kit::clicked(
+                cx,
+                self.update(|state| {
+                    state.tables.finish();
+                    state.reason = None;
+                }),
+            ))
+        });
         let Some(sel) = &tables.selected else {
+            let panel = panel.children(clear.map(|button| button.line_start()));
             if catalog.sources.tables.is_empty() {
                 return panel.child(kit::help(loot_editor::NO_TABLES));
             }
-            return self.pick(state, catalog, cx);
+            return panel.child(self.pick(state, catalog, cx));
         };
         let table = &sel.table;
+        let choose = kit::Button::secondary(
+            self.id("change-table"),
+            format!("{} · {}", table.key, table.dice),
+        )
+        .name("Choose a different roll table")
+        .icon_after(icons::DOWN)
+        .fit()
+        .on_click(kit::clicked(
+            cx,
+            self.update(|s| {
+                s.tables.selected = None;
+                s.tables.word.clear();
+                s.tables.page = 0;
+                s.reason = None;
+            }),
+        ));
         panel = panel
-            .child(
-                kit::Button::secondary(
-                    self.id("change-table"),
-                    format!("{} · {}", table.key, table.dice),
-                )
-                .name("Choose a different roll table")
-                .icon_after(icons::DOWN)
-                .fit()
-                .on_click(kit::clicked(
-                    cx,
-                    self.update(|s| {
-                        s.tables.selected = None;
-                        s.tables.word.clear();
-                        s.tables.page = 0;
-                        s.reason = None;
-                    }),
-                )),
-            )
+            .child(kit::h_flex().gap(S).child(choose).children(clear))
             .child(kit::secondary_text(table.path.clone()));
         if let Some(problem) = table.fault() {
             return panel.child(reason(problem));
@@ -349,29 +367,17 @@ impl List {
                 );
             }
             panel = panel.child(
-                kit::h_flex()
-                    .gap(S)
-                    .child(
-                        kit::Button::secondary(
-                            self.id("accept"),
-                            if tables.replace.is_some() {
-                                "Replace roll"
-                            } else {
-                                "Add to loot"
-                            },
-                        )
-                        .on_click(kit::clicked(cx, self.accept(false))),
+                kit::h_flex().gap(S).child(
+                    kit::Button::secondary(
+                        self.id("accept"),
+                        if tables.replace.is_some() {
+                            "Replace roll"
+                        } else {
+                            "Add to loot"
+                        },
                     )
-                    .child(
-                        kit::Button::quiet(self.id("clear"), "Clear").on_click(kit::clicked(
-                            cx,
-                            self.update(|state| {
-                                if let Some(sel) = &mut state.tables.selected {
-                                    sel.preview = None;
-                                }
-                            }),
-                        )),
-                    ),
+                    .on_click(kit::clicked(cx, self.accept(false))),
+                ),
             );
         }
         let start = page_start(sel.page, table.rows.len());

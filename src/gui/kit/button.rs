@@ -367,7 +367,7 @@ pub(super) fn action(
         // Keep the focus ring and the reason at full contrast.
         element
             .relative()
-            .child(super::tooltip::blocked_reason(reason))
+            .child(super::tooltip::anchored("blocked-reason", reason))
     } else {
         element.opacity(DISABLED_OPACITY)
     }

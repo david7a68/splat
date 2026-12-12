@@ -1,5 +1,5 @@
 //! The session list (`Sessions::list_pane`): a search over the notes, then one row per shown
-//! note, its title over its date and recording state, `Playing` on the current session's row.
+//! note, its title above its date and recording state. The event destination says Current or Playing.
 //! It waits while the open note's unsaved words need a choice.
 //!
 //! The list is a key list (`kit::Keys`): a frame makes only the rows in view, from the list's
@@ -120,6 +120,7 @@ fn row(
     row: crate::sessions::page::gpui_facade::ListRow,
     (keys, at): (&kit::Keys<SplatRoot>, usize),
     locked: bool,
+    playing: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -153,14 +154,18 @@ fn row(
             row.spoken.clone().unwrap_or_else(|| state.word.to_owned())
         );
     }
-    if row.playing {
+    if row.current {
+        let state = if playing { "Playing" } else { "Current" };
+        let label = if playing {
+            format!("{} {state}", icons::RUN)
+        } else {
+            state.to_owned()
+        };
         detail = detail
             .child(kit::text(Type::Small, c.muted, "·").flex_none())
-            .child(
-                kit::text::one_line(Type::Small, c.muted, format!("{} Playing", icons::RUN))
-                    .min_w_0(),
-            );
-        spoken.push_str(" · Playing");
+            .child(kit::text::one_line(Type::Small, c.muted, label).min_w_0());
+        spoken.push_str(" · ");
+        spoken.push_str(state);
     }
     let name = format!("{} · {spoken}", row.title);
     let id = row.id;
@@ -214,7 +219,8 @@ pub(super) fn render(
             .py(XS)
             .into_any_element()
     } else {
-        let playing = root.app.sessions.gv_list_playing();
+        let current = root.app.sessions.gv_list_playing();
+        let playing = root.app.sessions.gv_played().is_some();
         // The list's place in the window, for its search and by the session at its top: a
         // note that comes or goes keeps it. Asked for one or two rows on a quiet frame.
         let handle = root.pages.sessions.list_keys.scroll().clone();
@@ -236,8 +242,8 @@ pub(super) fn render(
                 move |root: &mut SplatRoot, range: std::ops::Range<usize>, _, cx| {
                     range
                         .filter_map(|at| {
-                            let shown = root.app.sessions.gv_list_row(&rows_model, at, playing)?;
-                            Some(row(shown, (&row_keys, at), locked, cx))
+                            let shown = root.app.sessions.gv_list_row(&rows_model, at, current)?;
+                            Some(row(shown, (&row_keys, at), locked, playing, cx))
                         })
                         .collect::<Vec<_>>()
                 },

@@ -15,14 +15,14 @@ use crate::gui::{SplatRoot, icons, kit};
 use crate::state_context::{Slot, StateContext};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, AppContext as _, Context, Div, ElementId, InteractiveElement, IntoElement,
+    ParentElement, Pixels, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use splat_encounters_ui::encounters::ResultSort;
 use splat_encounters_ui::encounters::model::DuplicateRepair;
 use splat_encounters_ui::encounters::model::{
     AddView, ChangesOf, EditorView, GroupAt, HeadAct, OwnedAct, PartyButton, ResultRow, Roster,
-    RosterAct, RosterRow, RosterView, UnusedCreature, encounter_loot_key,
+    RosterAct, RosterRow, RosterView, SaveTarget, UnusedCreature, encounter_loot_key,
 };
 
 /// What the search offers besides its results: creatures of unused packages (`Use it`) and the
@@ -81,6 +81,7 @@ pub(super) fn render(
             cx,
         );
     }
+    super::common::guard_group_choices(root);
     let Some(view) = root.app.encounters.editor_frame(&active) else {
         return div().into_any_element();
     };
@@ -114,7 +115,7 @@ pub(super) fn render(
     let narrow = content < NARROW;
     let add_width = add_width(content, window, cx);
     let roster_width = (content - add_width).clamp(PANEL_MIN_WIDTH, LIST_MEASURE);
-    let head = head(&view, (roster_width, content, narrow), focus_name, cx);
+    let head = head(root, &view, (roster_width, content, narrow), focus_name, cx);
     let body: AnyElement = match (roster, add, view.reading) {
         (Some(roster), Some(add), false) => {
             super::common::scroll_owner(root, false, view.draft.as_u128());
@@ -138,7 +139,7 @@ pub(super) fn render(
             let roster_pane =
                 roster_drop("encounter-roster-drop", Roster::Encounter, roster_pane, cx);
             let side: AnyElement = match (&creature, picker) {
-                (Some(creature), _) => super::creature::pane(creature, cx),
+                (Some(creature), _) => super::creature::pane(root, creature, cx),
                 (_, Some(picker)) => picker.into_any_element(),
                 (None, None) => {
                     let room = if narrow { content } else { add_width - M };
@@ -308,6 +309,7 @@ pub(super) fn button_width(window: &mut Window, words: &str) -> Pixels {
 
 /// The toolbar, title with save state, and any note about the run.
 fn head(
+    root: &SplatRoot,
     view: &EditorView,
     (roster_width, content, narrow): (Pixels, Pixels, bool),
     focus: bool,
@@ -323,12 +325,15 @@ fn head(
             page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Back);
         }),
     );
-    let save = kit::Button::primary_when(view.save_primary, "encounter-save", "Save encounter")
-        .blocked(view.save_blocked.clone())
-        .key("Ctrl+S")
-        .on_click(on_page(cx, |page, ctx, active, campaigns| {
-            page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Save);
-        }));
+    let save = super::common::save_button(
+        &root.app.encounters,
+        SaveTarget::Encounter,
+        view.save_primary,
+    )
+    .blocked(view.save_blocked.clone())
+    .on_click(on_page(cx, |page, ctx, active, campaigns| {
+        page.editor_head_act(ctx, active, campaigns.modules(), HeadAct::Save);
+    }));
     let start = kit::Button::primary_when(view.start_primary, "encounter-start", view.start_word)
         .icon(icons::RUN)
         .blocked(view.start_blocked.clone())
@@ -672,7 +677,11 @@ fn owned_groups(
     if !owned.cards.is_empty() {
         block = block.child(kit::gap(XS));
     }
-    for card in owned.cards {
+    let moving = owned.cards.len() - owned.count;
+    for (position, card) in owned.cards.into_iter().enumerate() {
+        if position == owned.count {
+            block = block.child(kit::group_heading("Moving on save", moving, false));
+        }
         let index = card.index;
         let at = GroupAt::Owned(index);
         // Move to: the card's own Belongs to picker, which searches the campaign's encounters
@@ -687,7 +696,7 @@ fn owned_groups(
             kit::MenuItem::new("Make available to any encounter").on_click(owned_act(
                 cx,
                 index,
-                OwnedAct::AnyEncounter,
+                OwnedAct::Move(None),
             )),
         );
         items.push(
@@ -1044,7 +1053,7 @@ fn roster_row(
     );
     let action: AnyElement = match &row.repair {
         Some((label, path)) => {
-            let path = path.clone();
+            let repair = crate::requests::LibraryRepair::file(path.clone());
             kit::Button::quiet(
                 ElementId::Name(format!("roster-repair:{key}").into()),
                 *label,
@@ -1052,7 +1061,7 @@ fn roster_row(
             .density(Density::Read)
             .on_click(kit::clicked(cx, move |root| {
                 root.ctx
-                    .set(crate::requests::OPEN_LIBRARY_REPAIR, path.clone());
+                    .set(crate::requests::OPEN_LIBRARY_REPAIR, repair.clone());
             }))
             .into_any_element()
         }
@@ -1396,7 +1405,7 @@ pub(super) fn search(
     )
 }
 
-/// Align the actions after the widest facts. Wrap below the facts when both cannot fit.
+/// Align Add at the right edge. Wrap below the facts when both cannot fit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ResultColumns {
     /// Space up to the action column, or the whole room when the actions wrap.
@@ -1485,24 +1494,25 @@ pub(super) fn results_columns(
             width
         }
     };
-    // The widest action: `Add`, blocked, with the quiet `Open in World` beside it
-    // (`creature_actions_width`), so a row whose action changes keeps the column where it was.
-    let action = button_width(window, "Add")
-        + S
-        + kit::measure::width(window, Type::Strong, "Open in World")
-        + S * 2.0;
-    // The results keep the scroll bar's lane whether or not the bar shows.
-    let room = room - crate::gui::theme::SCROLL_BAR_WIDTH;
-    if widest + L + action > room + px(0.5) {
-        ResultColumns {
-            facts: room.max(px(0.0)),
-            wrapped: true,
-        }
+    // Adding a named NPC changes Add to In roster. Keep room for either, but reserve
+    // the repair button only while the ranking includes an unavailable NPC.
+    let button = button_width(window, "Add");
+    let action = if add.has_unavailable {
+        button + S + kit::measure::width(window, Type::Strong, "Open in World") + S * 2.0
     } else {
-        ResultColumns {
-            facts: widest,
-            wrapped: false,
-        }
+        button.max(
+            kit::measure::icon_width(window, Type::Small, icons::OK)
+                + XS
+                + kit::measure::width(window, Type::Small, "In roster"),
+        )
+    };
+    // The list keeps its focus border and scroll lane even while neither shows.
+    let room = room - crate::gui::theme::SCROLL_BAR_WIDTH - crate::gui::theme::FOCUS_WIDTH * 2.0;
+    let facts = room - L - action;
+    let wrapped = widest > facts + px(0.5);
+    ResultColumns {
+        facts: if wrapped { room.max(px(0.0)) } else { facts },
+        wrapped,
     }
 }
 
@@ -1766,9 +1776,25 @@ fn result_id(result: &ResultRow) -> String {
     format!("{}:{}", result.id, result.party)
 }
 
+/// Keep the delayed tooltip clear of Add and the buttons in the rows above and below it.
+struct FightPreview {
+    add: gpui::Bounds<Pixels>,
+    words: gpui::SharedString,
+}
+
+impl gpui::Render for FightPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui::anchored()
+            .anchor(gpui::Anchor::TopRight)
+            .attach(self.add, gpui::Anchor::BottomLeft)
+            .offset(gpui::point(-XS, XS))
+            .child(kit::tooltip::tip_box(self.words.clone()))
+    }
+}
+
 /// One result: its name (it opens the entry in Lookup) and stats, or why it cannot be added,
-/// then Add (with `Open in World` when it cannot), or `In roster`. The action starts `L` after
-/// the widest facts, or on a line of its own under the facts when the columns wrap.
+/// then Add (with `Open in World` when it cannot), or `In roster`. All Add buttons line up,
+/// including when the actions wrap under the facts.
 fn result_row(
     row: &ResultRow,
     (status, columns, roster): (bool, ResultColumns, Roster),
@@ -1827,16 +1853,27 @@ fn result_row(
                 roster == Roster::Encounter && !party && row.unavailable.is_none(),
                 |button| {
                     let root = cx.weak_entity();
-                    button.tooltip(move |window, cx| {
-                        let words = root
-                            .upgrade()
-                            .and_then(|root| root.read(cx).app.encounters.starting_fight_after(id))
-                            .map_or_else(
-                                || "Add to group".to_owned(),
-                                |after| format!("Fight after: {after}"),
-                            );
-                        kit::tooltip::tip(words.into())(window, cx)
-                    })
+                    let bounds = std::rc::Rc::new(std::cell::Cell::default());
+                    let measured = bounds.clone();
+                    button
+                        .relative()
+                        .child(kit::on_prepaint(move |add, _, _| measured.set(add)))
+                        .tooltip(move |_, cx| {
+                            let words = root
+                                .upgrade()
+                                .and_then(|root| {
+                                    root.read(cx).app.encounters.starting_fight_after(id)
+                                })
+                                .map_or_else(
+                                    || "Add to group".to_owned(),
+                                    |after| format!("Fight after: {after}"),
+                                );
+                            cx.new(|_| FightPreview {
+                                add: bounds.get(),
+                                words: words.into(),
+                            })
+                            .into()
+                        })
                 },
             );
         let mut action = kit::h_flex().gap(S).child(add);
@@ -1897,6 +1934,8 @@ fn result_row(
             .flex_row()
             .items_center()
             .gap(L)
+            // The repair slot, when present, follows Add even on rows that leave it empty.
+            .when(!status, |row| row.justify_between())
             .child(facts)
             .child(div().flex_none().child(action))
             .into_any_element()

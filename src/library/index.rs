@@ -29,7 +29,7 @@ use crate::matching::Postings;
 use crate::matching::{SearchIndex, Typed};
 use splat::content::creature_filter::{Choices, Counts, Facets, FactIndex, Filter, Query};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -239,6 +239,9 @@ pub struct LibraryIndex {
 /// start. Only [`LibraryIndex::find`] makes one.
 pub struct Found {
     notes: Arc<[u32]>,
+    /// Hits found only in the body. Read each visible passage once per search.
+    excerpts: HashMap<usize, OnceLock<Option<String>>>,
+    terms: Vec<String>,
     typo_from: usize,
     /// Each note's row, sorted by note: `row_of` in O(log n). None: the notes are in the list's
     /// order, so a note's row is found by its rank.
@@ -256,6 +259,21 @@ impl Found {
 
     pub fn is_empty(&self) -> bool {
         self.notes.is_empty()
+    }
+
+    /// The same visible words as Lookup, shortened to fit a list row.
+    pub fn excerpt(&self, at: usize, note: &Note) -> Option<&str> {
+        self.excerpts
+            .get(&at)?
+            .get_or_init(|| {
+                let entry = note.entry.as_ref()?;
+                let reading = entry.reading().ok().flatten();
+                let words =
+                    crate::lookup::Item::entry_match_line(entry, reading.as_ref(), &self.terms)?;
+                let hit = crate::matching::first_found(&words, &self.terms)?;
+                Some(crate::matching::cut_around(&words, hit.start, 42))
+            })
+            .as_deref()
     }
 
     /// The note on row `row`.
@@ -743,6 +761,8 @@ impl LibraryIndex {
             return Found {
                 typo_from: place.len(),
                 notes: place,
+                excerpts: HashMap::new(),
+                terms: Vec::new(),
                 rows: None,
                 rank: Arc::clone(&self.rank),
                 revision: self.revision,
@@ -796,12 +816,13 @@ impl LibraryIndex {
             .collect();
         // The text index already ranked these rows. Even for a common word,
         // applying the scope and facts needs no further reads of the notes.
+        let mut excerpts = HashMap::new();
         found.extend(bodies.into_iter().filter_map(|(i, rank)| {
-            (kept(i) && parsed.accepts_facts(facets[i].as_ref())).then_some((
-                rank,
-                self.places[i].origin,
-                number(i),
-            ))
+            if !kept(i) || !parsed.accepts_facts(facets[i].as_ref()) {
+                return None;
+            }
+            excerpts.insert(i, OnceLock::new());
+            Some((rank, self.places[i].origin, number(i)))
         }));
         let row = |at: u32| self.rank[at as usize];
         if parsed.words.is_empty() {
@@ -827,6 +848,8 @@ impl LibraryIndex {
         rows.sort_unstable();
         Found {
             notes: notes.into(),
+            excerpts,
+            terms: crate::matching::search_terms(&parsed.words, false),
             typo_from,
             rows: Some(rows),
             rank: Arc::clone(&self.rank),

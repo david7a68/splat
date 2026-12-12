@@ -916,6 +916,9 @@ struct Draft {
     /// The groups that belong to this encounter. They are built here and saved with it.
     groups: Vec<GroupDraft>,
     deleted_groups: Vec<GroupDraft>,
+    /// A member form that would disappear when Save moves its group.
+    #[serde(skip)]
+    pending_move: Option<String>,
     /// Whether those groups have been read. A new encounter has none to read.
     groups_read: bool,
     /// The group that takes what the search adds, by its path. With none, the roster does.
@@ -978,6 +981,7 @@ impl Draft {
             flags: Vec::new(),
             groups: Vec::new(),
             deleted_groups: Vec::new(),
+            pending_move: None,
             groups_read: true,
             add_to: None,
             focus_group: None,
@@ -1029,6 +1033,7 @@ impl Draft {
             flags: entry.flags.clone(),
             groups: Vec::new(),
             deleted_groups: Vec::new(),
+            pending_move: None,
             groups_read: false,
             add_to: None,
             focus_group: None,
@@ -1110,28 +1115,34 @@ impl Draft {
                     .unwrap_or((*index).min(roster.len()));
                 roster.insert(at, (**slot).clone());
             }
-            DraftUndo::RemovedGroup {
-                index,
-                group,
-                delete,
-            } => self.undo_removed_group(*index, group, *delete),
+            DraftUndo::CopiedGroup { key, .. } => {
+                if let Some(at) = self.groups.iter().position(|g| g.results_key() == *key) {
+                    let group = self.groups.remove(at);
+                    self.add_to.take_if(|path| path.as_str() == group.path());
+                    self.focus_group
+                        .take_if(|path| path.as_str() == group.path());
+                }
+            }
+            DraftUndo::RemovedGroup { index, group } => self.undo_removed_group(*index, group),
+            DraftUndo::MovedGroup { key, from, .. } => {
+                if let Some(group) = self
+                    .groups
+                    .iter_mut()
+                    .find(|group| group.results_key() == *key)
+                {
+                    group.set_owner(from.clone());
+                }
+            }
         }
     }
     /// Undo a group's removal: it comes back in its place, with its draft.
-    fn undo_removed_group(&mut self, index: usize, removed: &GroupDraft, delete: bool) {
-        let path = removed.path().to_owned();
-        if let Some(group) = self.groups.iter_mut().find(|group| group.path() == path) {
-            // A move changed only who owns the group: Undo gives that back, and the group
-            // keeps its members, edits and member results made since.
-            group.take_owner_from(removed);
-            return;
-        }
+    fn undo_removed_group(&mut self, index: usize, removed: &GroupDraft) {
         // A deleted group comes back as it was deleted; a group whose file went comes back from
         // the copy kept with its result.
         let back = self
             .deleted_groups
             .iter()
-            .position(|group| delete && group.path() == path)
+            .position(|group| group.results_key() == removed.results_key())
             .map_or_else(|| removed.clone(), |at| self.deleted_groups.remove(at));
         let at = index.min(self.groups.len());
         self.groups.insert(at, back);
@@ -1265,6 +1276,9 @@ impl Draft {
     }
     /// Write the draft: `Refused` when its check against a read made now finds a fault.
     fn save(&mut self, campaign: &Campaign, modules: &[Module]) -> Result<(), ActFault> {
+        if let Some(reason) = &self.pending_move {
+            return Err(reason.clone().into());
+        }
         self.recovery.check(
             &campaign.path,
             &mut self.path,
@@ -1369,6 +1383,9 @@ impl Draft {
         // A group the DM gave to another encounter is no longer this one's.
         let id = self.id;
         self.groups.retain(|group| group.belongs_to(id));
+        if !self.adds_to_group() {
+            self.add_to = None;
+        }
         self.drop_refusal = None;
         self.added_sides.clear();
         self.new_results.clear();
@@ -3295,14 +3312,13 @@ thread_local! {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DraftResult {
     Added,
-    RemovedGroup,
+    Group,
     Replacement,
     RemovedRow,
 }
 
 /// Whose editor result it is: the campaign, the encounter draft's content (`results_key`), its
-/// kind, and for a removed roster row the row's own key (`Slot::key`). So a draft has one
-/// result of each kind, but one per removed row: removing another row keeps a row's Undo.
+/// kind, and the affected row or group. A move of another group keeps this group's Undo.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct EditorOwner {
     root: std::path::PathBuf,
@@ -3330,12 +3346,23 @@ enum DraftUndo {
         name: String,
         rows: Vec<Slot>,
     },
-    /// A group detached from this draft (FB7), until the next save: its place, the group, and
-    /// whether it is deleted (a move keeps it in the draft, owned by no encounter).
+    CopiedGroup {
+        key: Uuid,
+        name: String,
+        untouched: std::sync::Weak<()>,
+    },
+    /// A group deleted here or lost from disk.
     RemovedGroup {
         index: usize,
         group: Box<GroupDraft>,
-        delete: bool,
+    },
+    /// A move leaves the group editable. Undo restores just its previous owner.
+    MovedGroup {
+        key: Uuid,
+        watch: results_key::KeyWatch,
+        name: String,
+        from: Option<EntryRef>,
+        destination: String,
     },
     /// The replacement of missing roster rows (FA2): the roster before and after, and its words.
     Replacement {
@@ -3362,7 +3389,9 @@ impl DraftUndo {
     fn kind(&self) -> DraftResult {
         match self {
             Self::Added { .. } => DraftResult::Added,
-            Self::RemovedGroup { .. } => DraftResult::RemovedGroup,
+            Self::CopiedGroup { .. } | Self::RemovedGroup { .. } | Self::MovedGroup { .. } => {
+                DraftResult::Group
+            }
             Self::Replacement { .. } => DraftResult::Replacement,
             Self::RemovedRow { .. } => DraftResult::RemovedRow,
         }
@@ -3372,7 +3401,9 @@ impl DraftUndo {
         match self {
             Self::Added { rows, .. } => Some(rows[0].key.clone()),
             Self::RemovedRow { slot, .. } => Some(slot.key.clone()),
-            Self::RemovedGroup { .. } | Self::Replacement { .. } => None,
+            Self::RemovedGroup { group, .. } => Some(group.results_key().to_string()),
+            Self::CopiedGroup { key, .. } | Self::MovedGroup { key, .. } => Some(key.to_string()),
+            Self::Replacement { .. } => None,
         }
     }
     /// Whether it still holds: a replacement ends at an edit of the replaced rows.
@@ -3380,6 +3411,8 @@ impl DraftUndo {
         match self {
             Self::Added { rows, .. } => rows.iter().all(|row| draft.setup.roster.contains(row)),
             Self::Replacement { after, .. } => *after == draft.setup.roster,
+            Self::CopiedGroup { untouched, .. } => untouched.strong_count() > 0,
+            Self::MovedGroup { watch, .. } => watch.alive(),
             Self::RemovedGroup { .. } | Self::RemovedRow { .. } => true,
         }
     }
@@ -3389,21 +3422,36 @@ impl DraftUndo {
     fn outcome(&self) -> design::outcome::KeptOutcome<FooterPress> {
         use design::outcome::{KeptOutcome, Notice, Said, UndoStep, Verb};
         match self {
-            Self::RemovedGroup { group, delete, .. } => {
+            Self::CopiedGroup { name, .. } => {
+                Said::new(crate::sentence!("Copied {} for later.", name))
+                    .undo(
+                        UndoStep::of(Verb::Copy, name.clone()).pressed_as(FooterPress::UndoEditor),
+                    )
+                    .into()
+            }
+            Self::MovedGroup {
+                name, destination, ..
+            } => {
+                let (subject, object) = match name.trim() {
+                    "" => ("This group", "group"),
+                    name => (name, name),
+                };
+                let words = format!("{subject} moves to {destination} when you save.");
+                KeptOutcome::Notice(
+                    Notice::new(outcome_words(&words)),
+                    UndoStep::of(Verb::Move, object).pressed_as(FooterPress::UndoEditor),
+                )
+            }
+            Self::RemovedGroup { group, .. } => {
                 let (words, step) = if group.file_gone() {
                     (
                         disk::removed_with_draft(&group.name()),
                         UndoStep::of(Verb::Remove, group.name()),
                     )
-                } else if *delete {
+                } else {
                     (
                         "Group deleted. Save deletes its file.".to_owned(),
                         UndoStep::of(Verb::Remove, "group"),
-                    )
-                } else {
-                    (
-                        format!("{} moves to any encounter when you save.", group.name()),
-                        UndoStep::verb(Verb::Move),
                     )
                 };
                 KeptOutcome::Notice(
@@ -3482,6 +3530,7 @@ struct Duplicated {
     bytes: Vec<u8>,
     name: String,
     from: String,
+    groups_left: usize,
 }
 
 /// Whose removal a `KeptResult::Removed` is: the removed note's id (`Encounters::removed`). A
@@ -3986,8 +4035,6 @@ pub struct Encounters {
     pub peek: Option<Uuid>,
     focus_name: bool,
     focus_search: bool,
-    /// Ctrl+S asked for this frame (`save_by_key_now`); `save_by_key` takes it.
-    save_key: bool,
     editor_pane: EditorPane,
     expanded: Option<String>,
     group_draft: Option<GroupDraft>,
@@ -5565,21 +5612,6 @@ impl Encounters {
         self.member_results
             .end_unreachable(|mark| mark.draft.alive());
     }
-    /// The page's Ctrl+S: the open creature while it has changes, else the open group, else the
-    /// encounter draft.
-    fn save_by_key(&mut self, ctx: &StateContext, active: &Campaign, modules: &[Module]) {
-        if !std::mem::take(&mut self.save_key) {
-            return;
-        }
-        if self.creature.as_ref().is_some_and(CreatureEditor::dirty) {
-            self.save_creature(active, modules);
-        } else if self.group_draft.is_some() {
-            self.save_group_draft(ctx, active, modules);
-        } else if self.draft_dirty() && !self.save_refused {
-            // FC1: blocked as Save is, while the editor says Invalid.
-            self.save_draft(ctx, active, modules);
-        }
-    }
     fn save_draft(&mut self, _ctx: &StateContext, active: &Campaign, modules: &[Module]) {
         let Some(draft) = self.draft.as_mut() else {
             return;
@@ -5911,6 +5943,7 @@ impl Encounters {
                     bytes: editor.baseline.clone().into_bytes(),
                     name: editor.fields.name.trim().to_owned(),
                     from: String::new(),
+                    groups_left: 0,
                 };
                 self.creature_saved(active, modules);
                 self.fail_with(warning);
@@ -6406,11 +6439,16 @@ impl Encounters {
             // V6: a finished change has the success tone. Its name tells two removals' Undos
             // apart.
             KeptResult::Duplicated(id) => {
-                let (name, from) = self
-                    .duplicated
-                    .get(&id)
-                    .map_or(("", ""), |made| (made.name.as_str(), made.from.as_str()));
-                Said::new(crate::sentence!("Made {} from {}.", name, from))
+                let (name, from, groups) = self.duplicated.get(&id).map_or(("", "", 0), |made| {
+                    (made.name.as_str(), made.from.as_str(), made.groups_left)
+                });
+                let made = crate::sentence!("Made {} from {}.", name, from);
+                let words = match groups {
+                    0 => made,
+                    1 => made.then(crate::sentence!("One group stayed with the original.")),
+                    n => made.then(crate::sentence!("{} groups stayed with the original.", n)),
+                };
+                Said::new(words)
                     .undo(
                         UndoStep::of(Verb::Copy, "encounter")
                             .tell_apart(name)
@@ -7146,6 +7184,7 @@ impl Encounters {
                                 bytes: copy.into_bytes(),
                                 name,
                                 from: source.name.clone(),
+                                groups_left: snapshot.groups.for_encounter(source.id).count(),
                             },
                             warning,
                         ));

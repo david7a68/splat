@@ -400,8 +400,7 @@ fn save_bonus(entry: &Entry, ability: &str) -> Option<i64> {
 /// How an armed d20 rolls, in words for its hint and rows: `advantage`. `None` for a plain
 /// roll.
 /// The armed hint for an attack the run rolls.
-const ROLL_HINT: &str =
-    "Click a target to roll against it. Enter applies the damage. Escape stops.";
+const ROLL_HINT: &str = "Click a target to roll against it. Enter applies Amount. Escape stops.";
 /// The armed hint for a player's attack: the player rolls, the DM types the damage.
 const PLAYER_HINT: &str = "Click a target, then type the player’s damage. Escape stops.";
 
@@ -412,7 +411,7 @@ fn longest_hint() -> String {
     [
         ROLL_HINT,
         PLAYER_HINT,
-        "99 targets. Click more, then roll the damage.",
+        "99 targets. Enter applies full damage to 99 who saved. Choose Half first to halve it.",
     ]
     .into_iter()
     .map(|hint| format!("With {mode}. {hint}"))
@@ -639,7 +638,7 @@ impl Run {
             };
             // What waits to be sent first: a grant the DM made here and that D&D Beyond has
             // not confirmed is spent too, or it would be there to spend again.
-            if sync.ready() && has(sync.values()) == Some(true) {
+            if sync.ready() && !sync.read_only() && has(sync.values()) == Some(true) {
                 sync.set_group("inspiration", serde_json::json!({"inspiration": false}));
             }
             if sync.confirmed().and_then(has) == Some(false) && has(sync.values()) != Some(true) {
@@ -1444,18 +1443,31 @@ impl Run {
     pub fn armed_view(&self) -> Option<ArmedView> {
         let armed = self.armed.as_ref()?;
         let (status, mut actions) = match &armed.link {
-            RollLink::SaveDc { half, damage, .. } => {
-                let targets = self.save_targets().len();
-                let status = match targets {
-                    0 => "Click each target. Escape stops.".to_owned(),
-                    1 => "1 target. Click more, then roll the damage.".to_owned(),
-                    n => format!("{n} targets. Click more, then roll the damage."),
+            RollLink::SaveDc {
+                dc, half, damage, ..
+            } => {
+                let targets = self.save_targets();
+                let status = if targets.is_empty() {
+                    "Click each target. Escape stops.".to_owned()
+                } else {
+                    let count = crate::design::count(targets.len(), "target", "targets");
+                    let hint = match armed.damage {
+                        Some(total) => self.save_hint(&targets, *half, *dc, total),
+                        None if damage.is_empty() => "Click more or stop.".to_owned(),
+                        None => "Click more or roll damage.".to_owned(),
+                    };
+                    format!("{count}. {hint}")
                 };
                 let mut actions = Vec::new();
-                if targets > 0 && !damage.is_empty() {
-                    actions.push(("Roll damage", ArmedAction::RollDamage));
+                if !targets.is_empty() && !damage.is_empty() {
+                    let roll = if armed.damage.is_some() {
+                        "Reroll damage"
+                    } else {
+                        "Roll damage"
+                    };
+                    actions.push((roll, ArmedAction::RollDamage));
                 }
-                if *half && !self.saves.is_empty() && targets > 1 {
+                if *half && !self.saves.is_empty() && targets.len() > 1 {
                     actions.push(("Half for those at or above DC", ArmedAction::HalfMade));
                 }
                 (status, actions)
@@ -1468,6 +1480,16 @@ impl Run {
                 (PLAYER_HINT.to_owned(), actions)
             }
             _ => (ROLL_HINT.to_owned(), Vec::new()),
+        };
+        let status = if self.hit_offer().is_some() {
+            if self.lookup_open {
+                "Below AC. Choose If it hits to fill Amount, then press Enter."
+            } else {
+                "Below AC. If it hits, press I to fill Amount, then Enter to apply damage."
+            }
+            .to_owned()
+        } else {
+            status
         };
         // The way the d20 rolls leads, so the DM can tell how the next click rolls.
         let status = match mode_words(armed.mode) {
@@ -1482,6 +1504,44 @@ impl Run {
             reserve: longest_hint(),
             actions,
         })
+    }
+
+    /// A single target has its share in Amount. For a group Enter follows the marks,
+    /// including manual choices and unrolled player saves.
+    fn save_hint(&self, targets: &[usize], half: bool, dc: i64, total: i64) -> String {
+        let Some(amount) = super::dock::Amount::read(&self.amount)
+            .ok()
+            .and_then(super::dock::Amount::damage)
+        else {
+            return "Check Amount before applying damage.".into();
+        };
+        let saved = |row: &usize| self.saves.get(row).is_some_and(|save| *save >= dc);
+        if let [row] = targets {
+            return if self.amount_source != AmountSource::Action {
+                "Enter applies Amount to this target."
+            } else if self.single_half(*row, dc, half) && amount == total / 2 && amount < total {
+                "Enter applies half damage. Amount already includes it."
+            } else if amount == total {
+                "Enter applies full damage to this target."
+            } else {
+                "Enter applies Amount to this target."
+            }
+            .into();
+        }
+        let full = targets
+            .iter()
+            .filter(|row| half && saved(row) && !self.halved.contains(row))
+            .count();
+        if full > 0 {
+            return format!(
+                "Enter applies full damage to {full} who saved. Choose Half first to halve it."
+            );
+        }
+        if self.halved.is_empty() {
+            "Enter applies full damage to all targets.".to_owned()
+        } else {
+            "Enter applies half damage to marked targets only.".to_owned()
+        }
     }
 
     /// The rows a save targets: the dock's targets, without the caster.
@@ -1597,6 +1657,11 @@ impl Run {
         self.refresh_save_damage();
     }
 
+    fn single_half(&self, row: usize, dc: i64, half: bool) -> bool {
+        half && self.also.is_empty()
+            && (self.halved.contains(&row) || self.saves.get(&row).is_some_and(|save| *save >= dc))
+    }
+
     /// Put the armed save's rolled damage in Amount again, for the targets and the saves as
     /// they are now. Enter applies Amount as it is to one target and by the half marks to
     /// several, so a change of targets, of a save or of a mark must not leave an older amount.
@@ -1609,13 +1674,7 @@ impl Run {
             return;
         };
         // One target shows no half mark, so its half goes straight into Amount.
-        let lone_half = half
-            && self.also.is_empty()
-            && (self.halved.contains(&self.selected)
-                || self
-                    .saves
-                    .get(&self.selected)
-                    .is_some_and(|save| *save >= dc));
+        let lone_half = self.single_half(self.selected, dc, half);
         // An Amount that the DM edited since the roll is theirs, the same digits too.
         if self.amount_source == AmountSource::Action {
             self.amount = if lone_half { total / 2 } else { total }.to_string();
@@ -1641,10 +1700,7 @@ impl Run {
         // Several targets halve by their marks; one target was given its half in Amount.
         let halved = if self.also.is_empty() {
             // A mark the DM gave by hand counts as a save that was made.
-            *half
-                && (saved == Some(true) || self.halved.contains(&row))
-                && share == total / 2
-                && share < total
+            self.single_half(row, *dc, *half) && share == total / 2 && share < total
         } else {
             self.halved.contains(&row)
         };
@@ -3498,12 +3554,24 @@ mod tests {
         assert_eq!(run.row_badge(target), None, "no result before the damage");
         roll_damage(&mut run, &armed, [1, 2, 3, 4]);
         assert_eq!(run.amount, "5");
+        assert!(
+            run.armed_view()
+                .unwrap()
+                .status
+                .contains("Enter applies half damage")
+        );
         assert_eq!(
             run.row_badge(target).as_deref(),
             Some("Saved · 5 damage (half)")
         );
         // A DM who types another amount sees what Enter gives.
         run.amount = "7".into();
+        assert!(
+            run.armed_view()
+                .unwrap()
+                .status
+                .contains("Enter applies Amount")
+        );
         assert_eq!(run.row_badge(target).as_deref(), Some("Saved · 7 damage"));
         run.apply(run.amount_command(7, super::super::dock::Act::Damage))
             .unwrap();

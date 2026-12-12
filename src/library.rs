@@ -257,6 +257,16 @@ impl Packages {
     }
 }
 
+/// One destination while the catalogue loads. A copy opens for editing,
+/// whereas Lookup names a file that must still hold the entry it showed.
+enum PendingEntry {
+    Read {
+        campaign: Option<Uuid>,
+        file: crate::lookup::EntryFile,
+    },
+    Edit(Uuid),
+}
+
 #[derive(Default)]
 pub struct Library {
     link_check: Option<LinkCheck>,
@@ -341,7 +351,7 @@ pub struct Library {
     pub open_world_npc: Option<Uuid>,
     /// `Open in World` or `Open in Encounters`: the app opens the entry there, once.
     pub open_elsewhere: Option<model::OpenElsewhere>,
-    pending_edit: Option<Entry>,
+    pending_entry: Option<PendingEntry>,
     pending_repair: Option<PathBuf>,
     /// A missing link that Campaign's repair opened this file for. Edit Markdown names it at its
     /// line while the draft still holds it; it ends when another note opens or a Save writes.
@@ -451,13 +461,15 @@ fn moved_note(root: &Path, id: Uuid, old: &str) -> Result<Option<(String, String
     Ok(found)
 }
 /// An entry the window's Back or Forward returns to (its owner and path), with the list as it
-/// was there (scope, section, search). Two places are one place when they name one file.
+/// was there (scope, section, search and filters). Two places are one place when they name one file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
     owner: OwnerKey,
     path: String,
     scope: Scope,
     section: Section,
+    unreadable_kind: Option<Section>,
+    filter: Filter,
     search: String,
     /// The list's place as it was shown with the entry.
     list: Option<design::list_place::ListPlace>,
@@ -886,7 +898,11 @@ impl Library {
     }
 
     pub fn refocus_draft(&mut self) {
-        self.focus_markdown = true;
+        if self.dirty() {
+            self.form = Form::Closed;
+            self.set_source(true);
+            self.focus_markdown = true;
+        }
     }
     fn register_copy(&mut self, campaigns: &mut Campaigns) -> Result<(), String> {
         let source = self
@@ -1441,29 +1457,37 @@ impl Library {
         if self.dirty() {
             return;
         }
-        let _ = self.kept.take_removed();
-        let Some(note) = self.loaded.as_ref().and_then(|l| l.notes.get(index)) else {
+        let Some(loaded) = &self.loaded else { return };
+        let Some(note) = loaded.notes.get(index) else {
             return;
         };
-        if !note.is_manifest() && !self.loaded.as_ref().unwrap().in_scope(note, self.scope) {
+        let _ = self.kept.take_removed();
+        if !note.is_manifest() && !loaded.in_scope(note, self.scope) {
             self.scope = Scope::All;
             self.kept
                 .set_scope_notice((note.name().to_owned(), Scope::All));
         }
-        self.open_note = Some(model::OpenNote::new(
-            self.loaded.as_ref().unwrap().note_at(index),
-        ));
-        let _ = self.draft.replace(note.text.as_str());
         self.disk_change = None;
         self.section = if note.is_manifest() {
             Section::All
         } else {
             note.section()
         };
+        self.unreadable_kind =
+            (self.section == Section::Unreadable).then(|| note.unreadable_kind());
         self.search.clear();
+        // A link or Lookup takes precedence over facts that exclude this entry.
+        // Keep compatible choices and the other sections' filters.
+        let filter = self.filter();
+        if !filter.is_empty() {
+            let wider = loaded.facets()[index]
+                .as_ref()
+                .map_or_else(Filter::default, |facts| filter.widened_to(facts));
+            self.set_filter(wider);
+        }
+        self.select(index);
+        self.list_move = Some(model::ListMove::Reveal);
         self.matches = None;
-        self.source = false;
-        self.error = None;
     }
 
     /// The open draft's entry name and owner, if it has changes.
@@ -1509,10 +1533,16 @@ impl Library {
     pub fn form_open(&self) -> bool {
         self.form != Form::Closed || self.confirm_unregister.is_some()
     }
-    fn form_dirty(&self) -> bool {
+    pub fn entry_draft(&self) -> bool {
         self.new_entry.changed()
-            || !self.package.path.is_empty()
-            || self.package.new_package_changed()
+    }
+
+    pub fn package_draft(&self) -> bool {
+        !self.package.path.is_empty() || self.package.new_package_changed()
+    }
+
+    fn form_dirty(&self) -> bool {
+        self.entry_draft() || self.package_draft()
     }
 
     /// Both source and forms belong to the current campaign's recovery file.
@@ -1525,11 +1555,15 @@ impl Library {
     /// back never brings it back.
     pub fn note_campaign(&mut self, campaign: Option<Uuid>) {
         self.kept.note_removed_campaign(campaign);
+        if matches!(self.pending_entry, Some(PendingEntry::Read { campaign: asked, .. }) if asked != campaign)
+        {
+            self.pending_entry = None;
+        }
     }
 
     /// Remove's Undo also ends when the DM selects an entry, however the selection was made: a
-    /// list press, the About row, `reveal` (Lookup and other pages), Back or Forward, or
-    /// `open_entry`. An entry the list opens by itself (the first match, after the removed one
+    /// list press, the About row, Back or Forward, or `open_entry` (links and Lookup).
+    /// An entry the list opens by itself (the first match, after the removed one
     /// left) is no act of the DM's, and the Undo stays. Its own Undo selects the entry it gives
     /// back after taking it.
     fn end_remove_on_selection(&mut self) {
@@ -1542,37 +1576,85 @@ impl Library {
         }
     }
 
-    /// Show an entry where it lives. False if a draft is open: it stays in Lookup.
-    pub fn reveal(&mut self, entry: &Entry) -> bool {
-        if self.dirty() {
-            return false;
-        }
-        self.list_move = Some(model::ListMove::Reveal);
-        let Some((index, in_scope)) = self.loaded.as_ref().and_then(|l| {
-            let index = l
-                .notes
-                .iter()
-                .position(|n| n.entry.as_ref().is_some_and(|e| e.id == entry.id))?;
-            Some((index, l.in_scope(&l.notes[index], self.scope)))
-        }) else {
-            return false;
+    /// Lookup can open the Library before its first draw. Consume the request
+    /// in `begin`, after the load, and only for the campaign that made it.
+    pub fn read_from_lookup(
+        &mut self,
+        file: Option<crate::lookup::EntryFile>,
+        entry: &Entry,
+        campaign: Option<Uuid>,
+    ) {
+        let Some(file) = file.filter(|file| file.id == entry.id && file.path == entry.path) else {
+            self.cancel_lookup();
+            self.error = Some(PageError::Own(crate::sentence!(
+                "{} changed in Lookup. Open it again.",
+                entry.path
+            )));
+            return;
         };
-        if !in_scope {
-            self.scope = Scope::All;
+        // A repair that was still loading must not displace this later request.
+        if self.pending_repair.take().is_some() {
+            self.repair_link = None;
         }
-        self.search.clear();
-        self.section = Section::for_entry(entry);
-        self.source = false;
-        self.matches = None;
-        self.set_open(Some(index));
-        let _ = self
-            .draft
-            .replace(self.loaded.as_ref().unwrap().notes[index].text.as_str());
-        true
+        self.pending_entry = Some(PendingEntry::Read { campaign, file });
     }
-    pub fn edit_copy(&mut self, entry: Entry) {
-        self.pending_edit = Some(entry);
+
+    pub fn cancel_lookup(&mut self) {
+        if matches!(self.pending_entry, Some(PendingEntry::Read { .. })) {
+            self.pending_entry = None;
+        }
     }
+
+    pub fn edit_copy(&mut self, id: Uuid) {
+        self.pending_entry = Some(PendingEntry::Edit(id));
+    }
+
+    fn open_pending(&mut self, campaign: Option<Uuid>) {
+        let Some(loaded) = &self.loaded else { return };
+        let Some(request) = self.pending_entry.take() else {
+            return;
+        };
+        match request {
+            PendingEntry::Read {
+                campaign: asked,
+                file,
+            } => {
+                if asked != campaign || self.dirty() {
+                    return;
+                }
+                let owner = match file.folder {
+                    crate::lookup::Folder::Builtin => Some(OwnerKey::Builtin),
+                    crate::lookup::Folder::Package(id) => Some(OwnerKey::Package(id)),
+                    crate::lookup::Folder::Campaign => campaign.map(OwnerKey::Campaign),
+                };
+                if let Some(at) = owner.and_then(|owner| loaded.file(owner, &file.path))
+                    && loaded.notes[at]
+                        .entry
+                        .as_ref()
+                        .is_some_and(|entry| entry.id == file.id)
+                {
+                    self.open_entry(at);
+                } else {
+                    self.error = Some(PageError::Own(crate::sentence!(
+                        "Library cannot find this entry in {}. Reload and try again.",
+                        file.path
+                    )));
+                }
+            }
+            PendingEntry::Edit(id) => {
+                if !self.dirty()
+                    && let Some(at) = loaded.only_entry(id)
+                {
+                    self.open_entry(at);
+                    self.source = true;
+                    self.focus_body = true;
+                } else {
+                    self.pending_entry = Some(PendingEntry::Edit(id));
+                }
+            }
+        }
+    }
+
     /// Open a file for repair; with a missing link's reference and words, at that link.
     /// The repair guidance has one owner, its entry. When no load and no pending repair is in
     /// progress and the selected entry is not the owner, the guidance ends, however the
@@ -1606,6 +1688,7 @@ impl Library {
             words,
             found: design::memo::Memo::new(),
         });
+        self.cancel_lookup();
         self.pending_repair = Some(path);
         self.stale = true;
     }
@@ -1904,6 +1987,14 @@ impl Library {
                             self.loaded = Some(l);
                             // The open note, in the new notes' layout.
                             self.reopen(reselected);
+                            // Try again can make the file readable. Follow it out of
+                            // Cannot be read before the list chooses a different file.
+                            if self.section == Section::Unreadable
+                                && let Some(at) = reselected
+                                && self.reading().is_some()
+                            {
+                                self.open_entry(at);
+                            }
                             self.invalidate();
                         }
                         Err(e) => self.error = Some(e.into()),
@@ -1916,16 +2007,8 @@ impl Library {
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        if self.pending.is_none()
-            && !self.stale
-            && let Some(entry) = self.pending_edit.take()
-        {
-            if self.reveal(&entry) {
-                self.source = true;
-                self.focus_body = true;
-            } else {
-                self.pending_edit = Some(entry);
-            }
+        if self.pending.is_none() && !self.stale && !changed {
+            self.open_pending(campaigns.active_id());
         }
         if self.pending.is_none()
             && !self.stale
@@ -2263,6 +2346,8 @@ impl Library {
             path: current.path.clone(),
             scope: self.scope,
             section: self.section,
+            unreadable_kind: self.unreadable_kind,
+            filter: self.filter.clone(),
             search: self.search.clone(),
             list: self.list_place.clone(),
         })
@@ -2271,12 +2356,27 @@ impl Library {
     /// The list's place as drawn now, for the trail (`place`): the list draw gives it each frame.
     pub fn set_list_place(&mut self, place: Option<design::list_place::ListPlace>) {
         if self.list_place != place {
+            // The first provisional draw establishes a position. A scroll
+            // after that is the DM's choice, even while results are pending.
+            if self.list_place.is_some() {
+                self.cancel_restore();
+            }
             self.list_place = place;
         }
     }
 
+    fn cancel_restore(&mut self) {
+        if self.list_move == Some(model::ListMove::Restore) {
+            self.list_move = None;
+        }
+        self.restore_list = None;
+    }
+
     /// The place Back or Forward asked the list to show, once.
     pub fn take_restore_list(&mut self) -> Option<design::list_place::ListPlace> {
+        if self.list_move == Some(model::ListMove::Restore) {
+            return None;
+        }
         self.restore_list.take()
     }
 
@@ -2300,6 +2400,7 @@ impl Library {
             return false;
         };
         self.pending.is_none()
+            && self.list_move != Some(model::ListMove::Restore)
             && (!self.body_search.busy()
                 || self.selected_row.is_some()
                 || self
@@ -2312,6 +2413,8 @@ impl Library {
         self.settled()
             && self.scope == place.scope
             && self.section == place.section
+            && self.unreadable_kind == place.unreadable_kind
+            && self.filter == place.filter
             && self.search == place.search
             && self.list_place == place.list
             && self.loaded.as_ref().is_some_and(|loaded| {
@@ -2337,21 +2440,19 @@ impl Library {
             }
             return false;
         }
-        self.set_open(Some(index));
+        self.select(index);
         // The list shows the place the window kept for its view, not the entry centred.
         self.list_move = Some(model::ListMove::Restore);
+        self.list_place = None;
         self.restore_list = target.list.clone();
-        let _ = self
-            .draft
-            .replace(self.loaded.as_ref().unwrap().notes[index].text.as_str());
         self.disk_change = None;
         let _ = self.kept.take_scope_notice();
         self.scope = target.scope;
         self.section = target.section;
-        self.search = target.search.clone();
+        self.unreadable_kind = target.unreadable_kind;
+        self.filter.clone_from(&target.filter);
+        self.search.clone_from(&target.search);
         self.matches = None;
-        self.source = false;
-        self.error = None;
         true
     }
 
@@ -4654,6 +4755,74 @@ mod tests {
         let _ = list(&mut library);
         assert!(library.settled());
         assert_eq!(library.selected(), Some(2));
+
+        // A name arrives before the body-only result at the top of the saved
+        // list. The first draw cannot restore that row or its inset.
+        use design::list_place::{PlaceKey, Places, RowKey};
+        library.loaded.as_mut().unwrap().edit(1, |note| {
+            note.entry.as_mut().unwrap().body = "Destination".into();
+        });
+        assert_eq!(list(&mut library).rows, 1);
+        library.wait_for_load();
+        assert_eq!(list(&mut library).rows, 2);
+        library.press_entry(library.entry_row(1, None).unwrap().note);
+        assert_eq!(list(&mut library).selected_row, Some(1));
+        assert_eq!(library.selected(), Some(1));
+        let mut scroll = Places::default();
+        let key = PlaceKey::new("library-entries", None).view(&library.list_query());
+        let row = |at| library.row_file(at).map(|file| RowKey::of(&file));
+        scroll.keep(&key, || None, 2, row);
+        scroll.keep(&key, || Some((1, 7.0)), 2, row);
+        let saved = scroll.place(&key).unwrap();
+        library.set_list_place(Some(saved.clone()));
+        let back = library.place().unwrap();
+        let return_to_search = |library: &mut Library| {
+            assert!(library.open_link(0));
+            let _ = list(library);
+            assert!(library.open_place(&back));
+            let early = list(library);
+            assert_eq!(early.rows, 1);
+            assert_eq!(early.selected_row, None);
+            assert_eq!(early.list_move, None);
+            assert!(library.take_restore_list().is_none());
+        };
+        return_to_search(&mut library);
+        library.wait_for_load();
+        let ready = list(&mut library);
+        assert_eq!(ready.selected_row, Some(1));
+        assert_eq!(ready.list_move, Some(model::ListMove::Restore));
+        assert_eq!(library.take_restore_list(), Some(saved));
+        assert!(library.take_restore_list().is_none());
+
+        // The early row is usable. Its press takes precedence over the restore.
+        return_to_search(&mut library);
+        library.press_entry(library.entry_row(0, None).unwrap().note);
+        library.wait_for_load();
+        let ready = list(&mut library);
+        assert_eq!(ready.selected_row, Some(0));
+        assert_eq!(ready.list_move, None);
+        assert!(library.take_restore_list().is_none());
+
+        // A later Lookup press during a reload replaces a repair, even for two
+        // packages with the same relative path.
+        let loaded = library.loaded.take().unwrap();
+        let first = &loaded.notes[0];
+        let entry = first.entry.as_ref().unwrap();
+        let file = crate::lookup::EntryFile {
+            folder: crate::lookup::Folder::from(&first.owner.key()),
+            path: first.path.clone(),
+            id: entry.id,
+            heading: None,
+        };
+        library.repair_file_link(PathBuf::from("Second/Rule.md"), None);
+        let (tx, rx) = mpsc::channel();
+        library.pending = Some(rx);
+        library.stale = false;
+        library.read_from_lookup(Some(file), entry, None);
+        tx.send(Ok(loaded)).unwrap();
+        library.begin(&StateContext::new(), &mut Campaigns::default());
+        assert_eq!(library.selected(), Some(0));
+        assert!(!library.source_open());
     }
 
     #[test]

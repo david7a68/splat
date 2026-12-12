@@ -10,6 +10,23 @@ use gpui::{
 use kit::WithTooltip as _;
 use theme::{Density, Type, TypeExt, colors};
 
+/// A short reminder (or its count) always keeps the whole list, including its owner.
+pub(crate) fn turn_reminder(
+    id: impl Into<gpui::ElementId>,
+    words: String,
+    full: String,
+) -> impl IntoElement {
+    let c = colors();
+    let line = kit::h_flex()
+        .id(id.into())
+        .gap(theme::XS)
+        .min_w_0()
+        .child(kit::icon(icons::PIN, Type::Small, c.result.info))
+        .child(kit::text::one_line(Type::Small, c.text, words))
+        .with_tooltip(full.clone());
+    kit::named_target(line, gpui::Role::Label, full)
+}
+
 /// The strip's Undo scope: the strip is its surface (`kit::undo_key`).
 fn strip_scope() -> kit::UndoScope {
     kit::UndoScope::new("run-strip")
@@ -18,7 +35,7 @@ fn strip_scope() -> kit::UndoScope {
 /// The strip.
 pub(crate) fn render_strip(
     root: &mut SplatRoot,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -26,6 +43,7 @@ pub(crate) fn render_strip(
         return div().into_any_element();
     };
     let strip = run.strip();
+    let reminders = run.turn_reminders();
     let back = match run.state.phase {
         Phase::Setup => "Back to setup",
         Phase::Running => "Back to fight",
@@ -67,7 +85,9 @@ pub(crate) fn render_strip(
                 .child(format!("{turn}\u{2019}s turn"))
                 .with_tooltip(turn),
         );
-        if let Some(next) = &strip.next {
+        if reminders.is_none()
+            && let Some(next) = &strip.next
+        {
             line = line.child(
                 div()
                     .id("run-strip-next")
@@ -85,18 +105,30 @@ pub(crate) fn render_strip(
     // error, a conflict. Left to right that is the reverse.
     if let Some(name) = &strip.conflict {
         let full = format!("Sync conflict: {name}");
-        line = line.child(
-            kit::status_link(
-                "run-strip-conflict",
-                kit::Status::new(icons::WARN, full.clone(), c.sync.conflict),
+        let room = (window.viewport_size().width - root.rail_width(window, cx)) / 4.;
+        let shown = if super::measure::width(window, Type::Small, &full) > room {
+            let left = room - super::measure::width(window, Type::Small, "Conflict: ");
+            format!(
+                "Conflict: {}",
+                super::measure::fit_name(window, Type::Small, name, left)
             )
-            .hint(full)
-            .on_click(cx.listener(|root: &mut SplatRoot, _: &ClickEvent, _, cx| {
-                if let Some(run) = root.app.encounters.run_mut() {
-                    run.review_conflict();
-                }
-                root.show_page(Page::Run, cx);
-            })),
+        } else {
+            full.clone()
+        };
+        line = line.child(
+            div().flex_none().whitespace_nowrap().child(
+                kit::status_link(
+                    "run-strip-conflict",
+                    kit::Status::new(icons::WARN, shown, c.sync.conflict),
+                )
+                .hint(full)
+                .on_click(cx.listener(
+                    |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
+                        super::review_conflict(root, None);
+                        root.show_page(Page::Run, cx);
+                    },
+                )),
+            ),
         );
     }
     if let Some(name) = strip
@@ -163,6 +195,18 @@ pub(crate) fn render_strip(
                     }),
                 ),
             );
+        }
+        if let Some((_, count, full)) = reminders {
+            let words = if count == "1" {
+                "1 reminder".into()
+            } else {
+                format!("{count} reminders")
+            };
+            line = line.child(div().flex_none().child(turn_reminder(
+                "run-strip-reminders",
+                words,
+                full,
+            )));
         }
         line = line.child(
             kit::Button::primary("run-strip-next-turn", "Next turn")

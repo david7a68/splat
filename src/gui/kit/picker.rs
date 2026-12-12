@@ -107,16 +107,9 @@ impl Detail {
     fn shown(&self, words: &str) -> SharedString {
         match self {
             Self::Words(detail) => detail.clone(),
-            Self::Path(path) => match path.rsplit_once('/') {
-                Some((folder, file))
-                    if file
-                        .strip_suffix(".md")
-                        .unwrap_or(file)
-                        .eq_ignore_ascii_case(words.trim()) =>
-                {
-                    SharedString::from(folder.to_owned())
-                }
-                _ => path.clone(),
+            Self::Path(path) => match crate::design::layout::picker_folder(path, words) {
+                Some(folder) => SharedString::from(folder.to_owned()),
+                None => path.clone(),
             },
         }
     }

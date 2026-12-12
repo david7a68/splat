@@ -10,7 +10,8 @@ use splat_content::recovery::Drafts;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-type Key = (Uuid, Uuid, Uuid);
+/// Keep a note's drafts together for the reader, including those from earlier sessions.
+type Key = (Uuid, Uuid, Uuid); // campaign, entry, session
 #[derive(Default)]
 pub(super) struct Fields {
     drafts: BTreeMap<Key, String>,
@@ -23,12 +24,12 @@ impl super::State {
         let fields = &mut self.threads.drafts;
         if let Some(saved) = drafts.restore::<Vec<(Uuid, Uuid, String)>>(KEY) {
             for (session, entry, words) in saved {
-                fields.entry((campaign, session, entry)).or_insert(words);
+                fields.entry((campaign, entry, session)).or_insert(words);
             }
         }
         let active: Vec<_> = fields
             .iter()
-            .filter_map(|(&(owner, session, entry), words)| {
+            .filter_map(|(&(owner, entry, session), words)| {
                 (owner == campaign).then_some((session, entry, words))
             })
             .collect();
@@ -37,7 +38,7 @@ impl super::State {
 }
 
 fn change(root: &mut SplatRoot, index: &ContentIndex, key: Key, edit: Edit) -> bool {
-    let (campaign, session, entry) = key;
+    let (campaign, entry, session) = key;
     let changed = root.app.campaigns.active_id() == Some(campaign)
         && root.app.sessions.change_thread(index, session, entry, edit);
     if changed {
@@ -54,18 +55,80 @@ fn add(root: &mut SplatRoot, index: &ContentIndex, key: Key) {
     }
 }
 
+fn discard_thread(key: Key, words: &str, label: &str, cx: &Context<SplatRoot>) -> kit::MenuButton {
+    let (campaign, id, session) = key;
+    let control = |name: &str| {
+        gpui::ElementId::Name(format!("world-thread-{name}-{campaign}-{id}-{session}").into())
+    };
+    let expected = words.to_owned();
+    super::discard_menu(
+        control("confirm"),
+        kit::Button::quiet(control("discard"), "Discard…")
+            .name(format!("Discard thread draft from {label}")),
+        format!("Discard the draft from {label}?"),
+        "Discard thread draft",
+        cx,
+        move |root| {
+            let drafts = &mut root.pages.world.threads.drafts;
+            if drafts.get(&key) == Some(&expected) {
+                drafts.remove(&key);
+            }
+        },
+    )
+}
+
 pub(super) fn render(
     root: &mut SplatRoot,
     item: &Item,
     index: &ContentIndex,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let threads = root.app.sessions.open_threads(index)?;
+    let campaign = root.app.campaigns.active_id()?;
+    let threads = root.app.sessions.open_threads(index);
     let id = item.entry.id;
     let at = index.position(id)?;
-    let key = (root.app.campaigns.active_id()?, threads.session, id);
+    let current = threads.as_ref().map(|threads| threads.session);
+    let mut pending = root
+        .pages
+        .world
+        .threads
+        .drafts
+        .range((campaign, id, Uuid::nil())..=(campaign, id, Uuid::max()))
+        .filter(|(key, _)| Some(key.2) != current)
+        .peekable();
+    let has_pending = pending.peek().is_some();
+    if threads.is_none() && !has_pending {
+        return None;
+    }
     let mut column =
         kit::v_flex().child(kit::heading(kit::Heading::Section("Open threads"), false));
+    for (&key, words) in pending {
+        let (_, _, session) = key;
+        let copy_id = format!("world-thread-copy-{campaign}-{id}-{session}");
+        let label = root
+            .app
+            .sessions
+            .gv_note_of(session)
+            .map_or_else(|| "Unavailable session".to_owned(), |note| note.label());
+        let text = words.clone();
+        let copy = kit::Button::secondary(gpui::ElementId::Name(copy_id.into()), "Copy thread")
+            .name(format!("Copy thread from {label}"))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+            }));
+        let discard = discard_thread(key, words, &label, cx);
+        column = column
+            .child(kit::secondary_text(format!("Draft · {label}")))
+            .child(kit::body_text(words.clone()))
+            .child(kit::wrapping_row().gap(theme::L).child(copy).child(discard));
+    }
+    let Some(threads) = threads else {
+        return Some(column.into_any_element());
+    };
+    if has_pending {
+        column = column.child(kit::rule().my(theme::S));
+    }
+    let key = (campaign, id, threads.session);
     let source = format!("{} · {}", threads.label, threads.heading);
     let source_id = threads.source;
     let heading = threads.heading;
@@ -100,9 +163,10 @@ pub(super) fn render(
         );
     }
     if let Some(words) = root.pages.world.threads.drafts.get(&key) {
+        let editor = format!("world-thread-{campaign}-{id}-{}", threads.session);
         column = column
             .child(
-                kit::TextField::new(("world-thread-text", at), words.clone())
+                kit::TextField::new(gpui::ElementId::Name(editor.into()), words.clone())
                     .name("Thread")
                     .placeholder("Link the people involved")
                     .focus(root.pages.world.threads.focus.take() == Some(key))
@@ -114,24 +178,18 @@ pub(super) fn render(
                     .on_enter(on_key(cx, move |root, _, index, _, _| {
                         add(root, index, key)
                     }))
-                    .on_escape(on_key(cx, move |root, _, _, _, _| {
-                        root.pages.world.threads.drafts.remove(&key);
+                    .on_escape(on_key(cx, |root, _, _, window, cx| {
+                        window.focus(&root.focus, cx);
                     })),
             )
             .child(
                 kit::wrapping_row()
-                    .gap(theme::S)
-                    .child(
-                        kit::Button::quiet("world-thread-cancel", "Cancel")
-                            .line_start()
-                            .on_click(kit::clicked(cx, move |root| {
-                                root.pages.world.threads.drafts.remove(&key);
-                            })),
-                    )
+                    .gap(theme::L)
                     .child(
                         kit::Button::secondary("world-thread-save", "Save thread")
                             .on_click(act(cx, move |root, _, index, _, _| add(root, index, key))),
-                    ),
+                    )
+                    .child(discard_thread(key, words, &threads.label, cx)),
             );
     } else {
         let link = index.link_to(at);

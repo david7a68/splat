@@ -48,7 +48,7 @@ pub(super) fn render(
         .w(width)
         .flex_none()
         .child(kit::layer::room_start(theme::SCROLL_BAR_WIDTH))
-        .child(header(run, root.pages.run.begin_focus.as_ref(), cx))
+        .child(header(run, root.pages.run.begin_focus.as_ref(), window, cx))
         .child(kit::rule())
         .children(roster_faults(run))
         .child(
@@ -102,6 +102,7 @@ fn message_footer(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> 
 fn header(
     run: &Run,
     begin_focus: Option<&gpui::FocusHandle>,
+    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
     let c = colors();
@@ -218,7 +219,7 @@ fn header(
                 run.return_focus = run.lookup_open;
             }),
         ))
-        .children(super::header::redo(run, cx));
+        .child(super::header::redo(run, window, cx));
     let add = kit::Button::secondary("run-add-to-fight", "Add to fight")
         .icon(icons::ADD)
         .name("Add to fight")
@@ -260,6 +261,9 @@ fn roster_faults(run: &Run) -> Vec<AnyElement> {
 /// The rows, under their `INITIATIVE` label.
 fn rows(run: &Run, wide: bool, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let c = colors();
+    // Two tie arrows and the menu each take one square icon button.
+    let buttons = Density::Read.control() * 3.0;
+    let slots = roster::INITIATIVE_FIELD + buttons + place_width(run) + ABSENT;
     let mut column = kit::v_flex().w_full().child(
         kit::flex_row()
             .h(px(28.0))
@@ -277,11 +281,12 @@ fn rows(run: &Run, wide: bool, cx: &mut Context<SplatRoot>) -> impl IntoElement 
                 line.child(stats(None))
                     .child(div().w(ROLL_WIDTH).flex_none())
             })
-            .child(div().w(px(SLOTS_RIGHT)).flex_none().child(kit::text(
-                Type::Label,
-                c.muted,
-                "INITIATIVE",
-            ))),
+            .child(
+                div()
+                    .w(slots)
+                    .flex_none()
+                    .child(kit::text(Type::Label, c.muted, "INITIATIVE")),
+            ),
     );
     // Each row's place in the order, worked out once for the list (`None` until every present
     // row has an initiative): a row never scans the roster, so a frame grows with the roster,
@@ -338,9 +343,17 @@ fn stats(row: Option<&Participant>) -> gpui::Div {
         }))
 }
 
-/// The room from the initiative field's left: the field (`roster::INITIATIVE_FIELD`), tie,
-/// place, Absent and the menu.
-const SLOTS_RIGHT: f32 = 48.0 + 56.0 + 36.0 + 100.0 + 36.0;
+/// Keep room for Absent's icon, word, padding and focus ring in both states.
+const ABSENT: gpui::Pixels = px(88.0);
+
+/// Reserve the widest possible ordinal before anyone rolls, even with absent rows.
+fn place_width(run: &Run) -> gpui::Pixels {
+    if run.state.participants.len() < 100 {
+        theme::XL + theme::XS
+    } else {
+        theme::XL + theme::M
+    }
+}
 
 /// A row's key for Shift+F10 while the keyboard is inside it.
 pub(super) const ROW_KEY: &str = "RunSetupRow";
@@ -402,7 +415,9 @@ fn row(
         .min_w_0()
         .when(wide, |name| name.max_w(roster::NAME_LIMIT))
         .min_h(Density::Scan.control())
-        .px(theme::S)
+        .pl(theme::S)
+        // In a narrow NPC row the Roll button already supplies the gap.
+        .when(wide || !p.npc, |label| label.pr(theme::S))
         .cursor_pointer()
         .child(kit::text(Type::Name, colors().text, name.clone()))
         .on_click(on_run(cx, move |run| select(run, index)));
@@ -454,7 +469,7 @@ fn row(
     });
     let initiative = initiative_field(run, index, cx);
     let tie = div()
-        .w(px(56.0))
+        .w(Density::Read.control() * 2.0)
         .flex_none()
         .flex()
         .flex_row()
@@ -477,15 +492,13 @@ fn row(
     .selected(!present)
     .on_click(on_command(cx, Command::Presence(index, !present)));
     let expanded = run.setup_expanded == Some(index);
-    let mut menu = kit::MenuButton::new(
+    let mut menu = kit::MenuButton::icon(
         row_menu_id(&p.key),
-        kit::Button::quiet(
+        kit::IconButton::new(
             ElementId::Name(format!("run-setup-more-{}", p.key).into()),
-            "",
-        )
-        .icon(icons::EXPAND)
-        .name(format!("More actions for {name}"))
-        .density(Density::Read),
+            icons::EXPAND,
+            format!("More actions for {name}"),
+        ),
     )
     .item(
         kit::MenuItem::new("Correct…").on_click(on_run(cx, move |run| {
@@ -591,12 +604,12 @@ fn row(
         .child(tie)
         .child(kit::target(
             div()
-                .w(px(36.0))
+                .w(place_width(run))
                 .flex_none()
                 .child(kit::secondary_text(place.clone())),
             format!("Place of {name}: {place}"),
         ))
-        .child(div().w(px(100.0)).flex_none().child(absent))
+        .child(div().w(ABSENT).flex_none().child(absent))
         .child(menu);
     let mut context = gpui::KeyContext::default();
     context.set(ROW_KEY, p.key.clone());

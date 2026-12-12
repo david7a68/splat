@@ -22,7 +22,7 @@ use std::rc::Rc;
 /// One row of the list, as data.
 #[derive(Clone, PartialEq)]
 enum Flat {
-    Nothing,
+    Nothing(&'static str),
     Check(View, &'static str, String),
     /// The place of a check row that is not shown: no height, no stop for the keys. Each check
     /// row keeps its place, so one that comes or goes moves no other row (`follow_rows`).
@@ -51,7 +51,7 @@ impl Flat {
     /// The row's id in the list, for the place the window keeps (`kit::list_place`).
     fn key(&self) -> kit::RowKey {
         match self {
-            Self::Nothing => kit::RowKey::of(&"nothing"),
+            Self::Nothing(_) => kit::RowKey::of(&"nothing"),
             Self::Check(_, label, _) => kit::RowKey::of(&("check", label)),
             Self::Gap(view) => kit::RowKey::of(&("gap", *view == View::Questions)),
             Self::Heading { title, folder, .. } => kit::RowKey::of(&("heading", title, folder)),
@@ -258,7 +258,11 @@ pub(super) fn render(
         let groups = root.app.world_page.list_groups(index);
         let mut rows = before;
         if groups.is_empty() && index.broken_world.is_empty() {
-            rows.push(Flat::Nothing);
+            rows.push(Flat::Nothing(if index.note_faults().notes() == 0 {
+                "No world notes yet."
+            } else {
+                "Nothing here matches."
+            }));
         }
         for (at, group) in groups.into_iter().enumerate() {
             let open = (!searching).then(|| !root.app.world_page.folded(&group.key));
@@ -319,6 +323,12 @@ pub(super) fn render(
         .selected()
         .filter(|&id| page.row_selected(id))
         .map(|id| id.to_string());
+    let scoped =
+        matches!(layout, Layout::Directory(Some(scope)) if Some(scope.place) != page.selected());
+    let outside = (!search.trim().is_empty() || scoped)
+        && open
+            .as_ref()
+            .is_some_and(|id| root.pages.world.list.index.row_of(id).is_none());
     let keys = keys(rows.len()).start_at(open);
     let tools = match layout {
         Layout::Storylines | Layout::Reminders => kit::Segmented::new(
@@ -455,6 +465,18 @@ pub(super) fn render(
                 )
             },
         )
+        .when(outside, |column| {
+            column.child(
+                kit::wrapping_row()
+                    .gap(theme::XS)
+                    .pb(theme::XS)
+                    .child(kit::secondary_text("Outside these results"))
+                    .child(
+                        kit::Link::new("world-show-in-list", "Show in list")
+                            .on_click(kit::clicked(cx, |root| root.app.world_page.show_in_list())),
+                    ),
+            )
+        })
         .child(div().flex_1().min_h_0().child({
             let row_keys = keys.clone();
             keys.measured(
@@ -568,7 +590,7 @@ fn row_id(flat: &Flat) -> Option<SharedString> {
         Flat::Note(note) => Some(note.id.to_string().into()),
         Flat::Broken { path, .. } => Some(format!("broken:{path}").into()),
         Flat::Draft(path) => Some(format!("draft:{path}").into()),
-        Flat::Nothing
+        Flat::Nothing(_)
         | Flat::Gap(_)
         | Flat::Heading { .. }
         | Flat::BrokenHeading(_)
@@ -665,7 +687,7 @@ fn row(
         .upgrade()
         .map(|root| root.read(cx).app.world_page.view());
     match flat {
-        Flat::Nothing => kit::text(theme::Type::Body, c.muted, "Nothing here matches.")
+        Flat::Nothing(message) => kit::text(theme::Type::Body, c.muted, *message)
             .py(theme::XS)
             .into_any_element(),
         Flat::Gap(_) => div().into_any_element(),

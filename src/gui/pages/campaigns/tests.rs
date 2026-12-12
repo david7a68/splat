@@ -7,6 +7,7 @@
 use crate::CombatFolder;
 use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
+use crate::gui::theme::{Type, TypeFace};
 use crate::{CampaignTab, Page};
 
 fn campaign(name: &str) -> Shell {
@@ -14,6 +15,20 @@ fn campaign(name: &str) -> Shell {
     shell.click("Campaign");
     assert_eq!(shell.page(), Page::Campaign);
     shell
+}
+
+fn save_label(shell: &mut Shell, button: &str) {
+    let bounds = shell.expect_bounds(button, "the Save button that owns Ctrl+S");
+    let keys: Vec<_> = shell
+        .texts()
+        .into_iter()
+        .filter(|(text, _)| text == "Ctrl+S")
+        .collect();
+    assert_eq!(keys.len(), 1, "one Save button owns the key: {keys:?}");
+    assert!(
+        bounds.contains(&keys[0].1.center()),
+        "{button} shows the key"
+    );
 }
 
 /// Link and folder: its blocks; Edit details opens the details form with the campaign's words;
@@ -138,6 +153,8 @@ fn link_and_folder() {
     shell.click("Packages");
     shell.expect_campaign_content();
     assert!(shell.shows_text("The campaign folder is missing."));
+    assert!(shell.shows_text(&active.path.display().to_string()));
+    assert!(!shell.has_text(|text| text.contains("moved or deleted outside Splat")));
     let choose = shell.expect_bounds("Choose its new folder…", "the first choice");
     let create = shell.expect_bounds("Create campaign folder", "the second");
     assert!(choose.left() < create.left(), "{choose:?} {create:?}");
@@ -372,6 +389,7 @@ fn packages_choose_and_discard() {
     // Ctrl+S saves the changed choices (issue #513).
     shell.click(&format!("id:content-use-{id}"));
     assert!(shell.read_app(|app| app.campaign_content.selections_changed()));
+    save_label(&mut shell, "Save selections");
     shell.press("ctrl-s");
     assert!(!shell.read_app(|app| app.campaign_content.selections_changed()));
     let saved = shell.read_app(|app| app.campaign_content.package_rows(&app.campaigns));
@@ -968,6 +986,7 @@ fn packages_repair_an_invalid_note() {
     shell.expect_bounds("Save repaired note", "Repair opens the editor");
     assert!(shell.has_target("Close repair"));
     shell.capture("campaign-content__12-repair-open__1200x800");
+    assert!(!shell.shows_text("Ctrl+S"), "neither Save can write yet");
     // A draft Save accepts: Unsaved, Save is the primary.
     let valid = crate::library::note_text("Broken", "rule", None);
     let edit = |shell: &mut Shell, words: String| {
@@ -978,6 +997,7 @@ fn packages_repair_an_invalid_note() {
     };
     edit(&mut shell, valid.clone());
     assert_eq!(open(&mut shell)[0].draft, valid);
+    save_label(&mut shell, "Save repaired note");
     shell.capture("campaign-content__13-repair-dirty__1200x800");
     // Discard: the file's text comes back, with its Undo in the footer.
     shell.click("Discard");
@@ -1922,12 +1942,40 @@ fn list_formats_campaign() {
         );
         list_capture(shell, size, "02-package-off");
         assert_eq!(fs::read_to_string(&path).unwrap(), after);
+        // A missing entry alone is a repair, even when Campaign.md has no flags.
+        shell.click("1 content issue to repair");
+        shell.expect_unclipped("Repair Lost Patrol");
+        list_capture(shell, size, "02b-missing-entry");
+        shell.click("1 content issue to repair");
         let flagged = flagged_manifest(&after);
         fs::write(&path, &flagged).unwrap();
         shell.click("Reload from disk");
         shell.expect_campaign_content();
         assert!(shell.has_target("Choose in Rules and runs"));
         list_capture(shell, size, "03-flagged-rule");
+        let heading = "2 content issues to repair";
+        shell.click(heading);
+        shell.expect_no_target("Choose in Rules and runs", "the repair list is closed");
+        shell.pointer_batch(vec![
+            crate::gui::harness::pointer::hover(Default::default()),
+        ]);
+        list_capture(shell, size, "03b-issues-closed");
+        let bounds = shell.expect_bounds(heading, "the count stays visible");
+        let picture = shell.screenshot();
+        let warning = gpui::Rgba::from(crate::gui::theme::colors().result.warning);
+        let rgb = [warning.r, warning.g, warning.b].map(|c| (c * 255.0).round() as u8);
+        let scale = picture.width() as f32 / f32::from(shell.size().width);
+        let pixel = |p| (f32::from(p) * scale) as u32;
+        assert!(
+            (pixel(bounds.top())..pixel(bounds.bottom())).any(|y| {
+                (pixel(bounds.left())..pixel(bounds.right())).any(|x| {
+                    let ink = picture.get_pixel(x, y);
+                    (0..3).all(|i| ink[i].abs_diff(rgb[i]) <= 8)
+                })
+            }),
+            "the closed issue count keeps its warning colour"
+        );
+        shell.click(heading);
         shell.focus_window_again();
         shell.expect_campaign_content();
         shell.click("Choose in Rules and runs");
@@ -1943,5 +1991,72 @@ fn list_formats_campaign() {
         );
         assert!(repaired.contains(&task.replacen("[x]", "[ ]", 1)));
         list_capture(shell, size, "05-repaired-choice");
+
+        // An outside change breaks two slots in the same encounter while a rule is flagged.
+        let wolf = shell.read_app(|app| {
+            app.campaigns.modules()[0]
+                .path
+                .join("Creatures/Cinder Wolf.md")
+        });
+        fs::rename(&wolf, wolf.with_extension("aside")).unwrap();
+        fs::write(&path, &flagged).unwrap();
+        shell.click_through(&["Packages", "Reload from disk"]);
+        shell.expect_campaign_content();
+        shell.press("ctrl-k");
+        shell.expect_index();
+        list_capture(shell, size, "06-issues-beside-lookup");
+        shell.expect_unclipped("3 content issues to repair · 1 affected encounter");
+        shell.expect_unclipped("Open Bridge Ambush");
+        // The two repairs name the same file but belong to different member rows.
+        for (at, id, step) in [
+            (
+                0,
+                crate::fixtures::module_entry_id("cinder_wolf"),
+                "07-missing-wolf",
+            ),
+            (
+                1,
+                splat::character::stable_id("visual:group:lost:creature"),
+                "08-missing-member",
+            ),
+        ] {
+            let choices = crate::gui::kit::probe::find_all("Repair Lost Patrol");
+            assert_eq!(choices.len(), 2);
+            shell.click_at(choices[at].center());
+            assert!(shell.library_source_open());
+            list_capture(shell, size, step);
+            // The selected link gets repair advice. The other keeps its warning.
+            let (selected, other) = if at == 0 { (14, 13) } else { (13, 14) };
+            let advice = format!("Line {selected}:");
+            assert!(shell.has_text(|s| s.starts_with(&advice) && s.contains("Replace the link")));
+            assert!(shell.shows_text(&format!("Line {other}: This link names no entry.")));
+            if size != "960x1080" {
+                // The narrowest view shows only the editor beside Lookup.
+                let lost = shell.target_starting("Lost Patrol · ");
+                assert!(lost.contains("2 broken links"), "{lost}");
+            }
+            if size == "1200x800" {
+                // Here the list has both filters above it, with no sections column.
+                for name in ["What the Library shows value", "Section value"] {
+                    let value = shell.expect_unclipped(name);
+                    assert_eq!(value.size.height, Type::Body.line_px(), "{name}");
+                }
+            }
+            let draft = shell.library_draft();
+            let row = draft
+                .lines()
+                .find(|line| line.contains(&id.to_string()))
+                .expect("member row");
+            shell.type_text("x");
+            assert_eq!(
+                shell.library_draft(),
+                draft.replacen(row, &format!("x{row}"), 1),
+                "Repair gives the keyboard to the row for {id}"
+            );
+            shell.press("ctrl-z");
+            assert_eq!(shell.library_draft(), draft);
+            shell.click("Campaign");
+            shell.expect_campaign_content();
+        }
     });
 }

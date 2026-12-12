@@ -96,17 +96,22 @@ pub(super) fn grid_dialog(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> 
             let item = &index.items[*at].entry;
             let id = item.id;
             dialog = dialog.child(
-                kit::Button::quiet(("arrange-entry-row", i), item.name.clone())
-                    .line_start()
-                    .fit()
-                    .selected(chosen == Some(i))
-                    .blocked(
-                        (!matches!(crate::screen::resolve_at(&index, *at), Resolved::One(_)))
-                            .then_some(MORE_THAN_ONE),
-                    )
-                    .on_click(cx.listener(move |root, _, window, cx| {
-                        choose_for_grid(root, id, window, cx)
-                    })),
+                kit::Button::quiet(
+                    ("arrange-entry-row", i),
+                    format!("{} · {}", item.name, index.result_detail(*at)),
+                )
+                .line_start()
+                .full_width()
+                .fit()
+                .plain()
+                .selected(chosen == Some(i))
+                .blocked(
+                    (!matches!(crate::screen::resolve_at(&index, *at), Resolved::One(_)))
+                        .then_some(MORE_THAN_ONE),
+                )
+                .on_click(
+                    cx.listener(move |root, _, window, cx| choose_for_grid(root, id, window, cx)),
+                ),
             );
         }
         if chosen.is_none() && !search.words.is_empty() {

@@ -123,6 +123,7 @@ enum Bonuses {
 #[derive(Clone, PartialEq, Debug)]
 enum Act {
     None,
+    Conflict,
     /// A condition, or the count of the rest: the Conditions tab.
     Conditions,
     /// `No initiative`: the initiative field.
@@ -157,7 +158,7 @@ struct Part {
     words: String,
     color: Hsla,
     act: Act,
-    /// `No initiative` and a sync conflict are underlined.
+    /// `No initiative` is underlined even in setup.
     underline: bool,
     /// A state word at the mark's size (a sync state that opens the line).
     mark: bool,
@@ -287,7 +288,11 @@ fn half_mark(
                         cx.notify();
                     }),
                 )
-                .with_tooltip("This target saved, so it takes half, rounded down."),
+                .with_tooltip(if half {
+                    "Half damage, rounded down. Press for full damage."
+                } else {
+                    "Full damage. Press for half damage, rounded down."
+                }),
             gpui::Role::CheckBox,
             format!("Half damage for {}", p.name),
         )
@@ -874,12 +879,15 @@ fn parts(
     if inline && let Some(sync) = run.row_sync_word(index) {
         let status = sync_status(sync);
         parts.push(Part {
-            underline: sync == SyncState::Conflict,
             mark: true,
             ..part(
                 format!("{} {}", status.icon, status.word),
                 status.color,
-                Act::None,
+                if sync == SyncState::Conflict {
+                    Act::Conflict
+                } else {
+                    Act::None
+                },
             )
         });
     }
@@ -1005,7 +1013,13 @@ fn line_text(parts: &[Part]) -> String {
 
 /// The width of `parts` on one line in `ty` at `size`.
 fn line_width(window: &Window, parts: &[Part], ty: Type, size: Pixels) -> f32 {
-    f32::from(measure::width_at(window, ty, Some(size), &line_text(parts)))
+    let width = measure::width_at(window, ty, Some(size), &line_text(parts));
+    // The conflict status link has XS padding on both sides.
+    f32::from(if parts.iter().any(|part| part.act == Act::Conflict) {
+        width + theme::XS * 2.
+    } else {
+        width
+    })
 }
 
 /// The second line folded to its room: the changes give way first
@@ -1232,6 +1246,10 @@ fn second_line(
                     .child(if part.joined { "\u{a0}" } else { DOT }),
             );
         }
+        if live && part.act == Act::Conflict {
+            words = words.child(conflict_link(p, cx));
+            continue;
+        }
         let id = ElementId::Name(format!("run-row-{}-part-{at}", p.key).into());
         let mut element = div()
             .id(id)
@@ -1325,7 +1343,7 @@ fn second_line(
                                     kit::menu::open_popup(row_menu_id(&key), window, cx);
                                 }
                             }
-                            Act::None => {}
+                            Act::None | Act::Conflict => {}
                         }
                     }),
                 );
@@ -1381,7 +1399,7 @@ fn act_name(p: &Participant, act: &Act, words: &str) -> String {
                 _ => format!("Mark {name} spent"),
             }
         }
-        Act::Conditions | Act::Changes | Act::None => words.to_owned(),
+        Act::Conditions | Act::Changes | Act::None | Act::Conflict => words.to_owned(),
     }
 }
 
@@ -1721,13 +1739,17 @@ pub(super) fn row(
             words = words.child(state_word(icon, word, color, scale));
         }
         if let Some(sync) = sync {
-            let status = sync_status(sync);
-            words = words.child(state_word_owned(
-                status.icon.clone(),
-                status.word.clone(),
-                status.color,
-                scale,
-            ));
+            words = if live && sync == SyncState::Conflict {
+                words.child(conflict_link(p, cx))
+            } else {
+                let status = sync_status(sync);
+                words.child(state_word_owned(
+                    status.icon,
+                    status.word,
+                    status.color,
+                    scale,
+                ))
+            };
         }
         words
     });
@@ -2019,6 +2041,21 @@ pub(super) fn row(
             .into_any_element();
     }
     row.into_any_element()
+}
+
+/// Select this specific conflict without also targeting the row underneath.
+fn conflict_link(p: &Participant, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+    let key = p.key.clone();
+    let name = format!("Review conflict for {}", p.shown_name());
+    let id = ElementId::Name(format!("run-conflict-{key}").into());
+    let link = kit::status_link(id, sync_status(SyncState::Conflict))
+        .hint(name.clone())
+        .on_click(cx.listener(move |root, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            super::review_conflict(root, Some(&key));
+            cx.notify();
+        }));
+    kit::target(div().flex_none().whitespace_nowrap().child(link), name)
 }
 
 /// A state word beside the HP: `♡ Bloodied`, `0 HP`, a sync state.

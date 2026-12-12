@@ -2,6 +2,7 @@
 //! drawing matches on and the keys take. A grid's tile is named for the window's own state
 //! (focus, scroll) by a [`TileKey`], which only the shown grid makes.
 use super::{DmScreen, Grid, GridId, Kept, ScreenFile, Tab, TabId, Tile, TileId, Unreadable};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 /// One tile of one campaign's DM screen, for the window's state kept for it. Only a
@@ -121,7 +122,7 @@ pub enum View {
     Grid(ShownGrid),
 }
 
-/// The grid shown: its place among the grids, a copy of it, and every grid's id and name.
+/// The grid shown: its place among the grids, a copy of it, and every grid's id and label.
 pub struct ShownGrid {
     pub campaign: Uuid,
     pub at: usize,
@@ -131,6 +132,10 @@ pub struct ShownGrid {
 }
 
 impl ShownGrid {
+    pub fn label(&self) -> &str {
+        &self.grids[self.at].1
+    }
+
     /// The key of `tile`, which `tiles` takes from this grid.
     fn key(&self, tile: &Tile) -> TileKey {
         TileKey {
@@ -201,6 +206,10 @@ impl DmScreen {
     /// Preview a destination without changing the window's current grid.
     pub fn preview(&self, campaign: Uuid, at: usize) -> Option<ShownGrid> {
         let screen = self.screen().ok()?;
+        // When names repeat, number the whole list in shortcut order. A grid may
+        // itself be named “2 · Table”. Keep the original names for editing.
+        let mut names = HashSet::new();
+        let number = screen.grids().iter().any(|grid| !names.insert(&grid.name));
         Some(ShownGrid {
             campaign,
             at,
@@ -209,7 +218,15 @@ impl DmScreen {
             grids: screen
                 .grids()
                 .iter()
-                .map(|g| (g.id.clone(), g.name.clone()))
+                .enumerate()
+                .map(|(i, grid)| {
+                    let label = if number {
+                        format!("{} · {}", i + 1, grid.name)
+                    } else {
+                        grid.name.clone()
+                    };
+                    (grid.id.clone(), label)
+                })
                 .collect(),
         })
     }

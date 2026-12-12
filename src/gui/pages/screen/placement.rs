@@ -12,6 +12,9 @@ use gpui::{
     AnyElement, Context, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Styled, Window, div, prelude::*, relative,
 };
+use std::cell::Cell;
+
+const SELECT_EXISTING: &str = "Select existing tab";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Side {
@@ -44,6 +47,23 @@ struct Zone {
 impl Zone {
     fn tile<'a>(&self, grid: &'a screen::Grid) -> Option<&'a Tile> {
         grid.tile(self.tile.as_ref()?)
+    }
+
+    /// The map, drag and confirmation agree on when a centre selects an existing tab.
+    fn existing(
+        &self,
+        root: &SplatRoot,
+        grid: &screen::Grid,
+        kind: &Kind,
+    ) -> Option<screen::TabId> {
+        let (Side::Tab, Kind::Entry(pin)) = (self.side, kind) else {
+            return None;
+        };
+        let index = root.app.lookup.index()?;
+        let Resolved::One(one) = pin.entry.resolve(&index) else {
+            return None;
+        };
+        Some(self.tile(grid)?.tabs().entry(&index, one)?.id().clone())
     }
 
     fn centre(&self) -> (i64, i64) {
@@ -172,6 +192,7 @@ pub(super) struct Picker {
     focus: FocusHandle,
     error: Option<String>,
     scroll: gpui::ScrollHandle,
+    reveal: Cell<bool>,
 }
 
 impl Picker {
@@ -218,6 +239,7 @@ pub(crate) fn open(
     let Some(View::Grid(grid)) = view_with(root, true) else {
         return;
     };
+    root.pages.screen.pin_selection = None;
     root.pages.screen.placement = Some(Picker {
         revision: root.app.screen.revision(),
         zones: zones(&grid.grid, &kind),
@@ -228,6 +250,7 @@ pub(crate) fn open(
         focus: kit::KeyList::default().focus_handle(cx, true),
         error: None,
         scroll: Default::default(),
+        reveal: Cell::new(true),
     });
     cx.notify();
 }
@@ -293,6 +316,7 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
     };
     let grid = p.grid.grid_key();
     let tile = z.tile.as_ref().and_then(|id| p.grid.tile_key(id));
+    let centre = tile.clone().filter(|_| z.side == Side::Tab);
     let kind = p.kind.clone();
     let new_id = TileId(crate::hermetic::new_uuid().to_string());
     let new = || Tile::new(new_id.clone(), z.place, kind.clone());
@@ -308,12 +332,24 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
                 .screen
                 .commit(held, OnTile::Split { keep, new: new() })
                 .map_err(|_| "Could not split the tile. Check DM screen.json.")
-        } else if let Kind::Entry(pin) = &kind
-            && let Some(index) = root.app.lookup.index()
-            && let Resolved::One(one) = pin.entry.resolve(&index)
-            && let Some(tab) = held.was().tabs().entry(&index, one)
-        {
-            super::select_tab(root, &key, Some(tab.id().clone()), window, cx);
+        } else if let Some(tab) = z.existing(root, &p.grid.grid, &kind) {
+            if root.app.page != crate::Page::Screen
+                && let Some(at) = p
+                    .grid
+                    .grid
+                    .reading_order()
+                    .iter()
+                    .position(|t| &t.id == key.tile())
+            {
+                let answer = format!(
+                    "Selected “{}” in {}, tile {}.",
+                    kind.title(),
+                    p.grid.label(),
+                    at + 1
+                );
+                root.pages.screen.pin_selection = Some(((root.app.page, p.revision), answer));
+            }
+            super::select_tab(root, &key, Some(tab), window, cx);
             Ok(screen::Committed::Unchanged)
         } else {
             let previous = super::current_tab(root, &key).map(|t| t.tab().clone());
@@ -337,7 +373,6 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
             cx.notify();
         }
         Ok(result) => {
-            let created = matches!(result, screen::Committed::Written);
             if root.app.page != crate::Page::Screen
                 && !matches!(result, screen::Committed::Unchanged)
             {
@@ -349,16 +384,29 @@ fn confirm(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot
                 && let Some(id) = root.app.campaigns.active_id()
             {
                 super::show_grid(root, id, grid.grid());
-                if created {
-                    root.pages.screen.arrange.reveal = Some(new_id);
-                }
+                // A centre selects a tab in an existing tile, even when no write was needed.
+                let destination = if let Some(key) = centre {
+                    if window.last_input_was_keyboard() {
+                        let focus = root.pages.screen.tile(&key, cx).focus.clone();
+                        window.focus(&focus, cx);
+                    }
+                    key.tile().clone()
+                } else {
+                    new_id
+                };
+                root.pages.screen.grid(grid.grid()).reveal = Some(destination);
             }
         }
     }
 }
 
 /// Tile edges are separate targets. The label below the map always gives the full destination.
-fn map(p: &Picker, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn map(
+    root: &SplatRoot,
+    p: &Picker,
+    titles: &super::Titles,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let bottom = p
         .zones
@@ -393,11 +441,13 @@ fn map(p: &Picker, cx: &mut Context<SplatRoot>) -> AnyElement {
                     .child(kit::text::one_line(
                         Type::Small,
                         c.muted,
-                        t.title().to_string(),
+                        titles[&t.id].to_string(),
                     )),
             ),
         );
     }
+    // A split button can be several rows below the start of the proposed tile.
+    let reveal = p.reveal.take();
     for (at, z) in p.zones.iter().enumerate() {
         let tile = z.tile(&p.grid.grid);
         let place = tile.map_or(z.place, |t| t.place);
@@ -424,7 +474,7 @@ fn map(p: &Picker, cx: &mut Context<SplatRoot>) -> AnyElement {
             Side::Top => target.top_0().left(edge).right(edge).h(edge),
             Side::Bottom => target.bottom_0().left(edge).right(edge).h(edge),
             Side::Tab | Side::Free => {
-                let label = tile.map_or_else(|| "+ Tile".into(), |t| t.title().to_string());
+                let label = tile.map_or_else(|| "+ Tile".into(), |t| titles[&t.id].to_string());
                 let inset = |side| {
                     if tile.is_some()
                         && p.zones
@@ -448,6 +498,9 @@ fn map(p: &Picker, cx: &mut Context<SplatRoot>) -> AnyElement {
         };
         let target = target
             .children(mark.map(|icon| kit::icon(icon, Type::Body, c.text)))
+            .when(reveal && at == p.at, |target| {
+                target.child(kit::reveal::reveal(kit::reveal::Align::Least))
+            })
             .hover(move |style| style.border_color(c.accent))
             .on_click(cx.listener(move |root, _, window, cx| {
                 if let Some(p) = &mut root.pages.screen.placement {
@@ -457,8 +510,11 @@ fn map(p: &Picker, cx: &mut Context<SplatRoot>) -> AnyElement {
                 }
             }));
         let label = match tile {
-            Some(tile) if z.side == Side::Tab => format!("Add tab to {}", tile.title()),
-            Some(tile) => format!("{} of {}", z.side.label(), tile.title()),
+            Some(tile) if z.existing(root, &p.grid.grid, &p.kind).is_some() => {
+                format!("{SELECT_EXISTING} in {}", titles[&tile.id])
+            }
+            Some(tile) if z.side == Side::Tab => format!("Add tab to {}", titles[&tile.id]),
+            Some(tile) => format!("{} of {}", z.side.label(), titles[&tile.id]),
             None => format!(
                 "New tile at column {}, row {}",
                 z.place.col() + 1,
@@ -504,14 +560,7 @@ fn map(p: &Picker, cx: &mut Context<SplatRoot>) -> AnyElement {
                     }
                     _ => return,
                 }
-                if let Some(z) = p.zones.get(p.at) {
-                    let y = row * z.place.row() as f32;
-                    let top = -p.scroll.offset().y;
-                    let height = p.scroll.bounds().size.height;
-                    if y < top || y + row > top + height {
-                        p.scroll.set_offset(gpui::point(gpui::px(0.), -y));
-                    }
-                }
+                p.reveal.set(true);
                 cx.stop_propagation();
                 cx.notify();
             }),
@@ -537,7 +586,7 @@ pub(crate) fn dialog(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Optio
     let entity = cx.entity().downgrade();
     let mut grids = kit::MenuButton::new(
         "pin-grids",
-        kit::Button::secondary("pin-grid", p.grid.grid.name.clone())
+        kit::Button::secondary("pin-grid", p.grid.label().to_owned())
             .icon(icons::DOWN)
             .fit(),
     );
@@ -554,17 +603,23 @@ pub(crate) fn dialog(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Optio
                         p.grid = grid;
                         p.at = 0;
                         p.scroll = Default::default();
+                        p.reveal.set(true);
                         window.focus(&p.focus, cx);
                         cx.notify();
                     }
                 })),
         );
     }
+    let titles = super::destinations(root, &p.grid.grid);
     let selection = p.selection(root.app.screen.revision());
+    let existing = selection.is_ok_and(|z| z.existing(root, &p.grid.grid, &p.kind).is_some());
     let description = selection.map_or_else(str::to_string, |z| {
         let name = z
             .tile(&p.grid.grid)
-            .map_or(String::new(), |t| format!(" · {}", t.title()));
+            .map_or(String::new(), |t| format!(" · {}", titles[&t.id]));
+        if existing {
+            return format!("Already pinned · {}{name}", p.grid.label());
+        }
         format!(
             "{}{name} · {} × {}",
             z.side.label(),
@@ -583,14 +638,14 @@ pub(crate) fn dialog(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Optio
             .child(kit::secondary_text(
                 "Click or use arrows. Page Up and Page Down visit every destination. Choose an edge to split.",
             ))
-            .child(map(p, cx))
+            .child(map(root, p, &titles, cx))
             .child(kit::secondary_text(description))
             .action(
                 kit::Button::secondary("pin-cancel", "Cancel")
                     .on_click(cx.listener(|root, _, window, cx| close(root, window, cx))),
             )
             .action(
-                kit::Button::primary("pin-confirm", "Pin here")
+                kit::Button::primary("pin-confirm", if existing { SELECT_EXISTING } else { "Pin here" })
                     .blocked(selection.err().map(str::to_string))
                     .on_click(cx.listener(|root, _, window, cx| confirm(root, window, cx))),
             )
@@ -717,6 +772,14 @@ pub(super) fn drop_area(
         return body.into_any_element();
     };
     let r = rect(zone.place, g);
+    let action = if dragged(root, &drag.file)
+        .and_then(|kind| zone.existing(root, &shown.grid, &kind))
+        .is_some()
+    {
+        SELECT_EXISTING
+    } else {
+        zone.side.label()
+    };
     let preview = kit::h_flex()
         .id("pin-drop-preview")
         .absolute()
@@ -730,7 +793,7 @@ pub(super) fn drop_area(
         .child(div().bg(colors().raised).p(S).child(kit::text(
             Type::Strong,
             colors().accent,
-            zone.side.label(),
+            action,
         )));
     let key = shown.grid_key();
     let layer = div()

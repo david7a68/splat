@@ -3,6 +3,7 @@
 //! (ranges, which rows show, how a change is written) and the words.
 #![warn(deprecated)]
 use super::*;
+use crate::encounters::{Template, Templates};
 use crate::state_context::StateContext;
 use std::ops::RangeInclusive;
 
@@ -411,6 +412,59 @@ pub struct BelongsRow {
     pub detail: Option<BelongsDetail>,
 }
 
+impl BelongsRow {
+    /// A saved encounter, or the open draft in place of its saved row.
+    fn choice(
+        templates: Option<&Templates>,
+        open: Option<(Uuid, &str)>,
+        row: Option<&Template>,
+    ) -> Option<Self> {
+        let (id, name) = row.map(|t| (t.id, t.name.as_str())).or(open)?;
+        let file = row.or_else(|| templates?.first_with_id(id));
+        let same = usize::from(file.is_some_and(|t| t.name == name));
+        let clash = templates.is_some_and(|all| all.named_count(name) > same)
+            || open.is_some_and(|(other, words)| other != id && words == name);
+        Some(Self {
+            id,
+            name: name.to_owned(),
+            detail: clash.then(|| {
+                file.map_or(BelongsDetail::Unsaved, |t| {
+                    BelongsDetail::File(t.path.clone())
+                })
+            }),
+        })
+    }
+
+    /// Keep the picker's distinguishing words in the field and the move result.
+    fn selected(
+        templates: Option<&Templates>,
+        open: Option<(Uuid, &str)>,
+        id: Uuid,
+    ) -> Option<String> {
+        let row = if open.is_some_and(|(own, _)| own == id) {
+            None
+        } else {
+            Some(templates?.first_with_id(id)?)
+        };
+        let Self { name, detail, .. } = Self::choice(templates, open, row)?;
+        Some(match detail {
+            Some(BelongsDetail::File(path)) => Self::with_file(&name, &path),
+            Some(BelongsDetail::Unsaved) => format!("{name} · Not saved yet"),
+            None => name,
+        })
+    }
+
+    /// The ledger has no open draft. Use the actual file even if a sync copy shares its id.
+    pub(crate) fn saved_label(templates: &Templates, row: &Template) -> Option<String> {
+        (templates.named_count(&row.name) > 1).then(|| Self::with_file(&row.name, &row.path))
+    }
+
+    fn with_file(name: &str, path: &str) -> String {
+        let extra = design::layout::picker_folder(path, name).unwrap_or(path);
+        format!("{name} · {extra}")
+    }
+}
+
 impl BelongsMatches {
     pub fn len(&self) -> usize {
         self.held.len() - usize::from(self.skip.is_some()) + usize::from(self.own.is_some())
@@ -466,7 +520,7 @@ impl Encounters {
             .map(|(id, _)| id);
         let templates = self.snapshot.as_ref().map(|snapshot| &snapshot.templates);
         let held = templates.map_or_else(
-            || splat_session_records::encounters::Templates::default().holding(words),
+            || Templates::default().holding(words),
             |templates| templates.holding(words),
         );
         let skip = open
@@ -488,33 +542,12 @@ impl Encounters {
         let templates = self.snapshot.as_ref().map(|snapshot| &snapshot.templates);
         let open = self.belongs_open(at);
         range
-            .filter_map(|row| match matches.place(row)? {
-                Some(place) => {
-                    let templates = templates?;
-                    let template = &templates[place];
-                    let clash = templates.named_count(&template.name) > 1
-                        || open
-                            .is_some_and(|(id, name)| id != template.id && name == template.name);
-                    Some(BelongsRow {
-                        id: template.id,
-                        name: template.name.clone(),
-                        detail: clash.then(|| BelongsDetail::File(template.path.clone())),
-                    })
-                }
-                None => open.map(|(id, name)| {
-                    let saved = templates.and_then(|templates| templates.first_with_id(id));
-                    let others = templates.map_or(0, |templates| templates.named_count(name))
-                        - usize::from(saved.is_some_and(|saved| saved.name == name));
-                    BelongsRow {
-                        id,
-                        name: name.to_owned(),
-                        detail: (others > 0).then(|| {
-                            saved.map_or(BelongsDetail::Unsaved, |saved| {
-                                BelongsDetail::File(saved.path.clone())
-                            })
-                        }),
-                    }
-                }),
+            .filter_map(|row| {
+                let saved = match matches.place(row)? {
+                    Some(place) => Some(&templates?[place]),
+                    None => None,
+                };
+                BelongsRow::choice(templates, open, saved)
             })
             .collect()
     }
@@ -552,6 +585,13 @@ pub fn encounter_loot_key(draft: Uuid) -> String {
 }
 
 impl Encounters {
+    /// Original rows for restoring a focused quantity from an older draft.
+    pub fn encounter_loot(&self) -> &[String] {
+        self.draft
+            .as_ref()
+            .map_or(&[], |draft| draft.loot.as_slice())
+    }
+
     /// The lists that recovery may attach to this editor. A removed row, group or
     /// member can still be alive for Undo, but is absent from the recovered draft.
     pub fn loot_watches(
@@ -630,24 +670,14 @@ impl Encounters {
     ) -> Option<GroupFields> {
         let draft = self.group_at(at)?;
         let snapshot = self.snapshot.as_ref();
-        let open = match at {
-            GroupAt::Open => None,
-            GroupAt::Owned(_) => self
-                .draft
-                .as_ref()
-                .map(|encounter| (encounter.id, encounter.name.clone())),
-        };
+        let open = self.belongs_open(at);
         let current = draft
             .setup
             .encounter
             .as_ref()
             .and_then(|reference| reference.id);
-        let found = current.and_then(|id| match &open {
-            Some((open, name)) if *open == id => Some(name.clone()),
-            _ => snapshot
-                .and_then(|snapshot| snapshot.templates.first_with_id(id))
-                .map(|template| template.name.clone()),
-        });
+        let templates = snapshot.map(|s| &s.templates);
+        let found = current.and_then(|id| BelongsRow::selected(templates, open, id));
         let gone = current.is_some() && found.is_none();
         let belongs_words = match (current, found) {
             (None, _) => ANY_ENCOUNTER.to_owned(),
@@ -697,7 +727,7 @@ impl Encounters {
                 _ if own => None,
                 None => Some("A run of any encounter offers this group."),
                 Some(_) if gone => None,
-                Some(_) => Some("Only runs of this encounter offer this group."),
+                Some(_) => Some("Only runs of the selected encounter offer this group."),
             },
             belongs_fault: gone.then_some(GONE_ENCOUNTER),
             count: count as usize,
@@ -1095,6 +1125,7 @@ pub struct GroupCard {
 
 /// The open encounter's groups (`of_encounter`).
 pub struct OwnedGroups {
+    /// The first `count` groups belong here. The rest move on Save and stay editable until then.
     pub count: usize,
     pub cards: Vec<GroupCard>,
 }
@@ -1104,8 +1135,8 @@ pub struct OwnedGroups {
 pub enum OwnedAct {
     /// `Add here`, or `Adding here` to stop.
     AddHere,
-    /// `Make available to any encounter`.
-    AnyEncounter,
+    /// The card's picker, Move to, or Make available to any encounter.
+    Move(Option<Uuid>),
     Delete,
     Name(String),
 }
@@ -1124,13 +1155,10 @@ impl Encounters {
             .as_mut()
             .and_then(|draft| draft.focus_group.take());
         let draft = self.draft.as_ref()?;
-        let cards: Vec<GroupCard> = draft
+        let (mut cards, moving): (Vec<_>, Vec<_>) = draft
             .groups
             .iter()
             .enumerate()
-            .filter(|(_, group)| {
-                group.setup.encounter.as_ref().and_then(|owner| owner.id) == Some(this)
-            })
             .filter_map(|(index, group)| {
                 Some(GroupCard {
                     index,
@@ -1141,11 +1169,46 @@ impl Encounters {
                     focus: focus.as_deref() == Some(group.path.as_str()),
                 })
             })
-            .collect();
-        Some(OwnedGroups {
-            count: cards.len(),
-            cards,
-        })
+            .partition(|card| card.fields.belongs == Some(this));
+        let count = cards.len();
+        cards.extend(moving);
+        Some(OwnedGroups { count, cards })
+    }
+
+    /// A pending reward or effect is already work on its copy. Only a group
+    /// leaving the editor needs to wait for that work before Save.
+    pub fn guard_group_choices(&mut self, pending: impl Fn(&str) -> bool) {
+        let Some(draft) = &mut self.draft else { return };
+        draft.pending_move = None;
+        for group in &mut draft.groups {
+            let moving = !group.belongs_to(draft.id);
+            if (moving || group.untouched_copy.is_some())
+                && group
+                    .setup
+                    .members
+                    .iter()
+                    .any(|member| pending(&member_key(member)))
+            {
+                group.untouched_copy = None;
+                if moving && draft.pending_move.is_none() {
+                    draft.pending_move = Some(format!(
+                        "Finish or clear the pending loot or effect in {} before moving the group.",
+                        group.name
+                    ));
+                }
+            }
+        }
+    }
+
+    pub fn group_belongs_to(&mut self, at: GroupAt, encounter: Option<Uuid>) {
+        match at {
+            GroupAt::Open => {
+                if let Some(group) = &mut self.group_draft {
+                    group.set_owner(encounter.map(EntryRef::id));
+                }
+            }
+            GroupAt::Owned(index) => self.owned_act(index, OwnedAct::Move(encounter)),
+        }
     }
 
     /// A press on one of the encounter's own groups (`of_encounter`).
@@ -1171,27 +1234,42 @@ impl Encounters {
                 group.name = words;
                 group.touch();
             }
-            OwnedAct::AnyEncounter | OwnedAct::Delete => {
-                let delete = matches!(act, OwnedAct::Delete);
-                let gone = group.clone();
-                if draft.add_to.as_deref() == Some(gone.path()) {
-                    draft.add_to = None;
+            OwnedAct::Move(to) => {
+                let owner = to.map(EntryRef::id);
+                if group.setup.encounter == owner {
+                    return;
                 }
-                if delete {
-                    let removed = draft.groups.remove(index);
-                    draft.deleted_groups.push(removed);
-                } else {
-                    draft.groups[index].setup.encounter = None;
-                    // N1: a group for any encounter is checked against the others' names.
-                    draft.groups[index].touch();
-                }
+                let destination = match to {
+                    None => "any encounter".to_owned(),
+                    Some(id) => {
+                        let templates = self.snapshot.as_ref().map(|s| &s.templates);
+                        let open = Some((draft.id, draft.name.as_str()));
+                        let Some(label) = BelongsRow::selected(templates, open, id) else {
+                            return;
+                        };
+                        label
+                    }
+                };
+                draft.new_results.push(super::super::DraftUndo::MovedGroup {
+                    key: group.results_key(),
+                    watch: group.results_watch(),
+                    name: group.name(),
+                    from: group.setup.encounter.clone(),
+                    destination,
+                });
+                group.set_owner(owner);
+                draft.add_to.take_if(|target| *target == path);
+            }
+            OwnedAct::Delete => {
+                draft.add_to.take_if(|target| *target == path);
+                let removed = draft.groups.remove(index);
                 draft
                     .new_results
                     .push(super::super::DraftUndo::RemovedGroup {
                         index,
-                        group: Box::new(gone),
-                        delete,
+                        group: Box::new(removed.clone()),
                     });
+                draft.deleted_groups.push(removed);
             }
         }
     }
@@ -1233,6 +1311,13 @@ impl Encounters {
                     extra: Mapping::new(),
                 })
                 .collect();
+            draft
+                .new_results
+                .push(super::super::DraftUndo::CopiedGroup {
+                    key: group.results_key(),
+                    name: group.name(),
+                    untouched: Arc::downgrade(group.untouched_copy.insert(Arc::new(()))),
+                });
         }
         self.editor_pane = EditorPane::Roster;
         draft.add_to = Some(group.path.clone());

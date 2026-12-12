@@ -1,6 +1,7 @@
 //! One creature added to a fight with no group prepared: found in the campaign, or made up at
 //! the table. It joins as a group of one kind does, so its initiative, numbered names, undo and
 //! saved state follow the same rules. A creature made up here lives only in this run.
+use super::view::BlankInitiative;
 use super::{Command, GroupMember, Phase, Run, RunGroup};
 use crate::design;
 use serde_yaml_ng::{Mapping, Value};
@@ -98,8 +99,6 @@ pub struct Checked {
     hp: Option<i64>,
     ac: Option<i64>,
     overrides: Overrides,
-    /// What a roll adds. A creature made up here has no bonus to add.
-    bonus: Option<i64>,
 }
 
 enum Definition {
@@ -170,11 +169,7 @@ fn made_up_entry(name: &str, hp: i64, ac: Option<i64>) -> Entry {
 
 impl AdHoc {
     pub(super) fn has_input(&self) -> bool {
-        self.picked.is_some()
-            || self.side.is_some()
-            || [&self.query, &self.count, &self.hp, &self.ac, &self.total]
-                .iter()
-                .any(|value| !value.is_empty())
+        self.picked.is_some() || !self.query.is_empty() || self.has_overrides()
     }
 
     pub(super) fn recover(
@@ -206,25 +201,46 @@ impl AdHoc {
         self.side.as_deref().unwrap_or(DEFAULT_SIDE)
     }
 
-    pub fn total(&self) -> Option<i64> {
-        crate::design::parse_signed(&self.total)
+    /// Change and Clear both replace just the source. Leave the DM's overrides in view.
+    pub fn change_creature(&mut self) {
+        self.picked = None;
+        self.query.clear();
+        self.show_all = None;
+        self.focus_hp = false;
     }
 
-    /// The creature chosen, or the one whose whole name was typed.
-    fn creature<'a>(&'a self, known: &'a [Arc<RunCreature>]) -> Option<&'a Arc<RunCreature>> {
-        self.picked.as_ref().or_else(|| {
-            let typed = self.query.trim().to_lowercase();
-            known.iter().find(|creature| creature.lower == typed)
-        })
+    pub fn has_overrides(&self) -> bool {
+        self.side.is_some()
+            || [&self.count, &self.hp, &self.ac, &self.total]
+                .iter()
+                .any(|s| !s.is_empty())
     }
 
-    /// What this form would add, or why it cannot be added yet.
-    pub fn check(&self, known: &[Arc<RunCreature>]) -> Result<Checked, String> {
+    #[cfg(test)]
+    pub(crate) fn check(&self, known: &[Arc<RunCreature>]) -> Result<Checked, String> {
+        let matches = matches_for(known, &self.query.trim().to_lowercase());
+        self.check_match(matches.first().copied()).1
+    }
+
+    /// One source for the placeholders and for Add. A whole-name match always comes first.
+    fn check_match(
+        &self,
+        first: Option<&Arc<RunCreature>>,
+    ) -> (Option<Base>, Result<Checked, String>) {
+        let creature = self
+            .picked
+            .as_ref()
+            .or_else(|| first.filter(|c| c.lower == self.query.trim().to_lowercase()));
+        let base = creature.map(|c| c.base(self.side()));
+        let checked = self.check_source(creature.zip(base.as_ref()));
+        (base, checked)
+    }
+
+    fn check_source(&self, chosen: Option<(&Arc<RunCreature>, &Base)>) -> Result<Checked, String> {
         let count = number_in(&self.count, "Count", 1..=MAX_COUNT as i64)?.unwrap_or(1) as u64;
         let hp = hit_points(&self.hp)?;
         let ac = armor_class(&self.ac)?;
-        if let Some(creature) = self.creature(known) {
-            let base = creature.base(self.side());
+        if let Some((creature, base)) = chosen {
             if hp.is_none() && base.max_hp.is_none() {
                 return Err(format!(
                     "{} has no maximum HP. Type its HP here.",
@@ -250,7 +266,6 @@ impl AdHoc {
                 hp,
                 ac,
                 overrides,
-                bonus: base.initiative_bonus,
             });
         }
         let name: String = self.query.trim().chars().take(MAX_NAME).collect();
@@ -267,7 +282,6 @@ impl AdHoc {
             hp,
             ac,
             overrides: Overrides::default(),
-            bonus: Some(0),
         })
     }
 
@@ -388,7 +402,6 @@ impl Run {
                     hp: None,
                     ac: None,
                     overrides: Overrides::default(),
-                    bonus: base.initiative_bonus,
                 };
                 Command::AddCreature(AdHoc::default().group(checked), None)
             }
@@ -421,8 +434,8 @@ pub struct CreatureAdd {
     pub label: String,
     /// The whole name, for the accessible name.
     pub name: String,
-    /// Why Add cannot add now.
-    pub blocked: Option<String>,
+    pub blank: BlankInitiative,
+    ready: Result<(Checked, Option<i64>), String>,
     /// The HP and AC fields' placeholders: the chosen stat block's values, or what is needed.
     pub hp_hint: String,
     pub ac_hint: String,
@@ -430,14 +443,23 @@ pub struct CreatureAdd {
     pub made_up: bool,
 }
 
+impl CreatureAdd {
+    pub fn blocked(&self) -> Option<String> {
+        self.ready.as_ref().err().cloned()
+    }
+}
+
 impl Run {
     /// The Arrivals form's Add, as the form stands (`add_creature_form`).
     pub fn creature_add(&self) -> CreatureAdd {
-        let known = self.creatures.as_deref().cloned().unwrap_or_default();
-        let creature = self.ad_hoc.creature(&known).cloned();
-        let base = creature
-            .as_ref()
-            .map(|creature| creature.base(self.ad_hoc.side()));
+        let matches = self
+            .ad_hoc
+            .picked
+            .is_none()
+            .then(|| self.creature_matches().0);
+        let (base, checked) = self
+            .ad_hoc
+            .check_match(matches.as_ref().and_then(|rows| rows.first()));
         let shown = |value: Option<Option<i64>>, none: &str| {
             value
                 .flatten()
@@ -445,9 +467,12 @@ impl Run {
         };
         let hp_hint = shown(base.as_ref().map(|base| base.max_hp), "Needed");
         let ac_hint = shown(base.as_ref().map(|base| base.armor_class), "None");
-        let checked = self.ad_hoc.check(&known);
-        let total = self.ad_hoc.total();
-        let may_roll = !self.joins_side(self.ad_hoc.side());
+        // A creature made up here rolls with a +0 bonus.
+        let blank = self.blank_initiative(
+            self.ad_hoc.side(),
+            base.as_ref().map_or(Some(0), |b| b.initiative_bonus),
+        );
+        let total = blank.total(&self.ad_hoc.total);
         let name = checked
             .as_ref()
             .map_or_else(|_| "this creature".to_owned(), |it| it.name.clone());
@@ -463,37 +488,35 @@ impl Run {
             },
         );
         let label = match total {
-            Some(total) => format!("Add {short} at {total}"),
-            None if may_roll => format!("Add {short} and roll"),
-            None => format!("Add {short}"),
+            Ok(Some(total)) => format!("Add {short} at {total}"),
+            Ok(None) if blank == BlankInitiative::Roll => format!("Add {short} and roll"),
+            _ => format!("Add {short}"),
         };
-        let ended = matches!(self.state.phase, Phase::Ended { .. });
-        let no_bonus =
-            total.is_none() && may_roll && checked.as_ref().is_ok_and(|it| it.bonus.is_none());
-        let blocked = match &checked {
-            _ if ended => Some("This encounter has ended. Undo the ending to continue.".to_owned()),
-            Err(why) => Some(why.clone()),
-            Ok(_) if no_bonus => Some("It has no initiative bonus. Type a total.".to_owned()),
-            Ok(_) => None,
+        let ready = match (checked, total) {
+            _ if !self.takes_arrivals() => {
+                Err("This encounter has ended. Undo the ending to continue.".into())
+            }
+            (Err(why), _) => Err(why),
+            (_, Err(why)) => Err(why.into()),
+            (_, Ok(None)) if blank == BlankInitiative::Required => {
+                Err("It has no initiative bonus. Type a total.".into())
+            }
+            (Ok(checked), Ok(total)) => Ok((checked, total)),
         };
         CreatureAdd {
             label,
             name,
-            blocked,
+            blank,
+            ready,
             hp_hint,
             ac_hint,
-            made_up: creature.is_none(),
+            made_up: base.is_none(),
         }
     }
 
     /// Add what the Arrivals form says, when it can; the form empties after a join.
     pub fn add_creature_from_form(&mut self) {
-        if self.creature_add().blocked.is_some() {
-            return;
-        }
-        let known = self.creatures.as_deref().cloned().unwrap_or_default();
-        let total = self.ad_hoc.total();
-        let Ok(checked) = self.ad_hoc.check(&known) else {
+        let Ok((checked, total)) = self.creature_add().ready else {
             return;
         };
         let group = self.ad_hoc.group(checked);

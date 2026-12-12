@@ -878,7 +878,7 @@ fn title_line(
 }
 
 /// `Add to Log`'s field under the title, while it is open: the stamp, then the field. Enter adds
-/// the line, Escape closes it.
+/// the line. Escape leaves a typed draft in place.
 fn log_field(
     root: &mut SplatRoot,
     host: Host,
@@ -908,9 +908,30 @@ fn log_field(
         }
     });
     let escape = on_key(cx, move |root, _, _, window, cx| {
-        host.reader(root).log_cancel(campaign_id, id);
+        host.reader(root).discard_log(campaign_id, id, "");
         window.focus(&root.focus, cx);
     });
+    let cancel = if view.words.is_empty() {
+        kit::Button::quiet(host.id("world-log-cancel"), "Cancel")
+            .density(theme::Density::Read)
+            .on_click(kit::clicked(cx, move |root| {
+                host.reader(root).discard_log(campaign_id, id, "");
+            }))
+            .into_any_element()
+    } else {
+        let expected = view.words.clone();
+        super::discard_menu(
+            host.id(("world-log-confirm", id.as_u128() as u64)),
+            kit::Button::quiet(host.id("world-log-discard"), "Discard…")
+                .density(theme::Density::Read)
+                .name("Discard Log line…"),
+            "Discard this Log line?",
+            "Discard Log line",
+            cx,
+            move |root| host.reader(root).discard_log(campaign_id, id, &expected),
+        )
+        .into_any_element()
+    };
     let field = kit::TextField::new(host.id(("world-log", id.as_u128() as u64)), view.words)
         .placeholder(if view.reminder.is_some() {
             "What happened?"
@@ -937,11 +958,6 @@ fn log_field(
     .on_click(on_item(cx, host, id, |reader, item, _, campaign| {
         reader.log_enter(item, campaign)
     }));
-    let cancel = kit::Button::quiet(host.id("world-log-cancel"), "Cancel")
-        .density(theme::Density::Read)
-        .on_click(kit::clicked(cx, move |root| {
-            host.reader(root).log_cancel(campaign_id, id);
-        }));
     Some(
         kit::wrapping_row()
             .gap(theme::S)
@@ -2137,6 +2153,7 @@ impl RenderOnce for NoteSections {
             return div().into_any_element();
         }
         let mut markdown = kit::markdown::Markdown::new(id, words)
+            .entry(item.entry.name.clone())
             .spelling(Default::default())
             .sections(kit::markdown::SectionLook::Note, at_top)
             .heading_folds(folds)

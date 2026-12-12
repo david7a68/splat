@@ -12,8 +12,8 @@ use gpui::{
 use splat::content::dice_text::{D20, RollLink};
 use splat_character::character::{ABILITIES, EntitySnapshot};
 use splat_party::party::{
-    BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SHEET_PORTRAIT, array, calendar_time,
-    overview_death_saves, sheet_entries, signed, skill_order, text, val,
+    BACKGROUND_PAGE, LiveValues, SHEET_PAGES, SHEET_PORTRAIT, SheetEntry, array, calendar_time,
+    overview_death_saves, sheet_chips, sheet_entries, signed, skill_order, text, val,
 };
 
 fn id(words: String) -> ElementId {
@@ -29,7 +29,7 @@ pub(super) fn view(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let Some(selected) = root.app.party.reader.selected.clone() else {
+    let Some(selected) = root.app.party.selected_sheet().map(str::to_owned) else {
         return kit::text(
             Type::Body,
             c.muted,
@@ -114,7 +114,13 @@ pub(super) fn view(
             cx,
         ));
     } else if let Some(record) = record {
-        let filter = page > 0 && sheet_entries(record, page).len() > 8;
+        let entries = sheet_entries(record, page);
+        let attacks = if page == 1 {
+            sheet_chips(record)
+        } else {
+            Vec::new()
+        };
+        let filter = entries.len() + attacks.len() > 8;
         if filter {
             column =
                 column.child(
@@ -144,15 +150,17 @@ pub(super) fn view(
                 death_saves_shown: false,
                 conditions: splat_party::party::sheet_labels(record),
             });
+        let search = if filter {
+            root.pages.party.search.to_lowercase()
+        } else {
+            String::new()
+        };
         let reader = Reader {
             key: "party",
-            search: if filter {
-                root.pages.party.search.clone()
-            } else {
-                String::new()
-            },
+            actions: (page == 1).then(|| attack_tiles(record, attacks, &search, cx)),
+            entries,
+            search,
             roller: None,
-            actions: None,
         };
         body = body.child(page_body(root, record, page, live.as_ref(), reader, cx));
         if page == 0 {
@@ -229,12 +237,14 @@ fn sync_heading(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
 pub(crate) struct Reader {
     /// Keeps one host's open entries apart from another's (`party`, `run`).
     pub key: &'static str,
-    /// `Filter this page`'s words.
+    /// The page's entries before filtering, including repeated names.
+    pub entries: Vec<SheetEntry>,
+    /// The lowercase text of `Filter this page`.
     pub search: String,
     /// The run's row whose numbers roll for it, or `None`: a press is then a preview.
     pub roller: Option<usize>,
-    /// The run's own action tiles, in place of the sheet's attacks: in a run they arm.
-    pub actions: Option<AnyElement>,
+    /// The count and tiles shown on Actions. In a run they arm, on Party they preview.
+    pub actions: Option<(usize, AnyElement)>,
 }
 
 /// One page of a sheet. `key` keeps one host's open entries apart from another's.
@@ -791,21 +801,13 @@ fn details(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let key = reader.key;
-    let search = reader.search.to_lowercase();
+    let search = reader.search;
     let mut column = kit::v_flex().max_w(LIST_MEASURE);
-    match page {
-        1 => {
-            column = column.child(section("Attacks", record.character.attacks.len(), true));
-            // Each attack is an action tile: in a run it arms (the run's own tiles), elsewhere
-            // it previews. A tile keeps its number in the whole list while a search hides
-            // others.
-            column = column.child(match reader.actions {
-                Some(actions) => actions,
-                None => attack_tiles(record, &search, key, cx),
-            });
+    match (page, reader.actions) {
+        (_, Some((count, actions))) => {
+            column = column.child(section("Attacks", count, true)).child(actions);
         }
-        2 => {
+        (2, None) => {
             column = column.child(section("Spellcasting", 0, true)).child(kit::help(
                 "Spell text shows the printed numbers. Splat does not work out upcasting or this character’s own bonuses.",
             ));
@@ -856,7 +858,7 @@ fn details(
         }
         _ => {}
     }
-    let entries = sheet_entries(record, page);
+    let entries = reader.entries;
     let mut copies = std::collections::HashMap::new();
     let filtered: Vec<_> = entries
         .iter()
@@ -897,10 +899,11 @@ fn details(
         column = column.child(kit::text(
             Type::Body,
             c.muted,
-            if search.is_empty() {
-                "No entries returned for this character."
-            } else {
-                "No entries match this filter."
+            match (page, search.is_empty()) {
+                (1, true) => "No action descriptions for this character.",
+                (1, false) => "No action descriptions match this filter.",
+                (_, true) => "No entries returned for this character.",
+                (_, false) => "No entries match this filter.",
             },
         ));
     }
@@ -920,11 +923,14 @@ fn details(
         }
         let open_key = format!("{owner}-{name:?}-{level:?}-{copy}");
         let open = root.pages.party.open.contains(&open_key);
-        let words = if meta.is_empty() {
-            name.clone()
+        // Keep the cantrip heading to its name. Search still sees its printed facts.
+        let facts = (!meta.is_empty()).then_some(meta.as_str());
+        let (heading, detail) = if page == 2 && *level == Some(0) {
+            (None, facts)
         } else {
-            format!("{name} · {meta}")
+            (facts, None)
         };
+        let words = heading.map_or_else(|| name.clone(), |meta| format!("{name} · {meta}"));
         let line = kit::wrapping_row()
             .gap_x(S)
             .flex_1()
@@ -932,15 +938,13 @@ fn details(
             .min_h(Density::Read.row())
             .justify_between()
             .child(kit::body_text(name.clone()).min_w_0())
-            .when(!meta.is_empty(), |line| {
-                line.child(kit::secondary_text(meta.clone()).min_w_0())
-            });
+            .children(heading.map(|words| kit::secondary_text(words.to_owned()).min_w_0()));
         let row = FoldHeading::new(id(format!("party-entry-{open_key}")), words, open)
             .child(line)
             .on_toggle(toggle(open_key, cx));
         column = column.child(row);
         if open {
-            column = column.child(div().pl(ICON_SLOT).pb(S).child(prose(None, description)));
+            column = column.child(div().pl(ICON_SLOT).pb(S).child(prose(detail, description)));
         }
     }
     column.into_any_element()
@@ -975,25 +979,26 @@ fn review(checked: Option<&Checked>, record: &EntitySnapshot) -> Option<Checked>
 /// them, outside a run.
 fn attack_tiles(
     record: &EntitySnapshot,
+    attacks: Vec<crate::rolls::Chip>,
     search: &str,
-    key: &str,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> (usize, AnyElement) {
     use crate::gui::pages::reader::entry::tiles;
     let Some(ctx) = cx
         .try_global::<kit::markdown::Host>()
         .map(|host| host.0.clone())
     else {
-        return div().into_any_element();
+        return (0, div().into_any_element());
     };
     let name = &record.definition.splat_name;
-    let chips: Vec<(Option<usize>, crate::rolls::Chip)> = splat_party::party::sheet_chips(record)
+    // Number before filtering so a tile retains its position in the full list.
+    let chips: Vec<_> = attacks
         .into_iter()
         .enumerate()
         .filter(|(_, chip)| chip.label.to_lowercase().contains(search))
         .map(|(place, chip)| (Some(place), chip))
         .collect();
-    let views = crate::rolls::plain::roll_tiles(&ctx, name, &chips);
+    let views = crate::rolls::plain::roll_tiles(&ctx, &chips);
     let presses = views
         .into_iter()
         .zip(chips.iter())
@@ -1008,14 +1013,15 @@ fn attack_tiles(
         })
         .collect();
     let shown: Vec<_> = chips.into_iter().map(|(_, chip)| chip).collect();
-    tiles::tile_row(
-        &id(format!("{key}-attack-tiles")),
+    let tiles = tiles::tile_row(
+        &"party-attack-tiles".into(),
         Some(&ctx),
         name,
         (presses, Vec::new()),
         &shown,
         None,
-    )
+    );
+    (shown.len(), tiles)
 }
 
 /// `Technical details`: the record behind the sheet (`source_and_parity`): its source notes, the

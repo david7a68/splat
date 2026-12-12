@@ -136,7 +136,17 @@ pub(super) fn view(
         room,
         rows,
         row_height(),
-        move |_, at, controls, _, cx| row(&list.rows, at, &from, &tab, controls, revision, cx),
+        move |root, at, controls, _, cx| {
+            row(
+                &root.app.trackers,
+                list.rows.get(at),
+                &from,
+                &tab,
+                controls,
+                revision,
+                cx,
+            )
+        },
         window,
         cx,
     ))
@@ -145,8 +155,8 @@ pub(super) fn view(
 /// One notice: its words over its proposed changes, `Done` as the row's act and `Dismiss` as its
 /// second, each pressed in this tile (`from`).
 fn row(
-    rows: &[DueRow],
-    at: usize,
+    trackers: &crate::trackers::Trackers,
+    due: Option<&DueRow>,
     from: &Asker,
     tab: &crate::screen::TabKey,
     controls: &RowControls,
@@ -154,7 +164,7 @@ fn row(
     cx: &mut Context<SplatRoot>,
 ) -> RowContent {
     let c = colors();
-    let Some(due) = rows.get(at) else {
+    let Some(due) = due else {
         return RowContent {
             name: String::new(),
             hover: None,
@@ -166,13 +176,30 @@ fn row(
         };
     };
     let parts = &due.parts;
-    let changes = parts.checks.join(" · ");
+    // Ticks can change without a new ledger revision. Read them when drawing
+    // the visible row, just as Done does when pressed.
+    let mut selected = Vec::new();
+    let mut skipped = Vec::new();
+    for (change, tick) in parts.checks.iter().zip(&parts.ticks) {
+        if trackers.ticked(tick) {
+            selected.push(change.as_str());
+        } else {
+            skipped.push(format!("Skipped · {change}"));
+        }
+    }
+    let changes = if parts.checks.is_empty() {
+        None
+    } else if selected.is_empty() {
+        Some("Done applies no changes".to_owned())
+    } else {
+        Some(format!("Done applies {}", selected.join(" · ")))
+    };
     let detail = super::super::settings::DueOpen {
         tab: tab.clone(),
         revision,
         title: parts.short.clone(),
         words: parts.words.clone(),
-        changes: parts.checks.clone(),
+        changes: changes.iter().cloned().chain(skipped).collect(),
     };
     let read = controls.link(
         "Read notice",
@@ -193,7 +220,7 @@ fn row(
             parts.words.clone(),
             WORD_LINES,
         ))
-        .when(!changes.is_empty(), |content| {
+        .when_some(changes, |content, changes| {
             content.child(kit::text::one_line(Type::Small, c.muted, changes))
         })
         .children(read);

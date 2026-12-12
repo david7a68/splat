@@ -242,22 +242,28 @@ pub fn open_popup(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) {
     open_layer(id.into(), window, cx);
 }
 
-/// The one way a layer opens: it keeps what had the keyboard, and its menu takes the keyboard
-/// as it draws.
-fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) {
+/// A reference panel opens with the keyboard on the scrolling frame. Tab reaches its controls.
+pub fn open_for_reading(id: ElementId, window: &mut Window, cx: &mut App) {
+    let frame = open_layer(id, window, cx);
+    give_keyboard(&frame, window, cx);
+}
+
+/// Keep the opener for Escape and return the new layer's frame.
+fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
     let opener = window.focused(cx);
     let frame_focus = cx.focus_handle();
     let popup = state(window, cx);
     popup.open = Some(id);
     popup.opener = opener;
     popup.focus_in = true;
-    popup.frame_focus = Some(frame_focus);
+    popup.frame_focus = Some(frame_focus.clone());
     popup.rows = None;
     popup.scroll = ScrollHandle::new();
     popup.reveal = true;
     popup.fresh = true;
     popup.stand_in = None;
     window.refresh();
+    frame_focus
 }
 
 /// The one way the open layer takes the keyboard as it opens: to its row (`items`), else to its
@@ -419,6 +425,10 @@ fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool
     if mods.modified() || super::field::typing(window) || super::key_list::walking(window) {
         return false;
     }
+    // While reading, Down scrolls straight away. Tab moves to the controls.
+    if frame.is_focused(window) {
+        return super::scroll::key_step(&scroll, &keystroke.key, window);
+    }
     match keystroke.key.as_str() {
         key @ ("down" | "up") => {
             let start = window.focused(cx);
@@ -437,8 +447,7 @@ fn popover_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> bool
     }
 }
 
-/// Tests: the open layer's scroll, the one its frame follows.
-#[cfg(test)]
+/// The open layer's scroll, the one its frame follows.
 pub(crate) fn layer_scroll(window: &Window, cx: &App) -> Option<ScrollHandle> {
     state_ref(window, cx)
         .filter(|popup| popup.open.is_some())
@@ -818,6 +827,10 @@ impl MenuItem {
             .tab_stop(enabled);
         // The row to bring into view: the one with the keyboard, or the one that takes it now.
         let reveal = enabled && reveal && (take || focus.is_focused(window));
+        let reading = self.one_line
+            && self.small
+            && focus.is_focused(window)
+            && window.last_input_was_keyboard();
         let words_color = if !enabled {
             c.disabled
         } else if self.destructive {
@@ -873,7 +886,7 @@ impl MenuItem {
                     .child(
                         div()
                             .ty(if self.small { Type::Small } else { Type::Body })
-                            .when(self.one_line, |words| words.truncate())
+                            .when(self.one_line && !reading, |words| words.truncate())
                             .child(self.label.clone()),
                     )
                     .when_some(note, |words, note| {
@@ -1370,6 +1383,7 @@ impl ChoiceFrame {
                     .min_w_0()
                     .ty(if self.small { Type::Small } else { Type::Body })
                     .text_color(words_color)
+                    .when(self.small, |text| text.line_clamp(2).text_ellipsis())
                     .child(words.clone()),
                 format!("{} value", self.name),
             ))
@@ -1400,9 +1414,15 @@ impl ChoiceFrame {
             }
             trigger = trigger
                 .aria_description(reason.clone())
-                .tooltip(tip(reason));
+                .tooltip(tip(if self.small {
+                    format!("{words} · {reason}").into()
+                } else {
+                    reason
+                }));
         } else {
-            trigger = trigger.hover(|s| s.bg(c.hover));
+            trigger = trigger
+                .when(self.small, |t| t.tooltip(tip(words)))
+                .hover(|s| s.bg(c.hover));
         }
         trigger = trigger
             .cursor_pointer()

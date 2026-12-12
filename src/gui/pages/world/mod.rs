@@ -110,6 +110,26 @@ pub(crate) fn on_key(
     Box::new(move |window, cx| handler(&(), window, cx))
 }
 
+/// Discarding a draft has no Undo. Enter keeps the draft.
+fn discard_menu(
+    id: impl Into<gpui::ElementId>,
+    trigger: kit::Button,
+    heading: impl Into<gpui::SharedString>,
+    action: &'static str,
+    cx: &Context<SplatRoot>,
+    discard: impl Fn(&mut SplatRoot) + 'static,
+) -> kit::MenuButton {
+    kit::MenuButton::new(id, trigger)
+        .heading(heading)
+        .item(kit::MenuItem::new("Keep draft").on_click(|_, _, _| {}))
+        .item(
+            kit::MenuItem::new(action)
+                .rule_before()
+                .destructive()
+                .on_click(kit::clicked(cx, discard)),
+        )
+}
+
 /// The Undo scope of the page's right side (the open note, the forms, the checks): its results
 /// and its controls share it, whichever view it shows (`kit::undo_key`).
 pub(super) fn detail_scope() -> kit::UndoScope {
@@ -132,7 +152,10 @@ pub(crate) fn render(
     let directory = matches!(root.app.world_page.layout(), Layout::Directory(_));
     root.pages.world.separate_connections =
         wide && !directory && !root.pages.world.hide_connections;
-    let header = header(root, index.as_deref(), window, cx);
+    let empty = index
+        .as_ref()
+        .is_some_and(|index| root.app.world_page.is_empty(index));
+    let header = header(root, index.as_deref(), empty, window, cx);
     let page = div()
         .key_context("World")
         .on_action(cx.listener(escape))
@@ -151,7 +174,7 @@ pub(crate) fn render(
     // Both are kept: a quiet frame reads no note (the checks per load, the groups per load and
     // search words).
     root.app.world_page.refresh(&index, &campaign);
-    if root.app.world_page.is_empty(&index) {
+    if empty {
         return page
             .child(super::page_empty(
                 crate::Page::World,
@@ -254,6 +277,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
 fn header(
     root: &mut SplatRoot,
     index: Option<&ContentIndex>,
+    empty: bool,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -296,7 +320,9 @@ fn header(
                 _ => root.app.world_page.press_check_row(View::Questions),
             })),
         )
-        .child(new_menu("world-new", index.is_none(), cx))
+        .when(!empty, |line| {
+            line.child(new_menu("world-new", index.is_none(), cx))
+        })
         .when(root.places.world_back(&root.app), |line| {
             line.child(
                 kit::Button::quiet("world-back", "Back").on_click(cx.listener(

@@ -1212,9 +1212,16 @@ impl Reader {
         self.settle(go)
     }
 
-    /// Escape (or `Cancel`) in the Log field: it closes and its words go.
-    pub fn log_cancel(&mut self, campaign: Uuid, id: Uuid) {
-        self.held.log_fields.remove(&(campaign, id));
+    /// Escape and Cancel can close only an empty line. Discard confirms the exact draft.
+    pub fn discard_log(&mut self, campaign: Uuid, id: Uuid, expected: &str) {
+        let key = (campaign, id);
+        let logs = &mut self.held.log_fields;
+        if logs
+            .get(&key)
+            .is_some_and(|open| open.field.words == expected)
+        {
+            logs.remove(&key);
+        }
     }
 
     /// `Another type`'s words under `Give this note a type`.

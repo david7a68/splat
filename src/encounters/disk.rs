@@ -447,7 +447,6 @@ impl super::Encounters {
                         draft.new_results.push(super::DraftUndo::RemovedGroup {
                             index,
                             group: Box::new(group),
-                            delete: false,
                         });
                     }
                     self.error = None;

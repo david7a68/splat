@@ -2,8 +2,8 @@
 //! Actions shared with the rest of Sessions live in `page.rs`.
 use super::plan::Target;
 use super::{
-    DraftState, Form, Note, Plan, ProcessingSettings, SessionAct, Sessions, Tab, Template, View,
-    form_reason,
+    AlertKind, DraftState, Form, Note, Plan, ProcessingSettings, RECORDED_CONTEXT, SessionAct,
+    Sessions, Tab, Template, View, form_reason,
 };
 use crate::design::CreateReasons as _;
 use crate::design::outcome::{PaneFrame, Press, plain};
@@ -54,12 +54,11 @@ pub struct ListRow {
     pub title: String,
     /// The note's file name, when another row has the same title and date.
     pub file: Option<String>,
-    /// The second line: the date, a recording state after it, then `Playing` for the current
-    /// session.
+    /// The second line starts with the date, followed by any recording and session state.
     pub detail: String,
     /// The state's icon, word and colour (a live recording, a processed result), if any.
     pub state: Option<super::RecordingStatus>,
-    pub playing: bool,
+    pub current: bool,
     pub selected: bool,
     /// Its note has work that is not saved (`Sessions::unsaved_note`).
     pub unsaved: bool,
@@ -194,27 +193,24 @@ impl Sessions {
         })
     }
 
-    /// The session being played (`current`), by the map of ids: O(1) on a frame.
+    /// The destination for new events (`current`), by the map of ids: O(1) on a frame.
     pub fn gv_list_playing(&mut self) -> Option<Uuid> {
-        let to = self.events_to;
-        match to {
-            Some(None) => return None,
-            Some(Some(id)) if self.note_places().contains_key(&id) => return Some(id),
-            _ => {}
+        if self.destination().flatten().is_some() {
+            self.note_places();
         }
-        self.notes.first().map(|note| note.id)
+        self.current()
     }
 
     /// The row of the list `model` at `row` (from `gv_list`), as `list_pane` words it;
-    /// `playing` from `gv_list_playing`.
+    /// `current` from `gv_list_playing`.
     pub fn gv_list_row(
         &self,
         model: &ListModel,
         row: usize,
-        playing: Option<Uuid>,
+        current: Option<Uuid>,
     ) -> Option<ListRow> {
         let note = self.notes.get(*model.rows.get(row)?)?;
-        Some(self.list_row(note, model.twins.contains(&note.id), playing))
+        Some(self.list_row(note, model.twins.contains(&note.id), current))
     }
 
     /// The list's row of the open session, if the list shows it.
@@ -433,7 +429,7 @@ impl Sessions {
                 .rev()
                 .find(|alert| alert.session == note.id)
                 .map(|alert| {
-                    let cancelled = alert.word == super::PROCESSING_CANCELLED;
+                    let cancelled = alert.kind == AlertKind::Cancelled;
                     let c = crate::design::colors();
                     super::RecordingStatus::one(crate::design::Status {
                         icon: if cancelled {
@@ -443,7 +439,7 @@ impl Sessions {
                         },
                         word: if cancelled {
                             "Cancelled"
-                        } else if alert.can_record {
+                        } else if alert.kind.recording() {
                             "Stopped"
                         } else {
                             "Failed"
@@ -487,7 +483,7 @@ impl Sessions {
             }),
             detail: note.date.clone(),
             state,
-            playing: current == Some(note.id),
+            current: current == Some(note.id),
             selected: self.selected == Some(note.id),
             unsaved: self
                 .unsaved_note()
@@ -672,18 +668,19 @@ pub struct LastTimeView {
     pub preview: String,
     /// The whole words, for hover.
     pub full: String,
-    /// `Carry over`, while this session is being prepared: its hover, or why it waits.
-    pub carry: Option<Result<String, String>>,
+    /// The number of changes and their description, or why Carry over waits.
+    pub carry: Option<Result<(usize, String), String>>,
 }
 
 impl Sessions {
     /// The previous note, read at the same time as the carry-over offer.
-    pub fn gv_previous_body(&self) -> Option<std::sync::Arc<str>> {
+    pub fn gv_previous_body(&self) -> Option<(String, std::sync::Arc<str>)> {
         let (owner, last) = self.last_time.as_ref()?;
         if Some(*owner) != self.selected {
             return None;
         }
-        Some(last.as_ref()?.body.clone())
+        let last = last.as_ref()?;
+        Some((last.label.clone(), last.body.clone()))
     }
 
     /// The record control's state now (`record_control`).
@@ -695,11 +692,7 @@ impl Sessions {
             return RecordControl::None;
         }
         if let Some(live) = &self.live {
-            if self.tab == Tab::Recordings
-                && self.reading.is_none()
-                && self.selected == Some(live.session)
-                && !self.recordings.is_empty()
-            {
+            if self.live_row_here(live) {
                 return RecordControl::None;
             }
             let name = if Some(live.session) == self.selected {
@@ -710,8 +703,9 @@ impl Sessions {
             return RecordControl::Stop { name };
         }
         if self.confirm_record
-            || (self.tab == Tab::Recordings
-                && self.reading.is_none()
+            || (self
+                .selected
+                .is_some_and(|session| self.recording_row_here(session))
                 && self.recordings.iter().any(|recording| {
                     recording
                         .status
@@ -734,20 +728,14 @@ impl Sessions {
     /// The record line's state now.
     pub fn gv_record_line(&mut self) -> RecordLine {
         use crate::recording::Health;
-        if self.tab == Tab::Recordings
-            && self.reading.is_none()
-            && self
-                .live
-                .as_ref()
-                .is_some_and(|live| Some(live.session) == self.selected)
-        {
-            return RecordLine::None;
-        }
         if let Some(live) = self
             .live
             .as_ref()
             .filter(|live| Some(live.session) == self.selected)
         {
+            if self.live_row_here(live) {
+                return RecordLine::None;
+            }
             let time = super::clock(live.recorder.seconds());
             let status = self.recording_status();
             return match (live.recorder.health(), status) {
@@ -787,17 +775,22 @@ impl Sessions {
         let today = self.today();
         let dated = note
             .as_ref()
-            .and_then(|note| super::dated_before_today(note, &today));
+            .and_then(|note| self.dated_before_today(note, &today));
         let other = if self.selected != self.current() {
             " This is not the session being played.".to_owned()
         } else {
             dated
                 .as_ref()
-                .map_or_else(String::new, |words| format!(" {words}"))
+                .map_or_else(String::new, |words| format!(" {}", words.as_str()))
         };
+        let Some(folder) = self.folder.as_ref() else {
+            return RecordLine::None;
+        };
+        let storage = folder.join(crate::sessions::RECORDINGS);
         RecordLine::Confirm {
             words: format!(
-                "Record {label}.{other} Tell everyone at the table first. The audio stays in the campaign folder until you select Process."
+                "Record {label}.{other} Tell everyone at the table first. Audio goes to Recordings in the session folder ({}). Splat sends nothing until you select Process.",
+                storage.display()
             ),
             tone: if other.is_empty() {
                 crate::design::Tone::Info
@@ -913,9 +906,13 @@ pub enum BannerAct {
     StalledRecord,
     StalledOpen,
     StalledStop,
+    /// The exact recording and disclosure seen by the DM.
+    AlertRetry {
+        path: PathBuf,
+        destination: String,
+    },
     /// An alert's choice, by its index in the alerts.
     AlertInput(usize),
-    AlertRetry(usize),
     AlertRecord(usize),
     AlertOpen(usize),
     AlertDismiss(usize),
@@ -1065,33 +1062,35 @@ impl Sessions {
         use crate::design::Tone;
         use plain::ChoiceForm as Kind;
         let primary_owner = self.banner_primary_owner(settings, run_open);
-        let stalled = self.stalled_elsewhere().map(|live| {
-            format!(
-                "The recording of “{}” stopped saving audio. The first {} are kept. Record again starts a new file.",
-                live.label,
-                super::spoken_length(live.recorder.seconds())
-            )
-        });
+        let stalled = self.stalled_elsewhere();
         if stalled.is_none()
-            && self
-                .alerts
-                .iter()
-                .all(|alert| self.recording_row_here(alert.session))
+            && self.alerts.iter().all(|alert| self.alert_row_here(alert))
             && !self.has_banner_notices()
         {
             return None;
         }
         let mut messages = Vec::new();
-        if let Some(words) = stalled {
-            let session = self.live.as_ref().map(|live| live.session);
-            let here = self.on_page && self.selected == session;
-            let record = if primary_owner == Some(usize::MAX) {
-                Kind::Primary
+        if let Some(live) = stalled {
+            let mut choices = Vec::new();
+            let words = if self.folder_missing() || !live.recorder.path().is_file() {
+                format!(
+                    "The recording of “{}” stopped saving audio. Stop recording and check the session folder.",
+                    live.label
+                )
             } else {
-                Kind::Choice
+                let record = if primary_owner == Some(usize::MAX) {
+                    Kind::Primary
+                } else {
+                    Kind::Choice
+                };
+                choices.push(choice("Record again", record, BannerAct::StalledRecord));
+                format!(
+                    "The recording of “{}” stopped saving audio. The first {} are kept. Record again starts a new file.",
+                    live.label,
+                    super::spoken_length(live.recorder.seconds())
+                )
             };
-            let mut choices = vec![choice("Record again", record, BannerAct::StalledRecord)];
-            if !here {
+            if !self.on_page || self.selected != Some(live.session) {
                 choices.push(choice(
                     "Open the session",
                     Kind::Choice,
@@ -1111,22 +1110,26 @@ impl Sessions {
             });
         }
         for (index, alert) in self.alerts.iter().enumerate() {
-            if self.recording_row_here(alert.session) {
+            if self.alert_row_here(alert) {
                 continue;
             }
             let banner_primary = primary_owner == Some(index);
-            let missing_input =
-                alert.can_record && (settings.input_missing() || alert.missing_input());
-            let words = if alert.word == "Recording stopped" {
-                format!(
-                    "{} {}",
-                    alert.words,
+            let missing_input = alert.kind == AlertKind::Stopped
+                && (settings.input_missing() || alert.missing_input());
+            let words = if alert.kind == AlertKind::Stopped {
+                let recovery = if self.folder_missing() {
+                    "Check the session folder before recording again."
+                } else {
                     super::recording_recovery(missing_input)
-                )
+                };
+                format!("{} {recovery}", alert.words)
             } else {
                 alert.words.clone()
             };
-            let audio_gone = alert.retry.as_ref().is_some_and(|path| !path.exists());
+            let audio_gone = alert
+                .retry
+                .as_ref()
+                .is_some_and(|retry| !retry.path.exists());
             let words = if audio_gone {
                 crate::processing::without_retry_advice(&words)
             } else {
@@ -1134,7 +1137,8 @@ impl Sessions {
             };
             let here =
                 self.on_page && self.selected == Some(alert.session) && self.tab == Tab::Recordings;
-            let can_record = alert.can_record && self.live.is_none();
+            let can_record =
+                alert.kind == AlertKind::Stopped && self.live.is_none() && !self.folder_missing();
             #[derive(PartialEq)]
             enum Primary {
                 Input,
@@ -1167,20 +1171,22 @@ impl Sessions {
                     BannerAct::AlertInput(index),
                 ));
             }
-            if alert.retry.is_some() {
-                let mut retry = choice(
+            if let Some(retry) = &alert.retry {
+                let destination = if audio_gone {
+                    String::new()
+                } else {
+                    super::recording_destination(settings, retry.audio)
+                };
+                let mut choice = choice(
                     "Continue processing",
                     kind(Primary::Retry),
-                    BannerAct::AlertRetry(index),
+                    BannerAct::AlertRetry {
+                        path: retry.path.clone(),
+                        destination,
+                    },
                 );
-                retry.blocked = if audio_gone {
-                    Some("Audio removed. Restore the WAV file to process it.".to_owned())
-                } else if self.job.is_some() || self.live.is_some() {
-                    Some("Stop recording or wait for processing to finish.".to_owned())
-                } else {
-                    None
-                };
-                choices.push(retry);
+                choice.blocked = self.retry_blocked(&retry.path, settings);
+                choices.push(choice);
             }
             if can_record {
                 choices.push(choice(
@@ -1299,15 +1305,26 @@ impl Sessions {
             BannerAct::StalledOpen => open = self.live.as_ref().map(|live| live.session),
             BannerAct::StalledStop => self.gv_stop_recording(ctx),
             BannerAct::AlertInput(_) => self.wants_recording_input = true,
-            BannerAct::AlertRetry(index) => {
-                if let Some((session, path)) = self
-                    .alerts
-                    .get(index)
-                    .and_then(|alert| Some((alert.session, alert.retry.clone()?)))
-                {
-                    // Continue processing makes only the results that are not there: a result there
-                    // is replaced only through the Process again dialog.
-                    self.process_recording(ctx, &path, settings, book, session, None);
+            BannerAct::AlertRetry { path, destination } => {
+                let pending = self.alerts.iter_mut().find_map(|alert| {
+                    let retry = alert.retry.as_mut()?;
+                    (retry.path == path).then_some((alert.session, retry))
+                });
+                if let Some((session, retry)) = pending {
+                    retry.audio = crate::processing::AudioPlan::read(&path);
+                    let approved = retry.audio;
+                    if destination == super::recording_destination(settings, approved)
+                        && self.retry_blocked(&path, settings).is_none()
+                    {
+                        self.process_recording(
+                            ctx,
+                            (session, &path),
+                            settings,
+                            book,
+                            approved,
+                            None,
+                        );
+                    }
                 }
             }
             BannerAct::AlertRecord(index) => {
@@ -1349,10 +1366,9 @@ impl Sessions {
             }
             if let Err(error) = self.start_recording(settings, session) {
                 self.raise(super::Alert {
-                    word: "Recording stopped",
+                    kind: AlertKind::Stopped,
                     words: format!("The recording did not start again. {error}"),
                     session,
-                    can_record: true,
                     retry: None,
                     said: None,
                 });
@@ -1504,20 +1520,22 @@ fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
 impl Sessions {
     /// Explicit play lasts for this window. Do not change the date of the note.
     pub fn gv_start_play(&mut self, id: Uuid) -> bool {
-        if self.selected != Some(id)
-            || self.gv_conflict()
-            || self.draft.is_none()
-            || ((self.run_open || self.live.is_some()) && self.current() != Some(id))
-        {
+        if self.selected != Some(id) || self.gv_conflict() || self.draft.is_none() {
             return false;
         }
-        self.set_current(Some(id));
+        if !self.set_current(Some(id)) {
+            return false;
+        }
         self.explicit_play = Some(id);
         true
     }
 
-    pub fn gv_end_play(&mut self) {
+    pub fn gv_end_play(&mut self) -> bool {
+        if self.play_lock().is_some() {
+            return false;
+        }
         self.explicit_play = None;
+        true
     }
 
     pub fn gv_explicit_play(&mut self) -> Option<Uuid> {
@@ -3198,7 +3216,7 @@ pub struct RecordingRow {
     /// The texts it has: Summary, Clean transcript, What the check changed, Raw transcript.
     pub views: Vec<(u8, &'static str)>,
     /// Its menu: `Process again…` (with why it waits), and `Delete…` (with why it waits).
-    pub process_again: Option<Option<&'static str>>,
+    pub process_again: Option<Option<String>>,
     pub delete_blocked: Option<&'static str>,
     /// Its actions, in order.
     pub actions: Vec<RecordingChoice>,
@@ -3247,7 +3265,7 @@ pub enum RecordingAct {
     RecordAgain,
     ChooseInput,
     CheckInput,
-    Process,
+    Process(String),
     OpenSettings(bool),
     Read(u8),
     AgainNotNow,
@@ -3354,14 +3372,7 @@ impl Sessions {
         let recordings = &self.recordings;
         let recovery = self.recording_recovery_row();
         let destination_at = recordings.iter().position(|recording| {
-            !recording.summary
-                && recording.path.exists()
-                && self.job.is_none()
-                && settings.problem().is_none()
-                && self
-                    .live
-                    .as_ref()
-                    .is_none_or(|live| live.recorder.path() != recording.path)
+            !recording.summary && self.processing_blocked(&recording.path, settings).is_none()
         });
         let primary_at = recovery.or(destination_at);
         let record_again_at = self.record_again_row();
@@ -3494,16 +3505,7 @@ impl Sessions {
                 .into_iter()
                 .filter_map(|(made, exists)| exists.then_some((made_index(made), made.word())))
                 .collect();
-                let process_again = recording.summary.then_some(if !recording.path.exists() {
-                    Some("Audio removed. Restore the WAV file to process it.")
-                } else if live {
-                    Some("Stop recording first.")
-                } else if self.job.is_some() {
-                    Some("Wait for processing to finish.")
-                } else {
-                    None
-                });
-                let busy = live || job_here;
+                let busy = self.recorder_may_write(&recording.path) || job_here;
                 let stopped_by_itself = stored
                     .as_ref()
                     .is_some_and(|words| words.starts_with("Stopped by itself:"));
@@ -3571,15 +3573,8 @@ impl Sessions {
                         });
                     }
                 }
-                let reason = if !recording.path.exists() {
-                    Some("Audio removed. Restore the WAV file to process it.".to_owned())
-                } else if live {
-                    Some("Stop recording first.".to_owned())
-                } else if self.job.is_some() {
-                    Some("One recording is processed at a time.".to_owned())
-                } else {
-                    settings.problem()
-                };
+                let reason = self.processing_blocked(&recording.path, settings);
+                let mut destination = None;
                 if !job_here && !recording.summary {
                     let label = if recording.transcript
                         || recording.status.as_ref().is_some_and(|words| {
@@ -3594,14 +3589,18 @@ impl Sessions {
                         || stalled
                         || stopped_by_itself
                         || reason.is_some();
+                    let disclosure = super::recording_destination(settings, recording.audio);
+                    if destination_at == Some(index) {
+                        destination = Some(disclosure.clone());
+                    }
                     actions.push(RecordingChoice {
                         words: label,
                         kind: if quiet { Kind::Choice } else { Kind::Primary },
                         blocked: reason.clone(),
-                        hover: Some(super::recording_destination(settings, recording)),
-                        act: RecordingAct::Process,
+                        hover: Some(disclosure.clone()),
+                        act: RecordingAct::Process(disclosure),
                     });
-                    if let Some(reason) = reason.as_ref().filter(|_| !live && self.job.is_none()) {
+                    if let Some(reason) = reason.as_ref().filter(|_| !busy && self.job.is_none() && recording.path.exists()) {
                         let speech = crate::processing::host(&settings.in_use().speech_url);
                         let key = reason.starts_with("Save an API key for this speech service");
                         let named = if key {
@@ -3619,8 +3618,6 @@ impl Sessions {
                         reason_link = Some((named, key));
                     }
                 }
-                let destination = (destination_at == Some(index))
-                    .then(|| super::recording_destination(settings, recording));
                 let confirm_again = self
                     .confirm_again
                     .as_ref()
@@ -3634,7 +3631,7 @@ impl Sessions {
                             "This disk has no Trash, so a review or warning that the new result does not have is deleted for good. You cannot undo this."
                         };
                         format!(
-                            "This sends the raw transcript, this session’s name, notes and events to {} twice. The audio is not sent again. It replaces the summary, the clean transcript and what the check changed. {gone} Events you added stay on the timeline.",
+                            "This sends the raw transcript, {RECORDED_CONTEXT} to {} twice. The audio is not sent again. It replaces the summary, the clean transcript and what the check changed. {gone} Events you added stay on the timeline.",
                             super::processing_llm(settings)
                         )
                     });
@@ -3676,7 +3673,13 @@ impl Sessions {
                     live_line,
                     sentences,
                     views,
-                    process_again,
+                    process_again: recording.summary.then(|| {
+                        reason.or_else(|| {
+                            (recording.audio != crate::processing::AudioPlan::TranscriptOnly).then(|| {
+                                "Restore the complete raw transcript before processing again.".to_owned()
+                            })
+                        })
+                    }),
                     delete_blocked: busy.then_some("This recording is in use."),
                     actions,
                     reason_link,
@@ -3697,6 +3700,11 @@ impl Sessions {
         book: &mut Book,
         ctx: &StateContext,
     ) {
+        if matches!(act, RecordingAct::Delete | RecordingAct::ProcessAgain)
+            && !self.require_idle_recording(path)
+        {
+            return;
+        }
         let Some(recording) = self
             .recordings
             .iter()
@@ -3736,16 +3744,37 @@ impl Sessions {
             }
             RecordingAct::ChooseInput => self.wants_recording_input = true,
             RecordingAct::CheckInput => self.wants_processing_settings = true,
-            RecordingAct::Process => {
+            RecordingAct::Process(destination) => {
                 self.confirm_again = None;
-                self.start_processing(ctx, &recording.path, settings, book, None);
+                if let Some(session) = session
+                    && destination == super::recording_destination(settings, recording.audio)
+                {
+                    self.process_recording(
+                        ctx,
+                        (session, path),
+                        settings,
+                        book,
+                        recording.audio,
+                        None,
+                    );
+                }
             }
             RecordingAct::AgainReplace => {
-                let replace = self
-                    .confirm_again
-                    .take()
-                    .filter(|replace| replace.recording() == recording.path);
-                self.start_processing(ctx, &recording.path, settings, book, replace);
+                if let Some(session) = session
+                    && let Some(replace) = self
+                        .confirm_again
+                        .take()
+                        .filter(|replace| replace.recording() == path)
+                {
+                    self.process_recording(
+                        ctx,
+                        (session, path),
+                        settings,
+                        book,
+                        crate::processing::AudioPlan::TranscriptOnly,
+                        Some(replace),
+                    );
+                }
             }
             RecordingAct::OpenSettings(key) => {
                 self.wants_processing_settings = true;
@@ -3947,6 +3976,9 @@ impl Sessions {
             return;
         };
         let path = shown.path.clone();
+        if !self.require_idle_recording(&path) {
+            return;
+        }
         self.reading = None;
         if self.processed_recording.as_deref() == Some(path.as_path()) {
             self.processed_session = None;
@@ -3956,6 +3988,9 @@ impl Sessions {
         }
         // The words name what became of each file: what went, what stayed and why.
         let deleted = crate::sessions::delete_recording(&shown);
+        if deleted.stopped.is_none() && matches!(path.try_exists(), Ok(false)) {
+            self.clear_retry(&path);
+        }
         self.say(deleted.tone(), deleted.words(), None);
         self.refresh_recordings();
     }

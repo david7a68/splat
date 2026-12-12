@@ -97,6 +97,7 @@ pub struct StatusLink {
     id: ElementId,
     status: Status,
     hint: Option<SharedString>,
+    show_hint_on_focus: bool,
     on_click: Option<OnClick>,
 }
 
@@ -106,6 +107,7 @@ pub fn status_link(id: impl Into<ElementId>, state: Status) -> StatusLink {
         id: id.into(),
         status: state,
         hint: None,
+        show_hint_on_focus: false,
         on_click: None,
     }
 }
@@ -114,6 +116,12 @@ impl StatusLink {
     /// Hover words (the long form of its word).
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+
+    /// Show a failure's reason as soon as the keyboard reaches it.
+    pub fn show_hint_on_focus(mut self) -> Self {
+        self.show_hint_on_focus = true;
         self
     }
 
@@ -145,6 +153,14 @@ impl RenderOnce for StatusLink {
             .child(status_line(&self.status, true));
         link = super::focus::tab_stop(link, &keyboard, super::focus::Ring::Border, window, cx);
         if let Some(hint) = self.hint {
+            if self.show_hint_on_focus
+                && keyboard.is_focused(window)
+                && window.last_input_was_keyboard()
+            {
+                link = link
+                    .relative()
+                    .child(super::tooltip::anchored("blocked-reason", hint.clone()));
+            }
             link = link.tooltip(tip(hint));
         }
         if let Some(on_click) = self.on_click {

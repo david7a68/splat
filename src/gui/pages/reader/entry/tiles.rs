@@ -218,10 +218,10 @@ fn tile(
             Press::Roll { link, occurrence } => {
                 if let Some(ctx) = &ctx {
                     // Named at the press: the reader drawn last is not the one pressed.
-                    crate::rolls::set_entry(ctx, &entry);
                     let keys = window.modifiers();
                     plain::ask_pressed_at(
                         ctx,
+                        &entry,
                         link,
                         *occurrence,
                         keys.shift,

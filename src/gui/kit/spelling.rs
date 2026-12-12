@@ -22,7 +22,8 @@ pub(super) struct State {
     file: Option<File>,
     checked: Option<Instant>,
     wake: Option<crate::state_context::Waker>,
-    party: HashSet<String>,
+    campaign_name: Option<String>,
+    local_names: HashSet<String>,
     revisions: Option<(crate::design::memo::Revision, crate::design::memo::Revision)>,
     index: Option<u64>,
     names: spelling::Vocabulary,
@@ -55,8 +56,10 @@ pub(crate) fn poll(root: &crate::gui::SplatRoot, window: &Window, cx: &mut App) 
         state.wake = Some(root.ctx.waker());
     }
     let (linked, _, hand) = app.party.glance_revisions();
-    if state.revisions != Some((linked, hand)) {
-        state.party.clear();
+    let name = campaign.as_ref().map(|c| &c.name);
+    if state.revisions != Some((linked, hand)) || state.campaign_name.as_ref() != name {
+        state.campaign_name = name.cloned();
+        state.local_names.clear();
         for name in app
             .party
             .reader
@@ -64,9 +67,10 @@ pub(crate) fn poll(root: &crate::gui::SplatRoot, window: &Window, cx: &mut App) 
             .iter()
             .map(|m| &m.name)
             .chain(app.party.by_hand.members().iter().map(|m| &m.facts.name))
+            .chain(name)
         {
             spelling::words(name, |_, word| {
-                state.party.insert(spelling::key(word));
+                state.local_names.insert(spelling::key(word));
             });
         }
         state.revisions = Some((linked, hand));
@@ -193,7 +197,7 @@ pub(super) fn check(
         let ok = state.known.get(word).copied().unwrap_or_else(|| {
             let ok = spelling::accepted(word, |key| {
                 state.names.contains(key)
-                    || state.party.contains(key)
+                    || state.local_names.contains(key)
                     || state.file.as_ref().is_some_and(|f| f.contains(key))
             });
             if state.known.len() >= 8192 {

@@ -3,7 +3,7 @@
 //! run; the final state's rows and the loot; beside them sync, Prep and the combat log.
 use super::{on_run, panel, roster, save_status};
 use crate::encounter_run::loot::{Holder, place};
-use crate::encounter_run::{Phase, Run, Unend};
+use crate::encounter_run::{NO_OUTCOME, Phase, Run, Unend};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, ClickEvent, Context, ElementId, IntoElement, ParentElement, Styled, Window, div,
@@ -32,8 +32,8 @@ pub(super) fn render(
         return div().into_any_element();
     };
     let outcome = match &run.state.phase {
-        Phase::Ended { outcome } => outcome.clone(),
-        _ => String::new(),
+        Phase::Ended { outcome } if outcome != NO_OUTCOME => format!("Outcome: {outcome}"),
+        _ => "No outcome recorded".to_owned(),
     };
     let rows_width = if run.hide_panel {
         room
@@ -59,7 +59,7 @@ pub(super) fn render(
             colors().text,
             run.state_words(false),
         ))
-        .child(kit::secondary_text(format!("Outcome: {outcome}")))
+        .child(kit::secondary_text(outcome))
         // The XP line `Add rewards` writes in the session note, from the same rewards.
         .child(kit::secondary_text(run.rewards().xp_words()));
     // Reserve the same space before and after a loot roll. Undo can change its words
@@ -415,7 +415,9 @@ fn loot_section(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     let markdown = run.loot_markdown(&run.reward_holders());
     let mut heading = kit::h_flex().gap(theme::S).child(kit::label("Loot", 0));
     if left > 0 {
-        heading = heading.child(kit::secondary_text(format!("{left} to roll")));
+        // One line can give several rolls. Undo names the number of rolls.
+        let words = crate::design::count(left, "line to roll", "lines to roll");
+        heading = heading.child(kit::secondary_text(words));
     }
     heading = heading.child(div().flex_1());
     if copied {
@@ -423,7 +425,7 @@ fn loot_section(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
     }
     if left > 1 {
         heading = heading.child(
-            kit::Button::secondary("run-loot-roll-all", format!("Roll all {left}"))
+            kit::Button::secondary("run-loot-roll-all", "Roll all")
                 .icon(icons::DICE)
                 .density(Density::Read)
                 .on_click(on_run(cx, move |run| run.roll_loot(&unrolled))),
@@ -433,6 +435,11 @@ fn loot_section(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
         kit::Button::quiet("run-loot-copy", "Copy loot")
             .icon(icons::COPY)
             .density(Density::Read)
+            .blocked(
+                markdown
+                    .is_empty()
+                    .then_some("Creatures still standing keep their unrolled loot."),
+            )
             .on_click(
                 cx.listener(move |root: &mut SplatRoot, _: &ClickEvent, _, cx| {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(markdown.clone()));
@@ -451,11 +458,11 @@ fn loot_section(run: &Run, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
             .child(kit::gap(theme::S));
     }
     if !standing.is_empty() {
-        let title = if standing.len() == 1 {
-            "1 more creature carries loot".to_owned()
-        } else {
-            format!("{} more creatures carry loot", standing.len())
-        };
+        let title = crate::design::count(
+            standing.len(),
+            "creature still carries loot",
+            "creatures still carry loot",
+        );
         let mut inner = kit::v_flex().gap(theme::XS);
         for holder in &standing {
             inner = inner

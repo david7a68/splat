@@ -4053,16 +4053,27 @@ impl Run {
             self.follow_with_keyboard();
         }
     }
-    /// Show the first participant with a conflict, so it can be resolved.
-    pub fn review_conflict(&mut self) {
-        if let Some(index) = self.first_sync_in(crate::combat_sync::SyncState::Conflict) {
-            self.selected = index;
-            self.also.clear();
-            self.halved.clear();
-            self.scroll_to_selected = true;
-            // Its controls are in the side panel, which Lookup covers.
-            self.close_lookup = true;
+    /// Review this row's conflict, or the first one from a summary. Never take an attack
+    /// or a typed amount along to the new selection, even if the row is already selected.
+    pub fn review_conflict(&mut self, key: Option<&str>) -> Option<usize> {
+        use crate::combat_sync::SyncState;
+        let index = match key {
+            Some(key) => self.state.participants.iter().position(|p| p.key == key)?,
+            None => self.first_sync_in(SyncState::Conflict)?,
+        };
+        if self.sync_word(index) != Some(SyncState::Conflict) {
+            return None;
         }
+        self.select(index);
+        self.disarm();
+        self.amount.clear();
+        self.saves.clear();
+        self.reroll = None;
+        self.focus_amount = false;
+        self.panel = Panel::Reference;
+        self.scroll_to_selected = true;
+        self.close_lookup = true;
+        Some(index)
     }
     /// The character whose sheet the side panel wants, if its participant is linked: the
     /// selection, or the actor while an action is armed.
@@ -4096,12 +4107,12 @@ impl Run {
     }
     /// The names of characters with sync changes not yet confirmed.
     pub fn pending_sync_names(&self) -> Vec<String> {
-        self.sync_names(crate::combat_sync::CombatSync::unconfirmed)
+        self.sync_names(crate::combat_sync::CombatSync::pending_changes)
     }
     pub fn pending_sync(&self) -> bool {
         self.syncs
             .values()
-            .any(crate::combat_sync::CombatSync::unconfirmed)
+            .any(crate::combat_sync::CombatSync::pending_changes)
     }
     /// How many participants have a conflict to settle.
     pub fn conflict_count(&self) -> usize {
@@ -4113,6 +4124,25 @@ impl Run {
     /// Whose unsent values a close would lose: those the run does not hold itself.
     pub fn unsent_only_here_names(&self) -> Vec<String> {
         self.sync_names(crate::combat_sync::CombatSync::unsent_only_here)
+    }
+    /// A run file cannot restore these edits. Give the same warning for quitting Splat,
+    /// pausing the fight and closing a finished run.
+    pub fn sync_loss(&self) -> Option<String> {
+        let changes = self
+            .syncs
+            .iter()
+            .filter_map(|(index, sync)| {
+                let groups = sync.unsent_group_names();
+                let name = self.state.participants.get(*index)?.shown_name();
+                (!groups.is_empty()).then(|| format!("{name} ({})", groups.join(", ")))
+            })
+            .collect::<Vec<_>>();
+        (!changes.is_empty()).then(|| {
+            format!(
+                "Closing loses unconfirmed changes for {}.",
+                changes.join(", ")
+            )
+        })
     }
     /// Who has changes a lost session left unsent.
     pub fn stranded_names(&self) -> Vec<String> {
@@ -4492,7 +4522,7 @@ impl Run {
             // What the run recorded is its result. A later change to a sheet is not part of it.
             // A sync with work to finish stays until it is done.
             self.syncs
-                .retain(|_, sync| !sync.enabled || sync.unconfirmed());
+                .retain(|_, sync| !sync.enabled || sync.pending_changes());
         } else if self.connected && self.keep_party_synced {
             self.start_party_sync(linked);
         }
@@ -8819,6 +8849,7 @@ mod tests {
         let (remote, _) = remote_identity(&run.state.participants[0]).unwrap();
         let sheet = serde_json::json!({
             "id": 11,
+            "inspiration": true,
             "removedHitPoints": 3,
             "temporaryHitPoints": 3,
             "deathSaves": {"successCount": 1, "failCount": 0},
@@ -8839,6 +8870,22 @@ mod tests {
         assert_eq!(run.syncs[&0].state(), SyncState::ReadOnly);
         assert_eq!(run.state.participants[0].hp(), Some(10));
         assert!(run.close_block().is_none());
+        run.spend_inspiration(0);
+        assert!(
+            run.spent_inspiration
+                .contains(&run.state.participants[0].key)
+        );
+        assert_eq!(
+            run.syncs[&0].values()["inspiration"]["inspiration"],
+            true,
+            "the run records the spend without queuing a read-only edit"
+        );
+        assert!(
+            !run.pending_sync(),
+            "a read-only sheet has no write to finish"
+        );
+        assert!(run.sync_loss().is_none());
+        assert!(run.closes_without_asking());
     }
     #[test]
     fn keeping_the_party_synced_is_saved_and_older_saves_load_with_it_off() {
@@ -9684,14 +9731,34 @@ mod tests {
         let mut slots = run.syncs[&0].values()["slots"].clone();
         slots["level1"] = 2.into();
         run.syncs.get_mut(&0).unwrap().set_group("slots", slots);
+        assert_eq!(
+            run.unsent_only_here_names(),
+            std::slice::from_ref(&name),
+            "before sending"
+        );
         offline_tick(&mut run);
         // A close would lose it, and the dialog says so.
-        assert_eq!(run.unsent_only_here_names(), vec![name]);
+        assert_eq!(run.unsent_only_here_names(), std::slice::from_ref(&name));
         // Within the session it is not dropped: the next first read asks.
         reconnect(&mut run);
+        assert!(
+            run.pending_sync(),
+            "waiting for the first read still risks the slot"
+        );
+        assert!(!run.closes_without_asking());
+        assert_eq!(run.unsent_only_here_names(), std::slice::from_ref(&name));
         read_full_sheet(&mut run, max, &sheet(5, &[]));
         assert_eq!(run.syncs[&0].conflict_keys(), vec!["slots"]);
+        assert_eq!(run.unsent_only_here_names(), [name], "an active conflict");
         assert_eq!(run.syncs[&0].values()["slots"]["level1"], 2);
+        // Losing write permission cannot turn a slot edit into a saved value.
+        let mut read_only = sheet(5, &[]);
+        read_only["canEdit"] = false.into();
+        read_full_sheet(&mut run, max, &read_only);
+        assert!(run.syncs[&0].read_only());
+        assert_eq!(run.syncs[&0].values()["slots"]["level1"], 2);
+        assert!(run.sync_loss().is_some(), "the slot would still be lost");
+        assert!(!run.closes_without_asking());
         // A reopened run has no such value, and no claim is made for it.
         let reopened = close_and_reopen(&mut run, campaign);
         assert!(reopened.unsent_only_here_names().is_empty());
@@ -12388,7 +12455,10 @@ mod tests {
     }
     fn add_from(run: &mut Run, form: &ad_hoc::AdHoc, known: &[Arc<RunCreature>]) {
         let checked = form.check(known).unwrap();
-        run.play(Command::AddCreature(form.group(checked), form.total()));
+        run.play(Command::AddCreature(
+            form.group(checked),
+            view::arrival_total(&form.total).unwrap(),
+        ));
     }
 
     #[test]
@@ -12651,6 +12721,16 @@ mod tests {
         begin(&mut run);
         let side_total = run.state.participants[0].initiative;
         let fact = run.timeline_fact();
+        run.ad_hoc = form("Ghost", "5");
+        assert_eq!(run.creature_add().blank.placeholder(), "Side");
+        run.ad_hoc.total = "x".into();
+        assert!(
+            run.creature_add()
+                .blocked()
+                .unwrap()
+                .contains("side’s initiative")
+        );
+        run.ad_hoc.total.clear();
         add_from(&mut run, &form("Ghost", "5"), &[]);
         assert!(run.timeline_fact().played_since(&fact));
         assert_eq!(
@@ -13566,6 +13646,16 @@ mod tests {
                 run.error.as_deref(),
                 Some("Enter a whole number, or clear the field to roll.")
             );
+            run.ad_hoc = form("Ghost", "9");
+            run.ad_hoc.total = text.into();
+            run.add_creature_from_form();
+            assert_eq!(run.state.participants.len(), count, "{text}");
+            assert_eq!(run.history.len(), history);
+            assert_eq!(run.ad_hoc.total, text);
+            assert!(run.creature_add().blocked().is_some());
+            run.ad_hoc.total = "−3".into();
+            run.add_creature_from_form();
+            assert_eq!(run.state.participants[count].initiative, Some(-3));
         }
     }
 

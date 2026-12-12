@@ -44,6 +44,10 @@ impl Reminder {
         format!("{} · {}", sessions::plain_links(&self.link), self.words)
     }
 
+    pub(super) fn matches(&self, line: &lines::Line) -> bool {
+        line.reminder.as_deref() == Some(self.original.as_str())
+    }
+
     /// Remove just the prompted bullet. A stale form never clears a different reminder.
     pub(super) fn record(&self, before: &str, outcome: &str) -> Result<String, String> {
         if !read(before).contains(self) {
@@ -130,20 +134,44 @@ pub(crate) fn read(file: &str) -> Vec<Reminder> {
 
 /// A source and the reminder's position on it, both in this index generation.
 pub type Cue = (usize, usize);
+
+/// The first reminders in reader order appear above the note. The rest are in a menu.
+pub const INLINE: usize = 3;
+
+pub fn cues(index: &ContentIndex, at: usize) -> impl Iterator<Item = Cue> + '_ {
+    (0..index.items[at].reminders.len())
+        .map(move |i| (at, i))
+        .chain(
+            index
+                .stories
+                .at(at)
+                .filter(move |&(source, _)| source != at),
+        )
+}
+
+/// One decision per reminder, shared by the journal, By place and live scenes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Destination {
+    Note(usize),
+    Warning(String),
+}
+
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct Stories {
     by_target: OrdMap<usize, OrdSet<Cue>>,
-    by_story: OrdMap<usize, Arc<Vec<(usize, usize)>>>,
+    by_story: OrdMap<usize, Arc<Vec<Destination>>>,
 }
 
 impl Stories {
     pub(crate) fn changed(&mut self, index: &ContentIndex, at: usize) {
         if let Some(old) = self.by_story.remove(&at) {
-            for &(target, i) in old.iter() {
-                if let Some(set) = self.by_target.get_mut(&target) {
+            for (i, destination) in old.iter().enumerate() {
+                if let Destination::Note(target) = destination
+                    && let Some(set) = self.by_target.get_mut(target)
+                {
                     set.remove(&(at, i));
                     if set.is_empty() {
-                        self.by_target.remove(&target);
+                        self.by_target.remove(target);
                     }
                 }
             }
@@ -152,15 +180,30 @@ impl Stories {
         if item.reminders.is_empty() || index.duplicate_world.contains_key(&item.entry.path) {
             return;
         }
-        let mut linked = Vec::new();
+        let mut destinations = Vec::with_capacity(item.reminders.len());
         for (i, reminder) in item.reminders.iter().enumerate() {
-            if let Go::Item(target, _) = index.resolve_link(&reminder.target, None) {
-                self.by_target.entry(target).or_default().insert((at, i));
-                linked.push((target, i));
-            }
+            destinations.push(match index.resolve_link(&reminder.target, None) {
+                Go::Item(target, _) => {
+                    self.by_target.entry(target).or_default().insert((at, i));
+                    Destination::Note(target)
+                }
+                Go::Many(_) => Destination::Warning(format!(
+                    "Several notes match {}. Add the folder to the link to see this reminder in play.",
+                    reminder.link
+                )),
+                _ => Destination::Warning(format!(
+                    "No note matches {}. Correct the link to see this reminder in play.",
+                    reminder.link
+                )),
+            });
         }
-        if !linked.is_empty() {
-            self.by_story.insert(at, Arc::new(linked));
+        self.by_story.insert(at, Arc::new(destinations));
+    }
+
+    pub fn warning(&self, (story, i): Cue) -> Option<&str> {
+        match self.by_story.get(&story)?.get(i)? {
+            Destination::Note(_) => None,
+            Destination::Warning(message) => Some(message),
         }
     }
 
@@ -176,7 +219,11 @@ impl Stories {
         self.by_story
             .get(&story)
             .into_iter()
-            .flat_map(|rows| rows.iter().map(|&(at, _)| at))
+            .flat_map(|rows| rows.iter())
+            .filter_map(|destination| match destination {
+                Destination::Note(at) => Some(*at),
+                Destination::Warning(_) => None,
+            })
     }
 }
 

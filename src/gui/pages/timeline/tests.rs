@@ -183,6 +183,213 @@ fn session_notes_timeline_steps() {
             .is_some_and(|words| words.contains("Day 2")),
         "Place after follows a change of duration across midnight: {label:?}"
     );
+
+    // Choosing a dated session for play does not rewrite its note.
+    shell.click_through(&["id:nav-Session", "Details"]);
+    shell.replace_in("Date", "2020-01-01");
+    shell.click("Save details");
+    let path = crate::gui::pages::sessions::tests::session_file(&mut shell);
+    let before = fs::read(&path).unwrap();
+    shell.click_through(&["id:nav-Timeline", "Play this one"]);
+    shell.settle();
+    assert_eq!(
+        shell.update_app(|app| app.sessions.gv_explicit_play()),
+        session
+    );
+    assert!(!shell.has_target("Play this one"));
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn add_to_keeps_the_live_session() {
+    use crate::gui::pages::sessions::tests::{new_session, new_session_on_page};
+
+    const ADD_TO: &str = "New events and runs";
+    for (width, height) in [(960, 1080), (1200, 800), (1920, 1080)] {
+        let mut shell = Shell::sized("timeline-live", Seed::Campaign, width as f32, height as f32);
+        new_session_on_page(&mut shell, "Harbor");
+        let other = shell.read_app(|app| app.sessions.selected().unwrap());
+        new_session(&mut shell, "Watch");
+        let playing = shell.read_app(|app| app.sessions.selected().unwrap());
+        assert_ne!(playing, other);
+        shell.click_through(&["Play session", "id:nav-Timeline"]);
+        first_day(&mut shell);
+
+        // A pick queued before the lock arrived must not redirect or end play.
+        let try_switch = |shell: &mut Shell| {
+            for destination in [Some(other), None] {
+                shell.update_and_notify(|root| {
+                    root.app.timeline_page.new_events_to = Some(destination);
+                });
+                assert!(shell.read_app(|app| app.timeline_page.new_events_to.is_none()));
+                assert_eq!(shell.read_app(|app| app.sessions.current()), Some(playing));
+                assert_eq!(
+                    shell.update_app(|app| app.sessions.gv_explicit_play()),
+                    Some(playing)
+                );
+            }
+        };
+        shell.type_in(ADD_TO, "harbor");
+        shell.expect_bounds(
+            "New events and runs choices",
+            "the picker opened before recording",
+        );
+        shell.update_and_notify(|root| {
+            let app = &mut root.app;
+            app.processing.simulate_input("table.mic");
+            app.sessions.gv_start_recording(&app.processing);
+        });
+        assert!(shell.shows_text("Stop recording first."));
+        assert!(!shell.has_target("New events and runs choices"));
+        shell.capture(&format!("timeline-live__01-recording__{width}x{height}"));
+        shell.press("escape");
+        try_switch(&mut shell);
+
+        // Filing an individual event and filtering the list remain independent of Add to.
+        shell.type_in("Session of this event", "harbor");
+        shell.press("enter");
+        assert_eq!(events(&mut shell)[0].own_session(), Some(other));
+        if shell.has_target("All events") {
+            shell.click("All events");
+        }
+        shell.type_in("Show one session", "harbor");
+        shell.press("enter");
+        assert_eq!(shell.read_app(|app| app.timeline_page.session), Some(other));
+        assert_eq!(shell.read_app(|app| app.sessions.current()), Some(playing));
+        shell.click_through(&["Show one session", "All sessions"]);
+        shell.update_and_notify(|root| root.app.sessions.gv_stop_recording(&root.ctx));
+        assert!(!shell.read_app(|app| app.sessions.recording()));
+
+        // Resume and an earlier pick reach the app in the same frame, after the polls.
+        shell.update_and_notify(|root| {
+            let app = &mut root.app;
+            let paused = app
+                .encounters
+                .paused_run()
+                .expect("the campaign's paused fight");
+            app.sessions.wants_saved_run = Some(paused.path.clone());
+            app.timeline_page.new_events_to = Some(Some(other));
+        });
+        assert_eq!(shell.page(), crate::Page::Run);
+        assert_eq!(shell.read_app(|app| app.sessions.current()), Some(playing));
+        shell.click_through(&["id:nav-Timeline", ADD_TO]);
+        assert!(shell.shows_text("Pause or close the fight first."));
+        assert!(!shell.has_target("New events and runs choices"));
+        shell.capture(&format!("timeline-live__02-fight__{width}x{height}"));
+        shell.press("escape");
+        try_switch(&mut shell);
+        let (run, turn) = shell.read_run(|run| (run.id(), run.current()));
+        shell.click("id:run-strip-next-turn");
+        assert_ne!(shell.read_run(|run| run.current()), turn);
+        let fight = events(&mut shell)
+            .into_iter()
+            .find(|e| e.run == Some(run))
+            .unwrap();
+        assert!(fight.is_in(Some(playing)) && !fight.is_in(Some(other)));
+
+        shell.click_through(&["Back to fight", "Run options", "Pause fight"]);
+        if shell.has_target("Close now") {
+            shell.click("Close now");
+        }
+        shell.click("id:nav-Timeline");
+        shell.type_in(ADD_TO, "harbor");
+        shell.press("enter");
+        assert_eq!(shell.read_app(|app| app.sessions.current()), Some(other));
+        assert_eq!(
+            shell.update_app(|app| app.sessions.gv_explicit_play()),
+            None
+        );
+        shell.click_through(&[ADD_TO, "No session"]);
+        assert_eq!(shell.read_app(|app| app.sessions.current()), None);
+    }
+
+    // Without an explicit Play, renumbering a note during a fight must not
+    // file the next turn under a different session.
+    let mut shell = Shell::new("timeline-live-rescan", Seed::Campaign);
+    new_session_on_page(&mut shell, "Harbor");
+    let harbor = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().clone());
+    new_session(&mut shell, "Watch");
+    let watch = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().clone());
+    shell.update_and_notify(|root| {
+        let app = &mut root.app;
+        let paused = app.encounters.paused_run().unwrap();
+        app.sessions.wants_saved_run = Some(paused.path.clone());
+    });
+    shell.click("id:nav-Timeline");
+    let (run, turn) = shell.read_run(|run| (run.id(), run.current()));
+    crate::sessions::update_details(&harbor, &harbor.title, &harbor.date, 30).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.refresh());
+    assert_eq!(
+        shell.read_app(|app| app.sessions.gv_notes()[0].id),
+        harbor.id
+    );
+    shell.click("id:run-strip-next-turn");
+    assert_ne!(shell.read_run(|run| run.current()), turn);
+    let fight = events(&mut shell)
+        .into_iter()
+        .find(|e| e.run == Some(run))
+        .unwrap();
+    assert!(fight.is_in(Some(watch.id)) && !fight.is_in(Some(harbor.id)));
+
+    // A temporary absence during sync does not make Harbor the live owner.
+    let aside = watch.path.with_extension("away");
+    fs::rename(&watch.path, &aside).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.refresh());
+    assert_eq!(shell.read_app(|app| app.sessions.current()), None);
+    assert_eq!(shell.update_app(|app| app.sessions.gv_list_playing()), None);
+    fs::rename(&aside, &watch.path).unwrap();
+    shell.update_and_notify(|root| root.app.sessions.refresh());
+    assert_eq!(shell.read_app(|app| app.sessions.current()), Some(watch.id));
+    assert_eq!(shell.read_app(|app| app.sessions.chosen_session()), None);
+    shell.click_through(&["Back to fight", "Run options", "Pause fight"]);
+    if shell.has_target("Close now") {
+        shell.click("Close now");
+    }
+    assert_eq!(
+        shell.read_app(|app| app.sessions.current()),
+        Some(harbor.id)
+    );
+
+    // Recording without Play: opening tomorrow's draft must not move tonight's
+    // events or quick notes, even when the DM deliberately chose No session.
+    for unassigned in [false, true] {
+        let mut shell = Shell::new("timeline-recording-prep", Seed::Campaign);
+        new_session_on_page(&mut shell, "Tonight");
+        let tonight = shell.selected_session().unwrap();
+        if unassigned {
+            shell.click_through(&["id:nav-Timeline", ADD_TO, "No session", "id:nav-Session"]);
+        }
+        let destination = (!unassigned).then_some(tonight);
+        shell.update_app(|app| app.processing.simulate_input("table.mic"));
+        shell.click_through(&["Record", "Start recording"]);
+        assert_eq!(shell.read_app(|app| app.sessions.current()), destination);
+        assert_eq!(
+            shell.update_app(|app| app.sessions.gv_explicit_play()),
+            None
+        );
+        new_session(&mut shell, "Tomorrow");
+        assert_ne!(shell.selected_session().unwrap(), tonight);
+        assert!(shell.read_app(|app| app.sessions.recording()));
+        assert_eq!(shell.read_app(|app| app.sessions.current()), destination);
+        shell.click("id:nav-Timeline");
+        first_day(&mut shell);
+        assert_eq!(events(&mut shell)[0].own_session(), destination);
+        shell.press("ctrl-j");
+        assert!(shell.notes_open());
+        assert_eq!(
+            shell.read_app(|app| app.sessions.gv_panel_takes_words()),
+            destination.is_some()
+        );
+        if !unassigned {
+            assert_eq!(shell.selected_session(), destination);
+        }
+        shell.update_and_notify(|root| root.app.sessions.gv_stop_recording(&root.ctx));
+        assert_eq!(
+            shell.read_app(|app| app.sessions.chosen_session()),
+            unassigned.then_some(None),
+            "making tomorrow’s note must not persist an automatic destination"
+        );
+    }
 }
 
 /// The two links under a Timeline warning both belong to its file, even after a sync.
@@ -255,6 +462,10 @@ fn a_disk_conflict_compares_the_draft_and_the_file() {
     let failed = |shell: &mut Shell| shell.read_app(|app| app.timeline.not_saved());
     assert!(failed(&mut shell), "the write failed");
     shell.capture("timeline-conflict__00-write-failed__1200x800");
+    assert!(shell.read_app(|app| app.blocked_switch().unwrap().contains("Timeline")));
+    shell.click_through(&["Library", "Timeline not saved"]);
+    assert_eq!(shell.page(), crate::Page::Timeline);
+    assert!(failed(&mut shell));
     let error = shell.read_app(|app| app.timeline.error.as_ref().unwrap().message.clone());
     assert_eq!(
         shell

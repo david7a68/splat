@@ -355,6 +355,7 @@ fn results(
     let chosen = search.chosen_row(index);
     let empty = search.words.trim().is_empty();
     let refused = search.refused.clone();
+    let replacing = matches!(search.purpose, Purpose::Replace(_));
     let rows = search.rows(index).to_vec();
     if empty {
         return div().into_any_element();
@@ -384,11 +385,7 @@ fn results(
     // What a press on each row does: pin it, show its tab, or nothing (the reason at its end).
     let states: Vec<Row> = rows
         .iter()
-        .map(|at| match crate::screen::resolve_at(index, *at) {
-            Resolved::One(one) if tabs.entry(index, one).is_some() => Row::Pinned,
-            Resolved::One(_) => Row::Free,
-            Resolved::Many(_) | Resolved::None => Row::NotOne,
-        })
+        .map(|at| Row::for_entry(index, tabs, index.items[*at].entry.id, replacing))
         .collect();
     let height = Density::Scan.row();
     let count = rows.len();
@@ -404,8 +401,16 @@ fn results(
             let (name, entry) = (item.entry.name.clone(), item.entry.id);
             let detail = index.result_detail(rows[row]);
             let key = key.clone();
+            let status = match states[row] {
+                Row::Free(_) => None,
+                Row::Pinned(_) => Some("Pinned"),
+                Row::Blocked(why) => Some(why),
+            };
             tile::RowContent {
-                name: format!("{name} · {detail}"),
+                name: match status {
+                    Some(words) => format!("{name} · {detail} · {words}"),
+                    None => format!("{name} · {detail}"),
+                },
                 hover: None,
                 content: kit::flex_row()
                     .items_baseline()
@@ -414,17 +419,13 @@ fn results(
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .child(kit::body_text(name).flex_none())
+                    .child(kit::text::one_line(Type::Body, c.text, name))
                     .child(div().flex_1().min_w_0().child(kit::text::one_line(
                         Type::Small,
                         c.muted,
                         detail,
                     )))
-                    .children(match states[row] {
-                        Row::Free => None,
-                        Row::Pinned => Some(kit::secondary_text("Pinned").flex_none()),
-                        Row::NotOne => Some(kit::secondary_text(MORE_THAN_ONE).flex_none()),
-                    })
+                    .children(status.map(|words| kit::secondary_text(words).flex_none()))
                     .into_any_element(),
                 act: Rc::new(move |root, window, cx| {
                     pin_entry(root, &key, entry, window, cx);
@@ -445,11 +446,23 @@ fn results(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Row {
     /// It pins the entry.
-    Free,
+    Free(Found),
     /// It shows the entry's tab.
-    Pinned,
-    /// It pins nothing: more than one file has the entry (or none now). The row says so.
-    NotOne,
+    Pinned(Found),
+    /// The search stays open and the row says why.
+    Blocked(&'static str),
+}
+
+impl Row {
+    fn for_entry(index: &ContentIndex, tabs: &Tabs, id: uuid::Uuid, replacing: bool) -> Self {
+        match crate::screen::resolve(index, &splat_content::content::Reference::Id(id)) {
+            Resolved::One(one) if tabs.entry(index, one).is_none() => Self::Free(one),
+            Resolved::One(_) if replacing => Self::Blocked("Already pinned here"),
+            Resolved::One(one) => Self::Pinned(one),
+            Resolved::Many(_) => Self::Blocked(MORE_THAN_ONE),
+            Resolved::None => Self::Blocked("Entry no longer available"),
+        }
+    }
 }
 
 /// The reason at the end of a result that more than one file has.
@@ -485,7 +498,7 @@ fn pin_chosen(root: &mut SplatRoot, tile: &TileKey, window: &mut Window, cx: &mu
 }
 
 /// Pin the entry `entry` (by its id, as the index may change before the press lands) as the last
-/// tab and show it, or show it when it is pinned already. The field closes.
+/// tab and show it, or show it when it is pinned already. A refusal keeps the words and focus.
 fn pin_entry(
     root: &mut SplatRoot,
     tile: &TileKey,
@@ -499,21 +512,31 @@ fn pin_entry(
     let Some(index) = root.app.lookup.index() else {
         return;
     };
-    let resolved = crate::screen::resolve(&index, &splat_content::content::Reference::Id(entry));
     let state = root.pages.screen.tile(tile, cx);
-    let (_, search) = state.tabs.search.0.as_mut().expect("the open search");
+    let (tabs, search) = state.tabs.search.0.as_mut().expect("the open search");
+    let replacing = matches!(search.purpose, Purpose::Replace(_));
+    let one = match Row::for_entry(&index, tabs, entry, replacing) {
+        Row::Blocked(_) => {
+            search.focus = true;
+            // A second Enter must never pin a different match. Keep the reason on
+            // this row until the DM moves or changes the search.
+            if let Some(row) = search
+                .rows(&index)
+                .iter()
+                .position(|&at| index.items[at].entry.id == entry)
+            {
+                search.choose(&index, row);
+            }
+            return;
+        }
+        Row::Free(one) | Row::Pinned(one) => one,
+    };
     match &mut search.purpose {
         Purpose::Pin => {
             close_search(root, tile, window, cx);
-            pin(root, tile, &index, resolved, window, cx);
+            pin(root, tile, &index, one, window, cx);
         }
         Purpose::Replace(pending) => {
-            let (Resolved::One(one), Some(data)) = (resolved, root.app.screen.tile(tile)) else {
-                return;
-            };
-            if data.tabs().entry(&index, one).is_some() {
-                return;
-            }
             match root
                 .app
                 .screen
@@ -560,11 +583,11 @@ fn pin(
     root: &mut SplatRoot,
     key: &TileKey,
     index: &ContentIndex,
-    resolved: Resolved<Found>,
+    one: Found,
     window: &mut Window,
     cx: &mut gpui::App,
 ) {
-    let (Resolved::One(one), Some(tile)) = (resolved, root.app.screen.tile(key)) else {
+    let Some(tile) = root.app.screen.tile(key) else {
         return;
     };
     if let Some(tab) = tile.tabs().entry(index, one) {
@@ -619,9 +642,9 @@ fn follow_named(
             },
         };
         if let Some(at) = found
-            && let resolved @ Resolved::One(_) = crate::screen::resolve_at(&index, at)
+            && let Resolved::One(one) = crate::screen::resolve_at(&index, at)
         {
-            pin(root, tile.tile_key(), &index, resolved, window, cx);
+            pin(root, tile.tile_key(), &index, one, window, cx);
             return;
         }
     }

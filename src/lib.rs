@@ -162,6 +162,7 @@ struct Splat {
     /// How far a touchpad scroll moves content. It belongs to this computer, not a campaign.
     touchpad_speed: touchpad::TouchpadSpeed,
     shown_page: Page,
+    number_preview: Option<(Option<uuid::Uuid>, rolls::NumberPreview)>,
     /// Notes closed for Lookup, and they come back with it closed.
     notes_gave_way: bool,
     started: bool,
@@ -218,6 +219,7 @@ impl Default for Splat {
             settings_tab: SettingsTab::default(),
             touchpad_speed: touchpad::TouchpadSpeed::default(),
             shown_page: Page::default(),
+            number_preview: None,
             notes_gave_way: false,
             started: false,
             confirm_close: false,
@@ -289,6 +291,8 @@ enum Page {
 #[derive(Clone, Copy)]
 enum CloseWork {
     Library,
+    Entry,
+    Packages,
     Settings(SettingsForm),
     Session(sessions::page::CloseWork),
     WorldNpc,
@@ -297,7 +301,7 @@ enum CloseWork {
     World(uuid::Uuid),
     Page(Page),
     Run,
-    Sync,
+    Sync { loses: bool },
     PartySync,
     Recovery,
     Background,
@@ -429,7 +433,7 @@ fn draft_page(word: &str) -> Option<(Page, Option<DraftTab>)> {
     }
     Some(match word {
         LIBRARY_DRAFT => (Page::Library, None),
-        WORLD_DRAFT | WORLD_REPAIR_DRAFT => (Page::World, None),
+        WORLD_REPAIR_DRAFT => (Page::World, None),
         encounters::ENCOUNTER_DRAFT | encounters::GROUP_DRAFT | encounters::CREATURE_DRAFT => {
             (Page::Encounters, None)
         }
@@ -779,18 +783,65 @@ impl Splat {
         if self.recovery.would_lose_campaign() {
             return Some("Save your drafts before changing campaigns.");
         }
-        self.campaign_lock(
-            self.encounters.dirty() || self.sessions.holds_campaign() || self.timeline.unsaved(),
-        )
+        self.campaign_lock(true)
     }
 
     /// The combat folder and rules drafts belong to this campaign. A switch would lose them,
     /// but an edit in the same folder leaves them in place over the new manifest.
     fn blocked_campaign_edit(&self) -> Option<&'static str> {
-        self.campaign_lock(self.encounters.draft_dirty())
+        self.campaign_lock(false)
     }
 
-    fn campaign_lock(&self, drafts_block: bool) -> Option<&'static str> {
+    /// An unsent form, its name in the rail and its switcher's reason. The rail
+    /// links to every owner even while a different one blocks the switch.
+    fn pending_forms(&self) -> impl Iterator<Item = (CloseWork, &'static str, &'static str)> {
+        use sessions::page::CloseWork as Session;
+        self.sessions
+            .campaign_forms()
+            .map(|form| {
+                let (word, reason) = match form {
+                    Session::Form => (
+                        "Session draft",
+                        "Finish the session details before changing campaigns.",
+                    ),
+                    Session::NewTemplate => (
+                        "Template draft",
+                        "Finish the new template before changing campaigns.",
+                    ),
+                    Session::Scene => (
+                        "Scene draft",
+                        "Finish the new scene before changing campaigns.",
+                    ),
+                    Session::Note | Session::Template => {
+                        unreachable!("only forms block the switch")
+                    }
+                };
+                (CloseWork::Session(form), word, reason)
+            })
+            .chain(
+                [
+                    self.party.by_hand.dirty().then_some((
+                        CloseWork::Page(Page::Party),
+                        "Character draft",
+                        "Save or discard the character before changing campaigns.",
+                    )),
+                    self.library.package_draft().then_some((
+                        CloseWork::Packages,
+                        "Package draft",
+                        "Finish the package form before changing campaigns.",
+                    )),
+                    self.library.entry_draft().then_some((
+                        CloseWork::Entry,
+                        "Entry draft",
+                        "Finish the new entry before changing campaigns.",
+                    )),
+                ]
+                .into_iter()
+                .flatten(),
+            )
+    }
+
+    fn campaign_lock(&self, switching: bool) -> Option<&'static str> {
         if self.encounters.has_run() {
             Some("Close the run to change campaigns.")
         } else if self.sessions.recording() {
@@ -802,16 +853,26 @@ impl Splat {
         } else if self.rests.waiting() {
             // Its answer holds a sheet of this campaign's party, for this campaign's folder.
             Some("Wait for D&D Beyond to answer the rest to change campaigns.")
-        } else if self.sessions.busy_with_edit() || self.timeline.not_saved() {
+        } else if self.sessions.busy_with_edit() {
             Some("Resolve the unsaved session file to change campaigns.")
+        } else if self.timeline.not_saved() {
+            Some("Resolve the unsaved Timeline file to change campaigns.")
+        } else if let Some((_, _, reason)) = self
+            .pending_forms()
+            .find(|(owner, ..)| switching || !matches!(owner, CloseWork::Session(_)))
+        {
+            Some(reason)
         } else if self.world_page.dirty()
             || self.world_page.has_generated()
             || self.lookup.generated_name().is_some()
             || self.any_unsaved_edits()
             || self.campaign_content.dirty()
-            || drafts_block
-            || self.library.campaign_draft()
-            || self.party.by_hand.dirty()
+            || self.library.dirty()
+            || if switching {
+                self.encounters.dirty() || self.sessions.holds_campaign() || self.timeline.unsaved()
+            } else {
+                self.encounters.draft_dirty()
+            }
         {
             Some("Save or discard your changes to change campaigns.")
         } else {
@@ -862,13 +923,11 @@ impl Splat {
                 CloseWork::LookupNpc,
             ));
         }
-        for (reader, owner) in self.world_readers() {
-            for (id, name) in reader.unsaved_edits() {
-                items.push((
-                    format!("Edits to \u{201c}{name}\u{201d} are not saved."),
-                    owner(id),
-                ));
-            }
+        for (name, owner) in self.world_edits() {
+            items.push((
+                format!("Edits to \u{201c}{name}\u{201d} are not saved."),
+                owner,
+            ));
         }
         let name = self.encounters.draft_name().unwrap_or_default();
         if self.encounters.encounter_dirty() {
@@ -886,17 +945,21 @@ impl Splat {
                 CloseWork::Page(Page::Encounters),
             ));
         }
-        let names = self.encounters.pending_sync_names();
-        if self.encounters.pending_sync() {
-            items.push((
-                format!(
-                    "D&D Beyond has not confirmed changes to {}. The saved run keeps HP, death saves and conditions, and asks you to choose when you next sync.{}",
-                    if names.is_empty() { "the party".to_owned() } else { names.join(", ") },
-                    // A close keeps Undo (it is saved with the run), so only these are lost.
-                    if self.encounters.run().is_some_and(|run| !run.unsent_only_here_names().is_empty()) { " Unsent spell slots and limited uses are lost." } else { "" }
-                ),
-                CloseWork::Sync,
-            ));
+        if let Some(run) = self.encounters.run().filter(|run| run.pending_sync()) {
+            let loss = run.sync_loss();
+            let loses = loss.is_some();
+            let saved = run.sync_names(|sync| sync.unconfirmed() && !sync.unsent_only_here());
+            let mut words = loss.unwrap_or_default();
+            if !saved.is_empty() {
+                if loses {
+                    words.push(' ');
+                }
+                words.push_str(&format!(
+                    "D&D Beyond has not confirmed changes to {}.",
+                    saved.join(", ")
+                ));
+            }
+            items.push((words, CloseWork::Sync { loses }));
         }
         if self.party.by_hand.dirty() {
             items.push((
@@ -938,6 +1001,13 @@ impl Splat {
             ));
         }
         self.check_recovery(&mut items);
+        // A recovered Recording form never includes a key or keyring operation.
+        if let Some(words) = self.processing.key_close_warning() {
+            items.push((
+                words.to_owned(),
+                CloseWork::Settings(SettingsForm::Recording),
+            ));
+        }
         items
     }
 
@@ -992,6 +1062,22 @@ impl Splat {
             (&self.world_page.reader, CloseWork::World),
             (&self.lookup.reader, CloseWork::Lookup),
         ]
+    }
+
+    /// Resolve names only for an explicit request, never to paint a closed rail link.
+    fn world_edits(&self) -> Vec<(String, CloseWork)> {
+        let mut edits = Vec::new();
+        for (reader, owner) in self.world_readers() {
+            // A field and the prose can remember different names after a rename.
+            // A reader has only one destination for the two edits.
+            let mut seen = std::collections::HashSet::new();
+            for (id, name) in reader.unsaved_edits() {
+                if seen.insert(id) {
+                    edits.push((name, owner(id)));
+                }
+            }
+        }
+        edits
     }
 
     /// Whether World note `id` has work that is not saved, in either reader: the one answer
@@ -1330,17 +1416,9 @@ impl Splat {
         let c = colors();
         let _ = connection;
         let mut statuses = vec![self.settings.rail_status()];
-        statuses.extend(self.recovery.status());
         for (dirty, word) in [
             (self.library.dirty(), LIBRARY_DRAFT),
-            (
-                self.world_page.dirty() || self.any_unsaved_edits(),
-                if self.world_page.dirty() {
-                    WORLD_REPAIR_DRAFT
-                } else {
-                    WORLD_DRAFT
-                },
-            ),
+            (self.world_page.dirty(), WORLD_REPAIR_DRAFT),
             // A held NPC locks the campaign switcher, so the rail names it like other drafts.
             // Round 28 FJ6: the rail names an NPC that Lookup holds too, also when Lookup is closed.
             (
@@ -1473,9 +1551,16 @@ impl Splat {
         }
     }
 
-    /// A press on a dice link. Beside the run, the run rolls it on its own dice and keeps it in
-    /// the Log; anywhere else it is a preview roll that changes nothing.
+    /// A participant's own numbers use the run's dice and Log. Other rolls are previews.
     fn route_rolls(&mut self, ctx: &StateContext) {
+        let campaign = self.campaigns.active_id();
+        if self
+            .number_preview
+            .as_ref()
+            .is_some_and(|(id, _)| *id != campaign)
+        {
+            self.number_preview = None;
+        }
         // A Cast on a spell tile with no roll: the caster concentrates on it.
         if let Some((caster, spell)) = rolls::take_cast(ctx)
             && let Some(run) = self.encounters.run_mut().filter(|_| self.page == Page::Run)
@@ -1485,16 +1570,17 @@ impl Splat {
         let Some(ask) = rolls::take_ask(ctx) else {
             return;
         };
-        // Only a number in a participant's own stat block or sheet rolls for the run. One in
-        // Lookup, even beside the run, is a preview on the entry's own action line.
-        match self
+        self.number_preview = match self
             .encounters
             .run_mut()
             .filter(|_| self.page == Page::Run && ask.roller.is_some())
         {
-            Some(run) => run.roll_link(ask),
-            None => rolls::preview(ctx, &ask),
-        }
+            Some(run) => {
+                run.roll_link(ask);
+                None
+            }
+            None => rolls::preview(ctx, &ask).map(|result| (campaign, result)),
+        };
     }
 
     /// Requests that cross pages: read beside a draft, or open an entry where it lives.
@@ -1506,7 +1592,7 @@ impl Splat {
             return;
         };
         if let Some(entry) = dialog.edit_copy.take() {
-            self.library.edit_copy(entry);
+            self.library.edit_copy(entry.id);
             self.page = Page::Library;
         }
         if let Some(id) = dialog.add_to_draft.take() {
@@ -1607,7 +1693,9 @@ impl Splat {
             self.notes_give_way();
             self.lookup.open_creature_result(id);
         }
-        if let Some(path) = ctx.take(requests::OPEN_LIBRARY_REPAIR) {
+        if let Some(requests::LibraryRepair { path, link }) =
+            ctx.take(requests::OPEN_LIBRARY_REPAIR)
+        {
             if crate::world::repair_in_world(&path)
                 && let Some(campaign) = self.campaigns.active_campaign()
                 && let Ok(relative) = path.strip_prefix(&campaign.path)
@@ -1618,7 +1706,7 @@ impl Splat {
                 );
                 self.page = Page::World;
             } else {
-                self.library.repair_file_link(path, None);
+                self.library.repair_file_link(path, link);
                 self.page = Page::Library;
             }
         }
@@ -1840,6 +1928,8 @@ impl Splat {
             self.lookup.open_destination(&to);
         }
         if std::mem::take(&mut self.encounters.go_to_run) {
+            // A run opened above, after the poll. Keep a queued Timeline pick from moving it.
+            self.sessions.run_open = self.encounters.has_run();
             if std::mem::take(&mut self.encounters.run_from_session) {
                 self.run_origin = Page::Sessions;
             } else if self.page != Page::Run {
@@ -1950,8 +2040,16 @@ impl Splat {
                 self.world_page.reveal(campaign.id, entry.id);
                 self.lookup.close();
                 self.page = Page::World;
-            } else if self.library.reveal(&entry) {
+            } else if !self.library.dirty() {
                 self.page = Page::Library;
+                let file = self.lookup.index().and_then(|index| {
+                    let lookup::panel_view::Showing::Entry(at) = self.lookup.showing() else {
+                        return None;
+                    };
+                    index.entry_file(at)
+                });
+                self.library
+                    .read_from_lookup(file, &entry, self.campaigns.active_id());
             }
         }
     }
@@ -2133,6 +2231,7 @@ impl Splat {
     fn follow_page_change(&mut self) -> Option<Page> {
         // Coming back to a page beside the open note, the keyboard goes back to the note.
         if self.page != self.shown_page {
+            self.number_preview = None;
             // A length typed on the page the DM left is the journey's now, as at focus loss.
             timeline::checks::settle_length(&mut self.timeline, None);
             self.campaign_content.clear_notice();
@@ -2140,6 +2239,9 @@ impl Splat {
             self.sessions.clear_notice();
             self.world_page.reader.clear_notice();
             let left = self.shown_page;
+            if left == Page::Library {
+                self.library.cancel_lookup();
+            }
             let from_sessions = left == Page::Sessions;
             self.shown_page = self.page;
             if from_sessions {

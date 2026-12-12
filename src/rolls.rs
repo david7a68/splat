@@ -61,8 +61,6 @@ const ASK: Slot<Ask> = Slot::new("roll_ask");
 const ROLLER: Slot<usize> = Slot::new("roll_roller");
 /// A Cast press on a spell tile with no roll: the run row and the spell, for the run.
 const CAST: Slot<(usize, String)> = Slot::new("roll_cast");
-/// The entry whose rolls are drawn now.
-const ENTRY: Slot<String> = Slot::new("roll_entry");
 /// Whether the roller drawn now has inspiration.
 const INSPIRED: Slot<bool> = Slot::new("roll_inspired");
 /// The preview's own dice.
@@ -102,17 +100,13 @@ pub fn set_inspired(ctx: &StateContext, inspired: bool) {
     ctx.set(INSPIRED, inspired);
 }
 
-/// The entry whose numbers are drawn next, to name its rolls.
-pub fn set_entry(ctx: &StateContext, name: &str) {
-    ctx.set(ENTRY, name.to_owned());
-}
-
 /// A press on a rollable number in the reader, with the keys
 /// held: Shift rolls a d20 with advantage, Ctrl with disadvantage, as a click here does. The ask
 /// waits in `ctx` for whoever owns the dice ([`take_ask`]).
-pub fn ask_pressed(ctx: &StateContext, link: &RollLink, shift: bool, command: bool) {
+pub fn ask_pressed(ctx: &StateContext, entry: &str, link: &RollLink, shift: bool, command: bool) {
     ask(
         ctx,
+        entry,
         link.clone(),
         None,
         Mode::from_held(link, shift, command),
@@ -126,9 +120,10 @@ thread_local! {
     pub static ASKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Ask for `link`, from the roller and entry set for what is drawn now.
+/// The control names its entry at the press, independent of draw order.
 fn ask(
     ctx: &StateContext,
+    entry: &str,
     link: RollLink,
     occurrence: Option<SpellOccurrence>,
     mode: Mode,
@@ -137,7 +132,6 @@ fn ask(
     #[cfg(any(test, feature = "test-support"))]
     ASKS.with(|asks| asks.set(asks.get() + 1));
     let roller = ctx.get(ROLLER);
-    let entry = ctx.get(ENTRY).unwrap_or_default();
     ctx.set(
         ASK,
         Ask {
@@ -145,7 +139,7 @@ fn ask(
             occurrence,
             mode,
             roller,
-            entry,
+            entry: entry.to_owned(),
             inspired: false,
             intent,
         },
@@ -410,12 +404,14 @@ impl Rolled {
         let natural = self
             .natural_words()
             .map_or_else(String::new, |words| format!(" {words}."));
+        // A plain dice roll already names its dice in the expression.
+        let what = match self.link {
+            RollLink::Dice { .. } => String::new(),
+            _ => format!("{} ", self.what()),
+        };
         format!(
-            "{}{feature}: {} {}{mode}: {faces:?} = {}.{natural}",
-            self.who,
-            self.what(),
-            self.expression,
-            self.total
+            "{}{feature}: {what}{}{mode}: {faces:?} = {}.{natural}",
+            self.who, self.expression, self.total
         )
     }
 }
@@ -890,9 +886,15 @@ pub fn reroll(
     Ok((outcome, was, now))
 }
 
-/// A preview outside a run, on its own stream, kept for the entry's action line. Tests use a
-/// fixed seed.
-pub fn preview(ctx: &StateContext, ask: &Ask) {
+/// A number has no action tile. Keep its result with the name of the entry that rolled.
+pub struct NumberPreview {
+    pub entry: String,
+    pub total: String,
+    pub detail: String,
+}
+
+/// Roll once on the preview stream. An action shows its result under its tiles.
+pub fn preview(ctx: &StateContext, ask: &Ask) -> Option<NumberPreview> {
     let mut random = ctx.get(PREVIEW).unwrap_or_else(|| {
         #[cfg(any(test, feature = "test-support"))]
         let seed = 20_261_110;
@@ -904,9 +906,19 @@ pub fn preview(ctx: &StateContext, ask: &Ask) {
     });
     let outcome = make(&ask.entry, &ask.link, ask.mode, (0, 0), None, &mut random);
     ctx.set(PREVIEW, random);
-    if let Ok(outcome) = outcome {
-        ctx.set(outcome_slot(&ask.entry), outcome);
-    }
+    let outcome = outcome.ok()?;
+    let preview = (ask.intent == Intent::Number).then(|| NumberPreview {
+        entry: ask.entry.clone(),
+        total: [&outcome.first, &outcome.damage]
+            .into_iter()
+            .flatten()
+            .map(Rolled::headline)
+            .collect::<Vec<_>>()
+            .join(" · "),
+        detail: outcome.lines().join("\n"),
+    });
+    ctx.set(outcome_slot(&ask.entry), outcome);
+    preview.filter(|p| !p.total.is_empty())
 }
 
 /// An entry's last preview, for its action line.
@@ -1602,13 +1614,7 @@ pub mod plain {
     pub const TILE_WIDTH: f32 = super::TILE_WIDTH;
 
     /// The tiles of an entry's actions: each with its place in the whole list (its number).
-    /// `entry` names the rolls, as `tile_row` sets it.
-    pub fn roll_tiles(
-        ctx: &StateContext,
-        entry: &str,
-        chips: &[(Option<usize>, Chip)],
-    ) -> Vec<TileView> {
-        set_entry(ctx, entry);
+    pub fn roll_tiles(ctx: &StateContext, chips: &[(Option<usize>, Chip)]) -> Vec<TileView> {
         let in_run = roller(ctx).is_some();
         let armed = ctx.get(ARMED).filter(|_| in_run);
         let changes = if in_run { roller_changes(ctx) } else { (0, 0) };
@@ -1678,6 +1684,7 @@ pub mod plain {
     /// A press on a tile or a dice link, with the keys held and the spell it casts, if any.
     pub fn ask_pressed_at(
         ctx: &StateContext,
+        entry: &str,
         link: &RollLink,
         occurrence: Option<SpellOccurrence>,
         shift: bool,
@@ -1685,6 +1692,7 @@ pub mod plain {
     ) {
         ask(
             ctx,
+            entry,
             link.clone(),
             occurrence,
             Mode::from_held(link, shift, command),

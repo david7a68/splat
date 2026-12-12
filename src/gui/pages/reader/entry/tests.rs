@@ -207,8 +207,7 @@ fn creature_stat_block_and_its_dice() {
         // Enter rolls it again.
         let other = RollLink::d20(D20::Save, 3, "Wisdom");
         shell.update(|root, _, _| {
-            crate::rolls::set_entry(&root.ctx, "Adult Black Dragon");
-            crate::rolls::ask_pressed(&root.ctx, &other, false, false);
+            crate::rolls::ask_pressed(&root.ctx, "Adult Black Dragon", &other, false, false);
         });
         assert!(rolled_for(&mut shell, "Adult Black Dragon", link).is_none());
         shell.press("enter");

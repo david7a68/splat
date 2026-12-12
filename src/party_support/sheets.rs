@@ -1,4 +1,5 @@
 //! Character viewer, with combat sync on from the time Splat connects to D&D Beyond.
+use crate::party_bar::HpFrom;
 use crate::rolls::Chip;
 use crate::state_context::StateContext;
 use crate::{
@@ -13,7 +14,7 @@ use splat_campaign::encounter_run::{Carry, FightRow, effect::Condition};
 use std::time::Duration;
 #[derive(Default)]
 pub struct Party {
-    /// HP from the fights of the session being played, when there are any.
+    /// HP from the current session's fights and restoring long rest.
     pub tonight: crate::design::memo::Revised<Option<Carry>>,
     pub reader: Reader,
     pub combat: crate::combat_sync::CombatSync,
@@ -107,7 +108,7 @@ impl Party {
         if self.combat.enabled {
             self.sync_stopped = false;
         }
-        if visible || self.combat.busy() || self.combat.dirty() {
+        if visible || self.combat.busy() || self.combat.pending_changes() {
             self.combat.tick(ctx, session, self.epoch, &campaign, &id);
         }
         if self.combat.updated {
@@ -182,14 +183,19 @@ impl Party {
     /// Why a sheet action for `id` cannot go now, from the Party page's sync of that sheet
     /// while it is the selected one: a change on its way, a conflict, a read running.
     pub fn sync_holds(&self, id: &str) -> Option<&'static str> {
-        if self.reader.selected.as_deref() != Some(id) || !self.combat.enabled {
+        if self.reader.selected.as_deref() != Some(id) {
             return None;
+        }
+        if !self.combat.enabled {
+            return self
+                .unconfirmed()
+                .then_some("Turn on sync in Party to review the unsent changes.");
         }
         if self.combat.state() == crate::combat_sync::SyncState::Conflict {
             Some("Settle the conflicts first.")
         } else if self.combat.busy() {
             Some("Wait for the current sheet read.")
-        } else if self.combat.dirty() {
+        } else if self.unconfirmed() {
             Some("Wait until your changes reach D&D Beyond.")
         } else {
             None
@@ -230,7 +236,7 @@ impl Party {
 
     /// A change made on this page has not reached D&D Beyond.
     pub fn unconfirmed(&self) -> bool {
-        self.combat.unconfirmed()
+        self.combat.pending_changes()
     }
 
     pub fn connected(&self) -> bool {
@@ -242,19 +248,19 @@ impl Party {
         self.reader.sheet(id)
     }
 
-    /// Where tonight's fights left this character, if they did.
-    pub fn tonight_values(&self, record: &EntitySnapshot) -> Option<(i64, i64)> {
+    /// A fight after the long rest supplies HP only for the members who took part.
+    fn session_hp(&self, id: uuid::Uuid, max_hp: Option<i64>) -> Option<(i64, i64, HpFrom)> {
         let carry = self.tonight.as_ref()?;
-        carry
-            .values
-            .get(&record.definition.splat_id)
-            .copied()
-            .or_else(|| {
-                carry
-                    .full
-                    .then(|| (record.stat("max_hp"), 0))
-                    .and_then(|(hp, temp)| Some((hp?, temp)))
-            })
+        if let Some(&(hp, temp)) = carry.values.get(&id) {
+            return Some((hp, temp, HpFrom::Tonight));
+        }
+        carry.full.then_some((max_hp?, 0, HpFrom::LongRest))
+    }
+
+    /// Where the current session left this character, if known.
+    pub fn tonight_values(&self, record: &EntitySnapshot) -> Option<(i64, i64)> {
+        self.session_hp(record.definition.splat_id, record.stat("max_hp"))
+            .map(|(hp, temp, _)| (hp, temp))
     }
 
     /// The members' identities in a run, in the party bar's order: the linked members, then
@@ -290,8 +296,7 @@ impl Party {
         )
     }
 
-    /// Each member at a glance. An open fight's values come first, then tonight's fights,
-    /// then the sheet.
+    /// An open fight takes precedence over the session, then the sheet.
     pub fn glances(
         &self,
         run: &std::collections::BTreeMap<uuid::Uuid, FightRow>,
@@ -301,13 +306,14 @@ impl Party {
             .iter()
             .map(|member| {
                 let record = self.reader.sheet(&member.id);
-                use crate::party_bar::HpFrom;
                 let in_run = record.and_then(|r| run.get(&r.definition.splat_id));
                 let (hp, temp, hp_from) = in_run
                     .map(|row| (row.hp, row.temporary_hp, HpFrom::Fight))
                     .or_else(|| {
-                        let (hp, temp) = self.tonight_values(record?)?;
-                        Some((Some(hp), temp, HpFrom::Tonight))
+                        let record = record?;
+                        let (hp, temp, source) =
+                            self.session_hp(record.definition.splat_id, record.stat("max_hp"))?;
+                        Some((Some(hp), temp, source))
                     })
                     .unwrap_or_else(|| {
                         (
@@ -342,17 +348,11 @@ impl Party {
             .chain(self.by_hand.members().iter().map(|member| {
                 let facts = &member.facts;
                 let in_run = run.get(&member.id);
-                // A fight's values, then tonight's fights, then full HP: a member made by
-                // hand has no sheet that keeps its HP between fights.
-                // The note is a hand-made member's sheet: full HP comes from it.
-                use crate::party_bar::HpFrom;
                 let (hp, temp, hp_from) = in_run.map_or_else(
                     || {
-                        self.tonight
-                            .as_ref()
-                            .and_then(|carry| carry.values.get(&member.id).copied())
-                            .map_or((facts.max_hp, 0, HpFrom::Sheet), |(hp, temp)| {
-                                (Some(hp), temp, HpFrom::Tonight)
+                        self.session_hp(member.id, facts.max_hp)
+                            .map_or((facts.max_hp, 0, HpFrom::Sheet), |(hp, temp, source)| {
+                                (Some(hp), temp, source)
                             })
                     },
                     |row| (row.hp, row.temporary_hp, HpFrom::Fight),
@@ -381,12 +381,28 @@ impl Party {
     /// The strongest source any member's HP has (`Glance::hp_from`); when the members' sources
     /// differ, the words say so, and each member's hover says its own.
     pub fn glance_source(&self, glances: &[crate::party_bar::Glance]) -> crate::party_bar::Source {
-        use crate::party_bar::HpFrom;
         let c = colors();
         let strongest = glances.iter().map(|glance| glance.hp_from).min();
         let mixed = glances
             .iter()
             .any(|glance| Some(glance.hp_from) != strongest);
+        let has = |source| glances.iter().any(|glance| glance.hp_from == source);
+        if has(HpFrom::LongRest) || (strongest == Some(HpFrom::Fight) && has(HpFrom::Tonight)) {
+            return crate::party_bar::Source {
+                icon: if mixed {
+                    icons::PARTY
+                } else {
+                    icons::LONG_REST
+                },
+                word: if mixed {
+                    "HP sources vary by character".to_owned()
+                } else {
+                    "After the long rest".to_owned()
+                },
+                short: if mixed { "Mixed HP" } else { "Long rest" },
+                color: c.muted,
+            };
+        }
         if strongest == Some(HpFrom::Fight) {
             return crate::party_bar::Source {
                 icon: icons::RUN,
@@ -406,22 +422,17 @@ impl Party {
         if strongest == Some(HpFrom::Tonight)
             && let Some(carry) = self.tonight.as_ref()
         {
-            let rest = carry.values.is_empty();
             return crate::party_bar::Source {
-                icon: if rest {
-                    icons::LONG_REST
-                } else {
-                    icons::ENCOUNTERS
-                },
+                icon: icons::ENCOUNTERS,
                 word: if mixed {
                     format!("After {}, else as each sheet says", carry.from)
                 } else {
                     format!("After {}", carry.from)
                 },
-                short: match (rest, mixed) {
-                    (true, false) => "Long rest",
-                    (false, false) => "Last fight",
-                    (_, true) => "Fights and sheets",
+                short: if mixed {
+                    "Fights and sheets"
+                } else {
+                    "Last fight"
                 },
                 color: c.muted,
             };
@@ -454,6 +465,15 @@ impl Party {
                 color: c.muted,
             },
         }
+    }
+
+    /// The linked selection on the Party page. A manual form hides the linked sheet
+    /// without changing the member whose sync may still have work to finish.
+    pub fn selected_sheet(&self) -> Option<&str> {
+        self.reader
+            .selected
+            .as_deref()
+            .filter(|_| self.by_hand.form.is_none() && !self.reader.members.is_empty())
     }
 
     /// Open this member the next time the page shows: a member made by hand by its id, a
@@ -813,18 +833,18 @@ pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
                     ""
                 }
             ),
-            2 => {
-                let mut words = Vec::new();
-                if def["level"].as_u64().is_some_and(|level| level > 0)
-                    && (v["prepared"] == true || v["alwaysPrepared"] == true)
-                {
-                    words.push("Prepared");
-                }
-                words.join(" · ")
+            2 if def["level"].as_u64().is_some_and(|level| level > 0)
+                && (v["prepared"] == true || v["alwaysPrepared"] == true) =>
+            {
+                "Prepared".into()
             }
+            2 => String::new(),
             _ => source.into(),
         };
         let mut extra = Vec::new();
+        if !meta.is_empty() {
+            extra.push(meta);
+        }
         if let Some(dice) = def["damage"]["diceString"].as_str() {
             extra.push(format!("Printed damage: {dice}"));
         }
@@ -860,26 +880,15 @@ pub fn sheet_entries(record: &EntitySnapshot, page: usize) -> Vec<SheetEntry> {
                 extra.push(format!("Casting time: {time} {unit}"));
             }
         }
-        let meta = if page == 2 && def["level"].as_u64() == Some(0) {
-            String::new()
-        } else if extra.is_empty() {
-            meta
-        } else {
-            [meta, extra.join(" · ")]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(" · ")
-        };
         entries.push((
             name.into(),
-            meta,
+            extra.join(" · "),
             splat::character::description_text(desc),
             def["level"].as_u64(),
         ));
     };
     match page {
-        BACKGROUND_PAGE => {}
+        0 | BACKGROUND_PAGE => {}
         1 => {
             for (source, values) in d["actions"].as_object().into_iter().flat_map(|o| o.iter()) {
                 for v in array(values) {

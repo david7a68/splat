@@ -825,9 +825,12 @@ impl Item {
 
     /// A package or campaign entry uses the reader's prose, including its summary, and
     /// World's plain words for links and table cells. Read only up to the matching section.
-    fn entry_match_line(&self, terms: &[String]) -> Option<String> {
+    pub(crate) fn entry_match_line(
+        entry: &Entry,
+        reading: Option<&splat::content::Reading>,
+        terms: &[String],
+    ) -> Option<String> {
         use crate::library::{creature, reader};
-        let entry = &self.entry;
         let line_in = |markdown: &str| {
             let visible = markdown
                 .lines()
@@ -838,7 +841,6 @@ impl Item {
             let lines = world::lines::lines(&prose, &entry.name, &HashMap::new());
             matching::match_line(lines.iter().map(Line::words), terms)
         };
-        let reading = self.reading();
         if let Some(line) = reading.and_then(|reading| line_in(&reading.summary)) {
             return Some(line);
         }
@@ -1779,7 +1781,15 @@ impl ContentIndex {
             }
             images = scan.images;
         }
-        items.sort_by(|a, b| a.lower.cmp(&b.lower).then(a.entry.id.cmp(&b.entry.id)));
+        // World and equally ranked Lookup matches follow the Library's number order.
+        // Keep exact names together even when numbers have leading zeroes.
+        items.sort_by_cached_key(|item| {
+            (
+                crate::library::natural_key(&item.lower),
+                item.lower.clone(),
+                item.entry.id,
+            )
+        });
         // A name change reloads the index. Find shared names here, once per load.
         for group in items.chunk_by_mut(|a, b| a.lower == b.lower) {
             let shared = group
@@ -3359,13 +3369,26 @@ impl ContentIndex {
             };
         }
         let target = target.replace(['<', '>'], "");
-        let prefix = if matches!(self.resolve_link(&target, from), Go::Missing(_)) {
+        let resolved = self.resolve_link(&target, from);
+        let prefix = if matches!(resolved, Go::Missing(_)) {
             MISSING_LINK
         } else {
             crate::markdown_view::NOTE_LINK
         };
+        // Encounter and group tables can hold only a creature ID. A written alias
+        // still wins over these default words in the reader.
+        let words = if let Go::Item(at, None) = resolved
+            && let Ok(id) = Uuid::parse_str(&target)
+            && self.items[at].entry.id == id
+            && self.items[at].entry.kind == "creature"
+            && self.files_with_id(id).len() == 1
+        {
+            self.items[at].entry.name.clone()
+        } else {
+            world::link_words(&target, &self.session_names)
+        };
         WikiLink::Link {
-            words: world::link_words(&target, &self.session_names),
+            words,
             destination: format!("{prefix}{target}"),
         }
     }
@@ -3641,7 +3664,7 @@ impl ContentIndex {
         if item.entry.kind == "world" || item.is_world_note() {
             return matching::match_line(item.lines.iter().map(Line::words), terms);
         }
-        item.entry_match_line(terms)
+        Item::entry_match_line(&item.entry, item.reading(), terms)
     }
 
     /// Why World found a note. A title needs no explanation and hidden markup stays hidden.
@@ -4119,6 +4142,8 @@ const KIND_TAGS: [&str; 5] = [
 /// A place on Back's trail: what the reader showed (`panel_view::Showing`), by a lasting identity.
 #[derive(Clone, Debug, PartialEq)]
 enum Shown {
+    /// Back from a rule's history returns to this tracker in the overlay.
+    Tracker(Uuid, String),
     Entry(Uuid),
     /// A found note: where it lives and its title.
     Written(WrittenIn, String),
@@ -4270,6 +4295,8 @@ pub struct Lookup {
     trackers_closes: bool,
     /// Trackers just came into view: it shows from its top, where the Due rows are.
     trackers_from_top: bool,
+    /// One focus request, consumed either in Trackers or in the rule's reader.
+    tracker_focus: Option<(Uuid, String)>,
 }
 
 /// The answers to one search text, worked out together when the text, the index or the found
@@ -4697,6 +4724,7 @@ impl Lookup {
     /// Lookup's one transition out of a view or a campaign: it ends what the old one held for
     /// the card (`HeldNpc`): its Undos for another view, a Discard's Undo of another campaign.
     fn transition(&mut self, to: Transition) {
+        self.tracker_focus = None;
         match to {
             Transition::View => self.held.card_closed(),
             Transition::Campaign(campaign) => {
@@ -4875,6 +4903,20 @@ impl Lookup {
         self.results_open = true;
     }
 
+    /// Follow a tracker to its rule, even if this rule is already under Trackers.
+    pub fn open_tracker_history(&mut self, note: Uuid, key: String) {
+        let Some(at) = self.index.as_ref().and_then(|index| index.position(note)) else {
+            return;
+        };
+        self.open_position(at);
+        self.trail.leave(Some(Shown::Tracker(note, key.clone())));
+        self.tracker_focus = Some((note, key));
+    }
+
+    pub fn take_tracker_focus(&mut self) -> Option<(Uuid, String)> {
+        self.tracker_focus.take()
+    }
+
     pub fn open_id(&mut self, id: Uuid) {
         self.show();
         self.leave_trackers();
@@ -4938,6 +4980,8 @@ impl Lookup {
     /// title, the card while its NPC is held. None when it is gone.
     fn landing_of(&self, place: &Shown) -> Option<Landing> {
         match place {
+            // Trackers is an overlay, never an entry in the reader or in Recent.
+            Shown::Tracker(..) => None,
             Shown::Entry(id) => self.index.as_ref()?.position(*id).map(Landing::Entry),
             Shown::Written(place, title) => self
                 .written_at
@@ -5017,8 +5061,17 @@ impl Lookup {
             }
             return;
         }
-        if self.trail.peek(step).is_none() {
-            return;
+        match self.trail.peek(step) {
+            // The rule stays under Trackers, as on Ctrl+T. Consume just the
+            // overlay step, so Forward never lists the same rule twice.
+            Some(Shown::Tracker(note, key)) => {
+                self.tracker_focus = Some((*note, key.clone()));
+                let _ = self.trail.go(step, None, |_| Some(()));
+                self.trackers_shown = true;
+                return;
+            }
+            None => return,
+            _ => {}
         }
         // What is on screen takes the step's place, so the other way returns to it.
         let here = self.shown();
@@ -8527,6 +8580,21 @@ mod tests {
                 choices.notes.len() + choices.places.len() + choices.creatures.len()
             };
             assert_eq!(first.world_lists().notes.len(), size);
+            // World and equally ranked Lookup hits share the Library's number order.
+            let expected: Vec<_> = (0..size).map(|n| format!("Npc {n}")).collect();
+            let name = |at: usize| first.items[at].entry.name.as_str();
+            let world: Vec<_> = first.world_groups("npc")[&(0, "NPCs".into())]
+                .iter()
+                .map(|&(at, _)| name(at))
+                .collect();
+            let lookup: Vec<_> = first
+                .search("npc")
+                .into_iter()
+                .filter(|&at| first.items[at].is_private())
+                .map(name)
+                .collect();
+            assert_eq!(world, expected);
+            assert_eq!(lookup, expected);
             let write = |name: &str, body: &str| {
                 std::fs::write(campaign.path.join("NPCs/Npc 3.md"), note(3, name, body)).unwrap();
             };
@@ -8539,7 +8607,7 @@ mod tests {
                 "{size}: a body edit indexes no name of the picker lists"
             );
             // A name that keeps the note's place in the name order (`Npc 3 Renamed` still sorts
-            // before `Npc 30`); one that moves it makes the list again, once, on this thread.
+            // before `Npc 4`); one that moves it makes the list again, once, on this thread.
             write("Npc 3 Renamed", "Keeps the gate now.");
             let at = indexed();
             let third = ContentIndex::load_after(&[], Some(&campaign), Some(&second)).unwrap();

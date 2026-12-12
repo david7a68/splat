@@ -210,6 +210,7 @@ fn on(
 pub(super) fn render(
     root: &mut SplatRoot,
     page_footer: bool,
+    carry: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -322,9 +323,20 @@ pub(super) fn render(
     if root.app.sessions.gv_take_plan_focus() {
         window.focus(&fight_focus, cx);
     }
+    // At the minimum plan width the four labels fit without their icons.
+    const ICONS_FROM: Pixels = px(380.0);
+    let icons = last.width.is_some_and(|width| width >= ICONS_FROM);
     let menus = [
-        add_menu(root, AddMenu::FIGHT, &view, Some(&fight_focus), window, cx),
-        add_menu(root, AddMenu::GROUP, &view, None, window, cx),
+        add_menu(
+            root,
+            AddMenu::FIGHT,
+            &view,
+            Some(&fight_focus),
+            icons,
+            window,
+            cx,
+        ),
+        add_menu(root, AddMenu::GROUP, &view, None, icons, window, cx),
     ];
     let body = body(
         view,
@@ -332,6 +344,8 @@ pub(super) fn render(
         Strip {
             menus,
             rest_blocked,
+            icons,
+            carry,
         },
         Opened { travel, fight },
         Measures {
@@ -404,6 +418,7 @@ fn body(
 ) -> AnyElement {
     let probes = measures.probes;
     let heading = plan_heading(&view, cx);
+    let carry = strip.carry;
     let strip = add_strip(&view, strip, cx);
     let primary_free = std::cell::Cell::new(view.primary_free);
     let mut rows: Vec<AnyElement> = Vec::new();
@@ -493,7 +508,11 @@ fn body(
         kit::empty_state(
             icons::SESSIONS,
             "Nothing planned yet",
-            "A plan holds tonight’s fights, groups, scenes and events. Use Add to plan one.",
+            if carry {
+                "Choose Carry over to bring in notes from last time. Use Add for fights, groups, scenes and events."
+            } else {
+                "A plan holds tonight’s fights, groups, scenes and events. Use Add to plan one."
+            },
             None::<Div>,
         )
     });
@@ -557,6 +576,8 @@ fn plan_heading(view: &PlanView, cx: &mut Context<SplatRoot>) -> AnyElement {
 struct Strip {
     menus: [AnyElement; 2],
     rest_blocked: Option<String>,
+    icons: bool,
+    carry: bool,
 }
 
 /// `Add`: Fight and Group (menus of what the campaign has), Scene, Long rest, and the rarer
@@ -566,12 +587,13 @@ fn add_strip(
     Strip {
         menus: [fight, group],
         rest_blocked,
+        icons,
+        ..
     }: Strip,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let blocked = view.add_blocked;
     let scene = kit::Button::quiet("plan-add-scene", "Scene")
-        .icon(icons::CHECK_SQUARE)
         .name("Add a scene")
         .density(Density::Read)
         .on_click(on(cx, PlanAct::OpenScene));
@@ -580,11 +602,18 @@ fn add_strip(
         .map(SharedString::new_static)
         .or(rest_blocked.map(SharedString::from));
     let rest = kit::Button::quiet("plan-add-long-rest", Kind::LongRest.word())
-        .icon(bridge_icon(Kind::LongRest))
         .name("Add Long rest")
         .density(Density::Read)
         .blocked(rest_blocked.clone())
         .on_click(on(cx, PlanAct::Add(Kind::LongRest)));
+    let (scene, rest) = if icons {
+        (
+            scene.icon(icons::CHECK_SQUARE),
+            rest.icon(bridge_icon(Kind::LongRest)),
+        )
+    } else {
+        (scene, rest)
+    };
     let mut more = kit::MenuButton::new(
         "plan-add-more",
         kit::Button::quiet("plan-add-more-button", "")
@@ -663,6 +692,7 @@ fn add_menu(
     menu: AddMenu,
     view: &PlanView,
     focus: Option<&gpui::FocusHandle>,
+    icons: bool,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -675,9 +705,11 @@ fn add_menu(
         open,
     );
     let mut trigger = kit::Button::quiet(id(format!("{}-button", menu.id)), menu.word)
-        .icon(menu.icon)
         .name(menu.name)
         .density(Density::Read);
+    if icons {
+        trigger = trigger.icon(menu.icon);
+    }
     if let Some(focus) = focus {
         trigger = trigger.focus_handle(focus);
     }

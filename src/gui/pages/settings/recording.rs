@@ -8,7 +8,7 @@ use crate::gui::theme::{
     FORM_WIDTH, L, PANEL_MIN_WIDTH, S, SCROLL_BAR_WIDTH, Type, XL, XS, colors,
 };
 use crate::gui::{SplatRoot, icons};
-use crate::processing::settings::view::{Prompt, Recorder, Setting};
+use crate::processing::settings::view::{KeyRemoval, Press, Prompt, Recorder, Setting};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
 
 /// The tab's own GPUI state.
@@ -16,11 +16,20 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div,
 pub struct State {
     /// `Transcript and summary instructions` is open.
     pub(crate) prompts_open: bool,
+    dialog: Option<Dialog>,
+}
+
+enum Dialog {
+    Remove(KeyRemoval),
+    Compare {
+        title: String,
+        sides: [gpui::SharedString; 2],
+    },
 }
 
 pub(super) fn render(
     root: &mut SplatRoot,
-    _: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let lines = root.app.processing.footer_lines();
@@ -57,8 +66,8 @@ pub(super) fn render(
                 .px(S)
                 .child(input_section(root, cx))
                 .child(pair(
-                    service_section(root, KeySlot::Speech, cx),
-                    service_section(root, KeySlot::Llm, cx),
+                    service_section(root, KeySlot::Speech, window, cx),
+                    service_section(root, KeySlot::Llm, window, cx),
                 )),
         );
     for line in kit::messages::lines(
@@ -66,13 +75,100 @@ pub(super) fn render(
         &scope,
         lines,
         kit::messages::handler(cx, |root, press, _, cx| {
-            root.app.processing.footer_press(press);
+            if press.id == Press::Compare {
+                root.pages.settings.recording.dialog =
+                    root.app
+                        .processing
+                        .comparison()
+                        .map(|(title, words)| Dialog::Compare {
+                            title,
+                            sides: words.map(Into::into),
+                        });
+            } else {
+                root.app.processing.footer_press(press);
+            }
             cx.notify();
         }),
     ) {
         pane = pane.footer(line);
     }
-    pane.into_any_element()
+    div()
+        .size_full()
+        .child(pane)
+        .children(dialog(root, cx))
+        .into_any_element()
+}
+
+fn close_dialog(root: &mut SplatRoot) {
+    root.pages.settings.recording.dialog = None;
+}
+
+fn dialog(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+    let content = match root.pages.settings.recording.dialog.as_ref()? {
+        Dialog::Remove(removal) => remove_dialog(removal.clone(), cx),
+        Dialog::Compare {
+            title,
+            sides: [mine, file],
+        } => {
+            let side = |id: &'static str, label: &'static str, words: &gpui::SharedString| {
+                kit::v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(XS)
+                    .child(kit::label(label, 0))
+                    .child(
+                        TextEditor::new(id, words.clone())
+                            .name(label)
+                            .read_only(true)
+                            .rows(10),
+                    )
+            };
+            kit::Dialog::new("recording-comparison", title.clone())
+                .child(
+                    kit::flex_row()
+                        .w_full()
+                        .gap(S)
+                        .child(side("recording-draft", "Your draft", mine))
+                        .child(side("recording-file", "In the file", file)),
+                )
+                .action(
+                    Button::secondary("close-comparison", "Close")
+                        .on_click(kit::clicked(cx, close_dialog)),
+                )
+        }
+    };
+    Some(
+        content
+            .on_escape(super::act(cx, |root, _, cx| {
+                close_dialog(root);
+                cx.notify();
+            }))
+            .into_any_element(),
+    )
+}
+
+fn remove_dialog(removal: KeyRemoval, cx: &mut Context<SplatRoot>) -> kit::Dialog {
+    let detail = if removal.temporary {
+        "Splat will forget the temporary key. An older saved key may become available again."
+    } else {
+        "Splat will remove this key from this computer. You will need to paste it again to use it."
+    };
+    kit::Dialog::new("remove-processing-key", format!("{}?", removal.label))
+            .child(kit::body_text(detail))
+            .destructive(
+                Button::destructive("remove-key-confirm", "Remove key").on_click(kit::clicked(
+                    cx,
+                    move |root| {
+                        if matches!(&root.pages.settings.recording.dialog, Some(Dialog::Remove(pending)) if pending == &removal) {
+                            close_dialog(root);
+                            root.app.processing.confirm_removal(&removal, &root.ctx);
+                        }
+                    },
+                )),
+            )
+            .action(
+                Button::secondary("remove-key-cancel", "Cancel").on_click(kit::clicked(cx, close_dialog)),
+            )
 }
 
 /// Share the same column edges above and below the scroll. A side panel can leave room for
@@ -135,7 +231,14 @@ fn setting_field(root: &SplatRoot, setting: Setting, cx: &mut Context<SplatRoot>
             "Model",
             "Speech model",
             "Enter the model’s name.",
-            Some("The name your service gives it. For OpenAI, gpt-transcribe."),
+            Some(
+                if root.app.processing.setting(Setting::SpeechUrl) == crate::processing::OPENAI_URL
+                {
+                    "The name your service gives it. For OpenAI, gpt-transcribe."
+                } else {
+                    "The name your service gives it."
+                },
+            ),
         ),
         Setting::LlmModel => (
             "Model",
@@ -163,7 +266,12 @@ fn setting_field(root: &SplatRoot, setting: Setting, cx: &mut Context<SplatRoot>
         .into_any_element()
 }
 
-fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn service_section(
+    root: &mut SplatRoot,
+    slot: KeySlot,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let processing = &root.app.processing;
     let (id, heading, name, intro, (url, model), key_label) = match slot {
         KeySlot::Speech => (
@@ -212,7 +320,12 @@ fn service_section(root: &mut SplatRoot, slot: KeySlot, cx: &mut Context<SplatRo
             "The codex command was not found on this computer."
         }));
     } else {
-        column = column.child(key_row(root, slot, key_label, cx));
+        let caption = if crate::processing::is_local(processing.setting(url)) {
+            "API key (optional)"
+        } else {
+            "API key"
+        };
+        column = column.child(key_row(root, slot, key_label, caption, window, cx));
     }
     if slot == KeySlot::Llm {
         column = column.child(prompts(root, cx));
@@ -289,6 +402,8 @@ fn key_row(
     root: &mut SplatRoot,
     slot: KeySlot,
     label: &'static str,
+    caption: &'static str,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
@@ -296,22 +411,24 @@ fn key_row(
     let key = root.app.processing.key_view(slot);
     let empty = key.typing.trim().is_empty();
     let show_save = !empty || (!key.saved && !key.held) || !key.fits;
-    let reason = (empty && show_save).then_some("Paste a key first.");
     let id = match slot {
         KeySlot::Speech => "speech_api_key",
         KeySlot::Llm => "llm_api_key",
     };
-    let field = TextField::new(id, key.typing.clone())
-        .placeholder(if key.saved && key.fits {
-            "Paste a new key to replace it"
-        } else {
-            "Paste the key"
-        })
+    // A TextField keeps its first placeholder as well as its edit history.
+    let placeholder = if key.fits {
+        "Paste a new key to replace it"
+    } else {
+        "Paste the key"
+    };
+    let input = (gpui::ElementId::from((id, key.revision)), placeholder);
+    let field = TextField::new(input, key.typing)
+        .placeholder(placeholder)
         .name(label)
         .masked()
         .focus(focus)
         .on_change(crate::gui::kit::on_edit(cx, move |root, words: &str| {
-            root.app.processing.set_key_typing(slot, words);
+            root.app.processing.edit_key(slot, key.revision, words);
         }));
     let mut line = kit::h_flex()
         .gap(S)
@@ -321,7 +438,7 @@ fn key_row(
         line = line.child(
             Button::secondary(format!("{id}-save"), "Save key")
                 .name(format!("Save key: {label}"))
-                .blocked(empty.then_some("Paste a key first."))
+                .blocked(key.blocked)
                 .on_click(kit::clicked(cx, move |root| {
                     let SplatRoot { app, ctx, .. } = root;
                     app.processing.save_key(slot, ctx);
@@ -330,12 +447,23 @@ fn key_row(
     }
     let mut block = kit::v_flex()
         .gap(XS)
-        .pb(L)
-        .child(kit::secondary_text("API key"))
+        .child(kit::secondary_text(caption))
         .child(line);
     if key.not_kept.is_none() {
-        if let Some(reason) = reason {
+        if let Some(words) = key.pending {
+            block = block.child(kit::status(&kit::Status::new(
+                icons::BUSY,
+                words,
+                c.connection.busy,
+            )));
+        } else if let Some(reason) = key.blocked.filter(|_| show_save) {
             block = block.child(kit::secondary_text(reason));
+        } else if !empty && key.saved && key.fits {
+            block = block.child(kit::status(&kit::Status::new(
+                icons::WARN,
+                "Replacement key not saved.",
+                c.result.warning,
+            )));
         } else if key.saved && key.fits {
             block = block.child(kit::status(&kit::Status::new(
                 icons::OK,
@@ -346,23 +474,39 @@ fn key_row(
             block = block.child(div().h(Type::Small.line_px()));
         }
     }
-    let mut column = kit::v_flex().child(block);
+    let mut column = kit::v_flex().gap(XS).pb(L).child(block);
     if let Some(words) = key.for_another {
         column = column.child(Message::new(Tone::Warning, words).small());
     }
     if let Some(words) = key.not_kept {
-        column = column.child(Message::new(Tone::Error, words).small());
+        let mut message = Message::new(Tone::Error, words).small();
+        if let Some(retry) = key.retry {
+            message = message.action(
+                Button::secondary(format!("{id}-retry"), retry)
+                    .name(format!("{retry}: {label}"))
+                    .on_click(kit::clicked(cx, move |root| {
+                        root.app.processing.retry_key(slot, &root.ctx);
+                    })),
+            );
+        }
+        column = column.child(message);
     }
-    if key.saved || key.held {
-        column = column.child(
-            Button::quiet(format!("{id}-remove"), key.remove.clone())
-                .line_start()
-                .name(format!("{}: {label}", key.remove))
-                .on_click(kit::clicked(cx, move |root| {
-                    let SplatRoot { app, ctx, .. } = root;
-                    app.processing.remove_key(slot, ctx);
-                })),
-        );
+    if let Some(remove) = key.remove {
+        // Tab to Remove shows the key's state with its action, clear of the footer.
+        let id = gpui::ElementId::Name(format!("{id}-remove").into());
+        let handle = kit::focus::own_handle(&id, window, cx);
+        let reveal = kit::focus::due(&handle, window, cx);
+        let button = Button::quiet(id, remove.label.clone())
+            .track(&handle)
+            .line_start()
+            .fit()
+            .name(format!("{}: {label}", remove.label))
+            .on_click(kit::clicked(cx, move |root| {
+                root.pages.settings.recording.dialog = Some(Dialog::Remove(remove.clone()));
+            }));
+        column = column
+            .child(button)
+            .children(reveal.then(|| kit::reveal::reveal(kit::reveal::Align::Least)));
     }
     column.into_any_element()
 }

@@ -99,6 +99,15 @@ pub(super) fn creature_list(
 /// The most creature matches in view at once: more scroll.
 const CREATURE_ROWS: usize = 8;
 
+/// A fight has one Prep and one Log, regardless of which card is selected.
+pub(super) fn body_id(run: &Run, panel: Panel, index: usize) -> String {
+    let owner = match panel {
+        Panel::Log | Panel::Encounter | Panel::Groups => run.id().to_string(),
+        _ => run.state.participants[index].key.clone(),
+    };
+    format!("run-panel-body-{panel:?}-{owner}")
+}
+
 /// A creature match's identity in its list: its source, its file and its entry's id. Two
 /// packages can hold one file of one id, so the source is part of it.
 fn creature_key(creature: &crate::encounter_run::ad_hoc::RunCreature) -> String {
@@ -150,10 +159,7 @@ pub(super) fn render(
                 .child(kit::rule());
         }
         if panel == Panel::Reference && !(run.sheet.is_some() && run.sheet_for == Some(index)) {
-            let scroll = root
-                .pages
-                .run
-                .panel_scroll(&format!("run-panel-body-{:?}-{}", panel, p.key));
+            let scroll = root.pages.run.panel_scroll(&body_id(run, panel, index));
             let mut reading = root.pages.run.card.borrow_mut();
             reading.select(run.id(), &p.key, run.revision.revision());
             top = top.children(reading.shortcuts(&scroll, |name| {
@@ -183,11 +189,15 @@ pub(super) fn render(
                     ),
             );
         } else if index != run.selected {
-            top = top.child(kit::text(
-                Type::Strong,
-                c.accent,
-                format!("Rolling for {title}"),
-            ));
+            let actor = format!("Action by {title}");
+            let shown = super::measure::fit_name(window, Type::Title, &actor, inner);
+            top = top
+                .child(
+                    kit::text::one_line(Type::Title, c.accent, shown)
+                        .id("run-actor-title")
+                        .with_tooltip(actor),
+                )
+                .child(kit::rule());
         }
         top
     } else {
@@ -271,12 +281,7 @@ pub(super) fn render(
         Panel::Log => body.child(log(run, cx)),
         Panel::Encounter => body.child(prep(
             run,
-            Some(
-                &root
-                    .pages
-                    .run
-                    .panel_scroll(&format!("run-panel-body-{:?}-{}", panel, p.key)),
-            ),
+            Some(&root.pages.run.panel_scroll(&body_id(run, panel, index))),
             cx,
         )),
         // Its own list, below (`arrivals_list`).
@@ -305,7 +310,7 @@ pub(super) fn render(
             if panel == Panel::Groups {
                 arrivals_list(root, run, inner, cx)
             } else {
-                let id = format!("run-panel-body-{:?}-{}", panel, p.key);
+                let id = body_id(run, panel, index);
                 let scroll = root.pages.run.panel_scroll(&id);
                 kit::scroll::scroll_column_with(ElementId::Name(id.into()), &scroll, body)
                     .into_any_element()
@@ -653,11 +658,10 @@ fn reference(root: &SplatRoot, run: &Run, index: usize, cx: &mut Context<SplatRo
             .child(sheet(root, run, index, &record, cx))
             .into_any_element();
     }
-    let p = &run.state.participants[index];
-    let scroll =
-        root.pages
-            .run
-            .panel_scroll(&format!("run-panel-body-{:?}-{}", Panel::Reference, p.key));
+    let scroll = root
+        .pages
+        .run
+        .panel_scroll(&body_id(run, Panel::Reference, index));
     super::stat_block::render(run, index, &scroll, &root.pages.run.card.borrow(), cx)
 }
 
@@ -779,6 +783,7 @@ fn sheet(
         .child(kit::rule());
     let reader = Reader {
         key: "run",
+        entries: crate::party::sheet_entries(record, page),
         search: String::new(),
         roller: Some(index),
         actions: (page == 1).then(|| tile_list(run, index, cx)),
@@ -792,11 +797,12 @@ fn sheet(
 /// attack, a save or damage, or rolls a check at once; Ctrl+1 to 9 arm them too. Under the armed
 /// tile: what to do next and its actions (`rolls::tiles`, `armed_view`). A stat block's tiles are
 /// the entry view's (`stat_block`).
-fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> (usize, AnyElement) {
     let c = colors();
     let chips = run.chips(index);
+    let count = chips.len();
     if chips.is_empty() {
-        return div().into_any_element();
+        return (0, div().into_any_element());
     }
     let armed = run.armed_view().filter(|_| run.panel_row() == index);
     let name = run.state.participants[index].name.clone();
@@ -845,7 +851,7 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
             column = column.child(armed_line(view, cx));
         }
     }
-    column.into_any_element()
+    (count, column.into_any_element())
 }
 
 /// A reload can move shortcuts. Keyboard focus must never follow a slot to another spell.
@@ -943,17 +949,35 @@ pub(super) fn compact_actions(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let row = run.panel_row();
+    let actor = &run.state.participants[row];
+    if let Some(armed) = run.armed_view() {
+        let name = actor.shown_name();
+        let title = format!("{name} · {}", rolls::link_label(&armed.link));
+        return kit::v_flex()
+            .flex_none()
+            .gap(theme::XS)
+            .py(theme::XS)
+            .child(
+                div()
+                    .id("run-compact-armed")
+                    .min_w_0()
+                    .child(kit::text::one_line(
+                        Type::Strong,
+                        colors().text,
+                        title.clone(),
+                    ))
+                    .with_tooltip(title),
+            )
+            .child(armed_line(&armed, cx))
+            .into_any_element();
+    }
     let chips = run.chips(row);
     let death_saves = run.state.participants[run.selected].shows_death_saves();
-    let name = run.state.participants[row].name.clone();
-    let armed = run.armed_view();
     let mut line = kit::h_flex()
         .relative()
         .child(kit::markdown::select::entry(
             ("run-compact", row),
-            Some(crate::lookup::NoteFile::of(
-                &run.state.participants[row].definition,
-            )),
+            Some(crate::lookup::NoteFile::of(&actor.definition)),
         ))
         .gap(theme::XS)
         .h(px(rolls::BAR_BUTTONS + 4.0))
@@ -981,7 +1005,6 @@ pub(super) fn compact_actions(
             shown = at + 1;
         }
     }
-    let marked = |chip| armed.as_ref().is_some_and(|view| view.marks(chip));
     for (at, chip) in chips.iter().take(shown).enumerate() {
         // Framed: a press rolls.
         line = line.child(
@@ -991,9 +1014,8 @@ pub(super) fn compact_actions(
             )
             .icon(tile_icon(&chip.link))
             .density(Density::Read)
-            .selected(marked(chip))
             .hint(chip.text.clone())
-            .on_click(chip_click(cx, chip, row, &name)),
+            .on_click(chip_click(cx, chip, row, &actor.name)),
         );
     }
     if shown < chips.len() {
@@ -1005,8 +1027,7 @@ pub(super) fn compact_actions(
         );
         for (at, chip) in chips.iter().enumerate().skip(shown) {
             let mut item = kit::MenuItem::keyed(chip_key(run, row, at, chip), chip.label.clone())
-                .checked(marked(chip))
-                .on_click(chip_click(cx, chip, row, &name));
+                .on_click(chip_click(cx, chip, row, &actor.name));
             if at < 9 {
                 item = item.key(format!("Ctrl+{}", at + 1));
             }
@@ -1718,6 +1739,7 @@ pub(super) fn prep(
     } else {
         column = column.child(kit::label(view::READ_ALOUD, 0)).child(
             kit::markdown::Markdown::new("run-prep", prep.to_owned())
+                .entry("Prep")
                 .compact()
                 .when_some(scroll, |markdown, scroll| markdown.jump_in(scroll)),
         );
@@ -1726,7 +1748,9 @@ pub(super) fn prep(
         let technical = technical.to_owned();
         column = column.child(kit::gap(theme::M)).child(
             kit::QuietSection::new("run-prep-technical", "Technical details").child(
-                kit::markdown::Markdown::new("run-prep-technical-body", technical).compact(),
+                kit::markdown::Markdown::new("run-prep-technical-body", technical)
+                    .entry("Prep")
+                    .compact(),
             ),
         );
     }
@@ -2066,6 +2090,7 @@ fn group_row(
     let name = group.name.clone();
     let status = run.group_status(group, run.group_joined(group));
     let blocked = run.add_waits_words(group);
+    let blank = run.group_blank_initiative(group);
     let total = run.group_totals.get(&id).cloned().unwrap_or_default();
     // A group just chosen in Find a group: its total takes the keyboard, for one frame.
     let focus = run.arrival_offer.focus.get() == Some(id);
@@ -2228,10 +2253,12 @@ fn group_row(
                 .flex_none()
                 .child(
                     kit::TextField::new(
-                        ElementId::Name(format!("run-arrival-total-{id}").into()),
+                        ElementId::Name(
+                            format!("run-arrival-total-{id}-{}", blank.placeholder()).into(),
+                        ),
                         total,
                     )
-                    .placeholder("Roll")
+                    .placeholder(blank.placeholder())
                     .name(format!("Initiative total for {name}"))
                     .focus(focus)
                     .disabled(group.problem.is_some())
@@ -2243,7 +2270,7 @@ fn group_row(
                     }))
                     .on_enter(on_enter),
                 )
-                .with_tooltip("Blank rolls initiative"),
+                .with_tooltip(blank.hint()),
         )
         .child(
             kit::Button::secondary(
@@ -2311,7 +2338,7 @@ fn creature_form(
                         kit::Button::quiet("run-creature-change", "Change")
                             .name("Choose another creature")
                             .density(Density::Read)
-                            .on_click(on_run(cx, |run| run.ad_hoc = Default::default())),
+                            .on_click(on_run(cx, |run| run.ad_hoc.change_creature())),
                     ),
             )
             .child(kit::secondary_text(picked.detail.clone()));
@@ -2352,10 +2379,7 @@ fn creature_form(
                         kit::Button::quiet("run-creature-clear", "Clear")
                             .name("Clear the creature search")
                             .density(Density::Read)
-                            .on_click(on_run(cx, |run| {
-                                run.ad_hoc.query.clear();
-                                run.ad_hoc.show_all = None;
-                            })),
+                            .on_click(on_run(cx, |run| run.ad_hoc.change_creature())),
                     )
                 }),
         );
@@ -2375,12 +2399,12 @@ fn creature_form(
                     })),
             );
         }
-        if typed.is_empty() {
+        if typed.is_empty() && !run.ad_hoc.has_overrides() {
             return column.into_any_element();
         }
     }
     let add = run.creature_add();
-    if add.made_up {
+    if add.made_up && !run.ad_hoc.query.trim().is_empty() {
         column = column.child(kit::secondary_text("Made up here. It stays in this fight."));
     }
     // A field fits its placeholder whole (`Needed`, a stat block's `11`): the words, the
@@ -2393,7 +2417,7 @@ fn creature_form(
         kit::secondary_text(words)
             .w(super::measure::width(window, Type::Small, "Initiative").ceil())
     };
-    let first_field = fits("Roll", 52.0);
+    let first_field = fits(add.blank.placeholder(), 52.0);
     let field = |id: &'static str,
                  label: gpui::Div,
                  name: &'static str,
@@ -2467,30 +2491,34 @@ fn creature_form(
         .child(
             kit::wrapping_row()
                 .gap(theme::S)
-                .child(field(
-                    "run-creature-total",
-                    first_label("Initiative"),
-                    "New creature initiative total",
-                    form.total.clone(),
-                    "Roll".into(),
-                    first_field,
-                    false,
-                    |form, words| form.total = words,
-                    cx,
-                ))
+                .child(
+                    field(
+                        "run-creature-total",
+                        first_label("Initiative"),
+                        "New creature initiative total",
+                        form.total.clone(),
+                        add.blank.placeholder().into(),
+                        first_field,
+                        false,
+                        |form, words| form.total = words,
+                        cx,
+                    )
+                    .id("run-creature-total-box")
+                    .with_tooltip(add.blank.hint()),
+                )
                 .child(side_choice(run, cx)),
         )
         .child(
             div()
                 .min_h(Type::Small.line_px())
-                .children(add.blocked.clone().map(kit::secondary_text)),
+                .children(add.blocked().map(kit::secondary_text)),
         )
         .child(
             kit::Button::secondary("run-creature-add", add.label.clone())
                 .icon(icons::ADD)
                 .name(format!("Add {} to the initiative list", add.name))
                 .density(Density::Read)
-                .blocked(add.blocked.clone())
+                .blocked(add.blocked())
                 .on_click(on_run(cx, |run| run.add_creature_from_form())),
         );
     column.into_any_element()

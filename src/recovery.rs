@@ -29,12 +29,28 @@ struct Write {
     error: Option<String>,
 }
 
+pub(crate) const NOT_SAVED: &str = "Draft not saved";
+pub(crate) const NOT_READ: &str = "Draft not read";
+
+enum Problem {
+    Read(String),
+    Write(String),
+}
+
+impl Problem {
+    fn words(&self) -> &str {
+        match self {
+            Self::Read(reason) | Self::Write(reason) => reason,
+        }
+    }
+}
+
 pub(crate) struct File {
     path: PathBuf,
     before: Option<Vec<u8>>,
     pub drafts: Drafts,
     writing: Option<Receiver<Write>>,
-    error: Option<String>,
+    error: Option<Problem>,
 }
 
 impl File {
@@ -54,18 +70,25 @@ impl File {
                     file.before = Some(bytes);
                 }
                 _ => {
-                    file.error = Some(format!("Could not read drafts in {}.", file.path.display()))
+                    file.error = Some(Problem::Read(format!(
+                        "Could not read drafts in {}.",
+                        file.path.display()
+                    )))
                 }
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => file.error = Some(splat_content::file_fault::on_read(&file.path)(e)),
+            Err(e) => {
+                file.error = Some(Problem::Read(splat_content::file_fault::on_read(
+                    &file.path,
+                )(e)))
+            }
         }
         Some(file)
     }
 
     fn accept(&mut self, result: Write) {
         self.before = result.baseline;
-        self.error = result.error;
+        self.error = result.error.map(Problem::Write);
         if self.error.is_some() {
             self.drafts.retry();
         }
@@ -75,7 +98,10 @@ impl File {
 
     fn check_entries(&mut self) {
         if self.drafts.invalid() && self.error.is_none() {
-            self.error = Some(format!("Check the drafts in {}.", self.path.display()));
+            self.error = Some(Problem::Read(format!(
+                "Check the drafts in {}.",
+                self.path.display()
+            )));
         }
     }
 
@@ -93,7 +119,10 @@ impl File {
         } else {
             self.writing = None;
             self.drafts.retry();
-            self.error = Some("The draft could not be saved.".into());
+            self.error = Some(Problem::Write(format!(
+                "Could not save drafts in {}.",
+                self.path.display()
+            )));
         }
     }
 
@@ -113,7 +142,10 @@ impl File {
         let bytes = match serde_json::to_vec(&self.drafts) {
             Ok(bytes) => bytes,
             Err(e) => {
-                self.error = Some(e.to_string());
+                self.error = Some(Problem::Write(format!(
+                    "Could not save drafts in {}. {e}",
+                    self.path.display()
+                )));
                 return;
             }
         };
@@ -195,7 +227,30 @@ impl Recovery {
     }
 
     pub fn error(&self) -> Option<&str> {
-        self.files().find_map(|file| file.error.as_deref())
+        self.errors().next()
+    }
+
+    pub fn errors(&self) -> impl Iterator<Item = &str> {
+        self.files()
+            .filter_map(|file| file.error.as_ref().map(Problem::words))
+    }
+
+    fn write_failed(&self) -> bool {
+        self.files()
+            .any(|file| matches!(file.error, Some(Problem::Write(_))))
+    }
+
+    pub fn advice(&self) -> &'static str {
+        if !self.write_failed() {
+            "Save your open edits. Keep a copy of the draft file, check its contents and permissions, then reopen Splat."
+        } else if self
+            .files()
+            .any(|file| matches!(file.error, Some(Problem::Read(_))))
+        {
+            "Keep Splat open. Save your edits or copy them elsewhere while Splat retries. Keep a copy of the unreadable file and check its contents and permissions."
+        } else {
+            "Keep Splat open. Save your edits or copy them elsewhere. Splat retries the local draft automatically."
+        }
     }
 
     fn files(&self) -> impl Iterator<Item = &File> {
@@ -207,7 +262,11 @@ impl Recovery {
         if self.error().is_some() {
             Some(Status {
                 icon: icons::ERROR,
-                word: "Draft not saved",
+                word: if self.write_failed() {
+                    NOT_SAVED
+                } else {
+                    NOT_READ
+                },
                 color: c.document.invalid,
             })
         } else if self.files().any(|file| file.writing.is_some()) {
@@ -273,10 +332,7 @@ impl Splat {
                             .any(|key| !items.iter().any(|(_, work)| work.owns(key))))
                     || file.drafts.invalid()
                 {
-                    items.push((
-                        format!("Could not save local drafts. {error}"),
-                        CloseWork::Recovery,
-                    ));
+                    items.push((error.words().to_owned(), CloseWork::Recovery));
                 }
                 continue;
             }

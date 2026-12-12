@@ -34,8 +34,10 @@ pub struct Glance {
 pub enum HpFrom {
     /// The open fight's row.
     Fight,
-    /// Tonight's fights (or the planned long rest).
+    /// A fight in the current session.
     Tonight,
+    /// A long rest restored this member's HP.
+    LongRest,
     /// The sheet as last fetched.
     Sheet,
 }
@@ -46,6 +48,7 @@ impl HpFrom {
         match self {
             Self::Fight => "from the open fight",
             Self::Tonight => "from tonight’s fights",
+            Self::LongRest => "after the long rest",
             Self::Sheet => "from the sheet",
         }
     }

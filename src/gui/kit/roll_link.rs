@@ -109,12 +109,15 @@ impl RenderOnce for RollNumber {
                     return;
                 };
                 // What the ask names is set as it goes, so whatever drew last does not decide.
-                if let Some(entry) = &entry {
-                    crate::rolls::set_entry(&ctx, entry);
-                }
                 crate::rolls::set_roller(&ctx, roller);
                 let keys = window.modifiers();
-                crate::rolls::ask_pressed(&ctx, &link, keys.shift, keys.control || keys.platform);
+                crate::rolls::ask_pressed(
+                    &ctx,
+                    entry.as_deref().unwrap_or("Sheet"),
+                    &link,
+                    keys.shift,
+                    keys.control || keys.platform,
+                );
                 crate::rolls::set_roller(&ctx, None);
                 // The next frame's logic routes the ask (`Splat::route_rolls`).
                 window.refresh();
