@@ -6398,7 +6398,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         ]);
         let before = path.read().expect("the file");
         shell = shell.reopen(&sized("screen-quick", window));
-        shell.wait_for_index();
+        shell.expect_index();
         assert_eq!(
             path.read().unwrap(),
             before,
@@ -6442,7 +6442,7 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         shell.capture(&format!("screen-quick__05-settings-changed__{suffix}"));
         let outside = path.read().unwrap();
         shell = shell.reopen(&sized("screen-quick", window));
-        shell.wait_for_index();
+        shell.expect_index();
         click_in(&mut shell, "none", "Tab actions for Quick actions");
         shell.click("Change actions");
         shell.expect_bounds("Keep editing", "the outside change still needs a decision");
