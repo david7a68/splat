@@ -221,7 +221,6 @@ fn a_party_made_by_hand() {
             let _ = app.campaigns.link(None);
         });
         shell.click("Party");
-        shell.settle();
         shell.capture(&format!("party__12-no-party-yet__{w}x{h}"));
         shell.block_campaign_drafts();
         shell.click("id:party-empty-add");
@@ -610,7 +609,6 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     #[allow(clippy::disallowed_methods, reason = "the DM keeps one copy")]
     std::fs::remove_file(&copy).unwrap();
     shell.update_app(|app| app.check_files());
-    shell.settle();
     assert_eq!(names(shell), ["Ana Brightwater"]);
     // Then it comes after Delete: A is back in the party from the copy, and A's Undo, which
     // would make two notes with one id, waits with its reason.
@@ -634,7 +632,6 @@ fn delete_by_hand(shell: &mut Shell, ana: &std::path::Path) {
     #[allow(clippy::disallowed_methods, reason = "the DM removes the copy")]
     std::fs::remove_file(&copy).unwrap();
     shell.update_app(|app| app.check_files());
-    shell.settle();
     shell.click("Undo delete Ana Brightwater");
     assert_eq!(
         std::fs::read(ana).unwrap(),
@@ -911,7 +908,6 @@ fn party_sync_editor() {
     // A linked party that was read and has no member yet: connected, the page offers no
     // Connect, and the header's Refresh party reads it again.
     shell.update_and_notify(|root| root.app.party.reader.members.clear());
-    shell.settle();
     assert!(
         shell.read_app(|app| app.party.reader.members.is_empty()),
         "the party stays empty until a read"

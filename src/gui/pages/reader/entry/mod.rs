@@ -1065,7 +1065,6 @@ fn frame_work(shell: &mut crate::gui::harness::Shell) -> Option<(Vec<usize>, usi
     };
     let before = counts();
     shell.update(|_, _, cx| cx.notify());
-    shell.settle();
     let after = counts();
     let work: Vec<_> = before
         .0

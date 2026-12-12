@@ -2324,7 +2324,7 @@ mod both_readers {
     use crate::fixtures::Seed;
     use crate::gui::harness::Shell;
     use crate::gui::kit::probe;
-    use crate::gui::pages::lookup::tests::{reload, world_entry};
+    use crate::gui::pages::lookup::tests::world_entry;
 
     /// The `id:` targets drawn both left of Lookup's column (World's reader) and in it.
     fn in_both(shell: &mut Shell) -> Vec<String> {
@@ -2354,7 +2354,7 @@ mod both_readers {
             shell.read_app(|app| app.lookup.index().is_some())
         });
         let rook = world_entry(&mut shell, "NPCs/Rook Ambry.md", "Rook Ambry", "npc", "");
-        reload(&mut shell, rook);
+        shell.reload_index(Some(rook));
         shell.update(|root, _, cx| root.show_page(crate::Page::World, cx));
         shell.click(&format!("id:world-note-{}", rook.as_u128() as u64));
         shell.press("ctrl-k");

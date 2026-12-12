@@ -1388,12 +1388,11 @@ mod tests {
     impl Shown {
         /// The input's words, the caret callers read and the selection.
         fn read(&self, shell: &mut Shell) -> (String, usize, std::ops::Range<usize>) {
-            let handle = self.handle.clone();
-            shell.update(move |_, _, cx| {
+            shell.inspect(|cx| {
                 (
-                    handle.words(cx).to_string(),
-                    handle.caret(cx),
-                    handle.selection(cx),
+                    self.handle.words(cx).to_string(),
+                    self.handle.caret(cx),
+                    self.handle.selection(cx),
                 )
             })
         }
@@ -1460,7 +1459,7 @@ mod tests {
         shell.wait(std::time::Duration::from_millis(500));
         let caret = {
             let handle = editor.handle.clone();
-            shell.update(move |_, _, cx| handle.caret_bounds(cx))
+            shell.inspect(|cx| handle.caret_bounds(cx))
         }
         .expect("the caret's place");
         let image = shell.screenshot();

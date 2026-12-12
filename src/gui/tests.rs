@@ -108,7 +108,6 @@ fn each_page_says_what_it_is_for() {
         // what it is for and works on.
         let mut shell = Shell::sized("gpui-none-open", Seed::Campaign, w, h);
         shell.update_app(|app| app.campaigns.choose(None));
-        shell.settle();
         assert!(
             shell
                 .read_app(|app| app.campaigns.active_campaign().is_none()
@@ -145,7 +144,7 @@ fn each_page_says_what_it_is_for() {
         // A campaign with no sessions, events or World notes: each page's empty state starts
         // with the same line, and its first step is a control.
         let mut shell = Shell::sized("gpui-empty-pages", Seed::Campaign, w, h);
-        shell.wait_for_index();
+        shell.expect_index();
         for (page, first) in [
             (Page::Sessions, "id:session-empty-new"),
             (Page::Timeline, "id:timeline-start"),
@@ -304,7 +303,7 @@ fn the_global_keys_open_and_close_panels() {
     shell.click_through(&["Session", "id:session-empty-new", "Session title"]);
     shell.type_text("Ash night");
     shell.press("enter");
-    wait_for(&mut shell, "the session is made", |root| {
+    shell.wait_until("the session is made", |root| {
         !root.app.sessions.gv_form_open() && root.app.sessions.gv_selected().is_some()
     });
     shell.click("Encounters");
@@ -813,7 +812,6 @@ fn the_kit_parts_work() {
     // From there the keyboard to the page, whose last press was in no scope: no Undo shows the
     // key or takes it.
     shell.update(|root, window, cx| window.focus(&root.focus, cx));
-    shell.settle();
     assert!(
         !labelled(&mut shell, ash) && !labelled(&mut shell, rook),
         "no scope, no key"
@@ -869,7 +867,7 @@ fn the_kit_parts_work() {
     );
     // A pane that overflows shows its scroll bar all the time.
     assert_eq!(
-        shell.update(|_, _, cx| gpui_component::Theme::global(cx).scrollbar_mode),
+        shell.inspect(|cx| gpui_component::Theme::global(cx).scrollbar_mode),
         gpui_component::scroll::ScrollbarMode::Always
     );
     shell.click("Packages");
@@ -1260,7 +1258,7 @@ fn the_picker_works(shell: &mut Shell) {
         (0, 0),
         "a redraw and an arrow search nothing: {costs:?}"
     );
-    // A settle draws a few frames, each of the rows in view (and one over).
+    // Each draw builds the rows in view and one over.
     assert!(
         redraw_rows > 0 && redraw_rows <= 6 * (super::kit::picker::PAGE + 1),
         "a redraw asks only for the rows in view: {costs:?}"
@@ -1382,13 +1380,6 @@ fn columns_keep_the_widths_the_dm_drags() {
     );
     // A page's splitter (the Library's entry list) keeps its width under `library_entries`.
     shell.click("Library");
-    for _ in 0..400 {
-        if shell.has_target("column library_entries") {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        shell.wait(std::time::Duration::from_millis(50));
-    }
     let list = shell.bounds("column library_entries").unwrap_or_else(|| {
         panic!(
             "the Library's entry column: {:?}",
@@ -1741,18 +1732,7 @@ fn a_focused_field_shows_its_caret() {
 /// Lookup field), and nothing while a menu is open over the page.
 #[test]
 fn ctrl_s_saves_only_the_page_shown() {
-    use std::time::Duration;
     let mut shell = Shell::new("gpui-ctrl-s", Seed::Campaign);
-    let wait = |shell: &mut Shell, done: fn(&super::SplatRoot) -> bool| {
-        for _ in 0..400 {
-            if shell.read(done) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-            shell.wait(Duration::from_millis(50));
-        }
-        assert!(shell.read(done), "the page is read");
-    };
     let library_dirty = |shell: &mut Shell| shell.library_dirty();
     let encounter_dirty = |shell: &mut Shell| shell.encounter_dirty();
     // A Library draft: a local entry's Markdown, typed into.
@@ -1770,15 +1750,12 @@ fn ctrl_s_saves_only_the_page_shown() {
     assert!(library_dirty(&mut shell));
     // An Encounters draft: a saved encounter's roster, reordered.
     shell.click("Encounters");
-    wait(&mut shell, |root| {
-        !root.app.encounters.busy() && root.app.encounters.loaded()
-    });
-    let first = |prefix: &str| {
-        crate::gui::kit::probe::first_name(|name| name.starts_with(prefix))
-            .unwrap_or_else(|| panic!("no target starts with {prefix:?}"))
-    };
-    shell.click(&first("id:edit:"));
-    shell.click(&first("id:roster-menu:"));
+    assert!(
+        shell.read_app(|app| app.encounters.loaded() && !app.encounters.busy()),
+        "the page is read"
+    );
+    shell.click_starting("id:edit:");
+    shell.click_starting("id:roster-menu:");
     shell.click("Move down");
     assert!(encounter_dirty(&mut shell));
     // The campaign cannot change with a draft open: the switcher shows its lock.
@@ -1824,7 +1801,7 @@ fn ctrl_s_saves_only_the_page_shown() {
     );
     shell.press("escape");
     // A menu over the page: Ctrl+S waits.
-    shell.click(&first("id:roster-menu:"));
+    shell.click_starting("id:roster-menu:");
     shell.press("ctrl-s");
     assert!(encounter_dirty(&mut shell), "no save under an open menu");
     shell.press("escape");
@@ -1849,7 +1826,6 @@ fn ctrl_s_saves_only_the_page_shown() {
 #[test]
 #[ignore = "a timing report, not a check: run by hand"]
 fn frame_cost_report() {
-    use std::time::Duration;
     let mut shell = Shell::new("gpui-frame-cost", Seed::Campaign);
     let quiet = shell.frame_cost(20);
     shell.click("World");
@@ -1878,20 +1854,7 @@ fn frame_cost_report() {
         )
         .unwrap();
     }
-    let before = shell.read_app(|app| app.lookup.index().map(|index| index.generation()));
-    shell.update_app(|app| app.lookup.refresh());
-    for _ in 0..3000 {
-        std::thread::sleep(Duration::from_millis(20));
-        shell.wait(Duration::from_millis(50));
-        let ready = shell.read_app(|app| {
-            app.lookup
-                .index()
-                .is_some_and(|index| Some(index.generation()) != before)
-        });
-        if ready {
-            break;
-        }
-    }
+    shell.reload_index(None);
     let many = shell.read_app(|app| {
         app.lookup.index().map_or(0, |i| {
             i.world_groups("").values().map(Vec::len).sum::<usize>()
@@ -2071,14 +2034,14 @@ fn a_program_write_keeps_the_text_undo_when_it_is_the_fields_own() {
     let handle = || kept.borrow().clone().expect("the editor's handle");
     let shown = |shell: &mut Shell, handle: &EditorHandle| {
         let handle = handle.clone();
-        shell.update(move |_, _, cx| handle.words(cx).to_string())
+        shell.inspect(|cx| handle.words(cx).to_string())
     };
     shell.type_in("Undo editor", "Ash");
     assert_eq!(*words.borrow(), "Ash");
     // An editor with no type of its own draws in `Body`, not in gpui-component's smaller size.
     let line = {
         let handle = handle();
-        shell.update(move |_, _, cx| handle.caret_bounds(cx).map(|caret| caret.size.height))
+        shell.inspect(|cx| handle.caret_bounds(cx).map(|caret| caret.size.height))
     };
     assert_eq!(
         line,
@@ -2153,28 +2116,6 @@ fn a_wrapped_link_gives_way_in_a_row() {
     );
 }
 
-/// Wait until `done`, letting the app's background work land (a load on a thread).
-fn wait_for(shell: &mut Shell, what: &str, done: impl Fn(&super::SplatRoot) -> bool) {
-    for _ in 0..400 {
-        if shell.read(&done) {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        shell.wait(std::time::Duration::from_millis(50));
-    }
-    assert!(shell.read(&done), "{what}");
-}
-
-/// The first target whose name starts with `prefix`.
-fn first_named(prefix: &str) -> String {
-    super::kit::probe::first_name(|name| name.starts_with(prefix)).unwrap_or_else(|| {
-        panic!(
-            "no target starts with {prefix:?}: {:?}",
-            super::kit::probe::names()
-        )
-    })
-}
-
 /// The app's dialogs (the `dialogs` captures): the copy dialog and its destination menu, a renamed
 /// copy, its result and the copy's editor; then the close prompt over an unsaved Library draft,
 /// where Escape and Enter both keep editing.
@@ -2185,9 +2126,9 @@ fn dialogs() {
     shell.click("Library");
     super::pages::library::tests::loaded(&mut shell);
     shell.click("Creatures");
-    shell.click(&first_named("Aboleth ·"));
+    shell.click_starting("Aboleth ·");
     shell.click("Copy to…");
-    wait_for(&mut shell, "the copy plan", |root| {
+    shell.wait_until("the copy plan", |root| {
         root.app
             .copy_dialog
             .as_ref()
@@ -2198,7 +2139,7 @@ fn dialogs() {
     // does not take the keyboard, and Right moves nothing.
     let list = shell.expect_bounds("column library_entries", "the list under the dialog");
     let width = |shell: &mut Shell| {
-        shell.update(|_, _, cx| super::kit::edge::column_width("library_entries", cx))
+        shell.inspect(|cx| super::kit::edge::column_width("library_entries", cx))
     };
     let before = width(&mut shell);
     let foot = list.bottom() - px(4.0);
@@ -2266,7 +2207,7 @@ fn dialogs() {
         "the second Escape closes the dialog"
     );
     shell.click("Copy to…");
-    wait_for(&mut shell, "the copy plan", |root| {
+    shell.wait_until("the copy plan", |root| {
         root.app
             .copy_dialog
             .as_ref()
@@ -2279,7 +2220,7 @@ fn dialogs() {
     let query = shell.library_search();
     shell.press("ctrl-f ctrl-a");
     shell.type_text("Watch Aboleth");
-    wait_for(&mut shell, "the plan names the new file", |root| {
+    shell.wait_until("the plan names the new file", |root| {
         root.app
             .copy_dialog
             .as_ref()
@@ -2310,7 +2251,7 @@ fn dialogs() {
     );
     shell.capture("dialogs__04-copy-complete__1200x800");
     shell.click("Edit the copy");
-    wait_for(&mut shell, "the copy opens", |root| {
+    shell.wait_until("the copy opens", |root| {
         root.app.copy_dialog.is_none() && !root.app.library.loading()
     });
     shell.capture("dialogs__05-edit-the-copy__1200x800");
@@ -2525,7 +2466,7 @@ fn nav_state() {
     shell.click("Library");
     super::pages::library::tests::loaded(&mut shell);
     shell.type_in("id:library-search", "dragon");
-    shell.click(&first_named("Adult Black Dragon ·"));
+    shell.click_starting("Adult Black Dragon ·");
     let path = shell.capture("nav-state__01-library-set-up__1200x800");
     // The search field shows its magnifier at its left, before the words: the strip from its edge
     // to where the words start holds the icon's strokes.
@@ -2548,10 +2489,10 @@ fn nav_state() {
         .count();
     assert!(marked > 4, "the magnifier is drawn: {marked} marked pixels");
     shell.click("Party");
-    wait_for(&mut shell, "the party is read", |root| {
+    shell.wait_until("the party is read", |root| {
         !root.app.party.reader.members.is_empty() && !root.app.party.reader.loading()
     });
-    shell.click(&first_named("Iselle Marrowind"));
+    shell.click_starting("Iselle Marrowind");
     shell.click("Spells");
     let party = |root: &super::SplatRoot| {
         (
@@ -2571,7 +2512,7 @@ fn nav_state() {
     );
     shell.capture("nav-state__02-party-set-up__1200x800");
     shell.click("Encounters");
-    wait_for(&mut shell, "the encounters are read", |root| {
+    shell.wait_until("the encounters are read", |root| {
         !root.app.encounters.busy() && root.app.encounters.loaded()
     });
     // The paused run's encounter, opened by Edit beside Bridge Ambush (its In progress row): its
@@ -2606,7 +2547,8 @@ fn nav_state() {
         "dragon",
         "the Library keeps its search"
     );
-    assert!(shell.has_target(&first_named("Adult Black Dragon ·")));
+    let dragon = shell.target_starting("Adult Black Dragon ·");
+    assert!(shell.has_target(&dragon));
     // Issue #1041: a quiet frame walks no run row, even with a paused fight.
     shell.expect_no_target("id:nav-run", "paused fights live in Encounters");
     shell.settle();
@@ -2680,7 +2622,7 @@ fn a_quiet_frame_makes_only_the_rows_in_view() {
             }));
             cx.notify();
         });
-        // `frame_cost` settles first (a few frames): the difference of two runs is 20 frames.
+        // `frame_cost` settles first: the difference of two runs is 20 frames.
         let before = calls.get();
         shell.frame_cost(10);
         let ten = calls.get() - before;
@@ -2783,8 +2725,7 @@ fn a_list_keeps_its_place_after_a_visit() {
         )
         .expect("a world note");
     }
-    shell.update_app(|app| app.lookup.refresh());
-    shell.update_app(|app| app.lookup.wait_for_load());
+    shell.reload_index(None);
     // Timeline events enough to scroll.
     let events: Vec<crate::timeline::Event> = (1..=30)
         .map(|number| {
@@ -2800,7 +2741,6 @@ fn a_list_keeps_its_place_after_a_visit() {
     )
     .expect("the timeline");
     shell.update_app(|app| app.timeline.reload());
-    shell.settle();
     // A row of each list in view, by its harness name.
     let first = |shell: &mut Shell, page: Page| -> String {
         shell.update(|root, _, _| match page {
@@ -2897,11 +2837,9 @@ fn a_list_keeps_its_place_after_a_visit() {
                 "# Yonder Hill\n\nA hill past the road.\n",
             )
             .expect("a world note");
-            shell.update_app(|app| app.lookup.refresh());
-            shell.update_app(|app| app.lookup.wait_for_load());
+            shell.reload_index(None);
         }
         shell.click(word);
-        shell.settle();
         assert_eq!(
             shell.bounds(&name),
             Some(place),
@@ -2913,9 +2851,7 @@ fn a_list_keeps_its_place_after_a_visit() {
     let name = first(&mut shell, Page::Timeline);
     let place = shell.bounds(&name).expect("the Timeline row");
     shell.update_and_notify(|root| root.app.timeline_page.search = "Road 1".into());
-    shell.settle();
     shell.update_and_notify(|root| root.app.timeline_page.search.clear());
-    shell.settle();
     assert_eq!(
         shell.bounds(&name),
         Some(place),
@@ -2925,7 +2861,6 @@ fn a_list_keeps_its_place_after_a_visit() {
     // sessions written meanwhile (one sorts above the row, one below). The row and the pixels into
     // it come back: from the new layout, not the rows' old bounds.
     shell.click("Session");
-    shell.settle();
     let name = first(&mut shell, Page::Sessions);
     let place = shell.bounds(&name).expect("the session row");
     let here = shell.read_app(|app| app.campaigns.active_id());
@@ -2939,7 +2874,6 @@ fn a_list_keeps_its_place_after_a_visit() {
     });
     for campaign in [Some(other), here] {
         shell.update_and_notify(move |root| root.app.campaigns.choose(campaign));
-        shell.settle();
         if campaign == Some(other) {
             // Long titles wrap: the new rows are taller than the rest, so the rows' old bounds
             // do not match the new layout.
@@ -2956,7 +2890,7 @@ fn a_list_keeps_its_place_after_a_visit() {
         }
     }
     shell.update_app(|app| app.sessions.refresh());
-    wait_for(&mut shell, "the sessions are read again", |root| {
+    shell.wait_until("the sessions are read again", |root| {
         root.app.sessions.gv_notes().len() == 22
     });
     shell.settle();
@@ -2998,7 +2932,7 @@ fn a_list_keeps_its_place_after_a_visit() {
         .expect("a group");
     }
     shell.click_through(&["Encounters", "Reload from disk"]);
-    wait_for(&mut shell, "the encounters are read", |root| {
+    shell.wait_until("the encounters are read", |root| {
         root.app.encounters.is_read()
     });
     shell.click("Groups 16");
@@ -3014,7 +2948,6 @@ fn a_list_keeps_its_place_after_a_visit() {
     let place = shell.bounds("In progress 2").expect("the first heading");
     assert!(place.top() < top.top(), "Encounters: the list scrolled");
     shell.click_through(&["Timeline", "Encounters"]);
-    shell.settle();
     assert_eq!(
         shell.bounds("In progress 2"),
         Some(place),

@@ -31,7 +31,6 @@ fn after_the_account_steps(shell: &mut Shell) {
         app.settings.simulate(Account::NotConnected);
         app.settings.set_cookie("synthetic-not-a-real-cookie");
     });
-    shell.settle();
     assert!(
         shell.read_app(|app| app.party.sync_stopped),
         "the party's sync stopped with the account"
@@ -339,7 +338,6 @@ fn remove_asks_first() {
     std::fs::remove_file(&manifest).unwrap();
     // Ctrl+Z does what the Undo does: it refuses, and says why.
     shell.press("ctrl-z");
-    shell.settle();
     let why = format!("Undo cannot put {} back", second.name);
     assert!(
         crate::gui::kit::probe::names()
@@ -549,7 +547,6 @@ fn recording_tab() {
     // drop-down: a key opens its list.
     shell.click("Account and campaigns");
     shell.update_app(|app| app.sessions.wants_recording_input = true);
-    shell.settle();
     assert!(shell.read_app(|app| app.settings_tab == SettingsTab::Recording));
     shell.expect_no_target("Table microphone", "the list is closed");
     shell.press("enter");
@@ -658,7 +655,6 @@ fn signed_in_remote_list_and_link() {
     // The picker stays open after a blocked choice; a press outside it would only close it.
     shell.press("escape");
     shell.click("Settings");
-    shell.settle();
     let salt = shell.read_app(|app| {
         app.dndbeyond
             .remotes()
@@ -781,7 +777,6 @@ fn connect_from_the_add_form_comes_into_view() {
     // The window is shorter than the smallest Splat is built for (960 x 1080), so the rail's
     // lower targets do not fit in it: the page opens as a link opens it.
     shell.show_page(Page::Settings);
-    shell.settle();
     if !shell.has_target("connect your account") {
         shell.click("Add campaign");
     }

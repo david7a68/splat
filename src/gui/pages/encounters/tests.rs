@@ -15,7 +15,6 @@ use gpui::{point, px, size};
 /// Other areas' captures over the Encounters page wait on it too.
 pub(crate) fn ready(shell: &mut Shell) {
     shell.show_page(Page::Encounters);
-    shell.settle();
     assert!(
         shell.read_app(|app| app.encounters.loaded() && !app.encounters.busy()),
         "the campaign's encounters are read"
@@ -25,7 +24,6 @@ pub(crate) fn ready(shell: &mut Shell) {
 /// Every read the page's search waits on (Lookup's index and the campaign's encounters), each
 /// carried to its end on its own result by `settle`, never a clock, until none is in flight.
 fn reads_done(shell: &mut Shell) {
-    shell.settle();
     assert!(
         shell.read_app(|app| !app.lookup.busy() && !app.encounters.busy()),
         "the reads did not end"
@@ -76,7 +74,6 @@ fn encounter_list() {
                 .run = Some(run);
         }
     });
-    shell.settle();
     assert!(
         shell.read(|root| root
             .pages
@@ -252,7 +249,6 @@ fn encounter_list() {
         indexed();
         work();
         shell.update_app(|app| app.encounters.simulate_encounter_rename(from, to));
-        shell.settle();
         (indexed(), work().measured)
     };
     let small_cost = rename(&mut shell, "Shrine of Cinders", "Shrine of Embers");
@@ -633,7 +629,6 @@ fn a_new_encounter_is_built_saved_and_removed() {
     let made = || splat_encounters_ui::encounters::FILTER_CHOICES_MADE.with(std::cell::Cell::get);
     let before = made();
     shell.update(|_, _, cx| cx.notify());
-    shell.settle();
     shell.frame_cost(3);
     assert_eq!(
         made(),
@@ -659,7 +654,6 @@ fn a_new_encounter_is_built_saved_and_removed() {
         window.dispatch_event(crate::gui::harness::pointer::hover(add.center()), cx);
     });
     shell.wait(std::time::Duration::from_secs(1));
-    shell.settle();
     assert!(
         shell.shows_text("Fight after: XP 200 · Low"),
         "the preview includes the creature: {:?}",
@@ -1122,13 +1116,11 @@ fn a_new_encounter_is_built_saved_and_removed() {
     shell.click("Keep in Ready when played");
     shell.expect_no_target("Go to the run", "a changed draft does not only go back");
     shell.click("Save and go to the run");
-    shell.settle();
     assert_eq!(shell.page(), crate::Page::Run);
     // T6: Remove stays in the menu of an encounter that a saved run keeps, blocked: a press
     // removes nothing.
     assert!(!shell.encounter_dirty());
     shell.click("Back to Encounters");
-    shell.settle();
     assert_eq!(shell.page(), Page::Encounters);
     assert!(
         !shell.encounter_editor_open(),
@@ -1330,7 +1322,6 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
     let open = |shell: &mut Shell| shell.read_app(|app| app.encounters.open_encounter());
     let first = open(&mut shell).expect("the saved encounter");
     shell.click("id:encounter-back");
-    shell.settle();
     let other = crate::gui::kit::probe::names()
         .into_iter()
         .filter(|name| name.starts_with("id:edit:"))
@@ -1642,14 +1633,12 @@ fn the_editors_at_the_smallest_window() {
     let first = shell.target_starting("Increase How many of");
     let before = roster_difficulty(&mut shell);
     shell.click(&first);
-    shell.settle();
     assert_ne!(
         roster_difficulty(&mut shell),
         before,
         "inline count changes the XP"
     );
     shell.click_starting("Decrease How many of");
-    shell.settle();
     assert_eq!(roster_difficulty(&mut shell), before);
     shell.click_through(&["Filter creatures", "Habitat"]);
     shell.capture("encounter-build__09a-habitat__960x640");
@@ -1703,7 +1692,6 @@ fn the_editors_at_the_smallest_window() {
     let (one, title) = count(&mut shell);
     assert_eq!(one, 1);
     shell.click(&format!("id:roster-count:{key}-more"));
-    shell.settle();
     let (two, counted) = count(&mut shell);
     assert_eq!(two, 2, "+ counts the row twice");
     assert_eq!(
@@ -1998,12 +1986,6 @@ fn roster_lines(shell: &mut Shell) -> Vec<(String, String)> {
 /// Wait until the party's saved sheets are read (a background read, waited for on its own
 /// result), so the synced party rows can show them.
 fn wait_for_sheets(shell: &mut Shell) {
-    for _ in 0..10 {
-        if !shell.read_app(|app| app.party.reader.loading()) {
-            break;
-        }
-        shell.update_app(|app| app.party.reader.wait_for_load());
-    }
     assert!(
         roster_lines(shell)
             .iter()
@@ -2053,7 +2035,6 @@ fn a_rows_changes_are_edited_in_its_form() {
         |shell: &mut Shell| shell.read_app(|app| app.encounters.hostility(None, "night watch"));
     assert_eq!(hostile(&mut shell), Some(true), "new sides start hostile");
     shell.click("Hostile to the party: night watch");
-    shell.settle();
     assert_eq!(hostile(&mut shell), Some(false), "the side is now neutral");
     shell.capture("run-overrides__03a-neutral-side__1200x800");
     let form_sides = shell.update(|root, _, _| {
@@ -2172,7 +2153,6 @@ fn a_members_changes_and_its_replacement() {
     });
     assert_eq!(side, "night watch", "the member's changed side");
     shell.click("Hostile to the party: night watch");
-    shell.settle();
     shell.capture("encounter-groups__03a-neutral-member__1200x800");
     other_side(&mut shell, "id:group-side:", "night watch");
     let side = shell.update_app(|app| {
@@ -2255,7 +2235,6 @@ fn an_encounters_own_groups() {
     shell.type_in("Find a group", "rival");
     let before = roster_len(&mut shell);
     shell.click("Add Rival Team");
-    shell.settle();
     let rows = roster_lines(&mut shell);
     assert_eq!(rows.len(), before + 2);
     assert_eq!(rows[before].0, "Rival Captain");
@@ -2663,19 +2642,13 @@ fn the_encounters_loot_list() {
         })
         .expect("the gems table's note");
     std::fs::remove_file(&table).expect("remove the table");
-    shell.update_app(|app| app.lookup.refresh());
+    shell.reload_index(None);
     let gone = |shell: &mut Shell| {
         shell.read(|root| {
             splat_encounters_ui::loot_editor::sources(&root.ctx)
                 .is_some_and(|sources| !sources.tables.iter().any(|t| t.key == "gems"))
         })
     };
-    for _ in 0..600 {
-        if gone(&mut shell) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-    }
     assert!(gone(&mut shell), "the index is read without the table");
     let lines = loot(&mut shell);
     shell.press("enter");
@@ -2801,7 +2774,6 @@ fn browse_loot_sources() {
         shell.click("Generate loot for the encounter");
         shell.click_starting("id:loot-clear:encounter:");
         shell.click("id:encounter-back");
-        shell.settle();
         assert!(
             shell.read(|root| root.pages.encounters.loot.is_empty()),
             "closing the last draft releases its loot searches, previews and Undo"
@@ -3236,7 +3208,6 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
     std::fs::remove_file(&cultist).unwrap();
     shell.press("ctrl-s");
     shell.update_app(|app| app.encounters.hold_reads = false);
-    shell.settle();
     let (lines, elsewhere) = shell.update_app(|app| {
         let path = app.campaigns.active_campaign().unwrap().path;
         let encounters = &mut app.encounters;
@@ -3351,7 +3322,7 @@ fn the_narrow_editor_takes_turns_and_a_dragged_width_is_kept() {
         "the search fits the kept width: {search:?}"
     );
     assert_eq!(
-        shell.update(|_, _, cx| crate::gui::kit::edge::column_width(super::editor::ADD_PANE, cx)),
+        shell.inspect(|cx| crate::gui::kit::edge::column_width(super::editor::ADD_PANE, cx)),
         Some(360.0)
     );
     shell.capture("column-resize__09-roster-follows-add-panel__1200x800");
@@ -3361,7 +3332,7 @@ fn the_narrow_editor_takes_turns_and_a_dragged_width_is_kept() {
     shell.click_at(point(kept.left(), kept.center().y));
     shell.press("home");
     assert_eq!(
-        shell.update(|_, _, cx| crate::gui::kit::edge::column_width(super::editor::ADD_PANE, cx)),
+        shell.inspect(|cx| crate::gui::kit::edge::column_width(super::editor::ADD_PANE, cx)),
         None,
         "Home forgets the kept width"
     );
@@ -3390,9 +3361,8 @@ fn the_narrow_editor_takes_turns_and_a_dragged_width_is_kept() {
     assert!((kept.size.width - px(360.0)).abs() <= px(1.0), "{kept:?}");
     shell.click_at(point(kept.left(), kept.center().y));
     shell.press("home");
-    shell.settle();
     assert_eq!(
-        shell.update(|_, _, cx| crate::gui::kit::edge::column_width(super::editor::ADD_PANE, cx)),
+        shell.inspect(|cx| crate::gui::kit::edge::column_width(super::editor::ADD_PANE, cx)),
         None,
         "Home forgets the kept width"
     );
@@ -3608,20 +3578,14 @@ fn an_npc_is_found_and_added_by_its_name() {
     // entry that is no creature does not land; nor does the NPC, in the roster now, as its Add
     // row says In roster.
     shell.press("ctrl-k");
-    for _ in 0..200 {
-        if shell.read(|root| root.app.lookup.index().is_some()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(50));
-    }
+    shell.expect_index();
     // Lookup reads the campaign again, with the NPC's note written above.
-    shell.update_app(|app| app.lookup.refresh());
+    shell.reload_index(None);
     // The row of the first match of `query` whose entry `wanted` names (by its name and kind).
     let result = |shell: &mut Shell, query: &str, wanted: &dyn Fn(&str, &str) -> bool| {
         let mut found = None;
         for _ in 0..200 {
             shell.update_and_notify(|root| root.app.lookup.set_query(query));
-            shell.settle();
             found = shell.read(|root| {
                 let lookup = &root.app.lookup;
                 let index = lookup.index()?;
