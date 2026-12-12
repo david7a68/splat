@@ -541,22 +541,24 @@ pub(crate) fn dialog(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Optio
             .icon(icons::DOWN)
             .fit(),
     );
-    for (i, (_, name)) in p.grid.grids.iter().enumerate() {
-        grids = grids.item(kit::MenuItem::new(name.clone()).on_click(cx.listener(
-            move |root, _, window, cx| {
-                if let Some(p) = &mut root.pages.screen.placement
-                    && root.app.screen.revision() == p.revision
-                    && let Some(grid) = root.app.screen.preview(p.grid.campaign, i)
-                {
-                    p.zones = zones(&grid.grid, &p.kind);
-                    p.grid = grid;
-                    p.at = 0;
-                    p.scroll = Default::default();
-                    window.focus(&p.focus, cx);
-                    cx.notify();
-                }
-            },
-        )));
+    for (i, (id, name)) in p.grid.grids.iter().enumerate() {
+        grids = grids.item(
+            kit::MenuItem::keyed(id.0.clone(), name.clone())
+                .checked(i == p.grid.at)
+                .on_click(cx.listener(move |root, _, window, cx| {
+                    if let Some(p) = &mut root.pages.screen.placement
+                        && root.app.screen.revision() == p.revision
+                        && let Some(grid) = root.app.screen.preview(p.grid.campaign, i)
+                    {
+                        p.zones = zones(&grid.grid, &p.kind);
+                        p.grid = grid;
+                        p.at = 0;
+                        p.scroll = Default::default();
+                        window.focus(&p.focus, cx);
+                        cx.notify();
+                    }
+                })),
+        );
     }
     let selection = p.selection(root.app.screen.revision());
     let description = selection.map_or_else(str::to_string, |z| {

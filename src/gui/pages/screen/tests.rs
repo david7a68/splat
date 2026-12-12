@@ -8027,7 +8027,7 @@ fn placement_map_checks_the_preview_and_undo_keeps_other_tabs() {
     const FILE: &str = r#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[
         {"id":"left","col":0,"row":0,"cols":6,"rows":6,"tabs":[{"id":"party","kind":"party"}]},
         {"id":"right","col":6,"row":0,"cols":6,"rows":6,"tabs":[{"id":"due","kind":"due"},{"id":"run","kind":"run"}]}
-    ]}]}"#;
+    ]},{"id":"other","name":"Table","tiles":[]}]}"#;
     for window in SIZES {
         let mut shell = playing_screen(&sized("map", window), window, FILE);
         let open = |shell: &mut Shell| {
@@ -8042,6 +8042,14 @@ fn placement_map_checks_the_preview_and_undo_keeps_other_tabs() {
             shell.settle();
         };
         let path = shell.read_app(|app| app.screen.file().unwrap());
+        open(&mut shell);
+        shell.click("id:pin-grid");
+        shell.press("down enter");
+        assert!(
+            shell.has_text(|text| text.starts_with("New tile ·")),
+            "the second grid can share the first grid’s name"
+        );
+        shell.press("escape");
         open(&mut shell);
         shell.press("pagedown");
         assert!(

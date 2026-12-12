@@ -584,6 +584,12 @@ mod tests {
         assert!(line.starts_with("- [ ] Does Zarel know"));
         assert_eq!(found[7].open_box, None);
         assert_eq!(found[5].link_targets(), ["Tournament", "Undercroft"]);
+        let examples = lines("Ask [[Ira]] %% [[Spy]] %% or `[[Esen]]`.", "");
+        assert_eq!(
+            examples[0].link_targets(),
+            ["Ira"],
+            "only visible links connect notes"
+        );
         // Round 28 FC8: a link to a session note reads as the session's name, as the Sessions
         // page gives it, and still links the file; a link with its own words keeps them.
         let names = HashMap::from([("session 1".to_owned(), "Session 1: The Crossing".to_owned())]);

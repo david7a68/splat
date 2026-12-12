@@ -172,9 +172,32 @@ pub(super) fn render(
             root.app.sessions.gv_set_tab(tab);
         },
     ));
+    let previous = match root.pages.sessions.planner.pane {
+        Pane::Previous(owner)
+            if owner == note.id
+                && shown != Shown::Recordings
+                && !conflict
+                && last_time.is_some() =>
+        {
+            root.app.sessions.gv_previous_body()
+        }
+        _ => None,
+    };
+    let spare = width - edge - super::note::splitter_gutter() - L;
+    let right_plan = expanded
+        && spare
+            >= if editing_group_here {
+                LIST_MEASURE
+            } else {
+                PLAN_WIDTH
+            };
+    // An expanded outline can displace the plan. Only omit it from Read when
+    // the same plan is actually visible in another column.
+    let plan_visible =
+        shown == Shown::Plan && beside && previous.is_none() && (!expanded || right_plan);
     let offers_read = (shown == Shown::Note || (shown == Shown::Plan && beside))
         && with_plan(root, |sessions, _, _, plan| {
-            sessions.gv_offers_read(plan, index.as_deref(), beside)
+            sessions.gv_offers_read(plan, index.as_deref(), plan_visible)
         })
         .unwrap_or(false);
     let read = offers_read.then(|| {
@@ -191,7 +214,7 @@ pub(super) fn render(
                 cx.notify();
             }))
     });
-    root.pages.sessions.note.read_toggle = offers_read.then_some(beside);
+    root.pages.sessions.note.read_toggle = offers_read.then_some(plan_visible);
     let narrow_details = title_on_own_line.then(|| details(root, cx));
     let tab_row = (!conflict).then(|| {
         kit::wrapping_row()
@@ -211,15 +234,10 @@ pub(super) fn render(
     });
 
     // The body, and the footer that holds the page's messages.
-    let plan_footer = shown == Shown::Plan && !beside && !conflict;
+    let plan_footer = shown == Shown::Plan && !beside && !conflict && previous.is_none();
     let body = if conflict {
         super::note::conflict(root, window, cx)
-    } else if shown != Shown::Recordings
-        && let Pane::Previous(owner) = root.pages.sessions.planner.pane
-        && owner == note.id
-        && last_time.is_some()
-        && let Some(text) = root.app.sessions.gv_previous_body()
-    {
+    } else if let Some(text) = previous {
         let previous = kit::scroll::scroll_column(
             "last-time-reader",
             kit::markdown::Markdown::new("last-time-text", text).on_note(kit::on_edit(
@@ -241,7 +259,7 @@ pub(super) fn render(
                     .flex_1()
                     .min_w_0()
                     .min_h_0()
-                    .child(super::note::render(root, false, window, cx)),
+                    .child(super::note::render(root, plan_visible, window, cx)),
             )
             .child(div().flex_1().min_w_0().min_h_0().child(previous))
             .into_any_element()
@@ -279,16 +297,8 @@ pub(super) fn render(
                         )
                         .into_any_element()
                 };
-                let note = super::note::render(root, beside, window, cx);
-                let spare = width - edge - super::note::splitter_gutter() - L;
-                let right = (expanded
-                    && spare
-                        >= if editing_group_here {
-                            LIST_MEASURE
-                        } else {
-                            PLAN_WIDTH
-                        })
-                .then(|| {
+                let note = super::note::render(root, plan_visible, window, cx);
+                let right = right_plan.then(|| {
                     div()
                         .pl(L)
                         .h_full()
@@ -330,14 +340,14 @@ pub(super) fn render(
                         .h(window.viewport_size().height * 0.23)
                         .child(super::planner::outline(root, cx)),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .child(super::note::render(root, beside, window, cx)),
-                )
+                .child(div().flex_1().min_h_0().child(super::note::render(
+                    root,
+                    plan_visible,
+                    window,
+                    cx,
+                )))
                 .into_any_element(),
-            Shown::Note => super::note::render(root, beside, window, cx),
+            Shown::Note => super::note::render(root, plan_visible, window, cx),
             Shown::Recordings => super::recordings::render(root, window, cx),
         }
     };

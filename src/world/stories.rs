@@ -79,6 +79,11 @@ pub(crate) fn read(file: &str) -> Vec<Reminder> {
                     .is_some_and(|i| found.as_slice()[i].words.eq_ignore_ascii_case("Reminders"));
             }
             Event::Start(Tag::Item) if inside && !comments.holds(range.start) => {
+                // The parser starts even a quoted or nested item at its marker.
+                // Clearing it would leave its prefix attached to the next line.
+                if range.start != 0 && !body[..range.start].ends_with('\n') {
+                    continue;
+                }
                 // The parser includes nested items and continuation paragraphs in
                 // this span. Leave those to the editor. Keep any blank lines after it.
                 let item = &body[range.clone()];
@@ -188,6 +193,13 @@ mod tests {
         assert!(updated.starts_with(&format!("{start}{end}")));
         assert!(updated.contains("No answer. · [[Places/Court|Court]]"));
         assert!(read(&updated).is_empty());
+        let nested = format!(
+            "{start}- A list\n  - [[Court]]: Child.\n- Keep this.\n\n> - [[Court]]: Quoted.\n"
+        );
+        assert!(
+            read(&nested).is_empty(),
+            "only top-level reminder lines can be cleared"
+        );
         let continued = format!("{start}{line}  Only if the clerk fled.\n{end}");
         assert!(
             found[0].record(&continued, "Late").is_err(),

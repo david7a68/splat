@@ -8016,6 +8016,20 @@ fn planner_and_play_keep_different_places() {
         shell.click("Crossing");
         shell.expect_bounds("Rowan", "the outline lists the visible link");
         shell.expect_no_target("Spy", "the outline omits links inside comments");
+        if width == 960. {
+            set_note(
+                &mut shell,
+                "## Plan for tonight\n\n- [ ] Find the ferryman.\n",
+            );
+            shell.click("Read");
+            assert!(
+                shell.shows_text("1 scene, in the plan"),
+                "Read keeps the plan summary when the outline replaces the plan"
+            );
+            shell.click("Write");
+            set_note(&mut shell, initial);
+            shell.click("Crossing");
+        }
         shell.capture(&format!("planner__01-outline__{dims}"));
         shell.click("Note text");
         shell.press("ctrl-end");

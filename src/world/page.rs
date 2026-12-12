@@ -559,6 +559,12 @@ impl WorldPage {
     fn set_campaign(&mut self, id: Uuid) {
         if self.campaign != Some(id) {
             self.campaign = Some(id);
+            self.cancel_new();
+            self.new_name.clear();
+            self.note_type.clear();
+            self.new_place = None;
+            self.focus_new_name = false;
+            self.error = None;
             self.answer = None;
             self.show_resolved = false;
             self.question_page = 0;
@@ -2136,7 +2142,17 @@ mod tests {
         page.set_campaign(first);
         let id = Uuid::new_v4();
         page.reader.open_log(first, id, "Hob", "Words I typed.");
+        page.begin_new("note", None);
+        page.set_new_name("The keep");
+        page.set_note_type("Castle");
         page.set_campaign(Uuid::new_v4());
+        assert_eq!(
+            page.new_kind(),
+            None,
+            "a new entry belongs to its original campaign"
+        );
+        assert_eq!(page.new_fields(), ("", ""));
+        assert!(!page.take_focus_new_name());
         assert!(page.reader.has_unsaved_edits());
         assert_eq!(page.reader.unsaved_edits(), vec![(id, "Hob".to_owned())]);
         // A world entry's text with unsaved words counts too, named once though both readers
