@@ -1539,10 +1539,12 @@ fn run_correct_sync_editor() {
     shell.click("Sheet");
     shell.expect_bounds("id:run-sheet-pages-Overview", "the sheet's page tabs");
     shell.capture("party-from-run__02-sheet-beside-run__1200x1600");
-    let check = shell.read_run(|run| {
-        run.sheet
-            .as_ref()
-            .and_then(|sheet| sheet.stat("strength_modifier"))
+    let (check, dex) = shell.read_run(|run| {
+        let sheet = run.sheet.as_ref().expect("a linked sheet");
+        (
+            sheet.stat("strength_modifier"),
+            sheet.stat("dexterity_modifier"),
+        )
     });
     let check = check.expect("a sheet with a strength modifier");
     let log = shell.read_run(|run| run.state.log.len());
@@ -1551,6 +1553,22 @@ fn run_correct_sync_editor() {
         shell.read_run(|run| run.state.log.len()),
         log + 1,
         "the check rolls for this row, into the run's Log"
+    );
+    let dex = dex.expect("a sheet with a dexterity modifier");
+    let number = format!("Dexterity {}", crate::design::signed(dex));
+    shell.press("tab");
+    let focused = crate::gui::kit::probe::focused().expect("Tab reaches the next roll");
+    assert_eq!(
+        focused.0,
+        crate::gui::kit::probe::find_all(&number)[0],
+        "Tab moves from Strength to Dexterity"
+    );
+    shell.press("space");
+    assert_eq!(shell.read_run(|run| run.state.log.len()), log + 2);
+    let line = shell.read_run(|run| run.state.log.last().unwrap().clone());
+    assert!(
+        line.contains("Iselle Marrowind") && line.contains("Dexterity"),
+        "Space rolls Dexterity for Iselle: {line}"
     );
     // #1099 on the run: a long rest waits for this row's sync, then the DM stops sync in
     // Correct. Correct's footer says the rest did not go; another row's Correct does not show

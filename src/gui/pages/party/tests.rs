@@ -1059,35 +1059,56 @@ fn party_sync_editor_edits() {
 /// which the frame logic makes a preview away from the run.
 #[test]
 fn sheet_numbers_roll() {
+    use crate::gui::kit::probe;
+    use splat::content::dice_text::{D20, RollLink};
+
     let mut shell = party("party-rolls");
-    let name = shell.read_app(|app| {
+    let (name, check, bonus) = shell.read_app(|app| {
         let id = app
             .party
             .reader
             .selected
             .clone()
             .expect("a selected member");
-        app.party.reader.sheets[&id].definition.splat_name.clone()
-    });
-    let check = shell.read_app(|app| {
-        let id = app.party.reader.selected.clone().unwrap();
-        app.party.reader.sheets[&id].stat("strength_modifier")
-    });
-    let check = check.expect("a strength modifier");
-    let number = format!("Strength {}", crate::design::signed(check));
-    shell.click(&number);
-    let rolled = shell.read(|root| {
-        crate::rolls::plain::preview_words(
-            &root.ctx,
-            &name,
-            &[&splat::content::dice_text::RollLink::d20(
-                splat::content::dice_text::D20::Check,
-                check,
-                "Strength",
-            )],
+        let sheet = &app.party.reader.sheets[&id];
+        (
+            sheet.definition.splat_name.clone(),
+            sheet
+                .stat("strength_modifier")
+                .expect("a strength modifier"),
+            sheet.stat("skill_survival").expect("a Survival bonus"),
         )
     });
+    let number = format!("Strength {}", crate::design::signed(check));
+    shell.click(&number);
+    let strength = RollLink::d20(D20::Check, check, "Strength");
+    let rolled =
+        shell.read(|root| crate::rolls::plain::preview_words(&root.ctx, &name, &[&strength]));
     assert!(rolled.is_some(), "the press made a preview roll for {name}");
+
+    let skill = format!("Survival {}", crate::design::signed(bonus));
+    let (bounds, view) = probe::find_in_view(&skill).expect("the last skill");
+    assert!(
+        bounds.top() >= view.bottom(),
+        "Survival starts below the pane"
+    );
+    let (bounds, view) = (0..60)
+        .find_map(|_| {
+            shell.press("tab");
+            probe::focused().filter(|(focus, _)| Some(*focus) == probe::find(&skill))
+        })
+        .expect("Tab reaches Survival");
+    // GPUI places the probe inside the border. The ring must also fit in the pane.
+    let bounds = bounds.dilate(crate::gui::theme::FOCUS_WIDTH);
+    assert_eq!(bounds.intersect(&view), bounds, "Tab shows the whole roll");
+    let path = shell.capture("party-rolls__01-focused-skill__1200x800");
+    shell.expect_focus_ring(&path, &skill);
+    shell.press("enter");
+    let link = RollLink::d20(D20::Skill, bonus, "Survival");
+    assert!(
+        shell.read(|root| crate::rolls::plain::preview_words(&root.ctx, &name, &[&link]).is_some()),
+        "Enter previews Survival for {name}"
+    );
 }
 
 /// Technical details: the character check, the optional rules and the campaign content counts.
