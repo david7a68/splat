@@ -4770,18 +4770,19 @@ impl Sessions {
             return Err(reason.words().to_owned());
         }
         if let Some(note) = &form.editing {
-            if !self
-                .notes
-                .iter()
-                .any(|current| current.id == note.id && current.path == note.path)
-            {
-                return Err("This session is gone from the folder.".to_owned());
-            }
+            // A parked form can outlive a folder move. Follow only an unambiguous
+            // id, retaining the original details for update_details to compare.
+            let current = self
+                .gv_note_of(note.id)
+                .filter(|current| current.also.is_empty() || current.path == note.path)
+                .ok_or_else(|| "This session is gone from the folder.".to_owned())?;
+            let mut note = note.clone();
+            note.path.clone_from(&current.path);
             self.flush();
             if self.draft.as_ref().is_some_and(Draft::needs_attention) {
                 return Err("Choose what to do with the unsaved notes first.".to_owned());
             }
-            update_details(note, &form.title, &form.date, number)?;
+            update_details(&note, &form.title, &form.date, number)?;
             // The file changed, so the draft reads it again.
             self.draft = None;
             return Ok(note.id);
@@ -7948,6 +7949,25 @@ mod tests {
         sessions.scenes.field = None;
         sessions.recover(&mut drafts);
         assert!(drafts.is_empty());
+
+        sessions.gv_edit_details();
+        sessions.gv_form_set(FormField::Title, "After the move");
+        sessions.gv_choose(first.id);
+        sessions.recover(&mut drafts);
+        let moved = second.path.with_file_name("Moved.md");
+        fs::rename(&second.path, &moved).unwrap();
+        drafts.restart();
+        let mut sessions = Sessions::default();
+        sessions.poll(&ctx, Some(&a), &mut book);
+        sessions.recover(&mut drafts);
+        sessions.gv_choose(second.id);
+        sessions.gv_edit_details();
+        sessions.gv_form_create();
+        assert!(
+            fs::read_to_string(moved)
+                .unwrap()
+                .contains("After the move")
+        );
     }
 
     /// Round 28 K4a, the New session form's facts: the chosen template is read from the folder

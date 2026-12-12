@@ -574,14 +574,13 @@ impl Splat {
     fn restore(&mut self) -> ui_state::UiState {
         self.started = true;
         let saved = self.ui_store.load();
-        self.recovery
-            .open(&self.ui_store, self.campaigns.active_id());
+        let active = self.campaigns.active_campaign();
+        self.recovery.open(&self.ui_store, active.as_ref());
         self.touchpad_speed = saved.touchpad_speed;
         self.sessions.restored_session = saved.playing;
         self.sessions.party_bar = saved.party_bar;
         self.sessions.list_hidden = saved.session_list_hidden;
         self.screen_kept = saved.dm_screen.clone();
-        let active = self.campaigns.active_campaign();
         // With no page kept (a first launch), the app opens on Encounters, which with no
         // campaign is the no-campaign state and its Add campaign.
         self.page = saved

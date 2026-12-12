@@ -562,6 +562,8 @@ pub struct Book {
     pub length: checks::LengthDraft,
     /// The last local copy of an edit the file refused. A word edit updates just its row.
     failed_rows: Option<FailedRows>,
+    /// A folder change replaces the editor while the campaign still owns its drafts.
+    reopen_drafts: bool,
     /// A damaged file must become readable before merging the draft and updating its fight.
     pending_write: Option<FailedWrite<Event>>,
     /// Goes up at each edit, read and write, so a reader can keep what it worked out from the
@@ -1003,6 +1005,7 @@ impl Book {
         // and coming back shows them again.
         *self = Self {
             path,
+            reopen_drafts: true,
             session_links: std::mem::take(&mut self.session_links),
             results: std::mem::take(&mut self.results),
             ..Default::default()
@@ -1126,12 +1129,17 @@ impl Book {
             }
         }
         if self.unreadable().is_none() {
-            if let Some(saved) = self.pending_write.take() {
-                self.restore_failed_write(saved);
-            }
-            if let Some((fact, session, played, road)) = self.pending_run.take() {
-                self.apply_run_keeping_removal(&fact, session, played, road.as_ref());
-            }
+            self.resume_pending();
+        }
+    }
+
+    /// The fight update must find the event in the draft, including after Save again.
+    fn resume_pending(&mut self) {
+        if let Some(saved) = self.pending_write.take() {
+            self.restore_failed_write(saved);
+        }
+        if let Some((fact, session, played, road)) = self.pending_run.take() {
+            self.apply_run_keeping_removal(&fact, session, played, road.as_ref());
         }
     }
 
@@ -1732,10 +1740,7 @@ impl Book {
     pub fn save_again(&mut self) {
         self.read = FileRead::Read;
         self.set_baseline(None, None);
-        // Before the file is written, so that it holds what the open run said meanwhile.
-        if let Some((fact, session, played, road)) = self.pending_run.take() {
-            self.apply_run(&fact, session, played, road.as_ref());
-        }
+        self.resume_pending();
         // The restore waits until it is written: a failed one stays for the DM's retry (`save`).
         self.move_edits(EditsMove::Requested);
         if let Err(error) = self.write() {
@@ -4318,6 +4323,30 @@ mod tests {
         assert!(!path.exists(), "recovery waits for an explicit retry");
         assert!(book.not_saved());
         assert_eq!(book.events, expected);
+        // An unreadable file, moved with the session folder and then removed. Save again
+        // must restore both events before the open fight reports its new round.
+        let broken = tempfile::tempdir().unwrap();
+        let moved = tempfile::tempdir().unwrap();
+        let moved_file = moved.path().join(FILE);
+        fs::write(broken.path().join(FILE), "invalid").unwrap();
+        drafts.restart();
+        let mut blocked = self::book(broken.path());
+        blocked.recover(&mut drafts);
+        drafts.finish();
+        fs::rename(broken.path().join(FILE), &moved_file).unwrap();
+        blocked.open(Some(moved.path()));
+        blocked.recover(&mut drafts);
+        assert!(blocked.unreadable().is_some());
+        blocked.record_run(&RunFact { round: 5, ..next }, None, true);
+        fs::remove_file(&moved_file).unwrap();
+        blocked.reload();
+        assert!(blocked.gone());
+        blocked.save_again();
+        let restored = self::book(moved.path());
+        assert_eq!(restored.events.len(), 2);
+        assert_eq!(restored.events[0].id, rest);
+        assert_eq!(restored.events[1].id, expected[1].id);
+        assert_eq!(restored.events[1].result, "Round 5");
         // The retry writes the events, but the system does not confirm the folder: that too
         // waits for the next retry, which writes again.
         splat_campaign::file_batch::fail_folder_sync(true);

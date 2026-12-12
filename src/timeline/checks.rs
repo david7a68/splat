@@ -666,12 +666,17 @@ impl Book {
         if self.path().is_none() {
             return;
         }
+        const LENGTHS: &str = "journey-lengths";
+        if std::mem::take(&mut self.reopen_drafts) {
+            drafts.reopen(splat_content::recovery::key::TIMELINE_FAILED);
+            drafts.reopen(LENGTHS);
+        }
         self.recover_failed_edits(drafts);
-        if let Some(lines) = drafts.restore("journey-lengths") {
+        if let Some(lines) = drafts.restore(LENGTHS) {
             self.length.lines = lines;
         }
         drafts.keep(
-            "journey-lengths",
+            LENGTHS,
             (!self.length.lines.is_empty()).then_some(&self.length.lines),
         );
     }
@@ -953,6 +958,15 @@ mod tests {
         drafts.restart();
         let mut book = Book::default();
         book.open(Some(dir.path()));
+        book.recover(&mut drafts);
+        drafts.finish();
+        let moved = tempfile::tempdir().unwrap();
+        splat_campaign::file_batch::move_new(
+            book.path().unwrap(),
+            &moved.path().join(super::super::FILE),
+        )
+        .unwrap();
+        book.open(Some(moved.path()));
         book.events_mut()[0].duration = "3 days".into();
         book.recover(&mut drafts);
         settle_length(&mut book, None);

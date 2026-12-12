@@ -3301,6 +3301,7 @@ impl Default for Held {
 /// A note's Status words that the DM left unsaved, with the note's name for the leave question.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct StatusDraft {
+    start: String,
     words: String,
     name: String,
 }
@@ -3984,11 +3985,7 @@ impl Reader {
             self.group_fault = None;
             self.group_error = false;
             self.group_error_unread_file = false;
-            self.status = self
-                .status_drafts
-                .remove(&item.entry.id)
-                .map_or_else(|| status(&item.entry).to_owned(), |draft| draft.words);
-            self.status_editing = self.status != status(&item.entry);
+            self.resume_status(item.entry.id);
             self.status_select = false;
             // Only a form with changes is worth keeping. It opens again where it was left.
             self.edits.retain(|_, draft| draft.dirty());
@@ -4150,6 +4147,7 @@ impl Reader {
         let stamp = self.log_as();
         let stored = edit::stored_value(index, value.clone());
         let mut prior = None;
+        let mut conflict = None;
         let result = (|| {
             let written =
                 self.held
@@ -4163,6 +4161,28 @@ impl Reader {
                             return Err(crate::library::NOTE_CHANGED.as_str().into());
                         }
                         let set = set_value(index, now, key, &value, stored, stamp.as_deref())?;
+                        // The inline field hides the note's value. Compare the very bytes
+                        // being patched, even if the index has not seen an outside edit yet.
+                        if key == "status"
+                            && self.status_editing
+                            && set.after.is_some()
+                            && set
+                                .before
+                                .as_ref()
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .trim()
+                                != self.status_start.trim()
+                        {
+                            conflict = Some(edit::EditDraft::status_conflict(
+                                campaign,
+                                &item.entry,
+                                now,
+                                &self.status_start,
+                                &self.status,
+                            )?);
+                            return Ok(now.to_owned());
+                        }
                         prior = Some(set.before);
                         Ok(set.after.unwrap_or_else(|| now.to_owned()))
                     })?;
@@ -4189,6 +4209,11 @@ impl Reader {
             Ok(None) => {
                 self.picker = None;
                 self.place_choices_open = None;
+                if let Some(draft) = conflict {
+                    self.edits.insert(item.entry.id, draft);
+                    self.error = None;
+                    return Some(Go::Reload(item.entry.id));
+                }
                 if made.is_some() {
                     self.error = Some(kept(format!(
                         "{} already held that value.",
@@ -7897,19 +7922,36 @@ mod tests {
         after.open_log(campaign.id, hob, "Hob", "Told who burned the ropes.");
         after.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
         drafts.restart();
+        let oren_path = dir.path().join("NPCs/Oren.md");
+        let outside = fs::read_to_string(&oren_path)
+            .unwrap()
+            .replace("alive", "Captured");
+        fs::write(&oren_path, &outside).unwrap();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let other = &index.items[index.position(oren).unwrap()];
         let mut repeat = reader();
         repeat.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
         assert_eq!(
             repeat.log_view(item, &index, &campaign).unwrap().words,
             "Told who burned the ropes."
         );
+        // The newly loaded index already holds the outside status. Save must still
+        // compare against the value the inline edit began with before restart.
+        repeat.open_item(other);
+        let _ = repeat.save_status(other, &index, &campaign);
+        assert_eq!(fs::read_to_string(&oren_path).unwrap(), outside);
+        let conflict = repeat
+            .draft_view(other, &index, &campaign)
+            .unwrap()
+            .conflict
+            .unwrap();
+        assert!(conflict.effects.iter().any(|(label, words)| {
+            label == "Status" && words.contains("Captured") && words.contains("on the run")
+        }));
 
         // Act A in Lookup, an unrelated act B in the World page's reader, then Undo of A: A's
         // line goes, B's stays.
         let mut world = reader();
-        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
-        let other = &index.items[index.position(oren).unwrap()];
-        let oren_path = dir.path().join("NPCs/Oren.md");
         let oren_before = fs::read_to_string(&oren_path).unwrap();
         world
             .add_log_line(&campaign, other, "Paid the toll.")

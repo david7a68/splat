@@ -251,6 +251,12 @@ struct Packages {
     copy_not_used: bool,
 }
 
+impl Packages {
+    fn new_package_changed(&self) -> bool {
+        !self.name.is_empty() || self.folder_changed || self.not_used
+    }
+}
+
 #[derive(Default)]
 pub struct Library {
     link_check: Option<LinkCheck>,
@@ -952,7 +958,7 @@ impl Library {
             blocked: false,
             used_by: None,
         });
-        self.close_package_form();
+        self.finish_package_registration();
         self.stale = true;
         self.scope = Scope::All;
         self.content_changed.reload(Some(source.path.clone()));
@@ -1503,10 +1509,8 @@ impl Library {
     }
     fn form_dirty(&self) -> bool {
         self.new_entry.changed()
-            || !self.package.name.is_empty()
             || !self.package.path.is_empty()
-            || self.package.folder_changed
-            || self.package.not_used
+            || self.package.new_package_changed()
     }
 
     /// Both source and forms belong to the current campaign's recovery file.
@@ -5539,6 +5543,39 @@ mod tests {
         let manifest = loaded.notes.iter().find(|note| note.is_manifest()).unwrap();
         assert_eq!(manifest.path, "Package.md");
         assert_eq!(manifest.entry.as_ref().unwrap().id, module.id);
+
+        // The two forms in Manage packages are independent. Submit each one
+        // while the other has work, then restart before touching it again.
+        let mut campaigns = Campaigns::at(temp.path().join("settings.json"));
+        let mut drafts = splat_content::recovery::Drafts::default();
+        let mut library = Library::default();
+        library.toggle_package_form();
+        let folder = temp.path().join("books");
+        library.set_package_name("Atlas");
+        library.set_package_folder(&folder.to_string_lossy(), &campaigns);
+        library.toggle_package_used();
+        library.set_package_path(&module.path.to_string_lossy());
+        library.add_package_folder(&mut campaigns);
+        assert_eq!(campaigns.modules()[0].id, module.id);
+        library.recover(&mut drafts, &campaigns);
+        drafts.restart();
+        library = Library::default();
+        library.recover(&mut drafts, &campaigns);
+        let view = library.package_form_view(&campaigns);
+        assert!(library.forms().0 && view.path.is_empty());
+        assert_eq!(view.name, "Atlas");
+        assert_eq!(view.folder, folder.to_string_lossy());
+        assert!(library.package.not_used);
+        library.set_package_path("Another folder");
+        library.create_package(&mut campaigns);
+        assert!(folder.join("atlas/Package.md").is_file());
+        library.recover(&mut drafts, &campaigns);
+        drafts.restart();
+        library = Library::default();
+        library.recover(&mut drafts, &campaigns);
+        let view = library.package_form_view(&campaigns);
+        assert!(library.forms().0 && !view.clear);
+        assert_eq!(view.path, "Another folder");
     }
 
     #[test]
@@ -6468,6 +6505,9 @@ mod tests {
         library.recover(&mut drafts, &campaigns);
         assert_eq!(library.package_form_view(&campaigns).name, "Next book");
         library.close_package_form();
+        library.toggle_package_form();
+        assert_eq!(library.package_form_view(&campaigns).name, "Next book");
+        library.clear_package();
         library.open_new_entry();
         let view = library.new_entry_view(&campaigns).unwrap();
         assert_eq!(view.name, "Watch");

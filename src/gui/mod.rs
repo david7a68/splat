@@ -1204,9 +1204,13 @@ impl Render for SplatRoot {
             // `clock_on_press` for the pointer).
             .capture_key_up({
                 let ctx = self.ctx.clone();
-                move |event, _, _| {
+                move |event, window, _| {
                     ctx.tick_clock();
-                    if matches!(event.keystroke.key.as_str(), "space" | "enter") {
+                    // Typing a space is ordinary input. Only a button press
+                    // needs to retire a draft before the next timer tick.
+                    if matches!(event.keystroke.key.as_str(), "space" | "enter")
+                        && !kit::field::typing(window)
+                    {
                         ctx.set(recovery::SUBMITTED, ());
                     }
                 }

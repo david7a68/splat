@@ -5,6 +5,7 @@ use crate::{
     design::{Status, colors, icons},
     ui_state::Store,
 };
+use splat_campaign::campaign::Campaign;
 use splat_campaign::file_batch::{self, Written};
 use splat_content::recovery::{Drafts, key};
 use std::{
@@ -18,6 +19,7 @@ use uuid::Uuid;
 pub(crate) struct Recovery {
     pub global: Option<File>,
     pub campaign: Option<File>,
+    owner: Option<(Uuid, PathBuf)>,
     pub next: f64,
     pub ready: (bool, bool),
 }
@@ -137,13 +139,22 @@ impl File {
 }
 
 impl Recovery {
-    pub fn open(&mut self, store: &Store, campaign: Option<Uuid>) {
+    pub fn open(&mut self, store: &Store, campaign: Option<&Campaign>) {
         self.global = File::read(store, None);
-        self.switch(store, campaign);
+        self.follow(store, campaign);
     }
 
-    pub fn switch(&mut self, store: &Store, campaign: Option<Uuid>) {
-        self.campaign = campaign.and_then(|id| File::read(store, Some(id)));
+    /// A move keeps the campaign id but reopens its editors. Offer those editors
+    /// their drafts again, just as after a restart.
+    pub fn follow(&mut self, store: &Store, campaign: Option<&Campaign>) -> bool {
+        let changed =
+            self.owner.as_ref().map(|(id, root)| (*id, root)) != campaign.map(|c| (c.id, &c.path));
+        self.finish_writes(changed);
+        if changed {
+            self.owner = campaign.map(|c| (c.id, c.path.clone()));
+            self.campaign = campaign.and_then(|c| File::read(store, Some(c.id)));
+        }
+        changed
     }
 
     pub fn drafts_mut(&mut self) -> Option<&mut Drafts> {
@@ -298,7 +309,8 @@ mod tests {
     fn local_writes_isolate_campaigns_and_preserve_outside_changes() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().join("ui.json"));
-        let a = Some(Uuid::from_u128(1));
+        let mut campaign = Campaign::local(Uuid::from_u128(1), "First", dir.path().join("first"));
+        let a = Some(campaign.id);
         let b = Some(Uuid::from_u128(2));
         let mut file = File::read(&store, a).unwrap();
         file.drafts.keep("first", Some("first draft"));
@@ -308,7 +320,16 @@ mod tests {
         file.save(None);
         assert!(file.error.is_none());
         assert!(File::read(&store, b).unwrap().drafts.is_empty());
-        let mut reopened = File::read(&store, a).unwrap();
+        let mut window = Recovery::default();
+        window.open(&store, Some(&campaign));
+        let drafts = window.drafts_mut().unwrap();
+        drafts.keep("first", Some("first draft"));
+        drafts.finish();
+        assert!(!window.follow(&store, Some(&campaign)));
+        assert!(window.drafts_mut().unwrap().is_open("first"));
+        campaign.path = dir.path().join("moved");
+        assert!(window.follow(&store, Some(&campaign)));
+        let mut reopened = window.campaign.unwrap();
         assert_eq!(
             reopened.drafts.restore::<String>("first").as_deref(),
             Some("first draft")

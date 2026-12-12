@@ -93,6 +93,15 @@ impl Drafts {
             .map(|(k, _)| k.as_str())
     }
 
+    /// The editor was rebuilt before the next pass could see it close.
+    pub fn reopen(&mut self, key: &str) {
+        if let Some(entry) = self.entries.get_mut(key)
+            && matches!(entry.state, State::Open | State::Seen)
+        {
+            entry.state = State::Pending;
+        }
+    }
+
     pub fn is_open(&self, key: &str) -> bool {
         self.entries
             .get(key)

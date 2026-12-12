@@ -3124,7 +3124,7 @@ impl Library {
                     .then_some(PackageReason::NoName))
                 .map(|reason| reason_words(reason).to_owned()),
             create_primary: !self.run_open,
-            clear: !self.package.name.is_empty() || self.package.folder_changed,
+            clear: self.package.new_package_changed(),
             preview,
             chosen: campaign.then_some(!self.package.not_used),
             registered: campaigns
@@ -3171,9 +3171,21 @@ impl Library {
             .collect()
     }
 
+    /// Close and Escape hide both sections. Only Clear or a successful
+    /// submission ends the work in its own section.
     pub fn close_package_form(&mut self) {
-        self.package = Packages::default();
         self.form = Form::Closed;
+    }
+
+    pub(super) fn finish_package_registration(&mut self) {
+        self.package.path.clear();
+        self.package.copy = None;
+        self.package.copy_name.clear();
+        self.package.naming = false;
+        self.package.copy_not_used = false;
+        if !self.package.new_package_changed() {
+            self.close_package_form();
+        }
     }
 
     pub fn set_package_path(&mut self, words: &str) {
@@ -3222,7 +3234,7 @@ impl Library {
         }) {
             Ok(Some(module)) => {
                 self.scope = Scope::Package(module.id);
-                self.close_package_form();
+                self.finish_package_registration();
                 self.stale = true;
             }
             Ok(None) => {}
@@ -3281,11 +3293,12 @@ impl Library {
         self.package.not_used = !self.package.not_used;
     }
 
-    /// Clear: the new package's name and folder go back.
+    /// Clear the New package section only.
     pub fn clear_package(&mut self) {
         self.package.name.clear();
         self.package.folder = None;
         self.package.folder_changed = false;
+        self.package.not_used = false;
     }
 
     /// Create package: the folder and its manifest, registered, chosen when asked; the New
@@ -3319,8 +3332,10 @@ impl Library {
                 self.content_changed
                     .reload(campaigns.active_campaign().map(|c| c.path));
                 self.scope = Scope::Package(module.id);
-                self.close_package_form();
-                self.open_new_entry();
+                self.clear_package();
+                if self.package.path.is_empty() {
+                    self.open_new_entry();
+                }
                 self.stale = true;
             }
             Err(error) => self.error = Some(error.into()),

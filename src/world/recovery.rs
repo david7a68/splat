@@ -58,6 +58,7 @@ impl Reader {
                 (
                     id,
                     StatusDraft {
+                        start: self.status_start.clone(),
                         words: self.status.clone(),
                         name: self.showing_name.clone(),
                     },
@@ -68,6 +69,19 @@ impl Reader {
     pub(super) fn keep_status(&mut self) {
         if let Some((id, draft)) = self.current_status() {
             self.status_drafts.insert(id, draft);
+        }
+    }
+
+    pub(super) fn resume_status(&mut self, id: Uuid) {
+        if let Some(draft) = self.status_drafts.remove(&id)
+            && draft.words.trim() != self.status_start
+        {
+            self.status_start = draft.start;
+            self.status = draft.words;
+            self.status_editing = true;
+        } else {
+            self.status.clone_from(&self.status_start);
+            self.status_editing = false;
         }
     }
 
@@ -117,11 +131,9 @@ impl Reader {
             }
             self.status_drafts.extend(saved.statuses);
             if let Some(id) = self.showing
-                && let Some(draft) = self.status_drafts.remove(&id)
                 && !self.status_unsaved_now()
             {
-                self.status = draft.words;
-                self.status_editing = self.status.trim() != self.status_start;
+                self.resume_status(id);
             }
             for (
                 id,

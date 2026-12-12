@@ -16,19 +16,11 @@ impl SplatRoot {
     }
 
     pub(super) fn poll_drafts(&mut self) {
-        let active = self.app.campaigns.active_id();
         let now = frame_clock::now();
-        let changed = self
-            .app
-            .recovery
-            .campaign
-            .as_ref()
-            .and_then(|f| f.drafts.campaign())
-            != active;
-        self.app.recovery.finish_writes(changed);
-        if changed {
-            self.app.recovery.switch(&self.app.ui_store, active);
-        }
+        let changed = self.app.recovery.follow(
+            &self.app.ui_store,
+            self.app.campaigns.active_campaign().as_ref(),
+        );
         let ready = (
             self.app.library.loaded() && !self.app.library.loading(),
             self.app.encounters.loaded(),

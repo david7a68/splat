@@ -203,6 +203,10 @@ impl EditDraft {
 
     fn open(campaign: &Campaign, entry: &Entry) -> Result<Self, String> {
         let baseline = super::file_fault::read_note(&campaign.path, &entry.path)?;
+        Self::from_file(campaign, entry, baseline)
+    }
+
+    fn from_file(campaign: &Campaign, entry: &Entry, baseline: String) -> Result<Self, String> {
         let on_disk = Entry::parse(&entry.path, &baseline)?;
         let start = Fields::of(&on_disk, &baseline);
         Ok(Self {
@@ -223,6 +227,24 @@ impl EditDraft {
             groups_refused: false,
             new_notes: Vec::new(),
         })
+    }
+
+    /// Show the same comparison as a form where only Status changed.
+    pub(super) fn status_conflict(
+        campaign: &Campaign,
+        entry: &Entry,
+        disk: &str,
+        start: &str,
+        words: &str,
+    ) -> Result<Self, String> {
+        let mut draft = Self::from_file(campaign, entry, disk.to_owned())?;
+        draft.disk = Some((
+            std::mem::take(&mut draft.baseline),
+            Some(draft.start.clone()),
+        ));
+        start.clone_into(&mut draft.start.status);
+        words.clone_into(&mut draft.now.status);
+        Ok(draft)
     }
 
     /// Whether the form is where it began, all its values.

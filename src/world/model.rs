@@ -1115,7 +1115,7 @@ impl Reader {
         index: &ContentIndex,
         campaign: &Campaign,
     ) -> Option<Nav> {
-        if !self.status_unsaved(item) {
+        if !self.status_unsaved(item) || self.edits.contains_key(&item.entry.id) {
             return None;
         }
         let wanted = self.status.trim().to_owned();
