@@ -758,7 +758,7 @@ impl Pair {
                         let block = splat_content_ui::note_editor::seat(model.source(), selection);
                         if let Some(cell) = model.active_cell() {
                             let table = model.table_at(block.start().get()).expect("cell in table");
-                            let words = table.words(model.source(), cell).expect("explicit cell");
+                            let words = table.words(cell).expect("explicit cell");
                             assert!(
                                 words.start <= selection.range().start
                                     && selection.range().end <= words.end

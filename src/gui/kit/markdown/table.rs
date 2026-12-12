@@ -31,7 +31,6 @@ type Owner = (EntityId, splat_content_ui::note_editor::Revision);
 pub(crate) struct Editor {
     pub owner: Owner,
     pub active: Option<Cell>,
-    pub words: SharedString,
     pub input_height: Pixels,
     pub reveal: bool,
     pub act: Act,
@@ -45,14 +44,23 @@ pub(crate) fn menu_id(owner: Owner, cell: Cell) -> ElementId {
     .into()
 }
 
+const INSERTIONS: [(Insert, &str, &str); 4] = [
+    (Insert::Above, "up", "Insert row above"),
+    (Insert::Below, "down", "Insert row below"),
+    (Insert::Left, "left", "Insert column left"),
+    (Insert::Right, "right", "Insert column right"),
+];
+
+pub(crate) fn insertion(key: &str) -> Option<Insert> {
+    INSERTIONS
+        .into_iter()
+        .find(|&(_, arrow, _)| arrow == key)
+        .map(|(how, _, _)| how)
+}
+
 fn cell_menu(id: ElementId, cell: Cell, editor: &Editor, rectangular: bool) -> menu::LayerMenu {
     let mut layer = menu::LayerMenu::new(id);
-    for (how, label, key) in [
-        (Insert::Above, "Insert row above", "Ctrl+Alt+Up"),
-        (Insert::Below, "Insert row below", "Ctrl+Alt+Down"),
-        (Insert::Left, "Insert column left", "Ctrl+Alt+Left"),
-        (Insert::Right, "Insert column right", "Ctrl+Alt+Right"),
-    ] {
+    for (how, key, label) in INSERTIONS {
         let blocked = match how {
             Insert::Above if cell.row == 0 => Some("The header must stay first."),
             Insert::Left | Insert::Right if !rectangular => Some("Edit uneven rows as source."),
@@ -61,7 +69,7 @@ fn cell_menu(id: ElementId, cell: Cell, editor: &Editor, rectangular: bool) -> m
         let act = editor.act.clone();
         layer = layer.item(
             menu::MenuItem::new(label)
-                .key(key)
+                .key(kit::Chord::CtrlAlt(key).words())
                 .blocked(blocked)
                 .on_click(move |_, window, cx| act(cell, Action::Insert(how), window, cx)),
         );
@@ -90,9 +98,9 @@ fn plus(
     recorder: &super::source::Recorder,
     cell: Cell,
     how: Insert,
-    strip: bool,
-    lane: Pixels,
+    strip_offset: Option<Pixels>,
 ) -> AnyElement {
+    let strip = strip_offset.is_some();
     let c = colors();
     let down = how == Insert::Below;
     let name: SharedString = match (strip, down) {
@@ -133,7 +141,7 @@ fn plus(
                 })
         })
         .when(!strip, |d| d.size(MIN_TARGET))
-        .when(strip, |d| {
+        .when_some(strip_offset, |d, lane| {
             d.bg(c.selected)
                 .absolute()
                 .when(down, |d| {
@@ -435,7 +443,7 @@ pub(super) fn draw(
         };
         let words = table.cell(row, position).to_owned();
         if let Some((editor, grid, recorder)) = editing
-            && grid.has(row, position)
+            && let Some(content) = grid.words(grid.cell(row, position))
         {
             let cell = grid.cell(row, position);
             let active = editor.active == Some(cell);
@@ -497,10 +505,7 @@ pub(super) fn draw(
                     .unwrap_or_default();
                 let recorder = recorder.clone();
                 let line = source.and_then(|(_, block)| block.rows.get(row).copied());
-                let start = grid
-                    .words(&editor.words, cell)
-                    .expect("explicit cell")
-                    .start;
+                let start = content.start;
                 let shown = body.child(text);
                 #[cfg(test)]
                 let shown = kit::shown_text(shown, &words);
@@ -521,27 +526,12 @@ pub(super) fn draw(
                         );
                     }));
             }
+            let insert = |how| plus(&preview, editor, recorder, cell, how, None);
             if position == 0 {
-                root = root.child(plus(
-                    &preview,
-                    editor,
-                    recorder,
-                    cell,
-                    Insert::Below,
-                    false,
-                    px(0.),
-                ))
+                root = root.child(insert(Insert::Below));
             }
             if row == 0 && laid.rectangular {
-                root = root.child(plus(
-                    &preview,
-                    editor,
-                    recorder,
-                    cell,
-                    Insert::Right,
-                    false,
-                    px(0.),
-                ))
+                root = root.child(insert(Insert::Right));
             }
             return root.when_some(popup, |root, popup| {
                 root.child(div().absolute().bottom_0().w_full().child(popup))
@@ -620,6 +610,16 @@ pub(super) fn draw(
         let width = laid.widths.iter().copied().fold(px(0.), |a, b| a + b)
             + TABLE_GAP * count.saturating_sub(1) as f32;
         let bar = if laid.scrolls { lane } else { px(0.) };
+        let strip = |row, column, how| {
+            plus(
+                &preview,
+                editor,
+                recorder,
+                grid.cell(row, column),
+                how,
+                Some(bar),
+            )
+        };
         let mut root = div()
             .group(TABLE_GROUP)
             .relative()
@@ -628,25 +628,9 @@ pub(super) fn draw(
             .when(laid.scrolls, |d| d.w_full())
             .when(!laid.scrolls, |d| d.w(width + MIN_TARGET))
             .child(body)
-            .child(plus(
-                &preview,
-                editor,
-                recorder,
-                grid.cell(grid.rows() - 1, 0),
-                Insert::Below,
-                true,
-                bar,
-            ));
+            .child(strip(grid.rows() - 1, 0, Insert::Below));
         if laid.rectangular {
-            root = root.child(plus(
-                &preview,
-                editor,
-                recorder,
-                grid.cell(0, count - 1),
-                Insert::Right,
-                true,
-                bar,
-            ))
+            root = root.child(strip(0, count - 1, Insert::Right));
         }
         let preview = preview.clone();
         root.child(kit::on_paint(move |bounds, window, _| {

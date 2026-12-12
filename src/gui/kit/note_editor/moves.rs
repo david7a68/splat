@@ -8,7 +8,7 @@
 //! edits to the end of the event (`defer_flush`), since the caller is busy then. The editor's
 //! words follow the draft only by its snapshot (`follow`).
 use super::super::field::{self, LinkPress, Links};
-use super::super::markdown::table::{Action as TableAction, Editor as TableEditor};
+use super::super::markdown::table::{self, Action as TableAction, Editor as TableEditor};
 use super::super::markdown::{DrawnRow, SourceProbe, TaskAct};
 use super::super::markdown_source::{PastePlain, ToggleEmphasis, ToggleStrong};
 use super::{NoteHandle, NoteRead, OnEdit, OnMove, OnStep};
@@ -1025,7 +1025,6 @@ impl NoteState {
                 TableEditor {
                     owner: (state.entity_id(), model.revision()),
                     active: model.active_cell(),
-                    words: self.note.words(),
                     input_height: if model.active_cell().is_some() {
                         line * self.note.input().read(cx).display_map().display_row_count() as f32
                     } else {
@@ -2066,10 +2065,7 @@ impl NoteState {
                     self.table_action(model.stamp(()), cell, TableAction::Insert(how), window, cx);
                 } else {
                     super::super::menu::open_popup(
-                        super::super::markdown::table::menu_id(
-                            (cx.entity_id(), model.revision()),
-                            cell,
-                        ),
+                        table::menu_id((cx.entity_id(), model.revision()), cell),
                         window,
                         cx,
                     );
@@ -2123,12 +2119,8 @@ impl NoteState {
                 if let Some(now) = now {
                     // This view asked: it shows the step's selection (`history::path`).
                     self.asked = Some(now.revision);
-                    let table = now
-                        .log
-                        .last()
-                        .is_some_and(|step| step.to == now.revision && step.enter_cell);
                     self.follow(&now, window, cx);
-                    if table && self.note.read().active_cell().is_none() {
+                    if now.redid_table() && self.note.read().active_cell().is_none() {
                         self.dm(window, cx, |model, _, _| model.resume_cell());
                     }
                 }
@@ -3341,12 +3333,8 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
         {
             return;
         }
-        let how = match key.key.as_str() {
-            "up" => Insert::Above,
-            "down" => Insert::Below,
-            "left" => Insert::Left,
-            "right" => Insert::Right,
-            _ => return,
+        let Some(how) = table::insertion(&key.key) else {
+            return;
         };
         if table.update(cx, |state, cx| {
             state.input(Input::Key(Key::Table(Some(how))), window, cx)

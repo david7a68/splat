@@ -1448,20 +1448,25 @@ impl NoteModel {
 
     /// A move bounded by the window as it is before the move.
     fn go(&mut self, to: ModeMove) {
-        self.go_in(to, self.active_cell());
+        let table = self
+            .active_cell()
+            .filter(|_| !matches!(to, ModeMove::Track(..)))
+            .and_then(|cell| {
+                self.table_at(cell.table)
+                    .filter(|t| t.range.start == cell.table)
+            });
+        self.go_in(to, table.as_ref());
     }
 
-    fn go_in(&mut self, to: ModeMove, cell: Option<table::Cell>) {
+    fn go_in(&mut self, to: ModeMove, table: Option<&table::Table>) {
         let window = self.window();
         let window = (
             owner(&self.segments, window.start.0),
             owner(&self.segments, window.end.0),
         );
         self.mode = self.mode.next(to, &self.segments, window, self.gap());
-        if let Some(cell) = cell
-            && !matches!(to, ModeMove::Track(..))
-        {
-            self.fit_cell(cell);
+        if let Some(table) = table {
+            self.fit_cell(table);
         }
     }
 
@@ -1580,58 +1585,15 @@ impl NoteModel {
         // moved with them (the text area is given those words back, `sync`).
         let text = normalise_line_endings(text);
         let clip = |at: SeatByte| SeatByte(normalised_at(original, at.0));
-        let selection = ViewSelection {
+        let mut selection = ViewSelection {
             anchor: clip(selection.anchor),
             head: clip(selection.head),
         };
         let old = &self.source[seat.range()];
-        // Backspace or Delete over either half of an escaped pipe removes the pair.
-        let mut text = text;
-        let mut selection = selection;
-        if seat.cell.is_some()
-            && let Some(range) = &replaced
-            && range.len() == 1
-            && old.len() == text.len() + 1
-            && range.start <= text.len()
-            && old.as_bytes()[..range.start] == text.as_bytes()[..range.start]
-            && old.as_bytes()[range.end..] == text.as_bytes()[range.start..]
-        {
-            let other = if old[range.start..].starts_with("\\|") {
-                Some(range.start)
-            } else if range.start > 0 && old.as_bytes()[range.start - 1..].starts_with(b"\\|") {
-                Some(range.start - 1)
-            } else {
-                None
-            };
-            if let Some(other) = other {
-                text.to_mut().remove(other);
-                for offset in [&mut selection.anchor, &mut selection.head] {
-                    if offset.0 > other {
-                        offset.0 -= 1
-                    }
-                }
-            }
-        }
-        let escaped;
-        let (text, selection) = if seat.cell.is_some() && text.contains('|') {
-            let mut result = String::with_capacity(text.len());
-            let mut selection = selection;
-            for ch in text.chars() {
-                if ch == '|' && !result.ends_with('\\') {
-                    if selection.anchor.0 > result.len() {
-                        selection.anchor.0 += 1
-                    }
-                    if selection.head.0 > result.len() {
-                        selection.head.0 += 1
-                    }
-                    result.push('\\');
-                }
-                result.push(ch);
-            }
-            escaped = result;
-            (escaped.as_str(), selection)
+        let text = if seat.cell.is_some() {
+            table::cell_text(old, text, &mut selection, replaced.as_ref())
         } else {
-            (text.as_ref(), selection)
+            text
         };
         let (prefix, suffix) = match replaced {
             // No report: the same words are a caret move, or nothing.
@@ -1666,7 +1628,7 @@ impl NoteModel {
             }
         };
         let at = seat.start.0 + prefix;
-        let old_part = old[prefix..old.len() - suffix].to_owned();
+        let old_len = old.len() - prefix - suffix;
         // A seat of no bytes at the place of a part with no line (`PartAt::Empty`): the words
         // typed there are a new line of the part, so the next heading keeps its own line (and a
         // note that ends on the heading's line gets a line ending before them).
@@ -1683,28 +1645,8 @@ impl NoteModel {
                 .mark
                 .as_ref()
                 .is_some_and(|mark| mark.end == at);
-        // Keep a cleared edge cell explicit even when its row omitted the outer bar.
-        // A trailing backslash must not escape the delimiter of the next cell.
         let (lead, trail) = if let Some(cell) = seat.cell {
-            let blank = text.trim_matches([' ', '\t']).is_empty();
-            let left = &self.source[..seat.start.0];
-            let right = &self.source[seat.end.0..];
-            let lead = if blank
-                && cell.column == 0
-                && !left.trim_end_matches([' ', '\t']).ends_with('|')
-            {
-                "|"
-            } else {
-                ""
-            };
-            let trail = if blank && !right.trim_start_matches([' ', '\t']).starts_with('|') {
-                "|"
-            } else if text.ends_with('\\') && right.starts_with('|') {
-                " "
-            } else {
-                ""
-            };
-            (lead, trail)
+            cell.padding(&self.source, seat, &text)
         } else {
             match gap {
                 true if at == self.source.len() => (
@@ -1721,17 +1663,7 @@ impl NoteModel {
             }
         };
         let new_part = format!("{lead}{added}{trail}");
-        self.source
-            .replace_range(at..at + old_part.len(), &new_part);
-        self.resplit();
-        self.last_change = Some((
-            self.revision,
-            Change {
-                at,
-                old: old_part.len(),
-                new: new_part.len(),
-            },
-        ));
+        self.replace_bytes(at..at + old_len, &new_part);
         let start = NoteByte(seat.start.0 + lead.len());
         let end = NoteByte(start.0 + text.len());
         // The view's selection is in its own text, the seat as the edit left it.
@@ -1759,7 +1691,7 @@ impl NoteModel {
             Since::Move | Since::TypingPosition => Joining::AfterMove,
         };
         Taken::Edited(Edit::Replace {
-            range: at..at + old_part.len(),
+            range: at..at + old_len,
             text: new_part,
             before,
             after,
@@ -2083,12 +2015,8 @@ impl NoteModel {
         }))
     }
 
-    /// Make one rule's replace (a Markdown key, a pasted link, a pick, a find's replace) and leave its
-    /// selection: the one path by which a rule's edit changes the words.
-    fn apply_replace(&mut self, edit: Replacement) -> Edit {
-        let Replacement {
-            range, text, after, ..
-        } = &edit;
+    /// Update the source, its parsed blocks and the byte map together.
+    fn replace_bytes(&mut self, range: Range<usize>, text: &str) {
         self.source.replace_range(range.clone(), text);
         self.resplit();
         self.last_change = Some((
@@ -2099,6 +2027,15 @@ impl NoteModel {
                 new: text.len(),
             },
         ));
+    }
+
+    /// Make one rule's replace (a Markdown key, a pasted link, a pick, a find's replace) and leave its
+    /// selection: the one path by which a rule's edit changes the words.
+    fn apply_replace(&mut self, edit: Replacement) -> Edit {
+        let Replacement {
+            range, text, after, ..
+        } = &edit;
+        self.replace_bytes(range.clone(), text);
         let after = Selection {
             anchor: self.in_words(after.anchor.0),
             head: self.in_words(after.head.0),

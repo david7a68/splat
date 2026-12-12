@@ -284,10 +284,14 @@ pub struct Logged {
     pub to: BodyRevision,
     pub changes: Arc<[Change]>,
     pub selection: Option<Selection>,
-    /// A step of the typing history (Undo or Redo).
-    pub step: bool,
-    /// Redo returns the asking editor to the cell created by an insertion.
-    pub enter_cell: bool,
+    kind: WriteKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WriteKind {
+    Edit,
+    Step,
+    RedoTable,
 }
 
 /// The note as a view follows it: its words, their revision and the log that leads to them.
@@ -306,6 +310,13 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// Only the editor that requested Redo should open the inserted cell.
+    pub fn redid_table(&self) -> bool {
+        self.log
+            .last()
+            .is_some_and(|entry| entry.to == self.revision && entry.kind == WriteKind::RedoTable)
+    }
+
     /// The headings of these words (`note_draft::headings::headings`): read once for this
     /// revision, the first time a feature or a view asks, and shared by every holder of it.
     pub fn headings(&self) -> Arc<crate::note_draft::headings::Headings> {
@@ -346,7 +357,7 @@ pub fn path(
             .flat_map(|logged| {
                 let stated = logged
                     .selection
-                    .filter(|_| !logged.step || asked == Some(logged.to));
+                    .filter(|_| logged.kind == WriteKind::Edit || asked == Some(logged.to));
                 let last = logged.changes.len().saturating_sub(1);
                 logged
                     .changes
@@ -695,17 +706,11 @@ impl Versions {
     }
 
     /// A change of the words: a fresh revision, logged with the selection it states.
-    fn logged(&mut self, changes: Vec<Change>, selection: Option<Selection>) -> BodyRevision {
-        self.log_change(changes, selection, false, false)
-    }
-
-    /// `logged`, for a write that is or is not a step of the typing history.
-    fn log_change(
+    fn logged(
         &mut self,
         changes: Vec<Change>,
         selection: Option<Selection>,
-        step: bool,
-        enter_cell: bool,
+        kind: WriteKind,
     ) -> BodyRevision {
         let to = BodyRevision::fresh();
         if self.log.len() == LOG {
@@ -717,8 +722,7 @@ impl Versions {
             to,
             changes: changes.into(),
             selection,
-            step,
-            enter_cell,
+            kind,
         });
         self.revision = to;
         to
@@ -812,17 +816,7 @@ impl Versions {
                 text,
                 before,
                 after,
-            })) => {
-                if words.get(range.clone()).is_none() {
-                    return Applied {
-                        revision: from,
-                        from,
-                        carried,
-                        made: false,
-                    };
-                }
-                (range, text, before, after, Joining::Alone)
-            }
+            })) => (range, text, before, after, Joining::Alone),
             Edit::Exact(
                 Exact::Pick {
                     range,
@@ -835,15 +829,6 @@ impl Versions {
                     before,
                 },
             ) => {
-                let fits = |at: usize| at <= words.len() && words.is_char_boundary(at);
-                if range.start > range.end || !fits(range.start) || !fits(range.end) {
-                    return Applied {
-                        revision: from,
-                        from,
-                        carried,
-                        made: false,
-                    };
-                }
                 let end = range.start + text.len();
                 let caret = Selection::of(end..end, false);
                 (range, text, before, caret, Joining::Alone)
@@ -880,6 +865,14 @@ impl Versions {
                 )
             }
         };
+        let Some(old) = words.get(range.clone()) else {
+            return Applied {
+                revision: from,
+                from,
+                carried,
+                made: false,
+            };
+        };
         // The last guard: a view's words hold no `\r`; one that did has the selection after the
         // edit moved through the shorter text.
         let (new, after) = match normalise_line_endings(&text) {
@@ -902,7 +895,7 @@ impl Versions {
                 (normal, after)
             }
         };
-        let old = words[range.clone()].to_owned();
+        let old = old.to_owned();
         let change = Change {
             at: range.start,
             old: old.len(),
@@ -953,7 +946,7 @@ impl Versions {
         };
         self.history.record(step);
         let stated = ((carried || restated) && joining != Joining::Task).then_some(after);
-        let revision = self.logged(vec![change], stated);
+        let revision = self.logged(vec![change], stated, WriteKind::Edit);
         Applied {
             revision,
             from,
@@ -1000,7 +993,7 @@ impl Versions {
             after,
             open: Open::Closed,
         });
-        self.logged(changes, after);
+        self.logged(changes, after, WriteKind::Edit);
         true
     }
 
@@ -1023,7 +1016,7 @@ impl Versions {
             *words = new.into_owned();
         }
         self.history = History::default();
-        self.logged(changes, None);
+        self.logged(changes, None, WriteKind::Edit);
     }
 
     /// Undo the last step: its exact bytes and the selection before it. `None` with none (or
@@ -1059,9 +1052,13 @@ impl Versions {
         words.replace_range(step.at..step.at + current.len(), restored);
         let selection = selection.map(|selection| clip(words, selection));
         step.open = Open::Closed;
-        let enter_cell = step.table && !back;
+        let kind = if step.table && !back {
+            WriteKind::RedoTable
+        } else {
+            WriteKind::Step
+        };
         to.push(step);
-        let revision = self.log_change(vec![change], selection, true, enter_cell);
+        let revision = self.logged(vec![change], selection, kind);
         Some(Stepped {
             revision,
             change,

@@ -1,15 +1,85 @@
 //! Editable pipe tables. A cell is a range in the note, never a second copy of its words.
 use super::{
     BlockKind, Edit, Exact, Mode, ModeMove, NoteByte, NoteModel, Replacement, Seat, Selection,
-    Toward, owner,
+    Toward, ViewSelection, owner,
 };
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Cell {
     pub table: usize,
     pub row: usize,
     pub column: usize,
+}
+
+impl Cell {
+    /// Keep cleared edge cells explicit and a trailing backslash clear of the next pipe.
+    pub(super) fn padding(
+        self,
+        source: &str,
+        seat: Seat,
+        text: &str,
+    ) -> (&'static str, &'static str) {
+        let blank = text.trim_matches([' ', '\t']).is_empty();
+        let left = &source[..seat.start.0];
+        let right = &source[seat.end.0..];
+        let lead =
+            if blank && self.column == 0 && !left.trim_end_matches([' ', '\t']).ends_with('|') {
+                "|"
+            } else {
+                ""
+            };
+        let trail = if blank && !right.trim_start_matches([' ', '\t']).starts_with('|') {
+            "|"
+        } else if text.ends_with('\\') && right.starts_with('|') {
+            " "
+        } else {
+            ""
+        };
+        (lead, trail)
+    }
+}
+
+/// A pipe and its escape are one unit. Keep both ends of the selection with the text.
+pub(super) fn cell_text<'a>(
+    old: &str,
+    mut text: Cow<'a, str>,
+    selection: &mut ViewSelection,
+    replaced: Option<&Range<usize>>,
+) -> Cow<'a, str> {
+    let mut shift = |at, delta| {
+        for offset in [&mut selection.anchor, &mut selection.head] {
+            if offset.0 > at {
+                offset.0 = offset.0.saturating_add_signed(delta);
+            }
+        }
+    };
+    // Backspace or Delete over either half of an escaped pipe removes the pair.
+    if let Some(range) = replaced
+        && range.len() == 1
+        && old.len() == text.len() + 1
+        && let Some(left) = old.get(..range.start)
+        && text.starts_with(left)
+        && old.get(range.end..) == Some(&text[left.len()..])
+        && let Some(other) = [range.start, range.start.saturating_sub(1)]
+            .into_iter()
+            .find(|&at| old.as_bytes()[at..].starts_with(b"\\|"))
+    {
+        text.to_mut().remove(other);
+        shift(other, -1);
+    }
+    if !text.contains('|') {
+        return text;
+    }
+    let mut escaped = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch == '|' && !escaped.ends_with('\\') {
+            shift(escaped.len(), 1);
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    Cow::Owned(escaped)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,9 +98,15 @@ pub enum Move {
 }
 
 #[derive(Clone, Debug)]
+struct Slot {
+    padded: Range<usize>,
+    words: Range<usize>,
+}
+
+#[derive(Clone, Debug)]
 struct Row {
     line: Range<usize>,
-    slots: Vec<Range<usize>>,
+    slots: Vec<Slot>,
 }
 
 #[derive(Clone, Debug)]
@@ -42,42 +118,42 @@ pub struct Table {
 
 /// Source slots including padding. Like the Markdown parser, skip one optional outer
 /// pipe and treat a pipe immediately after a backslash as part of the cell.
-fn slots(row: &str, start: usize) -> Vec<Range<usize>> {
+fn slots(row: &str, start: usize) -> Vec<Slot> {
     let line = row.trim_end_matches(['\n', '\r']);
     let bytes = line.as_bytes();
     let lead = line.len() - line.trim_start_matches([' ', '\t']).len();
     let mut from = lead + usize::from(bytes.get(lead) == Some(&b'|'));
+    let slot = |from: usize, to: usize| {
+        let padded = start + from..start + to;
+        let raw = &line[from..to];
+        let trimmed = raw.trim_matches([' ', '\t']);
+        let lead = if trimmed.is_empty() {
+            raw.len() / 2
+        } else {
+            raw.len() - raw.trim_start_matches([' ', '\t']).len()
+        };
+        let at = padded.start + lead;
+        Slot {
+            padded,
+            words: at..at + trimmed.len(),
+        }
+    };
     let mut slots = Vec::new();
     for bar in (from..bytes.len()).filter(|&i| bytes[i] == b'|' && bytes[i - 1] != b'\\') {
-        slots.push(start + from..start + bar);
+        slots.push(slot(from, bar));
         from = bar + 1;
     }
     if !line[from..].trim_matches([' ', '\t']).is_empty() {
-        slots.push(start + from..start + line.len());
+        slots.push(slot(from, line.len()));
     }
     slots
 }
 
-fn content(words: &str, slot: Range<usize>) -> Range<usize> {
-    let raw = &words[slot.clone()];
-    let trimmed = raw.trim_matches([' ', '\t']);
-    let lead = if trimmed.is_empty() {
-        raw.len() / 2
-    } else {
-        raw.len() - raw.trim_start_matches([' ', '\t']).len()
-    };
-    let at = slot.start + lead;
-    at..at + trimmed.len()
-}
-
 pub(super) fn excess(row: &str, start: usize, head: usize) -> Vec<Range<usize>> {
-    slots(row, 0)
+    slots(row, start)
         .into_iter()
         .skip(head)
-        .map(|slot| {
-            let range = content(row, slot);
-            start + range.start..start + range.end
-        })
+        .map(|slot| slot.words)
         .collect()
 }
 
@@ -105,7 +181,7 @@ impl Table {
         if n == 0
             || lines[0].slots.len() != n
             || lines[1].slots.iter().any(|slot| {
-                let rule = words[slot.clone()].trim().trim_matches(':');
+                let rule = words[slot.padded.clone()].trim().trim_matches(':');
                 rule.is_empty() || !rule.bytes().all(|b| b == b'-')
             })
         {
@@ -129,9 +205,6 @@ impl Table {
             .iter()
             .all(|line| line.slots.len() == self.columns())
     }
-    pub fn has(&self, row: usize, column: usize) -> bool {
-        self.slot(self.cell(row, column)).is_some()
-    }
     pub fn cell(&self, row: usize, column: usize) -> Cell {
         Cell {
             table: self.range.start,
@@ -142,14 +215,11 @@ impl Table {
     fn row(&self, row: usize) -> Option<&Row> {
         self.lines.get(row + usize::from(row > 0))
     }
-    fn slot(&self, cell: Cell) -> Option<Range<usize>> {
+    pub fn words(&self, cell: Cell) -> Option<Range<usize>> {
         if cell.table != self.range.start {
             return None;
         }
-        self.row(cell.row)?.slots.get(cell.column).cloned()
-    }
-    pub fn words(&self, words: &str, cell: Cell) -> Option<Range<usize>> {
-        Some(content(words, self.slot(cell)?))
+        Some(self.row(cell.row)?.slots.get(cell.column)?.words.clone())
     }
     fn at(&self, at: usize) -> Option<Cell> {
         let line = self.lines.partition_point(|row| row.line.end < at);
@@ -157,13 +227,13 @@ impl Table {
             return None;
         }
         let row = self.lines.get(line)?;
-        let column = row.slots.partition_point(|slot| slot.end < at);
+        let column = row.slots.partition_point(|slot| slot.padded.end < at);
         let slot = row.slots.get(column)?;
-        (slot.start <= at).then(|| self.cell(line.saturating_sub(1), column))
+        (slot.padded.start <= at).then(|| self.cell(line.saturating_sub(1), column))
     }
 
     fn insert(&self, words: &str, cell: Cell, how: Insert) -> Option<(String, usize, usize)> {
-        self.slot(cell)?;
+        self.words(cell)?;
         let mut text = String::new();
         match how {
             Insert::Above | Insert::Below => {
@@ -188,15 +258,15 @@ impl Table {
                 for (i, row) in self.lines.iter().enumerate() {
                     let blank = if i == 1 { " --- " } else { "  " };
                     if let Some(next) = row.slots.get(column) {
-                        text.push_str(&words[from..next.start]);
+                        text.push_str(&words[from..next.padded.start]);
                         if column == 0 && !text.ends_with('|') {
                             text.push('|')
                         }
                         text.push_str(blank);
                         text.push('|');
-                        from = next.start;
+                        from = next.padded.start;
                     } else {
-                        let end = row.slots.last()?.end;
+                        let end = row.slots.last()?.padded.end;
                         text.push_str(&words[from..end]);
                         if text.ends_with('\\') {
                             text.push(' ')
@@ -270,15 +340,16 @@ impl NoteModel {
         let Some(table) = self.table_at(cell.table) else {
             return false;
         };
-        let Some(range) = table.words(&self.source, cell) else {
+        let Some(range) = table.words(cell) else {
             return false;
         };
-        self.since = super::Since::Move;
-        self.go_in(
-            ModeMove::Open(self.caret(at.clamp(range.start, range.end))),
-            Some(cell),
-        );
+        self.open_in(&table, at.clamp(range.start, range.end));
         self.active_cell() == Some(cell)
+    }
+
+    fn open_in(&mut self, table: &Table, at: usize) {
+        self.since = super::Since::Move;
+        self.go_in(ModeMove::Open(self.caret(at)), Some(table));
     }
 
     pub fn table_source(&mut self) {
@@ -286,14 +357,8 @@ impl NoteModel {
     }
 
     /// Keep a cell open only while the selection fits in that cell of this table.
-    pub(super) fn fit_cell(&mut self, cell: Cell) {
+    pub(super) fn fit_cell(&mut self, table: &Table) {
         let Mode::Open { selection, seat } = self.mode else {
-            return;
-        };
-        let Some(table) = self
-            .table_at(selection.head.0)
-            .filter(|t| t.range.start == cell.table)
-        else {
             return;
         };
         let range = selection.range();
@@ -306,9 +371,7 @@ impl NoteModel {
         if seat.range() != table.range {
             return;
         }
-        let words = table
-            .words(&self.source, next)
-            .expect("cell in the selected row");
+        let words = table.words(next).expect("cell in the selected row");
         self.mode = Mode::Open {
             selection,
             seat: Seat {
@@ -354,7 +417,7 @@ impl NoteModel {
             Move::Vertical(Toward::Start) => table.cell(row - 1, col),
             Move::Vertical(Toward::End) | Move::Enter => table.cell(row + 1, col),
         };
-        let Some(range) = table.words(&self.source, next) else {
+        let Some(range) = table.words(next) else {
             return !matches!(how, Move::Tab(_));
         };
         let offset = if matches!(how, Move::Tab(_)) {
@@ -367,7 +430,7 @@ impl NoteModel {
                 .nth(pos)
                 .map_or(range.len(), |(i, _)| i)
         };
-        self.set_selection(self.caret(range.start + offset));
+        self.open_in(&table, range.start + offset);
         true
     }
 
@@ -399,7 +462,7 @@ impl NoteModel {
         let table = self.table_at(cell.table)?;
         let (new, r, c) = table.insert(&self.source, cell, how)?;
         let next = Table::read(&new, 0..new.len())?;
-        let at = next.words(&new, next.cell(r, c))?.start;
+        let at = next.words(next.cell(r, c))?.start;
         self.table_edit(table.range.clone(), new, table.range.start + at)
     }
 
@@ -412,17 +475,18 @@ impl NoteModel {
             before,
             after,
         };
-        self.apply_replace(replacement.clone());
-        self.set_selection(after);
+        self.replace_bytes(replacement.range.clone(), &replacement.text);
+        self.since = super::Since::Move;
+        self.go_in(ModeMove::Open(self.clip(after)), None);
         self.resume_cell();
         Some(Edit::Exact(Exact::Table(replacement)))
     }
 
     pub fn resume_cell(&mut self) {
-        if let Some(at) = self.selection().map(|s| s.head.0)
-            && let Some(cell) = self.table_at(at).and_then(|t| t.at(at))
+        if let Some(selection) = self.selection()
+            && let Some(table) = self.table_at(selection.head.0)
         {
-            self.open_cell(cell, at);
+            self.fit_cell(&table);
         }
     }
 }
@@ -430,7 +494,7 @@ impl NoteModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::note_editor::{Taken, ViewSelection, history::Versions};
+    use crate::note_editor::{Taken, history::Versions};
 
     #[test]
     fn cell_edits_preserve_padding_and_use_the_note_history() {
