@@ -436,7 +436,7 @@ fn read_draws_obsidian_constructs() {
             shown_words(&parts).contains(&gate)
                 && !parts
                     .iter()
-                    .any(|part| matches!(part, ReadPart::Gone(words) if words.contains("Gate"))),
+                    .any(|part| matches!(part, ReadPart::Gone(_, words) if words.contains("Gate"))),
             "a Library entry's embed stays a link: {:?}",
             shown_words(&parts)
         );
@@ -456,6 +456,66 @@ fn read_draws_obsidian_constructs() {
                 && !shown.contains("ferryman lies")
                 && !shown.contains("must not see"),
             "Read hides comments: {shown:?}"
+        );
+        // A heading at the end of a text part has an embed as its first child.
+        let across = words
+            .replace("![[Ferry Landing]]", "### Crossing\n\n![[Ferry Landing]]")
+            .replace(
+                "See [the landing]",
+                "Beyond the river.\n\n## At camp\n\nSee [the landing]",
+            );
+        set_note(&mut shell, &across);
+        shell.settle();
+        let gate = "An iron gate on the north road.";
+        assert!(drawn(&mut shell, gate) && drawn(&mut shell, "Beyond the river."));
+        shell.click("Section: Crossing");
+        shell.capture(&format!("session-notes__folded-embeds__{width}x{height}"));
+        assert!(!drawn(&mut shell, gate), "the embed folds");
+        assert!(
+            !drawn(&mut shell, "Beyond the river."),
+            "the paragraph after the embed folds"
+        );
+        assert!(
+            drawn(&mut shell, "At camp"),
+            "the next heading stays visible"
+        );
+        shell.click("Section: What happened");
+        shell.capture(&format!("session-notes__folded-read__{width}x{height}"));
+        shell.expect_no_target("Section: Crossing", "the parent hides the child heading");
+        shell.press("ctrl-e");
+        assert!(
+            !painted(&mut shell, "Beyond the river."),
+            "Write shares Read’s fold"
+        );
+        let draft = shell.read_app(|app| app.sessions.gv_note_snapshot().unwrap());
+        draft.folds.read(|folds| {
+            assert!(folds.is_folded(across.find("## What happened").unwrap()));
+            assert!(folds.is_folded(across.find("### Crossing").unwrap()));
+        });
+        assert!(
+            painted(&mut shell, "At camp"),
+            "the next section stays visible"
+        );
+        shell.press("ctrl-e");
+        shell.click("Section: What happened");
+        assert!(
+            !drawn(&mut shell, gate) && drawn(&mut shell, "Crossing"),
+            "the child stays folded"
+        );
+        shell.press("ctrl-f");
+        shell.update(|_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("iron gate".into()));
+        });
+        shell.press("ctrl-v");
+        assert!(
+            drawn(&mut shell, gate) && drawn(&mut shell, "1 of 1"),
+            "Find opens the embedded match"
+        );
+        shell.press("escape");
+        assert_eq!(
+            note_words(&mut shell),
+            across,
+            "heading folds leave the note alone"
         );
         // The embed's `From` link opens the note it showed, by its id, in Lookup.
         let from = crate::gui::kit::probe::first_name(|name| {
@@ -485,7 +545,7 @@ fn shown_words(parts: &[crate::sessions::page::gpui_facade::ReadPart]) -> String
     parts
         .iter()
         .map(|part| match part {
-            ReadPart::Words { words, .. } | ReadPart::Gone(words) => words.as_str(),
+            ReadPart::Words { words, .. } | ReadPart::Gone(_, words) => words.as_str(),
             ReadPart::Embed { words, .. } => words.as_str(),
         })
         .collect()

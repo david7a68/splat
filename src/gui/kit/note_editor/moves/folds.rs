@@ -62,12 +62,13 @@ impl NoteState {
         let state = cx.entity();
         let opens = cx.entity();
         HeadingFolds {
+            continues: false,
             hidden: self.hidden_sections(snapshot, same),
             on_press: Rc::new(move |line, open, window, cx| {
                 state.update(cx, |state, cx| state.fold_press(line, open, window, cx));
             }),
             on_open: Rc::new(move |bytes, window, cx| {
-                opens.update(cx, |state, cx| state.open_at(&bytes, window, cx));
+                opens.update(cx, |state, cx| state.open_at(bytes, window, cx));
             }),
         }
     }
@@ -152,7 +153,7 @@ impl NoteState {
 
     /// The find's matches or a jump's target in rows this view hides (`HeadingFolds::on_open`):
     /// every fold this view draws the heading of that holds one opens, at every depth.
-    fn open_at(&mut self, bytes: &[usize], window: &mut Window, cx: &mut Context<Self>) {
+    fn open_at(&mut self, bytes: Vec<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(snapshot) = self.folded.snapshot.clone() else {
             return;
         };
@@ -160,11 +161,9 @@ impl NoteState {
             return;
         }
         let (len, drawn) = (self.note.read().source().len(), self.drawn_window());
-        let opened = snapshot.folds.update(|folds| {
-            bytes.iter().fold(false, |opened, at| {
-                folds.open_at(*at..*at, len, &drawn) | opened
-            })
-        });
+        let opened = snapshot
+            .folds
+            .update(|folds| folds.open_points(bytes, len, &drawn));
         if opened {
             cx.notify();
             window.refresh();

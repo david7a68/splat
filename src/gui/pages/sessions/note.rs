@@ -8,7 +8,7 @@
 use super::NoteView;
 use super::with_plan;
 use crate::gui::{SplatRoot, kit, theme};
-use crate::sessions::page::gpui_facade::{ReadPart, ReadPlace};
+use crate::sessions::page::gpui_facade::{ReadPart, ReadPlace, ReadView};
 use gpui::{
     AnyElement, App, Context, ElementId, InputHandler as _, InteractiveElement, IntoElement,
     ParentElement, SharedString, Styled, Window, div,
@@ -37,9 +37,8 @@ pub(crate) struct State {
     /// words it is in: only that part's reader lands it.
     read_jump: kit::markdown::PaneJump<Uuid>,
     read_jump_part: usize,
-    /// Each of Read's parts, `before` then `after`: a word part's source byte at a point of its
-    /// last layout, for the line at Read's top (`toggle_reading`).
-    read_probes: Vec<kit::markdown::SourceProbe>,
+    /// Visibility and source probes for the last layout of Session Read.
+    read_folds: Option<ReadFolds>,
     /// The session page drew `Read` or `Write` in the last frame, beside the plan or not
     /// (`session::render`): what Ctrl+E acts on.
     pub(super) read_toggle: Option<bool>,
@@ -718,7 +717,15 @@ fn read_shows(
 ) -> bool {
     let column = state.read_scroll.bounds();
     view.read_place(at)
-        .and_then(|place| state.read_probes.get(place.part)?.point(place.at))
+        .and_then(|place| {
+            state
+                .read_folds
+                .as_ref()?
+                .parts
+                .get(place.part)?
+                .probe()?
+                .point(place.at)
+        })
         .is_some_and(|point| column.top() <= point.y && point.y < column.bottom())
 }
 
@@ -727,10 +734,13 @@ fn read_shows(
 fn read_top(state: &State, view: &crate::sessions::page::gpui_facade::ReadView) -> Option<usize> {
     let column = state.read_scroll.bounds();
     state
-        .read_probes
+        .read_folds
+        .as_ref()?
+        .parts
         .iter()
         .enumerate()
-        .find_map(|(part, probe)| {
+        .find_map(|(part, shown)| {
+            let probe = shown.probe()?;
             let (top, bottom) = probe.document_extent()?;
             if bottom <= column.top() {
                 return None;
@@ -749,6 +759,111 @@ fn follow_destination(
     kit::on_edit(cx, |root, to: &crate::lookup::card::Destination| {
         root.app.sessions.gv_open_destination(to);
     })
+}
+
+/// Read splits one draft at each embed and at the plan summary. Project
+/// its folded bodies into these parts once when either the view or folds change.
+struct ReadFolds {
+    key: (crate::design::memo::Revision, u64),
+    parts: Vec<PartFold>,
+    summary_hidden: bool,
+}
+
+enum PartFold {
+    Text(kit::markdown::HiddenSections, kit::markdown::SourceProbe),
+    Inset,
+    Hidden(usize),
+}
+
+impl PartFold {
+    fn probe(&self) -> Option<&kit::markdown::SourceProbe> {
+        match self {
+            Self::Text(_, probe) => Some(probe),
+            _ => None,
+        }
+    }
+}
+
+impl ReadFolds {
+    fn of<'a>(view: &ReadView, kept: &'a mut Option<Self>) -> &'a Self {
+        use crate::design::memo::Revised;
+        use std::rc::Rc;
+        view.snapshot.folds.update(|folds| {
+            folds.follow(&view.snapshot);
+            let key = (view.revision, folds.revision());
+            if kept.as_ref().is_some_and(|old| old.key == key) {
+                return;
+            }
+            let parts = || view.before.iter().chain(&view.after);
+            // The session title is outside Read. Its fold in Write must not
+            // hide the entire document without a control to open it.
+            let first = parts()
+                .find_map(|part| match part {
+                    ReadPart::Words { lines, .. } => lines.first().map(|line| line.note),
+                    _ => None,
+                })
+                .unwrap_or(view.snapshot.words.len());
+            let hidden = folds.hidden(&(first..view.snapshot.words.len()));
+            let from = |at| &hidden[hidden.partition_point(|fold| fold.body.end <= at)..];
+            let hides = |at| from(at).first().is_some_and(|fold| fold.body.contains(&at));
+            let parts = parts()
+                .map(|part| {
+                    let (words, lines) = match part {
+                        ReadPart::Words { words, lines } => (words, lines),
+                        ReadPart::Embed { note, .. } | ReadPart::Gone(note, _) => {
+                            return if hides(*note) {
+                                PartFold::Hidden(*note)
+                            } else {
+                                PartFold::Inset
+                            };
+                        }
+                    };
+                    let start = lines[0].note;
+                    let last = lines[lines.len() - 1].note;
+                    if let Some(fold) = from(start).first()
+                        && fold.body.start <= start
+                        && last < fold.body.end
+                    {
+                        // The first line may be in an unrelated child. Open only
+                        // this parent and let the visible part find the exact match.
+                        return PartFold::Hidden(fold.body.start);
+                    }
+                    let local = |at| {
+                        if at < start {
+                            return 0;
+                        }
+                        lines
+                            .get(lines.partition_point(|line| line.note < at))
+                            .map_or(words.len(), |line| line.read)
+                    };
+                    let ranges = from(start)
+                        .iter()
+                        .take_while(|fold| fold.line.start <= last)
+                        .filter_map(|fold| {
+                            // A heading removed with an empty section or the plan
+                            // must not give its arrow state to the following line.
+                            let line = if fold.line.start < start {
+                                0
+                            } else {
+                                let at = lines
+                                    .binary_search_by_key(&fold.line.start, |line| line.note)
+                                    .ok()?;
+                                lines[at].read
+                            };
+                            Some((line, local(fold.body.start)..local(fold.body.end)))
+                        })
+                        .collect();
+                    PartFold::Text(Rc::new(Revised::new(ranges)), Default::default())
+                })
+                .collect();
+            *kept = Some(Self {
+                key,
+                parts,
+                summary_hidden: view.summary.as_ref().is_some_and(|(at, _)| hides(*at)),
+            });
+        });
+        kept.as_ref().expect("just prepared")
+    }
 }
 
 /// The note's Read view: its words as prose, `Nothing written yet.` with `Write` when empty.
@@ -790,20 +905,27 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
         let note = &mut root.pages.sessions.note;
         note.read_jump
             .shown(root.app.sessions.gv_selected().as_ref());
-        note.read_probes
-            .resize_with(view.before.len() + view.after.len(), Default::default);
         let read = Read {
+            folds: ReadFolds::of(&view, &mut note.read_folds),
+            snapshot: view.snapshot,
             scroll: note.read_scroll.clone(),
             find: find.clone(),
-            probes: note.read_probes.clone(),
             landing: (note.read_jump_part, note.read_jump.landing().clone()),
         };
         let after = view.before.len();
-        column = column.children(parts(view.before, "before", 0, &read, cx));
-        if let Some(summary) = view.summary {
-            column = column
-                .child(kit::secondary_text(summary))
-                .children(parts(view.after, "after", after, &read, cx));
+        column = column.children(parts(
+            view.before,
+            "before",
+            0,
+            view.summary.is_some(),
+            &read,
+            cx,
+        ));
+        if let Some((_, summary)) = view.summary {
+            if !read.folds.summary_hidden {
+                column = column.child(kit::secondary_text(summary));
+            }
+            column = column.children(parts(view.after, "after", after, false, &read, cx));
         }
     }
     let column = kit::scroll::scroll_column_with(
@@ -823,11 +945,11 @@ fn read(root: &mut SplatRoot, beside: bool, cx: &mut Context<SplatRoot>) -> AnyE
 }
 
 /// What each of Read's documents is drawn with.
-struct Read {
+struct Read<'a> {
+    snapshot: Snapshot,
+    folds: &'a ReadFolds,
     scroll: gpui::ScrollHandle,
     find: kit::FindHandle,
-    /// One per part, in Read's order.
-    probes: Vec<kit::markdown::SourceProbe>,
     /// The part that lands Read's jump, and the jump's landing.
     landing: (usize, kit::markdown::Landing),
 }
@@ -837,20 +959,23 @@ fn parts(
     parts: Vec<ReadPart>,
     place: &str,
     first: usize,
-    read: &Read,
+    summary_follows: bool,
+    read: &Read<'_>,
     cx: &mut Context<SplatRoot>,
 ) -> Vec<AnyElement> {
     use crate::sessions::page::gpui_facade::EmbedFrom;
     let (scroll, find) = (&read.scroll, &read.find);
+    let count = parts.len();
     parts
         .into_iter()
         .enumerate()
-        .map(|(at, part)| {
+        .filter_map(|(at, part)| {
+            let folded = &read.folds.parts[first + at];
             let id = format!("session-read-{place}-{at}");
             let link = follow_destination(cx);
-            match part {
+            Some(match part {
                 // The frame sets the measure (`frame_width`): the words fill it.
-                ReadPart::Words { words, .. } => {
+                ReadPart::Words { words, lines } => {
                     let mut document =
                         kit::markdown::Markdown::new(ElementId::Name(id.into()), words)
                             .spelling(Default::default())
@@ -858,9 +983,24 @@ fn parts(
                             .jump_in(scroll)
                             .find(find)
                             .on_note(link);
-                    if let Some(probe) = read.probes.get(first + at) {
-                        document = document.source_probe(probe);
-                    }
+                    let (hidden, probe) = match folded {
+                        PartFold::Hidden(at) => return Some(document.folded(&read.snapshot, *at)),
+                        PartFold::Text(hidden, probe) => (hidden, probe),
+                        PartFold::Inset => unreachable!("a text part is never an embed"),
+                    };
+                    document = document.source_probe(probe).heading_folds(
+                        kit::markdown::HeadingFolds::read(
+                            &read.snapshot,
+                            hidden.clone(),
+                            at + 1 < count || summary_follows,
+                            move |at| {
+                                lines[lines
+                                    .partition_point(|line| line.read <= at)
+                                    .saturating_sub(1)]
+                                .note
+                            },
+                        ),
+                    );
                     if read.landing.0 == first + at {
                         document = document.lands(&read.landing.1);
                     }
@@ -871,10 +1011,27 @@ fn parts(
                     file,
                     label,
                     words,
+                    ..
                 } => {
                     let object = match &from {
                         EmbedFrom::Session(object) | EmbedFrom::Note(object) => *object,
                     };
+                    // The reader's state is the embedded note's: its key holds the note's
+                    // id, so another note embedded at this place starts as written.
+                    let document = kit::markdown::Markdown::new(
+                        ElementId::Name(format!("{id}-{object}").into()),
+                        words,
+                    )
+                    // Its links resolve from the embedded note's file.
+                    .document(file)
+                    .spelling(Default::default())
+                    .full_width()
+                    .jump_in(scroll)
+                    .find(find)
+                    .on_note(link);
+                    if let PartFold::Hidden(at) = folded {
+                        return Some(document.folded(&read.snapshot, *at));
+                    }
                     kit::markdown::embedded(
                         {
                             let link_id = ElementId::Name(format!("{id}-from").into());
@@ -898,25 +1055,18 @@ fn parts(
                                 }
                             },
                         )),
-                        // The reader's state is the embedded note's: its key holds the note's
-                        // id, so another note embedded at this place starts as written.
-                        kit::markdown::Markdown::new(
-                            ElementId::Name(format!("{id}-{object}").into()),
-                            words,
-                        )
-                        // Its links resolve from the embedded note's file.
-                        .document(file)
-                        .spelling(Default::default())
-                        .full_width()
-                        .jump_in(scroll)
-                        .find(find)
-                        .on_note(link),
+                        document,
                     )
                 }
-                ReadPart::Gone(words) => kit::Message::new(kit::Tone::Warning, words)
-                    .small()
-                    .into_any_element(),
-            }
+                ReadPart::Gone(_, words) => {
+                    if matches!(folded, PartFold::Hidden(_)) {
+                        return None;
+                    }
+                    kit::Message::new(kit::Tone::Warning, words)
+                        .small()
+                        .into_any_element()
+                }
+            })
         })
         .collect()
 }

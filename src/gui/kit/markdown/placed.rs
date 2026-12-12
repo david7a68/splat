@@ -202,7 +202,11 @@ fn tops(
         match ranges.peek() {
             // Give the fold one gap before the next heading, even when the
             // folded heading itself is the editor's open block.
-            Some(range) if at + 1 == range.end && range.end < hidden.end => top += S,
+            // A hidden prefix continues a heading in the previous part.
+            // The column already separates the two parts.
+            Some(range) if range.start > 0 && at + 1 == range.end && range.end < hidden.end => {
+                top += S
+            }
             Some(range) if at >= range.start => {}
             _ => top += height,
         }

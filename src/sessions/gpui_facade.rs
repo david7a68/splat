@@ -1364,6 +1364,8 @@ pub enum ReadPart {
     },
     /// An embedded note, or a note's heading, under `From <note>`.
     Embed {
+        /// Start of the embed line in the draft.
+        note: usize,
         from: EmbedFrom,
         /// The file the words are from: their links resolve from it (a sync copy has its id).
         file: crate::lookup::NoteFile,
@@ -1371,7 +1373,7 @@ pub enum ReadPart {
         words: String,
     },
     /// An embed whose source is gone: what Read says in its place.
-    Gone(String),
+    Gone(usize, String),
 }
 
 /// Where an embed's `From` link goes.
@@ -1402,10 +1404,12 @@ pub struct ReadPlace {
 
 /// The note's Read view.
 pub struct ReadView {
+    pub revision: crate::design::memo::Revision,
+    pub snapshot: Snapshot,
     pub written: bool,
     pub before: Vec<ReadPart>,
-    /// The plan's count line in the tab layout, and what follows it.
-    pub summary: Option<String>,
+    /// The plan’s count line in the tab layout and its byte in the draft.
+    pub summary: Option<(usize, String)>,
     pub after: Vec<ReadPart>,
 }
 
@@ -1418,7 +1422,7 @@ impl ReadView {
             .enumerate()
             .map(|(part, words)| match words {
                 ReadPart::Words { lines, .. } => (part, &lines[..]),
-                ReadPart::Embed { .. } | ReadPart::Gone(_) => (part, &[][..]),
+                ReadPart::Embed { .. } | ReadPart::Gone(..) => (part, &[][..]),
             })
     }
 
@@ -1767,6 +1771,8 @@ impl Sessions {
         let model = self.plan_model(index, plan);
         let prepared = self.prepared_read(index, &model, plan, beside, book)?;
         Some(ReadView {
+            revision: prepared.version.revision(),
+            snapshot: self.gv_note_snapshot()?,
             written: prepared.written,
             before: Self::read_parts(&prepared, false),
             summary: prepared.summary.clone(),

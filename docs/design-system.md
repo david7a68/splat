@@ -1327,6 +1327,19 @@ image, `Close` or Escape closes it) and links. A callout (`> [!kind] Title`, as 
 A bold name that resolves to one entry goes to Lookup. A missing link shows its warning and goes nowhere. A
 web link opens the browser. A dice link asks for its roll (Shift for advantage, Ctrl for disadvantage).
 
+In Session Read and in a plain note in World, Lookup or a DM screen tile, a heading with content
+has the same arrow on the right as in Write. Click it or Tab to it and press Enter or Space. A fold
+keeps its heading and hides everything down to the next heading of the same or a higher level.
+Opening a parent leaves any folded child closed. Tab and Copy skip hidden words. Find still searches
+them and opens the sections that contain matches, including matches inside embedded notes. A jump
+to a hidden heading opens the sections above it.
+
+Session Read shares folds with the draft. A section can span several parts of Read, including an
+embed, a missing embed's warning and the plan's count line. The reader maps each part to its source
+lines. A hidden title cannot fold away the entire reader. Plain notes have no editor draft. Each
+reader keeps folds for its own copy of the displayed Markdown until it closes or the indexed note
+changes. Folding never writes the file.
+
 Drag across Reader text to select it. Ctrl+C copies the selected words in reading order. A table or
 field row uses a tab between cells and a line break between rows. Copy includes the words of links
 and skips hidden markup and the padding around small links. The selection belongs to one entry in
@@ -4086,8 +4099,8 @@ Timeline work.
   (`note_editor::KEYS`, in the Keys panel as `In a note` on every page). Linux also accepts Ctrl+{ and
   Ctrl+}, the keys GPUI reports for these shortcuts on US and UK keyboards. A folded section shows its
   heading only, with one small gap (`S`) before the next heading. The fold is the note's, never saved.
-  Each snapshot shares the draft's `note_editor::folds::FoldOwner`. All Write views use this owner,
-  and the folds go away when the draft closes. Each fold tracks the byte ranges of its heading and body.
+  Each snapshot shares the draft's `note_editor::folds::FoldOwner`. All Write views and Session Read use
+  this owner. The folds go away when the draft closes. Each fold tracks the byte ranges of its heading and body.
   While a fold exists, the owner reads the headings once per change. It opens a fold if the heading line
   or the end of the section has changed. A fold hides rows only. The Reader keeps the whole
   note (its blocks, controls and their state, the find and the jumps), and the hidden rows take no room
