@@ -386,7 +386,7 @@ impl Shell {
             root: root.expect("the root view"),
             _home: home,
         };
-        shell.settle();
+        shell.after_action();
         shell
     }
 
@@ -424,14 +424,14 @@ impl Shell {
             self.cx.run_until_parked();
             assert!(self.cx.update_window(self.window, |_, _, _| ()).is_err());
         } else {
-            self.settle();
+            self.after_action();
         }
         closed
     }
 
     pub(crate) fn screen_reader(&mut self) {
         self.cx.activate_accessibility(self.window);
-        self.settle();
+        self.after_action();
     }
 
     pub(crate) fn accessibility_tree(&mut self) -> serde_json::Value {
@@ -459,15 +459,32 @@ impl Shell {
         splat_design::frame_clock::advance(by);
     }
 
-    /// GPUI draws dirty windows as each event ends. Run the pending tasks and draw a
-    /// follow-up frame for changes made during layout or without a notification. A read
-    /// started by that frame needs another pass once its result is ready. Leave display
-    /// callbacks to `display_frame` and `asked_frames`.
+    /// One quiet frame, including any reads it starts. Display callbacks belong to
+    /// `display_frame` and `asked_frames`.
     pub(crate) fn settle(&mut self) {
+        self.finish_frames(false);
+    }
+
+    /// Layout can set a scroll offset during paint. Draw its result, then follow
+    /// changing controls and text through at most four frames in all.
+    fn after_action(&mut self) {
+        self.finish_frames(true);
+    }
+
+    fn finish_frames(&mut self, action: bool) {
         self.cx.run_until_parked();
         for pass in 0..=10 {
             self.draw();
             self.cx.run_until_parked();
+            if action || pass > 0 {
+                for _ in 1..4 {
+                    self.draw();
+                    self.cx.run_until_parked();
+                    if !kit::probe::layout_changed() {
+                        break;
+                    }
+                }
+            }
             if !self.read(|root| BACKGROUND_READS.iter().any(|read| (read.busy)(root))) {
                 return;
             }
@@ -593,7 +610,7 @@ impl Shell {
     /// Let `time` pass (timers, the background poll), then settle.
     pub(crate) fn wait(&mut self, time: Duration) {
         self.cx.advance_clock(time);
-        self.settle();
+        self.after_action();
     }
 
     /// Wait for a job outside `BACKGROUND_READS`, failing if it never finishes.
@@ -628,7 +645,7 @@ impl Shell {
         self.cx
             .update_window(away.into(), |_, window, _| window.remove_window())
             .expect("the other window");
-        self.settle();
+        self.after_action();
     }
 
     /// Run `act` in a second window of this app, which draws nothing, then close that window: what
@@ -657,7 +674,7 @@ impl Shell {
         self.cx
             .update_window(other, |_, window, _| window.remove_window())
             .expect("the other window");
-        self.settle();
+        self.after_action();
         result
     }
 
@@ -827,7 +844,7 @@ impl Shell {
         update: impl FnOnce(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) -> R,
     ) -> R {
         let result = self.update_root(update);
-        self.settle();
+        self.after_action();
         result
     }
 
@@ -851,7 +868,7 @@ impl Shell {
             .cx
             .update_window(self.window, |_, window, cx| act(window, cx))
             .expect("the window");
-        self.settle();
+        self.after_action();
         result
     }
 
@@ -1092,7 +1109,7 @@ impl Shell {
             self.dispatch(input);
             self.cx.run_until_parked();
         }
-        self.settle();
+        self.after_action();
     }
 
     /// Files from another program dropped at `at` (`ExternalPaths`), as the platform sends a
@@ -1126,7 +1143,7 @@ impl Shell {
 
     fn file_drop(&mut self, event: gpui::FileDropEvent) {
         self.dispatch(PlatformInput::FileDrop(event));
-        self.settle();
+        self.after_action();
     }
 
     /// Press at `from`, move to `to` in a few steps with the button held, and let go (a splitter's
@@ -1180,7 +1197,7 @@ impl Shell {
                 }
             })
             .expect("the window");
-        self.settle();
+        self.after_action();
     }
 
     /// One part of a press with `modifiers` held, then settle: the button goes down at `at`
@@ -1188,7 +1205,7 @@ impl Shell {
     /// (`Exit`), or the button comes up at `at` (`Up`). A test splits a click this way to change things between its parts.
     pub(crate) fn mouse(&mut self, part: MouseInput, at: Point<Pixels>, modifiers: Modifiers) {
         self.dispatch(part.event(at, modifiers, MouseButton::Left));
-        self.settle();
+        self.after_action();
     }
 
     /// The `count`th press of a quick series (a double press is 2) at `at`: the button goes down
@@ -1197,7 +1214,7 @@ impl Shell {
         for input in pointer::click(at, MouseButton::Left, Modifiers::default(), count) {
             self.dispatch(input);
         }
-        self.settle();
+        self.after_action();
     }
 
     /// Press the right button (down and up) on the middle of the target `name`, scrolled into
@@ -1206,7 +1223,7 @@ impl Shell {
         let at = self.scroll_into_view(name);
         for input in pointer::click(at, MouseButton::Right, Modifiers::default(), 1) {
             self.dispatch(input);
-            self.settle();
+            self.after_action();
         }
     }
 
@@ -1256,7 +1273,7 @@ impl Shell {
             ..Default::default()
         });
         self.dispatch(input);
-        self.settle();
+        self.after_action();
     }
 
     fn key(&self, text: &str) -> Keystroke {
@@ -1293,7 +1310,7 @@ impl Shell {
             self.dispatch_key(key.clone());
             self.cx.run_until_parked();
             self.release_key(key);
-            self.settle();
+            self.after_action();
         }
     }
 
@@ -1316,19 +1333,19 @@ impl Shell {
                 window.dispatch_event(up, cx);
             })
             .expect("the window");
-        self.settle();
+        self.after_action();
     }
 
     /// Put the key `keystroke` down (as GPUI writes it), without letting it up, then settle.
     pub(crate) fn key_down(&mut self, keystroke: &str) {
         self.dispatch_key(self.key(keystroke));
-        self.settle();
+        self.after_action();
     }
 
     /// Let the key `keystroke` up (the end of `key_down`), then settle.
     pub(crate) fn key_up(&mut self, keystroke: &str) {
         self.release_key(self.key(keystroke));
-        self.settle();
+        self.after_action();
     }
 
     /// Type words into the focused field, one character at a time.
@@ -1337,7 +1354,7 @@ impl Shell {
             self.dispatch_key(Self::text_key(character.to_string()));
             self.cx.run_until_parked();
         }
-        self.settle();
+        self.after_action();
     }
 
     /// Type words into the focused field, then press `keystrokes`, with no settle and no task
@@ -1361,19 +1378,19 @@ impl Shell {
             let key = self.key(text);
             send(self, key);
         }
-        self.settle();
+        self.after_action();
     }
 
     /// Put words into the focused field in one input, as a paste or an input method gives them:
     /// the field changes once, not once per character.
     pub(crate) fn insert_text(&mut self, words: &str) {
         self.dispatch_key(Self::text_key(words.to_owned()));
-        self.settle();
+        self.after_action();
     }
 
     /// Render the window and give its pixels (a test reads what a capture shows).
     pub(crate) fn screenshot(&mut self) -> image::RgbaImage {
-        self.settle();
+        self.after_action();
         self.cx
             .capture_screenshot(self.window)
             .unwrap_or_else(|error| panic!("no screenshot: {error:#}"))
@@ -1646,7 +1663,8 @@ fn settle_waits_for_the_art_index() {
 
     // A session title change asks for another index during routing, after Lookup's poll.
     let before = shell.index_generation();
-    shell.update_app(|app| app.sessions.wants_index_refresh = true);
+    shell.update_root(|root, _, _| root.app.sessions.wants_index_refresh = true);
+    shell.settle();
     shell.expect_index();
     assert_ne!(
         shell.index_generation(),

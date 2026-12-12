@@ -443,6 +443,7 @@ pub(crate) mod probe {
 
     /// A target of the last frame: its name, where it was laid out, and the part of the window
     /// its scroll views and clips let the DM see (its content mask).
+    #[derive(PartialEq)]
     struct Target {
         name: SharedString,
         bounds: Bounds<Pixels>,
@@ -464,12 +465,25 @@ pub(crate) mod probe {
         })
     }
 
+    // Rotate the buffers instead of copying all the labels on every frame.
+    thread_local! {
+        static LAST_TARGETS: RefCell<Vec<Target>> = const { RefCell::new(Vec::new()) };
+        static LAST_PAINTED: RefCell<Vec<(SharedString, Bounds<Pixels>)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(crate) fn layout_changed() -> bool {
+        TARGETS.with_borrow(|now| LAST_TARGETS.with_borrow(|last| now != last))
+            || PAINTED.with_borrow(|now| LAST_PAINTED.with_borrow(|last| now != last))
+    }
+
     /// Forget the last frame's targets: `window` draws a frame now (the root does this as each
     /// frame starts).
     pub(crate) fn clear(window: u64) {
         layout::clear();
-        TARGETS.with(|targets| targets.borrow_mut().clear());
-        PAINTED.with(|painted| painted.borrow_mut().clear());
+        TARGETS.with(|now| LAST_TARGETS.with(|last| now.swap(last)));
+        PAINTED.with(|now| LAST_PAINTED.with(|last| now.swap(last)));
+        TARGETS.with_borrow_mut(Vec::clear);
+        PAINTED.with_borrow_mut(Vec::clear);
         FOCUSED.with(|focused| focused.set(None));
         REVEALS.with(|count| count.set(0));
         MOVES.with(|moves| moves.set(0));
