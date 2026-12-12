@@ -677,6 +677,15 @@ pub struct LastTimeView {
 }
 
 impl Sessions {
+    /// The previous note, read at the same time as the carry-over offer.
+    pub fn gv_previous_body(&self) -> Option<std::sync::Arc<str>> {
+        let (owner, last) = self.last_time.as_ref()?;
+        if Some(*owner) != self.selected {
+            return None;
+        }
+        Some(last.as_ref()?.body.clone())
+    }
+
     /// The record control's state now (`record_control`).
     pub fn gv_record_control(&self, settings: &ProcessingSettings) -> RecordControl {
         use crate::recording::Health;
@@ -1493,6 +1502,33 @@ fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
 }
 
 impl Sessions {
+    /// Explicit play lasts for this window. Do not change the date of the note.
+    pub fn gv_start_play(&mut self, id: Uuid) -> bool {
+        if self.selected != Some(id)
+            || self.gv_conflict()
+            || self.draft.is_none()
+            || ((self.run_open || self.live.is_some()) && self.current() != Some(id))
+        {
+            return false;
+        }
+        self.set_current(Some(id));
+        self.explicit_play = Some(id);
+        true
+    }
+
+    pub fn gv_end_play(&mut self) {
+        self.explicit_play = None;
+    }
+
+    pub fn gv_explicit_play(&mut self) -> Option<Uuid> {
+        if let Some(id) = self.explicit_play
+            && !self.note_places().contains_key(&id)
+        {
+            self.explicit_play = None;
+        }
+        self.explicit_play
+    }
+
     /// What a view of the note follows: the draft's snapshot (its words, revision and log).
     pub fn gv_note_snapshot(&self) -> Option<Snapshot> {
         Some(self.draft.as_ref()?.body.snapshot())

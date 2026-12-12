@@ -1401,9 +1401,8 @@ fn relative_note(
 /// words with no mark (no code, emphasis, strong, struck or icon look).
 fn block_id(words: &Words, links: &[Link]) -> Option<(usize, String)> {
     let text = words.text.trim_end();
-    let caret = text.rfind('^')?;
+    let caret = splat_content_ui::note_draft::headings::block_id_start(text)?;
     let id = &text[caret + 1..];
-    let alone = caret == 0 || text[..caret].ends_with([' ', '\t']);
     let after_links = links.iter().all(|link| link.range.end <= caret);
     let plain = words
         .looks
@@ -1414,12 +1413,7 @@ fn block_id(words: &Words, links: &[Link]) -> Option<(usize, String)> {
                 && !(look.strong || look.emphasis || look.struck || look.icon || look.underline)
                 && look.fill.is_none()
         });
-    (alone
-        && after_links
-        && plain
-        && !id.is_empty()
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
-    .then(|| (caret, id.to_owned()))
+    (after_links && plain).then(|| (caret, id.to_owned()))
 }
 
 /// The paragraph's words cut to their first `len` bytes, together with every range over them:

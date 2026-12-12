@@ -385,6 +385,12 @@ fn list_tools(mut shell: Shell, size: &str) {
     }
     // The filter: Status: Missing keeps the missing keeper only.
     shell.click_through(&["Filter notes", "Status"]);
+    let status = shell.expect_bounds("Status", "the open filter");
+    let search = shell.expect_bounds("Search the world", "the World list");
+    assert!(
+        status.right() <= search.right() - crate::gui::theme::SCROLL_BAR_WIDTH,
+        "the filter must stay clear of the list's scroll bar and splitter"
+    );
     shell.capture(&format!("world-list__02-filter-menu__{size}"));
     shell.click("Filter Status: Missing");
     // Escape closes the open fact, then the menu.
@@ -4838,4 +4844,434 @@ fn a_section_mark_and_a_reader_heading_of_one_name() {
         shell.read(|root| root.pages.world.jump.asked.pending()),
         None
     );
+}
+
+/// World reads the played session's tasks even while that note holds unsaved words.
+/// The source of a carry stays history when the carried copy is completed.
+#[test]
+fn world_continuity() {
+    use crate::gui::pages::sessions::tests::{new_session, new_session_on_page, session_file};
+    for (width, height) in [(960, 1080), (1200, 800), (1920, 1080)] {
+        let mut shell = Shell::sized(
+            "world-continuity",
+            Seed::Campaign,
+            width as f32,
+            height as f32,
+        );
+        let outside = (width == 960)
+            .then(|| crate::gui::pages::sessions::tests::external_sessions(&mut shell));
+        let town = flat_entry(
+            &mut shell,
+            "Places/Bellhaven.md",
+            "Bellhaven",
+            "splat_type: location",
+            "A port below the cliffs.\n",
+        );
+        let hall = flat_entry(
+            &mut shell,
+            "Places/Beacon Hall.md",
+            "Beacon Hall",
+            "splat_type: location\nsplat_in: '[[Bellhaven]]'",
+            "The pilots meet here.\n\n- [ ] Who owns the light?\n",
+        );
+        let keeper = flat_entry(
+            &mut shell,
+            "Pilots/Ira.md",
+            "Ira",
+            "splat_type: pilot\naliases: [Nightjar]\nsplat_home: '[[Beacon Hall]]'\nsplat_in: '[[Bellhaven]]'\nsplat_part_of: ['[[Beacon Hall]]']",
+            "Keeps watch on the southern channel.\n",
+        );
+        let pilot = flat_entry(
+            &mut shell,
+            "Pilots/Esen.md",
+            "Esen",
+            "splat_type: npc\nsplat_in: '[[Beacon Hall]]'",
+            "An apprentice with an old chart.\n",
+        );
+        new_session_on_page(&mut shell, "Arrival");
+        new_session(&mut shell, "Fog");
+        new_session(&mut shell, "The promise");
+        let third = session_file(&mut shell);
+        let task = "[[Ira]] promised [[Esen]] a chart.";
+        shell.update_app(|app| {
+            assert_eq!(app.sessions.gv_selected_note().unwrap().number, 3);
+            app.sessions.gv_note_set(&format!("# The promise\n\n## What happened\n\n[[Ira]] met [[Esen]].\n\n## Next time\n\n- [ ] {task}\n"));
+            app.sessions.flush();
+        });
+        let original = std::fs::read(&third).unwrap();
+        new_session(&mut shell, "The chart");
+        let fourth = session_file(&mut shell);
+        if let Some(folder) = &outside {
+            assert!(
+                fourth.starts_with(folder.path()),
+                "using an external session folder"
+            );
+        }
+        shell.click("Carry over");
+        let carried = std::fs::read_to_string(&fourth).unwrap();
+        assert!(
+            carried.contains(&format!("- [ ] {task}")),
+            "the promise travelled"
+        );
+        shell.show_page(Page::World);
+        shell.reload_index(Some(hall));
+        let show = |shell: &mut Shell, id| {
+            shell.update_and_notify(|root| root.app.world_page.press_note(id));
+            shell.settle();
+        };
+        let capture = |shell: &mut Shell, step: &str| {
+            shell.capture(&format!("world-continuity__{step}__{width}x{height}"));
+        };
+        show(&mut shell, hall);
+        shell.read_app(|app| {
+            let index = app.lookup.index().unwrap();
+            let facts = crate::world::related::related_facts(
+                &index.items[index.position(hall).unwrap()],
+                &index,
+            );
+            assert_eq!(
+                facts.residents[0].detail, "Now at Bellhaven",
+                "residence survives travel"
+            );
+            assert_eq!(facts.members[0].1[0].name, "Ira");
+            assert_eq!(facts.here.len(), 1);
+            assert_eq!(facts.here[0].name, "Esen");
+            assert_eq!(index.contents(town, false).len(), 2);
+            assert_eq!(
+                index.contents(town, true).len(),
+                3,
+                "nested locations include the apprentice"
+            );
+        });
+        capture(&mut shell, "01-outline");
+        shell.click("Collapse Bellhaven");
+        assert!(!row_shown(&mut shell, "Esen"), "the branch folds");
+        shell.click("Expand Bellhaven");
+        assert!(row_shown(&mut shell, "Esen"), "the branch opens again");
+        shell.click("Types");
+        assert!(row_shown(&mut shell, "Ira"), "the custom type has a row");
+        shell.click("Places");
+        show(&mut shell, town);
+        shell.click("Directory");
+        shell.click("Only here");
+        assert!(row_shown(&mut shell, "Ira") && !row_shown(&mut shell, "Esen"));
+        shell.click("Include nested locations");
+        assert!(row_shown(&mut shell, "Esen"));
+        capture(&mut shell, "02-directory");
+        shell.click("Clear place");
+        show(&mut shell, hall);
+        shell.type_in("Search the world", "nightjar");
+        shell.settle();
+        assert!(
+            crate::gui::kit::probe::names()
+                .iter()
+                .any(|name| name.contains("Alias · Nightjar")),
+            "the alias explains the match"
+        );
+        shell.replace_in("Search the world", "pilots/");
+        shell.settle();
+        assert!(
+            crate::gui::kit::probe::names()
+                .iter()
+                .any(|name| name.contains("File · Pilots/Ira.md")),
+            "the path explains the match"
+        );
+        shell.click("Clear");
+        shell.click("Outline");
+        shell.click_through(&["New ▾", "Generate NPC"]);
+        assert_eq!(
+            shell
+                .read_app(|app| app.world_page.proposed_place().map(str::to_owned))
+                .as_deref(),
+            Some("Beacon Hall")
+        );
+        shell.click("Clear place");
+        show(&mut shell, keeper);
+        shell.click("Show");
+        assert!(
+            shell.read_app(|app| app.world_page.proposed_place().is_none()),
+            "a held card keeps the cleared place"
+        );
+        show(&mut shell, pilot);
+        let complete = "Complete Ira promised Esen a chart.";
+        shell.expect_bounds(complete, "the carried task on the recipient");
+        shell.update_app(|app| {
+            assert_eq!(app.sessions.gv_selected_note().unwrap().number, 4);
+            let (_, body) = crate::sessions::split_note(&carried).unwrap();
+            let body = body.replace(
+                task,
+                &format!("{task}\n- [ ] Ask [[Ira]] %% [[Esen]] knows %%"),
+            );
+            app.sessions
+                .gv_note_set(&format!("{body}\nA gull stole the key.\n"));
+        });
+        shell.settle();
+        shell.update_app(|app| {
+            let threads = app
+                .sessions
+                .open_threads(&app.lookup.index().unwrap())
+                .unwrap();
+            assert_eq!(threads.on(pilot).len(), 1, "a hidden link adds no thread");
+            assert_eq!(
+                threads.on(keeper)[1].words,
+                "Ask Ira",
+                "only visible words are offered"
+            );
+        });
+        assert_eq!(
+            std::fs::read_to_string(&fourth).unwrap(),
+            carried,
+            "the fourth session still has unsaved text"
+        );
+        capture(&mut shell, "03-thread");
+        shell.click(complete);
+        shell.settle();
+        let saved = std::fs::read_to_string(&fourth).unwrap();
+        assert!(
+            saved.contains("A gull stole the key.") && saved.contains(&format!("- [x] {task}")),
+            "completion keeps the live draft: {saved}"
+        );
+        shell.reload_index(None);
+        for id in [keeper, pilot] {
+            show(&mut shell, id);
+            shell.expect_no_target(complete, "the old promise stays behind");
+        }
+        assert_eq!(
+            std::fs::read(&third).unwrap(),
+            original,
+            "Session 3 stays unchanged"
+        );
+        shell.click_starting("Undo tick thread");
+        shell.settle();
+        assert_eq!(
+            std::fs::read_to_string(&fourth).unwrap(),
+            saved.replace("- [x]", "- [ ]"),
+            "Undo keeps unrelated typing"
+        );
+        shell.click(complete);
+        shell.settle();
+        shell.click("Add to Log");
+        shell.insert_text("[[Ira]] heard from [[Esen]] that the lantern is gone.");
+        shell.press("enter");
+        shell.reload_index(None);
+        show(&mut shell, keeper);
+        assert!(
+            shell.read_app(|app| {
+                let index = app.lookup.index().unwrap();
+                crate::world::related::recent_play(
+                    &index.items[index.position(keeper).unwrap()],
+                    &index,
+                )
+                .iter()
+                .any(|line| {
+                    line.name == "Esen"
+                        && line.words.contains("Session 4")
+                        && line.words.contains("lantern")
+                })
+            }),
+            "the listener sees the sourced account"
+        );
+        capture(&mut shell, "04-recent");
+        shell.click("id:world-play-0");
+        assert_eq!(
+            shell.read_app(|app| app.world_page.selected()),
+            Some(pilot),
+            "a Log line opens its source"
+        );
+        shell.click("Back");
+        assert_eq!(
+            shell.read_app(|app| app.world_page.selected()),
+            Some(keeper),
+            "Back returns to the listener"
+        );
+        shell.press("alt-right");
+        shell.settle();
+        assert_eq!(
+            shell.read_app(|app| app.world_page.selected()),
+            Some(pilot),
+            "the window can go forward after the World Back button"
+        );
+        shell.press("alt-left");
+        shell.settle();
+        assert_eq!(
+            shell.read_app(|app| app.world_page.selected()),
+            Some(keeper)
+        );
+        shell.click("Add thread…");
+        shell.replace_in("Thread", "[[Ira]] will take [[Esen]] to the beacon.");
+        shell.click("Save thread");
+        let added = "Complete Ira will take Esen to the beacon.";
+        show(&mut shell, pilot);
+        shell.expect_bounds(added, "a new thread appears on both entries");
+        shell.click_starting("Undo add thread");
+        shell.settle();
+        shell.expect_no_target(added, "the addition was undone");
+        assert_eq!(std::fs::read_to_string(&fourth).unwrap(), saved);
+        assert_eq!(std::fs::read(&third).unwrap(), original);
+        shell.click("Open questions");
+        shell.click("Answer Who owns the light?");
+        shell.insert_text("The pilots do.");
+        capture(&mut shell, "05-answer");
+        shell.click("Save answer");
+        let hall_file = shell.campaign().path.join("Places/Beacon Hall.md");
+        assert!(
+            std::fs::read_to_string(&hall_file)
+                .unwrap()
+                .contains("- [x] Who owns the light? The pilots do."),
+            "the answer stays on its own task"
+        );
+        shell.reload_index(None);
+        shell.click_starting("Undo answer");
+        assert!(
+            std::fs::read_to_string(&hall_file)
+                .unwrap()
+                .ends_with("- [ ] Who owns the light?\n"),
+            "Undo restores the original question"
+        );
+        // A new draft and a concurrent external change both stay intact on refusal.
+        show(&mut shell, pilot);
+        let outside = format!("{saved}\nA bell rang.\n");
+        shell.update_app(|app| {
+            let (_, body) = crate::sessions::split_note(&saved).unwrap();
+            app.sessions
+                .gv_note_set(&format!("{body}\nA lamp went out.\n"));
+        });
+        std::fs::write(&fourth, &outside).unwrap();
+        shell.click("Add thread…");
+        shell.replace_in("Thread", "[[Esen]] must check the bell.");
+        shell.click("Save thread");
+        assert_eq!(std::fs::read_to_string(&fourth).unwrap(), outside);
+        shell.expect_bounds("Thread", "the refused words stay editable");
+        assert_eq!(std::fs::read(&third).unwrap(), original);
+    }
+}
+
+#[test]
+fn storylines_keep_private_reminders_after_the_party_moves_on() {
+    for (width, height) in [(960, 1080), (1200, 800), (1920, 1080)] {
+        let mut shell = Shell::sized("storylines", Seed::Campaign, width as f32, height as f32);
+        let place = flat_entry(
+            &mut shell,
+            "Places/Court.md",
+            "Court",
+            "splat_type: location",
+            "A busy court.\n",
+        );
+        let file = "Storylines/The seal.md";
+        let story = flat_entry(
+            &mut shell,
+            file,
+            "The seal",
+            "splat_type: storyline\nsplat_status: pursuing",
+            "The party has a writ.\n\n## Party plan\n\nFind the clerk.\n\n## Reminders\n\n- [[Court]]: A clerk might warn the judge.\n\n## Log\n",
+        );
+        let path = shell.campaign().path.join(file);
+        shell.show_page(Page::World);
+        shell.reload_index(Some(story));
+        shell.click("Storylines");
+        shell.settle();
+        assert_eq!(
+            shell.read_app(|a| a.world_page.selected()),
+            Some(story),
+            "the journal opens its first story"
+        );
+        shell.capture(&format!("storylines__01-journal__{width}x{height}"));
+        shell.click("Change status");
+        shell.capture(&format!("storylines__02-status__{width}x{height}"));
+        shell.click("Set aside");
+        shell.wait_until("status changed", |root| {
+            root.app.lookup.index().is_some_and(|i| {
+                crate::world::status(&i.items[i.position(story).unwrap()].entry) == "set aside"
+            })
+        });
+        let before = std::fs::read_to_string(&path).unwrap();
+        shell.click("New ▾");
+        shell.capture(&format!("storylines__05-menu__{width}x{height}"));
+        shell.click("Storyline…");
+        shell.type_text("The debt");
+        shell.click("Create storyline");
+        shell.wait_until("the new lead opens", |root| {
+            let Some(id) = root.app.world_page.selected() else {
+                return false;
+            };
+            root.app.lookup.index().is_some_and(|index| {
+                index.position(id).is_some_and(|at| {
+                    let note = &index.items[at];
+                    note.entry.name == "The debt"
+                        && crate::world::stories::is_story(note)
+                        && crate::world::status(&note.entry) == "lead"
+                        && note.entry.body.contains("## Reminders")
+                })
+            })
+        });
+        shell.capture(&format!("storylines__06-new-lead__{width}x{height}"));
+        shell.click("By place");
+        shell.settle();
+        assert_eq!(
+            shell.read_app(|a| a.world_page.selected()),
+            Some(place),
+            "setting aside does not suppress the cue"
+        );
+        shell.capture(&format!("storylines__03-place__{width}x{height}"));
+        shell.click("Record outcome for The seal");
+        shell.insert_text("The judge left.");
+        shell.capture(&format!("storylines__04-record__{width}x{height}"));
+        shell.press("enter");
+        shell.settle();
+        let after = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            after.contains("The judge left. · [[Court]]") && !after.contains("might warn"),
+            "recorded outcome replaces the cue: {after}"
+        );
+        shell.wait_until("the reminder leaves the place", |root| {
+            root.app
+                .lookup
+                .index()
+                .is_some_and(|i| i.stories.at(i.position(place).unwrap()).next().is_none())
+        });
+        shell.click("Undo add Log line");
+        shell.settle();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        shell.wait_until("Undo restored the cue", |root| {
+            root.app
+                .lookup
+                .index()
+                .is_some_and(|i| i.stories.at(i.position(place).unwrap()).next().is_some())
+        });
+        shell.click("Record outcome for The seal");
+        shell.insert_text("An old answer.");
+        shell.update_and_notify(|root| root.app.world_page.press_note(place));
+        shell.settle();
+        shell.click("Record outcome for The seal");
+        shell.settle();
+        assert!(
+            shell.has_text(|text| text.contains("Finish or cancel the open Log line")),
+            "a second Record explains why the original outcome is still open"
+        );
+        shell.click("Log and clear");
+        shell.settle();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("An old answer.")
+        );
+        shell.click("Undo add Log line");
+        shell.wait_until("the cue returns after Undo", |root| {
+            root.app
+                .lookup
+                .index()
+                .is_some_and(|i| i.stories.at(i.position(place).unwrap()).next().is_some())
+        });
+        shell.click("Record outcome for The seal");
+        shell.insert_text("A stale answer.");
+        let outside = before.replace("might warn", "did warn");
+        std::fs::write(&path, &outside).unwrap();
+        shell.press("enter");
+        shell.settle();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            outside,
+            "a changed reminder stays intact"
+        );
+    }
 }

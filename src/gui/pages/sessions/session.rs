@@ -2,6 +2,7 @@
 //! the record control; the record line; Last time; the tabs; and the shown tab's body: the plan
 //! and the note side by side, the plan, the note, the recordings, or a conflict's choice. The
 //! page's own results and notices sit in the pane's footer (`session_messages`).
+use super::planner::Pane;
 use super::{
     PLAN_BESIDE_NOTE_FROM, PLAN_MAX_WIDTH, PLAN_WIDTH, TWO_COLUMNS_FROM, footer, with_plan,
 };
@@ -36,15 +37,15 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    if root.app.sessions.gv_selected_note().is_none() {
-        return gone(root, window, cx);
-    }
-    let note = root
+    let Some(note) = root
         .app
         .sessions
-        .gv_selected_note()
+        .gv_selected()
+        .and_then(|id| root.app.sessions.gv_note_of(id))
         .cloned()
-        .expect("a selected note");
+    else {
+        return gone(root, window, cx);
+    };
     let index = root.app.lookup.index();
     let conflict = root.app.sessions.gv_conflict();
     let editing_group_here = with_plan(root, |sessions, _, _, plan| {
@@ -56,7 +57,8 @@ pub(super) fn render(
     } else {
         PLAN_BESIDE_NOTE_FROM
     };
-    let beside = width >= beside_from;
+    let expanded = matches!(root.pages.sessions.planner.pane, Pane::Outline);
+    let beside = width >= beside_from || (expanded && width >= super::LIST_WIDTH + L + PLAN_WIDTH);
     let tab = match root.app.sessions.gv_tab() {
         0 => Shown::Plan,
         1 => Shown::Note,
@@ -70,7 +72,9 @@ pub(super) fn render(
     // The session's content edge: the title line and the tabs end where the note does. Beside the
     // plan, at the note column's right edge (inside its splitter gutter); the note alone (its tab,
     // a conflict), at the note frame's. The plan alone and the recordings keep the whole pane.
-    let plan_width = if editing_group_here {
+    let plan_width = if expanded {
+        (width * 0.28).clamp(super::LIST_WIDTH, PLAN_WIDTH)
+    } else if editing_group_here {
         LIST_MEASURE
     } else {
         (width * 0.4).clamp(PLAN_WIDTH, PLAN_MAX_WIDTH)
@@ -133,7 +137,15 @@ pub(super) fn render(
     };
     let (options, chosen): (Vec<String>, usize) = if beside {
         (
-            vec!["Plan and notes".to_owned(), recordings],
+            vec![
+                if expanded {
+                    "Outline and notes"
+                } else {
+                    "Plan and notes"
+                }
+                .to_owned(),
+                recordings,
+            ],
             usize::from(shown == Shown::Recordings),
         )
     } else {
@@ -154,12 +166,38 @@ pub(super) fn render(
                 (false, 1) => 1,
                 _ => 2,
             };
+            if tab == 0 && matches!(root.pages.sessions.planner.pane, Pane::Previous(_)) {
+                root.pages.sessions.planner.pane = Pane::Plan;
+            }
             root.app.sessions.gv_set_tab(tab);
         },
     ));
+    let previous = match root.pages.sessions.planner.pane {
+        Pane::Previous(owner)
+            if owner == note.id
+                && shown != Shown::Recordings
+                && !conflict
+                && last_time.is_some() =>
+        {
+            root.app.sessions.gv_previous_body()
+        }
+        _ => None,
+    };
+    let spare = width - edge - super::note::splitter_gutter() - L;
+    let right_plan = expanded
+        && spare
+            >= if editing_group_here {
+                LIST_MEASURE
+            } else {
+                PLAN_WIDTH
+            };
+    // An expanded outline can displace the plan. Only omit it from Read when
+    // the same plan is actually visible in another column.
+    let plan_visible =
+        shown == Shown::Plan && beside && previous.is_none() && (!expanded || right_plan);
     let offers_read = (shown == Shown::Note || (shown == Shown::Plan && beside))
         && with_plan(root, |sessions, _, _, plan| {
-            sessions.gv_offers_read(plan, index.as_deref(), beside)
+            sessions.gv_offers_read(plan, index.as_deref(), plan_visible)
         })
         .unwrap_or(false);
     let read = offers_read.then(|| {
@@ -176,34 +214,102 @@ pub(super) fn render(
                 cx.notify();
             }))
     });
-    root.pages.sessions.note.read_toggle = offers_read.then_some(beside);
+    root.pages.sessions.note.read_toggle = offers_read.then_some(plan_visible);
     let narrow_details = title_on_own_line.then(|| details(root, cx));
     let tab_row = (!conflict).then(|| {
-        kit::h_flex()
+        kit::wrapping_row()
             .gap(S)
             .child(div().flex_1().child(tabs))
+            .child(
+                kit::IconButton::new("planner-toggle", icons::OUTLINE, "Scene outline")
+                    .toggled(expanded)
+                    .on_click(kit::clicked(cx, move |root| {
+                        root.pages.sessions.planner.pane =
+                            if expanded { Pane::Plan } else { Pane::Outline };
+                        root.app.sessions.gv_set_tab(if expanded { 0 } else { 1 });
+                    })),
+            )
             .children(read)
             .children(narrow_details)
     });
 
     // The body, and the footer that holds the page's messages.
-    let plan_footer = shown == Shown::Plan && !beside && !conflict;
+    let plan_footer = shown == Shown::Plan && !beside && !conflict && previous.is_none();
     let body = if conflict {
         super::note::conflict(root, window, cx)
+    } else if let Some(text) = previous {
+        let previous = kit::scroll::scroll_column(
+            "last-time-reader",
+            kit::markdown::Markdown::new("last-time-text", text).on_note(kit::on_edit(
+                cx,
+                |root, to: &crate::lookup::card::Destination| {
+                    root.app.sessions.gv_open_destination(to)
+                },
+            )),
+        );
+        let left = if width >= TWO_COLUMNS_FROM {
+            kit::flex_row()
+        } else {
+            kit::v_flex()
+        };
+        left.size_full()
+            .gap(L)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(super::note::render(root, plan_visible, window, cx)),
+            )
+            .child(div().flex_1().min_w_0().min_h_0().child(previous))
+            .into_any_element()
     } else {
         match shown {
             Shown::Plan if beside => {
-                let plan_focus = super::note::plan_focus(root, cx);
-                let plan = div()
-                    .size_full()
-                    .track_focus(&plan_focus)
-                    .child(super::plan::render(root, false, window, cx));
-                let note = super::note::render(root, beside, window, cx);
+                // Wherever the plan fits, it has one focus owner and one set of controls.
+                let plan_column =
+                    |root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>| {
+                        let focus = super::note::plan_focus(root, cx);
+                        div()
+                            .size_full()
+                            .track_focus(&focus)
+                            .child(super::plan::render(root, false, window, cx))
+                    };
+                let left = if expanded {
+                    super::planner::outline(root, cx)
+                } else {
+                    let outline = (window.viewport_size().height >= px(960.)
+                        && !editing_group_here)
+                        .then(|| {
+                            div()
+                                .h(window.viewport_size().height * 0.24)
+                                .pb(S)
+                                .child(super::planner::outline(root, cx))
+                        });
+                    kit::v_flex()
+                        .size_full()
+                        .children(outline)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .child(plan_column(root, window, cx)),
+                        )
+                        .into_any_element()
+                };
+                let note = super::note::render(root, plan_visible, window, cx);
+                let right = right_plan.then(|| {
+                    div()
+                        .pl(L)
+                        .h_full()
+                        .w(spare.min(PLAN_MAX_WIDTH) + L)
+                        .child(plan_column(root, window, cx))
+                });
                 // The plan has its own width; the DM drags the note's edge into the room beside
                 // it.
                 kit::flex_row()
                     .size_full()
-                    .child(div().w(plan_width).flex_none().h_full().child(plan))
+                    .child(div().w(plan_width).flex_none().h_full().child(left))
                     .child(div().w(L).flex_none())
                     .child(
                         super::note::column().render(
@@ -216,6 +322,7 @@ pub(super) fn render(
                             cx,
                         ),
                     )
+                    .children(right)
                     .into_any_element()
             }
             Shown::Plan => {
@@ -226,10 +333,25 @@ pub(super) fn render(
                     .child(super::plan::render(root, true, window, cx))
                     .into_any_element()
             }
-            Shown::Note => super::note::render(root, beside, window, cx),
+            Shown::Note if expanded => kit::v_flex()
+                .size_full()
+                .child(
+                    div()
+                        .h(window.viewport_size().height * 0.23)
+                        .child(super::planner::outline(root, cx)),
+                )
+                .child(div().flex_1().min_h_0().child(super::note::render(
+                    root,
+                    plan_visible,
+                    window,
+                    cx,
+                )))
+                .into_any_element(),
+            Shown::Note => super::note::render(root, plan_visible, window, cx),
             Shown::Recordings => super::recordings::render(root, window, cx),
         }
     };
+
     let footer_lines = if plan_footer {
         Vec::new()
     } else {
@@ -291,7 +413,7 @@ fn details(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
                 let noun = if words == 1 { "word" } else { "words" };
                 let menu = kit::MenuButton::icon(
                     "session-outline",
-                    kit::IconButton::new("session-outline-button", icons::OUTLINE, "Outline")
+                    kit::IconButton::new("session-outline-button", icons::DOCUMENT, "Outline")
                         .hint("Outline and word count"),
                 )
                 .heading(format!(
@@ -444,6 +566,24 @@ fn last_time(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyEle
         sessions.gv_last_time(book, plan)
     })??;
     let id = last.id;
+    let owner = root.app.sessions.gv_selected()?;
+    let opened = matches!(&root.pages.sessions.planner.pane,Pane::Previous(id) if *id==owner);
+    let beside = kit::IconButton::new(
+        "last-beside",
+        icons::DOCUMENT,
+        "Read last time beside this note",
+    )
+    .toggled(opened)
+    .on_click(kit::clicked(cx, move |root| {
+        root.pages.sessions.planner.pane = if opened {
+            Pane::Plan
+        } else {
+            Pane::Previous(owner)
+        };
+        if !opened {
+            root.app.sessions.gv_set_tab(1);
+        }
+    }));
     let link = kit::Link::new("last-time-link", last.label.clone())
         .wrap()
         .hint(last.full.clone())
@@ -477,6 +617,7 @@ fn last_time(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyEle
         kit::h_flex()
             .gap(XS)
             .min_w_0()
+            .child(beside)
             .child(kit::secondary_text("Last time:").flex_none())
             .child(div().flex_none().child(link))
             .children(preview)

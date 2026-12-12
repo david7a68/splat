@@ -703,7 +703,7 @@ pub(super) fn render(
     key: &TileKey,
     tile: &Tile,
     rect: Rect,
-    (number, has_lookup): (usize, bool),
+    (number, has_lookup, swaps): (usize, bool, Option<std::rc::Rc<crate::screen::ShownGrid>>),
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
@@ -794,7 +794,14 @@ pub(super) fn render(
     let mut controls = Vec::new();
     let view = if arranging {
         View {
-            actions: super::arrange::tile_actions(key, &title, active.as_ref(), cx),
+            actions: super::arrange::tile_actions(
+                swaps,
+                revision,
+                key,
+                &title,
+                active.as_ref(),
+                cx,
+            ),
             warning: None,
             body: Body::Content(super::arrange::stand_in(
                 key,
@@ -821,7 +828,7 @@ pub(super) fn render(
                 } else {
                     (title_room
                         - title_width
-                        - (theme::MIN_TARGET + XS) * reserved as f32
+                        - (Density::Read.control() + S) * reserved as f32
                         - settings_room
                         - S)
                         .max(px(0.0))

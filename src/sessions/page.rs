@@ -88,6 +88,8 @@ mod kept;
 mod plan;
 #[path = "plan_order.rs"]
 mod plan_order;
+#[path = "threads.rs"]
+pub mod threads;
 pub use plan::{FIGHT_SEARCH_FROM, RoadFight};
 pub use plan_order::{Mover, PlanMove, RowId, RowOrder};
 
@@ -388,6 +390,7 @@ impl Plan<'_> {
 
 /// What the previous session left, for the top of this one.
 struct LastTime {
+    body: std::sync::Arc<str>,
     id: Uuid,
     label: String,
     what_happened: Option<String>,
@@ -693,6 +696,7 @@ struct Live {
 struct PlayedInputs {
     notes: crate::design::memo::Revision,
     events_to: Option<Option<Uuid>>,
+    explicit_play: Option<Uuid>,
     run_open: bool,
     live: bool,
 }
@@ -993,6 +997,7 @@ pub struct Sessions {
     last_time: Option<(Uuid, Option<LastTime>)>,
     /// The results of carry-over acts, by the session each changed.
     carries: carry::Carries,
+    threads: threads::State,
     /// The listed notes. Every change gives a new revision, so what is worked out from them
     /// (the session being played) is kept until they change.
     notes: crate::design::memo::Revised<Vec<Note>>,
@@ -1034,6 +1039,7 @@ pub struct Sessions {
     templates_list_only: bool,
     /// Where new events and runs go, if the DM chose. Otherwise the newest session.
     events_to: Option<Option<Uuid>>,
+    explicit_play: Option<Uuid>,
     /// The session chosen when the app last closed, until its campaign opens.
     pub restored_session: Option<(Uuid, Option<Uuid>)>,
     /// The Add menus' lists, kept for the read of the fights they are (`plan::AddNames`).
@@ -2432,8 +2438,10 @@ impl Sessions {
         // Row 123: a journey's acts, results and plan line are the campaign's: the change ends
         // them here, as it happens.
         self.travel = plan::Travel::default();
+        self.threads = threads::State::default();
         // A saved recording's result is its campaign's: the change ends it, not only hides it.
         self.saved = design::Results::new();
+        self.explicit_play = None;
         self.campaign = active.cloned();
         self.folder_error = None;
         match active {
@@ -2816,6 +2824,7 @@ impl Sessions {
         let inputs = PlayedInputs {
             notes: self.notes.revision(),
             events_to: self.events_to,
+            explicit_play: self.explicit_play,
             run_open: self.run_open,
             live: self.live.is_some(),
         };
@@ -2831,7 +2840,8 @@ impl Sessions {
         let note = current.and_then(|current| self.notes.iter().find(|note| note.id == current));
         let tonight = note.is_some_and(|note| note.date.as_str() >= today.as_str());
         let dated = note.and_then(|note| dated_before_today(note, &today));
-        let played = if !(self.run_open || self.live.is_some() || tonight) {
+        let explicit = current.is_some() && self.explicit_play == current;
+        let played = if !(self.run_open || self.live.is_some() || tonight || explicit) {
             Played::No
         } else {
             current.map_or(Played::NoNote, Played::Session)
@@ -2991,6 +3001,9 @@ impl Sessions {
 
     /// The DM chose where new events and runs go.
     pub fn set_current(&mut self, session: Option<Uuid>) {
+        if self.explicit_play != session {
+            self.explicit_play = None;
+        }
         self.events_to = Some(session);
         if self.notes_open && session != self.selected {
             self.notes_open = false;
@@ -4804,8 +4817,10 @@ impl Sessions {
                 template,
             },
         )?;
-        // Whatever was chosen before, a new session is the one being played now.
-        self.events_to = None;
+        // Starting a draft during explicit play must not redirect notes, runs or events.
+        if self.explicit_play.is_none() {
+            self.events_to = None;
+        }
         Ok(note.id)
     }
 
@@ -5205,6 +5220,7 @@ impl Sessions {
                         _ => carry::processed_recap(self.folder.as_deref()?, note.id),
                     });
                 LastTime {
+                    body: body.into(),
                     id: note.id,
                     label,
                     what_happened,

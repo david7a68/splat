@@ -3,6 +3,18 @@
 //! revision (`NoteBody::headings`).
 use std::ops::Range;
 
+/// The caret of a final Obsidian block ID. When editing just the words, leave
+/// the ID on its block so links to `[[Note#^id]]` still land.
+pub fn block_id_start(line: &str) -> Option<usize> {
+    let text = line.trim_end();
+    let at = text.rfind('^')?;
+    let id = &text[at + 1..];
+    ((at == 0 || text[..at].ends_with([' ', '\t']))
+        && !id.is_empty()
+        && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
+    .then_some(at)
+}
+
 /// A heading line's level and its text, with the marks and the blanks around it removed:
 /// `## What happened `, `### What happened` and `## What happened ##` give `What happened`.
 /// `None` for a line that is not a heading.

@@ -2744,6 +2744,42 @@ fn entry_tile_links_open_in_lookup() {
     );
     assert_eq!(shell.lookup_entry_name().as_deref(), Some("Verori"));
     shell.capture("screen-entries-links__01-panel__1920x1080");
+    let same = serde_json::json!({"version":2,"grids":[{"id":"table","name":"Table","tiles":[
+        {"id":"pins","col":0,"row":0,"cols":6,"rows":8,"tabs":[
+            {"id":"setting","kind":"entry","pin":pins[0]},
+            {"id":"lookup","kind":"lookup"}]},
+        {"id":"other","col":6,"row":0,"cols":6,"rows":8,"tabs":[{"id":"due","kind":"due"}]}
+    ]}]});
+    write_screen(&mut shell, &same.to_string());
+    shell.expect_index();
+    shell.click("tab Setting");
+    let link = link_at(&mut shell);
+    shell.click_at(link);
+    assert_eq!(tab_shown(&mut shell).as_deref(), Some("Lookup"));
+    shell.click("id:lookup-tile-back");
+    assert_eq!(
+        tab_shown(&mut shell).as_deref(),
+        Some("Setting"),
+        "Back returns to the source tab"
+    );
+    shell.click("tab Lookup");
+    let to = tile(&mut shell, "Due").center();
+    let pin = shell.scroll_into_view("Pin to DM screen");
+    shell.drag(pin, to);
+    shell.settle();
+    shell.expect_bounds(
+        "Tab actions for Verori",
+        "dropping on the centre selects the added tab",
+    );
+    let held = path.read().unwrap();
+    shell.click("Pin to DM screen");
+    shell.click("Add tab to Due");
+    shell.click("Pin here");
+    assert_eq!(
+        path.read().unwrap(),
+        held,
+        "selecting an existing pin writes nothing"
+    );
 }
 
 /// Tabs that do not fit at a narrow span scroll sideways: `›` while there is more after, `‹`
@@ -7908,5 +7944,85 @@ fn the_plan_rest_for_the_played_session_is_the_partys() {
             rest_events(&mut shell).is_empty(),
             "Undo takes it off the Timeline"
         );
+    }
+}
+
+#[test]
+fn placement_map_checks_the_preview_and_undo_keeps_other_tabs() {
+    const FILE: &str = r#"{"version":2,"grids":[{"id":"table","name":"Table","tiles":[
+        {"id":"left","col":0,"row":0,"cols":6,"rows":6,"tabs":[{"id":"party","kind":"party"}]},
+        {"id":"right","col":6,"row":0,"cols":6,"rows":6,"tabs":[{"id":"due","kind":"due"},{"id":"run","kind":"run"}]}
+    ]},{"id":"other","name":"Table","tiles":[]}]}"#;
+    for window in SIZES {
+        let mut shell = playing_screen(&sized("map", window), window, FILE);
+        let open = |shell: &mut Shell| {
+            shell.update(|root, window, cx| {
+                super::placement::open(
+                    root,
+                    crate::screen::Kind::Section(crate::screen::Section::this_session("Market")),
+                    window,
+                    cx,
+                )
+            });
+            shell.settle();
+        };
+        let path = shell.read_app(|app| app.screen.file().unwrap());
+        open(&mut shell);
+        shell.click("id:pin-grid");
+        shell.press("down enter");
+        assert!(
+            shell.has_text(|text| text.starts_with("New tile ·")),
+            "the second grid can share the first grid’s name"
+        );
+        shell.press("escape");
+        open(&mut shell);
+        shell.press("pagedown");
+        assert!(
+            shell.has_text(|text| text.starts_with("Split left · Party")),
+            "Page Down steps through every destination in order"
+        );
+        shell.press("pageup");
+        assert!(shell.has_text(|text| text.starts_with("Add tab · Party")));
+        shell.press("right");
+        shell.capture(&format!("screen-map__01-split__{}", dims(window)));
+        shell.press("escape");
+        assert_eq!(
+            path.read_to_string().unwrap(),
+            FILE,
+            "cancelling a split wrote nothing"
+        );
+        open(&mut shell);
+        shell.press("right enter");
+        assert_eq!(
+            place_of(&mut shell, "left").unwrap().span().cols,
+            3,
+            "the arrow chose a split"
+        );
+        shell.click("tab Fight");
+        shell.click("Undo pin “Market”");
+        assert_eq!(
+            path.read_to_string().unwrap(),
+            FILE,
+            "split and pin undo restores exact bytes"
+        );
+        shell.expect_bounds("Tab actions for Fight", "the other tile kept its selection");
+        open(&mut shell);
+        let outside = FILE.replace("Table", "Elsewhere");
+        write_screen(&mut shell, &outside);
+        shell.press("right enter");
+        assert_eq!(
+            path.read_to_string().unwrap(),
+            outside,
+            "a stale map cannot edit the new layout"
+        );
+        shell.press("escape");
+        shell.click("Arrange");
+        shell.click("Swap “Party” with another tile");
+        shell.capture(&format!("screen-map__02-swap__{}", dims(window)));
+        shell.click("Swap with Due");
+        assert_eq!(place_of(&mut shell, "left").unwrap().col(), 6);
+        assert_eq!(place_of(&mut shell, "right").unwrap().col(), 0);
+        shell.click("Undo move “Party”");
+        assert_eq!(path.read_to_string().unwrap(), outside);
     }
 }

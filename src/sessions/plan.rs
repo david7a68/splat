@@ -1736,7 +1736,7 @@ struct Watched {
 /// Where a note's words come from for Timeline: the open draft (its revision), or the file as
 /// the last disk check read it (its generation).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NoteSource {
+pub(super) enum NoteSource {
     Draft(u64),
     Disk(u64),
 }
@@ -2553,7 +2553,7 @@ impl Sessions {
 
     /// Row 123, review 3, point 2: the draft open for `note`, found by its session, wherever its
     /// file is now.
-    fn session_draft(&mut self, note: Uuid) -> Option<&mut crate::sessions::Draft> {
+    pub(super) fn session_draft(&mut self, note: Uuid) -> Option<&mut crate::sessions::Draft> {
         if self.selected == Some(note) {
             self.draft.as_mut()
         } else {
@@ -2564,7 +2564,7 @@ impl Sessions {
     /// Row 123, review 3, point 3: read a note that no draft holds from its file again, for the
     /// offer, and in the folder's read for its links. Words a dropped draft held are never taken
     /// for saved ones.
-    fn read_note_again(&mut self, note: Uuid, path: &Path) {
+    pub(super) fn read_note_again(&mut self, note: Uuid, path: &Path) {
         self.read_file_again(path);
         let body = std::fs::read_to_string(path)
             .ok()
@@ -2575,7 +2575,7 @@ impl Sessions {
     /// Row 123, point 2: where `note`'s words come from now. A note the open draft holds is the
     /// draft's; any other is read once at each disk check (`poll`, every `CHECK_DISK_EVERY`),
     /// and its generation changes only when its words do, whatever the file's time says.
-    fn note_source(&mut self, note: Uuid, path: &Path) -> NoteSource {
+    pub(super) fn note_source(&mut self, note: Uuid, path: &Path) -> NoteSource {
         if let Some(draft) = self.session_draft(note) {
             return NoteSource::Draft(draft.revision());
         }
@@ -2595,6 +2595,17 @@ impl Sessions {
             return NoteSource::Disk(watched.generation);
         }
         NoteSource::Disk(0)
+    }
+
+    pub(super) fn source_words(&self, note: Uuid, source: NoteSource) -> Option<&str> {
+        match source {
+            NoteSource::Draft(_) => self.draft.as_ref().map(|draft| draft.body.as_str()),
+            NoteSource::Disk(_) => self
+                .travel
+                .watched
+                .get(&note)
+                .and_then(|watched| watched.body.as_deref()),
+        }
     }
 
     fn see_words(&mut self, note: Uuid, path: &Path, body: Option<String>) {
@@ -2830,14 +2841,7 @@ impl Sessions {
         {
             return Arc::clone(plan);
         }
-        let body = match source {
-            NoteSource::Draft(_) => self.draft.as_ref().map(|draft| draft.body.as_str()),
-            NoteSource::Disk(_) => self
-                .travel
-                .watched
-                .get(&note)
-                .and_then(|watched| watched.body.as_deref()),
-        };
+        let body = self.source_words(note, source);
         let plan = Arc::new(body.map_or_else(JourneyPlan::default, |body| {
             JourneyPlan::read(
                 body,

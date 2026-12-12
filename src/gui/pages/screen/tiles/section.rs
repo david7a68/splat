@@ -1014,6 +1014,7 @@ pub(super) fn view(
             let scroll = scroll_for(root, &room.key, NoteId::Read(id), &section.heading, cx);
             // In a tile the tile's title rule is the only rule across it, and a table runs to the
             // text width (docs/design-system.md, The tile).
+            let origin = room.key.clone();
             let text = kit::markdown::Markdown::new(element(&room.key, "text"), text)
                 .spelling(Default::default())
                 .wide_tables()
@@ -1026,8 +1027,12 @@ pub(super) fn view(
                     root,
                     &room.key,
                     cx,
-                    move |root: &mut SplatRoot, to: &crate::lookup::card::Destination, _, cx| {
+                    move |root: &mut SplatRoot,
+                          to: &crate::lookup::card::Destination,
+                          window,
+                          cx| {
                         root.app.lookup.open_destination(to);
+                        super::super::lookup_for_link(root, &origin, window, cx);
                         root.ctx.request_repaint();
                         cx.notify();
                     },
@@ -1085,6 +1090,7 @@ fn editing(
         NoteDraft::Session(_) => None,
     };
     let from = note_file.clone();
+    let origin = room.key.clone();
     let mut editor = kit::NoteEditor::new(
         element(&room.key, "note"),
         snapshot,
@@ -1106,10 +1112,11 @@ fn editing(
         root,
         &room.key,
         cx,
-        move |root: &mut SplatRoot, note: &str, _, cx| {
+        move |root: &mut SplatRoot, note: &str, window, cx| {
             root.app
                 .lookup
                 .open_note_link(note, from.as_ref(), &root.ctx);
+            super::super::lookup_for_link(root, &origin, window, cx);
             cx.notify();
         },
     ))

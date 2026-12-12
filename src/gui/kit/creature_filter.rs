@@ -262,7 +262,7 @@ fn menu(
     }
     // The open facts, in the order they opened.
     let opened = open_facts(id, cx);
-    let mut rows = v_flex().w(MENU_WIDTH);
+    let mut rows = v_flex().w(MENU_WIDTH).max_w_full();
     for facet in Facet::ALL.into_iter().filter(|facet| facts.contains(facet)) {
         let Some(values) = choices.get(&facet) else {
             continue;

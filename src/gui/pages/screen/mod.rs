@@ -19,7 +19,9 @@ use std::collections::HashMap;
 
 mod arrange;
 mod band;
+mod grid_search;
 mod keys;
+pub(crate) mod placement;
 pub(crate) use keys::{key_down, save_key};
 mod settings;
 mod tabs;
@@ -82,6 +84,11 @@ impl Loaded {
 /// own: the root takes its keys wherever the keyboard is (`keys::key_down`).
 #[derive(Default)]
 pub struct State {
+    placement: Option<placement::Picker>,
+    pin_origin: Option<(crate::Page, crate::design::memo::Revision)>,
+    drag: Option<placement::Drag>,
+    grid_search: Option<grid_search::GridSearch>,
+    lookup_return: Option<(TabKey, Option<uuid::Uuid>)>,
     pub(crate) loaded: Option<Loaded>,
     /// The grid's scroll.
     pub(crate) grid_scroll: ScrollHandle,
@@ -463,6 +470,15 @@ fn select_tab(
     let Some(campaign) = root.app.campaigns.active_id() else {
         return;
     };
+    if root
+        .pages
+        .screen
+        .lookup_return
+        .as_ref()
+        .is_some_and(|(from, _)| from.tile_key() == key)
+    {
+        root.pages.screen.lookup_return = None;
+    }
     let old = root
         .pages
         .screen
@@ -571,6 +587,54 @@ pub(crate) fn take_escape(root: &mut SplatRoot, window: &mut Window, cx: &mut gp
         .any(|(key, _)| tiles::entries::take_escape(root, &key, window, cx))
 }
 
+/// A link that reveals Lookup in the same box owns one return to its source tab.
+pub(crate) fn can_return(root: &SplatRoot) -> bool {
+    root.app.page == crate::Page::Screen
+        && root
+            .pages
+            .screen
+            .lookup_return
+            .as_ref()
+            .is_some_and(|(key, at)| {
+                root.app.campaigns.active_id().is_some_and(|id| {
+                    root.app.screen.screen().is_ok_and(|screen| {
+                        &screen.grids()[root.app.screen_kept.shown(id, screen)].id == key.grid()
+                    })
+                }) && root.app.lookup.current_id() == *at
+                    && root.app.screen.tab(key).is_some()
+                    && current_tab(root, key.tile_key()).is_some_and(|tab| {
+                        root.app
+                            .screen
+                            .tab(&tab)
+                            .is_some_and(|tab| tab.kind().is_lookup())
+                    })
+            })
+}
+
+pub(crate) fn return_to_tab(root: &mut SplatRoot, window: &mut Window, cx: &mut gpui::App) -> bool {
+    if !can_return(root) {
+        return false;
+    }
+    let (key, _) = root.pages.screen.lookup_return.take().unwrap();
+    tabs::choose(root, &key, window, cx)
+}
+
+pub(super) fn lookup_for_link(
+    root: &mut SplatRoot,
+    from: &TabKey,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    if let Some(View::Grid(grid)) = view(root)
+        && let Some(key) = grid.lookup_tab()
+        && key.tile_key() == from.tile_key()
+        && tabs::choose(root, &key, window, cx)
+    {
+        root.pages.screen.lookup_return = Some((from.clone(), root.app.lookup.current_id()));
+        root.app.lookup.take_keyboard();
+    }
+}
+
 /// What the page leaves Lookup now (`SplatRoot::place_lookup`): the grid drawn has the Lookup
 /// tile, in Play (Lookup is drawn there) or in Arrange (Lookup is drawn nowhere and its keys do
 /// nothing), else the side panel. It reads the page's one [`View`] and its mode at this event,
@@ -659,6 +723,11 @@ pub(crate) fn render(
         .flex()
         .flex_col()
         .size_full()
+        .children(
+            (!arranging)
+                .then(|| super::sessions::planner::play_bar(root, window, cx))
+                .flatten(),
+        )
         .child(div().flex_1().min_h_0().child(body))
         .children(results)
         .children(band)
@@ -769,7 +838,7 @@ fn not_played(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) ->
 const ARRANGE_WAITS_FOR_FILE: &str = "Fix DM screen.json to arrange tiles.";
 
 /// When the DM screen shows a session, after the page's purpose (`Page::purpose`).
-pub(crate) const NOT_PLAYED_RULE: &str = "It shows the session you play. A session plays \
+pub(crate) const NOT_PLAYED_RULE: &str = "Choose Play session on the Session page. A session also plays \
     while a fight is open, a recording is live, or its note is dated today or later.";
 
 /// `DM screen.json` cannot be read: in the empty state's place, what is wrong and where in plain
@@ -972,6 +1041,21 @@ fn tracker_result(
     )
 }
 
+/// Show the layout result where the DM pinned the reference. The layout
+/// owns the Undo. Leaving that page takes its result back to the DM screen.
+pub(crate) fn pin_footer(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let (page, revision) = root.pages.screen.pin_origin?;
+    if root.app.page != page || revision != root.app.screen.revision() {
+        root.pages.screen.pin_origin = None;
+        return None;
+    }
+    footer(root, Vec::new(), window, cx).map(|lines| div().px(L).child(lines).into_any_element())
+}
+
 /// The shared result area under the grid, with each data owner's own Undo.
 fn footer(
     root: &mut SplatRoot,
@@ -1010,7 +1094,9 @@ fn footer(
         &page_scope(),
         lines,
         kit::messages::handler(cx, |root, press, window, cx| {
-            if root.app.page == crate::Page::Screen
+            if (root.app.page == crate::Page::Screen
+                || root.pages.screen.pin_origin
+                    == Some((root.app.page, root.app.screen.revision())))
                 && let Some(ticket) = press.ticket
             {
                 match press.id {
@@ -1053,6 +1139,7 @@ fn grid(
     let arranging = root.pages.screen.mode.last().arranging();
     let row_height = screen::settings(&root.app.screen_kept).row_height.px();
     let gap = f32::from(L);
+    let shown = std::rc::Rc::new(shown);
     let order = shown.tiles();
     let (laid, height) = screen::lay(
         order
@@ -1079,8 +1166,17 @@ fn grid(
     let mut tiles = Vec::with_capacity(laid.len());
     let mut tab_results = Vec::new();
     let has_lookup = shown.grid.has_lookup();
+    let swaps = arranging.then(|| shown.clone());
     for (number, ((key, tile), rect)) in laid.into_iter().enumerate() {
-        let drawn = tile::render(root, key, tile, rect, (number + 1, has_lookup), window, cx);
+        let drawn = tile::render(
+            root,
+            key,
+            tile,
+            rect,
+            (number + 1, has_lookup, swaps.clone()),
+            window,
+            cx,
+        );
         if let Some(selected) = selected(root, key, tile) {
             let tab = selected.tab();
             tab_results.extend(tile::result_lines_at(
@@ -1154,6 +1250,11 @@ fn grid(
             .h(px(height))
             .children(tiles)
             .into_any_element()
+    };
+    let content = if !arranging && !stacked {
+        placement::drop_area(root, &shown, content, height.max(row_height), window, cx)
+    } else {
+        content
     };
     let handle = root.pages.screen.grid_scroll.clone();
     // The scroll reaches `XS` past the grid's left and top edges, and the grid keeps its place:

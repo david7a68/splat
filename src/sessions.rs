@@ -1647,6 +1647,28 @@ pub struct TaskLine {
     pub words: String,
 }
 
+/// The words of the unchecked task at the caret. Keep the task marker and all
+/// surrounding whitespace in the session, so carry-over and completion still work.
+pub fn thread_at(body: &str, found: &Headings, caret: usize) -> Option<std::ops::Range<usize>> {
+    let before = body.get(..caret)?;
+    let start = before.rfind('\n').map_or(0, |p| p + 1);
+    let line = body[start..].lines().next()?;
+    let (false, words) = task_parts(line)? else {
+        return None;
+    };
+    let block = found.blocks(body, start..start + line.len()).next()?;
+    if !matches!(block.kind, Kind::Words(_))
+        || line.contains("%%")
+        || splat_content_ui::note_editor::comments::Commented::of(body).holds(start)
+    {
+        return None;
+    }
+    let at = start + line.trim_end().len() - words.len();
+    let end = splat_content_ui::note_draft::headings::block_id_start(words).unwrap_or(words.len());
+    let len = words[..end].trim_end().len();
+    (len > 0).then_some(at..at + len)
+}
+
 /// A line's box and words, when it is a task line that starts at the line's start.
 fn task_parts(line: &str) -> Option<(bool, &str)> {
     let rest = line

@@ -30,6 +30,8 @@ pub mod related;
 mod rename_file;
 #[path = "world/repair.rs"]
 pub mod repair;
+#[path = "world/stories.rs"]
+pub mod stories;
 #[path = "world/texts.rs"]
 pub mod texts;
 
@@ -380,11 +382,7 @@ pub(crate) fn plain_note(
             (stem, role)
         }
     };
-    let path = path
-        .strip_prefix(root)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .replace('\\', "/");
+    let path = indexed_path(root, path);
     let properties = front.filter(|_| role == Role::World).map(|front| {
         let previous = before.and_then(|index| index.plain_properties(&path));
         properties::Cached::read(front, previous)
@@ -396,6 +394,15 @@ pub(crate) fn plain_note(
         body: body.to_owned(),
         properties,
     })
+}
+
+/// The key a World reader or index uses for a note. Sessions outside the
+/// campaign folder keep their absolute path.
+pub fn indexed_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
 }
 
 pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
@@ -562,6 +569,34 @@ fn outside_code_at(body: &str, mut plain: impl FnMut(&str, usize, &mut String)) 
         }
     }
     output
+}
+
+/// Wiki links as the reader sees them, with their byte offset and embed flag.
+/// Code examples and comments must never create a connection or a prompt.
+pub fn visible_links(text: &str) -> impl Iterator<Item = (usize, bool, String)> + '_ {
+    let comments = crate::note_editor::comments::Commented::of(text);
+    text.contains("[[")
+        .then(|| crate::note_editor::parse(text))
+        .into_iter()
+        .flatten()
+        .filter_map(move |(event, range)| {
+            let embed = match event {
+                Event::Start(Tag::Link {
+                    link_type: LinkType::WikiLink { .. },
+                    ..
+                }) => false,
+                Event::Start(Tag::Image {
+                    link_type: LinkType::WikiLink { .. },
+                    ..
+                }) => true,
+                _ => return None,
+            };
+            if comments.holds(range.start) {
+                return None;
+            }
+            let (_, _, target, _) = each_link(&text[range.clone()]).into_iter().next()?;
+            Some((range.start, embed, target))
+        })
 }
 
 /// Every `[[link]]` in a text, as (is an embed, target, words).
@@ -1275,6 +1310,7 @@ impl From<String> for WorldType {
 impl WorldType {
     /// A note with no type: it keeps no front matter.
     pub const NONE: Self = Self(std::borrow::Cow::Borrowed(""));
+    pub const STORYLINE: Self = Self(std::borrow::Cow::Borrowed("storyline"));
     pub const NPC: Self = Self(std::borrow::Cow::Borrowed("npc"));
     pub const LOCATION: Self = Self(std::borrow::Cow::Borrowed("location"));
 
@@ -1343,6 +1379,8 @@ fn entry_fields(id: Uuid, name: &str, kind: &WorldType) -> Vec<(&'static str, Va
     ];
     if *kind == WorldType::NPC {
         fields.push(("splat_status", "alive".into()));
+    } else if *kind == WorldType::STORYLINE {
+        fields.push(("splat_status", "lead".into()));
     }
     fields
 }
@@ -1365,7 +1403,11 @@ fn typed_text(
         return Ok(format!(
             "{}\n{}",
             frontmatter(id, name, kind)?,
-            new_body(name)
+            if *kind == WorldType::STORYLINE {
+                format!("{}{}", new_body(name), stories::TEMPLATE)
+            } else {
+                new_body(name)
+            }
         ));
     };
     let stamp = crate::hermetic::local_stamp();
@@ -1406,6 +1448,7 @@ pub fn create_entry(campaign: &Campaign, name: &str, kind: &WorldType) -> Result
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LinkProblem {
     PlaceNotFound,
+    HomeNotFound,
     /// The place link matches this many notes, and waits for the DM to choose one.
     PlaceMatches(usize),
     StatBlockNotFound,
@@ -1417,6 +1460,7 @@ pub enum LinkProblem {
 impl std::fmt::Display for LinkProblem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::HomeNotFound => f.write_str("Home base not found"),
             Self::PlaceNotFound => f.write_str("Place not found"),
             Self::PlaceMatches(count) => write!(f, "Place has {count} matches"),
             Self::StatBlockNotFound => f.write_str("Stat block not found"),
@@ -1606,6 +1650,11 @@ pub fn broken_links(item: &Item, index: &ContentIndex) -> Vec<LinkProblem> {
             0 => LinkProblem::PlaceNotFound,
             count => LinkProblem::PlaceMatches(count),
         });
+    }
+    if reader_field(&item.entry, "home").is_some()
+        && index.world_target(&item.entry, "home").is_none()
+    {
+        problems.push(LinkProblem::HomeNotFound);
     }
     if index.in_place_loop(item.entry.id) {
         problems.push(LinkProblem::PlaceLoop);
@@ -1820,9 +1869,46 @@ pub fn planned_entry(campaign: &Campaign, name: &str, kind: &WorldType) -> Resul
     Ok(relative)
 }
 
-/// The new entry's identity, its path in the campaign and the bytes written.
+/// The proposed parent belongs to the creation form (or the held card), never to the selection.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct SuggestedPlace {
+    pub name: String,
+    link: Value,
+}
+
+impl SuggestedPlace {
+    pub fn of(index: &ContentIndex, id: Uuid) -> Option<Self> {
+        let at = index.position(id)?;
+        let entry = &index.items[at].entry;
+        let place = if world_type(entry) == WorldType::LOCATION {
+            at
+        } else {
+            index.place_of(id)?
+        };
+        let item = &index.items[place];
+        if !edit::editable(item, index) || index.in_place_loop(item.entry.id) {
+            return None;
+        }
+        let link = stored_link(&item.entry);
+        (index.world_value_target(&link) == Some(place)).then(|| Self {
+            name: index.shown_name(place),
+            link,
+        })
+    }
+}
+
 fn create_at(
     campaign: &Campaign,
+    name: &str,
+    kind: &WorldType,
+    details: &str,
+) -> Result<MadeNote, String> {
+    create_placed(campaign, None, name, kind, details)
+}
+
+pub fn create_placed(
+    campaign: &Campaign,
+    place: Option<&SuggestedPlace>,
     name: &str,
     kind: &WorldType,
     details: &str,
@@ -1835,9 +1921,19 @@ fn create_at(
     let mut text = if kind.is_none() {
         new_body(name)
     } else {
-        typed_text(campaign, id, name, kind)?
+        let text = typed_text(campaign, id, name, kind)?;
+        match place {
+            Some(place) => fields::patch(&text, "in", place.link.clone())?,
+            None => text,
+        }
     };
-    if !details.is_empty() {
+    if !details.is_empty() && *kind == WorldType::STORYLINE {
+        // The source task becomes the summary, ahead of the campaign's own sections.
+        let (_, body) = sessions::split_note(&text).ok_or("Cannot find the storyline’s text.")?;
+        let titled = body.trim_start_matches(['\r', '\n']);
+        let end = titled.find('\n').unwrap_or(titled.len());
+        text.insert_str(text.len() - titled.len() + end, &format!("\n\n{details}"));
+    } else if !details.is_empty() {
         text.push('\n');
         text.push_str(details);
     }
@@ -2029,6 +2125,7 @@ fn set_world_field(
 fn log_words(index: &ContentIndex, key: &str, before: Option<&Value>, after: &Value) -> String {
     let label = match key {
         "in" => "Place",
+        "home" => "Home base",
         "part_of" => "Part of",
         _ => "Status",
     };
@@ -2092,9 +2189,9 @@ fn set_value(
         });
     }
     let mut after = fields::patch(text, key, stored)?;
-    if let Some(stamp) = stamp.filter(|_| matches!(key, "in" | "part_of" | "status")) {
+    if let Some(stamp) = stamp.filter(|_| matches!(key, "in" | "home" | "part_of" | "status")) {
         let words = log_words(index, key, before.as_ref(), shown);
-        after = lines::add_log(&after, &format!("{stamp}: {words}"));
+        after = lines::add_log(&after, &format!("{stamp}: {words}"))?;
     }
     Ok(ValueSet {
         before,
@@ -2236,6 +2333,7 @@ pub struct Change {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ChangeKind {
     Place,
+    Home,
     PartOf,
     StatBlock,
     Status,
@@ -2254,6 +2352,7 @@ impl ChangeKind {
     fn of_key(key: &str) -> Self {
         match key {
             "in" => Self::Place,
+            "home" => Self::Home,
             "part_of" => Self::PartOf,
             "status" => Self::Status,
             _ => Self::StatBlock,
@@ -2267,6 +2366,7 @@ impl ChangeKind {
     /// (`Undo separate Rook copy.md`, FG5). `note` is the note's name, `file` its file's.
     fn undo_step(self, note: &str, file: &str) -> UndoStep {
         match self {
+            Self::Home => UndoStep::of(Verb::Change, "Home base"),
             Self::Place => UndoStep::of(Verb::Change, "Place"),
             Self::PartOf => UndoStep::of(Verb::Change, "Part of"),
             Self::Status => UndoStep::of(Verb::Change, "Status"),
@@ -3117,7 +3217,7 @@ impl ReaderStatus {
             // A duplicate note's read-only values have their own Status line.
             set
         } else {
-            set || status_unread(entry) || editing
+            set || status_unread(entry) || editing || stories::is_story(item)
         };
         if row { Self::Row } else { Self::KindLine }
     }
@@ -3492,9 +3592,18 @@ struct LogField {
     name: String,
     /// The words came from a done scene, so typing replaces them and Enter keeps them.
     select: bool,
-    /// The done scene's own session, which the Log line names: it came with the words, and
-    /// it stays with them.
-    scene_session: Option<SceneSession>,
+    source: LogSource,
+}
+
+/// A draft keeps its source until the DM clears the words or closes the composer.
+// Keep the existing draft values for a manual line (null) and a scene (id and link).
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+enum LogSource {
+    #[default]
+    Manual,
+    Scene(SceneSession),
+    Reminder(stories::Reminder),
 }
 
 /// The session a done scene's Log line names: the session's id, and the link to its note as
@@ -3553,6 +3662,7 @@ pub enum FooterAct {
     TextDiscard(Uuid),
     /// `Undo tick` of an open question: the World page's ticks.
     Untick,
+    UndoThread,
     /// `Edit in Obsidian` of the file the error names.
     OpenEditor(std::path::PathBuf),
 }
@@ -3863,13 +3973,10 @@ impl Reader {
     /// writes. A field a scene of another session opened names that session alone: today's
     /// day is not that session's day.
     pub(crate) fn line_stamp_of(&self, key: LogKey) -> Option<String> {
-        let scene = self
-            .held
-            .log_fields
-            .get(&key)
-            .and_then(|field| field.scene_session.as_ref());
-        match scene {
-            Some(scene) if self.played.as_ref() != Some(&scene.link) => Some(scene.link.clone()),
+        match self.held.log_fields.get(&key).map(|field| &field.source) {
+            Some(LogSource::Scene(scene)) if self.played.as_ref() != Some(&scene.link) => {
+                Some(scene.link.clone())
+            }
             _ => self.line_stamp(),
         }
     }
@@ -3884,15 +3991,12 @@ impl Reader {
         words: &str,
         session: Option<SceneSession>,
     ) {
-        let fresh = self
-            .held
-            .log_fields
-            .get(&(campaign, id))
-            .is_none_or(|field| field.field.words.trim().is_empty());
-        self.open_log(campaign, id, name, words);
-        if fresh && let Some(field) = self.held.log_fields.get_mut(&(campaign, id)) {
-            field.scene_session = session;
-        }
+        self.start_log(
+            (campaign, id),
+            name,
+            words,
+            session.map_or(LogSource::Manual, LogSource::Scene),
+        );
     }
 
     /// The session notes were listed again (a rename, say): each open field's scene session
@@ -3900,11 +4004,11 @@ impl Reader {
     pub fn relink_log_sessions(&mut self, link: impl Fn(Uuid) -> Option<String>) {
         let keys: Vec<LogKey> = self.held.log_fields.keys().copied().collect();
         for key in keys {
-            if let Some(scene) = self
+            if let Some(LogSource::Scene(scene)) = self
                 .held
                 .log_fields
                 .get_mut(&key)
-                .and_then(|field| field.scene_session.as_mut())
+                .map(|field| &mut field.source)
                 && let Some(now) = link(scene.id)
             {
                 scene.link = now;
@@ -3916,13 +4020,35 @@ impl Reader {
     /// header's do. The field starts with `words`, selected, unless the DM already typed words
     /// there.
     pub fn open_log(&mut self, campaign: Uuid, id: Uuid, name: &str, words: &str) {
-        let open = self.held.log_fields.open((campaign, id));
+        self.start_log((campaign, id), name, words, LogSource::Manual);
+    }
+
+    fn start_log(&mut self, key: LogKey, name: &str, words: &str, source: LogSource) {
+        let open = self.held.log_fields.open(key);
         open.field.focus = true;
         name.clone_into(&mut open.name);
         if open.field.words.trim().is_empty() {
+            open.source = source;
             words.clone_into(&mut open.field.words);
             open.select = !words.is_empty();
         }
+    }
+
+    /// Reuse the Log composer, including its draft, session stamp, protected write and Undo.
+    pub fn open_reminder(&mut self, campaign: Uuid, item: &Item, reminder: stories::Reminder) {
+        self.open_item(item);
+        let key = (campaign, item.entry.id);
+        if self
+            .held
+            .log_fields
+            .get(&key)
+            .is_some_and(|open| !open.field.words.trim().is_empty())
+        {
+            self.error =
+                Some("Finish or cancel the open Log line before recording a reminder.".into());
+            return;
+        }
+        self.start_log(key, &item.entry.name, "", LogSource::Reminder(reminder));
     }
 
     /// Offer the same short chooser to links opened outside the World page.
@@ -4120,6 +4246,7 @@ impl Reader {
         };
         let label = match key {
             "in" => "Place",
+            "home" => "Home base",
             "part_of" => "Part of",
             "status" => "Status",
             _ => "Stat block",
@@ -4251,7 +4378,15 @@ impl Reader {
                 campaign,
                 &item.entry.path,
                 Some(item.entry.id),
-                |before| Ok(lines::add_log(before, &line)),
+                |before| match self
+                    .held
+                    .log_fields
+                    .get(&(campaign.id, item.entry.id))
+                    .map(|field| &field.source)
+                {
+                    Some(LogSource::Reminder(reminder)) => reminder.record(before, &line),
+                    _ => lines::add_log(before, &line),
+                },
             )?;
             written.change(
                 campaign.id,
@@ -5146,16 +5281,17 @@ mod tests {
         ] {
             for (key, warning) in [
                 ("in", LinkProblem::PlaceNotFound),
+                ("home", LinkProblem::HomeNotFound),
                 ("creature", LinkProblem::StatBlockNotFound),
             ] {
                 let dir = tempfile::tempdir().unwrap();
                 let campaign = sample_campaign(dir.path());
                 let id = create_entry(&campaign, "Rook", &WorldType::NPC).unwrap();
                 let path = dir.path().join("NPCs/Rook.md");
-                let field = if key == "creature" {
-                    "splat_stat_block"
-                } else {
-                    "splat_in"
+                let field = match key {
+                    "creature" => "splat_stat_block",
+                    "home" => "splat_home",
+                    _ => "splat_in",
                 };
                 let file = fs::read_to_string(&path).unwrap().replacen(
                     "---\n",
@@ -5439,7 +5575,7 @@ mod tests {
     fn iter8_d2_compact_reader_warns_only_for_nonempty_unresolved_links() {
         let mut actual = Vec::new();
         let mut expected = Vec::new();
-        for key in ["splat_in", "splat_stat_block"] {
+        for key in ["splat_in", "splat_home", "splat_stat_block"] {
             for (value, warning) in [("''", false), ("'  '", false), ("'[[Nowhere]]'", true)] {
                 let dir = tempfile::tempdir().unwrap();
                 let campaign = sample_campaign(dir.path());
@@ -7584,6 +7720,28 @@ mod tests {
         assert_eq!(group.word, "Part of set to Harvest Cart.");
         assert_eq!(group.kind, ChangeKind::PartOf);
 
+        // A home base stays separate from the place and memberships, and has one checked Undo.
+        let home = change(
+            "home",
+            serde_yaml_ng::to_value(EntryRef::id(arena)).unwrap(),
+        );
+        assert_eq!(home.word, "Home base set to The Arena.");
+        assert!(
+            home.after()
+                .ends_with("- [[Session 1]], Day 2: Home base not set → [[The Arena]].\n")
+        );
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        assert_eq!(index.residents(arena), &[index.position(hob).unwrap()]);
+        assert_eq!(index.place_of(hob), index.position(arena));
+        assert_eq!(index.members(cart), &[index.position(hob).unwrap()]);
+        home.undo(&crate::world::texts::Texts::new(), &campaign)
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            text,
+            "Undo restores the original fields and Log"
+        );
+
         // The session, the place and the group each show the line. The entry holds it.
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let changes = index.world_changes(&dir.path().join("Sessions/Session 1.md"));
@@ -7714,6 +7872,10 @@ mod tests {
             ("status", Value::from("missing")),
             ("creature", Value::from("Guard")),
             ("in", serde_yaml_ng::to_value(EntryRef::id(guild)).unwrap()),
+            (
+                "home",
+                serde_yaml_ng::to_value(EntryRef::id(arena)).unwrap(),
+            ),
             ("part_of", groups),
         ] {
             let outside = fields::patch(
@@ -7866,6 +8028,14 @@ mod tests {
             played: Some("[[Session 1]]".into()),
             ..Default::default()
         };
+        // The same draft must still target the original reminder after a restart.
+        let story = create_at(&campaign, "The fire", &WorldType::STORYLINE, "").unwrap();
+        let story_path = dir.path().join(&story.relative);
+        let before = story.text.replace(
+            "## Reminders",
+            "## Reminders\n\n- [[Hob]]: Ask about the fire. ^fire",
+        );
+        fs::write(&story_path, &before).unwrap();
         let mut lookup = reader();
         let key = (campaign.id, hob);
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
@@ -7884,11 +8054,27 @@ mod tests {
         lookup.set_status_text("on the run");
         lookup.clear();
         lookup.played = reader().played;
+        let fire = &index.items[index.position(story.id).unwrap()];
+        lookup.open_reminder(campaign.id, fire, fire.reminders[0].clone());
+        lookup.set_log_words(campaign.id, story.id, "Hob saw smoke.");
         lookup.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
         fs::write(&path, &edited).unwrap();
         drafts.restart();
         lookup = reader();
         lookup.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        let prompt = lookup.log_view(fire, &index, &campaign).unwrap();
+        assert_eq!(
+            prompt.reminder.as_deref(),
+            Some("Hob · Ask about the fire.")
+        );
+        assert_eq!(prompt.words, "Hob saw smoke.");
+        assert_eq!(fs::read_to_string(&story_path).unwrap(), before);
+        let _ = lookup.log_enter(fire, &campaign);
+        let saved = fs::read_to_string(&story_path).unwrap();
+        assert!(
+            saved.contains("Hob saw smoke. · [[Hob]] ^fire")
+                && !saved.contains("Ask about the fire")
+        );
         assert_eq!(fs::read_to_string(&path).unwrap(), edited);
         assert_eq!(
             lookup.log_view(item, &index, &campaign).unwrap().words,
@@ -7915,6 +8101,10 @@ mod tests {
         assert!(
             after.log_view(item, &index, &campaign).is_none(),
             "the submitted line cannot return"
+        );
+        assert!(
+            after.log_view(fire, &index, &campaign).is_none(),
+            "a recorded outcome cannot return as a draft"
         );
         after.open_item(other);
         assert_eq!(after.status_field(), Some("on the run"));

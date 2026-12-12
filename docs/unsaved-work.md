@@ -8,7 +8,8 @@ has the original audit.
 | --- | --- | --- |
 | Session notes, campaign templates, World text in either reader or a tile, event notes in Plan and Timeline | The file after two seconds without an edit or ten seconds from the first edit, whichever comes first. A failed write keeps a local copy. | Resolve a conflict or retry a failed write. |
 | Session details, new session, template name, scene, journey length | Unfinished values, including invalid text, with their session or event | Save details, create, add or finish the length. |
-| World and Lookup | Field edits, repairs, status, Log lines, generated NPCs and new notes | Save or add. Type `/gen` in the same note to resume its NPC at the current cursor. |
+| World and Lookup | Field edits, repairs, status, Log lines, Storyline outcomes, answers and generated NPCs. Each kind of new note keeps its own fields. | Save or add. Reopen the same kind of note under New. Type `/gen` in the same note to resume its NPC at the current cursor. |
+| Open threads | Unfinished tasks for each World entry and session | Open the same entry with that session in play. Save the thread to add the task to the session. |
 | Library and campaign packages | Source, repairs, forms, selections and moves excluded from review | Save, create, copy or apply. Check a change made outside Splat before replacing it. |
 | Settings | Campaign forms, folders, rules and recording instructions. The cookie and API key fields stay out of drafts. | Submit the form. An import waits for the matching campaign in the account. |
 | Encounter and group prep | Rosters, overrides, notes, creature edits, loot and rolled previews | Accept the pending choice and save its owner. |

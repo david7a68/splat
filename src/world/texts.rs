@@ -885,8 +885,7 @@ impl Texts {
     ///
     /// `note` is the note the act is for: the write is bound to it, whatever path it is at now.
     /// A file at the path that holds another note is not this note, and nothing is written.
-    /// `None` only for an act that gives the file its first identity or repairs a file that
-    /// cannot be read.
+    /// `None` for a plain note with a path for identity, or a file that needs repair.
     pub fn write(
         &self,
         campaign: &Campaign,

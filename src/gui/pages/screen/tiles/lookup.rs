@@ -30,7 +30,7 @@ pub(super) fn view(
     let lookup = &root.app.lookup;
     let mut actions = Vec::new();
     let mut left = room.actions;
-    if lookup.can_go_back() {
+    if lookup.can_go_back() || super::super::can_return(root) {
         // Back shows its word, as in the panel (`lookup::panel`); its key is in its hint.
         let back = kit::Button::quiet("lookup-tile-back", "Back")
             .icon(icons::HISTORY_BACK)
@@ -42,8 +42,10 @@ pub(super) fn view(
                 root,
                 &room.key,
                 cx,
-                |root, _, _, cx| {
-                    root.app.lookup.go(crate::history::Step::Back);
+                |root, _, window, cx| {
+                    if !super::super::return_to_tab(root, window, cx) {
+                        root.app.lookup.go(crate::history::Step::Back);
+                    }
                     cx.notify();
                 },
             ))

@@ -775,7 +775,7 @@ package, Register a copy; the Library's New entry):
   while the pointer presses, holds or releases in that column. The DM's own wheel is never pulled back. A
   block taller than the view is never pulled to its top by a click.
 - Room that an act will fill is kept before the act (ruling R30). While a field whose act writes a Log
-  line is open (Status, Place, Part of), the body keeps room under the note for one new Log entry
+  line is open (Status, Place, Home base, Part of), the body keeps room under the note for one new Log entry
   (`L`, a Log heading, `S` and two prose lines), plus `S` and two `Read` controls for a result line and
   its Undo. When the keyboard comes to the field, the field, that room and the growth come into view
   above the footer together. So nothing moves at the act.
@@ -2226,7 +2226,48 @@ until the next note or plan edit.
 
 ## World
 
-The header's New menu lists `Note…`, `NPC…`, `Location…` and `Generate NPC`. `…` marks each choice that asks for a
+World starts in **Outline**. Its view tabs use `Segmented::single_stop()`. Tab reaches the selected
+view. Left and Right switch views. **Places** nests entries under their current place and keeps unplaced
+entries under their type or folder. **Types** groups entries by kind. **Directory** shows summaries,
+types and immediate places in a wider list. **Only here** filters to the selected place.
+**Include nested locations** includes its descendants. Search gives the matching alias, file path or
+line of prose. Both lists use the same filters and virtual rows.
+
+A value row moves its action to the next line if the reader is narrow.
+
+**Storylines** opens a **Journal** grouped by party status. **By place** lists the people and
+places with reminders. The story, its linked note and the current scene all offer **Record…**.
+**Linked notes** in Connections lists the World notes named in the story, once each.
+Show up to three reminders in a reader and one in a live scene. **More reminders** and **Next**
+reach the rest. **Log and clear** saves the DM's account and removes only the selected reminder.
+One Undo restores both changes. Changing the party's status leaves reminders alone.
+The DM writes each reminder as a single bullet under `## Reminders`, for example
+`- [[Court]]: Ask about the seal.` Keep these private prompts separate from the party's status.
+An unfinished outcome keeps its original reminder through a restart. Saving it checks that
+the reminder still matches and keeps its block ID on the Log entry.
+Under **Open threads**, a story without a task offers to add a link to the session in play.
+
+When editing a session, **Make storyline…** in the scene outline takes the unchecked task at
+the cursor. The DM gives the story a title. The task's words move to the story and a link
+takes their place. The task keeps its checkbox and any block ID that links to the task.
+
+The reader keeps the note in the centre. **Connections** sits to its right when there is room and
+follows the note in Directory or a narrow window. The DM can hide it. Here, Residents, Members,
+History and From other notes have separate sources. Recent play links to the session or Log that
+holds each line. Open threads belongs to the played session. A tick or addition has one Undo on
+that session, available on each linked entry until the session note changes. **Back** (Alt+Left)
+returns to the previous note or list of questions with its search and filters.
+
+**Open questions** shows the source of each task. The DM can tick the box or choose **Answer**,
+write a decision and save it on that task. Each action has its own Undo. **Resolved** shows checked tasks.
+**Add to Log** accepts the DM's own account of a discovery and links it to the session in play.
+New typed entries, including generated NPCs, show the suggested place and **Clear place**.
+A held NPC keeps that choice. A plain note has no suggestion.
+Each kind of new note keeps its own draft, even when only Type has been filled in.
+Save or Cancel ends that draft. Unfinished answers stay with their questions.
+An unfinished thread stays with the entry and the session in play when it was started.
+
+The header's New menu lists `Note…`, `NPC…`, `Location…`, `Storyline…` and `Generate NPC`. `…` marks each choice that asks for a
 name before it creates anything; Generate NPC makes its card at once, so it has no mark.
 
 Readers show the relative path, Edit in Obsidian and Show file for every note that the system reads as text. The path
@@ -2308,10 +2349,10 @@ group, a group moved or deleted on save, a removed encounter (`Removed encounter
 edit form and in a reader with no file line (ruling M23: round 9's quiet link and round 20's link at the words give way
 to the typed repair).
 
-Set values show labelled rows: Stat block, Place, Part of and Status. An NPC also shows its empty Stat block row. Status shows once (`ReaderStatus`): when the reader draws a campaign entry's Status row, World's and Lookup's kind line has no status (`NPC · Campaign`); an entry with no Status row (a package entry, a built-in creature) keeps its status on the kind line. Lookup shows a campaign entry's value rows (Stat block, Place, Part of and Status) with their Change, from the one function that draws World's (`Reader::relationships`), so a value in a given state has the same row and the same act in both readers: the DM changes a value where the entry is read, with the same write, Log line and Undo in Lookup's footer. A Part of list that was not read keeps its `not read` row and its blocked Change in both. `Change` puts the keyboard in the field with its words selected, in both readers. While a field whose act writes a Log line is open (Status, Place, Part of), the body keeps the room for the new entry under it (`pane::keep_room(ui, Room::LogEntry)`); Status names that room and the room its result and Undo will take in the footer with its field (`reveal_with_focus_and_growth`), so the act moves nothing (Widgets: Body room). A compact reader has no file line: while a duplicate-note repair message shows, its kind line drops the fault and names the open file instead (`NPC · Campaign · NPCs/Rook Ambry copy.md`). The result rows keep the fault. Use a fixed label column, aligned
+Set values show labelled rows: Stat block, Place, Home base, Part of and Status. An NPC also shows its empty Stat block row. Status shows once (`ReaderStatus`): when the reader draws a campaign entry's Status row, World's and Lookup's kind line has no status (`NPC · Campaign`); an entry with no Status row (a package entry, a built-in creature) keeps its status on the kind line. Lookup shows a campaign entry's value rows (Stat block, Place, Home base, Part of and Status) with their Change, from the one function that draws World's (`Reader::relationships`), so a value in a given state has the same row and the same act in both readers: the DM changes a value where the entry is read, with the same write, Log line and Undo in Lookup's footer. A Part of list that was not read keeps its `not read` row and its blocked Change in both. `Change` puts the keyboard in the field with its words selected, in both readers. While a field whose act writes a Log line is open (Status, Place, Home base, Part of), the body keeps the room for the new entry under it (`pane::keep_room(ui, Room::LogEntry)`); Status names that room and the room its result and Undo will take in the footer with its field (`reveal_with_focus_and_growth`), so the act moves nothing (Widgets: Body room). A compact reader has no file line: while a duplicate-note repair message shows, its kind line drops the fault and names the open file instead (`NPC · Campaign · NPCs/Rook Ambry copy.md`). The result rows keep the fault. Use a fixed label column, aligned
 values and a 32 px pitch. Change uses one column at the widest visible value in the block plus an `L`
 gap, capped at the value measure. Values wrap within their column, with Change level with the value's first line (a missing link's name line, not
-`Not found` below it). Read mode hides empty relationship and status values. An NPC keeps its empty Stat block row and Change action, in World's reader and in Lookup's, so assigning its first stat block still takes three interactions from the reader. This row says `not set`. A set value is `Body` in the text colour, as a set link is, so a value and its absence differ at a glance; only `not set` (muted) and `not read` (warning) stay `Small`. The edit form draws its values the same way, groups included. Edit on the title line opens all fields, including empty ones. A typed page with no set values shows its prose directly, except for this NPC Stat block row: with no row, the value block adds no gap, so the prose starts as far below the file line as a plain note's does. Missing links retain names and keep `Not found` on one line beside a label column. A missing link's icon and name
+`Not found` below it). Read mode hides empty relationship and status values. On an editable entry, quiet actions let the DM set a missing Place or Home base. An NPC keeps its empty Stat block row and Change action, in World's reader and in Lookup's, so assigning its first stat block still takes three interactions from the reader. This row says `not set`. A set value is `Body` in the text colour, as a set link is, so a value and its absence differ at a glance; only `not set` (muted) and `not read` (warning) stay `Small`. The edit form draws its values the same way, groups included. Edit on the title line opens all fields, including empty ones. On an entry with no set values the first place actions follow the file line or the NPC's Stat block row. Missing links retain names and keep `Not found` on one line beside a label column. A missing link's icon and name
 are in `Body` in the warning tone, as large as a set link; only ` · Not found` is `Small`. In a narrow pane (Lookup beside World), each label stands
 above its value with an `S` gap above the label. The value then keeps the label column's room, and only Change and its
 `L` gap come off its width; there a missing link's name keeps its line, wrapping by whole words only when it must, and
@@ -3611,6 +3652,34 @@ characters.
 
 ## Sessions and the timeline
 
+### Preparing a session
+
+The Session page keeps the plan and the note together. **Scene outline** gives the outline the
+plan's column, or a scroll above the note in a narrow pane. At full height the outline can also
+sit above the plan. When the expanded outline and note leave enough room, the plan sits on the
+right. Each heading comes from the draft's Markdown parse. Its linked notes sit
+under it. Ignore links in comments and code examples in the outline and live reminders.
+Selecting a heading brings that point into Read or Write. **Scene** inserts a sibling
+after the selected heading and its children. Without a selection it adds a heading at the end.
+The up and down buttons exchange whole sibling sections. Each change is one text step in the
+draft, with the same autosave and Undo as typing. The plan's task lines still work independently.
+
+In Write, **Link** opens the note editor’s picker at the caret or over the selected words.
+Escape leaves the draft unchanged. A link opens Lookup beside the draft. **Keep Lookup open**
+keeps the panel in place when the DM changes sections. Closing the panel releases the lock.
+**Pin** saves a reference on the DM screen. The heading must be unique in its note so the
+reference can find it again. The button beside Last time
+shows the previous note while the current draft stays open. The session link still opens that
+session and Carry over still acts on the current draft.
+
+**Play session** makes the open session current and opens the DM screen on the chosen heading.
+It leaves the date alone. **Prep** returns to drafting. Opening or creating a different draft
+during play leaves quick notes, runs and events with the session in play. **Return to play**
+keeps the live scene, grid, tabs and reading positions. **Show in play** changes the scene.
+The live heading menu changes it directly. **End play** releases that choice and returns to
+prep. The usual date, fight and recording rules still apply. A fight or recording in progress
+blocks a switch to another session.
+
 The Read/Write switch sits at the right end of the note frame’s top edge at every size.
 
 The DM can hide the session list to give the session its room. In a wide page with a session open, the page header
@@ -4710,8 +4779,8 @@ readable, and offer Add for transcript markers rather than placing them automati
 
 The DM screen is the page the DM keeps open at the table. It shows **tiles** on a **grid**, and each tile
 shows part of the session being played or of the campaign. Its tiles act only in play: with no session being
-played, the page is the empty state `No session is being played`. Its words say when a session plays (a fight
-is open, a recording is live, or its note is dated today or later), and its next steps follow as controls:
+played, the page is the empty state `No session is being played`. Its words say when a session plays (the DM
+chose Play session, a fight is open, a recording is live, or its note is dated today or later), and its next steps follow as controls:
 `Resume fight` (primary) while a fight is paused, `New session` (on Sessions, primary when no fight is
 paused), and `Arrange`. Arrange needs no session: it shows the grid with its tiles' stand-ins. `Arrange`
 waits, with its reason under the controls in muted `Small`, while the room is stacked (the band's words) or
@@ -4811,10 +4880,11 @@ a change it did not see.
   - **Keys.** With a tile focused, the arrows move it by one cell, Shift with an arrow changes its span, and
     Delete removes it. A move or a span that is not free does nothing.
   - **Add.** `Add tile` in the band is a menu of the tile kinds, at least as wide as its button. Each kind
-    has one muted line under its name that says what it shows, from the kind's own row (`Spec::about`), so
-    a kind cannot exist without it; `Add tab` shows the same lines. The new tile takes the first free place of
-    its default span in reading order and comes into view. For a Section tile the heading picker opens
-    first. Choosing a heading adds the tile. Cancel and Escape leave the grid as it was.
+    has one muted line under its name that says what it shows, from the kind's own row (`Spec::about`).
+    `Add tab` shows the same lines. For an Entry, choose a note or entry in the search and its
+    destination on the map. Other new tiles take the first free place of their default span in
+    reading order and come into view. For a Section tile the heading picker opens first.
+    Choosing a heading adds the tile. Cancel and Escape leave the grid as it was.
   - **Grids.** In Arrange mode the band shows the grids' names as tabs in place of the dots, then `Add grid`,
     and a `⋯` for the shown grid (a 24 px icon button named `More for grid “<name>”`) with `Rename` (a
     small dialog) and `Remove grid`. A new grid is named
@@ -5084,6 +5154,22 @@ Each kind has a least span, below which a resize stops, and a default span for a
 - A second Lookup tile that the file holds on one grid is kept whole and says in its place `This grid has
   another Lookup tile. A grid shows one.`; the first works.
 
+### Placing a reference
+
+Pin from Lookup, World, Library or the Session outline to choose a destination without leaving
+the page. The map starts on the current grid. Its menu previews any other grid without changing
+the one in play. The centre adds a tab. An available edge splits the tile. A free area adds a
+tile there, including below the last row. The map shows only splits that fit every tab on both
+sides. Arrow keys move by position. Page Up and Page Down visit every destination in order.
+Enter or **Pin here** commits the choice. Escape
+returns to the source without a write. Dragging an entry over an unstacked grid shows the
+destination before release. A split and its reference share one checked write and Undo.
+
+The same entry in the same tile selects its existing tab. Another tile can have its own copy.
+Each reader keeps its own table rolls and scroll. A link that brings Lookup to the front in
+the same tile has Back to its source tab. Arrange also offers a swap between two boxes when
+each tile fits the other's space. The swap menu explains when a tile needs more room.
+
 ### Tile tabs
 
 - A tile keeps its position while the DM changes views. **Add tab** in the title line offers
@@ -5093,7 +5179,8 @@ Each kind has a least span, below which a resize stops, and a default span for a
 - A single tab supplies the tile title. With several tabs, their names fill the title line.
   The controls sit beside the names or move below them when space is tight. Names use `Small`
   and keep one line. The active tab has the accent underline.
-  Arrows scroll to the next whole tab. Selecting a tab brings it fully into view.
+  Arrows scroll to the next whole tab. Selecting a tab brings it fully into view. When tabs
+  are hidden, the active tab's menu shows their count and lists every tab.
 - Ctrl+Tab and Ctrl+Shift+Tab cycle while the tile holds the keyboard. The active tab's menu has
   `Move left`, `Move right` and `Remove tab`, each with Undo. A move keeps the selected tab and its ID.
   Removing a tab selects its neighbor. The last removal leaves an empty tile with `Add tab`. Undo

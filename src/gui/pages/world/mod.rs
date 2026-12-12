@@ -8,6 +8,7 @@
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::lookup::ContentIndex;
 use crate::persistence::Campaign;
+use crate::world::page::{Layout, View};
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, KeyBinding, ParentElement, Styled,
     Window, actions, div, prelude::*, px,
@@ -18,8 +19,10 @@ mod footer;
 mod list;
 pub(crate) mod panes;
 pub(crate) mod reader;
+pub(crate) mod stories;
 #[cfg(test)]
 mod tests;
+mod threads;
 
 actions!(world, [Escape]);
 
@@ -30,8 +33,13 @@ const LIST_RANGE: std::ops::Range<f32> = 190.0..480.0;
 /// This area's GPUI-only state, kept in `root.pages.world`.
 #[derive(Default)]
 pub struct State {
+    pub(crate) scene: stories::Scene,
     /// The notes list's rows and their virtual list, rebuilt only when what they show changes.
     list: list::ListCache,
+    threads: threads::Fields,
+    focus_answer: bool,
+    hide_connections: bool,
+    separate_connections: bool,
     /// The reader's scroll and its heading jump.
     pub(crate) jump: reader::Jump,
 }
@@ -119,6 +127,11 @@ pub(crate) fn render(
     };
     let index = root.app.lookup.index();
     root.app.world_page.follow_campaign(campaign.id);
+    let width = root.page_width(window, cx);
+    let wide = width >= px(1040.0);
+    let directory = matches!(root.app.world_page.layout(), Layout::Directory(_));
+    root.pages.world.separate_connections =
+        wide && !directory && !root.pages.world.hide_connections;
     let header = header(root, index.as_deref(), window, cx);
     let page = div()
         .key_context("World")
@@ -151,16 +164,44 @@ pub(crate) fn render(
     }
     let list = list::render(root, &index, window, cx);
     let pane = panes::render(root, &campaign, &index, window, cx);
+    let pane = if root.pages.world.separate_connections
+        && let crate::world::page::Pane::Note(at) = root.app.world_page.pane(&index)
+    {
+        let connections = reader::connections(root, &index.items[at], &index, cx);
+        kit::Columns::new("world-reading")
+            .rest(div().size_full().pr(theme::S).child(pane))
+            .column(
+                width * 0.27,
+                px(224.0)..px(500.0),
+                div().size_full().pl(theme::L).child(
+                    kit::Pane::new(("world-context", at))
+                        .flush()
+                        .scope(&detail_scope())
+                        .child(connections),
+                ),
+            )
+            .into_any_element()
+    } else {
+        pane
+    };
     page.child(
         div().flex_1().min_h_0().child(
-            kit::Columns::new("world-columns")
-                .column(
-                    px(LIST_WIDTH),
-                    px(LIST_RANGE.start)..px(LIST_RANGE.end),
-                    div().size_full().pr(theme::S).child(list),
-                )
-                .saved("world_list_panel")
-                .rest(div().size_full().pl(theme::L).child(pane)),
+            kit::Columns::new(if directory {
+                "world-directory-columns"
+            } else {
+                "world-columns"
+            })
+            .column(
+                if directory {
+                    (width * 0.4).min(px(LIST_RANGE.end))
+                } else {
+                    px(LIST_WIDTH)
+                },
+                px(LIST_RANGE.start)..px(LIST_RANGE.end),
+                div().size_full().pr(theme::S).child(list),
+            )
+            .saved("world_list_panel")
+            .rest(div().size_full().pl(theme::L).child(pane)),
         ),
     )
     .into_any_element()
@@ -211,7 +252,7 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
 /// with its menu of them, and the count that cannot be read, which opens the first one's
 /// repair. The actions follow the title.
 fn header(
-    _root: &mut SplatRoot,
+    root: &mut SplatRoot,
     index: Option<&ContentIndex>,
     window: &Window,
     cx: &mut Context<SplatRoot>,
@@ -232,7 +273,54 @@ fn header(
                     title.child(kit::secondary_text(count))
                 }),
         )
-        .child(new_menu("world-new", index.is_none(), cx));
+        .child(
+            kit::Segmented::new(
+                "world-view",
+                ["Outline", "Directory", "Storylines", "Open questions"],
+                match (root.app.world_page.view(), root.app.world_page.layout()) {
+                    (View::Questions, _) => 3,
+                    (_, Layout::Storylines | Layout::Reminders) => 2,
+                    (_, Layout::Directory(_)) => 1,
+                    _ => 0,
+                },
+            )
+            .single_stop()
+            .on_select(kit::on_edit(cx, |root, at: &usize| match *at {
+                0 => root.app.world_page.show_list(Layout::Places),
+                1 => root.app.world_page.show_list(Layout::Directory(None)),
+                2 => {
+                    if let Some(index) = root.app.lookup.index() {
+                        root.app.world_page.show_stories(Layout::Storylines, &index)
+                    }
+                }
+                _ => root.app.world_page.press_check_row(View::Questions),
+            })),
+        )
+        .child(new_menu("world-new", index.is_none(), cx))
+        .when(root.places.world_back(&root.app), |line| {
+            line.child(
+                kit::Button::quiet("world-back", "Back").on_click(cx.listener(
+                    |root, _, window, cx| {
+                        crate::gui::places::step(root, crate::history::Step::Back, window, cx)
+                    },
+                )),
+            )
+        })
+        .when(reading(root).is_some(), |line| {
+            line.child(
+                kit::Button::quiet(
+                    "world-connections",
+                    if root.pages.world.hide_connections {
+                        "Connections"
+                    } else {
+                        "Hide connections"
+                    },
+                )
+                .on_click(kit::clicked(cx, |root| {
+                    root.pages.world.hide_connections = !root.pages.world.hide_connections
+                })),
+            )
+        });
     if let (Some(fixing), Some(index)) = (fixing, index) {
         let mut menu = kit::StatusMenu::new(
             "world-fixing",
@@ -274,7 +362,7 @@ fn header(
         .into_any_element()
 }
 
-/// `New ▾` and its choices (`Note…`, `NPC…`, `Location…`, `Generate NPC`). `…` marks a choice
+/// `New ▾` and its choices. `…` marks a choice
 /// that asks for a name first. Blocked while the notes load.
 fn new_menu(id: &'static str, loading: bool, cx: &mut Context<SplatRoot>) -> AnyElement {
     let mut menu = kit::MenuButton::new(
@@ -288,6 +376,7 @@ fn new_menu(id: &'static str, loading: bool, cx: &mut Context<SplatRoot>) -> Any
         ("Note…", "note"),
         ("NPC…", "npc"),
         ("Location…", "location"),
+        ("Storyline…", "storyline"),
         ("Generate NPC", "generate"),
     ] {
         menu = menu.item(

@@ -62,7 +62,7 @@ pub(super) const ADDABLE: &[fn() -> Kind] = &[
 ];
 
 /// Why `Add tile` blocks a Lookup tile: the grid holds at most one.
-const ONE_LOOKUP: &str = "This grid has the Lookup tile.";
+pub(super) const ONE_LOOKUP: &str = "This grid has the Lookup tile.";
 
 /// Where the grid lies in the window, with the scroll it was laid out at, and its measures: a
 /// pointer's cell is worked out from it. The last frame records the place
@@ -339,20 +339,13 @@ pub(super) fn band(
             .density(Density::Read),
     )
     .match_width();
-    let has_lookup = shown.grid.has_lookup();
-    for make in ADDABLE {
-        let kind = make();
-        let blocked = (kind.is_lookup() && has_lookup).then_some(ONE_LOOKUP);
-        let grid = grid.clone();
-        add_tile = add_tile.item(
-            kit::MenuItem::new(kind.spec().title)
-                .detail(kind.spec().about)
-                .blocked(blocked)
-                .on_click(cx.listener(move |root, _, window, cx| {
-                    add(root, &grid, Some(make()), window, cx);
-                })),
-        );
-    }
+    add_tile = super::tabs::catalog(
+        add_tile,
+        super::tabs::Destination::Arrange(grid.clone()),
+        None,
+        shown.grid.has_lookup(),
+        cx,
+    );
     let empty_grid = grid.clone();
     add_tile = add_tile.item(
         kit::MenuItem::new(Tile::EMPTY_TITLE)
@@ -399,7 +392,7 @@ pub(super) fn band(
 
 /// `Add tile`: a tile of `kind` at the grid's first free place, held and committed at once; it
 /// comes into view, and its settings open when its kind has any.
-fn add(
+pub(super) fn add(
     root: &mut SplatRoot,
     grid: &GridKey,
     kind: Option<Kind>,
@@ -724,6 +717,8 @@ pub(super) fn tile_layer(
 
 /// A tile's title line actions in Arrange: `Settings` when its kind has any, and `Remove`.
 pub(super) fn tile_actions(
+    swaps: Option<std::rc::Rc<screen::ShownGrid>>,
+    revision: crate::design::memo::Revision,
     key: &TileKey,
     title: &screen::Title,
     active: Option<&(screen::TabKey, &Kind)>,
@@ -731,6 +726,51 @@ pub(super) fn tile_actions(
 ) -> Vec<AnyElement> {
     let name = format!("{}-{}", key.grid().0, key.tile().0);
     let mut actions = Vec::new();
+    if let Some(shown) = swaps.filter(|s| s.grid.tiles().len() > 1) {
+        let source_id = key.tile().clone();
+        let entity = cx.entity().downgrade();
+        let swap = kit::MenuButton::icon(
+            ElementId::Name(format!("swap-{name}").into()),
+            kit::IconButton::new(
+                ElementId::Name(format!("swap-button-{name}").into()),
+                icons::EXPAND,
+                format!("Swap “{title}” with another tile"),
+            ),
+        )
+        .items_when_open(move || {
+            let Some(source) = shown.grid.tile(&source_id) else {
+                return Vec::new();
+            };
+            shown
+                .grid
+                .reading_order()
+                .into_iter()
+                .filter(|t| t.id != source_id)
+                .map(|other| {
+                    let entity = entity.clone();
+                    let (a, b, grid) = (source.id.clone(), other.id.clone(), shown.grid_key());
+                    let fits = source.fits(other.place) && other.fits(source.place);
+                    kit::MenuItem::keyed(other.id.0.clone(), format!("Swap with {}", other.title()))
+                        .blocked((!fits).then_some("One of the tiles needs more room."))
+                        .on_click(move |_, window, cx| {
+                            let _ = entity.update(cx, |root, cx| {
+                                if acts_on(root, window, cx, grid.grid())
+                                    && root.app.screen.revision() == revision
+                                    && let Some(held) = root.app.screen.hold(grid.clone())
+                                {
+                                    let _ = root
+                                        .app
+                                        .screen
+                                        .commit(held, OnGrid::Swap(a.clone(), b.clone()));
+                                    cx.notify();
+                                }
+                            });
+                        })
+                })
+                .collect()
+        });
+        actions.push(swap.into_any_element());
+    }
     if let Some((key, kind)) = active
         && super::settings::SettingsKind::of(kind).is_some()
     {

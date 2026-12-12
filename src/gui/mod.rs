@@ -694,10 +694,24 @@ impl SplatRoot {
         self.notes_key(window, cx);
     }
 
-    fn notes_key(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn notes_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.modal_open(window, cx) {
+            let was = self.app.sessions.notes_open;
             self.app.toggle_notes();
+            if self.app.page == Page::Screen && was != self.app.sessions.notes_open {
+                if was {
+                    self.return_from_notes(window, cx);
+                } else {
+                    self.pages.sessions.planner.notes_origin = window.focused(cx);
+                }
+            }
             cx.notify();
+        }
+    }
+
+    fn return_from_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(origin) = self.pages.sessions.planner.notes_origin.take() {
+            window.focus(&origin, cx);
         }
     }
 
@@ -801,6 +815,7 @@ impl SplatRoot {
                     .is_some_and(|run| run.footer_step_open()))
         {
             app.sessions.notes_open = false;
+            self.return_from_notes(window, cx);
             cx.notify();
             return true;
         }
@@ -1156,11 +1171,13 @@ impl Render for SplatRoot {
                 ))
                 // The session banner sits at the bottom, so it never moves `Next turn` under a
                 // pointer parked on it (`Sessions::banner`).
+                .children(pages::screen::pin_footer(self, window, cx))
                 .children(self.file_notice(cx))
                 .children(banner);
         // After the page drew: its list answered its search, so the place is what was shown.
         places::observe(self);
         let dialogs = [
+            pages::screen::placement::dialog(self, cx),
             self.app
                 .copy_dialog
                 .is_some()

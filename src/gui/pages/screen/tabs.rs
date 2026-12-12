@@ -143,14 +143,53 @@ pub(super) fn tab_actions(
     use crate::screen::TabMove;
 
     let label = format!("Tab actions for {name}");
-    let mut menu = kit::MenuButton::icon(
-        id(key.tile_key(), "tab-actions"),
-        kit::IconButton::new(
-            id(key.tile_key(), "tab-actions-button"),
-            icons::EXPAND,
-            label,
-        ),
-    );
+    let hidden = root.pages.screen.tile_if(key.tile_key()).map_or(0, |tile| {
+        seen_tabs(&tile.tabs.scroll, tabs.as_slice().len())
+            .iter()
+            .filter(|seen| **seen != Seen::Whole)
+            .count()
+    });
+    let menu_id = id(key.tile_key(), "tab-actions");
+    let trigger = id(key.tile_key(), "tab-actions-button");
+    let mut menu = if hidden > 0 {
+        kit::MenuButton::new(
+            menu_id,
+            kit::Button::quiet(trigger, format!("+{hidden}"))
+                .density(Density::Read)
+                .name(label)
+                .hint("All tabs and tab actions"),
+        )
+    } else {
+        kit::MenuButton::icon(menu_id, kit::IconButton::new(trigger, icons::EXPAND, label))
+    };
+    if hidden > 0 {
+        let select = Rc::new(tile::on(
+            root,
+            key,
+            cx,
+            |root, target: &TabKey, window, cx| {
+                choose(root, target, window, cx);
+                cx.notify();
+            },
+        ));
+        let tabs = tabs.clone();
+        let active = key.clone();
+        menu = menu.items_when_open(move || {
+            tabs.as_slice()
+                .iter()
+                .map(|tab| {
+                    let target = active.tile_key().tab_key(tab);
+                    let select = select.clone();
+                    kit::MenuItem::keyed(
+                        format!("show-{}", tab.id().as_str()),
+                        tab.kind().title().to_string(),
+                    )
+                    .checked(target == active)
+                    .on_click(move |_, window, cx| select(&target, window, cx))
+                })
+                .collect()
+        });
+    }
     for (direction, words) in [
         (TabMove::Earlier, "Move left"),
         (TabMove::Later, "Move right"),
@@ -212,60 +251,103 @@ pub(super) fn add_menu(
     has_lookup: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let button = if data.tabs().as_slice().is_empty() {
-        kit::Button::secondary(id(key, "add"), "Add tab")
+    let menu_id = id(key, "add-menu");
+    let menu = if data.tabs().as_slice().is_empty() {
+        kit::MenuButton::new(
+            menu_id,
+            kit::Button::secondary(id(key, "add"), "Add tab")
+                .icon(icons::ADD)
+                .density(Density::Read),
+        )
     } else {
-        kit::Button::quiet(id(key, "add"), "")
-            .name("Add tab")
-            .hint("Add tab")
+        kit::MenuButton::icon(
+            menu_id,
+            kit::IconButton::new(id(key, "add"), icons::ADD, "Add tab"),
+        )
     };
-    let mut menu = kit::MenuButton::new(
-        id(key, "add-menu"),
-        button.icon(icons::ADD).density(Density::Read),
-    );
+    catalog(
+        menu,
+        Destination::Tile(key.clone()),
+        Some(data),
+        has_lookup,
+        cx,
+    )
+    .into_any_element()
+}
+
+#[derive(Clone)]
+pub(super) enum Destination {
+    Tile(TileKey),
+    Arrange(crate::screen::GridKey),
+}
+
+/// One catalogue for an existing tile and a new tile. Only the destination
+/// decides which kinds fit and where to commit the choice.
+pub(super) fn catalog(
+    mut menu: kit::MenuButton,
+    target: Destination,
+    data: Option<&Tile>,
+    has_lookup: bool,
+    cx: &mut Context<SplatRoot>,
+) -> kit::MenuButton {
     for make in super::arrange::ADDABLE {
         let kind = make();
         let blocked = if kind.is_lookup() && has_lookup {
-            Some("This grid has the Lookup tab.")
+            Some(match target {
+                Destination::Tile(_) => "This grid has the Lookup tab.",
+                Destination::Arrange(_) => super::arrange::ONE_LOOKUP,
+            })
         } else {
-            too_small(data, kind.spec().least)
+            data.and_then(|t| too_small(t, kind.spec().least))
         };
-        let key = key.clone();
+        let dest = target.clone();
         menu = menu.item(
             kit::MenuItem::new(kind.spec().title)
                 .detail(kind.spec().about)
                 .blocked(blocked)
                 .on_click(cx.listener(move |root, _, window, cx| {
-                    if tile::plays_on(root, window, cx, key.grid()) {
-                        let kind = make();
-                        if matches!(kind, Kind::Section(_)) {
-                            super::settings::choose_section(
-                                root,
-                                super::settings::SectionFor::Add(&key),
-                                window,
-                                cx,
-                            );
-                        } else {
-                            add(root, &key, kind, window, cx);
+                    match &dest {
+                        Destination::Arrange(grid) => {
+                            super::arrange::add(root, grid, Some(make()), window, cx)
                         }
+                        Destination::Tile(key) if tile::plays_on(root, window, cx, key.grid()) => {
+                            let kind = make();
+                            if matches!(kind, Kind::Section(_)) {
+                                super::settings::choose_section(
+                                    root,
+                                    super::settings::SectionFor::Add(key),
+                                    window,
+                                    cx,
+                                );
+                            } else {
+                                add(root, key, kind, window, cx);
+                            }
+                        }
+                        _ => {}
                     }
                     cx.notify();
                 })),
         );
     }
-    let key = key.clone();
     menu.item(
         kit::MenuItem::new(crate::screen::ENTRY.title)
             .detail(crate::screen::ENTRY.about)
-            .blocked(too_small(data, crate::screen::ENTRY.least))
+            .blocked(data.and_then(|t| too_small(t, crate::screen::ENTRY.least)))
             .on_click(cx.listener(move |root, _, window, cx| {
-                if tile::plays_on(root, window, cx, key.grid()) {
-                    entries::open_search(root, &key, cx);
+                match &target {
+                    Destination::Tile(key) if tile::plays_on(root, window, cx, key.grid()) => {
+                        entries::open_search(root, key, cx)
+                    }
+                    Destination::Arrange(grid)
+                        if super::arrange::acts_on(root, window, cx, grid.grid()) =>
+                    {
+                        super::grid_search::find_for_grid(root, window, cx)
+                    }
+                    _ => {}
                 }
                 cx.notify();
             })),
     )
-    .into_any_element()
 }
 
 pub(super) fn too_small(tile: &Tile, body: crate::screen::Span) -> Option<&'static str> {
@@ -358,7 +440,13 @@ pub(super) fn strip(
     // A tab's name fits the strip between both arrows, with the shown tab's close beside it.
     let control = Density::Read.control();
     let room = if measured > px(0.0) { measured } else { width };
-    let tab_most = (room - control * 3.0 - S - XS)
+    let overflow_room =
+        if seen.contains(&Seen::Cut) || seen.iter().any(|v| matches!(v, Seen::Far(_))) {
+            S * 2.0
+        } else {
+            px(0.)
+        };
+    let tab_most = (room - control * 3.0 - S - XS - overflow_room)
         .min(TAB_MOST)
         .max(MIN_TARGET);
     for (at, item) in tabs.iter().enumerate() {

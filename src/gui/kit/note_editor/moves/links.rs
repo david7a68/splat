@@ -192,6 +192,7 @@ fn link_words(typed: &str) -> Option<&str> {
 /// What the picker lists now: notes, or commands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
+    Storyline,
     Notes,
     Commands(bool),
 }
@@ -246,6 +247,10 @@ impl PickerSource<LinkView> for Rows {
 
     fn find(&self, view: &LinkView, words: &str) -> Found {
         match view.mode {
+            Mode::Storyline => {
+                view.found.set((0, 0));
+                Found::Notes(Vec::new())
+            }
             Mode::Commands(block) => Found::Commands(commands(words, block)),
             Mode::Notes => {
                 let (found, all) = match &view.links {
@@ -321,6 +326,7 @@ impl PickerSource<LinkView> for Rows {
 
 /// Where the picker is.
 enum Stage {
+    Storyline,
     /// `[[` and the words typed after it (`Open::range`): they find notes.
     Link,
     /// `/` and the letters typed after it: they find commands.
@@ -455,16 +461,44 @@ impl NoteState {
         self.links_open(stage, range, context, cx);
     }
 
+    /// Promote exactly the task words the planner saw. The editor keeps the range
+    /// stamped while the title field is open, just like a new note made via Ctrl+K.
+    pub(super) fn story_title(
+        &mut self,
+        words: &str,
+        task: Range<usize>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let model = self.note.read();
+        if model.source() != words || model.link_context(task.start) != Some(LinkContext::Prose) {
+            return false;
+        }
+        let range = model.stamp(model.byte(task.start)..model.byte(task.end));
+        self.links_open(Stage::Storyline, range, LinkContext::Prose, cx);
+        true
+    }
+
     /// Ctrl+K: with words selected on one line, the picker opens for them. False (Ctrl+K opens
     /// Lookup) with no selection, one over lines, words a link cannot show, or a place no link
     /// can go.
-    pub(super) fn links_selection(&mut self, cx: &mut Context<Self>) -> bool {
+    /// The explicit Link button also accepts a caret. Its field holds the query
+    /// until a choice, so cancelling leaves the draft and its history intact.
+    pub(super) fn links_selection(&mut self, at_caret: bool, cx: &mut Context<Self>) -> bool {
         let model = self.note.read();
         let Some(Chosen {
             range,
             shown,
             selected,
-        }) = chosen(model)
+        }) = chosen(model).or_else(|| {
+            let range = model.selection()?.range();
+            (at_caret && range.is_empty() && model.link_around(range.clone()).is_none()).then(
+                || Chosen {
+                    selected: range.clone(),
+                    range,
+                    shown: String::new(),
+                },
+            )
+        })
         else {
             return false;
         };
@@ -493,7 +527,7 @@ impl NoteState {
         cx: &mut Context<Self>,
     ) {
         let list = self.links_list(&stage, cx);
-        let focus_field = matches!(stage, Stage::Selection { .. });
+        let focus_field = matches!(stage, Stage::Selection { .. } | Stage::Storyline);
         self.links_state.open = Some(Open {
             stage,
             range,
@@ -516,6 +550,7 @@ impl NoteState {
     ) -> Option<Hosted<LinkView, Rows>> {
         let mode = match stage {
             Stage::Link | Stage::Selection { .. } => Mode::Notes,
+            Stage::Storyline => Mode::Storyline,
             Stage::Command(block) => Mode::Commands(*block),
             Stage::Npc(_) => return None,
         };
@@ -524,13 +559,18 @@ impl NoteState {
         let state = cx.weak_entity();
         let (id, name) = match mode {
             Mode::Notes => ("note-links", "Notes to link"),
+            Mode::Storyline => ("note-story", "Storyline title"),
             Mode::Commands(_) => ("note-commands", "Commands"),
         };
         let list = Hosted::new(
             id,
             name,
             (Rows, view),
-            (mode == Mode::Notes).then(|| "Create".into()),
+            match mode {
+                Mode::Notes => Some("Create".into()),
+                Mode::Storyline => Some("Create storyline".into()),
+                Mode::Commands(_) => None,
+            },
             // The pick acts once the list's own update ends: it reads the list's view.
             move |_, pick, window, cx| {
                 let state = state.clone();
@@ -543,7 +583,7 @@ impl NoteState {
         );
         Some(match mode {
             Mode::Commands(_) => list.compact(),
-            Mode::Notes => list,
+            Mode::Notes | Mode::Storyline => list,
         })
     }
 
@@ -585,7 +625,7 @@ impl NoteState {
                     *card = current;
                     model.read(&open.range).cloned()
                 }),
-            Stage::Npc(Err(_)) => model.read(&open.range).cloned(),
+            Stage::Storyline | Stage::Npc(Err(_)) => model.read(&open.range).cloned(),
             Stage::Link | Stage::Command(_) => model.typed_range(&open.range).filter(|range| {
                 model.selection().is_some_and(|selection| {
                     selection.range() == (range.end.get()..range.end.get())
@@ -602,7 +642,7 @@ impl NoteState {
             Stage::Command(block) => held
                 .strip_prefix('/')
                 .filter(|typed| !commands(typed, *block).is_empty()),
-            Stage::Selection { .. } | Stage::Npc(_) => Some(""),
+            Stage::Storyline | Stage::Selection { .. } | Stage::Npc(_) => Some(""),
         }
         .map(str::to_owned);
         let Some(typed) = typed else {
@@ -631,16 +671,16 @@ impl NoteState {
         let Some(links) = self.links_source(cx) else {
             return;
         };
-        if self.links_range().is_none() {
+        let Some(range) = self.links_range() else {
             self.links_close(cx);
             return;
-        }
+        };
         let Some(open) = &self.links_state.open else {
             return;
         };
         let context = open.context;
         let shown = match &open.stage {
-            Stage::Selection { shown, .. } => Some(shown.clone()),
+            Stage::Selection { shown, .. } if !shown.is_empty() => Some(shown.clone()),
             _ => None,
         };
         match pick {
@@ -650,6 +690,10 @@ impl NoteState {
                 }
                 Err(why) => self.links_error(why, cx),
             },
+            Pick::Create(name) if matches!(open.stage, Stage::Storyline) => {
+                let summary = slice(self.note.read().source(), range).to_owned();
+                self.links_make(Made::Storyline { name, summary }, window, cx);
+            }
             Pick::Create(name) => {
                 let name = shown.unwrap_or(name);
                 self.links_make(Made::Note(name), window, cx);
@@ -770,7 +814,13 @@ impl NoteState {
             Err(error) => {
                 self.links_step_back(window, cx);
                 let model = self.note.read();
-                let back = model.stamp(model.byte(written)..model.byte(written));
+                // A retry replaces the same words, including a promoted task's whole text.
+                let end = written + replaced.len();
+                if model.source().get(written..end) != Some(replaced.as_str()) {
+                    self.links_close(cx);
+                    return;
+                }
+                let back = model.stamp(model.byte(written)..model.byte(end));
                 if let Some(open) = &mut self.links_state.open {
                     open.range = back;
                 }
@@ -1457,7 +1507,8 @@ pub(super) fn layer(
             },
             can_undo_reroll: open.rerolled.can_undo(),
             focus: open.focus.clone(),
-            field: matches!(open.stage, Stage::Selection { .. }).then_some(open.focus_field),
+            field: matches!(open.stage, Stage::Selection { .. } | Stage::Storyline)
+                .then_some(open.focus_field),
             loading,
             empty: false,
         };
@@ -1473,7 +1524,21 @@ pub(super) fn layer(
     let child = |part: &str| ElementId::NamedChild(std::sync::Arc::new(id.clone()), part.into());
     let mut column = crate::gui::kit::v_flex().gap(XS);
     if let (Some(focus), Some(list)) = (shown.field, &shown.list) {
-        column = column.child(list.field("Find a note", focus, cx));
+        let story = state
+            .read(cx)
+            .links_state
+            .open
+            .as_ref()
+            .is_some_and(|o| matches!(o.stage, Stage::Storyline));
+        column = column.child(list.field(
+            if story {
+                "Storyline title"
+            } else {
+                "Find a note"
+            },
+            focus,
+            cx,
+        ));
     }
     let words_empty = shown
         .list

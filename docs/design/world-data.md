@@ -117,19 +117,21 @@ each subject.
 | `splat_stat_block` | Can join a fight |
 | `splat_status` | Shows a status control |
 | `splat_in` | Has a place in the tree |
+| `splat_home` | Shows in the Residents list at its home base |
 | `splat_part_of` | Shows in the Members list of each group |
 | `splat_when` | Shows in History lists |
 
 So `splat_type` only names the group on the World page. Heralds uses `npc`, `location`, `power`,
 `faction`, `company`, `team`, `event`, `lore` and `item`. `other` goes away.
 
-**Two relations.** Both are written on the smaller subject only, and Splat shows them from both ends.
+**Three relations.** Each is written on the smaller subject only. Splat shows it from both ends.
 
 ```yaml
 splat_type: npc
 splat_status: alive
 splat_stat_block: dnd2024:creatures/tough
 splat_in: '[[The Arena]]'
+splat_home: '[[The Keep]]'
 splat_part_of:
 - '[[The Old Guard]]'
 ```
@@ -137,14 +139,19 @@ splat_part_of:
 | Relation | Meaning | How many | Shown on the target as |
 |---|---|---|---|
 | `splat_in` | Where it is. It changes during play | One | **Here**, as today |
+| `splat_home` | Where it is based, even when away | Zero or one | **Residents**, with its current place when away |
 | `splat_part_of` | What it belongs to. It changes rarely | A list | **Members**, grouped by type |
 
 The target can be any entry. Ixdoash is `in` Verori, and Verrash Gunworks is `part_of` Verori. The
 Verori page then shows its places, companies, factions and people, each with its summary. Its
 hand-written "Companies and Brands" and "People" sections go away.
 
-The entry's page has a **Part of** row beside **In**. **Change** adds a group or removes one, with
+The entry's page has **Place**, **Home base** and **Part of**. **Change** adds a group or removes one, with
 an Undo. A group that Splat cannot find shows as "Not found" and stays in the file.
+
+Home base uses the same single note reference as Place in schema 2. The conversion for existing
+campaigns needs no file changes. An absent field means no home base. Only the DM's choice sets it.
+Moving an entry changes only Place and, during play, its Log. Neither a folder nor a group sets a place.
 
 Other relations (sponsor, enemy, spy for, debtor) stay as prose lines. Part 1 shows them on both
 pages. Add a relation as data only when Splat must list or filter by it.
@@ -187,24 +194,51 @@ An entry has an optional last heading, `## Log`. Each line is one thing that hap
 - [[Session 1]], Day 1: Died in [[The Arena]], in Room D.
 ```
 
-- When the DM changes status, place or membership in Splat while a session is played, Splat
-  changes the field and adds one Log line. A session is played when its date is today. So a change
+- When the DM changes status, place, home base or membership in Splat while a session is played, Splat
+  changes the field and adds one Log line. Sessions decides which session is in play. A change
   that the DM makes between sessions, to prepare, writes no Log line. One Undo removes both. The line names the
   session, the day of the campaign clock, and the old and new values:
   `- [[Session 1]], Day 2: In [[The Keep]] → [[Watch House]].` A place and a group are links, so
   their pages show the line too.
-- The DM can also write Log lines by hand, such as "The party met Malka".
+- To record a discovery the DM uses **Add to Log** on the subject. The DM writes who heard what
+  and from whom, with links to the people involved. No text is taken from a private description.
+  **Recent play** brings together session and Log lines with their sources. It assumes no attendance.
+- A promise is an ordinary session task. **Open threads** on a World entry reads only unchecked
+  tasks linked to it under the played session's carry heading (Open threads or Next time). Adding
+  or completing one edits the live note, saves pending words first and offers Undo. A carried task
+  belongs to its new session. Earlier sessions remain unchanged.
 - A Log line links to its session. So, by part 1, the session's page shows **World changes** with
   every such line. This needs no new store.
 - **Limit.** The field holds the current value, and the Log is a record. An edit to one does not
   change the other.
+
+### Storylines
+
+Use one World note with `splat_type: storyline`. Its `splat_status` starts at `lead`. The other
+suggested values are `pursuing`, `waiting`, `set aside` and `resolved`. A DM can use other words.
+Party plan and Waiting for are free text. Under Reminders, start each bullet with a link.
+Keep each reminder on one line. Edit longer items and nested lists in the note.
+
+```md
+## Reminders
+
+- [[Court]]: Ask whether the clerk warned the judge.
+- [[Halori]]: She still has the seal.
+```
+
+The first link names the trigger. A scene that links to Court shows the first prompt.
+The DM can write out the result. This replaces the bullet with a Log entry that names Court
+and contains only the DM's account of what happened. It does not copy the prompt.
+A block ID on the reminder moves to its Log entry so links still work. A link in a comment,
+a code example or an old Log entry cannot trigger a reminder. The note remains private to the DM.
 
 ## 6. Open questions and checks
 
 **Open questions.** An undecided fact is an unchecked task line on the page of its subject:
 `- [ ] What does a missed call cost a team?`. The World page lists all of them with their pages,
 in a row named **Open questions** above the notes. Each has a box there: a tick writes `[x]` into
-that line of its page, with `Undo tick`.
+that line of its page, with `Undo tick`. **Answer** ticks it and adds the DM's words on the same
+line. **Resolved** shows the result. **Undo answer** puts back the original line.
 Obsidian shows them as tasks. The two "Open Questions" lists move to their subjects.
 
 **Checks.** The World page has a **Things to check** row above the notes. Each check is read-only, and

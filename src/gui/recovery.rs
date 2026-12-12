@@ -67,6 +67,7 @@ impl SplatRoot {
                 app.timeline.recover(drafts);
                 app.world_page
                     .recover(drafts, &active, app.lookup.index().as_deref());
+                pages.world.recover_threads(drafts, active.id);
                 app.lookup.recover(drafts);
                 pages.slash_npcs.recover(drafts);
                 app.campaign_content.recover(drafts);

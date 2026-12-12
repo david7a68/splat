@@ -301,6 +301,7 @@ pub struct Item {
     /// A world entry's whole file text as the index read it: a hash, so a check can tell
     /// whether the file still holds the note on screen.
     source_text: Option<u64>,
+    pub reminders: Vec<world::stories::Reminder>,
     /// This item's version: new with each item made, so each load of the index. An item does
     /// not change once its index is shared (`Arc<ContentIndex>`), so what a reader makes of its
     /// words once is kept by this revision (`design::memo`).
@@ -635,6 +636,7 @@ pub struct ContentIndex {
     /// What the World notes still need (`world::checks`), made with the index on its own
     /// thread, so a page takes them with no work in proportion to the notes.
     world_checks: Arc<world::checks::Checks>,
+    pub stories: world::stories::Stories,
     /// Creatures' Spellcasting resolved through this index. The index never changes, so it
     /// keeps them until it is replaced.
     spell_cache: crate::library::spells::SpellCache,
@@ -653,6 +655,7 @@ pub struct ContentIndex {
     members: imbl::HashMap<Uuid, Vec<usize>>,
     /// The world entries whose place (`In`) is each entry, in World order.
     inside: imbl::HashMap<Uuid, Vec<usize>>,
+    residents: imbl::HashMap<Uuid, Vec<usize>>,
     /// The dated entries that concern each entry, oldest first.
     history: imbl::HashMap<Uuid, Vec<usize>>,
     /// World entries whose `In` chain leads back to themselves, each with its loop (in
@@ -1081,6 +1084,12 @@ fn note_words(item: &Item, add: &mut dyn FnMut(&str)) {
     add(item.lower_body.as_str());
 }
 
+/// Directory paths are searchable only in World. Keep Lookup ranking unchanged.
+fn world_words(item: &Item, add: &mut dyn FnMut(&str)) {
+    note_words(item, add);
+    add(&item.entry.path.to_lowercase());
+}
+
 /// The words a file's rename finds a linking note by (`linking_candidates`): a campaign file's
 /// body and each key and value of its properties, in lower case. A load (`index_words`) and a
 /// patch (`world_note_changed`) both read them here.
@@ -1155,7 +1164,7 @@ fn identity(
 ) -> (
     (Uuid, &str, &str, &str, Option<&String>, Vec<&str>),
     (
-        Option<&serde_yaml_ng::Value>,
+        [Option<&serde_yaml_ng::Value>; 2],
         Vec<&serde_yaml_ng::Value>,
         world::WorldType,
         &str,
@@ -1180,7 +1189,7 @@ fn identity(
             world::aliases(&item.entry),
         ),
         (
-            world("in"),
+            [world("in"), world("home")],
             world::part_of(&item.entry),
             world::world_type(&item.entry),
             item.lower.as_str(),
@@ -1275,6 +1284,7 @@ fn entry_item(entry: Entry, from: ItemSource) -> Item {
             Vec::new()
         },
         source_text: None,
+        reminders: Vec::new(),
         entry,
     }
 }
@@ -1289,6 +1299,11 @@ fn finish_world_entry(
     session_names: &HashMap<String, String>,
 ) {
     item.source_text = text.map(text_hash);
+    if world::stories::is_story(item)
+        && let Some(text) = text
+    {
+        item.reminders = world::stories::read(text);
+    }
     if item.private {
         item.headings = world::headings(&item.entry.body);
         item.headings
@@ -1325,6 +1340,7 @@ fn note_items(
         lower_body,
         lines: Vec::new(),
         source_text: None,
+        reminders: Vec::new(),
         revision: design::memo::Revised::new(()).revision(),
         reading: std::sync::OnceLock::new(),
         first_line: std::sync::OnceLock::new(),
@@ -1818,6 +1834,13 @@ impl ContentIndex {
             }
         }
         for &at in index.world.iter() {
+            if let Some(home) = index.world_target(&index.items[at].entry, "home") {
+                index
+                    .residents
+                    .entry(index.items[home].entry.id)
+                    .or_default()
+                    .push(at);
+            }
             let groups = index.find_groups(&index.items[at].entry);
             for group in groups.iter().filter_map(|(_, group)| *group) {
                 if group != at {
@@ -1839,6 +1862,11 @@ impl ContentIndex {
         index.find_place_loops(&parents);
         index.world_lists = Arc::new(WorldLists::follow(before.map(Self::world_lists), &index));
         index.world_checks = Arc::new(world::checks::run(&index));
+        let mut stories = world::stories::Stories::default();
+        for &at in index.world_pages() {
+            stories.changed(&index, at);
+        }
+        index.stories = stories;
         index.files_seen = FilesSeen::around(stamps_before, &walk_stamps(modules, campaign));
         if let Some(previous) = before {
             previous.compare_link_targets(&mut index);
@@ -1864,7 +1892,7 @@ impl ContentIndex {
             matching::WordIndex::new(items.len(), |at, add| link_texts(&items[at], add));
         let world = &self.world;
         self.world_words =
-            matching::WordIndex::new(world.len(), |doc, add| note_words(&items[world[doc]], add));
+            matching::WordIndex::new(world.len(), |doc, add| world_words(&items[world[doc]], add));
         self.world_facets = world
             .iter()
             .map(|&at| world::facets(&items[at].entry))
@@ -2057,6 +2085,7 @@ impl ContentIndex {
             generation: _,
             change: _,
             world_checks,
+            stories,
             world_lists,
             spell_cache: _,
             images,
@@ -2066,6 +2095,7 @@ impl ContentIndex {
             groups,
             members,
             inside,
+            residents,
             history,
             place_loop,
             place_loops,
@@ -2112,6 +2142,7 @@ impl ContentIndex {
             // The batch records its changed World positions after applying every edit.
             change: IndexChange::Everything,
             world_checks: Arc::clone(world_checks),
+            stories: stories.clone(),
             // Made from the notes' names, paths and types and the creatures' owners, which a
             // patch keeps (`identity`).
             world_lists: Arc::clone(world_lists),
@@ -2124,6 +2155,7 @@ impl ContentIndex {
             groups: groups.clone(),
             members: members.clone(),
             inside: inside.clone(),
+            residents: residents.clone(),
             history: history.clone(),
             place_loop: place_loop.clone(),
             place_loops: place_loops.clone(),
@@ -2358,8 +2390,8 @@ impl ContentIndex {
         }
         self.world_words.apply(
             doc,
-            |add| note_words(&old, add),
-            |add| note_words(&item, add),
+            |add| world_words(&old, add),
+            |add| world_words(&item, add),
         );
         self.link_words.apply(
             at,
@@ -2421,6 +2453,9 @@ impl ContentIndex {
         let mut checks = std::mem::take(&mut self.world_checks);
         Arc::make_mut(&mut checks).changed(self, at, &targets, &outgoing);
         self.world_checks = checks;
+        let mut stories = std::mem::take(&mut self.stories);
+        stories.changed(self, at);
+        self.stories = stories;
         for id in named.into_iter().filter(|_| event) {
             if !self
                 .position(id)
@@ -2629,6 +2664,10 @@ impl ContentIndex {
         self.world_value_target(entry.fields.get("splat_world")?.get(key)?)
     }
 
+    pub fn residents(&self, id: Uuid) -> &[usize] {
+        self.residents.get(&id).map_or(&[], Vec::as_slice)
+    }
+
     /// What this entry is part of: each group's name as written, and the group when found.
     pub(crate) fn groups_of(&self, entry: &Entry) -> &[(String, Option<usize>)] {
         self.groups.get(&entry.id).map_or(&[], Vec::as_slice)
@@ -2665,6 +2704,7 @@ impl ContentIndex {
             .mentions_of(id)
             .into_iter()
             .chain(self.members(id).iter().copied())
+            .chain(self.residents(id).iter().copied())
             .chain(self.inside(&self.items[here].entry))
             .filter(|&at| world::when(&self.items[at].entry).is_some())
             .collect();
@@ -2830,7 +2870,7 @@ impl ContentIndex {
         item.properties.as_ref()
     }
 
-    pub(crate) fn shown_name(&self, at: usize) -> String {
+    pub fn shown_name(&self, at: usize) -> String {
         #[cfg(any(test, feature = "test-support"))]
         SHOWN_NAMES.with(|count| count.set(count.get() + 1));
         let entry = &self.items[at].entry;
@@ -2849,7 +2889,7 @@ impl ContentIndex {
     }
 
     /// Whether this world entry's `In` chain leads back to it.
-    pub(crate) fn in_place_loop(&self, id: Uuid) -> bool {
+    pub fn in_place_loop(&self, id: Uuid) -> bool {
         self.place_loop.contains_key(&id)
     }
 
@@ -3373,11 +3413,7 @@ impl ContentIndex {
         let Some(campaign) = &self.campaign else {
             return Vec::new();
         };
-        let path = session_note
-            .strip_prefix(&campaign.path)
-            .unwrap_or(session_note)
-            .to_string_lossy()
-            .replace('\\', "/");
+        let path = world::indexed_path(&campaign.path, session_note);
         self.lines_about(world::note_id(&path))
             .iter()
             .filter_map(|mention| {
@@ -3487,6 +3523,27 @@ impl ContentIndex {
         }
     }
 
+    /// Why World found a note. A title needs no explanation and hidden markup stays hidden.
+    pub fn world_match(&self, position: usize, terms: &[String]) -> Option<String> {
+        let item = &self.items[position];
+        let matches = |words: &str| {
+            let lower = words.to_lowercase();
+            terms.iter().all(|term| lower.contains(term))
+        };
+        if !matches(&item.entry.name) {
+            if let Some(alias) = world::aliases(&item.entry)
+                .into_iter()
+                .find(|alias| matches(alias))
+            {
+                return Some(format!("Alias · {alias}"));
+            }
+            if matches(&item.entry.path) {
+                return Some(format!("File · {}", item.entry.path));
+            }
+        }
+        self.match_line(position, terms)
+    }
+
     /// The World filter's choices: each fact's values among the World notes, with how many
     /// have each, counted once for this index and shared with the open menu.
     pub fn world_choices(&self) -> Arc<creature_filter::Choices> {
@@ -3505,7 +3562,10 @@ impl ContentIndex {
         for doc in docs {
             let at = self.world[doc];
             let item = &self.items[at];
-            if !item.lower.contains(search) && !item.lower_body.as_str().contains(search) {
+            if !item.lower.contains(search)
+                && !item.lower_body.as_str().contains(search)
+                && !item.entry.path.to_lowercase().contains(search)
+            {
                 continue;
             }
             if !filter.matches(&self.world_facets[doc]) {
@@ -3560,35 +3620,47 @@ impl ContentIndex {
         self.world_facets.get(doc)
     }
 
-    fn location_tree(&self, locations: &[usize]) -> Vec<(usize, usize)> {
-        fn walk(
-            children: &BTreeMap<Option<usize>, Vec<usize>>,
-            parent: Option<usize>,
-            depth: usize,
-            rows: &mut Vec<(usize, usize)>,
-        ) {
-            for &at in children.get(&parent).into_iter().flatten() {
-                rows.push((at, depth));
-                walk(children, Some(at), depth + 1, rows);
-            }
-        }
+    /// Walk iteratively so a long chain cannot exhaust the stack. A cyclic place is a
+    /// root in the outline only. Its stored parent and its repair stay visible.
+    pub fn location_tree(&self, locations: &[usize]) -> Vec<(usize, usize)> {
         let present: HashSet<usize> = locations.iter().copied().collect();
-        let mut children: BTreeMap<Option<usize>, Vec<usize>> = BTreeMap::new();
+        let mut children = BTreeMap::<Option<usize>, Vec<usize>>::new();
         for &at in locations {
-            let parent = self.parent(at).filter(|parent| present.contains(parent));
+            let parent = self.parent(at).filter(|parent| {
+                present.contains(parent) && !self.in_place_loop(self.items[at].entry.id)
+            });
             children.entry(parent).or_default().push(at);
         }
-        let mut rows = Vec::new();
-        walk(&children, None, 0, &mut rows);
-        // A loop has no root. It still shows, flat, and the index reports it.
-        let seen: HashSet<usize> = rows.iter().map(|&(at, _)| at).collect();
-        rows.extend(
-            locations
-                .iter()
-                .filter(|at| !seen.contains(at))
-                .map(|&at| (at, 0)),
-        );
+        let mut rows = Vec::with_capacity(locations.len());
+        let mut stack = vec![(None, 0)];
+        while let Some((parent, depth)) = stack.pop() {
+            if let Some(at) = parent {
+                rows.push((at, depth - 1));
+            }
+            if let Some(group) = children.remove(&parent) {
+                stack.extend(group.into_iter().rev().map(|at| (Some(at), depth + 1)));
+            }
+        }
         rows
+    }
+
+    pub fn has_contents(&self, id: Uuid) -> bool {
+        self.inside.contains_key(&id)
+    }
+
+    /// Direct contents or the subtree. Visit each entry once even for a loop.
+    pub fn contents(&self, place: Uuid, nested: bool) -> HashSet<usize> {
+        let mut found = HashSet::new();
+        let mut stack = vec![place];
+        while let Some(id) = stack.pop() {
+            for &at in self.inside.get(&id).into_iter().flatten() {
+                let child = self.items[at].entry.id;
+                if child != place && found.insert(at) && nested {
+                    stack.push(child);
+                }
+            }
+        }
+        found
     }
 
     /// The note a result opens, and the heading to show, for a heading's result.
@@ -5735,6 +5807,7 @@ mod tests {
             groups,
             members,
             inside,
+            residents,
             history,
             place_loop,
             place_loops,
@@ -5756,6 +5829,7 @@ mod tests {
             world_choices,
             exact_names,
             world_checks,
+            stories,
         } = index;
         let link_problems: BTreeMap<usize, Option<&str>> = index
             .world
@@ -5840,6 +5914,7 @@ mod tests {
             ("groups", sorted(groups.iter())),
             ("members", sorted(members.iter())),
             ("inside", sorted(inside.iter())),
+            ("residents", sorted(residents.iter())),
             ("history", sorted(history.iter())),
             (
                 "place_loop",
@@ -5891,6 +5966,7 @@ mod tests {
             ("world_counts", one(format!("{:?}", world_counts.choices()))),
             ("world_choices", one(format!("{:?}", world_choices))),
             ("world_checks", one(format!("{world_checks:?}"))),
+            ("stories", one(format!("{stories:?}"))),
             (
                 "exact_names",
                 one(format!("{:?}", exact_names.iter().collect::<BTreeSet<_>>())),
@@ -7583,6 +7659,7 @@ mod tests {
             lower_body,
             lines: Vec::new(),
             source_text: None,
+            reminders: Vec::new(),
             revision: design::memo::Revised::new(()).revision(),
             reading: std::sync::OnceLock::new(),
             first_line: std::sync::OnceLock::new(),

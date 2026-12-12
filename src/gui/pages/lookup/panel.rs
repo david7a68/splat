@@ -59,6 +59,14 @@ pub(crate) fn view(
         .children(back)
         .child(div().flex_1())
         .children(open)
+        .children((root.app.page == crate::Page::Sessions).then(|| {
+            IconButton::new("lookup-keep", icons::READ_ONLY, "Keep Lookup open")
+                .toggled(root.pages.lookup.keep_open)
+                .hint("Keep Lookup open while you change scenes")
+                .on_click(kit::clicked(cx, |root| {
+                    root.pages.lookup.keep_open = !root.pages.lookup.keep_open
+                }))
+        }))
         .child(
             IconButton::new("lookup-close", icons::CLOSE, "Close Lookup").on_click(kit::clicked(
                 cx,

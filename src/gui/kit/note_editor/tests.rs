@@ -222,7 +222,9 @@ impl super::LinkSource for TestLinks {
                 link: format!("[[{name}]]"),
                 made: super::Made::Note(name),
             }),
-            super::Made::Npc(_) => Err("No World in a test.".to_owned()),
+            super::Made::Npc(_) | super::Made::Storyline { .. } => {
+                Err("No World in a test.".to_owned())
+            }
         }
     }
 

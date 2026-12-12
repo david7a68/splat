@@ -30,8 +30,39 @@ pub struct Findings {
 }
 
 impl Findings {
+    pub fn on(&self, position: usize) -> &[Found] {
+        self.pages
+            .get(&position)
+            .map_or(&[], |rows| rows.as_slice())
+    }
+
     pub fn groups(&self) -> impl ExactSizeIterator<Item = &[Found]> {
         self.pages.values().map(|lines| lines.as_slice())
+    }
+
+    /// The first note's position is the page cursor. Jump to it without scanning earlier notes.
+    pub fn groups_from(&self, start: usize) -> impl Iterator<Item = &[Found]> {
+        self.pages.range(start..).map(|(_, lines)| lines.as_slice())
+    }
+
+    /// First note positions for Previous, the page itself and Next. After its last question
+    /// is answered an empty final page falls back to the preceding one.
+    pub fn page_starts(&self, start: usize, limit: usize) -> (Option<usize>, usize, Option<usize>) {
+        let previous = |at| {
+            self.pages
+                .range(..at)
+                .rev()
+                .take(limit)
+                .last()
+                .map(|(&at, _)| at)
+        };
+        let current = if self.pages.get_next(&start).is_some() {
+            start
+        } else {
+            previous(start).unwrap_or(0)
+        };
+        let next = self.pages.range(current..).nth(limit).map(|(&at, _)| at);
+        (previous(current), current, next)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Found> {
@@ -59,6 +90,7 @@ impl Findings {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Checks {
     pub questions: Findings,
+    pub resolved: Findings,
     pub loose_dates: Findings,
     pub no_summary: OrdSet<usize>,
     pub alone: OrdSet<usize>,
@@ -150,12 +182,17 @@ pub fn run(index: &ContentIndex) -> Checks {
             names.entry(name.to_lowercase()).or_default().insert(at);
         }
         // A relation shows from both ends. Only a load changes names or relations.
-        for target in index.place_of(item.entry.id).into_iter().chain(
-            index
-                .groups_of(&item.entry)
-                .iter()
-                .filter_map(|(_, target)| *target),
-        ) {
+        for target in index
+            .place_of(item.entry.id)
+            .into_iter()
+            .chain(index.world_target(&item.entry, "home"))
+            .chain(
+                index
+                    .groups_of(&item.entry)
+                    .iter()
+                    .filter_map(|(_, target)| *target),
+            )
+        {
             checks.related.insert(at);
             checks.related.insert(target);
         }
@@ -204,6 +241,7 @@ impl Checks {
             return Arc::default();
         }
         let mut questions = Vec::new();
+        let mut resolved = Vec::new();
         let mut dates = Vec::new();
         let mut words = Words::default();
         let dated = super::when(&item.entry).is_some();
@@ -215,7 +253,9 @@ impl Checks {
                 words,
                 open_box: None,
             };
-            if line.task == Some(false) {
+            if line.task == Some(true) {
+                resolved.push(found(line.words()));
+            } else if line.task == Some(false) {
                 questions.push(Found {
                     open_box: line.open_box.clone(),
                     ..found(line.words())
@@ -250,6 +290,7 @@ impl Checks {
             }
         }
         self.questions.replace(page, questions);
+        self.resolved.replace(page, resolved);
         self.loose_dates.replace(page, dates);
         if self::page(index, item) == Page::Written && item.summary().is_empty() {
             self.no_summary.insert(page);
@@ -355,21 +396,63 @@ impl Checks {
 /// the note's body. `None` unless that place holds the whole question, its box in the other
 /// state: the act never looks for another line that reads the same.
 pub fn tick_file(text: &str, at: usize, question: &str, done: bool) -> Option<String> {
-    let front =
-        crate::session_notes::split_note(text).map_or(0, |(front, _)| front.matches('\n').count());
-    let mut lines = question.split('\n');
-    let line = lines.next()?;
-    let mut held = text.split('\n').skip(front + at + 1);
-    if !lines.all(|wanted| held.next().map(|at| at.trim_end_matches('\r')) == Some(wanted)) {
+    decide_file(text, at, question, "", done)
+}
+
+/// The decision stays on the original task. Undo verifies the decision as well as the box.
+pub fn decide_file(
+    text: &str,
+    at: usize,
+    question: &str,
+    answer: &str,
+    done: bool,
+) -> Option<String> {
+    if answer.contains(['\r', '\n']) {
         return None;
     }
-    let ticked = crate::session_notes::ticked(line, true);
+    let mut decided = crate::session_notes::ticked(question, true);
+    if !answer.is_empty() {
+        let visible = super::lines::visible(&decided);
+        let end = visible.trim_end();
+        let end = crate::note_draft::headings::block_id_start(end)
+            .map_or(end.len(), |at| end[..at].trim_end().len());
+        decided.insert_str(end, &format!(" {answer}"));
+    }
     let (from, to) = if done {
-        (line, ticked.as_str())
+        (question, decided.as_str())
     } else {
-        (ticked.as_str(), line)
+        (decided.as_str(), question)
     };
-    crate::session_notes::change_line(text, front + at, from, Some(to))
+    // Check the whole task in place, preserving each line's original ending.
+    let (front, body) = crate::session_notes::split_note(text).unwrap_or(("", text));
+    let mut lines = body.split_inclusive('\n');
+    let mut out = String::with_capacity(text.len() + answer.len() + 1);
+    out.push_str(front);
+    out.extend(lines.by_ref().take(at));
+    for (expected, replacement) in from.split('\n').zip(to.split('\n')) {
+        let line = lines.next()?;
+        if line.trim_end_matches(['\r', '\n']) != expected {
+            return None;
+        }
+        out.push_str(replacement);
+        out.push_str(&line[expected.len()..]);
+    }
+    out.extend(lines);
+    // The saved lines can still be the prefix of a longer task after an outside edit.
+    // Check the open side of the edit for both Answer and Undo.
+    let open = if done { body } else { &out[front.len()..] };
+    super::lines::lines(open, "", &Default::default())
+        .into_iter()
+        .filter_map(|line| line.open_box)
+        .any(|(number, words)| number == at && words == question)
+        .then_some(out)
+}
+
+/// A plain World note has its path for identity. A typed or session note replacing it
+/// must never receive a pending answer, even if a task happens to have the same words.
+pub fn still_plain(text: &str) -> bool {
+    let front = crate::session_notes::split_note(text).map(|(front, _)| front);
+    super::role_of(front, None) == Some(super::Role::World)
 }
 
 #[cfg(test)]
@@ -475,6 +558,15 @@ mod tests {
                 ("Setting", "One treaty or several?")
             ]
         );
+        // With one note per page, answering Setting's last question returns to Kabrigar.
+        let mut open = checks.questions.clone();
+        let first = open.iter().next().unwrap().page;
+        let second = open.iter().last().unwrap().page;
+        assert_eq!(open.page_starts(0, 1), (None, 0, Some(second)));
+        assert_eq!(open.page_starts(second, 1), (Some(first), second, None));
+        assert_eq!(open.groups_from(second).next().unwrap()[0].page, second);
+        open.replace(second, Vec::new());
+        assert_eq!(open.page_starts(second, 1), (None, first, None));
         // X45 of app round 2: a question knows the line of its note that holds its box, and a
         // tick sets that box only while the line is as read.
         let (at, line) = checks
@@ -514,6 +606,46 @@ mod tests {
         );
         let changed = body.replace("open the gate", "kill the king");
         assert_eq!(tick_file(&changed, at, &question, true), None);
+        let short = "- [ ] Who pays Rook";
+        assert_eq!(decide_file(body, at, short, "The guild.", true), None);
+        let extended = "- [x] Who pays Rook The guild.\n  to open the gate?\n";
+        assert_eq!(decide_file(extended, at, short, "The guild.", false), None);
+        let private = "- [ ] Who pays Rook? ^rook %% private\nMore details\n%%\n";
+        let first = private.lines().next().unwrap();
+        let saved = decide_file(private, 0, first, "The guild.", true).unwrap();
+        assert_eq!(
+            saved,
+            "- [x] Who pays Rook? The guild. ^rook %% private\nMore details\n%%\n"
+        );
+        assert_eq!(
+            decide_file(&saved, 0, first, "The guild.", false).as_deref(),
+            Some(private)
+        );
+        let body = body.replace("gate?", "gate? ^gate");
+        let question = question.replace("gate?", "gate? ^gate");
+        let answered = decide_file(&body, at, &question, "The guild.", true).unwrap();
+        assert_eq!(
+            answered,
+            "- [x] Who pays Rook\n  to open the gate? The guild. ^gate\n"
+        );
+        assert_eq!(
+            decide_file(&answered, at, &question, "The guild.", false),
+            Some(body.clone())
+        );
+        assert_eq!(
+            decide_file(&answered, at, &question, "Somebody else.", false),
+            None
+        );
+        let mixed = format!("---\rname: Gate\r\n---\n{}", body.replacen('\n', "\r\n", 1));
+        let saved = decide_file(&mixed, at, &question, "The guild.", true).unwrap();
+        assert_eq!(
+            saved,
+            "---\rname: Gate\r\n---\n- [x] Who pays Rook\r\n  to open the gate? The guild. ^gate\n"
+        );
+        assert_eq!(
+            decide_file(&saved, at, &question, "The guild.", false),
+            Some(mixed)
+        );
         // Kaun has no page, and two lines want it.
         assert_eq!(checks.wanted().len(), 1);
         assert_eq!(
