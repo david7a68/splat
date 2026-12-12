@@ -6,6 +6,7 @@
 //! (`WorldPage::press_note`, `Reader::press_title`, …). What only GPUI needs (the
 //! list's virtual state) is in `State`.
 use crate::gui::{SplatRoot, icons, kit, theme};
+use crate::history::Step;
 use crate::lookup::ContentIndex;
 use crate::persistence::Campaign;
 use crate::world::page::{Layout, View};
@@ -271,6 +272,39 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     cx.notify();
 }
 
+/// Keep both directions together, even when the rest of the header wraps.
+fn history(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> impl IntoElement {
+    // Record the new note before deciding which buttons work on its first frame.
+    // The window's end-of-frame observation also picks up any filter changes.
+    root.places.observe(&root.app);
+    let button = |step| {
+        let (button, reason) = match step {
+            Step::Back => (
+                kit::Button::quiet("world-back", "Back")
+                    .icon(icons::HISTORY_BACK)
+                    .hint("Back in World (Alt+Left)"),
+                "No earlier visit in World.",
+            ),
+            Step::Forward => (
+                kit::Button::quiet("world-forward", "Forward")
+                    .icon_after(icons::phosphor::ARROW_RIGHT)
+                    .hint("Forward in World (Alt+Right)"),
+                "No later visit in World.",
+            ),
+        };
+        let available = root.places.can_step_in_world(step, &root.app);
+        button.blocked((!available).then_some(reason)).on_click(
+            cx.listener(move |root, _, window, cx| {
+                crate::gui::places::step(root, step, window, cx)
+            }),
+        )
+    };
+    kit::h_flex()
+        .flex_none()
+        .child(button(Step::Back))
+        .child(button(Step::Forward))
+}
+
 /// The header (M0603): the title and its count, `New ▾`, the count of notes that need fixing
 /// with its menu of them, and the count that cannot be read, which opens the first one's
 /// repair. The actions follow the title.
@@ -297,6 +331,7 @@ fn header(
                     title.child(kit::secondary_text(count))
                 }),
         )
+        .child(history(root, cx))
         .child(
             kit::Segmented::new(
                 "world-view",
@@ -322,15 +357,6 @@ fn header(
         )
         .when(!empty, |line| {
             line.child(new_menu("world-new", index.is_none(), cx))
-        })
-        .when(root.places.world_back(&root.app), |line| {
-            line.child(
-                kit::Button::quiet("world-back", "Back").on_click(cx.listener(
-                    |root, _, window, cx| {
-                        crate::gui::places::step(root, crate::history::Step::Back, window, cx)
-                    },
-                )),
-            )
         })
         .when(reading(root).is_some(), |line| {
             line.child(

@@ -135,12 +135,12 @@ impl Places {
             .find(|place| live.has(place) && !self.is_here(place))
     }
 
-    /// The World button follows the window trail only as far as another World visit.
-    /// Do not ask other pages to check their items on each frame.
-    pub(crate) fn world_back(&self, app: &Splat) -> bool {
+    /// The World buttons stop at the edge of World. Checking them never asks other
+    /// pages to look up their items during a draw.
+    pub(crate) fn can_step_in_world(&self, step: Step, app: &Splat) -> bool {
         let live = Live::new(app);
         self.trail
-            .ahead(Step::Back)
+            .ahead(step)
             .take_while(|place| place.page == Page::World)
             .any(|place| live.has(place) && !self.is_here(place))
     }

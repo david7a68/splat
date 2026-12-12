@@ -4146,7 +4146,7 @@ fn world_note_moved() {
         !chooser_open(&mut shell, crate::gui::pages::world::reader::Host::Lookup),
         "Lookup's chooser ends with the duplicate"
     );
-    shell.expect_bounds("Back", "Lookup can go Back to Watch House");
+    shell.expect_bounds("id:lookup-back", "Lookup can go Back to Watch House");
     shell.capture("world-note-moved__06-moved-note-keeps-place-in-lookup__1200x800");
     shell.update_app(|app| app.lookup.close());
     let moved = folder.join("Locations/Moved/Rook Ambry.md");
@@ -4220,6 +4220,12 @@ fn world_note_deleted() {
     std::fs::remove_file(shell.campaign().path.join("Locations/Watch House.md")).unwrap();
     shell.reload_index(None);
     shell.capture("world-note-deleted__02-npc-place-deleted-in-world__1200x800");
+    shell.click("Forward");
+    assert_eq!(
+        shell.page(),
+        Page::World,
+        "Forward cannot leave World for Timeline"
+    );
     // A deleted note is no place: Forward goes past it, with no error, and Back past it too.
     shell.press("alt-right");
     assert_eq!(
@@ -5450,6 +5456,41 @@ fn world_continuity() {
             );
         });
         capture(&mut shell, "01-outline");
+        // The first World visit follows Session. The page buttons stay in World.
+        let buttons =
+            |shell: &mut Shell| ["Back", "Forward"].map(|name| shell.expect_unclipped(name));
+        let start = buttons(&mut shell);
+        shell.click("Back");
+        assert_eq!(shell.page(), Page::World, "Back stops at the edge of World");
+        shell.click_starting("Esen · ");
+        assert_eq!(shell.selected_world_note(), Some(pilot));
+        capture(&mut shell, "07-esen");
+        shell.click_starting("Bellhaven · ");
+        assert_eq!(shell.selected_world_note(), Some(town));
+        capture(&mut shell, "08-bellhaven");
+        shell.click("Back");
+        assert_eq!(shell.selected_world_note(), Some(pilot), "Back opens Esen");
+        assert_eq!(buttons(&mut shell), start, "the history buttons stay put");
+        capture(&mut shell, "09-back");
+        shell.click("Forward");
+        assert_eq!(
+            shell.selected_world_note(),
+            Some(town),
+            "Forward reopens Bellhaven"
+        );
+        capture(&mut shell, "10-forward");
+        shell.press("alt-left");
+        assert_eq!(shell.selected_world_note(), Some(pilot));
+        shell.click_starting("Ira · ");
+        shell.click("Forward");
+        assert_eq!(
+            shell.selected_world_note(),
+            Some(keeper),
+            "a new visit clears Forward"
+        );
+        capture(&mut shell, "11-new-path");
+        shell.click_through(&["Back", "Back"]);
+        assert_eq!(shell.selected_world_note(), Some(hall));
         shell.expect_bounds("By place 4", "the branch counts people and places");
         shell.click("Collapse Bellhaven");
         assert!(!row_shown(&mut shell, "Esen"), "the branch folds");

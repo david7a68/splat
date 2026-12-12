@@ -2437,8 +2437,14 @@ The reader keeps the note in the centre. **Connections** sits to its right when 
 follows the note in Directory or a narrow window. The DM can hide it. Here, Residents, Members,
 History and From other notes have separate sources. Recent play links to the session or Log that
 holds each line. Open threads belongs to the played session. A tick or addition has one Undo on
-that session, available on each linked entry until the session note changes. **Back** (Alt+Left)
-returns to the previous note or list of questions with its search and filters.
+that session, available on each linked entry until the session note changes.
+
+Keep **Back** and **Forward** together after the World title and count. Put the arrows on the
+outside of the pair. Dim each unavailable direction in place. Hover shows the shortcut or the
+reason the button is unavailable. The buttons step through consecutive World visits in the
+window’s history. They restore the note or list of questions with its search and filters.
+After Back, opening a different note clears Forward. Alt+Left and Alt+Right can also cross
+page boundaries.
 
 **Open questions** shows the source of each task. The DM can tick the box or choose **Answer**,
 write a decision and save it on that task. Each action has its own Undo. **Resolved** shows checked tasks.
