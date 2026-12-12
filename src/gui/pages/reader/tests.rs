@@ -2733,7 +2733,7 @@ fn a_request_lives_through_incomplete_frames() {
         pane_ask("Ford", &scroll);
         root.pages.reader.preview = Some(preview);
     });
-    // Exercise all three widths and paint the result at the final width.
+    // Exercise all three widths. The fourth paint completes the layout and sets the offset.
     for _ in frames.get()..4 {
         shell.settle();
     }
@@ -2743,6 +2743,8 @@ fn a_request_lives_through_incomplete_frames() {
         "the request waited through incomplete frames: {incomplete}"
     );
     assert_eq!(pane_pending(), None);
+    // The new offset takes effect on the next paint.
+    shell.settle();
     let heading = shell
         .text_bounds(|words| words == "Ford")
         .map(|bounds| bounds.top() - scroll.bounds().top());
