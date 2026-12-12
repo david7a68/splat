@@ -2960,6 +2960,8 @@ mod tests {
             (&second.link, second.occurrence),
             (&thunderwave, Some(last))
         );
+        let view = run.armed_view().unwrap();
+        assert!(view.marks(&actions[4]) && !view.marks(&actions[3]));
         // A spell that needs concentration marks its caster, as a step with its own Undo;
         // Thunderwave needs none.
         let concentrating = |run: &Run| run.state.participants[row].concentrates();

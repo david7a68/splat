@@ -803,13 +803,8 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
     let mut column = kit::v_flex().gap(theme::XS);
     for (at, chip) in chips.into_iter().enumerate() {
         let (detail, facts) = rolls::tile_words(&chip);
-        let marked = armed.as_ref().is_some_and(|view| {
-            view.link == chip.link
-                && view
-                    .occurrence
-                    .is_none_or(|armed| chip.spell_occurrence == Some(armed))
-        });
-        let id = ElementId::Name(format!("run-tile-{index}-{at}").into());
+        let marked = armed.as_ref().is_some_and(|view| view.marks(&chip));
+        let id = ElementId::Name(format!("run-tile-{}", chip_key(run, index, at, &chip)).into());
         let tile = div()
             .id(id.clone())
             .role(gpui::Role::Button)
@@ -851,6 +846,16 @@ fn tile_list(run: &Run, index: usize, cx: &mut Context<SplatRoot>) -> AnyElement
         }
     }
     column.into_any_element()
+}
+
+/// A reload can move shortcuts. Keyboard focus must never follow a slot to another spell.
+fn chip_key(run: &Run, row: usize, at: usize, chip: &rolls::Chip) -> String {
+    let owner = &run.state.participants[row].key;
+    let label = &chip.label;
+    match chip.spell_occurrence {
+        Some(spell) => format!("{owner}-{}-{}-{}-{label}", spell.paragraph, spell.line, spell.item),
+        None => format!("{owner}-{at}-{label}"),
+    }
 }
 
 /// A sheet action uses the actor and spell occurrence of the tile or compact chip that was pressed.
@@ -928,7 +933,12 @@ fn armed_line(view: &rolls::ArmedView, cx: &mut Context<SplatRoot>) -> impl Into
 
 /// The action tiles as one line above the dock while Lookup or Notes hide the panel
 /// (`compact_actions`): `Death saves` first where the panel has them.
-pub(super) fn compact_actions(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn compact_actions(
+    run: &Run,
+    mut room: Pixels,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let row = run.panel_row();
     let chips = run.chips(row);
     let death_saves = run.state.participants[run.selected].shows_death_saves();
@@ -944,29 +954,62 @@ pub(super) fn compact_actions(run: &Run, cx: &mut Context<SplatRoot>) -> AnyElem
         ))
         .gap(theme::XS)
         .h(px(rolls::BAR_BUTTONS + 4.0))
-        .flex_none()
-        .overflow_hidden();
+        .flex_none();
     if death_saves {
-        line = line.child(
-            kit::Button::quiet("run-compact-death-saves", "Death saves")
-                .density(Density::Read)
-                .on_click(on_run(cx, |run| run.close_lookup = true)),
-        );
+        let saves = kit::Button::quiet("run-compact-death-saves", "Death saves")
+            .line_start()
+            .density(Density::Read)
+            .on_click(on_run(cx, |run| run.close_lookup = true));
+        room -= saves.width(window) - saves.hang() + theme::XS;
+        line = line.child(saves);
     }
-    for (at, chip) in chips.into_iter().enumerate() {
-        let marked = armed.as_ref().is_some_and(|view| view.link == chip.link);
+    // Keep the longest prefix of whole buttons that leaves room for the menu, if needed.
+    let width = |label: &str| super::measure::button_width(window, label, true, None).ceil();
+    let more = |count| format!("{count} more");
+    let mut shown = 0;
+    for (at, chip) in chips.iter().enumerate() {
+        room -= width(&chip.label);
+        if room < px(0.0) {
+            break;
+        }
+        room -= theme::XS;
+        let left = chips.len() - at - 1;
+        if left == 0 || width(&more(left)) <= room {
+            shown = at + 1;
+        }
+    }
+    let marked = |chip| armed.as_ref().is_some_and(|view| view.marks(chip));
+    for (at, chip) in chips.iter().take(shown).enumerate() {
         // Framed: a press rolls.
         line = line.child(
             kit::Button::secondary(
-                ElementId::Name(format!("run-compact-{at}").into()),
+                ElementId::Name(format!("run-compact-{}", chip_key(run, row, at, chip)).into()),
                 chip.label.clone(),
             )
             .icon(tile_icon(&chip.link))
             .density(Density::Read)
-            .selected(marked)
+            .selected(marked(chip))
             .hint(chip.text.clone())
-            .on_click(chip_click(cx, &chip, row, &name)),
+            .on_click(chip_click(cx, chip, row, &name)),
         );
+    }
+    if shown < chips.len() {
+        let mut menu = kit::MenuButton::new(
+            ("run-compact-menu", row),
+            kit::Button::secondary("run-compact-more", more(chips.len() - shown))
+                .icon_after(icons::DOWN)
+                .density(Density::Read),
+        );
+        for (at, chip) in chips.iter().enumerate().skip(shown) {
+            let mut item = kit::MenuItem::keyed(chip_key(run, row, at, chip), chip.label.clone())
+                .checked(marked(chip))
+                .on_click(chip_click(cx, chip, row, &name));
+            if at < 9 {
+                item = item.key(format!("Ctrl+{}", at + 1));
+            }
+            menu = menu.item(item);
+        }
+        line = line.child(menu);
     }
     line.child(kit::markdown::select::end()).into_any_element()
 }

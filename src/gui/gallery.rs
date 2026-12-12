@@ -175,7 +175,12 @@ fn undo_pane(
     for line in lines {
         pane = pane.footer(line);
     }
-    div().w(width).h(px(150.0)).child(pane).into_any_element()
+    div()
+        .w(width)
+        .max_w_full()
+        .h(px(150.0))
+        .child(pane)
+        .into_any_element()
 }
 
 /// Draw the gallery.
@@ -441,7 +446,7 @@ pub(crate) fn render(
             false,
         ))
         .child(kit::Row::new("g-row-3", "Hollow Keep").child(kit::body_text("Hollow Keep")));
-    let markdown = div().w(px(420.0)).child(kit::markdown(
+    let markdown = div().w(px(420.0)).max_w_full().child(kit::markdown(
         "g-markdown",
         "## Ash Exposure\n\nA creature **without** a face covering makes a *DC 12* save, or gains [Exhaustion](exhaustion.md).\n\n- one level\n- `1d4` hours\n\n| Level | Effect |\n|---|---|\n| 1 | −2 to d20 tests |\n",
     ));
@@ -490,7 +495,7 @@ pub(crate) fn render(
                 .gap(theme::XL)
                 .child(v_flex().gap(theme::S).child(messages).child(ash_pane))
                 .child(lists)
-                .child(v_flex().gap(L).child(markdown).child(rook_pane)),
+                .child(v_flex().min_w_0().gap(L).child(markdown).child(rook_pane)),
         )
         .child(kit::empty_state(
             icons::CAMPAIGN,

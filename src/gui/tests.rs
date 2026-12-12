@@ -1017,6 +1017,7 @@ fn the_kit_parts_work() {
             root.gallery = Some(Gallery::default());
         });
         blocked_button(&mut shell, &format!("{w}x{h}"));
+        shell.expect_unclipped("Undo remove Rook");
         shell.type_in("id:g-picker", "ambush");
         shell.capture(&format!("gpui-kit__07-picker-matches__{w}x{h}"));
         shell.type_text("zzz");
