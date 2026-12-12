@@ -491,23 +491,22 @@ impl Shell {
 
     fn finish_frames(&mut self, frames: Settle) {
         self.cx.run_until_parked();
-        // A dispatch can draw before delivering the event. Count only a
-        // draw of this window after the handler returned. Page actions still
-        // need a following frame for scrolls and changes made during layout.
+        // The first post-handler draw can settle a stable layout. A dispatch
+        // can draw before the event too, so only credit a later frame of this
+        // window. A silent update still needs a draw.
         let first = match frames {
             Settle::Quiet => (1, 1),
             Settle::Input { sent, typing }
                 if self.read(|root| kit::probe::drawn() == Some(root.probe_window)) =>
             {
                 let drawn = FRAMES.get().drawn;
-                if typing.is_some_and(|before| drawn > before)
-                    && self.read(|root| root.pages.reader.isolated)
-                {
+                let missing = usize::from(drawn <= sent);
+                if !self.read(|root| root.pages.reader.isolated) {
+                    (missing, 4)
+                } else if typing.is_some_and(|before| drawn > before) {
                     (0, 1)
-                } else if drawn > sent {
-                    (1, 4)
                 } else {
-                    (2, 4)
+                    (missing + 1, 4)
                 }
             }
             _ => (2, 4),
@@ -1347,9 +1346,13 @@ impl Shell {
         for text in keystrokes.split_whitespace() {
             let key = self.key(text);
             self.type_and_settle(|shell| {
-                shell.dispatch_key(key.clone());
+                // GPUI activates buttons on Enter or Space release. Other
+                // keys act on press, so a draw after key-down counts too.
+                let on_release = matches!(key.key.as_str(), "enter" | "space");
+                let down = shell.dispatch_key(key.clone());
                 shell.cx.run_until_parked();
-                shell.release_key(key)
+                let up = shell.release_key(key);
+                if on_release { up } else { down }
             });
         }
     }
@@ -1701,6 +1704,22 @@ fn settle_waits_for_the_art_index() {
         1,
         "one quiet draw after the read"
     );
+
+    // A stable layout needs one draw whether GPUI already drew it or
+    // the update left the window clean and the harness has to draw it.
+    for refresh in [true, false] {
+        let before = FRAMES.get().drawn;
+        shell.in_window(|window, _| {
+            if refresh {
+                window.refresh();
+            }
+        });
+        assert_eq!(
+            FRAMES.get().drawn - before,
+            1,
+            "one stable frame after an update (refresh = {refresh})"
+        );
+    }
 
     // A session title change asks for another index during routing, after Lookup's poll.
     let before = shell.index_generation();

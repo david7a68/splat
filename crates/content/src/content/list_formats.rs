@@ -1783,6 +1783,14 @@ pub fn write_references<'a>(
     Ok(after)
 }
 
+/// Only these notes can have fields that depend on the rest of the folder.
+pub(super) fn resolves_fields(entry: &Entry) -> bool {
+    matches!(
+        entry.kind.as_str(),
+        "campaign" | "encounter" | "encounter_group"
+    )
+}
+
 /// Resolve Obsidian links after all files have been read; no bytes are written.
 /// `entries` is the load's one index of every note (`formats::Readable`): each link is one
 /// lookup, so a load costs no read of every note per link.
@@ -1925,7 +1933,7 @@ pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
             }
         }
     }
-    if ["campaign", "encounter", "encounter_group"].contains(&entry.kind.as_str()) {
+    if resolves_fields(entry) {
         for value in entry.fields.values_mut() {
             visit(value, entries, None);
         }

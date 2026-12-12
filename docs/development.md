@@ -351,9 +351,9 @@ fn library_browse() {
 - Read state with `read(|root| …)`, `read_app(|app| …)` or `inspect(|cx| …)` for GPUI entities.
   These read the current frame without drawing or running tasks.
 - Use `update(|root, window, cx| …)` to change state during setup. Like `click`, `press` and
-  `type_text`, it draws the change and its result. A draw that GPUI makes after the
-  final input handler counts as the first frame. The harness follows changes in controls,
-  text and scroll positions for up to four more draws. Use `kit::refresh_next_frame`
+  `type_text`, it draws at least once after the action. GPUI's own draw counts.
+  If the layout is stable, that frame is enough. The harness follows changes in controls,
+  text, focus reveals and scroll positions for up to four more draws. Use `kit::refresh_next_frame`
   when a change during layout needs another frame. Call `settle()`
   yourself only for a change outside those helpers, such as setting a scroll offset directly,
   or to check what a quiet frame does.

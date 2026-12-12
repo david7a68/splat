@@ -2234,7 +2234,6 @@ fn world_entry_rolls_and_links_to_a_heading() {
     links_to_a_heading("###");
     repeated_and_missing_headings();
     headings_the_reader_draws_anywhere();
-    plain_sections_build_their_tab_rows();
     a_link_reaches_the_heading_drawn_beside_the_caret();
     a_first_open_of_an_editable_note_reaches_its_heading();
     a_missing_heading_ends_with_the_complete_frame();

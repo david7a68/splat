@@ -465,6 +465,13 @@ fn show(shell: &mut Shell, words: &str) -> Pair {
     show_with_plain_type(shell, words, Type::Prose)
 }
 
+/// A note-only walk or layout check never moves the keyboard into the plain editor.
+fn show_note(shell: &mut Shell, words: &str) -> Pair {
+    let pair = show(shell, words);
+    pair.only.set(Some(Which::Note));
+    pair
+}
+
 fn show_with_plain_type(shell: &mut Shell, words: &str, ty: Type) -> Pair {
     let kept: Rc<RefCell<Option<(NoteHandle, EditorHandle)>>> = Rc::default();
     let only = Rc::new(Cell::new(None));
@@ -623,33 +630,41 @@ impl Pair {
         reversed: bool,
     ) {
         self.other_words(shell, words);
-        *self.plain_words.borrow_mut() = words.to_owned();
-        let (note, plain, words) = (self.note.clone(), self.plain.clone(), words.to_owned());
-        shell.update(move |_, window, cx| {
-            plain.show_other_words(words, window, cx);
-            match which {
-                Which::Note => {
-                    note.select_with_direction(selection, reversed, window, cx);
-                    note.focus(window, cx);
-                }
-                Which::Plain => {
-                    plain.select_with_direction(selection, reversed, cx);
-                    plain.focus(window, cx);
-                }
+        shell.update(|_, window, cx| self.place(which, words, selection, reversed, window, cx));
+    }
+
+    fn place(
+        &self,
+        which: Which,
+        words: &str,
+        selection: Range<usize>,
+        reversed: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        words.clone_into(&mut self.plain_words.borrow_mut());
+        self.plain.show_other_words(words.to_owned(), window, cx);
+        match which {
+            Which::Note => {
+                self.note
+                    .select_with_direction(selection, reversed, window, cx);
+                self.note.focus(window, cx);
             }
-        });
+            Which::Plain => {
+                self.plain.select_with_direction(selection, reversed, cx);
+                self.plain.focus(window, cx);
+            }
+        }
+    }
+
+    fn reset_draft(&self, words: &str) -> Snapshot {
+        self.write(|draft| draft.versions.reset(&mut draft.words, words))
     }
 
     /// Words from elsewhere in the note: the draft takes them as a load (no history), as a
     /// reload gives them, and the editor follows now.
     fn other_words(&self, shell: &mut Shell, words: &str) {
-        let now = self.write(|draft| {
-            let TestDraft {
-                words: held,
-                versions,
-            } = draft;
-            versions.reset(held, words);
-        });
+        let now = self.reset_draft(words);
         shell.update(|_, window, cx| self.note.follow(&now, window, cx));
     }
 
@@ -675,9 +690,20 @@ impl Pair {
         start: Range<usize>,
         mut run: impl FnMut(&mut Shell, Which) -> T,
     ) -> [T; 2] {
+        let isolated = shell.read(|root| root.pages.reader.isolated);
         let results = [first, first.other()].map(|which| {
-            self.only.set(Some(which));
-            self.reset(shell, which, words, start.clone(), false);
+            if isolated {
+                // A replay starts after both controls have their words and the chosen
+                // one has focus. No gesture sees the previous selection on the new words.
+                self.only.set(Some(which));
+                let now = self.reset_draft(words);
+                shell.update(|_, window, cx| {
+                    self.note.follow(&now, window, cx);
+                    self.place(which, words, start.clone(), false, window, cx);
+                });
+            } else {
+                self.reset(shell, which, words, start.clone(), false);
+            }
             run(shell, which)
         });
         self.only.set(None);
@@ -730,13 +756,6 @@ impl Pair {
             (note - plain).abs() < 0.001,
             "the plain editor wraps where the note does: {note} and {plain}"
         );
-    }
-
-    /// Where each display row of `words` starts in `which`'s text area, while it has the
-    /// keyboard and holds `words` as the open block (the note: one paragraph).
-    fn rows(&self, shell: &mut Shell, which: Which, words: &str) -> Vec<usize> {
-        self.reset(shell, which, words, 0..0, false);
-        shell.inspect(|cx| row_starts(self.input(which, cx).read(cx), words))
     }
 
     /// The words and the selection (bytes of the whole note, the caret's side) of `which`.
@@ -5244,10 +5263,9 @@ fn gesture_seeds(pair: &Pair, shell: &mut Shell) {
     let unlike: Vec<String> = lines
         .iter()
         .filter_map(|words| {
-            let (note, plain) = (
-                pair.rows(shell, Which::Note, words),
-                pair.rows(shell, Which::Plain, words),
-            );
+            let [note, plain] = pair.replay(shell, Which::Note, words, 0..0, |shell, which| {
+                shell.inspect(|cx| row_starts(pair.input(which, cx).read(cx), words))
+            });
             (note != plain).then(|| format!("{words:?}: note rows {note:?}, plain rows {plain:?}"))
         })
         .collect();
@@ -5981,9 +5999,9 @@ fn random_walk(
                 Walk::Key(keys) | Walk::MarkKey(keys) => shell.press(keys),
                 Walk::Type(letters) => shell.type_text(letters),
                 Walk::Paste(words) => {
-                    let words = words.to_owned();
-                    shell.update(move |_, _, cx| {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(words));
+                    // The platform clipboard needs no frame before the key.
+                    shell.inspect(|cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(words.to_owned()));
                     });
                     shell.press("ctrl-v");
                 }
@@ -6543,7 +6561,7 @@ fn walking_the_note_changes_no_byte() {
             assert_eq!(now, words, "{key} changed no byte");
             (head, selection, checked)
         };
-    let pair = show(&mut shell, "Alder");
+    let pair = show_note(&mut shell, "Alder");
     let mut wrong = Vec::new();
     // Every block kind as the neighbour, both ways, with and without Shift: the move ends in
     // the block, by rule V.
@@ -6670,7 +6688,7 @@ fn walking_the_note_changes_no_byte() {
         .chain(forms_of(QUOTE_NOTE))
         .chain(QUOTE_CASES.map(str::to_owned))
     {
-        let pair = show(&mut shell, &form);
+        let pair = show_note(&mut shell, &form);
         pair.reset_note_at(&mut shell, &form, 0);
         let changes = pair.changes.get();
         let caret = |shell: &mut Shell| pair.note_selection(shell).end;
@@ -8139,7 +8157,7 @@ fn opening_a_block_moves_nothing_else() {
         // At the usual width and at a narrow one, where every wrap of the open block must agree.
         for width in [520.0, 300.0] {
             NOTE_WIDTH.with(|kept| kept.set(width));
-            let pair = show(&mut shell, words);
+            let pair = show_note(&mut shell, words);
             let frame = shell.expect_bounds("Note editor", "the frame");
             // Where each mark is in the document: its window y less the column's scroll, so a scroll
             // between two measures changes nothing.
@@ -8279,7 +8297,7 @@ fn opening_a_block_moves_nothing_else() {
     );
     let segment = "# Wrap\n\n".len()..words.find("\n\n- Ford").expect("the end");
     let item_at = words.find(item).expect("the item");
-    let pair = show(&mut shell, &words);
+    let pair = show_note(&mut shell, &words);
     let mut differ = Vec::new();
     for width in sweep_widths() {
         NOTE_WIDTH.with(|kept| kept.set(width));
@@ -8308,7 +8326,7 @@ fn opening_a_block_moves_nothing_else() {
     // upright face, even when the space for the words stays the same.
     let words = format!("Before.\n\n> - {item}\n\nAfter.\n");
     let start = words.find(item).expect("the quoted item");
-    let pair = show(&mut shell, &words);
+    let pair = show_note(&mut shell, &words);
     for width in sweep_widths() {
         NOTE_WIDTH.with(|kept| kept.set(width));
         shell.update(|_, _, cx| cx.notify());

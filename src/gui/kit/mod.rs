@@ -528,6 +528,7 @@ pub(crate) mod probe {
 
     pub(crate) fn layout_changed() -> bool {
         REDRAW.get()
+            || REVEALS.get() > 0
             || MOVES.get() > 0
             || TARGETS.with_borrow(|now| LAST_TARGETS.with_borrow(|last| now != last))
             || PAINTED.with_borrow(|now| LAST_PAINTED.with_borrow(|last| now != last))
