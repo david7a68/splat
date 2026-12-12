@@ -831,3 +831,129 @@ fn campaign_copy_registered() {
     );
     shell.capture("campaign-copy-registered__01-copy-registered__1200x800");
 }
+
+/// The menu belongs to the chosen row. Preview is a question, with Cancel on Enter.
+#[test]
+fn archive_cleanup_in_the_campaign_menu() {
+    use std::time::{Duration, SystemTime};
+    for (width, height) in [(1200, 800), (1200, 560), (960, 640), (960, 480)] {
+        let mut shell = Shell::sized("archives", Seed::Campaign, width as f32, height as f32);
+        let campaign = shell.read_app(|app| app.campaigns.all()[1].clone());
+        let active = shell.read_app(|app| app.campaigns.active_campaign().unwrap());
+        let more = format!("id:campaign-more-{}", campaign.id);
+        let capture = |shell: &mut Shell, stage: &str| {
+            shell.capture(&format!("settings-archives__{stage}__{width}x{height}"));
+        };
+        let make = |root: &std::path::Path, file: &str| {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let old = SystemTime::now() - Duration::from_secs(40 * 86400);
+            splat_campaign::file_batch::create_dated(&path, b"old", Some(old)).unwrap();
+            path
+        };
+        let file = "Characters/D&D Beyond/Bard.md.splat-archive";
+        let other = make(&active.path, file);
+        let edited = make(&campaign.path, file);
+        let items = ["Boots", "Cloak", "Dagger", "Ring", "Wand"].map(|name| {
+            make(
+                &campaign.path,
+                &format!("Campaign Package/Items/{name}.md.splat-archive.1"),
+            )
+        });
+        shell.press("ctrl-,");
+        let shortcut = format!("id:campaign-archives-{}", campaign.id);
+        assert!(
+            shell.poll_until(150, |shell| shell.has_target(&shortcut)),
+            "Settings shows a clean-up action before opening the menu"
+        );
+        assert!(shell.shows_text("6 archives older than 30 days"));
+        assert!(shell.shows_text("1 archive older than 30 days"));
+        let linked = shell
+            .text_bounds(|s| s == "Linked to Quiet Harbor (D&D Beyond)")
+            .unwrap();
+        let notice = shell
+            .text_bounds(|s| s == "6 archives older than 30 days")
+            .unwrap();
+        assert_eq!(notice.origin.x, linked.origin.x, "align the two statuses");
+        capture(&mut shell, "campaigns");
+        shell.click(&shortcut);
+        assert!(shell.shows_text("6 archives match."));
+        capture(&mut shell, "matches");
+        shell.press("escape");
+        shell.click(&more);
+        capture(&mut shell, "menu");
+        shell.click("Clean up archives…");
+        capture(&mut shell, "age");
+        shell.click("Preview archives");
+        assert!(shell.poll_until(200, |shell| shell.has_target("Change age")));
+        assert!(shell.shows_text("0 archives older than 90 days."));
+        shell.expect_no_target("Delete for good", "no files at the default age");
+        shell.click("Change age");
+        let show = |shell: &mut Shell| {
+            shell.click_through(&["30 days", "Preview archives"]);
+            assert!(shell.poll_until(200, |shell| shell.has_target("Change age")));
+            assert!(
+                shell.shows_text("6 archives older than 30 days."),
+                "the chosen campaign and age"
+            );
+            assert!(shell.has_target("Delete for good"));
+        };
+        show(&mut shell);
+        capture(&mut shell, "preview");
+        shell.press("enter");
+        assert!(
+            !shell.has_target("Change age") && edited.exists() && items.iter().all(|p| p.exists())
+        );
+        shell.click_through(&[&more, "Clean up archives…"]);
+        show(&mut shell);
+        let paths = |shell: &mut Shell| {
+            let mut folder = String::new();
+            let mut paths = Vec::new();
+            for word in shell.visible_words() {
+                if word.contains(".splat-archive") {
+                    paths.push(format!("{folder}/{word}"));
+                } else if word.contains('/') {
+                    folder = word;
+                }
+            }
+            paths
+        };
+        let delete = shell.bounds("Delete for good").unwrap();
+        shell.click("Next");
+        capture(&mut shell, "last");
+        assert_eq!(
+            shell.bounds("Delete for good").unwrap(),
+            delete,
+            "the delete action stays in place on a short last page"
+        );
+        assert_eq!(paths(&mut shell), [file]);
+        shell.click("Previous");
+        let expected = items.each_ref().map(|path| {
+            path.strip_prefix(&campaign.path)
+                .unwrap()
+                .display()
+                .to_string()
+        });
+        assert_eq!(paths(&mut shell), expected);
+        std::fs::write(&edited, "new words").unwrap();
+        shell.click("Delete for good");
+        assert!(shell.poll_until(200, |shell| shell.shows_text("Deleted 5 archives.")));
+        capture(&mut shell, "result");
+        assert!(shell.has_text(|words| words.contains("Bard.md.splat-archive")));
+        assert!(items.iter().all(|path| !path.exists()));
+        assert_eq!(std::fs::read_to_string(&edited).unwrap(), "new words");
+        assert!(other.exists());
+        shell.press("escape");
+        assert!(shell.read(|root| root.pages.settings.archives.is_none()));
+        assert!(
+            shell.poll_until(150, |shell| {
+                !shell.has_target(&shortcut) && shell.shows_text("1 archive older than 30 days")
+            }),
+            "only the campaign with an old archive keeps its clean-up action"
+        );
+        assert_eq!(
+            shell.read_app(|app| app.campaigns.active_id()),
+            Some(active.id)
+        );
+    }
+}

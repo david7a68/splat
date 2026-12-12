@@ -53,6 +53,7 @@ pub(super) fn list(
             .blocked(blocked)
             .on_click(kit::clicked(cx, |root| {
                 root.app.campaigns.reload_from_disk();
+                root.pages.settings.scan = None;
             }))
     });
     let mut column = kit::v_flex().w_full().child(
@@ -111,6 +112,26 @@ pub(super) fn list(
             c.muted,
         )));
         let campaign_id = campaign.id;
+        if let Some((words, age)) = super::archives::notice(root, campaign_id) {
+            block = block.child(
+                kit::h_flex()
+                    .gap(XS)
+                    .child(kit::status(&Status::new(
+                        icons::phosphor::FOLDER,
+                        words,
+                        c.muted,
+                    )))
+                    .child(
+                        Button::quiet(id("campaign-archives", campaign_id), "Clean up…")
+                            .name(format!("Clean up archives in {}", campaign.name))
+                            .density(Density::Read)
+                            .blocked(unwritable)
+                            .on_click(kit::clicked(cx, move |root| {
+                                super::archives::open(root, campaign_id, Some(age));
+                            })),
+                    ),
+            );
+        }
         let mut actions = kit::h_flex().gap(XS).flex_none();
         if !is_active {
             actions = actions.child(
@@ -139,13 +160,19 @@ pub(super) fn list(
             .name(format!("More actions for {}", campaign.name))
             .blocked(unwritable);
         actions = actions.child(
-            MenuButton::new(id("campaign-menu", campaign_id), more).item(
-                MenuItem::new("Remove…")
-                    .destructive()
-                    .on_click(kit::clicked(cx, move |root| {
-                        root.app.campaigns.ask_remove(campaign_id);
+            MenuButton::new(id("campaign-menu", campaign_id), more)
+                .item(
+                    MenuItem::new("Clean up archives…").on_click(kit::clicked(cx, move |root| {
+                        super::archives::open(root, campaign_id, None);
                     })),
-            ),
+                )
+                .item(
+                    MenuItem::new("Remove…")
+                        .destructive()
+                        .on_click(kit::clicked(cx, move |root| {
+                            root.app.campaigns.ask_remove(campaign_id);
+                        })),
+                ),
         );
         column = column.child(
             kit::h_flex()
