@@ -172,8 +172,18 @@ fn parallel_directory_reads_preserve_order_errors_and_external_edits() {
         "splat_item: {}",
         "Changed externally",
     );
+    let before = read_folder(temp.path()).unwrap();
     std::fs::write(temp.path().join("01.md"), &changed).unwrap();
-    let (entries, _) = read_directory(temp.path()).unwrap();
+    let after = read_folder(temp.path()).unwrap();
+    let entries = &after.entries;
+    assert!(
+        std::ptr::eq(before.text("02.md").unwrap(), after.text("02.md").unwrap()),
+        "unchanged notes keep one copy of their source bytes"
+    );
+    assert_eq!(
+        after.errors.iter().map(|e| &e.path).collect::<Vec<_>>(),
+        broken.iter().collect::<Vec<_>>()
+    );
     assert_eq!(entries[0].key.as_deref(), Some("test:replacement"));
     assert_eq!(
         entries[0].body,

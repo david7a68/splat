@@ -258,7 +258,57 @@ struct Source {
 }
 
 impl Source {
+    // Test windows share one in-memory SQLite index of the embedded books. Lookup
+    // and Library give the same entries different positions. Map them without
+    // taking the connection lock or attaching every book again.
+    #[cfg(any(test, feature = "test-support"))]
+    fn books(docs: &[(usize, &Entry)]) -> Option<Self> {
+        // Generated fixtures can also use the built-in owner. Avoid loading the
+        // books for a test of a synthetic list.
+        content::definitions::source_file(&docs.first()?.1.path)?;
+        type Books = (Shared, HashMap<[u8; 32], Option<i64>>);
+        static BOOKS: LazyLock<Option<Books>> = LazyLock::new(|| {
+            let entries = content::definitions::entries().ok()?;
+            let docs: Vec<_> = entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| searchable(e))
+                .collect();
+            let (store, positions) = Store::open(None, &docs).ok()?;
+            // An entry with no visible prose has no SQLite row.
+            let mut ids = vec![None; entries.len()];
+            for (id, at) in positions {
+                ids[at] = Some(id);
+            }
+            let rows = entries
+                .iter()
+                .zip(ids)
+                .map(|(e, id)| (digest(e), id))
+                .collect();
+            Some((Arc::new(Mutex::new(Some(store))), rows))
+        });
+        let (store, rows) = BOOKS.as_ref()?;
+        let mut positions = Positions::with_capacity(docs.len());
+        for &(at, entry) in docs {
+            // Match the same content as Store::attach. Edits can keep the id.
+            if let Some(id) = *rows.get(&digest(entry))? {
+                positions.push((id, at));
+            }
+        }
+        positions.sort_unstable();
+        Some(Self {
+            store: Arc::clone(store),
+            positions,
+        })
+    }
+
     fn load(root: &Root, docs: &[(usize, &Entry)]) -> Result<Self> {
+        #[cfg(any(test, feature = "test-support"))]
+        if root.is_none()
+            && let Some(books) = Self::books(docs)
+        {
+            return Ok(books);
+        }
         let store = shared(root);
         let mut guard = store.lock().unwrap();
         let positions = if let Some(existing) = guard.as_mut() {
@@ -399,6 +449,24 @@ mod tests {
         }
         assert_eq!(ids.len(), 1);
         assert!(positions.contains(&(ids[0], 2)));
+    }
+
+    #[test]
+    fn readers_share_the_books_but_keep_their_own_positions_and_edits() {
+        let book = content::definitions::entries()
+            .unwrap()
+            .iter()
+            .find(|e| e.kind == "spell" && !prose(e).trim().is_empty())
+            .unwrap();
+        let first = Source::books(&[(0, book)]).unwrap();
+        let copy = book.clone();
+        let next = Source::load(&None, &[(9, book), (3, &copy)]).unwrap();
+        let row = first.positions[0].0;
+        assert_eq!(next.positions, [(row, 3), (row, 9)]);
+        let mut changed = copy;
+        changed.body = "Mauvequartz".into();
+        let edited = Bodies::new(std::iter::once((3, None, &changed)));
+        assert!(edited.search(&Typed::new("mauvequartz")).contains_key(&3));
     }
 
     #[test]

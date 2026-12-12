@@ -1847,7 +1847,7 @@ fn package_about() {
     shell.capture("package-about__04-package-about-edited__1200x800");
     // 05: Campaign → Packages lists it by its new name.
     shell.click("Campaign");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     assert!(
         shell.read_app(|app| app
             .campaign_content
@@ -1877,9 +1877,9 @@ fn package_about() {
     assert_ne!(broken, manifest);
     std::fs::write(&path, &broken).unwrap();
     shell.click("Reload from disk");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     shell.click("Replace with a basic Module.md");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     assert!(
         shell.has_target("Undo write Module.md"),
         "{:?}",
@@ -1897,7 +1897,7 @@ fn package_about() {
     shell.capture("package-about__06-legacy-manifest-replaced-in-campaign__1200x800");
     // 07: Undo brings the broken text back; the Library replaces it again, with its own Undo.
     shell.click("Undo write Module.md");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
     shell.click("Open in Library");
     loaded(&mut shell);
@@ -2209,9 +2209,9 @@ fn package_rename() {
     let moved = package.with_file_name("watch-package");
     std::fs::rename(&package, &moved).unwrap();
     shell.click_through(&["Campaign", "id:campaign-tabs-Packages"]);
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     shell.click("id:content-reload");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     let warning = "Ashen Marches moved from modules/ashen-marches/ to modules/watch-package/.";
     let shown = |shell: &mut Shell, words: &str| shell.has_text(|text| text.contains(words));
     assert!(
@@ -2236,7 +2236,7 @@ fn package_rename() {
     .unwrap();
     crate::hermetic::closed::next_folder(wrong);
     shell.click("Find the folder…");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     assert!(
         shown(
             &mut shell,
@@ -2248,7 +2248,7 @@ fn package_rename() {
     // 10: the right folder recovers the package, with an Undo.
     crate::hermetic::closed::next_folder(moved.clone());
     shell.click("Find the folder…");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     let undo = "Undo recover Ashen Marches in modules/watch-package/";
     assert!(
         shown(
@@ -2262,9 +2262,9 @@ fn package_rename() {
     shell.capture("package-rename__10-package-correct-folder-picked__1200x800");
     // Undo, then Use this folder: the same recovery.
     shell.click(undo);
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     shell.click("Use this folder");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     assert!(shell.has_target(undo));
     // Step 11: after the recovery, the reading's link still opens the renamed spell.
     let package = moved;
@@ -3799,7 +3799,7 @@ fn package_folder_copied() {
     reload(&mut shell);
     // 08: Campaign → Packages lists the copy.
     shell.click_through(&["Campaign", "id:campaign-tabs-Packages"]);
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     assert!(shown(&mut shell, "Ashen Reaches"));
     shell.capture("package-folder-copied__08-campaign-after-copy-registration__1200x800");
     // 09: Use the copy in encounters, with its own Undo; the registration result keeps its.

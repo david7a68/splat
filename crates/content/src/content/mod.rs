@@ -1798,37 +1798,62 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
             });
         }
         let name = relative(&path);
-        // A problem names this file, and a repair needs its text.
-        let (kept, plain) = if fields == Ok(false) {
-            (Text::digest(&text), Some(text))
+        // A repair needs a faulty file's full text too. An unchanged
+        // entry's body can still borrow the previous bytes. Keep one copy.
+        let old = previous
+            .as_ref()
+            .and_then(|p| p.by_path.get(&name).map(|&at| &p.texts[at].1));
+        let (kept, same) = if fields == Ok(false) {
+            let digest = Text::digest(&text);
+            let same = Some(&digest) == old;
+            (digest, same)
+        } else if let Some(Text::Kept(source)) = old
+            && source.as_ref() == text
+        {
+            (Text::Kept(Arc::clone(source)), true)
         } else {
-            (Text::Kept(text.into()), None)
+            (Text::Kept(Arc::from(text.as_str())), false)
         };
-        let text = plain.as_deref().or(kept.as_str()).unwrap_or_default();
-        let same = previous.as_ref().is_some_and(|previous| {
-            previous
-                .by_path
-                .get(&name)
-                .is_some_and(|&at| previous.texts[at].1 == kept)
-        });
         let folder = name.rsplit_once('/').map_or("", |(folder, _)| folder);
-        links.push((!same).then(|| uses::of_file(text, folder, None)));
+        links.push((!same).then(|| uses::of_file(&text, folder, None)));
         texts.push((name, kept, fields == Ok(true)));
     })
     .map_err(crate::file_fault::on_read(root))?;
     if let Some(found) = read_cache::find(&key, &texts, &walked) {
         return Ok(found);
     }
+    // The walk compared the full text. Reuse only valid notes whose
+    // fields cannot change with their neighbours. A broken note needs
+    // its diagnostic again, even when we know some of its fields.
+    let reusable = |path: &str| {
+        let folder = previous.as_ref()?;
+        let entry = &folder.entries[*folder.entry_at.get(path)?];
+        (!list_formats::resolves_fields(entry)).then_some(entry)
+    };
     let files: Vec<_> = texts
         .iter()
-        .filter_map(|(path, text, note)| match (text, note) {
-            (Text::Kept(text), true) => Some((path, text)),
+        .zip(&links)
+        .filter_map(|((path, text, note), links)| match (text, note) {
+            (Text::Kept(text), true) => {
+                let kept = if links.is_none() {
+                    reusable(path)
+                } else {
+                    None
+                };
+                Some((path, text, kept))
+            }
             _ => None,
         })
         .collect();
+    let fields = fields::FieldPool::default();
     // Small folders are often already being read on a worker. Avoid a round
     // trip through the shared pool for a handful of notes. Keep traversal order.
-    let parse = |(path, text): &(&String, &Arc<str>)| {
+    let parse = |(path, text, kept): &(&String, &Arc<str>, Option<&Entry>)| {
+        #[cfg(feature = "test-support")]
+        work::entry_work(work::EntryWork::Compare);
+        if let Some(entry) = *kept {
+            return Ok(entry.clone());
+        }
         let read = || {
             let source = SharedText::from(Arc::clone(text));
             Entry::read_text(path, text, Some(&source))
@@ -1842,11 +1867,16 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
             // Each test has its own files. Share only the parse of the
             // same relative path and bytes, before resolving any links.
             static RECENT: crate::memo::Memo<Result<Entry, Failed>> = crate::memo::Memo::new(128);
-            work::entry_work(work::EntryWork::Compare);
-            RECENT.get_or(&[path.as_bytes(), text.as_bytes()], read)
+            RECENT.get_or(&[path.as_bytes(), text.as_bytes()], || {
+                let mut entry = read()?;
+                if !list_formats::resolves_fields(&entry) {
+                    entry.fields.pack(&fields, false);
+                }
+                Ok(entry)
+            })
         }
     };
-    let parsed: Vec<_> = if files.len() < 32 {
+    let parsed: Vec<_> = if files.iter().filter(|f| f.2.is_none()).nth(31).is_none() {
         files.iter().map(parse).collect()
     } else {
         files.par_iter().map(parse).collect()
@@ -1854,7 +1884,7 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
     let mut entries = Vec::new();
     let mut errors = walked.clone();
     let mut known = Vec::new();
-    for (result, (path, _)) in parsed.into_iter().zip(&files) {
+    for (result, (path, _, _)) in parsed.into_iter().zip(&files) {
         match result {
             Ok(entry) => entries.push(entry),
             Err(failed) => {
@@ -1915,10 +1945,11 @@ pub fn read_folder(root: &Path) -> Result<Arc<Folder>, String> {
         })
         .collect();
     drop(notes);
-    // Pack last: the uses above read the fields whole.
-    let fields = fields::FieldPool::default();
     for entry in &mut entries {
-        entry.fields.pack(&fields, false);
+        // Even a no-op mutable borrow would copy the shared entry.
+        if !entry.fields.is_packed() {
+            entry.fields.pack(&fields, false);
+        }
     }
     let entry_at = entries
         .iter()

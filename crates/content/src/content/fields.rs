@@ -273,6 +273,10 @@ impl Fields {
         }
     }
 
+    pub(super) fn is_packed(&self) -> bool {
+        matches!(self.0, Backing::Packed(_))
+    }
+
     /// Share the ordered field names after parsing. Only validated bundled reports can
     /// use the cached conversion path.
     pub(super) fn pack(&mut self, pool: &FieldPool, bundled_report: bool) {

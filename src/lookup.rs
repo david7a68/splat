@@ -735,7 +735,7 @@ pub struct ContentIndex {
     /// Each campaign file's words and property values, as written (`link_texts`): a note whose
     /// words may name a file is one look-up here, not a read of every note, for a file's rename
     /// (`linking_candidates`).
-    link_words: matching::LiteralIndex,
+    link_words: std::sync::OnceLock<matching::LiteralIndex>,
     bodies: Arc<crate::body_search::Bodies>,
     /// The items of each section, by its label in lower case: a search for a section's name
     /// finds its items (`search`).
@@ -1186,8 +1186,8 @@ fn world_words(item: &Item, add: &mut dyn FnMut(&str)) {
 }
 
 /// The words a file's rename finds a linking note by (`linking_candidates`): a campaign file's
-/// body and each key and value of its properties, in lower case. A load (`index_words`) and a
-/// patch (`world_note_changed`) both read them here.
+/// body and each key and value of its properties, in lower case. Both the initial index
+/// (`link_words`) and a patch (`follow_files`) read them here.
 fn link_texts(item: &Item, add: &mut dyn FnMut(&str)) {
     fn values(value: &serde_yaml_ng::Value, add: &mut dyn FnMut(&str)) {
         use serde_yaml_ng::Value;
@@ -1578,11 +1578,19 @@ impl ContentIndex {
         Ok(same.then_some(text))
     }
 
+    fn link_words(&self) -> &matching::LiteralIndex {
+        self.link_words.get_or_init(|| {
+            matching::LiteralIndex::new(self.items.len(), |at, add| {
+                link_texts(&self.items[at], add)
+            })
+        })
+    }
+
     /// The items whose campaign file may name `needle` (in lower case) in its words or its
     /// properties: a superset of those that hold it, found in the link words (`link_words`),
     /// sorted, each once.
     pub(crate) fn linking_candidates(&self, needle: &str) -> Vec<usize> {
-        self.link_words
+        self.link_words()
             .holding_phrase(needle)
             .into_iter()
             .filter(|&at| {
@@ -2009,8 +2017,11 @@ impl ContentIndex {
                 add(&item.lower);
             }
         });
-        self.link_words =
-            matching::LiteralIndex::new(items.len(), |at, add| link_texts(&items[at], add));
+        // Only a file rename needs this index. Build it on load in the app so even the
+        // first rename reads just the candidates. Test windows can wait until first use.
+        self.link_words = std::sync::OnceLock::new();
+        #[cfg(not(feature = "test-support"))]
+        self.link_words();
         let world = &self.world;
         self.world_words = matching::LiteralIndex::new(world.len(), |doc, add| {
             world_words(&items[world[doc]], add)
@@ -2128,13 +2139,15 @@ impl ContentIndex {
                 } => {
                     next.items[at].spelling(&mut next.spelling, false);
                     item.spelling(&mut next.spelling, true);
+                    if item.is_campaign_file()
+                        && let Some(words) = next.link_words.get_mut()
+                    {
+                        words.replace(at, |add| link_texts(&item, add));
+                    }
                     if item.in_world() {
                         next.world_note_changed(at, *item, errors);
                         changed.push(at);
                     } else {
-                        if item.is_campaign_file() {
-                            next.link_words.replace(at, |add| link_texts(&item, add));
-                        }
                         Arc::make_mut(&mut next.bodies).change(at, Some(&item.entry));
                         next.items[at] = Arc::new(*item);
                     }
@@ -2505,7 +2518,6 @@ impl ContentIndex {
             self.words.replace(at, |add| note_words(&item, add));
         }
         self.world_words.replace(doc, |add| world_words(&item, add));
-        self.link_words.replace(at, |add| link_texts(&item, add));
         // Its facts, their postings and their counts.
         let facets = world::facets(&item.entry);
         #[allow(
@@ -5966,7 +5978,7 @@ mod tests {
             shared_world_names,
             session_names,
             words,
-            link_words,
+            link_words: _, // Compared through link_words() below.
             bodies: _,
             sections,
             world_words,
@@ -6098,7 +6110,7 @@ mod tests {
             ),
             ("session_names", sorted(session_names.iter())),
             ("words", words.postings()),
-            ("link_words", link_words.postings()),
+            ("link_words", index.link_words().postings()),
             ("sections", sorted(sections.iter())),
             ("world_words", world_words.postings()),
             ("world_facets", one(format!("{:?}", world_facets))),
@@ -6562,6 +6574,8 @@ mod tests {
                 .collect();
             let (_dir, campaign) = campaign_with(&notes);
             let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+            // Measure an edit with the same indexes the app builds on load.
+            assert!(index.linking_candidates("loud").is_empty());
             let path = "Places/Place 7.md";
             std::fs::write(campaign.path.join(path), file(7, "A loud place.")).unwrap();
             let counts = || {
@@ -6583,6 +6597,10 @@ mod tests {
             let pages = world::checks::PAGES_CHECKED.get();
             let before = counts();
             let next = index.followed(&BTreeSet::from([path.to_owned()])).unwrap();
+            assert_eq!(
+                next.linking_candidates("loud"),
+                [next.position(ids[7]).unwrap()]
+            );
             let after = counts();
             #[cfg(target_os = "linux")]
             {
@@ -6750,9 +6768,17 @@ mod tests {
         land();
         settle(&mut lookup);
         assert!(finds(&lookup, "cold", 2), "the save during the load landed");
+        // A first rename after a save must use the changed note.
+        let index = lookup.index().unwrap();
+        #[cfg(feature = "test-support")]
+        assert!(index.link_words.get().is_none());
+        assert_eq!(
+            index.linking_candidates("cold"),
+            [index.position(ids[2]).unwrap()]
+        );
         let load = ContentIndex::load(&[], Some(&campaign)).unwrap();
         assert!(
-            tables(&lookup.index().unwrap()) == tables(&load),
+            tables(&index) == tables(&load),
             "the index after the saves is the one a load of the files makes"
         );
     }

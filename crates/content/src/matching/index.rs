@@ -13,12 +13,14 @@ thread_local! {
     static SETS_CHANGED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+type Sets = OrdMap<u32, Arc<RoaringBitmap>>;
+
 /// Snapshots share unchanged rows and sets. An edit copies only the paths
 /// to changed entries and the affected bitmaps.
 #[derive(Clone, Default)]
 pub struct Index<const RANKED: bool> {
     rows: Vector<Arc<str>>,
-    sets: OrdMap<u32, Arc<RoaringBitmap>>,
+    sets: Sets,
     vocab: Vocabulary,
 }
 
@@ -53,26 +55,43 @@ fn keys(text: &str) -> impl Iterator<Item = u32> + '_ {
 
 impl<const RANKED: bool> Index<RANKED> {
     pub fn new(len: usize, mut texts: impl FnMut(usize, &mut dyn FnMut(&str))) -> Self {
-        let mut by_key = FxHashMap::<u32, RoaringBitmap>::default();
-        let rows: Vector<_> = (0..len)
-            .map(|at| {
-                let text = gather(|add| texts(at, add));
-                for key in keys(&text) {
+        let rows: Vector<_> = (0..len).map(|at| gather(|add| texts(at, add))).collect();
+        let build = || {
+            let mut by_key = FxHashMap::<u32, RoaringBitmap>::default();
+            for (at, text) in rows.iter().enumerate() {
+                for key in keys(text) {
                     by_key.entry(key).or_default().insert(at as u32);
                 }
-                text
-            })
-            .collect();
-        let vocab = if RANKED {
-            Vocabulary::new(rows.iter().flat_map(|row| words(row)))
-        } else {
-            Vocabulary::default()
+            }
+            let vocab = if RANKED {
+                Vocabulary::new(rows.iter().flat_map(|row| words(row)))
+            } else {
+                Vocabulary::default()
+            };
+            let sets: Sets = by_key.into_iter().map(|(k, v)| (k, Arc::new(v))).collect();
+            (sets, vocab)
         };
-        Self {
-            rows,
-            sets: by_key.into_iter().map(|(k, v)| (k, Arc::new(v))).collect(),
-            vocab,
-        }
+        #[cfg(not(feature = "test-support"))]
+        let (sets, vocab) = build();
+        #[cfg(feature = "test-support")]
+        let (sets, vocab) = {
+            // Test windows build the same lists in separate campaigns. Gather
+            // every row as usual, but share the immutable bitmaps and dictionary
+            // when the mode and all the length-prefixed rows agree in order.
+            static RECENT: crate::memo::Memo<(Sets, Vocabulary)> = crate::memo::Memo::new(16);
+            if (32..=4096).contains(&len)
+                && rows.iter().map(|s| s.len()).sum::<usize>() <= 128 * 1024
+            {
+                let mode = [u8::from(RANKED)];
+                let key: Vec<_> = std::iter::once(mode.as_slice())
+                    .chain(rows.iter().map(|row| row.as_bytes()))
+                    .collect();
+                RECENT.get_or(&key, build)
+            } else {
+                build()
+            }
+        };
+        Self { rows, sets, vocab }
     }
 
     pub(super) fn text(&self, at: usize) -> &str {
@@ -350,6 +369,18 @@ mod tests {
             Some(vec![1])
         );
         assert_eq!(index.containing(["w"], 1), None);
+        // The same rows can feed a literal list and a ranked search. Only
+        // the latter has a dictionary for misspellings. Each snapshot owns its edits.
+        let row =
+            |at, add: &mut dyn FnMut(&str)| add(if at == 5 { "winter wolf" } else { "summer" });
+        let literal = LiteralIndex::new(32, row);
+        let mut ranked = SearchIndex::new(32, row);
+        let other = SearchIndex::new(32, row);
+        ranked.replace(5, |add| add("otter"));
+        assert_eq!(literal.holding_phrase("wolf"), [5]);
+        assert_eq!(other.matching(&Typed::new("wlof"), true, 32), Some(vec![5]));
+        assert!(ranked.holding_phrase("wolf").is_empty());
+
         // Every path has "res" and "est" in different places. A search
         // for "rest" should never need to read the whole package.
         let paths = SearchIndex::new(1_000, |i, add| add(&format!("bestiary/creatures/{i}")));
