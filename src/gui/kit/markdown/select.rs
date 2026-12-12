@@ -247,8 +247,9 @@ impl Press {
     fn copy(&self, head: Place) -> Option<String> {
         let range = self.range(head)?;
         let mut result = String::new();
-        for part in range.start.part..=range.end.part {
-            let (lines, mut selected) = match &self.parts[part] {
+        let parts = &self.parts[range.start.part..=range.end.part];
+        for (part, item) in (range.start.part..).zip(parts) {
+            let (lines, mut selected) = match item {
                 Part::Label(label) => (std::slice::from_ref(label), 0..1),
                 Part::Markdown(doc, lines) => (doc.lines.as_slice(), lines.clone()),
             };
