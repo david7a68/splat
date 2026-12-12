@@ -1748,6 +1748,26 @@ fn world_text_is_written_where_it_is_read() {
     shell.capture("world-text__03-sections-written__1200x800");
     shell.click_starting("Ferry notes");
     shell.capture("world-text__04-sections-in-a-plain-note__1200x800");
+    // Dragging in an embedded note selects its own words inside the editor.
+    let host = flat_entry(
+        &mut shell,
+        "NPCs/Pilot.md",
+        "Pilot",
+        "splat_type: npc",
+        "The crossing.\n\n![[Ferry notes#History]]\n",
+    );
+    shell.reload_index(Some(host));
+    open(&mut shell, host);
+    let line = "Came upriver ten years ago.";
+    let embedded = shell
+        .text_bounds(|text| text == line)
+        .expect("embedded history");
+    shell.drag(
+        gpui::point(embedded.left() + px(0.5), embedded.center().y),
+        gpui::point(embedded.right(), embedded.center().y),
+    );
+    assert_eq!(super::super::reader::tests::copy(&mut shell), line);
+    assert!(!writing(&mut shell) && !unsaved(&mut shell));
     // Issue 982: a long text builds only the rows near the view, in World and in Lookup.
     use crate::gui::kit::markdown::rows_built;
     let body = "Words on the road.\n\n".repeat(300);

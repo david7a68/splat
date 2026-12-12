@@ -486,7 +486,7 @@ impl NoteModel {
         if let Some(selection) = self.selection()
             && let Some(table) = self.table_at(selection.head.0)
         {
-            self.fit_cell(&table);
+            self.go_in(ModeMove::Settle, Some(&table));
         }
     }
 }

@@ -280,8 +280,8 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Text field (`field`) | `TextField::new(id, value).placeholder(..).name(..).masked().disabled(bool).width(px).on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`, `.on_replace(cx, f)`, `.suggestions(names)`, `.focus(bool)` / `.focus_selected(bool)`, `.text_type(Type)`, `.trailing(element)`, `.search()` | One line. `search()` for a search field: the magnifier in muted at its left, then the words. `trailing` puts a control inside the frame after the words: an editable combo's chevron (the Library's folder fields, `forms::folder_combo`). `text_type(Type::Heading)` for a name that heads its editor. Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words (a field that opens for typing); `focus_selected(true)` takes it with all the words selected (a rename that a press opened). Give either for one frame. `on_escape` stops the press there: the window's Escape does not also run. See [Text fields](#text-fields) |
 | Editor | `TextEditor::new(id, value).placeholder(..).name(..).rows(n).indent(bool).mono().text_type(Type).markdown_source().fill().focus(bool).handle(&EditorHandle).own_write(bool).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap; a press anywhere in its frame puts the caret in it. Its words are in its type: `Body` by default, `Prose` with `markdown_source()`, `Mono` with `mono()`; `text_type(Type::Prose)` for a note. `EditorHandle::show_words` is the field's own edit and keeps its Undo history; `show_other_words`, or a changed value without `own_write(true)`, ends it. `markdown_source()` styles Markdown where it is typed (`kit::markdown_source`: bold, italic, code in Hack with a fill, faint markup, accent links, a rule under each section heading; a `splat:` mark that Splat wrote is shown raw, faint as markup: folding it needs an editor that can hide text, which gpui-component's cannot do safely). `follow_links(from)` lets a click with Ctrl (Cmd on a Mac) on a link in the words follow it: a note opens in Lookup, a web link in the browser. A link that names nothing and a dice link do nothing (rolls are made in a reader, not in its source); a plain press only places the caret, a press with Shift or Alt also held is the editor's own selection gesture, and a press that moves more than 3 px, leaves the editor or leaves the window follows nothing (a drag that ends on a link only selects). `on_note_link(f)` opens a note link the caller's way (a session note: an event in the Timeline). Give it to every editor of Markdown or notes |
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.select(range, cx)`, `.selection(cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.focus(window, cx)`, `.focused(window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)` | An editor state that the page keeps (in its `State`, by what it edits), to read and place the caret and to write at it. `bounds_at` places a layer at a character |
-| Note editor | `NoteEditor::new(id, NoteSnapshot, NoteLinks).handle(&NoteHandle).name(..).fill().on_note_link(f).document(NoteFile).on_edit(f).on_step(f)`, `.scroll_in(&ScrollHandle)`, `.lands(&Landing)`, `.entry(name)`, `.managed(fn)` | A note or campaign template as one document: every block drawn by the Reader in written spacing, and the block or blocks the selection is in shown as Markdown source in their place, with no box of its own. The caller's draft owns the words, their revision and their one typing history (`NoteBody`); the editor keeps a copy at a revision and follows the draft's `NoteSnapshot` by its logged changes. `on_edit` takes each of the DM's edits to the draft and answers in the same call; `on_step` is Ctrl+Z and Ctrl+Y on the draft's history. A `NoteRead` gives the words shown, the selection and the draft revision they are of; a place kept past one event is the draft's (`Place`). Every editor has the link picker ([Links in a note](#links-in-a-note)): `NoteLinks` is the campaign's notes (`gui::links::note_links`), a required argument, so no host can leave it out. See [Notes and templates](#notes-and-templates). `rows(n)` gives the text a scrolling field of n lines and leaves room for results below it. `scroll_in` puts the note in the caller's page (a reader's pane): no box and no fill, its words at the page's text edge, no room below its last block, and a focus ring around the words while it has the keyboard (`marked_by_caller()` leaves that mark to the caller: a DM screen tile's title rule); the caret comes into the pane's view and PageUp and PageDown scroll the pane. `lands(&landing)` lets the pane's typed jump to a heading land on the note (World's and Lookup's readers). `entry(name)` names the entry a pressed dice number rolls for. `managed(fn)` names the blocks the caller manages (a world entry's Splat data): each is one segment, which the caret opens whole, drawn as one muted `Small` line, `⋯` and its name. World's and Lookup's editors of one world entry are two views of one draft (`world::texts`): one history |
-| Note handle | `NoteHandle::new(placeholder, window, cx)`, in bytes of the words it shows: `.read(cx)` (a `NoteRead`: words and selection from one revision of the model, with the draft revision they are of and where they start in the note), `.caret(cx)`, `.set_caret(byte, window, cx)`, `.select(range, window, cx)`, `.select_with_direction(range, reversed, window, cx)`, `.follow(&NoteSnapshot, window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)`, `.focus(window, cx)`, `.focused(window, cx)` | A note editor's state that the page keeps, one per note and place. A new handle is at rest: nothing is open and the whole note is drawn. Every read comes from the model, never from the text area; `follow` is the catch-up the editor makes when it is drawn with that snapshot, made now. The page writes words only to its draft; an edit the editor finds during a handle call goes to the draft at the end of the event |
+| Note editor | `NoteEditor::new(id, NoteSnapshot, NoteLinks).handle(&NoteHandle).name(..).fill().on_note_link(f).document(NoteFile).on_edit(f).on_step(f).previews(Previews).on_embed(f).on_destination(f)`, `.scroll_in(&ScrollHandle)`, `.lands(&Landing)`, `.entry(name)`, `.managed(fn)` | Edit [formatted words in place](#notes-and-templates). The caller's draft (`NoteBody`) owns the Markdown, revision and typing history. Each editor follows its `NoteSnapshot` by the logged changes. `on_edit` takes an edit to the draft and answers in the same call. `on_step` asks the draft to undo or redo. `NoteRead` gives the Markdown and selection at one revision. Keep a `Place` to track a position across events. Every editor takes `NoteLinks` from `gui::links::note_links` for the [link picker](#links-in-a-note). `previews` supplies read-only content for whole blocks at one revision. `on_embed` opens the note named by `From` and `on_destination` follows a link from its own file. `rows(n)` gives the text a scrolling field of n lines and leaves room for results below it. `scroll_in` puts the note in the caller's page (a reader's pane): no box and no fill, its words at the page's text edge, no room below its last block, and a focus ring around the words while it has the keyboard (`marked_by_caller()` leaves that mark to the caller: a DM screen tile's title rule); the caret comes into the pane's view and PageUp and PageDown scroll the pane. `lands(&landing)` lets the pane's typed jump to a heading land on the note (World's and Lookup's readers). `entry(name)` names the entry a pressed dice number rolls for. `managed(fn)` names the blocks the caller manages (a world entry's Splat data): each is one segment, which the caret opens whole, drawn as one muted `Small` line, `⋯` and its name. World's and Lookup's editors of one world entry are two views of one draft (`world::texts`): one history |
+| Note handle | `NoteHandle::new(placeholder, window, cx)`, in bytes of the note's Markdown, `.read(cx)` (`NoteRead`), `.toggle_source(window, cx)`, `.is_source(cx)`, `.caret(cx)`, `.set_caret(byte, window, cx)`, `.select(range, window, cx)`, `.select_with_direction(range, reversed, window, cx)`, `.follow(&NoteSnapshot, window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)`, `.focus(window, cx)`, `.focused(window, cx)` | A note editor's state that the page keeps, one per note and place. A new handle is at rest: nothing is open and the whole note is drawn. Every read comes from the model, never from the text area; `follow` is the catch-up the editor makes when it is drawn with that snapshot, made now. The page writes words only to its draft; an edit the editor finds during a handle call goes to the draft at the end of the event |
 | Comparison (`comparison`) | `DraftComparison::new(id, draft, disk).source().headings(draft, disk)` | A draft beside its changed file (`design::grouped_draft_comparison`): the count and heading, `Next difference`, aligned rows with the changed ones marked and a missing line hatched. See [Keeping a draft](#keeping-a-draft) |
 | Reveal (`reveal`) | `reveal::revealed(element, Option<Align::{Least, Top}>)`, `reveal::reveal(align)`, `reveal::ask(bounds, align, window, cx)` | Bring a row into view, for one frame, in the kit scroll around it: a plan row after an add, a check's result after a roll. It is an ask that the scroll takes (`scroll::takes_asks`). See [Motion and scrolling](#motion-and-scrolling) |
 | Editable value row | `button::edit_row(id, name, label, EditValue, on_click, window, cx)` | One button across the label and value. `Set` shows a pencil on hover or keyboard focus. `Empty` shows a plus and an action. `Blocked` shows the warning and gives the reason on hover and keyboard focus. |
@@ -1036,9 +1036,9 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   the same `FindHandle` (`Markdown::find`, `NoteEditor::find`, `EntryView::find`). The bar is one control
   high: the `Find` field, the count (`3 of 12`, `No matches`) in muted `Small`, then `Previous match`
   (Shift+Enter), `Next match` (Enter) and `Close find` (Escape). Matching ignores case. A find searches the
-  words the document shows (`markdown::found`): each drawn block's words through its source map, so a match
-  may cross a mark that is not drawn, and a link's target or a hidden comment is never found; the note
-  editor's open block shows its source, so there the source is searched. Field rows are searched in the
+  words the document shows (`markdown::found`). Each drawn block maps its words back to the Markdown.
+  The active block uses the same map as its text input. Find can cross a hidden mark and skips hidden
+  comments and destinations. When the input shows source, Find searches that source. Field rows are searched in the
   words they show (`markdown::field_row`: `hit points`, `Yes`), and what the layout adds with no source
   (the blanks after a short link, a link's icon) is left out of the words searched. Each match keeps where it is
   drawn (`found::Match`: a paragraph's shown words, a table's cell, a block drawn whole) and a source byte
@@ -1054,10 +1054,12 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   (a `Dialog`, a `kit::layer` menu, the full-size figure, the note editor's link picker), Ctrl+F chooses only from the
   targets in the top layer and does nothing under it: a new raised layer starts with `find::layer_start`.
 - Find and replace (Ctrl+H, `find::FindReplace`, taken by `FindHandle::on_replace` on the host): the find bar
-  opens, and while a document drawn can replace its words (`Markdown::replace`: the note editor in Write) a
+  opens, and while a document drawn can replace its words (`Markdown::replace`) a
   second row shows under it: the `Replace with` field, then `Replace` and `Replace all` (quiet buttons).
-  Enter in the field replaces the current match and the next becomes current; Ctrl+Alt+Enter replaces every
-  match. A replace changes only `found::Match::source`: the source bytes that hold the match exactly as it is
+  Enter replaces the current match and moves to the next one. Ctrl+Alt+Enter replaces every editable
+  match. Find counts words in embedded notes. Replace skips them and reports the read-only count.
+  One Undo restores the edits on both sides of a preview.
+  A replace changes only `found::Match::source`: the source bytes that hold the match exactly as it is
   drawn, as the parser carried them (`source::Map`, a paragraph's words and each table cell's). A match that
   is not one exact run of the source (across a mark, beside a link's hidden target, a field or a title drawn
   in other words) has none, and is left. A replace is asked with the matches of one frame and carries the
@@ -1066,7 +1068,7 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   changed`. Else the document checks each range is still a match and makes them one edit through its own
   edit path (`NoteModel::replace_matches`): one Undo step in the note. The count's place says what the
   replace did (`Replaced 3`, `Replaced 3; 1 left (formatting)`) until the DM's next move. A find bar is its
-  note's: the session page keeps one per session note and view, so another note drawn there has its own.
+  note's. The Session page and Notes panel each keep a bar per note. Switching to source keeps the bar.
   The bar's keys are two key tables in its key contexts (`find::KEYS`: Enter, Shift+Enter, Escape,
   Ctrl+Alt+Enter; `find::REPLACE_KEYS`: Enter in `Replace with`), and the Keys panel lists both as modes
   (`In the find bar`, `In Replace with`).
@@ -1075,28 +1077,20 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
 
 The GPUI app does not yet meet these rules:
 
-- Find searches and marks only what the kit Markdown draws: the note editor's open block (its source)
-  counts its matches with no mark, and an entry's stat block, facts and related links, a session embed's
-  `From` label and DM screen tiles are not searched. A DM screen tile has no find bar.
+- Find skips an entry's stat block, facts and related links, an embed's `From` label and DM screen tiles.
+  A DM screen tile has no find bar.
 - A dice link or tile has no right-click mode menu. Shift and Ctrl still choose advantage and
   disadvantage.
-- In a session note or campaign template (`NoteEditor`), an ordinary table opens one cell at a time.
-  A roll table, an inventory table or a table without a reliable source map opens whole in `Mono`.
-  The note's Read summary and expanded embeds are Read's only
-  (Write draws the note as written).
-  A long note (about 100 KB) costs well over a frame per key: every frame lays out every drawn block. On the
-  session page, Tab does not stop at a drawn link; move the caret into it and press Ctrl+Enter. Up and Down
-  follow rule V, so on a soft-wrapped row they can land one stop away from a plain text field's, which
-  keeps a caret's side of a wrap and a column of its own that the note cannot read. Into a drawn block,
-  Up and Down take the column of the drawn words, so on a line with marks the caret lands at another
-  byte than a plain text field's, and never among a line's hidden blanks. In Read,
-  drawn links follow by mouse only.
+- A roll table, an inventory table or a table without a reliable source map opens whole in `Mono`.
+- Up and Down follow rule V. On a soft wrap they can land one stop away from the position a plain
+  text field would choose. They follow the visible columns and skip hidden spaces and marks.
 
 ### General rules
 
 All form labels use sentence-case muted `Small`. Use `Label` capitals for group and column headings. A
-heading over one input is a field label, including `Group notes` and `Read-aloud and notes`. These two notes
-fields come from one builder: an `S` inner margin, and the frame ends at the column's right edge. An empty
+heading over one input is a field label, including `Group notes` and `Read-aloud and notes`. Use the same
+`NoteEditor` builder for both. Each draft keeps its own history. Save writes the encounter or group
+with its notes. Until then, keep the notes in the local draft. An empty
 section inside a list page has one muted line below its heading, with no zero count or full empty state.
 Tabs and page headers omit zero counts. Roster, Members and Recordings use an underlined tab with a muted,
 nonzero count. Overflow tabs use a quiet caret menu without a button border; it names and underlines the
@@ -1366,7 +1360,7 @@ muted label: `Name: your draft says “…”; the file says “…”.`, `Notes
 row that holds an id is the same row whatever form its link takes. The comparison stays below.
 
 Session conflicts call the item a note in the warning. Keep Record available because audio uses its own file.
-Show draft and disk text side by side in Write's styled source face. Hide the plan and use the whole session
+Show draft and disk text side by side in the note's prose face. Hide the plan and use the whole session
 body, with choices above the comparison. Library uses its editor's monospace face and line height. Only a
 side-by-side draft and disk comparison takes the full pane width; when the file is deleted, the lone draft
 keeps the 720 px source editor width. Text wraps
@@ -1402,20 +1396,54 @@ that shows nothing says why in its place: `(Image not found: x.png)`, two images
 image in the vault's attachment folder outside the campaign, `(Image outside the campaign: x.png. Move it
 into the campaign folder to show it here.)`; a press, or Enter with the keyboard on it, opens one full size over a
 rail-coloured backdrop, at its own size or shrunk to fit, with `Close` (`Esc`) and its name; a press on the
-image, `Close` or Escape closes it) and links. A callout (`> [!kind] Title`, as `note_editor::callout` reads it; the one function that decides one) is its quote's bar with a title line in place of its marker: the kind in muted words, then the title in the strong prose face (`Warning · Bridge out`; the kind alone when it has no title). A foldable one (`[!kind]-` starts closed, `[!kind]+` open) has a fold control before its title in Read, in every reader: a caret that points right while closed (only the title shows) and down while open, a Tab stop that a click, Enter or Space opens or closes. The open state is that reader's, kept by the callout's control (its marker's bytes, `controls::Controls`): it ends when the callout is gone, its marker changes, the reader shows other words, or the reader closes, and nothing is written to the note. The rows below are placed again. While a find's words match inside a closed callout, the callout opens and its matches are counted; it closes again with the bar, or at the DM's press until the bar closes. Write draws all its words, the marker as written and faint, as markup is. In a note's reader (World, Lookup, an entry's), a paragraph that is only an embed of a note (`![[Note]]`, `![[Note#Heading]]`), outside lists and quotes, draws as Sessions' Read draws one (`kit::markdown::embedded`): the words under `From` and a link to the note (`kit::Link::object`, with its card), read-only and in a reader of their own. `lookup::embed` is the one rule for every reader: the index's link resolver finds the note, and the words are the index's (a new index after a change draws them again). A note that embeds itself, one already shown around the embed, a name no note has, a name two notes share and a heading the note lacks each show a compact warning that says why. The embedded words show their own embeds down to three levels (`embed::DEPTH`); one level deeper, an embed is a link. The index keeps a note's embeds as written; any embed the reader does not show is a link. An Obsidian comment (`%% … %%`, in a line or over many blocks; one with no closing `%%` runs to the note's end), as `note_editor::comments` finds it, draws nothing in Read: no word of it, no block inside it and no part of a callout's title. Write keeps its lines and shows it as one muted mark, as an HTML comment. Each step that reads a note's words for reading (a callout's title, a session note's embeds and chunks, the plan's lines that Carry over reads) asks that one answer, found for the whole note before any split. A note link (`[[Name]]`, resolved in the link index) goes to Lookup. A relative Markdown link to a note (`[Gate](Gate.md)`, `[door](../Places/Gate%20House.md#Door)`) is a note link too: its path is read from the folder of the note it is in. A path that starts with `./` or `../` names only that place, and one that leaves the campaign's folder is a missing link; any other path that names no note there is read from the campaign's root, then as a name. A link to a block (`[[Note#^id]]`) opens the note at that block: a block id (` ^id` at the end of a paragraph or a list item, in its own plain words after its last link, code or mark) is a landing for a typed jump, as a heading is, and Read leaves the id out.
+image, `Close` or Escape closes it) and links.
+
+A callout (`> [!kind] Title`, parsed by `note_editor::callout`) has a quote bar and a title line.
+Show the kind in muted words, then the title in strong prose (`Warning · Bridge out`). Omit the
+separator if there is no title. In readers and formatted notes, put a fold control before a
+foldable title. `[!kind]-` starts closed with a right arrow and only the title in view.
+`[!kind]+` starts open with a down arrow. Click the arrow or Tab to it and press Enter or Space.
+In source, show the full callout with its marker.
+
+Each reader keeps its own callout folds (`controls::Controls`). A fold ends when the marker changes
+or goes away, the reader shows other words or the reader closes. Lay out the rows below again.
+When Find matches hidden words, open the callout and count its matches. Close it when the bar
+closes or the DM presses the control.
+
+In World, Lookup or an entry reader, a paragraph that contains only `![[Note]]` or
+`![[Note#Heading]]` outside lists and quotes shows a read-only preview (`kit::markdown::embedded`).
+Show the words below `From` and a link to the note (`kit::Link::object`, with its card).
+Use `lookup::embed` to resolve the note and heading. These readers use the words in the index
+and refresh when it changes. Warn when the note or heading is missing, the name is ambiguous,
+or the note already appears around the preview. Expand up to three levels (`embed::DEPTH`).
+Deeper embeds stay links. The index keeps the original Markdown.
+
+Find Obsidian comments (`%% … %%`) once for the whole note with `note_editor::comments`.
+A comment can span blocks and an unclosed one runs to the end. Omit its words from readers,
+callout titles, session previews and plan lines for Carry over. In written spacing keep the
+lines and use one muted mark, as for an HTML comment. An active formatted paragraph hides
+inline comments. Use source to edit them.
+
+A note link (`[[Name]]`) opens Lookup. Resolve relative Markdown links such as
+`[door](../Places/Gate%20House.md#Door)` from the folder that holds the link.
+A path starting with `./` or `../` names only that location. A path outside the campaign
+is missing. For any other path with no match there, try the campaign root and then the name.
+A block link (`[[Note#^id]]`) opens the note at the block. A block id (` ^id`) must end a
+paragraph or list item, in plain text after the last link, code or mark. A reader hides it
+and accepts it as a jump target like a heading.
 A bold name that resolves to one entry goes to Lookup. A missing link shows its warning and goes nowhere. A
 web link opens the browser. A dice link asks for its roll (Shift for advantage, Ctrl for disadvantage).
 
-In Session Read and in a plain note in World, Lookup or a DM screen tile, a heading with content
-has the same arrow on the right as in Write. Click it or Tab to it and press Enter or Space. A fold
+In the note editor and in a plain note in World, Lookup or a DM screen tile, put an arrow
+on the right of a heading with content. Click it or Tab to it and press Enter or Space. A fold
 keeps its heading and hides everything down to the next heading of the same or a higher level.
 Opening a parent leaves any folded child closed. Tab and Copy skip hidden words. Find still searches
 them and opens the sections that contain matches, including matches inside embedded notes. A jump
 to a hidden heading opens the sections above it.
 
-Session Read shares folds with the draft. A section can span several parts of Read, including an
-embed, a missing embed's warning and the plan's count line. The reader maps each part to its source
-lines. A hidden title cannot fold away the entire reader. Plain notes have no editor draft. Each
+The draft owns the editor's heading folds. A section can include an embed, a warning or
+the plan count. Each preview keeps the source range it replaces. A hidden title cannot
+fold away the whole note. Plain notes have no editor draft. Each
 reader keeps folds for its own copy of the displayed Markdown until it closes or the indexed note
 changes. Folding never writes the file.
 
@@ -1510,6 +1538,7 @@ still loading counts as complete: when the image comes, the heading moves down b
 | `.on_press_source(f)` | In Reader prose, a left press outside a control gives the caller the nearest character boundary in the source |
 | `.hole(range, element)` | Replace the rows that start in the source range with an element at their left edge, as one row |
 | `.written()` | Keep source line breaks and blank lines for the note editor |
+| `.visual(Visual)` | In a formatted note, enable callout folds and show the host's previews for the current revision |
 | `.on_task_press(f)` | A task box takes the press and, at the next draw, gives the caller what it does (`TaskAct`: the source byte of its opening bracket in the words shown then, and the state the DM saw), only while the box is the same item in the state it was painted in (`Controls::task`) |
 | `.start(at)` | Draws the document from source byte `at` on; the parse, link definitions and every source byte stay the whole source's (the note editor's window). It works alone; a hole wholly above the start draws nothing |
 | `.end(at)` | Draws only the blocks whose source starts before byte `at` (a section tile's window); an end at the source's end draws to the end. A hole wholly below the end draws nothing |
@@ -1651,8 +1680,7 @@ inside a link in a table row is a table cell's bar, as Obsidian reads it (write 
 past the head's, which the parse drops, get columns of their own (`note_editor::excess_cells`), so no
 words are hidden: they show as written (a link cut by the bar is no link), without comments, and Find
 reaches them. A roll table rolls from the head's columns only; a `Field`/`Value` or inventory table shows
-only the columns it names. The read views
-(World, Lookup, a session's Read) get the words with links the index wrote when it loaded
+only the columns it names. Read-only views in World and Lookup get the words with links the index wrote when it loaded
 (`world::with_named_links`): it writes only the links that parse finds, and keeps a link whose `|` holds its
 line apart from a table's head, so every view draws the blocks and cells the note editor draws. A link that
 runs over a line break, and every link in a reader with no campaign, shows its source. In
@@ -2756,8 +2784,8 @@ keep the remembered note without selected fill. Open questions answers "which qu
 `Body` first and opens its note at its heading; `In <note>` follows in `Small`. Dates outside events use the same form.
 A world entry the DM can edit (`world::edit::editable`: the campaign's own entry, not a second copy) shows its text
 as one document where it is read, in World's reader and in Lookup's (`NoteEditor` with `scroll_in`, `world::texts`):
-the Reader's written spacing always, so the note keeps its shape when the caret enters; the block with the caret as
-Markdown in its place; `##` headings as the Reader's written section headings. It shows the words after the
+use written spacing, edit formatted words in place and draw `##` headings as section headings.
+It shows the words after the
 properties and the title line (`edit::split_text`), and never writes those. The bytes alone cannot tell a typed
 first line `# <name>` from a title line made with the note, so a first line that is the note's name, after the
 properties, is the title line when the note is read again; blank lines at the start of the words are the head's. No
@@ -3975,7 +4003,7 @@ plan's column, or a scroll above the note in a narrow pane. At full height the o
 sit above the plan. When the expanded outline and note leave enough room, the plan sits on the
 right. Each heading comes from the draft's Markdown parse. Its linked notes sit
 under it. Ignore links in comments and code examples in the outline and live reminders.
-Selecting a heading brings that point into Read or Write. **Heading** inserts a sibling
+Selecting a heading puts the caret there, even at a hidden heading. **Heading** inserts a sibling
 after the selected heading and its children. Without a selection it adds a heading at the end.
 The up and down buttons exchange whole sibling sections. After an insert or move, the editor
 selects the heading. Tab back to the outline and the keyboard follows that same heading, even
@@ -3983,14 +4011,15 @@ when two headings share a name. Each change is one text step in the
 draft, with the same autosave and Undo as typing. **Scene** adds a task to the plan. Only Markdown
 headings supply the live section menu.
 
-In Write, **Link** opens the note editor’s picker at the caret or over the selected words.
+**Link** opens the note editor’s picker at the caret or over the selected words.
 Escape leaves the draft unchanged. A link opens Lookup beside the draft. **Keep Lookup open**
 keeps the panel in place when the DM changes sections. Closing the panel releases the lock.
 **Pin** saves a reference on the DM screen. The heading must be unique in its note so the
 reference can find it again.
 
-The book icon beside Last time opens **Notes and last time**. Name both notes. Keep Read or
-Write on the current draft and mark the previous note `Read only` with its own close button.
+The book icon beside Last time opens **Notes and last time**. Name both notes.
+Keep the editor and its source control with the current draft. Mark the previous note
+`Read only` and give it its own close button.
 Show the two panes side by side when they fit, stacked otherwise. Each scrolls separately.
 The session link still opens that session and Carry over still acts on the current draft.
 
@@ -4015,7 +4044,7 @@ explain why **Resume** must wait. If the heading is missing or its name was repe
 show **Choose section** when headings are available. Offer the numbered menu.
 
 Offer **Show in play** when the DM selects a different heading in the live session’s outline.
-Number repeated headings (`Tower · 2 of 3`) in the outline, the `Headings` menu in Write and
+Number repeated headings (`Tower · 2 of 3`) in the outline, the `Headings` menu and
 the live section menu. Check the current section in the live menu.
 
 Show the live section menu after **Play session** when the note can open without a conflict
@@ -4027,8 +4056,8 @@ section's words and reminders appear only in a [Current scene tile](#current-sce
 is open or a recording is live, block End play and a switch to another session. Keep the current
 session available. Tell the DM to pause or close the fight, stop recording, or do both.
 
-Show Read or Write in the tab row when the note is visible. In Notes and last time the
-control stays with the draft. An empty reader offers Write inline.
+Show `Source` in the tab row while the draft is visible, even for an empty note. Hide it
+during a conflict. The button does the same as Ctrl+E. In source it says `Formatted`.
 
 The DM can hide the session list to give the session its room. In a wide page with a session open, the page header
 (the shared title line, `TitleLine::page`) has its view toggle at its right end (`TitleLine::toggle`,
@@ -4063,7 +4092,7 @@ words. Only the rows in view are drawn.
 
 Notes are Markdown in the campaign folder. Store exactly what was typed so Obsidian reads the same text.
 
-The note editor and Read mark a possible spelling error with a wavy line in the error colour.
+The note editor and the Reader mark a possible spelling error with a wavy line in the error colour.
 In the editor, right-click the word or put the caret in it and press Shift+F10. Choose a
 suggestion to replace that occurrence. Ctrl+Z undoes the correction. In a table, the same
 menu also has the cell actions. **Add to campaign words** accepts the word across the campaign.
@@ -4079,18 +4108,30 @@ words in registered reference packages, including the built-in rules. Follow cha
 sources without copying their words into the [campaign word list](obsidian-file-layouts.md#campaign-words).
 Check only visible prose. Skip code, link destinations, addresses, dice and identifiers.
 
-The session note's Write view and the template editor each show one document (`NoteEditor`). Every block is drawn as the Reader draws it, in
-written spacing: each source line keeps its line, a blank line is a line of space, a comment (`<!-- -->`, or
-Obsidian's `%% %%`) is one muted mark. The parse decides which lines are blank, not their characters: a line in no paragraph, heading,
-table, code block or HTML block is blank when it holds only spaces and tabs, or when it holds quote marks
-(`>`) too and a block quote holds it. Such a line in a quote is a blank run of its own, a line of space
-inside the quote's border, and opens as its `>`; a `>` that no quote holds (in a list item's words, say)
-is a word of its block. The block the caret or the selection is in (a
-paragraph, a heading, one list item, a code block, a blank run) shows as source in its place, in
-Reader faces: visible markup in the plain face and faint colour, headings in their own size. The open
-block has no box, fill or border: its words start at the drawn words' left edge and wrap at their width,
-and opening it moves no other block. An open list item keeps its mark (its bullet, number or task box)
-drawn in the mark's column, and its source starts at its words, so the words do not move when it opens.
+Use one `NoteEditor` for each view of a draft. Put the caret in the formatted text and edit it
+there. The Reader draws the document. A text input fits over the active block or blocks, from
+one end of the selection to the other. Keep the same text edge, width and type, without a second
+frame, fill or border. Headings, emphasis, inline code and link labels keep their styling as the
+DM types. Editing a label keeps its destination. For example, changing the label of `[[Gate]]`
+to “Door” gives `[[Gate|Door]]`.
+
+The Markdown is the document. Keep selections, link targets, spelling edits and Undo in its byte
+positions. Only the active input needs positions in the displayed words. `NoteModel::display`
+maps the source and selection to the input. `take_display` maps each replacement back to a
+Markdown edit. Preserve the marks outside the edit and keep paired marks together. Ctrl+C
+copies the selected text as shown in the input.
+
+Ctrl+E switches between formatted text and Markdown in this editor. Keep the caret, both ends
+of the selection, its direction and the draft's history. Show source for the active blocks and
+keep the Reader on the other blocks. Turn off previews and show callout markers. Use the
+Reader's type with faint markup. Code blocks, managed data, HTML and rules open as source
+even in a formatted note. Keep syntax visible when there is no reliable map to the words.
+
+Use written spacing. Each source line keeps its line and each blank line takes a line of space.
+Outside paragraphs, headings, tables, code and HTML, a line of spaces and tabs is blank.
+Inside a quote, the same line with a quote marker counts as a blank run inside the border.
+A `>` outside a quote stays part of the text. Keep a list item's bullet, number or task box
+in the mark's column and start the input at the words.
 An open block of italic words, such as an item in a quote, wraps in the italic face. A code block
 opens in `Mono` and keeps the prose line height, including the lines with its fences.
 Inline code uses Hack at the surrounding size, including while the DM edits it.
@@ -4131,8 +4172,7 @@ before a following block becomes that block's act's), and nothing the DM typed.
 Every write of the note's file goes through the one guarded writer, and the Undo of a saved act is made from
 what that writer did (`note_draft::WriteUndo`). A block the caller manages (`Markdown::managed`: a world
 entry's Splat data call-out or a `<!-- splat: -->` comment) is one muted `Small` line, `⋯` and its name
-(`⋯ Splat data`), whatever its length; the caret opens it whole as source. It is the one block whose opening
-moves the blocks below it.
+(`⋯ Splat data`), whatever its length. The caret opens it whole as source and moves the blocks below it.
 
 - The keys move through the note as through one text: Left, Right, Up, Down, the word keys, Backspace and
   Delete cross from one block into the next, and their Shift forms extend the selection across blocks. Home
@@ -4170,18 +4210,18 @@ moves the blocks below it.
   the model's hard lines at once: the line above or below in the source, at the same column in characters,
   clipped to that line's end. A plain move also stops at or after a list item's mark. On the first or
   last line the caret stays (Shift: the start or end). That fallback keeps no x: the next key starts
-  a run. Ctrl+Enter with the caret inside a
-  link's source follows the link, as Ctrl+click does, and resolves it against the whole note (a reference
-  defined in another block); elsewhere it does nothing and adds no line. The note's keys act only while the
-  note's own input has the keyboard: a control inside a drawn block (a typed roll) keeps its own. Every key
-  the note handles is one row of its key table, and each acts as the DM's move: an input method's
-  composition ends first, its text kept where it was typed, and the model takes the text area's words.
-  The DM's edit is what the text area's input reported, the bytes it replaced and the words in their place
-  (a letter typed over a selection is a replacement, not a deletion; a paste of the selected word over
-  itself is still an edit, and goes to the draft), never a comparison of the words before and after. Each
-  report is taken with the words it came with, never with the text area's words at a later moment (a key
-  may change them before the report arrives). While the input method holds marked text the editor waits
-  for the composition to end before it follows an outside change. Clearing the marked text cancels the
+  a run.
+- Click a link in a drawn block to follow it. Inside the active input a click places the caret.
+  Ctrl+click or Ctrl+Enter follows the link there, in formatted text and in source. Resolve
+  references against the whole note. Ctrl+Enter elsewhere does nothing and adds no line.
+  The note's keys act only while its input has the keyboard. Controls such as a typed roll
+  keep their own keys.
+- Give each key one row in the note's key table. Finish any input method composition first,
+  keeping its letters where the DM typed them. Take the replacement range and the new text
+  from the input. Pasting identical text still counts as an edit. Map the range back to the
+  Markdown before sending the edit to the draft. Use the text that came with each report.
+  Another key can change the input before the report arrives. Wait for any composition to end
+  before following an outside change. Clearing the marked text cancels the
   replacement and keeps the selected words. A commit replaces the bytes it began over. The draft carries
   the edit into the newer words by matching lines and then words within changed lines. Each comparison
   has a step limit. Past it, the remaining run counts as one change. Whether a composition is open is the
@@ -4192,8 +4232,8 @@ moves the blocks below it.
   kept. Where its place is not certain the synced words stay, and the composed letters land at the nearest
   certain place, with the caret after them.
   A press on a task box gives the keyboard back to the note, so Ctrl+Z after it takes the tick back.
-- Markdown keys, in the session note and in a template alike: each rule is one function of the words
-  and the selection (`markdown_keys`), and both editors call it. The rule proposes its edit and
+- All note editors use the same Markdown keys. Each rule takes the words and selection
+  (`markdown_keys`). The rule proposes its edit and
   declares what it changes; the editor's guard (`kit::markdown::keys`) prepares the Reader's own
   blocks before and after the edit, with the campaign's index and art, and the key acts only where
   **what the Reader draws changes by what the rule declares, the declared change happens, and
@@ -4264,7 +4304,7 @@ moves the blocks below it.
   bracket goes in `<…>`), one Undo step, the caret after it. The Reader decides
   (`KeyReader::accepts_link`): every link keeps its destination and it draws one new link, to the URL,
   over the selected words. The URL rule applies to selected words outside code, tables, HTML and
-  comments. When it does not apply, Ctrl+V on Linux in Write, Markdown source and the Notes panel
+  comments. When it does not apply, Ctrl+V on Linux in notes and Markdown source fields
   turns clipboard HTML into Markdown when the clipboard reader can get it. It keeps headings,
   lists, emphasis, web links and simple tables. A link to an address the Reader cannot follow keeps
   its label as text. The usual paste applies when HTML is absent or cannot be converted.
@@ -4279,11 +4319,10 @@ moves the blocks below it.
   Shift+press, a drag, a drag left or right of a row, a double or triple press held and dragged): the
   editor owns the gesture and follows the text area's own rules. A second press selects the word, a third its
   line: whether a press is a second or a third is the platform's click count, as for the text area (on
-  Linux, within 5 px and 400 ms of the last press). In the open block it is the word at the second press's
-  own character; after a press on drawn text it is the first press's character (the click opened the
-  block and moved the words), also when the second press comes before the next frame. The word and the
-  line are read by the text area's rules in the text of the press's own block: the open block's, as its
-  text area holds it, or a drawn block's own source, never across a block's edge. A double press at
+  Linux, within 5 px and 400 ms of the last press). In the active input use the second press's
+  character. After a press on drawn text use the first press's character, even when the second
+  press comes before the next frame. Apply the text area's word and line rules inside the block
+  where the press began. Map positions in the input back to the note's Markdown. A double press at
   a paragraph break leaves the caret there and takes no blank line. At the end of the note it selects
   the preceding word unless the note ends in a line break. Letters, digits and `_` make a
   word, a run of blanks is one, and any other character is one alone, so a double press at a word's end
@@ -4312,13 +4351,12 @@ moves the blocks below it.
   changed after its paint (a sync ticked it), does nothing; a press made on older words than the draft's is
   not carried to newer ones. The pointer is the text pointer over the words and
   the hand over links and task boxes.
-- A drag selects as in any text editor, across blocks: the editor owns every drag, in the drawn blocks and in
-  the open source alike (the text area never starts its own). Every press, on words or on a control, takes
-  its anchor from one place: the pressed character; with Shift, the selection's anchor; for a second or third
-  press, the first press's character. During the hold the head is the character under the pointer in the
-  frame on screen, in any block, and the block that was open stays open: its part of the selection shows
-  in the source, the rest on the drawn rows (Reader text is selected only this way; a table's rows, a
-  figure, a managed block and a rule show whole). Outside the text, left or right of a row is its start or
+- The editor owns a drag across blocks, including the active input. Start the selection at the pressed
+  character. Shift keeps the selection's anchor. A second or third press keeps the first press's
+  character. During the hold, the head follows the character under the pointer in any block.
+  Keep the open block in place and show its part of the selection in the input. Show the rest on
+  the drawn rows. Select a table row, figure, managed block or rule as a whole.
+  Outside the text, left or right of a row is its start or
   end, above the first row shown the start of what the editor shows (the Notes panel's window), below the
   last row the note's end; the drag goes on over the rest of the window. The head is read again when the
   pointer moves and after a paint that shows the column scrolled or the document moved under the pointer
@@ -4361,17 +4399,16 @@ moves the blocks below it.
   joined emoji, combining marks, Indic conjuncts, right-to-left text and both sides of a soft wrap.
   The note omits Alt+press (a second caret), Alt+Shift+press (a column selection), touch and
   inline completion.
-- The caret's line stays in view with a line of room above and below. Read uses the one Reader, anchored left, at no more than READER_MEASURE
-(at most 75 characters per line).
-Write keeps the same left-aligned READER_MEASURE as Read (at most 75 characters per line), inside a
-frame READER_MEASURE plus its padding wide, anchored left. Spare width stays outside the frame until the DM
-widens the note: beside the plan, the note is a `design::Column` (`Resize note column`) whose edge the DM
-drags into the room beside it. The dragged width is saved with the other column widths, and Home on the handle
-restores the measure. Write and Read, in both layouts, use the one width, and the tab row's right end (Read or
-Write) follows the frame's.
-Stored line breaks stay unchanged. Events and recordings follow column width;
-book prose keeps READER_MEASURE. The gallery's Markdown sheet shows both
-views of one note. Until the [autosave deadline](#keeping-a-draft), show muted Saving… with the busy icon.
+- Keep a line of room above and below the caret's line.
+
+Align the note to the left. Use `READER_MEASURE` (at most 75 characters per line) plus the
+frame's padding. Beside the plan, let the DM drag `Resize note column` into the spare width
+(`design::Column`). Save the width with the other column widths. Home on the handle restores
+the measure. Use one width in both layouts, with the tab row ending at the frame's right edge.
+Keep stored line breaks. Events and recordings follow the column width. Book prose keeps
+`READER_MEASURE`.
+
+Until the [autosave deadline](#keeping-a-draft), show muted Saving… with the busy icon.
 Disk changes stop saving and open the comparison in Keeping a draft. Missing notes show Not saved
 with warning status in header (the rail says Notes not saved), the tone of their banner: the draft is safe and the DM has a choice.
 A failed write stays an error. Rail conflicts say Notes changed, with Notes changed on disk on hover
@@ -4383,14 +4420,10 @@ gutter and the note's column, whose edge the DM drags); otherwise at the note fr
 tabs, a conflict) or the whole room (Recordings, a group being edited in the narrow Plan tab). One `PaneEdges`, made
 before the title line paints, gives the title line, the tab row and the plan and note columns the same edges, a
 dragged edge included. When that edge leaves less than 640 px, save state and
-Details sit beside Read on the content tab row. Read and Write sit there while notes are visible. An empty
-Read view keeps only its inline Write link; hide tab-row Write until the note has content. Ctrl+E is that
-button's key (a row of the Session page's key table), and both keep the place: Read's jump puts Read's line of the
-caret's line at Read's top (`PaneJump::ask_line`); Write keeps the caret while Read shows its line, else the
-caret goes to the note's line at Read's top (`ReadView::note_byte`, from each Read part's `SourceProbe`). Saved
-centres on the title action row. A saved note is the calm, usual state: `✓ Saved` is muted
+Details move to the content tab row with the source control. Centre the save state on the title
+action row when it fits. A saved note is the calm, usual state: `✓ Saved` is muted
 (`document.clean`) on the session page and in the Notes panel, also just after a write. Before the note's
-state, in Write, the `Headings` icon button (`icons::OUTLINE`) opens a menu headed by the note's word
+state, the `Headings` icon button (`icons::OUTLINE`) opens a menu headed by the note's word
 count (`623 words`, `NoteBody::word_count`: the words the parse shows, marks and link targets left out), and
 its items are the note's headings (`NoteBody::headings`); a choice puts the caret on one. Both are read once
 per revision of the words, never on a frame that changes nothing. One icon wide, it keeps the tab row on one
@@ -4425,23 +4458,26 @@ found, and any other change of the note's text ends it. A refusal shows in the s
 unreadable note is an error, every other cause a warning). A part whose words open a code block they do not close is not
 carried: the result and the hover name it (`Not carried: the open threads. A code block there is not closed.`)
 and the other parts carry; with no other part left, the act is that refusal, its cause the open code block. A plan
-line that starts inside a comment is no plan line (`plan_entries_in`): Read hides it, so Carry over does not carry
-it. Read draws a line that is only an embed of a note (`![[Note]]`) or of a note's heading (`![[Note#Heading]]`)
-as those words under a `Type::Small` muted `From` and, one `S` after it in every layout, a small link to the
-session or the note. Its target is resolved as every campaign link is
-(`ContentIndex::resolve_link`), with its folder when it has one. An embed inside a callout or a list item stays a
-link, and so do an embed of a block (`#^id`), of a file that is not a note, and of a Library entry (it has its own
-reader). The embedded words show their own
-embeds as links: one level, so no note shows itself again. Each embed that shows nothing is a compact warning that
-names why (`EmbedFault`): a name no note has, a heading the note lacks, a name two or more notes share (Splat
-picks none: the DM adds the folder), the note itself, and a file that cannot be read now. The words are read from
-the note's file when Read is prepared, not from the index; an outside change gives a new index when the window
-gets the focus back, and that prepares Read again. A session note's target that names nothing, also after a rename outside
-Obsidian, is a compact warning `BodyMessage` (`EmbedGone`), `The recap’s source is gone: <target> › <heading>. Link the session
-again in Write.`, and the line stays in the note. A session note at the target's whole path (as Obsidian reads
-`Archive/Same`) that has the heading keeps it a link: the index has not read that note yet, or the target names
-part of its path. Which note an embed shows, and each warning (`lookup::embed::Fault`), come from the one rule that the note readers use too. A note with only the same last name in another folder does not; Splat never rewrites an embed, and the DM links again by hand. Read's words are prepared
-when the note's words, the content, the plan or the folder change, not on a quiet frame.
+line inside a comment is never part of the plan or Carry over (`plan_entries_in`).
+
+On the Session page, draw previews in the formatted note. Each preview takes the place of
+whole blocks at their original source range. Keep the note's full Markdown for jumps, headings,
+edits and Undo. Preview text is read-only. Replace cannot change it. Show previews only for
+the draft revision they came from. Refresh them when the draft, index, folder, plan or layout
+changes. Reuse the result on quiet frames.
+
+For a line that holds only `![[Note]]` or `![[Note#Heading]]`, show the note or section under a
+muted `Small` line. Put a link to the source one `S` after `From`. It opens the session or note.
+Resolve the target with `ContentIndex::resolve_link` and read the words from the file. Show
+one level of embeds. Keep deeper embeds as links. Also keep links for embeds in lists and
+callouts, block targets (`#^id`), other file types and Library entries.
+
+Show a compact warning for a missing or ambiguous name, a missing heading, a self-reference
+or an unreadable file. When a session recap is missing, say
+`The recap’s source is gone: <target> › <heading>. Link the session again.`
+Keep the link in the Markdown. If the index has no match but a session at the specified path
+has the heading, keep the link visible. A note with the same file name in a different folder
+does not count. Use `Source` to edit the original link.
 
 Mark the destination for new events and runs `Playing` while that session is in play and `Current`
 otherwise. Use the newest session unless the DM chooses another. Opening another note leaves
@@ -4458,10 +4494,12 @@ For a current note dated before today, `Play this one` and `Play it tonight` sta
 Keep the note's date, draft and any open recording consent step. Stop showing the date warning
 for the session the DM chose to play. Change the date only in Details.
 
-Read shows Obsidian links inline. Use the [Reader's label](#reader-parts) for a bare creature ID.
-Hide link-only Plan for tonight when its fights and groups already appear beside the note.
-In tab layout show one Small muted count. Keep prose and stored
-Markdown unchanged. Otherwise empty notes say Nothing written yet. with a Write link. Readers hide untouched
+Show Obsidian links inline. Use the [Reader's label](#reader-parts) for a bare creature ID.
+Hide the note's own title when it repeats the page title. In a fresh template keep empty headings
+as prompts. Once the DM writes text, hide unused headings. Keep them in the outline and
+`Headings` menu. Hide `Plan for tonight` when all its lines already appear in the plan beside
+the note. With the plan out of view, show a muted `Small` count. Keep the Markdown intact and show the
+original lines in source. An empty note accepts typing immediately. Readers hide untouched
 Personal notes help; editors retain it. Note editors keep all four frame edges visible and scroll only text.
 Notes opens at What happened. New sessions use a Label heading and give Number a width of five `L` units. The New
 session form and the Session details form are one inline creation form (`InlineCreate`): Session title and Date,
@@ -4495,9 +4533,10 @@ ends the result.
 
 ### Links in a note
 
-Every note editor (`NoteEditor`: the session note, event notes, campaign templates, World's and Lookup's notes, a DM screen tile) has one
-link picker, owned by the editor part (`moves::links`). It reads the campaign's notes from the content
-index and its Timeline events from the Timeline's name index (`LinkSource`), never every note or event:
+Every `NoteEditor` has one link picker (`moves::links`). Use it for session and event notes,
+templates, World and Lookup notes, DM screen tiles, encounter notes and group notes.
+It reads the campaign's notes from the content index and its Timeline events from the Timeline's
+name index (`LinkSource`), never every note or event:
 `find` ranks only the best rows (`ContentIndex::search_best`, 8; `EventNames::find`) and gives the count,
 and a key asks for the rows in view only. The source holds both indexes weakly, so an old one is freed
 when the campaign or the events are read again. A draw never makes the events' index: only an open
@@ -4576,8 +4615,8 @@ Timeline work.
   (`note_editor::KEYS`, in the Keys panel as `In a note` on every page). Linux also accepts Ctrl+{ and
   Ctrl+}, the keys GPUI reports for these shortcuts on US and UK keyboards. A folded section shows its
   heading only, with one small gap (`S`) before the next heading. The fold is the note's, never saved.
-  Each snapshot shares the draft's `note_editor::folds::FoldOwner`. All Write views and Session Read use
-  this owner. The folds go away when the draft closes. Each fold tracks the byte ranges of its heading and body.
+  Every view shares the draft's `note_editor::folds::FoldOwner` through its snapshot. The folds
+  go away when the draft closes. Each fold tracks the byte ranges of its heading and body.
   While a fold exists, the owner reads the headings once per change. It opens a fold if the heading line
   or the end of the section has changed. A fold hides rows only. The Reader keeps the whole
   note (its blocks, controls and their state, the find and the jumps), and the hidden rows take no room
@@ -4765,8 +4804,8 @@ and writes only when they hold the fight's one block under the heading; else it 
 why, after `Rewards for “<fight>” not added.` (a code block that is not closed is named). A fight whose reference starts a list item anywhere in the note, also in a callout, says
 `In notes` (`design::status`, `icons::OK`, `document.saved`) in the action's place, in muted words in the opened
 row, or as the last line of the row's menu. Splat reads the note's Markdown blocks: text in a code fence is never
-a heading and never a block. The note beside the plan
-(in Write) scrolls to the block; behind its tab, the Note tab shows it. A run that cannot be read blocks the act
+a heading and never a block. Beside the plan, scroll the note to the block. In tab layout, show the block
+when the DM opens the Note tab. A run that cannot be read blocks the act
 with `Splat cannot read this fight’s run, so its rewards are not known.` under the row.
 
 Run, History and the plan share the same rewards command and Undo. Use the fight’s Timeline event
@@ -4839,8 +4878,8 @@ tonight last (`icons::REMOVE`). Remove from tonight says `Removed “<words>” 
 (whole where it fits, else `Undo remove`: M9), in the success tone, at the removed row's place while that place is
 drawn (`PlacedResult`). The Undo is the note's: when that
 place is folded, or no longer among the rows (the fight before it was played), the result and its Undo show in
-the plan's message footer. Tonight counts the rows under it, a done scene too, as every group heading counts its rows. Read leaves scenes out as it
-leaves out link-only plan lines, and its count line names them: `1 fight, 1 group and 2 scenes, in the plan`.
+the plan's message footer. Tonight counts the rows under it, a done scene too, as every group heading counts its rows. The plan preview hides
+scenes along with link-only plan lines and counts them (`1 fight, 1 group and 2 scenes, in the plan`).
 Scenes fold first, so that the next fight's row and its primary action stay in view. Each row counts as it is
 when closed: when the closed rows, with the scenes, do not fit the pane, every scene folds. An opened row
 folds the scenes only when its details would push the next fight's primary action out of view and the scenes
@@ -5157,9 +5196,9 @@ caret change, it is read again from them:
   setext heading (`What happened` over `---`) is. Its section ends at the next such heading of its level or
   higher. One function (`sessions::section`, on `sessions::headings`) gives a section's heading and its words
   together, for every feature that finds a section by its heading: the panel, the fresh line, the recap,
-  carry-over and its embed, the plan's lines and inserts, Read's plan summary and `Add rewards`. A feature
+  carry-over and its embed, the plan's lines and inserts, the plan summary and `Add rewards`. A feature
   takes both ranges from that one call and does not search the words again. Every reader of a session note's
-  lines (the plan, the recap's fallback, carry-over, Read's embeds) takes them from the same parse
+  lines (the plan, the recap's fallback, carry-over, embedded previews) takes them from the same parse
   (`Headings::blocks`): a line in a code block is never a heading, a task, a link or an embed, and carry-over
   copies a code block whole. The plan's links come once from those blocks, each with its place in the note
   (`PlanLink`); the plan's rows, Remove from tonight, road days, the fights still to come and carry-over all

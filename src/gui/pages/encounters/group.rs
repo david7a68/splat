@@ -81,7 +81,7 @@ pub(super) fn render(
                     .scroll(&root.pages.encounters.roster_scroll.clone())
                     .child(kit::scroll_column(
                         ("group-members-scroll", view.id.as_u128() as u64),
-                        fields(root, GroupAt::Open, &view.fields, cx).max_w(LIST_MEASURE),
+                        fields(root, GroupAt::Open, &view.fields, window, cx).max_w(LIST_MEASURE),
                     ));
                 let members =
                     super::editor::roster_drop("group-members-drop", Roster::Group, members, cx);
@@ -215,9 +215,10 @@ fn head(
 /// Default side, Belongs to, the members and the notes (`group_fields`), for the group editor
 /// and for each of an encounter's own groups.
 pub(super) fn fields(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     at: GroupAt,
     view: &GroupFields,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let key = format!("{at:?}:{}", view.id);
@@ -291,22 +292,14 @@ pub(super) fn fields(
     for member in &view.members {
         column = column.child(member_row(root, at, member, cx));
     }
-    column.child(kit::gap(M)).child(kit::field(
+    column.child(kit::gap(M)).child(super::common::notes(
+        root,
+        &view.notes,
         "Group notes",
-        None,
-        None,
-        kit::TextEditor::new(
-            ElementId::Name(format!("group-notes:{key}").into()),
-            view.notes.clone(),
-        )
-        .name("Group notes")
-        .placeholder("When they arrive, what they want. Markdown is fine.")
-        .rows(4)
-        .on_change(kit::on_edit(cx, move |root, words: &str| {
-            root.app
-                .encounters
-                .edit_group_at(at, |group| group.notes(words));
-        })),
+        "When they arrive, what they want. Markdown is fine.",
+        4,
+        window,
+        cx,
     ))
 }
 

@@ -25,6 +25,7 @@ use splat::content::{
     row_count::{self, RowCount},
     sides::{self, Role, Sides},
 };
+use splat_content_ui::note_draft::NoteBody;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -885,13 +886,12 @@ struct Draft {
     source: String,
     name: String,
     setup: Setup,
-    /// What the DM reads to the table, and their notes: the note's own text, a document of its
-    /// own (layout PR 9b).
+    /// Read-aloud text and notes. Recovery keeps the words, not the typing history.
     #[serde(
         serialize_with = "recovery::words",
-        deserialize_with = "recovery::document"
+        deserialize_with = "recovery::note"
     )]
-    body: TextDraft,
+    body: NoteBody,
     saved_name: String,
     saved_setup: Setup,
     /// The saved text, with its revision (layout PR 9b-C): `dirty` compares two revisions on a
@@ -974,7 +974,7 @@ impl Draft {
             name: name.clone(),
             saved_name: name,
             setup: Setup::default(),
-            body: TextDraft::default(),
+            body: NoteBody::new(""),
             saved_setup: Setup::default(),
             saved_body: Revised::default(),
             same_body: KeptCompare::default(),
@@ -1030,7 +1030,7 @@ impl Draft {
             setup,
             saved_body: Revised::new(body.clone()),
             same_body: KeptCompare::default(),
-            body: TextDraft::new(body),
+            body: NoteBody::new(&body),
             saved_loot: loot.clone(),
             loot,
             loot_owned,
@@ -10147,7 +10147,7 @@ mod tests {
     fn the_loot_field_owns_a_plain_loot_list_and_leaves_any_other_alone() {
         let (dir, campaign) = temp_campaign(campaign);
         let mut d = Draft::new();
-        d.body = "Read this.".into();
+        d.body.loaded("Read this.");
         d.loot = vec!["30 gp".into(), "Roll 2× gems".into()];
         d.save(&campaign, &[]).unwrap();
         let saved = fs::read_to_string(dir.path().join(&d.path)).unwrap();
@@ -10167,7 +10167,7 @@ mod tests {
         let mut reopened = Draft::open(dir.path(), &d.path).unwrap();
         assert!(!reopened.loot_owned);
         assert!(reopened.body.contains("In the chest:"));
-        reopened.body.push_str("\nMore.");
+        reopened.body.own(|text| text.push_str("\nMore."));
         reopened.save(&campaign, &[]).unwrap();
         let saved = fs::read_to_string(dir.path().join(&d.path)).unwrap();
         assert!(
@@ -10194,7 +10194,7 @@ mod tests {
         // A Loot heading typed in the notes would be lost, so the save says so.
         fs::write(dir.path().join(&d.path), &saved).unwrap();
         let mut typed = Draft::open(dir.path(), &d.path).unwrap();
-        typed.body = "## Loot\n\nIn the chest: a map".into();
+        typed.body.loaded("## Loot\n\nIn the chest: a map");
         assert!(
             typed
                 .save(&campaign, &[])
@@ -10242,7 +10242,7 @@ mod tests {
         d.setup.roster[0].side = "missing".into();
         assert!(d.save(&campaign, &[]).is_err());
         // A restart keeps raw and invalid input in each editor without saving an object.
-        d.body = "Open with the owl".into();
+        d.body.loaded("Open with the owl");
         d.setup.roster[0]
             .overrides
             .insert("note".into(), "Limp".into());
@@ -10271,7 +10271,10 @@ mod tests {
         assert_eq!(
             page.owned_groups(&StateContext::new()).unwrap().cards[0]
                 .fields
-                .notes,
+                .notes
+                .snapshot
+                .words
+                .as_ref(),
             "Arrive on turn two"
         );
         let mut d = page.draft.unwrap();
@@ -10302,7 +10305,7 @@ mod tests {
         let old = draft.path.clone();
         let moved = "Encounters/Moved.md";
         fs::rename(dir.path().join(&old), dir.path().join(moved)).unwrap();
-        draft.body = "My unsaved draft".into();
+        draft.body.loaded("My unsaved draft");
         draft.save(&campaign, &[]).unwrap();
         assert_eq!(draft.path, moved);
         assert!(!dir.path().join(old).exists());
@@ -10323,7 +10326,7 @@ mod tests {
         let external = fs::read_to_string(&path)
             .unwrap()
             .replace("splat_schema:", "tags: [DM]\nsplat_schema:");
-        draft.body = "My words".into();
+        draft.body.loaded("My words");
         let draft = serde_json::to_value(draft).unwrap();
         fs::write(&path, &external).unwrap();
         let mut draft: Draft = serde_json::from_value(draft).unwrap();
@@ -10344,7 +10347,7 @@ mod tests {
         // result says what was lost, and Undo remove gives the draft back (through the model
         // the GPUI page draws: `encounter_disk`, `encounter_disk_choice`, the list's footer).
         fs::remove_file(&path).unwrap();
-        draft.body = "My later words".into();
+        draft.body.loaded("My later words");
         assert!(draft.save(&campaign, &[]).is_err());
         assert!(draft.recovery.file_gone());
         let name = draft.name.clone();
@@ -10506,7 +10509,12 @@ mod tests {
         let technical = run.prep().1.map(str::to_owned);
         assert!(combat.0.is_some() && combat.1.contains(&"Prone".to_owned()));
         assert_ne!(run.prep().0, "The bridge groans.");
-        editor.draft.as_mut().unwrap().body = "The bridge groans.".into();
+        editor
+            .draft
+            .as_mut()
+            .unwrap()
+            .body
+            .loaded("The bridge groans.");
         editor.save_draft(&StateContext::new(), &campaign, &[]);
         let saved = fs::read_to_string(&path).unwrap();
         assert!(saved.contains("The bridge groans.") && saved.contains("Hero"));
@@ -10540,7 +10548,7 @@ mod tests {
         // decided first.
         let body = std::mem::replace(
             &mut editor.draft.as_mut().unwrap().body,
-            "Unsaved words.".into(),
+            NoteBody::new("Unsaved words."),
         );
         editor.open_run(&campaign, &[]);
         assert_eq!(
@@ -11346,12 +11354,12 @@ mod tests {
             "the editor's head walks one run row, not every run of its name: {walked}"
         );
         editor.snapshot = read;
-        let _ = editor
+        editor
             .draft
             .as_mut()
             .unwrap()
             .body
-            .replace("Keep this draft");
+            .loaded("Keep this draft");
         editor.open_saved_run(&path, &campaign);
         assert!(editor.has_run());
         assert!(editor.go_to_run);

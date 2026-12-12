@@ -390,18 +390,20 @@ fn encounter_list() {
             .campaign()
             .path
             .join("Encounters/Shrine of Cinders.md");
-        let before = std::fs::read_to_string(&note).unwrap();
+        let notes = "The cultists retreat once the signal fire goes out.";
+        let before = std::fs::read_to_string(&note)
+            .unwrap()
+            .replace(notes, &format!("*{notes}*"));
         std::fs::write(
             &note,
             format!("{before}\n## Loot\n\n- A silver bell\n- [[Veilglass Lantern]]\n- 2× Veilglass Lantern\n"),
         )
         .unwrap();
         reload(&mut shell);
-        let notes = "The cultists retreat once the signal fire goes out.";
         let paused_notes = "Wolves hold the far bank while the cultist burns the ropes.";
         assert!(
             shown(&mut shell, notes),
-            "the first ready fight shows its notes"
+            "the first ready fight shows the note without its emphasis marks"
         );
         assert!(shown(&mut shell, "A silver bell"));
         shell.expect_bounds(
@@ -1562,7 +1564,7 @@ fn a_group_is_edited_and_saved() {
         shell.update_app(|app| {
             app.encounters
                 .group_frame(None)
-                .map(|view| view.fields.notes)
+                .map(|view| view.fields.notes.snapshot.words)
                 .unwrap_or_default()
         })
     };
@@ -1576,6 +1578,14 @@ fn a_group_is_edited_and_saved() {
     );
     assert_eq!(member_ac(&mut shell), changed, "and with its own change");
     assert_eq!(notes(&mut shell), typed, "the notes typed after it stay");
+    shell.click("Group notes");
+    shell.press("ctrl-a ctrl-b");
+    let bold = format!("**{typed}**");
+    assert_eq!(notes(&mut shell).as_ref(), bold, "bold in group notes");
+    shell.press("ctrl-z");
+    assert_eq!(notes(&mut shell), typed, "Undo takes back only the bold");
+    shell.press("ctrl-shift-z");
+    assert_eq!(notes(&mut shell).as_ref(), bold, "Redo restores the bold");
     // Belongs to is a searchable picker: part of a name, then Enter, and the group belongs to
     // that encounter. The shrine's id is the one in its note.
     let belongs = shell.target_starting("id:group-belongs:");
@@ -1594,6 +1604,7 @@ fn a_group_is_edited_and_saved() {
     let shrine = std::fs::read_to_string(root.join("Encounters/Shrine of Cinders.md")).unwrap();
     let shrine = splat_content::content::Entry::parse("Encounters/Shrine.md", &shrine).unwrap();
     let text = std::fs::read_to_string(root.join("Encounter Groups/Rival Team.md")).unwrap();
+    assert!(text.contains(&bold), "the group saves the formatted words");
     let group =
         splat_content::content::Entry::parse("Encounter Groups/Rival Team.md", &text).unwrap();
     assert_eq!(
@@ -2433,6 +2444,24 @@ fn an_encounters_own_groups() {
     assert!(shown(&mut shell, "Added Rival Team to the roster."));
     assert_eq!(roster_difficulty(&mut shell), starting_xp);
     shell.replace_in("Read-aloud and notes", "A bell rings.");
+    shell.press("ctrl-a ctrl-i");
+    let notes = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            root.app
+                .encounters
+                .roster_view(&root.ctx, &root.app.party, true)
+                .unwrap()
+                .notes
+                .snapshot
+                .words
+        })
+    };
+    assert_eq!(
+        notes(&mut shell).as_ref(),
+        "*A bell rings.*",
+        "italics in encounter notes"
+    );
+    shell.press("ctrl-z");
     shell.click("Undo copy Rival Team");
     assert_eq!(copied(&mut shell), None);
     assert_eq!(roster_lines(&mut shell), starting);
@@ -2441,14 +2470,7 @@ fn an_encounters_own_groups() {
     assert_eq!(roster_len(&mut shell), before);
     assert_eq!(roster_difficulty(&mut shell), before_xp);
     assert_eq!(copied(&mut shell), Some(2));
-    let notes = shell.update(|root, _, _| {
-        root.app
-            .encounters
-            .roster_view(&root.ctx, &root.app.party, true)
-            .unwrap()
-            .notes
-    });
-    assert_eq!(notes, "A bell rings.");
+    assert_eq!(notes(&mut shell).as_ref(), "A bell rings.");
     shell.click("Add Rival Team");
     assert_eq!(roster_lines(&mut shell), starting);
     shell.replace_in("Group name: Rival Team", "Rival Scouts");

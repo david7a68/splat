@@ -707,6 +707,21 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
         "no match left: nothing changes"
     );
     assert_eq!(doc.model.source(), before.0);
+    let mut links = NoteModel::new("[[Gate]] [Gate][] [Gate] [Gate](path) Gate\n\n[Gate]: keep.md");
+    let matches: Vec<_> = links
+        .source()
+        .match_indices("Gate")
+        .take(5)
+        .map(|(at, _)| at..at + 4)
+        .collect();
+    let (_, changed) = links
+        .replace_matches(&matches, "Door", |_, _| true)
+        .unwrap();
+    assert_eq!(changed, 2);
+    assert_eq!(
+        links.source(),
+        "[[Gate]] [Gate][] [Gate] [Door](path) Door\n\n[Gate]: keep.md"
+    );
     // A program's own replace is one step that Undo takes back, the selection with it.
     let before = (doc.model.source().to_owned(), doc.model.selection());
     let words = format!("{}Ash.\n", doc.model.source());

@@ -62,7 +62,8 @@ Timeline uses the same strip without **Group**.
 `What happened`, the recording recap, or the first line of the note, in that
 order. Before tonight has any events or runs, select **Carry over** to bring
 forward the recap link, unplayed plan lines and open threads. **Undo carry over** restores the
-note. Read view shows the carried recap under `From <session>`.
+note. The recap appears under `From <session>`. Select the session name to open
+the original note.
 
 The **Playing** label marks the active session. From another session, choose
 **Return to the session being played**. If two notes share a session number,
@@ -90,19 +91,35 @@ fight. Splat forgets this when it closes.
 
 ## Edit notes and templates
 
-Select **Read** or **Write** in the session note. At narrow widths the plan
-and note have separate tabs. Read view hides empty headings and plan links
-that already appear beside the note.
+Click where you want to write, even in an empty note. Headings, bold text,
+italics, inline code and link labels keep their formatting as you type.
+Splat saves the note as Markdown. You can change a link's label and keep its
+destination.
+
+Press **Ctrl+E** or select **Source** to edit the Markdown of the block at
+the caret. To see the source of several blocks, select them first. Press
+**Ctrl+E** again or select **Formatted** to return. You keep your place,
+selection and Undo history. **Ctrl+C** copies the selected words. To copy
+the Markdown, switch to **Source** first. Templates use the same keys.
+
+On the Session page, **Headings** shows the word count and lets you jump to
+a heading. An empty template shows its headings as prompts. Once you write
+some text, the editor hides unused headings. Use **Headings** or **Source**
+to reach them again.
+
+If every line under **Plan for tonight** appears in the plan beside the note,
+the editor hides that section. When the plan is out of view, the note shows
+a count instead. The count and any embedded text are read-only. Use **Source**
+to edit the plan lines or the link to an embedded note.
 
 Splat finds a section, such as **Plan for tonight** or **What happened**, by
-its heading at any level, in any case. A heading counts only where Read shows a heading: a
-`#` line in a code block, a quote or a list is not one. The section ends at the
-next heading of the same level or higher.
+its heading at any level, in any case. Splat skips `#` lines inside code
+blocks, quotes and lists. The section ends at the next heading of the same
+level or higher.
 
-In Write, the note looks as it does in Read, line for line. Click a word, or
-move to it with the arrow keys, and its paragraph, heading or list item shows
-its Markdown in place, ready to edit. The arrow keys move through the whole
-note, and **Ctrl+Z** undoes edits across it. Click a task box to tick it.
+The arrow keys move through the whole note. **Ctrl+Z** undoes edits across
+it. Click a task box to tick it. Click a table cell to edit it in place.
+
 In a list, **Enter** starts the next item with a bullet, the next number
 or an empty task box. This also works after words in a later paragraph of
 an item. If the first bullet would turn the text above it into a heading,
@@ -112,13 +129,16 @@ In a quote, **Enter** continues the quote. A blank quoted line keeps both
 paragraphs in the quote. Press **Enter** on an empty quote after a bullet
 to keep just the bullet.
 **Shift+Enter** adds a plain line break. Select words and press
-**Ctrl+B** to make them bold, or **Ctrl+I** for italics; press the key again
-to take the marks away. With nothing selected, the key adds a pair of marks
-to type between. Templates take the same keys.
-To follow a link from its Markdown, put the caret in it and press
-**Ctrl+Enter**, or **Ctrl**+click it. **Ctrl+Z** also takes back the note's
-own writes (a recording's summary, a fight or group chosen for the plan, a
-ticked scene). An action that shows its own **Undo** (rewards, an updated event
+**Ctrl+B** to make them bold, or **Ctrl+I** for italics. Press the key again
+to remove the formatting. With nothing selected, start typing in that style.
+
+In the block you are editing, **Ctrl**+click a link or put the caret in it
+and press **Ctrl+Enter**. Elsewhere, click a link to follow it or click a
+bold name to open a matching entry in Lookup. Bold words inside a link
+follow that link.
+
+**Ctrl+Z** also undoes a recording's summary, a fight or group added to the
+plan, or a ticked scene. An action that shows its own **Undo** (rewards, an updated event
 link, a removed scene) is taken back only by that **Undo**; after it, and after
 a reload or a discard, **Ctrl+Z** starts again from there. Rewards for several
 fights can be taken back in any order. When the last one goes, the note is
@@ -154,9 +174,9 @@ in the old folder. They drop out of view when Splat opens the new folder.
 
 ### Insert a link with a slash command
 
-Type `/` at the start of a line or word. Choose **Search** to find an entry,
-World note or heading. Choose **Generate NPC** and then **Save NPC** to create
-and link a note. Escape closes the command without inserting a link.
+Type `/` at the start of a line or word. Choose **Link a note** to find an
+entry, World note or heading. Choose **Generate NPC** and then **Save to World**
+to create and link a note. Escape closes the command without inserting a link.
 
 ### Manage planned fights
 
@@ -182,7 +202,7 @@ in place too.
 - After you change **Kind** or **Session**, use **Undo change to Kind** or
   **Undo change to Session** below the Timeline list while the event is open.
 - In **Notes** on either page, type `[[` to link to a note or event. Select a
-  link to follow it. While you edit its Markdown, use Ctrl+Enter to follow it.
+  link to follow it. While you edit the link, press **Ctrl+Enter** to follow it.
   If you create a note or add a new image, **Undo add** removes the file and
   restores the text it replaced. This starts a new typing history.
 - Use **Place after** to set the order. You can undo a move from the plan or
@@ -199,10 +219,6 @@ in place too.
   that link to the event. After a rename, **Update links in notes** updates
   aliases that still use the old title. The Timeline list offers one Undo
   until the next note or event edit, or until you leave Timeline.
-
-In Read view, select bold words that match an entry to open it in Lookup.
-Bold words inside an explicit link follow that link. An empty note offers
-**Write**.
 
 ## Resolve a changed or missing file
 

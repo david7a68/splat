@@ -1044,7 +1044,7 @@ pub(super) fn follow_links_in(
     input: &Entity<TextareaState>,
     press: &Entity<LinkPress>,
     links: Links,
-    whole: Option<WholeText>,
+    whole: Option<LinkAt>,
 ) -> Div {
     let (down, up) = (press.clone(), press.clone());
     let down_input = input.clone();
@@ -1072,7 +1072,7 @@ pub(super) fn follow_links_in(
 /// add a caret, or a block selection): they never follow a link.
 pub(super) fn link_press(
     input: &Entity<TextareaState>,
-    whole: Option<&WholeText>,
+    whole: Option<&LinkAt>,
     event: &gpui::MouseDownEvent,
     window: &mut Window,
     cx: &mut App,
@@ -1116,14 +1116,13 @@ fn press_watch(state: Entity<LinkPress>) -> impl IntoElement {
     })
 }
 
-/// The whole text a field's words are part of, and where they start in it: a link resolves
-/// against it (a reference link defined in another block of a note).
-pub(super) type WholeText = Rc<dyn Fn(&App) -> (String, usize)>;
+/// Resolve a displayed byte in the enclosing note.
+pub(super) type LinkAt = Rc<dyn Fn(usize, &App) -> Option<super::markdown::LinkTarget>>;
 
 /// The link whose characters are under the pointer at `position`, if any.
 fn link_at_point(
     input: &Entity<TextareaState>,
-    whole: Option<&WholeText>,
+    whole: Option<&LinkAt>,
     position: gpui::Point<gpui::Pixels>,
     window: &mut Window,
     cx: &mut App,
@@ -1146,10 +1145,7 @@ fn link_at_point(
         return None;
     }
     match whole {
-        Some(whole) => {
-            let (text, start) = whole(cx);
-            super::markdown_source::link_at(&text, start + byte)
-        }
+        Some(whole) => whole(byte, cx),
         None => super::markdown_source::link_at(&words, byte),
     }
 }
@@ -1192,6 +1188,65 @@ pub(super) fn follow_link(
             window.refresh();
         }
         LinkTarget::Missing(_) | LinkTarget::Lookup(_) | LinkTarget::Roll(_) => {}
+    }
+}
+
+/// Visible rows of a text area. Find and spelling mark the same wrapped lines.
+pub(super) struct AreaLines {
+    pub shown: Range<usize>,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    line: gpui::Pixels,
+}
+
+impl AreaLines {
+    pub fn visible(
+        input: &TextareaState,
+        clip: gpui::Bounds<gpui::Pixels>,
+        len: usize,
+    ) -> Option<Self> {
+        let bounds = input.input_bounds();
+        let visible = bounds.intersect(&clip);
+        if visible.is_empty() || input.is_composing() {
+            return None;
+        }
+        let line = input.line_height()?;
+        let map = input.display_map();
+        let start = |y: gpui::Pixels| {
+            let row = ((y - bounds.top()) / line).max(0.) as usize;
+            if row >= map.display_row_count() {
+                len
+            } else {
+                map.display_row_column_to_offset(row, 0).min(len)
+            }
+        };
+        Some(Self {
+            shown: start(visible.top())..start(visible.bottom() + line),
+            bounds,
+            line,
+        })
+    }
+
+    /// The input puts a wrap's byte at the start of the next row. Each
+    /// piece of a wrapped mark belongs to the same range.
+    pub fn each(
+        &self,
+        input: &TextareaState,
+        range: &Range<usize>,
+        mut mark: impl FnMut(gpui::Bounds<gpui::Pixels>),
+    ) {
+        let Some(mut part) = input.range_to_bounds(range) else {
+            return;
+        };
+        let end = part.bottom_right();
+        while part.size.height > self.line + gpui::px(0.5) {
+            part.size.height = self.line;
+            part.size.width = self.bounds.right() - part.left();
+            mark(part);
+            part = gpui::Bounds::from_corners(gpui::point(self.bounds.left(), part.bottom()), end);
+        }
+        if !part.is_empty() {
+            mark(part);
+        }
     }
 }
 

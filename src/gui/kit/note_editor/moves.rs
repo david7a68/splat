@@ -258,8 +258,13 @@ struct Grip {
 /// break the newline is outside the block. Keep a drag back into it in word mode.
 fn unit_range(unit: SelectionUnit, model: &NoteModel, at: NoteByte) -> Option<Range<usize>> {
     let block = model.press_text(at);
-    let text = &model.source()[block.clone()];
-    let offset = at.get() - block.start;
+    let projected = model
+        .seat()
+        .filter(|seat| seat.range() == block)
+        .and_then(|_| model.projection());
+    let text = projected.map_or(&model.source()[block.clone()], |map| map.text());
+    let source = at.get() - block.start;
+    let offset = projected.map_or(source, |map| map.shown(source));
     let found = match unit {
         SelectionUnit::Word if offset == text.len() && at.get() < model.source().len() => {
             offset..offset
@@ -267,7 +272,12 @@ fn unit_range(unit: SelectionUnit, model: &NoteModel, at: NoteByte) -> Option<Ra
         SelectionUnit::Word => word_range_at(text, offset)?,
         SelectionUnit::Line => line_range_at(text, offset),
     };
-    Some(found.start + block.start..found.end + block.start)
+    let range = match projected {
+        Some(_) if found.is_empty() => source..source,
+        Some(map) => map.source(found.start, false)..map.source(found.end, true),
+        None => found,
+    };
+    Some(range.start + block.start..range.end + block.start)
 }
 
 /// What one paint of the editor showed (`NoteState::painted_frame`), with the words' revision
@@ -642,6 +652,30 @@ pub struct NoteState {
 }
 
 impl NoteState {
+    pub(super) fn is_source(&self) -> bool {
+        self.note.read().is_source()
+    }
+
+    fn toggle_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pointer(Step::Key, window, cx);
+        // Opening or hiding previews can change the height above the caret.
+        // Keep its place only if the DM has not scrolled it out of view.
+        let column = self.scroll.bounds();
+        if let Some(caret) = self.caret_line(cx)
+            && caret.bottom() > column.top()
+            && caret.top() < column.bottom()
+        {
+            self.note.keep_at(caret.top() - column.top());
+        }
+        self.note.program(window, cx, NoteModel::toggle_source);
+        self.painted = None;
+        self.shown = None;
+        self.goal = None;
+        self.press.update(cx, LinkPress::drop);
+        self.defer_flush(window, cx);
+        cx.notify();
+    }
+
     pub(super) fn new(
         placeholder: SharedString,
         part: Option<PartRule>,
@@ -970,7 +1004,7 @@ impl NoteState {
             scroll: self.scroll.clone(),
             focus: self.focus.clone(),
             probe: self.probe.clone(),
-            reveal: self.note.reveal(),
+            reveal: self.note.reveal().is_some(),
             drawn: model.stamp(()),
             tables: {
                 let state = cx.entity();
@@ -983,7 +1017,7 @@ impl NoteState {
                     } else {
                         px(0.)
                     },
-                    reveal: self.note.reveal(),
+                    reveal: self.note.reveal().is_some(),
                     act: std::rc::Rc::new(move |cell, action, window, cx| {
                         state.update(cx, |state, cx| {
                             state.table_action(stamp, cell, action, window, cx);
@@ -999,6 +1033,16 @@ impl NoteState {
             },
             headings,
         }
+    }
+
+    pub(super) fn find_input(&self) -> Option<super::super::markdown::found::Input> {
+        let model = self.note.read();
+        Some(super::super::markdown::found::Input {
+            range: model.seat()?.range(),
+            cell: model.active_cell(),
+            projection: model.projection().cloned(),
+            editor: self.note.input().clone(),
+        })
     }
 
     /// The caller's read: the whole note's words and the selection, with the draft's revision
@@ -1118,12 +1162,13 @@ impl NoteState {
         self.press.update(cx, LinkPress::drop);
     }
 
-    /// The whole note and where the open block's words start in it (a link resolves against
-    /// it).
-    pub(super) fn whole_text(&self) -> (String, usize) {
+    /// Resolve the displayed character against the whole note, including link definitions.
+    pub(super) fn link_at(&self, byte: usize) -> Option<super::super::markdown::LinkTarget> {
         let model = self.note.read();
-        let start = model.seat().map_or(0, |seat| seat.start().get());
-        (model.source().to_owned(), start)
+        let local = model
+            .projection()
+            .map_or(byte, |map| map.source(byte, false));
+        super::super::markdown_source::link_at(model.source(), model.seat()?.start().get() + local)
     }
 
     /// After a paint: the caret's line comes into view. No move of the model happens here
@@ -2229,15 +2274,17 @@ impl NoteState {
         cx: &mut Context<Self>,
     ) -> crate::gui::kit::find::Replaced {
         use crate::gui::kit::find::Replaced;
-        if self.note.read().read(drawn).is_none() {
-            return Replaced::Changed;
-        }
         self.inputs += 1;
-        let replaced = self.dm(window, cx, |model, _, _| {
-            model.replace_matches(ranges, with, |words, range| {
+        let Some(replaced) = self.dm(window, cx, |model, _, _| {
+            // Settling the input can commit a composition. Check the revision
+            // here, on the same words that would take the replacement.
+            model.read(drawn)?;
+            Some(model.replace_matches(ranges, with, |words, range| {
                 query.matches(words, range.clone()).first() == Some(range)
-            })
-        });
+            }))
+        }) else {
+            return Replaced::Changed;
+        };
         let count = replaced.map_or(0, |(edit, count)| {
             self.note.edited(edit);
             count
@@ -2245,7 +2292,11 @@ impl NoteState {
         // On words newer than the matches (`Exact::Replace`) the draft makes no change.
         let made = self.flush(window, cx);
         cx.notify();
-        Replaced::Done(if made { count } else { 0 })
+        if made {
+            Replaced::Done(count)
+        } else {
+            Replaced::Changed
+        }
     }
 
     /// Ctrl+Enter: with the caret inside a link's source, follow it (as Ctrl+click does); else
@@ -2282,7 +2333,7 @@ impl NoteState {
             (self.probe.clone(), self.painted, self.goal, self.inputs);
         let moved = self.dm(window, cx, |model, _, cx| {
             let (Some(selection), Some(seat), Some(view)) =
-                (model.selection(), model.seat(), model.view())
+                (model.selection(), model.seat(), model.display())
             else {
                 return Vertical::AtRest;
             };
@@ -2315,7 +2366,7 @@ impl NoteState {
             let landed_row = kept
                 .and_then(|run| run.landed)
                 .filter(|(head, at, _)| {
-                    *at == seat && seat.seat(*head).map(SeatByte::get) == Some(from)
+                    *at == seat && seat.seat(*head).map(|byte| model.shown(byte)) == Some(from)
                 })
                 .map(|(_, _, row)| row);
             let map = input.display_map();
@@ -2386,10 +2437,12 @@ impl NoteState {
             let mut clamped = true;
             let (target, landed) = match next {
                 Some(next) => {
-                    let back = back.and_then(|back| seat.seat(back)).map(SeatByte::get);
+                    let back = back
+                        .and_then(|back| seat.seat(back))
+                        .map(|byte| model.shown(byte));
                     let (at, _, edge) = closest_on_row(input, map, &text, next, x, back);
                     clamped = edge;
-                    (seat.note(SeatByte::new(at)), Some(next))
+                    (seat.note(model.input_caret(at)), Some(next))
                 }
                 None => match model.neighbour(toward).cloned() {
                     Some(beside) => {
@@ -2482,30 +2535,37 @@ impl NoteState {
         }
     }
 
-    /// Scroll the column so the caret's line, with a line above and below, is in view.
+    fn caret_line(&self, cx: &App) -> Option<gpui::Bounds<Pixels>> {
+        let head = self.note.read().display()?.selection.head.get();
+        self.note.input().read(cx).range_to_bounds(&(head..head))
+    }
+
+    /// Keep a visible line in place on a mode switch. After a move leave
+    /// one line above and below the caret.
     fn bring_caret_into_view(&mut self, line: gpui::Pixels, cx: &App) -> bool {
         // During a hold the head is under the pointer: the edge scroll moves the column.
         if self.note.read().holding() {
             return false;
         }
-        let Some(view) = self.note.read().view() else {
-            return false;
-        };
-        let head = view.selection.head.get();
-        let Some(caret) = self.note.input().read(cx).range_to_bounds(&(head..head)) else {
+        let Some(caret) = self.caret_line(cx) else {
             return false;
         };
         let column = self.scroll.bounds();
         let offset = self.scroll.offset();
         let (top, bottom) = (caret.top() - line, caret.bottom() + line);
-        let y = if top < column.top() {
-            offset.y + (column.top() - top)
-        } else if bottom > column.bottom() {
-            offset.y - (bottom - column.bottom())
-        } else {
-            return false;
+        let y = match self.note.reveal() {
+            Some(note::Reveal::Keep(at)) => offset.y + (column.top() + at - caret.top()),
+            Some(note::Reveal::Nearest) if top < column.top() => offset.y + (column.top() - top),
+            Some(note::Reveal::Nearest) if bottom > column.bottom() => {
+                offset.y - (bottom - column.bottom())
+            }
+            _ => return false,
         };
-        self.scroll.set_offset(point(offset.x, y.min(px(0.0))));
+        let y = y.clamp(-self.scroll.max_offset().y, px(0.0));
+        if y == offset.y {
+            return false;
+        }
+        self.scroll.set_offset(point(offset.x, y));
         true
     }
 
@@ -2569,7 +2629,16 @@ fn hard_line(model: &mut NoteModel, toward: Toward, shift: bool) -> Vertical {
     let source = model.source();
     let head = floor_boundary(source, selection.head.get());
     let start = source[..head].rfind('\n').map_or(0, |newline| newline + 1);
-    let column = source[start..head].chars().count();
+    // Hidden heading and inline marks do not occupy columns. With no
+    // painted row, count the characters the input actually shows.
+    let column = match (model.seat(), model.projection()) {
+        (Some(seat), Some(map)) if start >= seat.start().get() => {
+            let from = map.shown(start - seat.start().get());
+            let to = map.shown(head - seat.start().get());
+            map.text()[from..to].chars().count()
+        }
+        _ => source[start..head].chars().count(),
+    };
     // The window's first line is the first line there is (the window starts at a line start).
     let line = match toward {
         Toward::Start => (start > model.window().start().get()).then(|| {
@@ -2743,7 +2812,7 @@ fn byte_at(
         && (model.active_cell().is_none() || bounds.contains(&position))
     {
         let (offset, line_end) = input.index_for_mouse_position(position);
-        let at = model.byte(seat.note(SeatByte::new(offset)).get());
+        let at = model.byte(seat.note(model.input_caret(offset)).get());
         return Some(Hit {
             at: model.stamp(at),
             line_end,
@@ -2760,7 +2829,7 @@ fn byte_at(
 
 /// Whether the selection is at the seat's edge for this key (the model's view of it).
 fn at_edge(model: &NoteModel, edge: Edge) -> bool {
-    let Some(view) = model.view() else {
+    let Some(view) = model.display() else {
         return false;
     };
     let range = view.selection.range();
@@ -3134,6 +3203,13 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     use Test::{Caret, Head};
     use Toward::{End, Start};
     use gpui_base::actions as base;
+    let toggle = state.clone();
+    let frame = frame.capture_action(move |_: &crate::gui::ToggleNoteSource, window, cx| {
+        if toggle.read(cx).owns_keys(window, cx) {
+            toggle.update(cx, |state, cx| state.toggle_source(window, cx));
+            cx.stop_propagation();
+        }
+    });
     let table = state.clone();
     let frame = frame.capture_key_down(move |event, window, cx| {
         let key = &event.keystroke;
@@ -3350,6 +3426,16 @@ impl NoteHandle {
         self.read(cx).caret()
     }
 
+    /// Toggle Markdown for the active block in this view only.
+    pub fn toggle_source(&self, window: &mut Window, cx: &mut App) {
+        self.0
+            .update(cx, |state, cx| state.toggle_source(window, cx));
+    }
+
+    pub fn is_source(&self, cx: &App) -> bool {
+        self.0.read(cx).is_source()
+    }
+
     /// Put the caret at byte `at` of the words shown (clipped), opening the note.
     pub fn set_caret(&self, at: usize, window: &mut Window, cx: &mut App) {
         self.select_with_direction(at..at, false, window, cx);
@@ -3391,12 +3477,8 @@ impl NoteHandle {
         if !model.window().holds(at) {
             return None;
         }
-        let at = model.seat()?.seat(model.byte(at))?;
-        state
-            .note
-            .input()
-            .read(cx)
-            .range_to_bounds(&(at.get()..at.get()))
+        let at = model.shown(model.seat()?.seat(model.byte(at))?);
+        state.note.input().read(cx).range_to_bounds(&(at..at))
     }
 
     /// Where the caret was last drawn, in window coordinates.
@@ -3553,7 +3635,7 @@ impl NoteHandle {
         let input = state.note.input().read(cx);
         let seat = model.seat();
         let text = model
-            .view()
+            .display()
             .map(|view| view.text.to_owned())
             .unwrap_or_default();
         let map = input.display_map();
@@ -3563,11 +3645,17 @@ impl NoteHandle {
         for at in seat_bytes.filter(|at| source.is_char_boundary(*at)) {
             let Some(seat) = seat else { break };
             let block = block_of(at);
-            let local = at - seat.start().get();
+            let local = model.shown(SeatByte::new(at - seat.start().get()));
+            if let Some(map) = model.projection()
+                && ![map.source(local, true), map.source(local, false)]
+                    .contains(&(at - seat.start().get()))
+            {
+                continue;
+            }
             let first = display_row(
                 map,
                 &text,
-                block.max(seat.start().get()) - seat.start().get(),
+                model.shown(SeatByte::new(block.saturating_sub(seat.start().get()))),
             );
             if let Some(caret) = input.range_to_bounds(&(local..local)) {
                 let row = display_row(map, &text, local) - first

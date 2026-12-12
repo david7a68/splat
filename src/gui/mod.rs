@@ -70,8 +70,8 @@ actions!(
         ToggleTrackers,
         /// Ctrl+\: the Session page's list.
         ToggleSessionList,
-        /// Ctrl+E: the session note's Read or Write.
-        ToggleReading,
+        /// Ctrl+E: show or hide the Markdown source of a note.
+        ToggleNoteSource,
         /// Escape: close the open layer, then the notes panel or Lookup.
         Dismiss,
         /// Ctrl+S: save the draft the DM is working on (`SplatRoot::save`).
@@ -742,12 +742,17 @@ impl SplatRoot {
         }
     }
 
-    /// Ctrl+E on the Session page, while it offers Read or Write (`sessions::note::toggle_reading`).
-    fn toggle_reading(&mut self, _: &ToggleReading, window: &mut Window, cx: &mut Context<Self>) {
+    /// Outside a focused editor, Ctrl+E acts on the session note on screen.
+    fn toggle_note_source(
+        &mut self,
+        _: &ToggleNoteSource,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.modal_open(window, cx) || self.app.page != Page::Sessions {
             return;
         }
-        pages::sessions::toggle_reading(self, cx);
+        pages::sessions::toggle_note_source(self, window, cx);
         cx.notify();
     }
 
@@ -1236,7 +1241,7 @@ impl Render for SplatRoot {
             .on_action(cx.listener(Self::toggle_notes))
             .on_action(cx.listener(Self::toggle_trackers))
             .on_action(cx.listener(Self::toggle_session_list))
-            .on_action(cx.listener(Self::toggle_reading))
+            .on_action(cx.listener(Self::toggle_note_source))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(keys::toggle_keys))

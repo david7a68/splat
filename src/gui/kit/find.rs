@@ -39,7 +39,7 @@ pub use gpui_component::input::Search as Find;
 
 /// Find and replace (Ctrl+H), bound as Ctrl+F is: gpui-base binds it in a text field and passes
 /// it on from a field that does not replace itself. A host whose text can be replaced (the note
-/// editor in Write) takes it (`FindHandle::on_replace`); elsewhere it does nothing.
+/// editor) takes it (`FindHandle::on_replace`); elsewhere it does nothing.
 pub use gpui_component::input::Replace as FindReplace;
 
 gpui::actions!(
@@ -89,7 +89,7 @@ pub const KEYS: &[super::KeyRow<BarKey>] = &[
     super::KeyRow {
         action: BarKey::ReplaceAll,
         chords: &[super::Chord::CtrlAlt("enter")],
-        words: "Replace every match (Write)",
+        words: "Replace every editable match",
     },
 ];
 
@@ -188,7 +188,7 @@ thread_local! {
 pub(super) type Found = Rc<Revised<Vec<super::markdown::Match>>>;
 
 /// The current match, by what it is: its document and the match itself (`markdown::Match`).
-/// When the matches are found again (an open block in Write, an edit), the current match is
+/// When the matches are found again (an open block in the editor, an edit), the current match is
 /// this one, or the first of its document at or after its place: not the one at its number.
 #[derive(Clone, Debug, PartialEq)]
 struct Held {
@@ -227,6 +227,8 @@ struct Told {
     done: usize,
     /// Matches no replace reaches (across a mark, a field drawn in other words).
     left: usize,
+    /// Matches in read-only previews embedded in the note.
+    read_only: usize,
     /// A document's words changed after its matches were drawn: it replaced none of them.
     changed: bool,
 }
@@ -526,7 +528,7 @@ impl FindHandle {
     }
 
     /// The host's handler of Ctrl+H (`.on_action(handle.on_replace())`), on a host whose text
-    /// its documents can replace (the note editor in Write): the bar opens with its replace row.
+    /// its documents can replace (the note editor): the bar opens with its replace row.
     pub fn on_replace(&self) -> impl Fn(&FindReplace, &mut Window, &mut App) + 'static {
         let handle = self.clone();
         move |_, window, cx| {
@@ -580,6 +582,7 @@ impl FindHandle {
             .iter()
             .find(|reported| reported.id == held.id)
             .and_then(|reported| reported.replace.clone());
+        let read_only = usize::from(replace.is_none());
         let (done, after) = match (replace, held.at.source.clone()) {
             (Some(replace), Some(range)) => (
                 replace(&query, std::slice::from_ref(&range), &with, window, cx),
@@ -594,6 +597,7 @@ impl FindHandle {
                 let told = Told {
                     done: 0,
                     left: 1,
+                    read_only: 0,
                     changed: true,
                 };
                 self.step(Move::Replaced {
@@ -606,7 +610,8 @@ impl FindHandle {
         };
         let told = Told {
             done,
-            left: usize::from(done == 0),
+            left: usize::from(done == 0 && read_only == 0),
+            read_only,
             changed: false,
         };
         self.step(Move::Replaced {
@@ -639,17 +644,31 @@ impl FindHandle {
         let mut told = Told {
             done: 0,
             left: 0,
+            read_only: 0,
             changed: false,
         };
+        // An embed separates two parts of the same note. All of its own parts share
+        // one callback with one revision and must go to it together, in source order.
+        let mut drafts: Vec<(Replacer, Vec<Range<usize>>)> = Vec::new();
         for reported in shown {
             let Some(replace) = reported.replace else {
+                told.read_only += reported.found.len();
                 continue;
             };
-            let ranges: Vec<Range<usize>> = reported
+            told.left += reported.found.len();
+            let ranges = reported
                 .found
                 .iter()
-                .filter_map(|found| found.source.clone())
-                .collect();
+                .filter_map(|found| found.source.clone());
+            if let Some((last, batch)) = drafts.last_mut()
+                && Rc::ptr_eq(last, &replace)
+            {
+                batch.extend(ranges);
+            } else {
+                drafts.push((replace, ranges.collect()));
+            }
+        }
+        for (replace, ranges) in drafts {
             let done = if ranges.is_empty() {
                 0
             } else {
@@ -662,7 +681,7 @@ impl FindHandle {
                 }
             };
             told.done += done;
-            told.left += reported.found.len() - done;
+            told.left -= done;
         }
         self.step(Move::Replaced { told, after: None });
         window.refresh();
@@ -695,6 +714,7 @@ impl FindHandle {
         if let Some(Told {
             done,
             left,
+            read_only,
             changed,
         }) = open.told
         {
@@ -703,6 +723,14 @@ impl FindHandle {
                 (done, _) if changed => {
                     format!("Replaced {done}; the note changed, so the rest were not").into()
                 }
+                (0, 0) if read_only == 1 => "This match is read only.".into(),
+                (_, 0) if read_only > 0 => {
+                    format!("Replaced {done}. {read_only} read only.").into()
+                }
+                (_, _) if read_only > 0 => format!(
+                    "Replaced {done}. Skipped {left} for formatting. {read_only} read only."
+                )
+                .into(),
                 (_, 0) => format!("Replaced {done}").into(),
                 (0, 1) => "Not replaced: it crosses formatting".into(),
                 (done, left) => format!("Replaced {done}; {left} left (formatting)").into(),
@@ -906,7 +934,7 @@ impl RenderOnce for FindBar {
         let (on_next, on_previous, on_close) = (handle.clone(), handle.clone(), handle.clone());
         let (on_one, on_all) = (handle.clone(), handle.clone());
         // The replace row: only while it is asked for (Ctrl+H) and a document drawn can
-        // replace its words (the note editor in Write).
+        // replace its words (the note editor).
         let replace = open
             .with
             .clone()
@@ -930,7 +958,7 @@ impl RenderOnce for FindBar {
                     )
                     .child(
                         Button::quiet(child("replace-all"), "Replace all")
-                            .hint("Replace every match (Ctrl+Alt+Enter)")
+                            .hint("Replace every editable match (Ctrl+Alt+Enter)")
                             .on_click(move |_, window, cx| all.replace_all(window, cx)),
                     )
             });
@@ -1241,7 +1269,7 @@ mod tests {
         assert!(handle.query().is_none(), "a closed bar has no query");
     }
 
-    /// The current match is kept by what it is: when the open block of Write adds a match
+    /// The current match is kept by what it is: when opening a block adds a match
     /// before it, it is the same match at a new number; when it is gone, the next one of its
     /// document.
     #[test]

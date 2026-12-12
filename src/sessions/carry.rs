@@ -1,9 +1,9 @@
 //! Carry-over (F5 of `docs/design/session-cycle.md`): what the last session left, added to this
 //! session's note in one act with its exact Undo; and an embed of a session note's heading,
-//! which Read draws by its target.
+//! which the note editor draws by its target.
+use super::gpui_facade::{NotePreview, PreviewContent};
 use super::{Plan, Sessions, written_prose};
 use crate::note_editor::comments::Commented;
-use crate::sessions::spliced::{Splicer, Splices};
 use crate::{
     content_workspace::patch_fields,
     design::{self},
@@ -91,8 +91,8 @@ fn units<'a>(
     found: &'a Headings,
     range: std::ops::Range<usize>,
 ) -> impl Iterator<Item = Unit<'a>> + 'a {
-    // A line inside a comment is hidden in Read, so no section carries it or counts it as
-    // held, as the plan's lines leave it out (`plan_entries_in`).
+    // A line inside a comment is hidden in the formatted note. No section carries it
+    // or counts it as held, just as the plan skips it (`plan_entries_in`).
     let comments = Commented::of(body);
     found
         .blocks(body, range)
@@ -747,19 +747,20 @@ fn carry_refusal(fault: &ActFault, from: &str, into: &str, undo: bool) -> Refusa
     Refusal::new(act, cause, Recovery::First(step))
 }
 
-/// The results of carry-over acts, by the session note each act changed; Read's prepared words
+/// The results of carry-over acts, by the session note each act changed; the prepared previews
 /// of the open note; and whether the selected session is prepared, as last worked out.
 #[derive(Default)]
 pub(super) struct Carries {
     results: BTreeMap<Uuid, Outcome>,
     /// Each result of `results` in the page's store, for its footer order and ticket.
     marks: design::Results<CarryOwner, CarryMark>,
-    /// Read's words, for what they were made from. A folder scan prepares them again, as the
+    /// The session's previews and their inputs. A folder scan prepares them again, as the
     /// notes that embeds show can change.
-    read: Option<(ReadKey, Arc<Prepared>)>,
-    /// Whether Read has words to offer (`offers_read`), for what it was worked out from.
-    offers: Option<(ReadKey, bool)>,
-    /// How often a frame asked for Read's words, and how often they were made.
+    read: Option<(ReadKey, Arc<[NotePreview]>)>,
+    /// Reuse unchanged embed targets between keystrokes. An outside change
+    /// invalidates them at the folder scan or a new link index.
+    embeds: Option<(EmbedKey, Embeds)>,
+    /// How often a frame asked for previews, and how often they were made.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) read_counts: crate::test_support::Counts,
     /// `preparing`'s answer, for the session, the current session, the open run's and the live
@@ -793,12 +794,14 @@ impl Carries {
     /// moved to another session.
     pub(super) fn scanned(&mut self) {
         self.read = None;
+        self.embeds = None;
         self.preparing = None;
     }
 
     /// The note moved to a new file, and its Undo follows it.
     pub(super) fn moved(&mut self, from: &Path, to: &Path) {
         self.read = None;
+        self.embeds = None;
         for outcome in self.results.values_mut() {
             if let Outcome::Done { undo, .. } = outcome {
                 undo.moved(from, to);
@@ -1127,78 +1130,12 @@ impl Sessions {
     }
 }
 
-/// The mark that stands for what Read draws on its own while it prepares the note's words: an
-/// embed line (the mark, the embed's place in the list, the mark) and the plan's summary (the
-/// mark twice). It is a private-use letter the note's words do not hold, so no letter of the
-/// DM's is read as a mark or taken out. Made only from the words (`Mark::absent_from`); the
-/// steps after it add counts and links, never such a letter.
-#[derive(Clone, Copy, Debug)]
-struct Mark(char);
-
-impl Mark {
-    /// The first private-use letter (`U+E000` to `U+F8FF`) that `words` do not hold. None when
-    /// they hold every one: then Read shows the words with no embed or summary of its own.
-    fn absent_from(words: &str) -> Option<Self> {
-        const PRIVATE: std::ops::RangeInclusive<char> = '\u{E000}'..='\u{F8FF}';
-        let held: std::collections::HashSet<char> = words
-            .chars()
-            .filter(|letter| PRIVATE.contains(letter))
-            .collect();
-        PRIVATE
-            .clone()
-            .find(|letter| !held.contains(letter))
-            .map(Self)
-    }
-
-    /// The line that stands for the embed with this place in the list.
-    fn embed(self, at: usize) -> String {
-        format!("{0}{at}{0}\n", self.0)
-    }
-
-    /// The place in the list of the embed this line stands for.
-    fn embed_at(self, line: &str) -> Option<usize> {
-        line.trim_end()
-            .strip_prefix(self.0)?
-            .strip_suffix(self.0)?
-            .parse()
-            .ok()
-    }
-
-    /// What stands for the plan's summary.
-    fn summary(self) -> String {
-        format!("{0}{0}", self.0)
-    }
-}
-
-/// One line of the open note that is an embed of a note or of its heading, as Read draws it.
-#[derive(Clone, Debug)]
-pub(super) struct EmbedLine {
-    shown: Shown,
-}
-
-#[derive(Clone, Debug)]
-enum Shown {
-    /// The note's or the heading's words, ready to read, under `From <note>`, which links that
-    /// note.
-    Words {
-        from: super::gpui_facade::EmbedFrom,
-        /// The file the words are from.
-        file: crate::lookup::NoteFile,
-        label: String,
-        words: String,
-    },
-    /// A session note or its heading is gone. The line stays in the note.
-    Gone(EmbedGone),
-    /// Another note's embed that shows nothing, and why. The line stays in the note.
-    Fault(EmbedFault),
-}
-
 /// Why an embed of a note shows nothing (`lookup::embed::Fault`, the one rule every reader
 /// asks).
 pub(super) use crate::lookup::embed::Fault as EmbedFault;
 
-/// An embed whose session note or heading is gone, as Read says it in its place: the link's
-/// note name and heading, a warning, and the step (link the session again in Write).
+/// An embed whose session note or heading is gone. The editor shows the link's
+/// note name and heading, a warning, and the step (link the session again).
 #[derive(Clone, Debug)]
 pub(super) struct EmbedGone {
     name: String,
@@ -1211,19 +1148,23 @@ impl design::outcome::Fault for EmbedGone {
     }
     fn cause(&self) -> design::outcome::Sentence {
         crate::sentence!(
-            "The recap’s source is gone: {} › {}. Link the session again in Write.",
+            "The recap’s source is gone: {} › {}. Link the session again.",
             self.name,
             self.heading
         )
     }
 }
 
-/// The open note's embed lines in order, and each line's place among them.
-#[derive(Default)]
-struct Embeds {
-    lines: Vec<EmbedLine>,
-    by_line: std::collections::HashMap<String, usize>,
-}
+/// The words after a change of the note may hold the same embeds. Keep only
+/// those still used by this session in this scan of the campaign.
+type Embeds = std::collections::HashMap<String, Option<PreviewContent>>;
+type EmbedKey = (Option<Uuid>, Option<u64>, design::memo::Revision);
+type ReadKey = (
+    splat_content_ui::note_editor::history::BodyRevision,
+    EmbedKey,
+    design::memo::Revision,
+    bool,
+);
 
 /// The session notes by every end of their paths that a link can name (as Obsidian reads a link): whole
 /// folder names, lower case, without `.md`. Made once for each preparation, in O(notes × the
@@ -1261,412 +1202,211 @@ impl SessionPaths {
     }
 }
 
-/// One part of Read's words: Markdown, or the embed with this place in the list.
-#[derive(Debug)]
-enum Chunk {
-    /// Words to read, with their lines that are lines of the note (`lines_at`).
-    Words(String, Arc<[super::gpui_facade::LineAt]>),
-    Embed {
-        index: usize,
-        note: usize,
-    },
-}
-
-/// Read's words of the open note, prepared when the note's words, the content, the plan or the
-/// folder change, never on a quiet frame.
-#[derive(Debug)]
-pub(super) struct Prepared {
-    /// The note has written words; otherwise Read says `Nothing written yet.`
-    pub(super) written: bool,
-    /// The plan's count line, in the tab layout, between the two parts.
-    pub(super) summary: Option<(usize, String)>,
-    pub(super) version: crate::design::memo::Revised<()>,
-    before: Vec<Chunk>,
-    after: Vec<Chunk>,
-    embeds: Vec<EmbedLine>,
-}
-
-/// What a prepared Read was made from: the draft's revision, the content's generation, the
-/// plan model it used, and whether the plan stands beside the note.
-pub(super) type ReadKey = (u64, Option<u64>, usize, bool);
-
-/// The parts of `text`, split at its embed lines marked by `mark`. Each line of words keeps
-/// the note's byte it came from (`LineAt`): `note_at` takes a byte of `text` back to the note
-/// through each step that made Read's words (`spliced::Splices`), so no line is looked for by
-/// its words.
-fn chunks(text: &str, mark: Option<Mark>, note_at: &dyn Fn(usize) -> usize) -> Vec<Chunk> {
-    use super::gpui_facade::LineAt;
-    let mut out = Vec::new();
-    let mut part = String::new();
-    let mut places = Vec::new();
-    let mut at = 0;
-    for line in text.split_inclusive('\n') {
-        let start = at;
-        at += line.len();
-        match mark.and_then(|mark| mark.embed_at(line)) {
-            Some(embed) => {
-                if !part.trim().is_empty() {
-                    out.push(Chunk::Words(
-                        std::mem::take(&mut part),
-                        std::mem::take(&mut places).into(),
-                    ));
-                }
-                part.clear();
-                places.clear();
-                out.push(Chunk::Embed {
-                    index: embed,
-                    note: note_at(start),
-                });
-            }
-            None => {
-                if !line.trim().is_empty() {
-                    places.push(LineAt {
-                        read: part.len(),
-                        note: note_at(start),
-                    });
-                }
-                part.push_str(line);
-            }
-        }
-    }
-    if !part.trim().is_empty() {
-        out.push(Chunk::Words(part, places.into()));
-    }
-    out
-}
-
 impl Sessions {
-    /// The open note's embeds of notes and of their headings, each line once. Each target is
-    /// resolved as every link of the campaign is (`ContentIndex::resolve_link`): a note shows its
-    /// words, or its heading's, read from its file now; a session note's heading that is gone says
-    /// so (`EmbedGone`); a name no note has, a heading the note lacks, a name two notes share, the
-    /// note itself and a file that cannot be read are each a named state (`EmbedFault`); every
-    /// embed while there is no index stays a link. One level: an embed in the shown words is drawn
-    /// as a link, so no embed can show itself again. The words are read here, when Read is
-    /// prepared (`ReadKey`: a new index after an outside change prepares again), never when the
-    /// index loads and never on a frame. O(the note's lines + its embeds + the session notes).
-    fn embeds(
-        &self,
-        body: &str,
-        found: &Headings,
-        index: Option<&crate::lookup::ContentIndex>,
-        book: &Book,
-    ) -> Embeds {
-        use super::gpui_facade::EmbedFrom;
-        let mut embeds = Embeds::default();
-        let Some(index) = index else {
-            return embeds;
-        };
-        let sessions = SessionPaths::of(&self.notes);
-        let root = self.campaign_root();
-        let open = self
-            .selected
-            .and_then(|id| self.notes.iter().find(|note| note.id == id));
-        // The note's lines of words (`Headings::blocks`): an embed in a code block shows as code.
-        for block in found.blocks(body, 0..body.len()) {
-            let Kind::Words(line) = block.kind else {
-                continue;
-            };
-            let Some((name, heading)) = crate::lookup::embed::target(line) else {
-                continue;
-            };
-            let line = line.trim_end();
-            if embeds.by_line.contains_key(line) {
-                continue;
-            }
-            let gone = |heading: &str| {
-                Shown::Gone(EmbedGone {
-                    name: name.to_owned(),
-                    heading: heading.to_owned(),
-                })
-            };
-            let fault = |fault: EmbedFault| Shown::Fault(fault);
-            // The words of the whole body, or of its heading (`lookup::embed::part`).
-            let part = |body: &str| crate::lookup::embed::part(body, heading);
-            let shown = match index.resolve_link(name, None) {
-                // A session note at the link's whole path keeps it a link while it has the
-                // heading: the index has not read the note yet (`refresh`), or the link names
-                // part of its path. Without such a note, or without the heading, it is gone.
-                crate::world::Go::Missing(_) => match (sessions.named(name), heading) {
-                    ([], Some(heading)) => gone(heading),
-                    ([], None) => fault(EmbedFault::Missing {
-                        name: name.to_owned(),
-                    }),
-                    (&[note], Some(heading))
-                        if fs::read_to_string(&self.notes[note].path)
-                            .ok()
-                            .and_then(|text| part(body_of(&text)))
-                            .is_none() =>
-                    {
-                        gone(heading)
-                    }
-                    _ => continue,
-                },
-                crate::world::Go::Item(at, _) => {
-                    let item = &index.items[at];
-                    let session = sessions
-                        .named(&item.entry.path)
-                        .first()
-                        .map(|&note| &self.notes[note]);
-                    if open.is_some_and(|note| note.path.ends_with(&item.entry.path)) {
-                        fault(EmbedFault::Itself {
-                            name: name.to_owned(),
-                        })
-                    } else if !item.is_campaign_note() {
-                        // A Library entry has its own reader: its embed stays a link to it.
-                        continue;
-                    } else if item.note_role() == Some(crate::world::Role::Session) {
-                        let Some(note) = session else {
-                            continue;
-                        };
-                        match fs::read_to_string(&note.path)
-                            .ok()
-                            .and_then(|text| part(body_of(&text)))
-                        {
-                            Some(words) => Shown::Words {
-                                from: EmbedFrom::Session(note.id),
-                                file: crate::lookup::NoteFile::of(&item.entry),
-                                label: note.label(),
-                                words: super::words_to_read(&words, book),
-                            },
-                            None => gone(heading.unwrap_or_default()),
-                        }
-                    } else {
-                        // The file as it is now, not the words the index read.
-                        let text = root
-                            .as_ref()
-                            .and_then(|root| fs::read_to_string(root.join(&item.entry.path)).ok());
-                        match text.map(|text| part(body_of(&text))) {
-                            None => fault(EmbedFault::Unreadable {
-                                name: name.to_owned(),
-                            }),
-                            Some(Some(words)) => Shown::Words {
-                                from: EmbedFrom::Note(item.entry.id),
-                                file: crate::lookup::NoteFile::of(&item.entry),
-                                label: item.entry.name.clone(),
-                                words: super::words_to_read(&words, book),
-                            },
-                            Some(None) => match heading {
-                                Some(heading) => fault(EmbedFault::NoSection {
-                                    name: name.to_owned(),
-                                    heading: heading.to_owned(),
-                                }),
-                                // An empty note: nothing to show, and nothing wrong.
-                                None => continue,
-                            },
-                        }
-                    }
-                }
-                crate::world::Go::Many(found) => fault(EmbedFault::Many {
-                    name: name.to_owned(),
-                    count: found.len(),
-                }),
-                _ => continue,
-            };
-            embeds.by_line.insert(line.to_owned(), embeds.lines.len());
-            embeds.lines.push(EmbedLine { shown });
-        }
-        embeds
-    }
-
-    /// Whether the open note's Read view has written words, kept while nothing it is worked
-    /// out from changed: a frame asks it, and a quiet frame reads no headings.
-    pub(super) fn offers_read(
+    /// Gather only previews. The document stays the draft's Markdown, including
+    /// every line behind a preview. A changed preview can never change the note.
+    pub(super) fn note_previews(
         &mut self,
         index: Option<&crate::lookup::ContentIndex>,
-        model: &Arc<super::plan::PlanModel>,
+        model: &super::plan::PlanModel,
         plan: &Plan<'_>,
         beside: bool,
-    ) -> bool {
-        let Some(draft) = &self.draft else {
-            self.carries.offers = None;
-            return false;
-        };
-        let key = (
-            draft.revision(),
+    ) -> Option<Arc<[NotePreview]>> {
+        let revision = self.draft.as_ref()?.body.revision();
+        let embed_key = (
+            self.selected,
             index.map(crate::lookup::ContentIndex::generation),
-            Arc::as_ptr(model) as usize,
-            beside,
+            self.notes.revision(),
         );
-        if let Some((seen, offers)) = self.carries.offers
-            && seen == key
-        {
-            return offers;
-        }
-        let offers = super::has_written_text(
-            &super::compact_plan(
-                &crate::note_editor::comments::without_comments(&self.note_body()),
-                &plan.targets,
-                &model.scene_lines(),
-                beside,
-            )
-            .0,
-        );
-        self.carries.offers = Some((key, offers));
-        offers
-    }
-
-    /// Read's words of the open note, from the cache while nothing they are made from changed.
-    pub(super) fn prepared_read(
-        &mut self,
-        index: Option<&crate::lookup::ContentIndex>,
-        model: &Arc<super::plan::PlanModel>,
-        plan: &Plan<'_>,
-        beside: bool,
-        book: &Book,
-    ) -> Option<Arc<Prepared>> {
-        let Some(draft) = &self.draft else {
-            self.carries.read = None;
-            return None;
-        };
-        let key = (
-            draft.revision(),
-            index.map(crate::lookup::ContentIndex::generation),
-            Arc::as_ptr(model) as usize,
-            beside,
-        );
+        let key = (revision, embed_key, plan.fights_revision, beside);
         #[cfg(any(test, feature = "test-support"))]
         {
             self.carries.read_counts.reached += 1;
         }
-        if let Some((seen, prepared)) = &self.carries.read
+        if let Some((seen, items)) = &self.carries.read
             && *seen == key
         {
-            return Some(Arc::clone(prepared));
+            return Some(Arc::clone(items));
         }
         #[cfg(any(test, feature = "test-support"))]
         {
             self.carries.read_counts.work += 1;
         }
-        // Read shows no comment: they go first, once, so no step after (an embed, the plan's
-        // summary, a chunk) can split one or see a line inside one.
-        // Each step below records what it replaced (`spliced::Splices`): a line of Read's words
-        // keeps the note's byte it came from. The note's words are the draft's after its own
-        // heading.
-        let note = self.note_body();
-        let own_heading = Splices::of([(0..draft.body.as_str().len() - note.len(), 0)]);
-        let mut uncommented = Splicer::new(&note);
-        for comment in crate::note_editor::comments::comments(&note) {
-            uncommented.replace(comment, "");
+        let selected = self
+            .selected
+            .and_then(|id| self.note_places().get(&id).copied());
+        let open = selected.and_then(|at| self.notes.get(at));
+        let draft = &self.draft.as_ref()?.body;
+        let body = draft.as_str();
+        let found = draft.headings();
+        let comments = Commented::of(body);
+        let mut items = Vec::new();
+        let start = open.map_or(0, |note| {
+            body.len() - super::without_own_heading(body, note).len()
+        });
+        if start > 0 && start < body.len() {
+            items.push(NotePreview {
+                range: 0..start,
+                content: PreviewContent::Hidden,
+            });
         }
-        let (body, comments) = uncommented.finish();
-        // A mark the note's words do not hold stands for what Read draws on its own.
-        let mark = Mark::absent_from(&body);
-        let found = crate::sessions::headings(&body);
-        let embeds = match mark {
-            Some(_) => self.embeds(&body, &found, index, book),
-            None => Embeds::default(),
+        let compact =
+            super::compact_plan(body, &found, &plan.targets, &model.scene_lines(), beside)
+                .filter(|(range, _)| range.start >= start);
+        // Keep the template's prompts until the DM writes something outside the
+        // plan. The plan can be hidden beside this note.
+        let written = |range| super::has_written_text(body, &found, range);
+        let has_words = match &compact {
+            None => written(start..body.len()),
+            Some((range, _)) => written(start..range.start) || written(range.end..body.len()),
         };
-        let (marked, marks) = match mark {
-            Some(mark) if !embeds.lines.is_empty() => {
-                // The same blocks as `embeds` read: a line in a code block stays as it is.
-                let mut marked = Splicer::new(&body);
-                for block in found.blocks(&body, 0..body.len()) {
-                    let embed = match block.kind {
-                        Kind::Words(line) => embeds.by_line.get(line.trim_end()).copied(),
-                        Kind::Heading | Kind::Code { .. } => None,
-                    };
-                    if let Some(at) = embed {
-                        marked.replace(block.lines, &mark.embed(at));
-                    }
+        if has_words {
+            for range in crate::sessions::empty_sections(body, &found) {
+                if range.start >= start {
+                    items.push(NotePreview {
+                        range,
+                        content: PreviewContent::Hidden,
+                    });
                 }
-                marked.finish()
             }
-            _ => (body, Splices::default()),
-        };
-        let (mut compact, summary_at, plan_cut) =
-            super::compact_plan(&marked, &plan.targets, &model.scene_lines(), beside);
-        let written = super::has_written_text(&compact);
-        // The summary's place, from the range the compacting gave: the mark stands there while
-        // the words are prepared, and Read splits at it. The note's words do not hold the mark,
-        // so the text holds this summary mark once.
-        let mut summary_cut = Splices::default();
-        let summary = mark.zip(summary_at).map(|(mark, range)| {
-            let words = compact[range.clone()].trim().to_owned();
-            summary_cut = Splices::of([(range.clone(), mark.summary().len())]);
-            compact.replace_range(range, &mark.summary());
-            (mark, words)
-        });
-        let (text, [links, sections]) = super::words_to_read_spliced(&compact, book);
-        // The map's note bytes are the draft's words (the editor's bytes), its own heading too.
-        let steps = [
-            &own_heading,
-            &comments,
-            &marks,
-            &plan_cut,
-            &summary_cut,
-            &links,
-            &sections,
-        ];
-        let from = |base: usize| move |at: usize| Splices::back_through(&steps, base + at);
-        let (before, after, summary) = match summary {
-            Some((mark, words)) => match text.split_once(&mark.summary()) {
-                Some((before, after)) => (
-                    chunks(before, Some(mark), &from(0)),
-                    chunks(after, Some(mark), &from(text.len() - after.len())),
-                    Some((from(0)(before.len()), words)),
-                ),
-                None => (chunks(&text, Some(mark), &from(0)), Vec::new(), None),
-            },
-            None => (chunks(&text, mark, &from(0)), Vec::new(), None),
-        };
-        let prepared = Arc::new(Prepared {
-            version: crate::design::memo::Revised::new(()),
-            written,
-            summary,
-            before,
-            after,
-            embeds: embeds.lines,
-        });
-        self.carries.read = Some((key, Arc::clone(&prepared)));
-        Some(prepared)
+        }
+        if let Some((range, summary)) = compact {
+            items.push(NotePreview {
+                range,
+                content: summary.map_or(PreviewContent::Hidden, PreviewContent::Summary),
+            });
+        }
+        let previous = self
+            .carries
+            .embeds
+            .as_ref()
+            .filter(|(seen, _)| *seen == embed_key)
+            .map(|(_, by_line)| by_line);
+        let mut embeds = Embeds::default();
+        let mut sessions = None;
+        if let Some(index) = index
+            && body.contains("![[")
+        {
+            for block in found.blocks(body, start..body.len()) {
+                let Kind::Words(line) = block.kind else {
+                    continue;
+                };
+                let Some((name, heading)) = crate::lookup::embed::target(line) else {
+                    continue;
+                };
+                if comments.holds(block.lines.start) {
+                    continue;
+                }
+                let line = line.trim_end();
+                let content = embeds.entry(line.to_owned()).or_insert_with(|| {
+                    if let Some(kept) = previous.and_then(|old| old.get(line)) {
+                        return kept.clone();
+                    }
+                    let paths = sessions.get_or_insert_with(|| SessionPaths::of(&self.notes));
+                    self.embed_preview(index, paths, open, name, heading)
+                });
+                if let Some(content) = content {
+                    items.push(NotePreview {
+                        range: block.lines,
+                        content: content.clone(),
+                    });
+                }
+            }
+        }
+        items.sort_by_key(|preview| preview.range.start);
+        let items = Arc::<[NotePreview]>::from(items);
+        self.carries.embeds = Some((embed_key, embeds));
+        self.carries.read = Some((key, Arc::clone(&items)));
+        Some(items)
     }
 
-    /// The prepared Read's parts as data, for the GPUI view.
-    pub(super) fn read_parts(
-        prepared: &Prepared,
-        after: bool,
-    ) -> Vec<super::gpui_facade::ReadPart> {
-        use super::gpui_facade::ReadPart;
-        let chunks = if after {
-            &prepared.after
-        } else {
-            &prepared.before
+    /// Resolve an embed only when its target or the campaign changed. None
+    /// means that the original link stays in the note, as for a Library entry.
+    fn embed_preview(
+        &self,
+        index: &crate::lookup::ContentIndex,
+        paths: &SessionPaths,
+        open: Option<&Note>,
+        name: &str,
+        heading: Option<&str>,
+    ) -> Option<PreviewContent> {
+        use super::gpui_facade::EmbedFrom;
+        let gone = |heading: &str| {
+            let gone = EmbedGone {
+                name: name.to_owned(),
+                heading: heading.to_owned(),
+            };
+            PreviewContent::Warning(design::outcome::fault_words(&gone).as_str().to_owned())
         };
-        chunks
-            .iter()
-            .filter_map(|chunk| match chunk {
-                Chunk::Words(words, lines) => Some(ReadPart::Words {
-                    words: words.clone(),
-                    lines: Arc::clone(lines),
+        let fault = |fault: EmbedFault| {
+            PreviewContent::Warning(design::outcome::fault_words(&fault).as_str().to_owned())
+        };
+        let part = |text: String| crate::lookup::embed::part(body_of(&text), heading);
+        Some(match index.resolve_link(name, None) {
+            // The index may not have read a new session yet. Keep a link
+            // that matches a session path unless the heading is missing.
+            crate::world::Go::Missing(_) => match (paths.named(name), heading) {
+                ([], Some(heading)) => gone(heading),
+                ([], None) => fault(EmbedFault::Missing {
+                    name: name.to_owned(),
                 }),
-                Chunk::Embed { index, note } => {
-                    match prepared.embeds.get(*index).map(|embed| &embed.shown) {
-                        Some(Shown::Words {
-                            from,
-                            file,
-                            label,
-                            words,
-                        }) => Some(ReadPart::Embed {
-                            note: *note,
-                            from: from.clone(),
-                            file: file.clone(),
-                            label: label.clone(),
-                            words: words.clone(),
+                (&[note], Some(heading))
+                    if fs::read_to_string(&self.notes[note].path)
+                        .ok()
+                        .and_then(part)
+                        .is_none() =>
+                {
+                    gone(heading)
+                }
+                _ => return None,
+            },
+            crate::world::Go::Item(at, _) => {
+                let item = &index.items[at];
+                if open.is_some_and(|note| note.path.ends_with(&item.entry.path)) {
+                    fault(EmbedFault::Itself {
+                        name: name.to_owned(),
+                    })
+                } else if !item.is_campaign_note() {
+                    return None;
+                } else if item.note_role() == Some(crate::world::Role::Session) {
+                    let note = &self.notes[*paths.named(&item.entry.path).first()?];
+                    match fs::read_to_string(&note.path).ok().and_then(part) {
+                        Some(words) => PreviewContent::Embed {
+                            from: EmbedFrom::Session(note.id),
+                            file: crate::lookup::NoteFile::of(&item.entry),
+                            label: note.label(),
+                            words: super::words_to_read(&words),
+                        },
+                        None => gone(heading.unwrap_or_default()),
+                    }
+                } else {
+                    // Show the current file, even when the index read older words.
+                    let text = self.campaign.as_ref().and_then(|campaign| {
+                        fs::read_to_string(campaign.path.join(&item.entry.path)).ok()
+                    });
+                    match text.map(part) {
+                        None => fault(EmbedFault::Unreadable {
+                            name: name.to_owned(),
                         }),
-                        Some(Shown::Gone(gone)) => Some(ReadPart::Gone(
-                            *note,
-                            design::outcome::fault_words(gone).as_str().to_owned(),
-                        )),
-                        Some(Shown::Fault(fault)) => Some(ReadPart::Gone(
-                            *note,
-                            design::outcome::fault_words(fault).as_str().to_owned(),
-                        )),
-                        None => None,
+                        Some(Some(words)) => PreviewContent::Embed {
+                            from: EmbedFrom::Note(item.entry.id),
+                            file: crate::lookup::NoteFile::of(&item.entry),
+                            label: item.entry.name.clone(),
+                            words: super::words_to_read(&words),
+                        },
+                        Some(None) => fault(EmbedFault::NoSection {
+                            name: name.to_owned(),
+                            heading: heading?.to_owned(),
+                        }),
                     }
                 }
-            })
-            .collect()
+            }
+            crate::world::Go::Many(found) => fault(EmbedFault::Many {
+                name: name.to_owned(),
+                count: found.len(),
+            }),
+            _ => return None,
+        })
     }
 }
 
@@ -1768,14 +1508,13 @@ mod tests {
         with_runs(fights, &[], add)
     }
 
-    /// Read draws a session embed by its target (on `gv_read`'s parts): a target with its folder
+    /// The editor draws a session embed by its target: a target with its folder
     /// shows that note and never another note of the same file name; a part of a path and a name
     /// two notes share stay links, not gone; a path no note has, a missing heading and the DM's own
     /// recap that names nothing are gone, and say how to mend it; a renamed source is then gone,
     /// and the note's file never changes. The note's own private-use letters stay its words.
     #[test]
     fn read_draws_a_session_embed_by_its_target() {
-        use super::super::gpui_facade::ReadPart;
         let root = tempfile::tempdir().unwrap();
         let campaign = crate::persistence::Campaign::local(Uuid::new_v4(), "Sample", root.path());
         let dir = root.path().join(crate::sessions::DEFAULT_FOLDER);
@@ -1841,25 +1580,27 @@ mod tests {
             notes: crate::design::memo::Revised::new(crate::sessions::list_notes(&dir)),
             folder: Some(dir.clone()),
             draft: Some(Draft::open(&tonight.path, tonight.id).unwrap()),
-            reading_note: true,
             campaign: Some(campaign.clone()),
             ..Sessions::default()
         };
         let load = || crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
         let read = |page: &mut Sessions, index: &crate::lookup::ContentIndex| {
             with_plan(&[], |plan| {
-                let view = page
-                    .gv_read(Some(index), plan, true, &Book::default())
-                    .expect("the Read view");
-                view.before
-                    .into_iter()
-                    .chain(view.after)
-                    .map(|part| match part {
-                        ReadPart::Words { words, .. } | ReadPart::Gone(_, words) => words,
-                        ReadPart::Embed { label, words, .. } => format!("{label}\n{words}"),
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
+                let previews = page
+                    .gv_note_previews(Some(index), plan, true)
+                    .expect("the note previews");
+                let mut shown = page.draft.as_ref().unwrap().body.as_str().to_owned();
+                for preview in previews.iter().rev() {
+                    let words = match &preview.content {
+                        PreviewContent::Hidden => String::new(),
+                        PreviewContent::Summary(words) | PreviewContent::Warning(words) => {
+                            format!("{words}\n")
+                        }
+                        PreviewContent::Embed { label, words, .. } => format!("{label}\n{words}\n"),
+                    };
+                    shown.replace_range(preview.range.clone(), &words);
+                }
+                crate::note_editor::comments::without_comments(&shown).into_owned()
             })
         };
         let index = load();
@@ -1905,57 +1646,35 @@ mod tests {
         }
         assert!(shown.contains("Session 1: The Road"), "{shown}");
         assert!(shown.contains("Wolves at the ford."));
-        // Read's place and the note's byte go both ways through the lines Read took from the
-        // note (`LineAt`), across the embeds between and after a long comment: a line Read does
-        // not show (one in a comment, even with the words of a line Read shows) stands at a line
-        // before it.
-        let view = with_plan(&[], |plan| {
-            page.gv_read(Some(&index), plan, true, &Book::default())
-                .expect("the Read view")
+        // Previews are in source order and cover only their own Markdown,
+        // even after a long hidden comment with the same words as the note.
+        let previews = with_plan(&[], |plan| {
+            page.gv_note_previews(Some(&index), plan, true)
+                .expect("the note previews")
         });
-        let body = page
-            .draft
-            .as_ref()
-            .expect("the draft")
-            .body
-            .as_str()
-            .to_owned();
-        let words_at = |place: crate::sessions::page::gpui_facade::ReadPlace| match view
-            .before
-            .iter()
-            .chain(&view.after)
-            .nth(place.part)
-        {
-            Some(ReadPart::Words { words, .. }) => words[place.at..].to_owned(),
-            _ => String::new(),
-        };
-        for line in ["After the comment.", "Rune \u{E000} here."] {
-            let at = body.rfind(line).expect("in the note");
-            let place = view.read_place(at).expect("Read shows it");
+        let body = page.draft.as_ref().expect("the draft").body.as_str();
+        assert!(
+            previews
+                .windows(2)
+                .all(|pair| pair[0].range.end <= pair[1].range.start)
+        );
+        let gate = body.find("![[Gate#Guards]]").expect("the section embed");
+        assert!(previews.iter().any(|p| p.range.start == gate &&
+            body[p.range.clone()].trim() == "![[Gate#Guards]]"
+            && matches!(&p.content, PreviewContent::Embed { words, .. } if words.contains("Two guards"))),
+            "the heading's preview covers exactly its link");
+        let hidden = crate::note_editor::comments::Commented::of(body);
+        let secret = body.find("![[Secret]]").unwrap();
+        let twin = body.find("After the comment.").unwrap();
+        let after = body.rfind("After the comment.").unwrap();
+        assert!(hidden.holds(secret) && hidden.holds(twin) && !hidden.holds(after));
+        for at in [secret, twin, after, body.find("Rune ").unwrap()] {
             assert!(
-                words_at(place).starts_with(line),
-                "{line}: {}",
-                words_at(place)
+                !previews.iter().any(|part| part.range.contains(&at)),
+                "the note keeps its own words at {at}"
             );
-            assert_eq!(view.note_byte(place), Some(at), "{line}");
         }
-        let secret = body.find("![[Secret]]").expect("in the note");
-        let hidden = view.read_place(secret).expect("a line before it");
-        let after = view.read_place(body.rfind("After the comment.").expect("in the note"));
-        assert_ne!(
-            Some(hidden),
-            after,
-            "a hidden line is not the line after it"
-        );
-        assert!(view.note_byte(hidden).is_some_and(|at| at < secret));
-        let twin = body.find("After the comment.").expect("in the comment");
-        let hidden_twin = view.read_place(twin).expect("a line before it");
-        assert_eq!(
-            hidden_twin, hidden,
-            "the hidden twin stands at the line before the comment"
-        );
-        // The DM's own private-use letters are words, not marks: Read shows them, and a line of
-        // them that looks like an embed's mark is a line of words.
+        // Private-use letters remain visible, even in a line that looks like a preview marker.
         assert!(
             shown.contains("Rune \u{E000} here.") && shown.contains("\u{E000}0\u{E000}"),
             "the DM's private-use letters stay words: {shown:?}"
@@ -1965,7 +1684,7 @@ mod tests {
         assert!(!shown.contains("The recap’s source is gone: Archive/Same "));
         assert!(!shown.contains("The recap’s source is gone: Same "));
         assert!(shown.contains(
-            "The recap’s source is gone: Sessions/Deleted/Same › What happened. Link the session again in Write."
+            "The recap’s source is gone: Sessions/Deleted/Same › What happened. Link the session again."
         ), "{shown}");
         assert_eq!(
             shown
@@ -2013,8 +1732,8 @@ mod tests {
             last.link()
         )));
         assert_eq!(fs::read_to_string(&tonight.path).unwrap(), carried);
-        // An embed reads the note's file when Read is prepared, not the words the index read:
-        // with the old index, the gate's new words show; a gone file is a named fault.
+        // An embed reads the file when the preview is prepared, even with an old index.
+        // The gate's new words show. A missing file is a named fault.
         fs::write(root.path().join("Gate.md"), "The gate is bronze.\n").unwrap();
         page.carries.scanned();
         let shown = read(&mut page, &index);
@@ -2029,6 +1748,15 @@ mod tests {
         assert!(
             shown.contains("Gate cannot be read now, so its embed shows nothing."),
             "{shown}"
+        );
+        // Hiding a plan that is already beside the note must leave a place to write.
+        let prompt = "## Plan for tonight\n\n- [ ] Find the ferryman.\n\n## What happened\n\n";
+        page.gv_note_set(prompt);
+        assert_eq!(read(&mut page, &index), "## What happened\n\n");
+        page.gv_note_set(&format!("{prompt}## Open threads\n\nWho rang the bell?\n"));
+        assert_eq!(
+            read(&mut page, &index).trim(),
+            "## Open threads\n\nWho rang the bell?"
         );
     }
 
@@ -2113,8 +1841,7 @@ mod tests {
         // delimiter hides none of it. A task line in a code block in the plan is no plan line,
         // and a line in tonight's code block is not a line tonight's note already has.
         // Carry over changes only tonight's note, and only by the carried part. A task between
-        // comment lines is hidden in Read, so it is not carried either, in the plan or in Open
-        // threads.
+        // comment lines stays out of both the plan and Open threads.
         let example = "```\n- [ ] Bell tower\n\n- [x] Bell checked\n```";
         let lake = note(
             dir.path(),

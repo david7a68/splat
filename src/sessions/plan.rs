@@ -7364,7 +7364,7 @@ mod tests {
             "the DM's request for the keyboard ends the jump"
         );
         // The jump is the page's note editor's: the Notes panel never takes it, and the panel
-        // coming back, the DM opening the notes, or Read and Write each end it.
+        // coming back, the DM opening the notes, or a source toggle each end it.
         let pending = |page: &mut Sessions| {
             page.caret_to_show = page
                 .draft
@@ -7392,7 +7392,7 @@ mod tests {
                 |page: &mut Sessions| page.toggle_notes(false),
                 "opening the Notes panel",
             ),
-            (Sessions::gv_toggle_reading, "Read or Write"),
+            (Sessions::gv_cancel_note_jump, "the source toggle"),
         ] {
             pending(&mut page);
             end(&mut page);

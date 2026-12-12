@@ -1059,7 +1059,7 @@ impl NoteState {
             .zip(self.links_source(cx))
             .ok_or_else(|| kind.words_changed(&name))
             .and_then(|((range, base), links)| {
-                links.check_host(base, cx)?;
+                links.check_host(base, &line.link, cx)?;
                 (line.made.check)(cx)?;
                 Ok(range)
             });
@@ -1497,12 +1497,12 @@ pub(super) fn layer(
         let model = state_ref.note.read();
         let start = model.read(&open.range).map(|range| range.start);
         let anchor = start.and_then(|start| {
-            let seat = model.seat()?.seat(start)?;
+            let seat = model.shown(model.seat()?.seat(start)?);
             state_ref
                 .note
                 .input()
                 .read(cx)
-                .range_to_bounds(&(seat.get()..seat.get()))
+                .range_to_bounds(&(seat..seat))
         });
         let loading = state_ref
             .links_state

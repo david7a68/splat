@@ -5,8 +5,9 @@
 //! changes (`NoteModel::follow`).
 //!
 //! The note's bytes are the model. At rest the whole note is drawn by the Reader. Once open,
-//! every block is drawn except the seat: the segments that the selection touches, which the
-//! editor shows as source. The mode holds the seat together with the selection, and only the
+//! the editor draws the segments the selection touches (the seat) in a text area. The model
+//! keeps the Markdown (`view`) separate from the text the input shows (`display`). Both
+//! views share a selection and history. The mode holds the seat and selection. Only the
 //! mode's one move function (`Mode::next`) writes it: the seat is the segments the selection
 //! touches, except during one key action at the seat's edge, when it is wider (`widen`, then
 //! `settle`). An edit changes only the bytes the view changed: nothing writes Markdown from a
@@ -42,9 +43,11 @@ use std::ops::Range;
 
 pub mod callout;
 pub mod comments;
+mod display;
 pub mod folds;
 pub mod history;
 pub mod markdown_keys;
+pub mod projection;
 pub mod structure;
 pub mod table;
 use history::{Change, Edit, Exact, Joining, LinkEdit, Replacement};
@@ -386,6 +389,7 @@ impl Starts {
 struct Split {
     segments: Vec<Segment>,
     tasks: Vec<usize>,
+    references: bool,
 }
 
 /// The mark of the list item whose marker is at byte `marker` (`Segment::mark`), from the first
@@ -448,7 +452,9 @@ fn split(source: &str, managed: Option<Managed>) -> Split {
     let mut marks: Vec<Range<usize>> = Vec::new();
     let mut outer_items: Vec<Range<usize>> = Vec::new();
     let mut item: Option<usize> = None;
-    for (event, range) in parse(source) {
+    let events = parse(source);
+    let references = events.reference_definitions().iter().next().is_some();
+    for (event, range) in events {
         if range.start < skip_to {
             continue;
         }
@@ -620,7 +626,11 @@ fn split(source: &str, managed: Option<Managed>) -> Split {
             }
         })
         .collect();
-    Split { segments, tasks }
+    Split {
+        segments,
+        tasks,
+        references,
+    }
 }
 
 /// The source's segments, in order. Every caret position `0..=len` belongs to exactly one:
@@ -976,8 +986,11 @@ impl std::fmt::Debug for Part {
 #[derive(Clone, Debug)]
 pub struct NoteModel {
     source: String,
+    presentation: display::Presentation,
     segments: Vec<Segment>,
     tasks: Vec<usize>,
+    /// A reference link can take its definition from outside the active block.
+    references: bool,
     mode: Mode,
     /// The part of the note this view shows, if it shows one (`with_part`); else the view shows
     /// the whole note. Where the window starts and ends is not kept: `window` reads it from the
@@ -1013,11 +1026,17 @@ impl NoteModel {
             std::borrow::Cow::Borrowed(_) => source,
             std::borrow::Cow::Owned(normal) => normal,
         };
-        let Split { segments, tasks } = split(&source, None);
-        Self {
-            source,
+        let Split {
             segments,
             tasks,
+            references,
+        } = split(&source, None);
+        Self {
+            source,
+            presentation: display::Presentation::default(),
+            segments,
+            tasks,
+            references,
             mode: Mode::AtRest,
             part: None,
             revision: Revision::default(),
@@ -1223,10 +1242,16 @@ impl NoteModel {
     /// The words changed: the segments follow, and the revision moves, so nothing kept from
     /// before reads any more.
     fn resplit(&mut self) {
+        self.presentation.invalidate();
         debug_assert!(!self.source.contains('\r'), "the model’s words hold no \\r");
-        let Split { segments, tasks } = split(&self.source, self.managed);
+        let Split {
+            segments,
+            tasks,
+            references,
+        } = split(&self.source, self.managed);
         self.segments = segments;
         self.tasks = tasks;
+        self.references = references;
         self.find_part();
         self.revision.0 += 1;
     }
@@ -1496,9 +1521,13 @@ impl NoteModel {
             owner(&self.segments, window.start.0),
             owner(&self.segments, window.end.0),
         );
+        let previous = self.seat();
         self.mode = self.mode.next(to, &self.segments, window, self.gap());
         if let Some(table) = table {
             self.fit_cell(table);
+        }
+        if self.seat() != previous {
+            self.presentation.invalidate();
         }
     }
 
@@ -1921,7 +1950,18 @@ impl NoteModel {
         if !reader(&self.source, &proposal) {
             return None;
         }
-        Some(self.apply_replace(proposal.edit))
+        let pair = selection.range().is_empty()
+            && proposal.edit.range.is_empty()
+            && matches!(
+                key,
+                markdown_keys::MarkdownKey::Strong | markdown_keys::MarkdownKey::Emphasis
+            );
+        let width = proposal.edit.text.len() / 2;
+        let edit = self.apply_replace(proposal.edit);
+        if pair {
+            self.empty_pair(width);
+        }
+        Some(edit)
     }
 
     /// Whether the selection starts in a list item (`markdown_keys::in_list_item`): there Tab
@@ -1963,7 +2003,7 @@ impl NoteModel {
     /// is still a match of the find's words there (`still`) becomes `with`, all as one edit that
     /// comes back for the draft as `Exact::Replace` (one Undo step; on newer words the draft
     /// makes no change), the caret after the last. A range that is out of order, not on
-    /// character boundaries, in a block the caller manages or no longer a match is left as it
+    /// character boundaries, in an implicit link, in a managed block or no longer a match is left as it
     /// is. `None`, and nothing changes, when none is left; else the edit and how many it
     /// replaced.
     pub fn replace_matches(
@@ -1975,6 +2015,19 @@ impl NoteModel {
         let managed =
             |at: usize| self.segments[owner(&self.segments, at)].kind == BlockKind::Managed;
         let with = normalise_line_endings(with);
+        // An exact match can still be a destination: replacing the visible
+        // word in [[Gate]] or [Gate][] would redirect the link. Check once
+        // over the whole note, including links whose definition is elsewhere.
+        let targets: Vec<_> = parse(&self.source)
+            .filter_map(|(event, range)| match event {
+                Event::Start(Tag::Link { link_type, .. })
+                    if projection::implicit_target(link_type) =>
+                {
+                    Some(range)
+                }
+                _ => None,
+            })
+            .collect();
         let mut kept: Vec<&Range<usize>> = Vec::new();
         for range in ranges {
             let fits = range.start < range.end
@@ -1982,6 +2035,9 @@ impl NoteModel {
                 && kept.last().is_none_or(|last| last.end <= range.start)
                 && !managed(range.start)
                 && !managed(range.end)
+                && targets
+                    .get(targets.partition_point(|target| target.end <= range.start))
+                    .is_none_or(|target| target.start >= range.end)
                 && still(&self.source, range);
             if fits {
                 kept.push(range);
@@ -2185,9 +2241,20 @@ impl NoteModel {
         seat: Option<Range<usize>>,
     ) -> Selection {
         let (anchor, head) = (anchor.0, head.0);
-        let range = anchor.min(head)..anchor.max(head);
-        if seat.is_some_and(|seat| seat.start <= range.start && range.end <= seat.end) {
-            return self.select(range, head < anchor);
+        let mut range = anchor.min(head)..anchor.max(head);
+        if let Some(seat) = seat {
+            if seat.start <= range.start && range.end <= seat.end {
+                return self.select(range, head < anchor);
+            }
+            // A drag from the first visible stop into the next block takes
+            // the first block's hidden prefix too (for example a heading).
+            if seat.contains(&range.start)
+                && self
+                    .projection()
+                    .is_some_and(|map| map.shown(range.start - seat.start) == 0)
+            {
+                range.start = seat.start;
+            }
         }
         // The managed blocks are drawn as one line each: an end inside one takes it whole.
         let wholes: Vec<Range<usize>> = self

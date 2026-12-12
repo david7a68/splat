@@ -656,8 +656,8 @@ fn text_editor(
         TextState::Failed(words) => (Some(words), false),
         TextState::Writing => (None, false),
     };
-    // Write's links are the note's own (Write draws every embed as a link), and resolve from
-    // the file it shows.
+    // Links in the editable words resolve from this file. Each embedded note
+    // resolves its own links.
     let file = crate::lookup::NoteFile::of(&item.entry);
     let from = file.clone();
     let follow = kit::on_edit(cx, move |root, note: &str| {
@@ -2137,7 +2137,7 @@ impl ReadNote {
             self.hidden = Some((revision, hidden.clone()));
             hidden
         });
-        kit::markdown::ReadSections::new(self.snapshot.clone()).part(hidden, false, |byte| byte)
+        kit::markdown::HeadingFolds::reader(self.snapshot.clone(), hidden)
     }
 }
 

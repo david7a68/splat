@@ -1,7 +1,6 @@
-//! The note editor: one document. Every block is drawn as the Reader draws it, except the block
-//! or blocks that the selection is in (the seat), which show as Markdown source in the text
-//! area. The caret is one byte of the whole note, and the arrow keys move through the note as
-//! through one text.
+//! The note editor draws one document. The Reader draws the blocks outside the selection.
+//! A text area draws the selected blocks (the seat) with their styles. The model maps edits
+//! back to the original Markdown. Ctrl+E shows the source in the seat.
 //!
 //! ```ignore
 //! kit::NoteEditor::new(("note", id), draft.snapshot())
@@ -14,8 +13,7 @@
 //! The editor's model always holds the whole note, and keeps its selection, seat and kept
 //! values in bytes of the whole note (`NoteByte`). A window only says where the shown part
 //! starts: the Reader parses the whole note and draws from there on (`Markdown::start`), and no
-//! selection reaches above it. One coordinate system from the draft to the Reader: nothing
-//! converts bytes.
+//! selection reaches above it. Only the text area needs offsets in the displayed words.
 //!
 //! The caller's draft owns the note's words, their revision and their one typing history
 //! (`splat_content_ui::note_editor::history`). The editor's model keeps the words only as a cache
@@ -45,7 +43,7 @@
 //! caret, `focus` or Tab opens it; it never goes back to rest, so the seat stays open while
 //! the keyboard is elsewhere.
 use super::field::{self, LinkPress, Links};
-use super::markdown::{Markdown, SourceProbe};
+use super::markdown::{Markdown, Previews, SourceProbe, Visual};
 use super::{button::element_name, target};
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{FOCUS_WIDTH, HAIRLINE_WIDTH, S, Type, TypeExt, XS, colors};
@@ -147,7 +145,7 @@ enum Height {
     Rows(usize),
 }
 
-/// One note as one document: drawn blocks, and the seat as source (see the module).
+/// One document with an active input and its surrounding Markdown blocks.
 #[derive(IntoElement)]
 pub struct NoteEditor {
     id: ElementId,
@@ -156,6 +154,7 @@ pub struct NoteEditor {
     name: Option<SharedString>,
     height: Height,
     links: Links,
+    visual: Visual,
     on_edit: Option<OnEdit>,
     on_step: Option<OnStep>,
     on_move: Option<OnMove>,
@@ -207,6 +206,7 @@ impl NoteEditor {
             name: None,
             height: Height::Content,
             links: Links::default(),
+            visual: Visual::default(),
             on_edit: None,
             on_step: None,
             on_move: None,
@@ -252,10 +252,34 @@ impl NoteEditor {
         self
     }
 
-    /// A followed note link (a press on a drawn one, Ctrl+click in the source) goes to the
+    /// A followed note link (a press on a drawn one, Ctrl+click in the input) goes to the
     /// caller, with the note it names. Other links keep the Reader's own routing.
     pub fn on_note_link(mut self, handler: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
         self.links.on_note = Some(Rc::new(handler));
+        self
+    }
+
+    /// Show the page's summaries and embedded notes at their source ranges.
+    pub(crate) fn previews(mut self, previews: Previews) -> Self {
+        self.visual.previews = Some(previews);
+        self
+    }
+
+    /// A preview's From link opens the note whose words it shows.
+    pub(crate) fn on_embed(
+        mut self,
+        handler: impl Fn(&crate::lookup::NoteFile, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.visual.on_embed = Some(Rc::new(handler));
+        self
+    }
+
+    /// Follow a link relative to the file where the reader found it.
+    pub(crate) fn on_destination(
+        mut self,
+        handler: impl Fn(&crate::lookup::card::Destination, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.visual.on_destination = Some(Rc::new(handler));
         self
     }
 
@@ -342,9 +366,9 @@ impl NoteEditor {
         self
     }
 
-    /// The host's find (`kit::find`): the drawn blocks mark its matches while its bar is open,
-    /// and its current match comes into the note's view. The open block shows its source as
-    /// typed, unmarked. The find's replace (Ctrl+H, with `FindHandle::on_replace` on the host)
+    /// The host's find (`kit::find`): the drawn blocks and open input mark its matches while
+    /// its bar is open, and its current match comes into view.
+    /// The find's replace (Ctrl+H, with `FindHandle::on_replace` on the host)
     /// changes the note through its one edit path: each replace is one Undo step.
     pub fn find(mut self, find: &super::find::FindHandle) -> Self {
         self.find = Some(find.clone());
@@ -457,7 +481,7 @@ impl RenderOnce for NoteEditor {
             // Ctrl+click resolves the link against the whole note (a reference defined in
             // another block, or above the Notes panel's window).
             let whole = state.clone();
-            let whole: field::WholeText = Rc::new(move |cx: &App| whole.read(cx).whole_text());
+            let whole: field::LinkAt = Rc::new(move |at, cx| whole.read(cx).link_at(at));
             let (again, linked, link_whole) = (state.clone(), input.clone(), whole.clone());
             let area = area.capture_any_mouse_down(move |event, window, cx| {
                 // A Ctrl+press on a link is held as the link's: within the click's allowance
@@ -491,7 +515,9 @@ impl RenderOnce for NoteEditor {
                 .into_any_element()
         } else {
             document(
-                &self.id,
+                &self,
+                (!state.read(cx).is_source())
+                    .then(|| self.visual.clone().at(state.read(cx).read().revision)),
                 (words, window_start..window_end),
                 (
                     seat,
@@ -501,19 +527,14 @@ impl RenderOnce for NoteEditor {
                     state.read(cx).spelling_marks(),
                 ),
                 area,
-                &self.links,
-                (
-                    (self.document.clone(), self.rolls),
-                    self.entry.clone(),
-                    self.managed,
-                    self.heading_rules,
-                ),
                 (
                     &state,
                     &probe,
                     &scroll,
                     self.landing.as_ref(),
-                    self.find.as_ref().map(|find| (find, drawn)),
+                    self.find
+                        .as_ref()
+                        .map(|find| (find, drawn, state.read(cx).find_input())),
                 ),
             )
         };
@@ -761,6 +782,7 @@ gpui::actions!(
 /// What a key of a note's words does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoteKeyAct {
+    Source,
     Fold,
     Open,
     Nest,
@@ -776,6 +798,11 @@ const NOTE_EDITOR: &str = "NoteEditor";
 /// On Linux GPUI gives a shifted symbol as the symbol alone: Shift+[ on a US
 /// keyboard arrives as { without Shift. Plain Ctrl+[ and Ctrl+] still indent lists.
 pub const KEYS: &[super::KeyRow<NoteKeyAct>] = &[
+    super::KeyRow {
+        action: NoteKeyAct::Source,
+        chords: &[super::Chord::Ctrl("e")],
+        words: "Show or hide Markdown source",
+    },
     super::KeyRow {
         action: NoteKeyAct::Insert,
         chords: &[super::Chord::CtrlAltArrows],
@@ -825,6 +852,7 @@ pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
             let action: Box<dyn Action> = match key {
                 // The note reads the arrow to choose the insertion direction.
                 NoteKeyAct::Insert => return Vec::new(),
+                NoteKeyAct::Source => Box::new(crate::gui::ToggleNoteSource),
                 NoteKeyAct::TableMenu => Box::new(TableMenu),
                 NoteKeyAct::Fold => Box::new(FoldSection),
                 NoteKeyAct::Open => Box::new(OpenSection),
@@ -881,11 +909,8 @@ fn page_frame(focused: bool) -> Div {
 type DrawnFind<'a> = (
     &'a super::find::FindHandle,
     splat_content_ui::note_editor::Stamped<()>,
+    Option<super::markdown::found::Input>,
 );
-
-/// The note the words are: the one its links resolve from, and the one whose roll tables they
-/// are when that is another (`NoteEditor::rolls_of`).
-type Documents = (Option<crate::lookup::NoteFile>, Option<uuid::Uuid>);
 
 /// The note drawn as one document over the window (`window`, `NoteModel::window`): the
 /// Reader in written spacing, the seat's text area in the hole where its blocks would be. The Reader parses the
@@ -893,7 +918,8 @@ type Documents = (Option<crate::lookup::NoteFile>, Option<uuid::Uuid>);
 /// a press on a task box toggles it; Up and Down ask it where a row's character lies
 /// (`SourceProbe`).
 fn document(
-    id: &ElementId,
+    editor: &NoteEditor,
+    visual: Option<Visual>,
     (words, window): (SharedString, Range<usize>),
     (seat, selection, headings, tables, marks): (
         Option<Range<usize>>,
@@ -903,13 +929,6 @@ fn document(
         super::spelling::Marks,
     ),
     area: Option<AnyElement>,
-    links: &Links,
-    ((from, rolls), entry, managed, heading_rules): (
-        Documents,
-        Option<SharedString>,
-        Option<splat_content_ui::note_editor::Managed>,
-        bool,
-    ),
     (state, probe, scroll, landing, find): (
         &Entity<NoteState>,
         &SourceProbe,
@@ -918,28 +937,28 @@ fn document(
         Option<DrawnFind<'_>>,
     ),
 ) -> AnyElement {
-    let id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "document".into());
+    let id = ElementId::NamedChild(std::sync::Arc::new(editor.id.clone()), "document".into());
     let (pressed, ticked) = (state.clone(), state.clone());
     let mut reader = Markdown::new(id, words)
         .start(window.start)
         .end(window.end)
-        .written()
+        .editor(visual)
         .full_width()
-        .document(from)
-        .rolls_of(rolls)
+        .document(editor.document.clone())
+        .rolls_of(editor.rolls)
         // Its links are Tab stops that come into the note's view.
         .jump_in(scroll)
         .when_some(landing, |reader, landing| reader.lands(landing))
-        .when_some(find, |reader, (find, drawn)| {
+        .when_some(find, |reader, (find, drawn, input)| {
             let replacing = state.clone();
             // The matches this frame reports are of these words: their replace carries them.
-            reader
-                .find(find)
-                .replace(Rc::new(move |query, ranges, with, window, cx| {
+            reader.find(find).find_input(input).replace(Rc::new(
+                move |query, ranges, with, window, cx| {
                     replacing.update(cx, |state, cx| {
                         state.replace(&drawn, query, ranges, with, window, cx)
                     })
-                }))
+                },
+            ))
         })
         .source_probe(probe)
         .spelling(marks)
@@ -961,15 +980,16 @@ fn document(
                 state.input(moves::Input::Task(act), window, cx)
             });
         });
-    if let Some(entry) = entry {
+    if let Some(entry) = editor.entry.clone() {
         reader = reader.entry(entry);
     }
-    if let Some(managed) = managed {
+    if let Some(managed) = editor.managed {
         reader = reader.managed(managed);
     }
-    if !heading_rules {
+    if !editor.heading_rules {
         reader = reader.unruled_headings();
     }
+    let links = &editor.links;
     // A note link goes to the caller by the note it names (the Reader's typed routing); every
     // other link keeps the Reader's own.
     if let Some(on_note) = links.on_note.clone() {

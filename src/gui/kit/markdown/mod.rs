@@ -28,6 +28,8 @@ mod parse;
 #[cfg(test)]
 pub(crate) use parse::ROLLS_MADE;
 mod placed;
+mod previews;
+pub(crate) use previews::{Preview, PreviewContent, Previews, Visual};
 mod rows;
 #[cfg(test)]
 pub(crate) use parse::PREPARES;
@@ -189,7 +191,7 @@ pub struct Markdown {
     start: usize,
     /// Blocks whose source starts at or after this byte are not drawn (`end`).
     end: Option<usize>,
-    written: bool,
+    view: View,
     probe: Option<SourceProbe>,
     jump: Option<ScrollHandle>,
     /// The pane's side of its typed jump to a heading (`lands`).
@@ -200,6 +202,8 @@ pub struct Markdown {
     managed: Option<splat_content_ui::note_editor::Managed>,
     /// The find whose matches the document marks (`find`).
     find: Option<super::find::FindHandle>,
+    /// The note editor's active input replaces the corresponding drawn words.
+    find_input: Option<found::Input>,
     /// How the find's replace changes the document's words (`replace`).
     replace: Option<super::find::Replacer>,
     /// The notes shown around this document, the outermost first, when it is an embed's words
@@ -209,6 +213,14 @@ pub struct Markdown {
     kept_in: Option<Entity<Prepared>>,
     /// An embed's reader: its find marks, as its parent reported its matches (`FindParts`).
     given: Option<Rc<HashMap<ElementId, super::find::Marks>>>,
+}
+
+/// Both editor views keep source positions. Only the formatted view can
+/// replace blocks with page previews.
+enum View {
+    Reader,
+    Source,
+    Formatted(Visual),
 }
 
 struct Hole {
@@ -276,6 +288,7 @@ impl SourceProbe {
 
     /// Where the caret at source byte `at` of drawn words is, from the last layout (window
     /// coordinates, the top of its line).
+    #[cfg(test)]
     pub fn point(&self, at: usize) -> Option<gpui::Point<Pixels>> {
         let presses = self.0.borrow().clone()?;
         presses.point_at_source(source::SourceByte(at))
@@ -456,7 +469,7 @@ impl Markdown {
             selection: Vec::new(),
             start: 0,
             end: None,
-            written: false,
+            view: View::Reader,
             managed: None,
             probe: None,
             jump: None,
@@ -464,6 +477,7 @@ impl Markdown {
             entry: None,
             roll_source: None,
             find: None,
+            find_input: None,
             replace: None,
             embedded_in: Rc::from([]),
             kept_in: None,
@@ -563,9 +577,8 @@ impl Markdown {
     );
 
     event_handler!(
-        /// A press on a note link in Write's words, with the words between `[[` and `]]`: the
-        /// note editor's host reads them from the note being written, which is right only
-        /// because Write draws every embed as a link, so each link is the note's own. An
+        /// A press on a note link in the editor's own words, with the words between
+        /// `[[` and `]]`: the host reads them from the note being written. An
         /// embed's reader never takes it (`Draw::embed`): there `on_note` decides, else the
         /// reader's own routing.
         on_own_note(&str)
@@ -665,16 +678,26 @@ impl Markdown {
     }
 
     /// Fill `probe` at each layout, so the source byte at a point can be asked outside a mouse
-    /// event (a note's vertical move, the line at Read's top). The document tracks its source
+    /// event (a note's vertical move). The document tracks its source
     /// bytes and the geometry of the rows it builds.
     pub fn source_probe(mut self, probe: &SourceProbe) -> Self {
         self.probe = Some(probe.clone());
         self
     }
 
-    /// The note as it is written: every source line keeps its line. For the note editor.
-    pub fn written(mut self) -> Self {
-        self.written = true;
+    /// The note as it is written: each source line keeps its line.
+    pub fn written(self) -> Self {
+        self.editor(None)
+    }
+
+    pub(super) fn editor(mut self, visual: Option<Visual>) -> Self {
+        self.view = match visual {
+            Some(mut visual) => {
+                self.on_note = visual.on_destination.take();
+                View::Formatted(visual)
+            }
+            None => View::Source,
+        };
         self
     }
 
@@ -745,7 +768,7 @@ impl Markdown {
     }
 
     /// How the find's replace (Ctrl+H) changes the words: the owner of the words makes each
-    /// replace an edit of its own (the note editor in Write). Without it, the find bar shows no
+    /// replace an edit of its own. Without it, the find bar shows no
     /// replace row for this document.
     pub fn replace(mut self, replace: super::find::Replacer) -> Self {
         self.replace = Some(replace);
@@ -760,6 +783,11 @@ impl Markdown {
         self.find = Some(find.clone());
         self
     }
+
+    pub(crate) fn find_input(mut self, input: Option<found::Input>) -> Self {
+        self.find_input = input;
+        self
+    }
 }
 
 /// A document's matches of the find's words (`Markdown::find`): made from its words of one
@@ -772,7 +800,7 @@ struct KeptFound {
     /// The version of the find's words (`find::Query`).
     query: crate::design::memo::Revision,
     within: Range<usize>,
-    /// The note editor's open block, which shows its source (`found::Shown::hole`).
+    /// The note editor's open block or cell (`found::Shown::hole`).
     hole: Option<Range<usize>>,
     found: super::find::Found,
     /// The document's own matches between its embeds (`FindParts`): one more than `embeds`.
@@ -788,6 +816,7 @@ struct KeptFound {
 #[derive(PartialEq)]
 struct WordsKey {
     words: PreparedWords,
+    previews: Option<Previews>,
     mode: Mode,
     /// What the blocks keep of their source.
     source: parse::Source,
@@ -795,7 +824,7 @@ struct WordsKey {
     entries: bool,
     sections: Option<parse::Sections>,
     /// Headings draw fold controls (`Markdown::heading_folds`).
-    fold_headings: parse::FoldHeadings,
+    fold_headings: bool,
     /// The file the document's links resolve from.
     file: Option<NoteFile>,
     /// The notes shown around the document's embeds (`parse::Inputs::embeds`).
@@ -1018,8 +1047,6 @@ pub(crate) struct HeadingFolds {
     /// The sections this view hides, in order, by their heading line's start and their words
     /// (bytes of the source; outermost only, apart).
     pub hidden: HiddenSections,
-    /// An embed or summary follows this part of the same note.
-    pub continues: bool,
     pub on_press: OnHeadingFold,
     /// The find's matches or a jump's target in hidden rows: the folds that hold these bytes
     /// open after the frame.
@@ -1033,58 +1060,14 @@ impl HeadingFolds {
             .last()
             .is_some_and(|(_, body)| at < body.end)
     }
-}
 
-/// All parts of one reader share a single batch of matches per frame.
-/// A query matching many folded embeds visits the fold list only once.
-#[derive(Clone)]
-pub(crate) struct ReadSections {
-    snapshot: Snapshot,
-    points: Rc<std::cell::RefCell<Vec<usize>>>,
-}
-
-impl ReadSections {
-    pub(crate) fn new(snapshot: Snapshot) -> Self {
+    /// A read-only note has one whole-document snapshot. Presses and matches
+    /// already use the same bytes as its headings.
+    pub(crate) fn reader(snapshot: Snapshot, hidden: HiddenSections) -> Self {
+        let press = snapshot.clone();
         Self {
-            snapshot,
-            points: Default::default(),
-        }
-    }
-
-    fn reveal(&self, bytes: impl IntoIterator<Item = usize>, window: &mut Window, cx: &mut App) {
-        let mut pending = self.points.borrow_mut();
-        let first = pending.is_empty();
-        pending.extend(bytes);
-        if first && !pending.is_empty() {
-            let owner = self.clone();
-            window.defer(cx, move |window, _| {
-                let snapshot = owner.snapshot;
-                let len = snapshot.words.len();
-                if snapshot.folds.update(|folds| {
-                    folds.at() == Some(snapshot.revision)
-                        && folds.open_points(owner.points.take(), len, &(0..len))
-                }) {
-                    window.refresh();
-                }
-            });
-        }
-    }
-
-    /// A part maps each press and match back to a line of the draft.
-    pub(crate) fn part(
-        &self,
-        hidden: HiddenSections,
-        continues: bool,
-        to_note: impl Fn(usize) -> usize + Clone + 'static,
-    ) -> HeadingFolds {
-        let press = self.snapshot.clone();
-        let line_at = to_note.clone();
-        let search = self.clone();
-        HeadingFolds {
             hidden,
-            continues,
-            on_press: Rc::new(move |at, open, _, _| {
-                let line = line_at(at);
+            on_press: Rc::new(move |line, open, _, _| {
                 press.folds.update(|folds| {
                     if folds.at() == Some(press.revision) {
                         if open {
@@ -1096,7 +1079,16 @@ impl ReadSections {
                 });
             }),
             on_open: Rc::new(move |bytes, window, cx| {
-                search.reveal(bytes.into_iter().map(&to_note), window, cx);
+                let snapshot = snapshot.clone();
+                window.defer(cx, move |window, _| {
+                    let len = snapshot.words.len();
+                    if snapshot.folds.update(|folds| {
+                        folds.at() == Some(snapshot.revision)
+                            && folds.open_points(bytes, len, &(0..len))
+                    }) {
+                        window.refresh();
+                    }
+                });
             }),
         }
     }
@@ -1291,6 +1283,7 @@ impl Folds {
             sources: all.source.as_deref(),
             source,
             hole: None,
+            input: None,
         };
         let anchors: Vec<usize> = found::matches(&shown, within, query)
             .into_iter()
@@ -1375,7 +1368,7 @@ impl Markdown {
         let mode = match self.mode {
             Mode::Reader
                 if !self.chosen
-                    && !self.written
+                    && matches!(self.view, View::Reader)
                     && width.is_some_and(|width| {
                         width.min(self.measure.unwrap_or(width)) < READER_MEASURE - px(60.0)
                     }) =>
@@ -1390,37 +1383,37 @@ impl Markdown {
             .filter(|_| matches!(mode, Mode::Reader | Mode::Compact));
         // The find's words, while its bar is open: the document marks their matches.
         let find_words = self.find.as_ref().and_then(super::find::FindHandle::query);
-        let selectable = !self.written && !matches!(mode, Mode::Row { .. });
+        let selectable = matches!(self.view, View::Reader) && !matches!(mode, Mode::Row { .. });
         let track_source = selectable || on_press_source.is_some()
             || !self.selection.is_empty()
             || find_words.is_some()
             || self.on_task_press.is_some()
             || self.hole.is_some()
-            || self.written
             // A probe answers source bytes at points (`source_probe`).
             || self.probe.is_some()
             // The start and the end are found by source ranges.
             || self.start > 0
             || self.end.is_some();
         let art = ctx.as_ref().and_then(crate::art::generation);
-        let parsed_source = match (self.written, track_source) {
-            (true, _) => parse::Source::Written,
-            (false, true) => parse::Source::Tracked,
-            (false, false) => parse::Source::Untracked,
+        let (parsed_source, previews) = match &self.view {
+            View::Formatted(visual) => (parse::Source::Visual, visual.previews.as_ref()),
+            View::Source => (parse::Source::Written, None),
+            View::Reader if track_source => (parse::Source::Tracked, None),
+            View::Reader => (parse::Source::Untracked, None),
         };
         // A note's reader draws the notes its paragraphs embed (`lookup::embed`), inside the
-        // notes shown around it; Write and the compact rows draw each embed as a link.
+        // notes shown around it. A source view and compact rows leave embeds as links.
         let embeds: Option<Rc<[uuid::Uuid]>> = self
             .note()
-            .filter(|_| matches!(mode, Mode::Reader | Mode::Compact) && !self.written)
+            .filter(|_| {
+                matches!(mode, Mode::Reader | Mode::Compact)
+                    && parsed_source != parse::Source::Written
+            })
             .map(|document| self.embedded_in.iter().copied().chain([document]).collect());
-        let fold_headings = match &self.heading_folds {
-            None => parse::FoldHeadings::Off,
-            Some(folds) if folds.continues => parse::FoldHeadings::BeforeInset,
-            Some(_) => parse::FoldHeadings::Document,
-        };
+        let fold_headings = self.heading_folds.is_some();
         let key = WordsKey {
             words: PreparedWords(self.source.clone()),
+            previews: previews.cloned(),
             mode,
             source: parsed_source,
             managed: self.managed.map(|managed| managed as *const () as usize),
@@ -1469,6 +1462,7 @@ impl Markdown {
                     folds,
                     fold_headings,
                     embeds: embeds.as_deref(),
+                    previews: previews.map(Previews::items).unwrap_or_default(),
                 },
             )
         };
@@ -1551,7 +1545,7 @@ impl Markdown {
                                 let control = known.get(&embed.control)?.id;
                                 Some(part_id(&view, Part::Embed(control, id)))
                             }
-                            parse::Embedded::Fault(_) => None,
+                            parse::Embedded::Fault(_) | parse::Embedded::Summary(_) => None,
                         },
                         _ => None,
                     })
@@ -1719,7 +1713,13 @@ impl Markdown {
         };
         let end = self.end.unwrap_or(self.source.len()).min(self.source.len());
         let within = self.start.min(end)..end;
-        let hole = self.hole.as_ref().map(|hole| hole.range.clone());
+        // The hole covers a whole table, or sometimes a trailing blank line,
+        // while the text input holds just the open cell or the active block.
+        let hole = self
+            .find_input
+            .as_ref()
+            .map(|input| input.range.clone())
+            .or_else(|| self.hole.as_ref().map(|hole| hole.range.clone()));
         Some(ready.kept.update(cx, |kept, _| match &kept.found {
             Some(found)
                 if found.blocks == kept.blocks_made
@@ -1739,6 +1739,7 @@ impl Markdown {
                     sources: kept.source.as_deref().map(Vec::as_slice),
                     source: &self.source,
                     hole: hole.clone(),
+                    input: self.find_input.as_ref(),
                 };
                 let matches = found::matches(&shown, within.clone(), words);
                 let inside =
@@ -1752,7 +1753,9 @@ impl Markdown {
                             if matches!(embed.shown, parse::Embedded::Note { .. }) =>
                         {
                             let start = kept.source.as_ref()?.get(at)?.as_ref()?.range.start.0;
-                            inside(start).then_some((at, start))
+                            (inside(start)
+                                && hole.as_ref().is_none_or(|hole| !in_hole(hole, start)))
+                            .then_some((at, start))
                         }
                         _ => None,
                     })
@@ -1838,12 +1841,6 @@ impl Markdown {
         parts
     }
 
-    /// A complete session part under a heading in another part. Search the
-    /// same prepared blocks as a visible reader, without drawing any controls.
-    pub(crate) fn folded(self, sections: &ReadSections, at: usize) -> AnyElement {
-        FoldedPart(self, sections.clone(), at).into_any_element()
-    }
-
     /// The document's find parts, flattened: what its parent reports for it.
     fn flat_found(
         &self,
@@ -1861,35 +1858,6 @@ impl Markdown {
                 FindPart::Embed { segments, .. } => segments,
             })
             .collect()
-    }
-}
-
-/// Keep the reader under the same parent while hidden, so callout state
-/// survives closing the section. The placeholder takes no space in the column.
-#[derive(IntoElement)]
-struct FoldedPart(Markdown, ReadSections, usize);
-
-impl RenderOnce for FoldedPart {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self(document, sections, at) = self;
-        if let Some(find) = &document.find
-            && find.query().is_some()
-        {
-            // Count matches in place in this frame. A frame reporting zero
-            // would clear the current match before the section opens.
-            let mut matched = false;
-            for (id, found) in document.flat_found(window, cx) {
-                matched |= !found.is_empty();
-                find.report(&id, found, None, window, cx);
-            }
-            if matched {
-                sections.reveal([at], window, cx);
-            }
-        } else {
-            // Keep its controls without parsing or drawing the hidden words.
-            document.kept(window, cx);
-        }
-        div().absolute()
     }
 }
 
@@ -2068,6 +2036,11 @@ impl RenderOnce for Markdown {
                 width.min(self.measure.unwrap_or(width))
             }
         });
+        let written = !matches!(self.view, View::Reader);
+        let on_embed = match self.view {
+            View::Formatted(visual) => visual.on_embed,
+            _ => None,
+        };
         let draw = Rc::new(Draw {
             #[cfg(test)]
             checking_text: Default::default(),
@@ -2075,7 +2048,8 @@ impl RenderOnce for Markdown {
             spelling: self.spelling,
             id: self.id.clone(),
             mode,
-            written: self.written,
+            written,
+            on_embed,
             spacing: match mode {
                 Mode::Dense => px(3.0),
                 Mode::Row { .. } => px(0.0),
@@ -2208,7 +2182,7 @@ impl RenderOnce for Markdown {
         let measure = placed::MeasureKey {
             width,
             mode,
-            written: self.written,
+            written,
             table_width,
             prose_measure: draw.prose_measure,
             art,
@@ -2219,25 +2193,9 @@ impl RenderOnce for Markdown {
         // it is taken once they are complete (`placed::Jump`).
         let jump = self.landing.as_ref().and_then(|landing| {
             let want = landing.wanted(note)?;
-            let key = match &want {
-                jump::Want::Heading(key) => key,
-                // The row whose source holds the byte; the line's own top comes from the drawn
-                // words once the row is built (`placed::Jump::line`).
-                jump::Want::Line(at) => {
-                    return Some(placed::Jump {
-                        row: rows::containing(&rows, first..end, *at)?,
-                        below: px(0.0),
-                        line: Some(*at),
-                        want: want.clone(),
-                        document: note,
-                        landing: landing.clone(),
-                        opening: false,
-                    });
-                }
-            };
             // The first of the headings with its name that this document draws: from the
             // start on, and not under the hole.
-            let (row, below) = *kept.read(cx).headings.get(key)?.iter().find(|(row, _)| {
+            let (row, below) = *kept.read(cx).headings.get(&want)?.iter().find(|(row, _)| {
                 #[cfg(test)]
                 HEADING_VISITS.with(|n| n.set(n.get() + 1));
                 *row >= first
@@ -2249,8 +2207,7 @@ impl RenderOnce for Markdown {
             Some(placed::Jump {
                 row,
                 below,
-                line: None,
-                want: want.clone(),
+                want,
                 document: note,
                 landing: landing.clone(),
                 opening: false,
@@ -2262,12 +2219,10 @@ impl RenderOnce for Markdown {
             if hidden.holds(jump.row)
                 && let Some(folds) = &self.heading_folds
             {
-                let at = jump.line.or_else(|| {
-                    rows.get(jump.row)?
-                        .source
-                        .as_ref()
-                        .map(|source| source.start)
-                });
+                let at = rows
+                    .get(jump.row)
+                    .and_then(|row| row.source.as_ref())
+                    .map(|source| source.start);
                 (folds.on_open)(at.into_iter().collect(), window, cx);
                 jump.opening = true;
             }
@@ -2312,6 +2267,7 @@ impl RenderOnce for Markdown {
             found: marks.map(|marks| placed::Found {
                 marks,
                 find: self.find.clone().unwrap_or_default(),
+                input: self.find_input,
             }),
             jump,
             tab_rows: placed::TabRows(tab_rows),
@@ -2429,7 +2385,7 @@ impl RenderOnce for Markdown {
 
 /// An embedded note's look, in every reader (`lookup::embed`): its words (`words`) under a
 /// `Type::Small` muted `From` and, one `S` after it, the link to the note (`from`).
-pub fn embedded(from: impl IntoElement, words: Markdown) -> AnyElement {
+fn embedded(from: impl IntoElement, words: Markdown) -> AnyElement {
     crate::gui::kit::v_flex()
         .relative()
         .child(select::entry(words.id.clone(), words.file.clone()))
@@ -2519,8 +2475,7 @@ pub fn jump_here(
     document: Option<uuid::Uuid>,
     heading: SharedString,
 ) -> impl IntoElement {
-    let want =
-        jump::Want::Heading(splat_content_ui::note_draft::headings::LinkHeading::heading(&heading));
+    let want = splat_content_ui::note_draft::headings::LinkHeading::heading(&heading);
     canvas(
         move |bounds: Bounds<Pixels>, window, cx| {
             let settled = landing.settled_so_far();
@@ -2817,6 +2772,7 @@ struct Draw {
     mode: Mode,
     /// The note as it is written (`Markdown::written`).
     written: bool,
+    on_embed: Option<previews::OnEmbed>,
     /// The space after a block that keeps its own.
     spacing: Pixels,
     /// The measure prose keeps while tables take the whole width (`Markdown::wide_tables`).
@@ -3140,9 +3096,20 @@ impl Draw {
                 )),
                 Block::Embed(embed) if !hidden => {
                     let element = self.embed(at, embed, cx);
+                    // The embedded reader owns its own selection and links. A press in
+                    // its words must never place the host note's caret.
+                    let outside = self.presses.clone().filter(|_| {
+                        self.written && matches!(embed.shown, parse::Embedded::Note { .. })
+                    });
                     Some(
                         div()
                             .w_full()
+                            .relative()
+                            .when_some(outside, |row, presses| {
+                                row.child(source::position(move |bounds| {
+                                    presses.ignore(bounds);
+                                }))
+                            })
                             .when_some(self.prose_measure, |block, measure| block.max_w(measure))
                             .pb(self.spacing)
                             .child(self.source_block(at, block, element))
@@ -3254,6 +3221,9 @@ impl Draw {
     /// embed's identity, so it keeps its state while the embed stays.
     fn embed(&self, at: usize, embed: &parse::Embed, cx: &mut App) -> AnyElement {
         let (file, label, words) = match &embed.shown {
+            parse::Embedded::Summary(words) => {
+                return super::secondary_text(words.clone()).into_any_element();
+            }
             parse::Embedded::Fault(words) => {
                 return super::Message::new(super::Tone::Warning, words.clone())
                     .small()
@@ -3270,10 +3240,15 @@ impl Draw {
         let handlers = self.follow.clone();
         let (document, entry) = (self.file.clone(), self.entry.clone());
         let opens = to.clone();
+        let on_embed = self.on_embed.clone().map(|action| (action, file.clone()));
         let link = super::Link::object(self.part(Part::From(control)), label.clone(), to)
             .small()
             .wrap()
             .on_click(move |_, window, cx| {
+                if let Some((action, file)) = &on_embed {
+                    action(file, window, cx);
+                    return;
+                }
                 let from = From {
                     file: document.as_ref(),
                     entry: entry.as_ref(),

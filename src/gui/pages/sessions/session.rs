@@ -46,7 +46,6 @@ pub(super) fn render(
     else {
         return gone(root, window, cx);
     };
-    let index = root.app.lookup.index();
     let conflict = root.app.sessions.gv_conflict();
     let editing_group_here = with_plan(root, |sessions, _, _, plan| {
         sessions.gv_editing_group_here(plan)
@@ -147,7 +146,7 @@ pub(super) fn render(
         }
         _ => None,
     };
-    // The tabs, the Read toggle and (narrow) Details.
+    // The tabs, the source button and (narrow) Details.
     let count = root.app.sessions.gv_recording_count();
     let recordings = if count == 0 {
         "Recordings".to_owned()
@@ -205,32 +204,31 @@ pub(super) fn render(
             } else {
                 PLAN_WIDTH
             };
-    // An expanded outline can displace the plan. Only omit it from Read when
+    // An expanded outline can displace the plan. Only omit it from the note when
     // the same plan is actually visible in another column.
     let plan_visible =
         shown == Shown::Plan && beside && previous.is_none() && (!expanded || right_plan);
-    let offers_read = (shown == Shown::Note || (shown == Shown::Plan && beside))
-        && with_plan(root, |sessions, _, _, plan| {
-            sessions.gv_offers_read(plan, index.as_deref(), plan_visible)
-        })
-        .unwrap_or(false);
-    let mut read = offers_read.then(|| {
-        let (word, icon) = if root.app.sessions.gv_reading_note() {
-            ("Write", icons::EDIT)
+    let show_note = previous.is_some() || shown == Shown::Note || (shown == Shown::Plan && beside);
+    let mut source = (show_note && !conflict).then(|| {
+        let raw = super::note::page_editor(root).is_some_and(|editor| editor.is_source(cx));
+        let (label, hint) = if raw {
+            ("Formatted", "Show formatted text (Ctrl+E)")
         } else {
-            ("Read", icons::DOCUMENT)
+            (
+                "Source",
+                "Show Markdown for the current block and reveal hidden sections (Ctrl+E)",
+            )
         };
-        kit::Button::quiet("session-read-toggle", word)
-            .icon(icon)
+        kit::Button::quiet("session-source", label)
+            .hint(hint)
             .density(Density::Read)
-            .on_click(cx.listener(|root, _, _, cx| {
-                super::note::toggle_reading(root, cx);
+            .on_click(cx.listener(|root, _, window, cx| {
+                super::note::toggle_note_source(root, window, cx);
                 cx.notify();
             }))
     });
-    root.pages.sessions.note.read_toggle = offers_read.then_some(plan_visible);
-    let draft_read = if previous.is_some() {
-        read.take()
+    let draft_source = if previous.is_some() {
+        source.take()
     } else {
         None
     };
@@ -248,7 +246,7 @@ pub(super) fn render(
                         root.app.sessions.gv_set_tab(if expanded { 0 } else { 1 });
                     })),
             )
-            .children(read)
+            .children(source)
             .children(narrow_details)
     });
 
@@ -272,7 +270,7 @@ pub(super) fn render(
                         root.pages.sessions.planner.pane = Pane::Plan;
                     })),
             );
-        let draft_header = header(note.label()).children(draft_read);
+        let draft_header = header(note.label()).children(draft_source);
         let previous = kit::scroll::scroll_column(
             "last-time-reader",
             kit::markdown::Markdown::new("last-time-text", text).on_note(kit::on_edit(
@@ -441,9 +439,9 @@ fn details(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         .gv_note_status()
         .map(|status| kit::target(kit::status(&kit::Status::of(&status)), "Note state"));
     // The note's outline: how many words it shows (read once per revision of its words), and
-    // its headings, a choice putting the caret on one in Write. One icon wide, so the tab row
+    // its headings, a choice putting the caret on one. One icon wide, so the tab row
     // keeps its room.
-    let editor = super::note::page_editor(root).filter(|_| !root.app.sessions.gv_reading_note());
+    let editor = super::note::page_editor(root);
     let menu =
         root.app
             .sessions

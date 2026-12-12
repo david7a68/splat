@@ -6,9 +6,10 @@
   Follow Markdown and Obsidian links in the reader. If several files match a
   link, choose one. If none match, Splat offers to create a note.
 - Write a typed entry's text where you read it, in World or in Lookup. Click a
-  line or press Tab to write; the line with the caret shows its Markdown. Splat
-  saves the text 2 seconds after you stop, when you press Ctrl+S, and when you
-  leave the note. Ctrl+Z undoes your typing.
+  line or press Tab to edit the formatted words. Press Ctrl+E to edit the
+  current block's Markdown and Ctrl+E again to return. Splat saves the text
+  2 seconds after you stop, when you press Ctrl+S and when you leave the note.
+  Ctrl+Z undoes your typing.
 - Use **Edit in Obsidian** to edit a file. Splat saves your text first, and it
   reads the changes when you return.
 - A read-only note is never changed: Splat keeps your words and says why.

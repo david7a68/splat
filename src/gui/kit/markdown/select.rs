@@ -179,7 +179,7 @@ pub(crate) struct State {
     readers: Vec<Reader>,
     stack: Vec<Scope>,
     gesture: Gesture,
-    fields: Vec<Bounds<Pixels>>,
+    fields: Vec<(Bounds<Pixels>, usize)>,
 }
 
 /// A press on a reader also watches the spaces in a tile and the figure itself. Only
@@ -296,6 +296,21 @@ impl Press {
 }
 
 impl State {
+    /// A field covers the surrounding reader. A read-only note embedded in
+    /// the field paints later and owns a selection that starts on its words.
+    fn reader_at(&self, at: Point<Pixels>) -> Option<&Reader> {
+        let first = self
+            .fields
+            .iter()
+            .rev()
+            .find(|(bounds, _)| bounds.contains(&at))
+            .map_or(0, |(_, first)| *first);
+        self.readers[first..]
+            .iter()
+            .rev()
+            .find(|r| r.bounds.contains(&at))
+    }
+
     fn begin(&mut self, owner: Owner, bounds: Bounds<Pixels>) -> usize {
         let index = self.readers.len();
         self.readers.push(Reader {
@@ -313,23 +328,17 @@ impl State {
         let old = std::mem::take(&mut self.gesture);
         let mut stop = false;
         self.gesture = match (old, event) {
-            (_, Event::Down(origin)) if self.fields.iter().any(|b| b.contains(&origin)) => Idle,
-            (_, Event::Down(origin)) => self
-                .readers
-                .iter()
-                .rev()
-                .find(|r| r.bounds.contains(&origin))
-                .map_or(Idle, |r| {
-                    Pressed(Press {
-                        owner: r.owner.clone(),
-                        parts: r.parts.clone(),
-                        origin,
-                        anchor: r
-                            .near(origin)
-                            .filter(|hit| hit.seen.contains(&origin))
-                            .map(|hit| hit.at(origin)),
-                    })
-                }),
+            (_, Event::Down(origin)) => self.reader_at(origin).map_or(Idle, |r| {
+                Pressed(Press {
+                    owner: r.owner.clone(),
+                    parts: r.parts.clone(),
+                    origin,
+                    anchor: r
+                        .near(origin)
+                        .filter(|hit| hit.seen.contains(&origin))
+                        .map(|hit| hit.at(origin)),
+                })
+            }),
             (Pressed(_) | Dragging(..) | Cancelled, Event::Cancel) => Cancelled,
             (_, Event::Cancel) => Idle,
             (mut gesture, Event::Frame) => {
@@ -397,9 +406,10 @@ pub(crate) fn field() -> impl IntoElement {
     kit::on_paint(|bounds, window, cx| {
         let state = state(window, cx);
         if !state.stack.is_empty() {
-            state
-                .fields
-                .push(bounds.intersect(&window.content_mask().bounds));
+            state.fields.push((
+                bounds.intersect(&window.content_mask().bounds),
+                state.readers.len(),
+            ));
         }
     })
 }

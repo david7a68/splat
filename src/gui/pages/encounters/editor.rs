@@ -558,26 +558,15 @@ fn roster_column(
     for fault in &roster.faults_after {
         column = column.child(kit::Message::new(kit::Tone::Warning, fault.clone()).small());
     }
-    column = column
-        .child(kit::gap(M))
-        .child(kit::field(
-            "Read-aloud and notes",
-            None,
-            None,
-            kit::TextEditor::new(
-                ElementId::Name(format!("encounter-notes:{}", view.draft).into()),
-                roster.notes.clone(),
-            )
-            .name("Read-aloud and notes")
-            .follow_links(None)
-            .placeholder(
-                "What you read to the table, then your tactics. The run shows this before the first turn.",
-            )
-            .rows(3)
-            .on_change(kit::on_edit(cx, |root, words: &str| {
-                root.app.encounters.edit_draft(|draft| draft.notes(words));
-            })),
-        ));
+    column = column.child(kit::gap(M)).child(super::common::notes(
+        root,
+        &roster.notes,
+        "Read-aloud and notes",
+        "What you read to the table, then your tactics. The run shows this before the first turn.",
+        3,
+        window,
+        cx,
+    ));
     column = column.child(kit::gap(M));
     if let Some(sync) = &roster.sync {
         column = column.child(
@@ -624,7 +613,7 @@ fn roster_column(
         ))
         .child(loot);
     if let Some(owned) = owned {
-        column = column.child(owned_groups(root, owned, cx));
+        column = column.child(owned_groups(root, owned, window, cx));
     }
     super::common::reveal_drawn(root);
     kit::scroll_column(
@@ -664,8 +653,9 @@ fn loot_block(
 /// `Add here` and its `⋯` (Move to another encounter…, Make available to any encounter, Delete group), and its
 /// fields; then `New group for this encounter`.
 fn owned_groups(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     owned: splat_encounters_ui::encounters::model::OwnedGroups,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let c = colors();
@@ -745,7 +735,7 @@ fn owned_groups(
                 &card.name,
                 items,
             ));
-        let fields = super::group::fields(root, at, &card.fields, cx);
+        let fields = super::group::fields(root, at, &card.fields, window, cx);
         block = block
             .child(
                 kit::v_flex()

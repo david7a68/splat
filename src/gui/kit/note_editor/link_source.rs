@@ -199,9 +199,9 @@ pub trait LinkSource: 'static {
     fn make(&self, new: &NewNote, cx: &mut App) -> Result<MadeFile, String>;
 
     /// Before removing a file made by this editor, check the note that contains its link or
-    /// embed. The editor checked the range at `base`. A host with its own store must still
-    /// be able to accept that edit.
-    fn check_host(&self, base: BodyRevision, cx: &App) -> Result<(), String>;
+    /// embed. The editor checked `link` at `base`. A host with its own store must still
+    /// be able to take the link back.
+    fn check_host(&self, base: BodyRevision, link: &str, cx: &App) -> Result<(), String>;
 
     /// `image` for the note whose file is `note` (its path in the campaign, or a whole path):
     /// saved, whole and under a free name, where

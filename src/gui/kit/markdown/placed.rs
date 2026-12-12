@@ -202,8 +202,7 @@ fn tops(
         match ranges.peek() {
             // Give the fold one gap before the next heading, even when the
             // folded heading itself is the editor's open block.
-            // A hidden prefix continues a heading in the previous part.
-            // The column already separates the two parts.
+            // No gap at the top when the heading itself is outside the view.
             Some(range) if range.start > 0 && at + 1 == range.end && range.end < hidden.end => {
                 top += S
             }
@@ -747,9 +746,7 @@ pub(super) struct HoleRow {
 pub(super) struct Jump {
     pub row: usize,
     pub below: Pixels,
-    /// A line's source byte (`Want::Line`): its top is the drawn words' line, once built.
-    pub line: Option<usize>,
-    pub want: super::jump::Want,
+    pub want: splat_content_ui::note_draft::headings::LinkHeading,
     /// The note the document is (`Markdown::document`): a jump is landed only by its note.
     pub document: Option<uuid::Uuid>,
     pub landing: super::Landing,
@@ -762,6 +759,7 @@ pub(super) struct Jump {
 pub(super) struct Found {
     pub marks: crate::gui::kit::find::Marks,
     pub find: crate::gui::kit::find::FindHandle,
+    pub input: Option<super::found::Input>,
 }
 
 /// Keeps the document's true width for the next frame (`PlacedRows::width`).
@@ -1044,22 +1042,12 @@ impl Element for PlacedRows {
         }
         #[cfg(test)]
         self.report(bounds, &visible, &layout, &placed, width, window, cx);
-        // A typed jump, once the heights are complete (until then it stays asked), after the
-        // rows' prepaint: a line's top is its drawn words' in this frame, else its row's from the
-        // heights, and then the jump waits for the row to be built (`Want::Line`).
+        // Land only when all heights up to the requested heading are known.
         if complete && let Some(jump) = &self.jump {
-            let row_top = bounds.top() + layout.top(Slot::Row(jump.row)) + jump.below;
-            let line = jump.line.map(|at| {
-                let presses = self.presses.as_ref()?;
-                presses
-                    .point_at_source(super::source::SourceByte(at))
-                    .map(|point| point.y)
-            });
-            let top = line.flatten().unwrap_or(row_top);
+            let top = bounds.top() + layout.top(Slot::Row(jump.row)) + jump.below;
             let settled = settled_above
                 && !jump.opening
-                && self.heights.borrow().settled_above(Some(jump.row))
-                && line.is_none_or(|line| line.is_some());
+                && self.heights.borrow().settled_above(Some(jump.row));
             jump.landing
                 .found(jump.document, &jump.want, top, settled, window, cx);
         }
@@ -1072,7 +1060,7 @@ impl Element for PlacedRows {
                 .current
                 .and_then(|current| found.marks.found.get(current))
         {
-            self.reveal(at.anchor, bounds, &layout, found, window);
+            self.reveal(at.anchor, bounds, &layout, found, window, cx);
         } else if complete
             && let Some(found) = &self.found
             && found.marks.reveal
@@ -1106,13 +1094,18 @@ impl Element for PlacedRows {
         // matches (`Presses::tint_found`).
         if let (Some(presses), Some(found)) = (&self.presses, &self.found) {
             let c = crate::gui::theme::colors();
-            presses.tint_found(&found.marks.found, |at, bounds| {
+            let clip = window.content_mask().bounds;
+            let mut mark = |at, bounds| {
                 let current = found.marks.current == Some(at);
                 let color = if current { c.found_current } else { c.found };
                 #[cfg(test)]
                 FOUND.with(|marks| marks.borrow_mut().push((bounds, current)));
                 window.paint_quad(gpui::fill(bounds, color));
-            });
+            };
+            presses.tint_found(&found.marks.found, &mut mark);
+            if let Some(input) = &found.input {
+                input.tint(&found.marks.found, clip, cx, mark);
+            }
         }
         // The selection behind the words, from the hits this frame's prepaint recorded.
         if let (Some(presses), Some((ranges, source))) = (&self.presses, &self.selection) {
@@ -1187,19 +1180,24 @@ impl PlacedRows {
         layout: &Layout,
         found: &Found,
         window: &mut Window,
+        cx: &App,
     ) {
         let Some(column) = &self.draw.column else {
             found.find.revealed();
             return;
         };
-        let Some(slot) = self.find_slot(at, layout) else {
-            return;
+        // An open block can replace a preview with no reader rows of its own.
+        let top = if let Some(top) = found.input.as_ref().and_then(|input| input.top(at, cx)) {
+            top
+        } else {
+            let Some(slot) = self.find_slot(at, layout) else {
+                return;
+            };
+            self.presses
+                .as_ref()
+                .and_then(|presses| presses.point_at_source(super::source::SourceByte(at)))
+                .map_or_else(|| bounds.top() + layout.top(slot), |point| point.y)
         };
-        let top = self
-            .presses
-            .as_ref()
-            .and_then(|presses| presses.point_at_source(super::source::SourceByte(at)))
-            .map_or_else(|| bounds.top() + layout.top(slot), |point| point.y);
         let line = crate::gui::theme::Type::Prose.line_px();
         let view = column.bounds();
         if top >= view.top() + line && top + line * 2.0 <= view.bottom() {

@@ -358,6 +358,7 @@ fn controls_of(
                     let shows = match &embed.shown {
                         super::parse::Embedded::Note { file, .. } => file.id().to_string(),
                         super::parse::Embedded::Fault(words) => words.clone(),
+                        super::parse::Embedded::Summary(words) => words.to_string(),
                     };
                     let act = Act::of("embed", shows);
                     Box::new(std::iter::once((at, embed.control, act, None, false)))

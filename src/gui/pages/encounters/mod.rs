@@ -65,7 +65,15 @@ pub struct State {
     pub other_focus: std::cell::Cell<bool>,
     /// Each loot list's kept state, by its key (`loot::list`).
     pub loot: std::collections::HashMap<String, loot::LootState>,
-    loot_dead_keys: u64,
+    /// The editor's caret and file creation results live as long as its draft.
+    notes: std::collections::HashMap<
+        uuid::Uuid,
+        (
+            splat_encounters_ui::encounters::model::KeyWatch,
+            crate::gui::kit::NoteHandle,
+        ),
+    >,
+    dead_keys: u64,
     /// Each Changes form's Other effect being typed, by the form's key.
     pub other_effects: std::collections::HashMap<String, String>,
     /// The width the open editor is laid out at (`common::room_probe`).
@@ -136,12 +144,13 @@ impl State {
 /// closes (no encounter or group is open), so the same file opened again starts at the top.
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
     // Undo discard holds a copy of the draft. Only the last copy's drop can
-    // end its loot searches, previews and Undo, so a quiet frame skips the map.
+    // end its note and loot editors, so a quiet frame skips both maps.
     let state = &mut root.pages.encounters;
     let dropped = dead_keys();
-    if state.loot_dead_keys != dropped {
-        state.loot_dead_keys = dropped;
+    if state.dead_keys != dropped {
+        state.dead_keys = dropped;
         state.loot.retain(|_, list| list.draft.alive());
+        state.notes.retain(|_, (watch, _)| watch.alive());
     }
     let open = root.app.encounters.editor_open() || root.app.encounters.group_open().is_some();
     if !open {

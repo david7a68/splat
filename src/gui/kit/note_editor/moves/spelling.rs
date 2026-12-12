@@ -34,7 +34,7 @@ impl NoteState {
         cx: &mut App,
     ) {
         let model = self.note.read();
-        let (Some(view), Some(seat)) = (model.view(), model.seat()) else {
+        let (Some(view), Some(seat)) = (model.display(), model.seat()) else {
             return;
         };
         if matches!(
@@ -44,51 +44,33 @@ impl NoteState {
             return;
         }
         let input = self.note.input().read(cx);
-        let bounds = input.input_bounds();
-        let visible = bounds.intersect(&window.content_mask().bounds);
-        if visible.is_empty() {
-            return;
-        }
-        let Some(line) = input.line_height() else {
+        let Some(lines) =
+            kit::field::AreaLines::visible(input, window.content_mask().bounds, view.text.len())
+        else {
             return;
         };
-        let map = input.display_map();
-        let start = |y: Pixels| {
-            let row = ((y - bounds.top()) / line).max(0.) as usize;
-            if row >= map.display_row_count() {
-                view.text.len()
-            } else {
-                map.display_row_column_to_offset(row, 0)
-                    .min(view.text.len())
-            }
-        };
-        let shown = start(visible.top())..start(visible.bottom() + line);
         let skip = &self.note.skip_spelling;
         let bad = spelling::check(
             view.text,
-            shown,
+            lines.shown.clone(),
             |word| spelling::skipped(skip, word),
             window,
             cx,
         );
         let input = self.note.input().read(cx);
         for range in bad {
-            let source = seat.start().get() + range.start..seat.start().get() + range.end;
-            let Some(mut part) = input.range_to_bounds(&range) else {
+            let local = model.projection().map_or_else(
+                || range.clone(),
+                |map| map.source(range.start, false)..map.source(range.end, true),
+            );
+            let source = seat.start().get() + local.start..seat.start().get() + local.end;
+            if model.source().get(source.clone()) != view.text.get(range.clone()) {
                 continue;
-            };
-            // The input places a wrap's byte at the start of the next row. Give
-            // each piece the same source range so either opens the whole word.
-            let end = part.bottom_right();
-            while part.size.height > line + px(0.5) {
-                part.size.height = line;
-                part.size.width = bounds.right() - part.left();
+            }
+            lines.each(input, &range, |part| {
                 self.marks
                     .draw(part, Some(source.clone()), model.active_cell(), window);
-                part = gpui::Bounds::from_corners(gpui::point(bounds.left(), part.bottom()), end);
-            }
-            self.marks
-                .draw(part, Some(source), model.active_cell(), window);
+            });
         }
     }
 

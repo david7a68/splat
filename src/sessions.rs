@@ -17,8 +17,6 @@ use splat_content_ui::note_draft::{
 pub mod folder_read;
 #[path = "sessions/page.rs"]
 pub mod page;
-#[path = "sessions/spliced.rs"]
-pub mod spliced;
 
 /// A view of the open session's note, each with its own editor and caret: the Sessions page's,
 /// the Notes panel's, or a DM screen section tile's on this session's note (by the tile's key,
@@ -1430,103 +1428,84 @@ pub fn nested_in_note(text: &str) -> String {
 }
 
 /// A note for the Reader, without the heading and date the page already shows above it.
-pub fn without_own_heading(body: &str, note: &Note) -> String {
+pub fn without_own_heading<'a>(body: &'a str, note: &Note) -> &'a str {
     let heading = format!("# {}", note.label());
     let mut lines = body.split_inclusive('\n').peekable();
-    while lines.peek().is_some_and(|line| line.trim().is_empty()) {
-        lines.next();
+    let mut at = 0;
+    while let Some(blank) = lines.next_if(|line| line.trim().is_empty()) {
+        at += blank.len();
     }
-    if lines.peek().map(|line| line.trim_end()) != Some(heading.as_str()) {
-        return body.to_owned();
-    }
-    lines.next();
-    while lines.peek().is_some_and(|line| line.trim().is_empty()) {
-        lines.next();
+    let Some(title) = lines.next_if(|line| line.trim_end() == heading) else {
+        return body;
+    };
+    at += title.len();
+    while let Some(blank) = lines.next_if(|line| line.trim().is_empty()) {
+        at += blank.len();
     }
     if !note.date.is_empty()
-        && lines
-            .peek()
-            .is_some_and(|line| line.starts_with(&note.date))
+        && let Some(date) = lines.next_if(|line| line.starts_with(&note.date))
     {
-        lines.next();
+        at += date.len();
     }
-    // Leading spaces on the first nonblank line are Markdown. Keep the
-    // line's start so Read and Write use the same byte for its heading.
-    lines.skip_while(|line| line.trim().is_empty()).collect()
+    // Keep the first line's indentation. It can be part of the Markdown.
+    at += lines
+        .take_while(|line| line.trim().is_empty())
+        .map(str::len)
+        .sum::<usize>();
+    &body[at..]
+}
+
+/// Each empty heading and its following blank lines, in source order.
+fn empty_sections(text: &str, found: &Headings) -> Vec<Range<usize>> {
+    let list = found.as_slice();
+    // From the last heading up: a heading is empty when only blanks lie between it and the
+    // next heading, and the next heading kept is of its level or higher, or there is none. A
+    // heading whose only subheading was empty is empty too.
+    let mut removed = Vec::new();
+    let mut kept_level: Option<u8> = None;
+    for at in (0..list.len()).rev() {
+        let heading = &list[at];
+        let next = list.get(at + 1).map_or(text.len(), |next| next.lines.start);
+        let blank = text[heading.lines.end..next].trim().is_empty();
+        if blank && kept_level.is_none_or(|level| level <= heading.level) {
+            removed.push(heading.lines.start..next);
+        } else {
+            kept_level = Some(heading.level);
+        }
+    }
+    removed.reverse();
+    removed
 }
 
 /// A note's headings with something under them, for reading. A template leaves headings the
 /// DM never filled, and a page of empty headings hides the few words there are.
 pub fn without_empty_sections(text: &str) -> String {
-    without_empty_sections_spliced(text).0
-}
-
-/// `without_empty_sections`, with what it took out (`spliced::Splices`): Read's lines keep the
-/// note's bytes they came from.
-pub fn without_empty_sections_spliced(text: &str) -> (String, spliced::Splices) {
     let found = headings(text);
-    let list: Vec<&Heading> = found.iter().collect();
-    // From the last heading up: a heading is empty when only blanks lie between it and the
-    // next heading, and the next heading kept is of its level or higher, or there is none. A
-    // heading whose only subheading was empty is empty too.
-    let mut removed = vec![false; list.len()];
-    let mut kept_level: Option<u8> = None;
-    for at in (0..list.len()).rev() {
-        let heading = list[at];
-        let next = list.get(at + 1).map_or(text.len(), |next| next.lines.start);
-        let blank = text[heading.lines.end..next].trim().is_empty();
-        if blank && kept_level.is_none_or(|level| level <= heading.level) {
-            removed[at] = true;
-        } else {
-            kept_level = Some(heading.level);
-        }
-    }
-    let mut cut = list
-        .iter()
-        .zip(&removed)
-        .filter(|(_, removed)| **removed)
-        .map(|(heading, _)| heading.lines.clone())
-        .peekable();
-    // Each line kept, by its words' bytes (without its line end): a removed section's lines
-    // go, and a blank line after a blank line (or at the start) goes.
-    let mut next = 0;
+    let mut cut = empty_sections(text, &found).into_iter().peekable();
+    let mut shown = String::with_capacity(text.len());
+    let mut at = 0;
     let mut blank = true;
-    let mut kept: Vec<Range<usize>> = Vec::new();
     for line in text.split_inclusive('\n') {
-        let at = next;
-        next += line.len();
-        while cut.peek().is_some_and(|range| range.end <= at) {
+        let start = at;
+        at += line.len();
+        while cut.peek().is_some_and(|range| range.end <= start) {
             cut.next();
         }
-        if cut.peek().is_some_and(|range| range.contains(&at)) {
+        let line = line.trim_end_matches(['\n', '\r']);
+        let is_blank = line.trim().is_empty();
+        // Keep one blank line between the sections on either side of a cut.
+        if !is_blank && cut.peek().is_some_and(|range| range.contains(&start)) {
             continue;
         }
-        let words = at..at + line.trim_end_matches(['\n', '\r']).len();
-        let is_blank = text[words.clone()].trim().is_empty();
-        if !(is_blank && blank) {
-            kept.push(words);
+        if !(blank && is_blank) {
+            shown.push_str(line);
+            shown.push('\n');
         }
         blank = is_blank;
     }
-    // No blank line at the end, and no blanks after the last words.
-    while kept
-        .last()
-        .is_some_and(|words| text[words.clone()].trim().is_empty())
-    {
-        kept.pop();
-    }
-    if let Some(last) = kept.last_mut() {
-        last.end = last.start + text[last.clone()].trim_end().len();
-    }
-    // One line end after each line kept, in place of what lay between them.
-    let mut made = spliced::Splicer::new(text);
-    let mut end = 0;
-    for (at, words) in kept.iter().enumerate() {
-        made.replace(end..words.start, if at == 0 { "" } else { "\n" });
-        end = words.end;
-    }
-    made.replace(end..text.len(), "\n");
-    made.finish()
+    shown.truncate(shown.trim_end().len());
+    shown.push('\n');
+    shown
 }
 
 /// The words under the heading `heading` (`section`), when it has any.

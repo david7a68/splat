@@ -117,7 +117,7 @@ thread_local! {
     pub(super) static SAVED_RUNS_COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub(crate) use note::toggle_reading;
+pub(crate) use note::toggle_note_source;
 
 /// Once, when the root is built.
 pub(crate) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
@@ -128,7 +128,7 @@ pub(crate) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SessionKey {
     List,
-    ReadWrite,
+    Source,
 }
 
 /// The Session page's keys: GPUI binds each row to its action (`bindings`).
@@ -139,9 +139,9 @@ const KEYS: &[kit::KeyRow<SessionKey>] = &[
         words: "Show or hide the session list",
     },
     kit::KeyRow {
-        action: SessionKey::ReadWrite,
+        action: SessionKey::Source,
         chords: &[kit::Chord::Ctrl("e")],
-        words: "Read or write the note, at the same place",
+        words: "Show or hide the session note’s Markdown source",
     },
 ];
 
@@ -155,8 +155,8 @@ pub(crate) fn bindings(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
                 Box::new(crate::gui::ToggleSessionList) as Box<dyn gpui::Action>,
                 None,
             )],
-            SessionKey::ReadWrite => vec![(
-                Box::new(crate::gui::ToggleReading) as Box<dyn gpui::Action>,
+            SessionKey::Source => vec![(
+                Box::new(crate::gui::ToggleNoteSource) as Box<dyn gpui::Action>,
                 None,
             )],
         },
@@ -277,6 +277,7 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    root.pages.sessions.note.page_visible = false;
     root.app.sessions.gv_follow_context();
     let width = page_width(root, window, cx);
     let sessions = &root.app.sessions;

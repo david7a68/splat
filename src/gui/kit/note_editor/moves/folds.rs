@@ -1,4 +1,4 @@
-//! Heading folds in Write: each view of a note asks the note's one fold owner, which the draft
+//! Each editor view asks the note's one fold owner, which the draft
 //! keeps and gives in its snapshot (`Snapshot::folds`, `splat_content_ui::note_editor::folds`),
 //! so a fold made in one view shows in every view of the note that draws its heading.
 //!
@@ -62,7 +62,6 @@ impl NoteState {
         let state = cx.entity();
         let opens = cx.entity();
         HeadingFolds {
-            continues: false,
             hidden: self.hidden_sections(snapshot, same),
             on_press: Rc::new(move |line, open, window, cx| {
                 state.update(cx, |state, cx| state.fold_press(line, open, window, cx));

@@ -1021,8 +1021,6 @@ pub struct Sessions {
     tab: Tab,
     /// The list of sessions stands beside this one, and it already gives the date.
     list_beside: bool,
-    /// The note shows as a reader. A new or current session opens for writing.
-    reading_note: bool,
     /// The event open in place in the plan.
     open_event: Option<String>,
     reveal_event: bool,
@@ -1219,7 +1217,6 @@ pub struct Sessions {
     /// write. Any later change of the note (typing, an Undo, a fresh line) or an explicit request
     /// for the keyboard ends it, so it never moves the DM's typing (`gv_take_caret_to_show`).
     caret_to_show: Option<(Uuid, splat_content_ui::note_editor::history::Place)>,
-    note_scroll_to_top: bool,
     /// The last look at the disk (`CHECK_DISK_EVERY`).
     last_check: Option<DiskLook>,
     /// When the folder was last scanned (`SCAN_EVERY`), on the frame clock.
@@ -1282,7 +1279,7 @@ pub struct Sessions {
     pub wants_continue: Option<PathBuf>,
     /// An entry to open in Lookup by its id: a planned fight's encounter.
     pub wants_lookup_id: Option<Uuid>,
-    /// Where a note link in Read goes, as the reader of its words found it: opens in Lookup.
+    /// Where a link in an embedded note goes when opened in Lookup.
     pub wants_destination: Option<crate::lookup::card::Destination>,
     /// A scene's NPC or creature, by its ID, to start a fight that nobody planned with.
     pub wants_start_fight: Option<crate::world::StartFight>,
@@ -1474,16 +1471,8 @@ impl RecordingStatus {
     }
 }
 
-fn words_to_read(body: &str, book: &Book) -> String {
-    words_to_read_spliced(body, book).0
-}
-
-/// `words_to_read`, with what its two steps replaced, in order (`spliced::Splices`).
-fn words_to_read_spliced(body: &str, book: &Book) -> (String, [super::spliced::Splices; 2]) {
-    let _ = book;
-    let (linked, links) = crate::world::with_links_recorded(body, &Default::default());
-    let (read, sections) = super::without_empty_sections_spliced(&linked);
-    (read, [super::spliced::Splices::of(links), sections])
+fn words_to_read(body: &str) -> String {
+    super::without_empty_sections(&crate::world::with_links(body, &Default::default()))
 }
 
 #[cfg(test)]
@@ -1630,7 +1619,7 @@ fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Opti
         })
 }
 
-/// Keep plan links in the file, but do not repeat fights, groups and scenes in Read. `scenes`
+/// Keep plan links in the file, but show the plan only once beside the note. `scenes`
 /// are the scenes' whole lines, as the plan model found them.
 #[cfg(test)]
 pub(super) fn compact_plan_for_reading(
@@ -1640,29 +1629,29 @@ pub(super) fn compact_plan_for_reading(
     scenes: &[&str],
     beside: bool,
 ) -> String {
-    compact_plan(body, &plan::targets(fights, groups), scenes, beside).0
+    let mut text = body.to_owned();
+    if let Some((range, summary)) = compact_plan(
+        body,
+        &super::headings(body),
+        &plan::targets(fights, groups),
+        scenes,
+        beside,
+    ) {
+        text.replace_range(range, summary.as_deref().unwrap_or_default());
+    }
+    text
 }
 
-/// The same, with the range of the summary it put in place of the plan's words (none beside
-/// the plan, or when the plan stays as it is): Read takes the summary from there. And the part
-/// of `body` it replaced, with the length it became (`spliced::Splices`).
-pub(super) fn compact_plan(
+/// The exact source range replaced by the plan summary in the note. When
+/// the plan sits beside the note, omit the heading and rows together.
+fn compact_plan(
     body: &str,
+    headings: &super::Headings,
     targets: &plan::Targets,
     scenes: &[&str],
     beside: bool,
-) -> (
-    String,
-    Option<std::ops::Range<usize>>,
-    super::spliced::Splices,
-) {
-    // The plan's heading and words, from one call: what is cut or replaced below is what was
-    // read here.
-    let headings = super::headings(body);
-    let Some(found) = headings.section(body, super::PLAN) else {
-        return (body.to_owned(), None, Default::default());
-    };
-    let plan = body[found.words.clone()].trim();
+) -> Option<(std::ops::Range<usize>, Option<String>)> {
+    let found = headings.section(body, super::PLAN)?;
     // The plan's blocks (`Headings::blocks`): a heading or a code block in it is the DM's own,
     // so the plan stays as it is.
     let mut own = false;
@@ -1681,10 +1670,11 @@ pub(super) fn compact_plan(
         .collect();
     let mut fight_count = 0;
     let mut group_rows = std::collections::HashSet::new();
+    let scene_lines: std::collections::HashSet<_> = scenes.iter().copied().collect();
     let only_planned_links = !own
         && !lines.is_empty()
         && lines.iter().all(|line| {
-            if scenes.contains(&line.trim_end()) {
+            if scene_lines.contains(line.trim_end()) {
                 return true;
             }
             let Some(link) = line
@@ -1711,7 +1701,7 @@ pub(super) fn compact_plan(
             true
         });
     if !only_planned_links {
-        return (body.to_owned(), None, Default::default());
+        return None;
     }
     let group_count = group_rows.len();
     let counts = [
@@ -1724,35 +1714,24 @@ pub(super) fn compact_plan(
     .map(|(count, one, many)| design::count(count, one, many))
     .collect::<Vec<_>>();
     let words = format!("{}, in the plan", splat_campaign::and_list(&counts));
-    // The plan's words without the blanks around them.
-    let under = &body[found.words.clone()];
-    let start = found.words.start + under.len() - under.trim_start().len();
-    let end = start + plan.len();
-    let mut reading = body.to_owned();
-    if beside {
-        reading.replace_range(found.heading.start..end, "");
-        let cut = super::spliced::Splices::of([(found.heading.start..end, 0)]);
-        return (reading, None, cut);
-    }
-    reading.replace_range(start..end, &words);
-    let cut = super::spliced::Splices::of([(start..end, words.len())]);
-    (reading, Some(start..start + words.len()), cut)
+    Some(if beside {
+        (found.heading.start..found.words.end, None)
+    } else {
+        (found.words, Some(words))
+    })
 }
 
 /// Whether `body` has written words (`Headings::blocks`): a code block, or a line of words that
 /// is not blank and not a lone list mark or rule. A heading is not.
-fn has_written_text(body: &str) -> bool {
-    let found = super::headings(body);
-    found
-        .blocks(body, 0..body.len())
-        .any(|block| match block.kind {
-            super::Kind::Words(line) => {
-                let line = line.trim();
-                !line.is_empty() && !matches!(line, "-" | "*" | "---")
-            }
-            super::Kind::Code { .. } => true,
-            super::Kind::Heading => false,
-        })
+fn has_written_text(body: &str, found: &super::Headings, range: std::ops::Range<usize>) -> bool {
+    found.blocks(body, range).any(|block| match block.kind {
+        super::Kind::Words(line) => {
+            let line = line.trim();
+            !line.is_empty() && !matches!(line, "-" | "*" | "---")
+        }
+        super::Kind::Code { .. } => true,
+        super::Kind::Heading => false,
+    })
 }
 
 /// A session that is not tonight's: the session being played is dated before today, or the open
@@ -2637,7 +2616,7 @@ impl Sessions {
         if self.folder_read.scan(&folder, std::time::SystemTime::now()) {
             self.take_folder_read();
         }
-        // Read's prepared words and the Last time recap follow the folder at every scan: a
+        // The note previews and the Last time recap follow the folder at every scan: a
         // note's words can change outside Splat with its row the same.
         self.last_time = None;
         self.carries.scanned();
@@ -2662,7 +2641,7 @@ impl Sessions {
         self.timeline_links = None;
         let notes = self.folder_read.notes().to_vec();
         // A new, renamed or removed note: the campaign's content holds session notes too,
-        // so Lookup and Read's links find it. A new number or title too: Lookup and World
+        // so Lookup and the note's links find it. A new number or title too: Lookup and World
         // name a session by its label (round 28 FC8).
         let place = |notes: &[Note]| -> Vec<(Uuid, PathBuf, String)> {
             notes
@@ -2870,7 +2849,6 @@ impl Sessions {
         }
         self.selected = session;
         self.caret_to_show = None;
-        self.note_scroll_to_top = true;
         self.draft = session
             .and_then(|id| self.notes.iter().find(|note| note.id == id))
             .and_then(|note| self.rewards.open(note).ok())
@@ -2878,7 +2856,6 @@ impl Sessions {
         self.reading = None;
         self.open_event = None;
         self.fight = None;
-        self.reading_note = session != self.current();
         if self.notice().is_some_and(|notice| notice.session.is_none()) {
             self.end_notice();
         }
@@ -5074,10 +5051,7 @@ impl Sessions {
     }
 
     pub fn return_focus_to_note(&mut self) {
-        let in_page_editor = self.on_page
-            && !self.reading_note
-            && self.tab != Tab::Recordings
-            && self.note_had_focus;
+        let in_page_editor = self.on_page && self.tab != Tab::Recordings && self.note_had_focus;
         self.refocus_note = self.notes_open || in_page_editor;
     }
 
@@ -5164,25 +5138,10 @@ impl Sessions {
         }
     }
 
-    fn note_body(&self) -> String {
-        let Some(draft) = &self.draft else {
-            return String::new();
-        };
-        let note = self
-            .selected
-            .and_then(|id| self.notes.iter().find(|note| note.id == id));
-        note.map_or_else(
-            || draft.body.as_str().to_owned(),
-            |note| without_own_heading(&draft.body, note),
-        )
-    }
-
     /// Show the note, ready for words.
     fn write_in_note(&mut self) {
         self.tab = Tab::Note;
-        self.reading_note = false;
         self.caret_to_show = None;
-        self.note_scroll_to_top = true;
     }
 
     /// A run closed, so what was read of any fight may be out of date.
@@ -5342,8 +5301,7 @@ impl Sessions {
                     title: note.label(),
                     detail: format!("Session note · {}", note.date),
                     // Search shows found lines as they read: a travel check's mark is no word.
-                    text: words_to_read(&crate::timeline::checks::without_marks(&body), book)
-                        .into(),
+                    text: words_to_read(&crate::timeline::checks::without_marks(body)).into(),
                     place: WrittenIn::Session(note.id),
                 })
             })
@@ -5400,7 +5358,7 @@ impl Sessions {
                 };
                 let source = self.carry_source(note, plan, book);
                 let what_happened =
-                    recap_preview(&without_own_heading(body, note), || match &source {
+                    recap_preview(without_own_heading(body, note), || match &source {
                         Some(Ok(source)) if source.id == note.id => {
                             source.processed().map(str::to_owned)
                         }
@@ -5557,7 +5515,7 @@ impl Sessions {
         }
         self.kept_lines(frame, book, &mut messages);
         let today = self.today();
-        let writing = self.tab != Tab::Recordings && !self.reading_note;
+        let writing = self.tab != Tab::Recordings;
         if writing
             && !self.confirm_record
             && self.gv_list_playing() == self.selected
@@ -7721,7 +7679,7 @@ mod tests {
         let template = "# Session 1: The Road\n\n2026-01-01, Emberfall\n\n## Recap of last time\n\nWe won.\n\n\
                         ## Plan for tonight\n\n- [ ] Meet [[Hobb]]\n\n## What happened\n\n## Open threads\n\n\
                         - [ ] The miller Hobb told the party about the toll.\n";
-        // The Last time line reads the note without its own title and date, as Read does.
+        // The Last time line reads the note without its own title and date, as the editor does.
         let note = Note {
             id: uuid::Uuid::nil(),
             number: 1,
@@ -7730,7 +7688,7 @@ mod tests {
             path: PathBuf::from("Session 1.md"),
             also: Vec::new(),
         };
-        let preview = |text: &str| recap_preview(&without_own_heading(text, &note), none);
+        let preview = |text: &str| recap_preview(without_own_heading(text, &note), none);
         assert_eq!(
             preview(template).as_deref(),
             Some("The miller Hobb told the party about the toll.")
@@ -7772,7 +7730,12 @@ mod tests {
         assert!(tab.contains("2 fights, in the plan"));
         assert!(!tab.contains("at left"));
         let empty = source.replace("We crossed the bridge.", "");
-        assert!(!has_written_text(&read_plan(&empty, &fights, &[], true)));
+        let read = read_plan(&empty, &fights, &[], true);
+        assert!(!has_written_text(
+            &read,
+            &super::super::headings(&read),
+            0..read.len()
+        ));
         let repeated = format!(
             "## Recap of last time\n\n- [[Bridge Ambush]]\n- [[Bridge Ambush]]\n\n{source}"
         );
@@ -7842,7 +7805,7 @@ mod tests {
         let id = book.add(Kind::LongRest, None);
         book.events_mut()[0].title = "Rest at the mill".into();
         let source = format!("A [[Bridge Ambush]] before [[Timeline#^{id}|Old name]].");
-        let rendered = words_to_read(&source, &book);
+        let rendered = words_to_read(&source);
         assert!(rendered.contains("[Bridge Ambush](<splat-note:Bridge Ambush>)"));
         assert!(rendered.contains(&format!("[Old name](<splat-note:Timeline#^{id}>)")));
     }

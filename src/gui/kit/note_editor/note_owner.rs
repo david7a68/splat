@@ -98,6 +98,14 @@ enum TypingStep<'a> {
     Take,
 }
 
+/// A moved caret needs to be in view. A visible caret stays on its line
+/// when the heights of the blocks above it change on a mode switch.
+#[derive(Clone, Copy)]
+pub(super) enum Reveal {
+    Nearest,
+    Keep(gpui::Pixels),
+}
+
 pub(super) struct Note {
     model: NoteModel,
     /// What the text area did that the model has not taken yet (`Typing`).
@@ -118,8 +126,8 @@ pub(super) struct Note {
     rules: Rc<Vec<usize>>,
     /// The whole note, for the Reader: made again only when the words change.
     words: SharedString,
-    /// The selection changed: the next layout brings the caret's line into view.
-    reveal: bool,
+    /// Where the next layout puts the caret's line.
+    reveal: Option<Reveal>,
     /// The DM's edits the model handed over, oldest first, not yet sent to the draft.
     edits: Vec<Edit>,
     /// Told when a move of the DM's moved the caret (`NoteEditor::on_move`).
@@ -149,7 +157,7 @@ impl Note {
             prose: Type::Prose,
             rules: Rc::default(),
             words: SharedString::default(),
-            reveal: false,
+            reveal: None,
             edits: Vec::new(),
             on_move: None,
         }
@@ -193,12 +201,16 @@ impl Note {
         self.words.clone()
     }
 
-    pub(super) fn reveal(&self) -> bool {
+    pub(super) fn reveal(&self) -> Option<Reveal> {
         self.reveal
     }
 
+    pub(super) fn keep_at(&mut self, top: gpui::Pixels) {
+        self.reveal.get_or_insert(Reveal::Keep(top));
+    }
+
     pub(super) fn revealed(&mut self) {
-        self.reveal = false;
+        self.reveal = None;
     }
 
     /// Whether the input method has marked text in the text area (a composition).
@@ -217,16 +229,16 @@ impl Note {
         cx: &mut Context<NoteState>,
     ) {
         if self.typing(TypingStep::Reported(event), window, cx)
-            && self.model.active_cell().is_some()
             && let Some((_, last)) = event.edits().last()
             && let (text, _) = self.view_of(cx)
             && *last == text.as_ref()
             && self
                 .model
-                .view()
+                .display()
                 .is_some_and(|view| view.text != text.as_ref())
         {
-            // The model escaped a pipe. Publish the new input offsets before the next edit.
+            // Closing a span can hide marks just typed. A cell can escape a pipe.
+            // Publish the new offsets before the next input uses them.
             self.sync(None, window, cx);
         }
     }
@@ -343,14 +355,14 @@ impl Note {
         cx: &mut Context<NoteState>,
     ) -> bool {
         let taken = self.program(window, cx, |model| {
-            let Some(view) = model.view() else {
+            let Some(view) = model.display() else {
                 return Taken::Same;
             };
             let range = view.selection.range();
             let end = range.start + words.len();
             let mut text = view.text.to_owned();
             text.replace_range(range.clone(), words);
-            model.take_view(&text, ViewSelection::of(end..end, false), Some(range))
+            model.take_display(&text, ViewSelection::of(end..end, false), Some(range))
         });
         let Taken::Edited(mut edit) = taken else {
             return false;
@@ -399,7 +411,7 @@ impl Note {
             cx.notify();
         }
         if self.model.selection() != selection {
-            self.reveal = true;
+            self.reveal = Some(Reveal::Nearest);
             cx.notify();
         }
         self.sync(pointer, window, cx);
@@ -493,7 +505,7 @@ impl Note {
                 let (text, _) = self.view_of(cx);
                 let same = self
                     .model
-                    .view()
+                    .display()
                     .is_none_or(|view| view.text == text.as_ref());
                 (state, same)
             }
@@ -539,7 +551,7 @@ impl Note {
         let (text, selection) = self.view_of(cx);
         let same = self
             .model
-            .view()
+            .display()
             .is_none_or(|view| view.text == text.as_ref());
         let replaced = if same {
             None
@@ -549,7 +561,7 @@ impl Note {
         // The input method cleared the marked letters. Its view now lacks the selection
         // they covered. Restore it before any further take can read that as a deletion.
         if let Some(range) = &replaced
-            && let Some(view) = self.model.view()
+            && let Some(view) = self.model.display()
             && let Some(prefix) = view.text.get(..range.start)
             && let Some(suffix) = view.text.get(range.end..)
             && text.strip_prefix(prefix) == Some(suffix)
@@ -566,7 +578,7 @@ impl Note {
     /// The whole seat when the words around the marked letters are not the model's.
     fn began(&self, marked: Range<usize>, cx: &mut Context<NoteState>) -> Stamped<Range<usize>> {
         let (text, _) = self.view_of(cx);
-        let old = self.model.view().map_or("", |view| view.text);
+        let old = self.model.display().map_or("", |view| view.text);
         let (start, end) = (
             byte_of_unit(&text, marked.start),
             byte_of_unit(&text, marked.end),
@@ -593,7 +605,7 @@ impl Note {
         replaced: Option<Range<usize>>,
         cx: &mut Context<NoteState>,
     ) {
-        if let Taken::Edited(edit) = self.model.take_view(text, selection, replaced) {
+        if let Taken::Edited(edit) = self.model.take_display(text, selection, replaced) {
             // The text area holds the model's words now; their styles follow in `sync`.
             self.seated = self.model.seat().map(|seat| (seat, self.model.revision()));
             self.words = SharedString::from(self.model.source().to_owned());
@@ -605,7 +617,7 @@ impl Note {
     /// The one path that writes the text area: what the model says it must show, written only
     /// where the text area differs. New words go in through `show_text`.
     fn sync(&mut self, pointer: Option<Hit>, window: &mut Window, cx: &mut Context<NoteState>) {
-        let Some(view) = self.model.view() else {
+        let Some(view) = self.model.display() else {
             return;
         };
         let empty = self.model.source().is_empty();
@@ -621,15 +633,14 @@ impl Note {
         }
         let (text, selection) = self.view_of(cx);
         let key = self.model.seat().map(|seat| (seat, self.model.revision()));
-        let shown = SharedString::from(view.text.to_owned());
         let reseat = text.as_ref() != view.text || self.seated != key;
         let wanted = view.selection;
         if reseat {
-            self.show_text(shown, window, cx);
+            self.show_text(SharedString::from(view.text.to_owned()), window, cx);
             self.seated = key;
-        } else if shown != self.styled {
+        } else if text != self.styled {
             // The DM's typing changed the text area's words: their styles follow.
-            self.restyle(shown, cx);
+            self.restyle(text, cx);
         }
         // Two clicks can have the same byte on opposite sides of a wrap.
         // Only the head the pointer actually hit can inherit that side.
@@ -664,7 +675,20 @@ impl Note {
     /// Style the open words in their Markdown context.
     fn restyle(&mut self, text: SharedString, cx: &mut Context<NoteState>) {
         let (source, start) = self.model.style_source();
-        let style = crate::gui::kit::markdown_source::style_from(source, start);
+        let mut style = crate::gui::kit::markdown_source::style_from(source, start);
+        if let Some(map) = self.model.projection() {
+            let project = |range: &mut Range<usize>| {
+                *range = map.shown(range.start)..map.shown(range.end);
+                range.start < range.end
+            };
+            style
+                .decorations
+                .retain_mut(|decoration| project(&mut decoration.range));
+            style.skip_spelling.retain_mut(project);
+            for rule in &mut style.rules {
+                *rule = map.shown(*rule);
+            }
+        }
         self.skip_spelling = style.skip_spelling;
         self.styled = text;
         self.prose = style.prose;

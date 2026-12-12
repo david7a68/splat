@@ -115,10 +115,10 @@ pub struct Ledger {
 
 /// The saved encounter note, separate from a run's own state. Load and Save both publish
 /// this with the template. A selection never reads a file or opens an editor.
-#[derive(Default)]
 pub struct Preview {
+    pub file: crate::lookup::NoteFile,
     pub roster: Vec<(u64, Participant)>,
-    pub notes: String,
+    pub notes: Arc<str>,
     pub loot: Vec<String>,
 }
 
@@ -188,15 +188,17 @@ impl Preview {
             }
         }
         Self {
+            file: crate::lookup::NoteFile::of(entry),
             roster,
-            notes,
+            notes: notes.trim_end().into(),
             loot,
         }
     }
 
     pub(super) fn group(group: &crate::encounter_run::RunGroup) -> Self {
         Self {
-            notes: group.notes.clone(),
+            file: crate::lookup::NoteFile::new(group.id, &group.path),
+            notes: group.notes.trim_end().into(),
             roster: group
                 .members
                 .iter()
@@ -1137,6 +1139,31 @@ pub struct EditorView {
     pub reading: bool,
 }
 
+/// A note belongs to a draft, including while a removed group's Undo holds it.
+/// The file id stays the same across a reload. The draft owner changes.
+pub struct NoteField {
+    pub owner: Uuid,
+    pub watch: KeyWatch,
+    pub file: crate::lookup::NoteFile,
+    pub snapshot: splat_content_ui::note_editor::history::Snapshot,
+}
+
+impl NoteField {
+    pub(super) fn new(
+        owner: &results_key::ResultsKey,
+        id: Uuid,
+        path: &str,
+        body: &NoteBody,
+    ) -> Self {
+        Self {
+            owner: owner.id(),
+            watch: owner.watch(),
+            file: crate::lookup::NoteFile::new(id, path),
+            snapshot: body.snapshot(),
+        }
+    }
+}
+
 /// The roster column, as data.
 pub struct RosterView {
     pub count: usize,
@@ -1151,7 +1178,7 @@ pub struct RosterView {
     pub sync: Option<SyncView>,
     pub repeatable: bool,
     pub loot: LootView,
-    pub notes: String,
+    pub notes: NoteField,
 }
 
 /// A roster row's menu choice that copies a package creature into the campaign to change it.
@@ -1721,11 +1748,11 @@ impl Encounters {
                 owned: draft.loot_owned,
                 lines: draft.loot.clone(),
             },
-            notes: draft.body.to_string(),
+            notes: NoteField::new(&draft.results_key, draft.id, &draft.path, &draft.body),
         })
     }
 
-    /// Change the open encounter draft (its name, notes, options, a row's fields), then keep
+    /// Change the open encounter draft (its name, options, a row's fields), then keep
     /// its sides whole.
     pub fn edit_draft(&mut self, edit: impl FnOnce(&mut DraftEdit<'_>)) {
         if let Some(draft) = self.draft.as_mut() {
@@ -2095,9 +2122,6 @@ pub struct DraftEdit<'a>(&'a mut Draft);
 impl DraftEdit<'_> {
     pub fn name(&mut self, words: &str) {
         self.0.name = words.to_owned();
-    }
-    pub fn notes(&mut self, words: &str) {
-        self.0.body = words.to_owned().into();
     }
     pub fn toggle_sync(&mut self) {
         self.0.setup.combat_sync ^= true;

@@ -460,6 +460,8 @@ pub(crate) struct Embed {
 /// What an embed draws.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Embedded {
+    /// A compact plan in a session. The count belongs to the page.
+    Summary(gpui::SharedString),
     /// The note's words, or its heading's, under `From` and a link to the note.
     Note {
         /// The embedded note's file: its words' links resolve from it.
@@ -613,6 +615,9 @@ pub(crate) enum Source {
     Tracked,
     /// The ranges, and every source line keeps its line (`Markdown::written`).
     Written,
+    /// The editor's formatted view. Lines keep their source positions and
+    /// callouts can fold, as in a read-only document.
+    Visual,
 }
 
 impl Source {
@@ -621,7 +626,7 @@ impl Source {
     }
 
     fn written(self) -> bool {
-        self == Source::Written
+        matches!(self, Source::Written | Source::Visual)
     }
 }
 
@@ -643,16 +648,18 @@ pub(crate) struct Inputs<'a> {
     /// such heading is a [`Block::Section`] in the reader's look (`Markdown::sections`).
     pub sections: Option<Sections>,
     /// How the reader holds each foldable callout, by its key (`as_written` for none held
-    /// another way). Write draws every callout whole.
+    /// another way). Source view draws every callout whole.
     pub folds: &'a dyn Fn(FoldKey) -> FoldState,
     /// Each heading of the note's own words (outside quotes, lists, footnotes and comments)
     /// that has words under it draws a fold control (`FoldOf::Heading`): when the reader enables heading
     /// folds (`Markdown::heading_folds`).
-    pub fold_headings: FoldHeadings,
+    pub fold_headings: bool,
     /// The notes shown around this document's embeds, the outermost first and this document
     /// last (`lookup::embed::shown`): a paragraph that is only an embed of a note draws the
     /// note's words. None: every embed is a link.
     pub embeds: Option<&'a [uuid::Uuid]>,
+    /// In the formatted editor, the whole source ranges the page presents another way.
+    pub previews: &'a [super::Preview],
 }
 
 impl Inputs<'_> {
@@ -666,8 +673,9 @@ impl Inputs<'_> {
             managed: None,
             sections: None,
             folds: &as_written,
-            fold_headings: FoldHeadings::Off,
+            fold_headings: false,
             embeds: None,
+            previews: &[],
             source,
         }
     }
@@ -717,16 +725,6 @@ fn heading_marker(parsed: &str, line: &Range<usize>) -> Range<usize> {
     }
     let under = words.rfind('\n').map_or(0, |at| at + 1);
     line.start + under..line.end
-}
-
-/// A session's text can end just before an embed or the plan summary.
-/// That next part counts as content under the last heading.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum FoldHeadings {
-    #[default]
-    Off,
-    Document,
-    BeforeInset,
 }
 
 /// The headings that fold (`Inputs::fold_headings`), read in the parse's one walk: each heading
@@ -866,9 +864,10 @@ fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size:
     let heading = target.heading.take();
     let fold = target.fold.take();
     let line = blocks
-        .written
+        .source
+        .written()
         .then(|| heading.map_or(Type::Prose, |(role, _)| role).line_px());
-    if words.is_empty() && !(blocks.written && span.is_some()) {
+    if words.is_empty() && !(blocks.source.written() && span.is_some()) {
         return;
     }
     let mut links = std::mem::take(&mut target.links);
@@ -896,9 +895,8 @@ fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size:
         words.line = words.line.max(XL);
     }
     if let Some((caret, id)) = block_id(&words, &links) {
-        // A `[[Note#^id]]` jump lands here, as on a heading. Read leaves the id out; Write
-        // draws it as written.
-        if !blocks.written {
+        // A `[[Note#^id]]` jump lands here, as on a heading. Only source view shows the id.
+        if blocks.source != Source::Written {
             let len = words.text[..caret].trim_end().len();
             shorten(&mut words, &mut links, len);
         }
@@ -915,7 +913,7 @@ fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size:
             depth: target.depth,
             after: S,
             size,
-            section_rule: blocks.written && heading.is_some_and(|(_, rule)| rule),
+            section_rule: blocks.source.written() && heading.is_some_and(|(_, rule)| rule),
             fold,
         })),
         span,
@@ -1180,8 +1178,8 @@ impl<'a> Iterator for ReaderEvents<'a, '_> {
 /// (`Warning · Bridge out`). A foldable one's caret is its fold control (`FoldMark`), drawn
 /// beside the words. The kind maps to the marker's bytes and the title to its own. A comment in
 /// the line (`comments`, the note's one answer) is left out as the Reader leaves it out
-/// everywhere: Read draws none of its words, and Write draws its mark in its place; a line whose
-/// marker is in a comment draws nothing, and then it is false.
+/// everywhere. The source view shows a mark for a comment. If a comment hides the callout
+/// marker, there is no title and the function returns false.
 fn callout_title(
     words: &mut Words,
     found: &callout::Callout,
@@ -1217,8 +1215,8 @@ fn callout_title(
             .map(|piece| &parsed[piece.clone()])
             .collect::<String>()
     });
-    if blocks.written {
-        // Write draws the line as written, its marker faint as markup is: each drawn letter is
+    if blocks.source == Source::Written {
+        // The source view draws the line with a faint marker. Each drawn letter is
         // its own source byte, as the Markdown keys' guard reads the words; a comment draws its
         // mark at its start, as the Reader's comments do (`Uncommented`).
         let end = found
@@ -1280,8 +1278,8 @@ fn outside(range: Range<usize>, comments: &[Range<usize>]) -> impl Iterator<Item
 }
 
 /// The Reader's events with Obsidian's comments (`note_editor::comments`) taken out: a word in
-/// a comment draws nothing. In Read every event wholly inside a comment is left out, so a
-/// comment over whole blocks draws none of them. In Write (`Source::Written`) every source line
+/// a comment draws nothing. The reader skips every event wholly inside a comment, so a
+/// comment over whole blocks draws none of them. In the editor every source line
 /// keeps its line: only the comment's words go, and its start draws the folded comment's mark,
 /// as an HTML comment's does.
 struct Uncommented<'a, 'c, I> {
@@ -1484,6 +1482,68 @@ impl Parsed {
         }
     }
 
+    /// Merge the page's previews with the blocks in one walk before measuring
+    /// rows or collecting controls. The parse still sees the entire file, so a
+    /// reference definition and all positions outside a preview stay intact.
+    fn previews(self, items: &[super::Preview], spans: &mut Spans) -> Self {
+        use super::PreviewContent;
+        if items.is_empty() {
+            return self;
+        }
+        let Some(sources) = self.source else {
+            return self;
+        };
+        let mut out = Self::new(true);
+        let mut pending = items.iter().peekable();
+        let mut covered = 0;
+        for ((block, source), line) in self.blocks.into_iter().zip(sources).zip(self.lines) {
+            // Quote boundaries are structural. Keeping them balanced also
+            // keeps the indentation of the first row after a preview.
+            let Some(start) = line else {
+                out.push(block, source, line);
+                continue;
+            };
+            if start < covered {
+                continue;
+            }
+            while pending.next_if(|item| item.range.end <= start).is_some() {}
+            let Some(item) = pending.next_if(|item| item.range.contains(&start)) else {
+                out.push(block, source, line);
+                continue;
+            };
+            covered = item.range.end;
+            let shown = match &item.content {
+                PreviewContent::Hidden => continue,
+                PreviewContent::Warning(words) => Embedded::Fault(words.to_string()),
+                PreviewContent::Summary(words) => Embedded::Summary(words.clone()),
+                PreviewContent::Embed { file, label, words } => Embedded::Note {
+                    file: file.clone(),
+                    label: label.to_string(),
+                    words: words.clone(),
+                },
+            };
+            // The embed takes the place of its original link, including its
+            // control. The preview's own words are never mapped onto that link.
+            let at = SourceByte(start);
+            let end = SourceByte(covered);
+            spans.0.insert(at, end);
+            out.push(
+                Block::Embed(Box::new(Embed {
+                    control: Control(at),
+                    shown,
+                })),
+                Some(BlockSource {
+                    range: at..end,
+                    line_count: 1,
+                    rows: Vec::new(),
+                    lines: vec![at],
+                }),
+                line,
+            );
+        }
+        out
+    }
+
     fn rows(self) -> PreparedBlocks {
         let rows = rows::rows(&self.blocks, &self.lines, self.source.as_deref());
         PreparedBlocks {
@@ -1504,7 +1564,7 @@ struct Blocks {
     controls: Controls,
     offsets: Option<Map>,
     lines: Lines,
-    written: bool,
+    source: Source,
 }
 
 impl Blocks {
@@ -1520,7 +1580,8 @@ impl Blocks {
     fn quote(&mut self, block: Block, at: Range<usize>) {
         let opening = matches!(block, Block::QuoteStart);
         let anchor = self
-            .written
+            .source
+            .written()
             .then(|| self.mapped_lines(at))
             .flatten()
             .map(|(lines, _)| {
@@ -1659,7 +1720,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         prepared: Parsed::new(inputs.source.tracked()),
         offsets,
         lines: Lines::new(markdown),
-        written: inputs.source.written(),
+        source: inputs.source,
     };
     let mark_look = Look::plain(prose, c.muted);
     // A managed block's end: the events inside it draw nothing of their own.
@@ -1704,7 +1765,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             });
         // Even a closed callout or managed quote has an end event.
         // Count it before skipping its contents or later headings look quoted.
-        if inputs.fold_headings != FoldHeadings::Off {
+        if inputs.fold_headings {
             sections.event(
                 &event,
                 &range,
@@ -1834,7 +1895,8 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             Event::Start(Tag::Paragraph)
                 if lists.is_empty()
                     && quote_depth == 0
-                    && !inputs.source.written()
+                    && inputs.source != Source::Written
+                    && !commented(&comments, range.start)
                     && let Some(embed) = embedded(&parsed[range.clone()], inputs) =>
             {
                 paragraph(&mut blocks, &mut words, &mut target, size);
@@ -1962,7 +2024,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             Event::Start(Tag::Table(ref alignments)) => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
                 // A folded comment can cover the entire table except its final newline.
-                // Write keeps the source lines through `fill_source_lines`.
+                // The editor keeps source lines through `fill_source_lines`.
                 if !comments.is_empty()
                     && outside(range.clone(), &comments).all(|part| parsed[part].trim().is_empty())
                 {
@@ -2302,10 +2364,11 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         &comments,
                     );
                     let line_end = range.start + found.line_end;
-                    // A foldable callout (`-` or `+`) in Read: the DM opens and closes it by its
-                    // fold control, which is its marker's bytes. Write draws it whole.
-                    let foldable =
-                        found.fold != callout::Fold::None && !inputs.source.written() && drawn;
+                    // The source editor and the Markdown keys' guard read all the words.
+                    // Only a formatted view folds a callout.
+                    let foldable = found.fold != callout::Fold::None
+                        && inputs.source != Source::Written
+                        && drawn;
                     let marker = range.start + found.marker.start..range.start + found.marker.end;
                     let state = match fold_key.filter(|_| foldable) {
                         Some(key) => (inputs.folds)(key),
@@ -2526,13 +2589,12 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     }
     figures_block(&mut blocks, &mut figures, &words, target.span.clone());
     paragraph(&mut blocks, &mut words, &mut target, size);
-    if inputs.fold_headings == FoldHeadings::BeforeInset {
-        sections.words();
-    }
     sections.end(markdown.len(), parsed, &mut blocks);
-    let spans = Spans(blocks.controls.0);
+    let mut spans = Spans(blocks.controls.0);
     let mut prepared = if inputs.source.written() {
-        fill_source_lines(blocks.prepared, markdown, &blocks.lines, inputs.managed).rows()
+        fill_source_lines(blocks.prepared, markdown, &blocks.lines, inputs.managed)
+            .previews(inputs.previews, &mut spans)
+            .rows()
     } else {
         blocks.prepared.rows()
     };
@@ -2610,6 +2672,16 @@ fn fill_source_lines(
             }
             fill(first, &mut covered, &mut filled);
             covered = covered.max(first + source.line_count);
+            // The lines of a closed callout belong to its fold, not to blank
+            // rows that would otherwise fill the gap before the next block.
+            if let Block::Paragraph(paragraph) = &block
+                && let Some(fold) = &paragraph.fold
+                && matches!(fold.key, FoldOf::Callout(_))
+                && !fold.open
+                && !fold.body.is_empty()
+            {
+                covered = covered.max(lines.line(SourceByte(fold.body.end - 1)) + 1);
+            }
         }
         filled.push(block, source, start);
     }
@@ -2756,6 +2828,7 @@ mod tests {
                 Block::Table(_) => "table".to_owned(),
                 Block::Fields(_) => "fields".to_owned(),
                 Block::Embed(embed) => match &embed.shown {
+                    Embedded::Summary(words) => format!("summary {words}"),
                     Embedded::Note { label, words, .. } => format!("embed {label}: {words}"),
                     Embedded::Fault(words) => format!("embed fault: {words}"),
                 },
@@ -2834,8 +2907,8 @@ mod tests {
             assert_eq!(leaf.line_count, original.lines().count());
         }
         // A callout (`note_editor::callout`) draws its title line in place of its marker; a
-        // folded one shows only its title in Read, after its fold control (its marker's bytes),
-        // until the reader holds it open. Write draws all its words, the marker as written.
+        // closed one shows only its title and its fold control until the reader opens it.
+        // The source view draws all its words, with the marker as written.
         let callouts = "> [!warning] Bridge out\n> The ford is deep.\n\n> [!tip]-\n> Hidden words.\n\n> > [!NOTE]\n> > Inner.\n";
         let read = tracked(callouts, false);
         assert_eq!(
@@ -2937,15 +3010,59 @@ mod tests {
         let written = tracked(callouts, true);
         assert!(
             kinds(&written.blocks).contains(&"[!tip]-\nHidden words.".to_owned()),
-            "Write draws a folded callout whole: {:?}",
+            "Source shows a folded callout whole: {:?}",
             kinds(&written.blocks)
         );
         assert!(
             folds(&written.blocks).is_empty(),
-            "Write has no fold control"
+            "Source has no fold control"
         );
-        // A block id (` ^id`) is a landing for `[[Note#^id]]`, as a heading is: Read leaves
-        // the id out, Write draws it as written.
+        // An editable document keeps its source positions while drawing a closed callout.
+        // No blank filler row should stand in for its body.
+        let visual = prepare(callouts, &Inputs::reader(Source::Visual));
+        let [closed] = folds(&visual.blocks).try_into().unwrap();
+        assert_eq!(closed.body, fold.body);
+        assert!(kinds(&visual.blocks).contains(&"Tip".to_owned()));
+        assert!(visual.rows.iter().all(|row| {
+            row.source
+                .as_ref()
+                .is_none_or(|range| !fold.body.contains(&range.start))
+        }));
+        let sample = "# Title\n\n## Plan\n\n- one\n- two\n\nKeep **these** words.";
+        let plan = sample.find("## Plan").unwrap();
+        let keep = sample.find("Keep").unwrap();
+        let previews = [
+            super::super::Preview {
+                range: 0..plan,
+                content: super::super::PreviewContent::Hidden,
+            },
+            super::super::Preview {
+                range: plan..keep,
+                content: super::super::PreviewContent::Summary("Two scenes".into()),
+            },
+        ];
+        let visual = prepare(
+            sample,
+            &Inputs {
+                previews: &previews,
+                ..Inputs::reader(Source::Visual)
+            },
+        );
+        assert_eq!(
+            kinds(&visual.blocks),
+            ["summary Two scenes", "Keep these words."]
+        );
+        let rest = paragraphs(&visual.blocks).next().unwrap();
+        assert_eq!(
+            rest.words
+                .source
+                .as_ref()
+                .unwrap()
+                .at(ShownByte("Keep ".len()), false),
+            Some(source::SourceByte(sample.find("these").unwrap())),
+            "a preview leaves the following paragraph at its own bytes",
+        );
+        // A block id (` ^id`) is a landing for `[[Note#^id]]`. Only source view shows the id.
         let marked = "The ford is deep. ^ford-1\n\n- Bring rope ^rope\n\nNo id^here.\n";
         assert_eq!(
             kinds(&tracked(marked, false).blocks),
@@ -2984,18 +3101,22 @@ mod tests {
             ["the ford ^ford", "the ford"],
             "each link keeps its own whole words"
         );
-        // Obsidian's `%%` comments (`note_editor::comments`): Read draws none of their words,
-        // nor the blocks inside one; Write keeps each line and folds the comment to its mark.
+        // The reader hides Obsidian's `%%` comments and the blocks inside them.
+        // The editor keeps each line and draws a mark for the comment.
         let commented =
             "Seen %% hidden %% seen.\n\n%%\nA hidden block.\n\n# Hidden head\n%%\n\nAfter.\n";
         let drawn = kinds(&tracked(commented, false).blocks);
-        assert_eq!(drawn, ["Seen  seen.", "After."], "Read hides comments");
+        assert_eq!(
+            drawn,
+            ["Seen  seen.", "After."],
+            "The reader hides comments"
+        );
         let written = kinds(&tracked(commented, true).blocks).join("|");
         assert!(
             written.contains(&format!("Seen {COMMENT_MARK} seen."))
                 && !written.contains("hidden")
                 && written.contains("After."),
-            "Write folds comments to their mark: {written:?}"
+            "The editor folds comments to their mark: {written:?}"
         );
         // Each drawn paragraph keeps its source lines' count, and the caret after a folded
         // comment maps to the byte after the comment.
@@ -3030,7 +3151,7 @@ mod tests {
             Some(source::SourceByte(commented.find("%%").unwrap())),
             "the mark is at the comment's start"
         );
-        // A comment in a callout's title is the same comment: Read leaves it out, Write draws
+        // A comment in a callout title follows the same rule. Source view draws
         // its mark (the one answer, `comments`, not the title's raw words).
         let titled = "> [!warning] Bridge %% secret %% out\n> The ford is deep.\n";
         assert_eq!(
@@ -3374,6 +3495,27 @@ mod tests {
             kinds(&blocks).join(" | ")
         };
         let top = [looped];
+        let editor = |text: &str, source| {
+            kinds(
+                &prepare(
+                    text,
+                    &Inputs {
+                        index: Some(&index),
+                        embeds: Some(&top),
+                        ..Inputs::reader(source)
+                    },
+                )
+                .blocks,
+            )
+        };
+        let ferry = "![[Ferry]]";
+        assert_eq!(editor(ferry, Source::Visual), [embeds(ferry, Some(&top))]);
+        assert!(!editor(ferry, Source::Written)[0].starts_with("embed "));
+        let hidden = editor("%%\n\n![[Ferry]]\n\n%%", Source::Visual).join("|");
+        assert!(
+            !hidden.contains("embed"),
+            "a commented embed stays hidden: {hidden}"
+        );
         assert_eq!(
             embeds("![[Ferry]]", Some(&top)),
             "embed Ferry: The ferry crosses at dawn.\n\n## Guards\n\nTwo guards."
@@ -3600,7 +3742,7 @@ mod tests {
             assert_eq!(rows[2][0], "a", "{how}: {rows:?}");
             assert!(!rows[2].concat().contains('b'), "{how}: {rows:?}");
         }
-        // A folded table leaves its comment mark in Write, without empty cell rules.
+        // A folded table leaves its comment mark in the editor, without empty cell rules.
         let folded = "%%\n| A | B |\n|---|---|\n| 1 | 2 |\n%%\n\n| X | Y |\n|---|---|\n| 3 | 4 |\n";
         for (blocks, how) in [
             (indexed(folded), "read"),

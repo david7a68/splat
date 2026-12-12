@@ -179,7 +179,7 @@ impl Sessions {
     }
 
     /// Where each note's id is in the notes, made once per change of them.
-    fn note_places(&mut self) -> &std::collections::HashMap<Uuid, usize> {
+    pub(super) fn note_places(&mut self) -> &std::collections::HashMap<Uuid, usize> {
         let notes = &self.notes;
         self.ids.get_or(notes.revision(), || {
             #[cfg(any(test, feature = "test-support"))]
@@ -537,13 +537,8 @@ impl Sessions {
         Some((body.headings(), body.word_count()))
     }
 
-    pub fn gv_reading_note(&self) -> bool {
-        self.reading_note
-    }
-
-    /// Write, with the caret at byte `at` of the whole note, shown once by the page's editor
-    /// (`gv_take_caret_to_show`): the place the DM read last.
-    pub fn gv_show_in_write(&mut self, at: usize) {
+    /// Jump to a heading in the draft, once, in the editor on this page.
+    pub fn gv_show_in_note(&mut self, at: usize) {
         let Some(session) = self.selected else {
             return;
         };
@@ -552,11 +547,13 @@ impl Sessions {
             .as_ref()
             .and_then(|draft| draft.body.place_now(at..at))
             .map(|place| (session, place));
+        if self.caret_to_show.is_some() {
+            self.refocus_note = true;
+        }
     }
 
-    pub fn gv_toggle_reading(&mut self) {
-        self.reading_note = !self.reading_note;
-        // Read or Write is the DM's choice of where to be: a rewards jump gives way.
+    /// The DM has chosen a place in the note. A pending rewards jump gives way.
+    pub fn gv_cancel_note_jump(&mut self) {
         self.caret_to_show = None;
     }
 
@@ -864,21 +861,6 @@ impl Sessions {
         if let Some(session) = self.selected {
             self.carry_over(session, previous, plan, book);
         }
-    }
-
-    /// The Read view of the open note is worth offering: it holds written words, or the DM is
-    /// writing.
-    pub fn gv_offers_read(
-        &mut self,
-        plan: &Plan<'_>,
-        index: Option<&crate::lookup::ContentIndex>,
-        beside: bool,
-    ) -> bool {
-        if !self.reading_note {
-            return true;
-        }
-        let model = self.plan_model(index, plan);
-        self.offers_read(index, &model, plan, beside)
     }
 
     /// A group is being assembled in this session's plan: it takes the plan's place.
@@ -1386,25 +1368,25 @@ impl Sessions {
     }
 }
 
-/// One part of the note's Read view.
-pub enum ReadPart {
-    /// Markdown to read, with its lines that are lines of the note (`LineAt`), in order.
-    Words {
-        words: String,
-        lines: std::sync::Arc<[LineAt]>,
-    },
-    /// An embedded note, or a note's heading, under `From <note>`.
+/// A replacement drawn over part of the session note. Ranges are in the original
+/// draft. The editor can reveal that range, but never writes the preview to it.
+#[derive(Clone, Debug)]
+pub struct NotePreview {
+    pub range: std::ops::Range<usize>,
+    pub content: PreviewContent,
+}
+
+#[derive(Clone, Debug)]
+pub enum PreviewContent {
+    Hidden,
+    Summary(String),
+    Warning(String),
     Embed {
-        /// Start of the embed line in the draft.
-        note: usize,
         from: EmbedFrom,
-        /// The file the words are from: their links resolve from it (a sync copy has its id).
         file: crate::lookup::NoteFile,
         label: String,
         words: String,
     },
-    /// An embed whose source is gone: what Read says in its place.
-    Gone(usize, String),
 }
 
 /// Where an embed's `From` link goes.
@@ -1415,69 +1397,6 @@ pub enum EmbedFrom {
     /// Another note, by its id: it opens as a note link to that id does, the note the embed
     /// showed even when another note takes its name later.
     Note(Uuid),
-}
-
-/// A line of Read's words that is a line of the note: its start in the part's words (`read`)
-/// and in the note (`note`). Read's place and the note's byte go both ways through these
-/// (`ReadView::note_byte`, `ReadView::read_place`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LineAt {
-    pub read: usize,
-    pub note: usize,
-}
-
-/// A place in Read: a part (counted over `before`, then `after`) and a byte of its words.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ReadPlace {
-    pub part: usize,
-    pub at: usize,
-}
-
-/// The note's Read view.
-pub struct ReadView {
-    pub revision: crate::design::memo::Revision,
-    pub snapshot: Snapshot,
-    pub written: bool,
-    pub before: Vec<ReadPart>,
-    /// The plan’s count line in the tab layout and its byte in the draft.
-    pub summary: Option<(usize, String)>,
-    pub after: Vec<ReadPart>,
-}
-
-impl ReadView {
-    /// Each part, `before` then `after`, with its lines that are lines of the note.
-    fn lined(&self) -> impl Iterator<Item = (usize, &[LineAt])> {
-        self.before
-            .iter()
-            .chain(&self.after)
-            .enumerate()
-            .map(|(part, words)| match words {
-                ReadPart::Words { lines, .. } => (part, &lines[..]),
-                ReadPart::Embed { .. } | ReadPart::Gone(..) => (part, &[][..]),
-            })
-    }
-
-    /// The note's byte at Read's place `place`: the line of the note that the part's line at or
-    /// before it is (a line Read did not take from the note stands at the line before it). `None`
-    /// before the first such line of the part.
-    pub fn note_byte(&self, place: ReadPlace) -> Option<usize> {
-        let (_, lines) = self.lined().nth(place.part)?;
-        let line = lines[..lines.partition_point(|line| line.read <= place.at)].last()?;
-        Some(line.note)
-    }
-
-    /// Read's place of the note's byte `at`: the start of the last line of Read's words that is
-    /// a line of the note at or before `at`. `None` when Read shows none before it.
-    pub fn read_place(&self, at: usize) -> Option<ReadPlace> {
-        self.lined()
-            .flat_map(|(part, lines)| lines.iter().map(move |line| (part, line)))
-            .take_while(|(_, line)| line.note <= at)
-            .last()
-            .map(|(part, line)| ReadPlace {
-                part,
-                at: line.read,
-            })
-    }
 }
 
 /// The rule of the first key after a step of the run: after a step of the run, the DM's next
@@ -1703,14 +1622,14 @@ impl Sessions {
         Some(draft.body.read(&place)?.start)
     }
 
-    /// The note asked for the keyboard (a new session, `Write`, the Notes panel): a fresh line at
+    /// The note asked for the keyboard (a new session, Ctrl+J, the Notes panel): a fresh line at
     /// the end of `What happened`, and the caret there, as a byte of the whole note (the app's
     /// own write states it, so the view follows with it).
     pub fn gv_take_focus(&mut self) -> Option<usize> {
         if !std::mem::take(&mut self.focus_notes) {
             return None;
         }
-        // The DM asked for the keyboard (Ctrl+J, Write): this caret wins over a rewards jump.
+        // The DM asked for the keyboard (Ctrl+J): this caret wins over a rewards jump.
         self.caret_to_show = None;
         let draft = self.draft.as_mut()?;
         self.break_before_words = None;
@@ -1816,31 +1735,15 @@ impl Sessions {
         }
     }
 
-    /// The note's Read view, prepared once per change of the note.
-    pub fn gv_read(
+    /// The note's previews are shared until the source, the plan or an embed changes.
+    pub fn gv_note_previews(
         &mut self,
         index: Option<&crate::lookup::ContentIndex>,
         plan: &Plan<'_>,
         beside: bool,
-        book: &Book,
-    ) -> Option<ReadView> {
-        self.draft.as_ref()?;
+    ) -> Option<std::sync::Arc<[NotePreview]>> {
         let model = self.plan_model(index, plan);
-        let prepared = self.prepared_read(index, &model, plan, beside, book)?;
-        Some(ReadView {
-            revision: prepared.version.revision(),
-            snapshot: self.gv_note_snapshot()?,
-            written: prepared.written,
-            before: Self::read_parts(&prepared, false),
-            summary: prepared.summary.clone(),
-            after: Self::read_parts(&prepared, true),
-        })
-    }
-
-    /// Read's `Write`: the note, ready for words.
-    pub fn gv_write(&mut self) {
-        self.write_in_note();
-        self.focus_notes = true;
+        self.note_previews(index, &model, plan, beside)
     }
 
     /// An embed's `From` link to a note: that note opens in Lookup, by its id.
@@ -1848,14 +1751,13 @@ impl Sessions {
         self.wants_lookup_id = Some(id);
     }
 
-    /// A link pressed in the note's editor or a template, by its whole target: it goes where
-    /// the one link rule says (`Destination::of_link`, then `gv_open_destination`), as a link
-    /// in Read or the plan does.
+    /// The note, templates and plan route links through the same rule
+    /// (`Destination::of_link`, then `gv_open_destination`).
     pub fn gv_open_link(&mut self, index: Option<&crate::lookup::ContentIndex>, target: &str) {
         self.gv_open_destination(&crate::lookup::card::Destination::of_link(index, target));
     }
 
-    /// A note link pressed in Read, by where it goes (`Destination`), as the reader of its
+    /// A note link pressed in an embed, by where it goes (`Destination`), as the reader of its
     /// words found it: an event opens in the Timeline, a link that names nothing says so, and
     /// anything else opens in Lookup.
     pub fn gv_open_destination(&mut self, to: &crate::lookup::card::Destination) {
