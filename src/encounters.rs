@@ -2036,6 +2036,10 @@ struct Creature {
 }
 
 impl Creature {
+    fn order(&self) -> (bool, &str, crate::lookup::Origin, Uuid) {
+        (!self.party, &self.lower, self.origin, self.id)
+    }
+
     fn on_roster(&self, draft: &Draft) -> bool {
         if !self.party && self.npc_stat.is_none() {
             return false;
@@ -3106,7 +3110,7 @@ impl Snapshot {
             })
             .collect();
         creatures.extend(npcs);
-        creatures.sort_by_key(|c| (!c.party, c.name.to_lowercase(), c.origin, c.id));
+        creatures.sort_by(|a, b| a.order().cmp(&b.order()));
         let options = crate::encounter_settings::Options::from_document(
             campaign, &catalogue, &document, &closure,
         )?;

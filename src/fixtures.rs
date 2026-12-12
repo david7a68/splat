@@ -239,18 +239,9 @@ pub(crate) fn module_entry_id(name: &str) -> uuid::Uuid {
     stable_id(&format!("visual:module:{name}"))
 }
 
-/// Only the relative name and the text determine the parse. Each world still reads
-/// and writes its own files, including when an earlier world used the same name.
-fn parsed_note(relative: &str, text: &str) -> Result<Entry, String> {
-    static NOTES: Memo<Result<Entry, String>> = Memo::new(64);
-    NOTES.get_or(&[relative.as_bytes(), text.as_bytes()], || {
-        Entry::parse(relative, text)
-    })
-}
-
 fn module_note(module: &Path, file: &str) -> Result<Entry, String> {
     let text = fs::read_to_string(module.join(file)).map_err(|e| e.to_string())?;
-    parsed_note(file, &text)
+    Entry::parse_generated(file, &text)
 }
 
 /// Write a note's text as it is. The text must read as a note.
@@ -258,7 +249,7 @@ fn write_note(root: &Path, relative: &str, text: &str) -> Result<(), String> {
     let path = root.join(relative);
     fs::create_dir_all(path.parent().ok_or("Missing folder")?).map_err(|e| e.to_string())?;
     splat_campaign::file_batch::outside::write(path, text).map_err(|e| e.to_string())?;
-    parsed_note(relative, text).map(|_| ())
+    Entry::parse_generated(relative, text).map(|_| ())
 }
 
 /// Write a note from its model: `fields` as YAML, and the `body` below the properties.
@@ -1171,7 +1162,7 @@ fn party(active: &Campaign, cache: &Path) -> Result<&'static Party, String> {
         if let Some(url) = record.portrait_url() {
             save_portrait(&cache, active.id, hero, url)?;
         }
-        record.save_campaign_copy_to(&active.path, &destinations)?;
+        record.seed_campaign_copy(&active.path, &destinations)?;
     }
     cache.save_roster(
         active.id,
@@ -1244,6 +1235,11 @@ fn cached_art_is_byte_identical_and_world_files_remain_independent() {
     // A changed file at the same relative path must get its own parse.
     let file = "Creatures/Cinder Wolf.md";
     let source = fs::read_to_string(first.path().join(file)).unwrap();
+    let other_path = "Creatures/Second Wolf.md";
+    assert_eq!(
+        Entry::parse_generated(other_path, &source).unwrap().path,
+        other_path
+    );
     let changed = format!("{source}\nA second pack.\n");
     splat_campaign::file_batch::outside::write(second.path().join(file), &changed).unwrap();
     for (root, text) in [(&second, changed), (&first, source)] {

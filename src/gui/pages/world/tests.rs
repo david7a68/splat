@@ -1753,18 +1753,35 @@ fn world_note_renamed_takes_the_file_name() {
     assert!(shell.bounds("Checking the files…").is_none());
     shell.update_app(|app| app.world_page.press_note(rook));
     shell.expect_bounds("Checking the files…", "the check is the note's");
+    // Hold the finished plan until after the outside edit. The worker must
+    // have read the original bytes before we replace them.
+    shell.update_app(|app| assert!(app.world_page.reader.wait_for_rename()));
     let vale = root_path.join("NPCs/Rook Vale.md");
     let outside = format!(
         "{}An outside edit.\n",
         std::fs::read_to_string(&vale).unwrap()
     );
     std::fs::write(&vale, &outside).unwrap();
-    shell.update_app(|app| app.world_page.reader.hold_rename = false);
+    let campaign = shell.campaign();
+    let read_outside = |app: &crate::Splat| {
+        app.world_page
+            .reader
+            .texts()
+            .holds(&campaign, rook, &outside)
+    };
+    shell.update_app(|app| {
+        app.world_page.reader.hold_rename = false;
+        app.world_page.reader.texts().check_next_poll();
+    });
     shell.expect_bounds(
         "NPCs/Rook Vale.md changed on disk. Nothing was renamed.",
         "the refusal and its reason",
     );
     assert!(vale.exists() && !root_path.join("NPCs/Rook Ambry.md").exists());
+    assert!(
+        shell.read_app(read_outside),
+        "the shown draft took the outside edit"
+    );
     shell.capture("world-note-renamed__01b-rename-refused__1200x800");
     // `Rename the file` takes the links that named the file with it, and its Undo brings both
     // back. The unrelated note keeps its bytes.
@@ -1775,6 +1792,10 @@ fn world_note_renamed_takes_the_file_name() {
         "# Harbor\n\nSee [[Rook Ambry]], [[NPCs/Rook Ambry#Past|the rook]] and ![[Rook Ambry]].\n"
     );
     assert!(root_path.join("NPCs/Rook Ambry.md").exists());
+    assert!(
+        shell.read_app(read_outside),
+        "the moved note kept the outside edit"
+    );
     shell.capture("world-note-renamed__02-file-renamed-with-its-links__1200x800");
     shell.click("Undo rename file");
     assert_eq!(harbor(), format!("# Harbor\n\n{links}"));

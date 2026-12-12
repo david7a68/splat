@@ -258,7 +258,7 @@ impl Facets {
     /// The facts of a creature, spell or item entry, or none for any other kind of entry.
     pub fn of(entry: &Entry) -> Option<Facets> {
         match Filtered::of_kind(&entry.kind)? {
-            Filtered::Creature => Some(Facets::of_creature(entry)),
+            Filtered::Creature => Some(entry.fields.creature_facets()),
             filtered => {
                 let mut facets = Facets::default();
                 for &facet in filtered.facets() {
@@ -275,8 +275,7 @@ impl Facets {
         }
     }
 
-    fn of_creature(entry: &Entry) -> Facets {
-        let creature = entry.fields.get("splat_creature");
+    pub(super) fn of_creature(creature: Option<&Value>) -> Facets {
         let text = |key: &str| {
             creature
                 .and_then(|c| c.get(key))
@@ -324,7 +323,7 @@ impl Facets {
                 facets.add(Facet::Languages, language);
             }
         }
-        for defence in defences(entry) {
+        for defence in creature_defences(creature) {
             facets.add(defence.facet, defence.kind.to_owned());
         }
         if let Some(habitat) = text("habitat_text") {
@@ -421,7 +420,10 @@ impl Defence {
 /// of its own takes its group's last words: in `Bludgeoning, Piercing, and Slashing from
 /// nonmagical attacks` all three are limited.
 pub fn defences(entry: &Entry) -> Vec<Defence> {
-    let creature = entry.fields.get("splat_creature");
+    creature_defences(entry.fields.get("splat_creature"))
+}
+
+fn creature_defences(creature: Option<&Value>) -> Vec<Defence> {
     let mut found = Vec::new();
     for (facet, key) in [
         (Facet::Resistances, "resistances_text"),
