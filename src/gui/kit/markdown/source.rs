@@ -349,6 +349,8 @@ pub(super) struct Recorder {
 }
 
 pub(super) struct Editable {
+    /// Only this part takes a press. The rest may be under the header or fixed column.
+    pub visible: Bounds<Pixels>,
     pub start: SourceByte,
     pub bounds: Bounds<Pixels>,
     pub cell: splat_content_ui::note_editor::table::Cell,
@@ -366,7 +368,7 @@ impl Presses {
         let hit = editable
             .values()
             .flatten()
-            .find(|hit| hit.bounds.contains(&position))?;
+            .find(|hit| hit.visible.contains(&position))?;
         let at = if hit.words.is_empty() {
             0
         } else {
@@ -498,6 +500,9 @@ enum HitKind {
 /// How a drawn row with no words shows a selection over its source bytes (`tint`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Look {
+    /// Table rows scroll under the header and first column. Only this
+    /// part takes selection ink. Navigation keeps the whole row.
+    Table(Bounds<Pixels>),
     /// It has ink (a figure, a managed block, a rule, a table row): its whole bounds, when the
     /// selection holds any of its bytes before its line break.
     Whole,
@@ -1016,6 +1021,11 @@ fn tint_hit(
                 words.tint((source, &hit.range), range, space, boxes);
             }
             HitKind::Row(line, look) => match look {
+                Look::Table(visible) => {
+                    if !visible.is_empty() && meets(&before_break(source, line)) {
+                        boxes.push(*visible);
+                    }
+                }
                 Look::Whole => {
                     if meets(&before_break(source, line)) {
                         boxes.push(hit.bounds);

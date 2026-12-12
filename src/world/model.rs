@@ -691,7 +691,7 @@ impl Reader {
     /// a test's wait.
     #[cfg(any(test, feature = "test-support"))]
     pub fn rename_busy(&self) -> bool {
-        !self.hold_rename && self.held.renames.busy()
+        !self.hold_rename && self.held.renames.busy_for(self.held.number)
     }
 
     /// A duplicate's repair: the file at `path` gets a new identity of its own.

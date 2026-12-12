@@ -48,6 +48,8 @@ struct Links {
 
 #[cfg(test)]
 thread_local! {
+    /// A test can request the glyph positions of one exact paragraph.
+    pub(crate) static GLYPHS: RefCell<Option<(String, Option<gpui::TextLayout>)>> = const { RefCell::new(None) };
     /// How many times a linked paragraph measured its link boxes (a test reads it: an unchanged
     /// redraw measures none).
     pub(crate) static MEASURES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -214,6 +216,14 @@ impl Words {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
+        #[cfg(test)]
+        GLYPHS.with_borrow_mut(|request| {
+            if let Some((words, layout)) = request
+                && words.as_str() == self.text.as_ref()
+            {
+                *layout = Some(self.styled.layout().clone());
+            }
+        });
         if let Some((presses, range, map)) = &self.source {
             let layout = self.styled.layout();
             if let Some(map) = map {

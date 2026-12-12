@@ -10,6 +10,13 @@ Install Nix and devenv, then run `devenv shell`. If you use direnv, run
 fontconfig, FreeType, xkbcommon, Wayland, xcb and the Vulkan loader. It uses Nix Mesa for Vulkan and EGL,
 so the app can start on other Linux distributions.
 
+Enter the shell before running Cargo, including `cargo metadata`. Nix checks the published
+`gpui-pre` and `gpui-base` archives against their SHA-256 hashes and links the patched copies
+under `.devenv/`. The [GPUI patch](../nix/gpui.patch) lets a highlight set a font family and
+exposes the headless platform callbacks below. The [text area patch](../nix/gpui-base.patch)
+uses those same families when it measures line breaks. Remove each change when upgrading to
+a release that includes it.
+
 ## Check a change
 
 Use the [dependency trace in AGENTS.md](../AGENTS.md#choose-code-checks) to
@@ -277,6 +284,11 @@ fn library_browse() {
   the party's sheets, Lookup's content index and its check of the files). A new read whose result changes
   what a page shows goes on that list. `wait(Duration)` moves the clock on (timers, the poll).
   `new_index_in_one_frame()` lands a new content index in exactly one frame, with no settle after it.
+- `display_frame(time)` advances the test clock and sends one platform display signal. A callback
+  queued by a callback waits for the next signal. `close_window()` presses the platform close button
+  and returns whether the window closed. A draft can veto the close.
+- `screen_reader()` starts accessibility for that window. `accessibility_tree()` reads GPUI's
+  AccessKit nodes, including their roles, labels and states.
 - `outside_change(bytes)` is the one way a test lands an outside change of the DM screen's file: the
   bytes go in, the page's follower is brought to the wake it asked for on its own clock (a page that
   forgot to ask fails there), and one pass of the frame logic takes it, with no sleep, no other part's
