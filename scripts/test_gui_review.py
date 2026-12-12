@@ -76,6 +76,19 @@ class CaptureReview(unittest.TestCase):
         self.assertEqual(len(views), 5)
         self.assertEqual(views, {p.name for p in self.out.glob("pair-*.png")})
         self.assertIn("5 distinct before/after pairs in 6 changed captures", self.summary)
+        # The overview follows the first occurrence of each pair in filename order.
+        with Image.open(self.out / "changes-001.png") as sheet:
+            cell_width, cell_height = sheet.width // 2, sheet.height // 3
+            for i, name in enumerate(("alpha", "faded", "green", "opaque", "rgb")):
+                view = rows[f"{name}.png"]["view"]
+                self.assertEqual(view, f"pair-{i + 1:04}.png")
+                with Image.open(self.out / view) as pair:
+                    x = i % 2 * cell_width + (cell_width - pair.width) // 2
+                    y = i // 2 * cell_height + 16
+                    preview = sheet.crop((x, y, x + pair.width, y + pair.height))
+                    self.assertEqual(preview.tobytes(), pair.tobytes())
+            last = sheet.crop((cell_width, 2 * cell_height, sheet.width, sheet.height))
+            self.assertTrue(all(low == high for low, high in last.getextrema()))
         self.assertEqual(rows["size.png"]["details"], "250x200 -> 200x200")
         self.assertEqual(rows["alpha.png"]["details"], "x=120 y=100 w=1 h=1")
         with Image.open(self.out / rows["rgb.png"]["view"]) as pair:
