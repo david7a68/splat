@@ -4173,11 +4173,11 @@ impl Lookup {
     /// for that read and for the file check requested when the window gets focus.
     #[cfg(any(test, feature = "test-support"))]
     pub fn busy(&self) -> bool {
-        !self.files_checked || self.next != Changed::Nothing || self.reading()
+        !self.files_checked || self.next != Changed::Nothing || self.read_in_flight()
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    fn reading(&self) -> bool {
+    fn read_in_flight(&self) -> bool {
         self.pending.is_some() || self.checking.is_some()
     }
 
@@ -4193,7 +4193,7 @@ impl Lookup {
         if let Some(pending) = &mut self.pending {
             crate::state_context::wait_for_answer(pending);
         }
-        self.reading()
+        self.read_in_flight()
     }
 
     pub fn index(&self) -> Option<Arc<ContentIndex>> {
