@@ -176,6 +176,14 @@ impl Store {
         }
     }
 
+    /// Recovery lives on this computer, outside the campaign and its sync folder.
+    pub fn draft_path(&self, campaign: Option<Uuid>) -> Option<PathBuf> {
+        Some(self.path.as_ref()?.with_file_name(match campaign {
+            Some(id) => format!("drafts-{id}.json"),
+            None => "drafts.json".into(),
+        }))
+    }
+
     pub fn load(&mut self) -> UiState {
         self.saved = self
             .path

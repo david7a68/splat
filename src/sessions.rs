@@ -2015,8 +2015,12 @@ impl Draft {
     }
 
     fn open_for(path: &Path, note: Option<Uuid>) -> Result<Self, String> {
-        Ok(Self {
-            core: FileDraft::open(path, SessionNote, note)?,
+        Ok(Self::from_core(FileDraft::open(path, SessionNote, note)?))
+    }
+
+    fn from_core(core: FileDraft<SessionNote>) -> Self {
+        let path = &core.path;
+        Self {
             search_folder: path
                 .ancestors()
                 .skip(1)
@@ -2024,10 +2028,11 @@ impl Draft {
                 .or_else(|| path.parent())
                 .unwrap_or(path)
                 .to_owned(),
+            core,
             restored: None,
             dropped: None,
             dropped_baseline: None,
-        })
+        }
     }
 
     /// Changes whenever the words or the file change (`FileDraft::revision`).
@@ -4353,34 +4358,30 @@ mod tests {
         assert_eq!(draft.body.as_str(), "Start\n");
         assert_eq!(draft.state, DraftState::Clean);
         draft.body.own(|body| body.push_str("More\n"));
-        draft.edited();
+        use std::time::{Duration, Instant};
+        let first = Instant::now();
+        draft.edited_at(first);
         assert!(draft.unsaved());
-        let edit = draft.last_edit.unwrap();
-        assert!(!draft.due_at(edit));
-        assert!(draft.due_at(edit + splat_content_ui::note_draft::SAVE_AFTER));
-        // Y5: typing with no pause of `SAVE_AFTER` (a key each second) is still due
-        // `SAVE_WITHIN` after the first edit not saved, well within the minute.
-        let first = draft.first_edit.unwrap();
-        let mut now = first;
-        // A minute of typing at most: a draft never due fails here, and does not hang.
-        for _ in 0..60 {
+        assert!(!draft.due_at(first + Duration::from_millis(1999)));
+        assert!(draft.due_at(first + Duration::from_secs(2)));
+        let backup = draft.backup();
+        // Keep typing through the ten-second deadline, without a pause.
+        for tick in 1..=20 {
+            let now = first + Duration::from_millis(tick * 500);
+            draft.edited_at(now);
             if draft.due_at(now) {
-                break;
+                draft.save();
             }
-            now += std::time::Duration::from_secs(1);
-            draft.last_edit = Some(now);
+            assert_eq!(draft.unsaved(), tick < 20, "half-second {tick}");
         }
-        assert_eq!(
-            now,
-            first + splat_content_ui::note_draft::SAVE_WITHIN,
-            "Y5: the deadline"
-        );
-        draft.save();
         assert_eq!(draft.state, DraftState::Saved);
         assert_eq!(
-            draft.first_edit, None,
-            "Y5: the next edit starts a new deadline"
+            draft.deadline(),
+            None,
+            "the next edit starts a new deadline"
         );
+        let recovered = FileDraft::recover(&note.path, SessionNote, Some(note.id), backup).unwrap();
+        assert!(!recovered.unsaved(), "the write already reached disk");
         let text = fs::read_to_string(&note.path).unwrap();
         assert!(
             text.starts_with("---\nsession_id:") && text.ends_with("\nStart\nMore\n"),

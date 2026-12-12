@@ -13,8 +13,9 @@ use crate::state_context::StateContext;
 pub use crate::walks::walked;
 pub use splat_campaign::timeline::*;
 use splat_content::file_fault::FileFault;
+use splat_content_ui::note_draft::SaveDeadline;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
@@ -393,7 +394,6 @@ fn settled_stamp(path: &Path, now: SystemTime) -> Option<Stamp> {
     stamp.settled(now).then_some(stamp)
 }
 
-const SAVE_AFTER: Duration = Duration::from_secs(1);
 const CHECK_DISK_EVERY: Duration = Duration::from_secs(1);
 
 pub fn kind_icon(kind: Kind) -> &'static str {
@@ -542,7 +542,6 @@ pub struct Book {
     /// Saved, an edit waiting for its pause, or a conflict (`unsaved`, `conflict`). It moves
     /// only through `move_edits`.
     edits: Edits,
-    last_edit: Option<f64>,
     last_check: Option<f64>,
     /// Only the idle check trusts these stamps. An act reads the Timeline's bytes.
     checked: Option<Stamp>,
@@ -561,6 +560,10 @@ pub struct Book {
     /// The length being typed in a journey's **How long**, on whichever page. One owner, so a
     /// draft on one page never outlives a newer length typed on the other.
     pub length: checks::LengthDraft,
+    /// The last local copy of an edit the file refused. A word edit updates just its row.
+    failed_rows: Option<FailedRows>,
+    /// A damaged file must become readable before merging the draft and updating its fight.
+    pending_write: Option<FailedWrite<Event>>,
     /// Goes up at each edit, read and write, so a reader can keep what it worked out from the
     /// events until they can have changed.
     changes: u64,
@@ -575,6 +578,33 @@ pub struct Book {
     names: crate::design::memo::Memo<crate::design::memo::Revision, std::sync::Arc<EventNames>>,
 }
 
+/// A failed write retains both sides of the DM's edit for the ordinary three-way merge.
+/// Ordinary field edits need only their rows. Structural edits also need the order.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct FailedWrite<E> {
+    before: Vec<E>,
+    edited: Vec<E>,
+    reordered: std::collections::HashSet<String>,
+    /// A conflict needs a comparison. Only a failed write can be retried.
+    retry: Option<String>,
+    run_write: bool,
+}
+
+struct FailedRows {
+    revision: crate::design::memo::Revision,
+    /// None for a structural edit, which needs the full order on each side.
+    changed: Option<BTreeSet<usize>>,
+}
+
+impl FailedRows {
+    fn pick<'a>(&self, events: &'a [Event]) -> Vec<&'a Event> {
+        match &self.changed {
+            Some(rows) => rows.iter().map(|&at| &events[at]).collect(),
+            None => events.iter().collect(),
+        }
+    }
+}
+
 /// The events by their names, for the note editor's link picker: one name index made in one walk
 /// of the events, so a search reads the index and never every event. Kept by the book's
 /// revision (`Book::event_names`); a reader holds it weakly, so an old one is freed.
@@ -587,7 +617,7 @@ enum Edits {
     Saved,
     /// A write waits: an edit's, after its pause; or one that failed or was not confirmed,
     /// until the DM's retry (`save`).
-    Waiting,
+    Waiting(SaveDeadline<Duration>),
     /// The file changed on disk under the edits. Saving stops until the DM chooses.
     Conflict,
 }
@@ -613,7 +643,14 @@ impl Edits {
     fn after(self, step: EditsMove) -> Self {
         match (self, step) {
             (Self::Conflict, EditsMove::Edit) | (_, EditsMove::Conflict) => Self::Conflict,
-            (_, EditsMove::Edit | EditsMove::Requested | EditsMove::Unconfirmed) => Self::Waiting,
+            (_, EditsMove::Edit | EditsMove::Requested | EditsMove::Unconfirmed) => {
+                let previous = match self {
+                    Self::Waiting(timer) => Some(timer),
+                    _ => None,
+                };
+                let now = Duration::from_secs_f64(splat_design::frame_clock::now().max(0.0));
+                Self::Waiting(SaveDeadline::edited(previous, now))
+            }
             (_, EditsMove::Settle) => Self::Saved,
         }
     }
@@ -1088,6 +1125,14 @@ impl Book {
                 self.read = FileRead::Unreadable(FileFault::read(FILE, &e).message());
             }
         }
+        if self.unreadable().is_none() {
+            if let Some(saved) = self.pending_write.take() {
+                self.restore_failed_write(saved);
+            }
+            if let Some((fact, session, played, road)) = self.pending_run.take() {
+                self.apply_run_keeping_removal(&fact, session, played, road.as_ref());
+            }
+        }
     }
 
     /// Note an edit. It saves after a short pause, or at the next `save`. One walk of the
@@ -1148,7 +1193,6 @@ impl Book {
             .acts
             .end_refusals(|act| act.owner.file == file, |_| true);
         self.move_edits(EditsMove::Edit);
-        self.last_edit = Some(splat_design::frame_clock::now());
         self.results.reloaded.owner_changed(&file);
     }
 
@@ -1336,15 +1380,24 @@ impl Book {
     fn merged_events(&self, disk: &str, overwrite: bool) -> Result<Vec<Event>, String> {
         parse(disk)?;
         let disk = formats::parse_with_sessions(disk, &self.session_links).0;
+        Self::merge(&self.saved_events, &self.events, &disk, overwrite)
+    }
+
+    fn merge(
+        before: &[Event],
+        edited: &[Event],
+        disk: &[Event],
+        overwrite: bool,
+    ) -> Result<Vec<Event>, String> {
         // The reader keeps one event per id. Match each version once, independently
         // of where outside edits have moved it.
         fn index(events: &[Event]) -> std::collections::HashMap<&str, &Event> {
             events.iter().map(|e| (e.id.as_str(), e)).collect()
         }
-        let saved = index(&self.saved_events);
-        let ours = index(&self.events);
-        let theirs = index(&disk);
-        for old in &self.saved_events {
+        let saved = index(before);
+        let ours = index(edited);
+        let theirs = index(disk);
+        for old in before {
             let here = ours.get(old.id.as_str()).copied();
             let there = theirs.get(old.id.as_str()).copied();
             if !overwrite && here != Some(old) && there != Some(old) && here != there {
@@ -1365,11 +1418,11 @@ impl Book {
                 .map(|e| e.id.clone())
                 .collect::<Vec<_>>()
         };
-        let baseline_order = order(&self.saved_events);
-        let our_order = order(&self.events);
+        let baseline_order = order(before);
+        let our_order = order(edited);
         let moved = our_order != baseline_order;
         if moved && !overwrite {
-            let outside = order(&disk);
+            let outside = order(disk);
             if outside != baseline_order && outside != our_order {
                 return Err("The timeline order changed on both sides.".into());
             }
@@ -1380,7 +1433,7 @@ impl Book {
         // a long run of removals nor a run of insertions shifts the whole list.
         let mut additions = std::collections::HashMap::<Option<&str>, Vec<&Event>>::new();
         let mut after = None;
-        for event in &self.events {
+        for event in edited {
             if theirs.contains_key(event.id.as_str()) {
                 after = Some(event.id.as_str());
             } else if saved.get(event.id.as_str()).copied() != Some(event) {
@@ -1388,7 +1441,7 @@ impl Book {
             }
         }
         let mut story = additions.remove(&None).unwrap_or_default();
-        for event in &disk {
+        for event in disk {
             let id = event.id.as_str();
             if saved.contains_key(id) && !ours.contains_key(id) {
                 continue;
@@ -1400,7 +1453,7 @@ impl Book {
         }
         if moved {
             // Leave outside-only additions in their slots in the merged story.
-            let mut ordered = self.events.iter().filter(|event| {
+            let mut ordered = edited.iter().filter(|event| {
                 theirs.contains_key(event.id.as_str())
                     || saved.get(event.id.as_str()).copied() != Some(*event)
             });
@@ -1429,6 +1482,103 @@ impl Book {
                 updated
             })
             .collect())
+    }
+
+    fn restore_failed_write(&mut self, saved: FailedWrite<Event>) {
+        // Only the in-memory view takes our side. The file and its read baseline stay
+        // untouched until the DM retries, chooses a version or reloads.
+        let merge = |overwrite| Self::merge(&saved.before, &saved.edited, &self.events, overwrite);
+        let (events, retry) = match merge(saved.retry.is_none()) {
+            Ok(events) => (events, saved.retry),
+            Err(_) => (
+                merge(true).expect("overwrite resolves overlapping edits"),
+                None,
+            ),
+        };
+        if events != self.events {
+            self.accept_events(events);
+            self.move_edits(if retry.is_some() {
+                EditsMove::Requested
+            } else {
+                EditsMove::Conflict
+            });
+            self.reordered = saved.reordered;
+            self.error = retry;
+            self.run_write = saved.run_write;
+        }
+    }
+
+    fn recover_failed_edits(&mut self, drafts: &mut splat_content::recovery::Drafts) {
+        const KEY: &str = splat_content::recovery::key::TIMELINE_FAILED;
+        // A campaign has one Timeline. Its session folder can move while Splat is closed.
+        if let Some(saved) = drafts.restore::<FailedWrite<Event>>(KEY) {
+            if self.unreadable().is_some() {
+                drafts.keep(KEY, Some(&saved));
+                self.pending_write = Some(saved);
+            } else {
+                self.restore_failed_write(saved);
+            }
+        }
+        if self.unreadable().is_some() {
+            drafts.unchanged(KEY);
+            return;
+        }
+        if !self.not_saved() {
+            self.failed_rows = None;
+            drafts.keep::<()>(KEY, None);
+            return;
+        }
+
+        let revision = self.revision();
+        // Restore to a missing file starts from no events, even if Book remembers the
+        // last file the DM saw there.
+        let before: &[Event] = if self.baseline.is_some() {
+            &self.saved_events
+        } else {
+            &[]
+        };
+        if self
+            .failed_rows
+            .as_ref()
+            .is_some_and(|rows| rows.revision == revision)
+            && drafts.is_open(KEY)
+        {
+            drafts.unchanged(KEY);
+            return;
+        }
+        let changed = match self.failed_rows.take() {
+            Some(mut rows) if let Some(edits) = self.word_edits_since(rows.revision) => {
+                if let Some(changed) = &mut rows.changed {
+                    changed.extend(edits.into_iter().map(|edit| edit.at));
+                }
+                rows.changed
+            }
+            _ => self
+                .events
+                .iter()
+                .map(|e| &e.id)
+                .eq(before.iter().map(|e| &e.id))
+                .then(|| {
+                    self.events
+                        .iter()
+                        .zip(before)
+                        .enumerate()
+                        .filter_map(|(at, (mine, old))| (mine != old).then_some(at))
+                        .collect()
+                }),
+        };
+        let rows = FailedRows { revision, changed };
+        drafts.keep(
+            KEY,
+            Some(FailedWrite {
+                before: rows.pick(before),
+                edited: rows.pick(&self.events),
+                reordered: self.reordered.clone(),
+                retry: self.error.clone().filter(|_| !self.conflict()),
+                run_write: self.run_write,
+            }),
+        );
+        self.failed_rows = Some(rows);
     }
 
     pub fn conflict_comparison(&self) -> Result<(String, String), String> {
@@ -1505,22 +1655,27 @@ impl Book {
         Ok(())
     }
 
-    /// Whether the autosave timer saves the book: changes, no conflict, and no failed write,
-    /// which waits for the DM's retry.
-    fn autosaves(&self) -> bool {
-        self.edits == Edits::Waiting && self.error.is_none()
+    /// A conflict needs a choice. A failed write waits for the DM's retry.
+    fn deadline(&self) -> Option<Duration> {
+        match self.edits {
+            Edits::Waiting(timer) if self.error.is_none() => Some(timer.due),
+            _ => None,
+        }
     }
 
-    /// Make now the save the autosave timer would make (`autosaves`), without its wait: a
+    /// Make now the save the autosave timer would make, without its wait: a
     /// test's capture shows what the DM sees once the timer has run.
     pub fn save_pending(&mut self) {
-        if self.autosaves() {
+        if self.deadline().is_some() {
             self.save();
         }
     }
 
     pub fn save(&mut self) {
-        if self.edits != Edits::Waiting || self.unreadable().is_some() || self.path.is_none() {
+        if !matches!(self.edits, Edits::Waiting(_))
+            || self.unreadable().is_some()
+            || self.path.is_none()
+        {
             return;
         }
         if let Err(error) = self.write() {
@@ -1831,24 +1986,20 @@ impl Book {
     pub fn not_saved(&self) -> bool {
         match self.edits {
             Edits::Saved => false,
-            Edits::Waiting => self.error.is_some(),
+            Edits::Waiting(_) => self.error.is_some(),
             Edits::Conflict => true,
         }
     }
 
     pub fn poll(&mut self, ctx: &StateContext) {
         let now = splat_design::frame_clock::now();
-        if self.unsaved() {
-            // Test builds save only when told to, so a capture never depends on the clock.
-            #[cfg(not(any(test, feature = "test-support")))]
-            if self.autosaves()
-                && self
-                    .last_edit
-                    .is_none_or(|at| now - at >= SAVE_AFTER.as_secs_f64())
-            {
+        if let Some(due) = self.deadline() {
+            let time = Duration::from_secs_f64(now.max(0.0));
+            if due > time {
+                ctx.request_repaint_after(due - time);
+            } else {
                 self.save();
             }
-            ctx.request_repaint_after(SAVE_AFTER);
         }
         if self
             .last_check
@@ -1909,11 +2060,6 @@ impl Book {
         }
         // When a file returns, even with the old bytes, try it and any waiting run again.
         self.load(Some(current), stamp);
-        if self.unreadable().is_none()
-            && let Some((fact, session, played, road)) = self.pending_run.take()
-        {
-            self.apply_run_keeping_removal(&fact, session, played, road.as_ref());
-        }
     }
 
     /// While an edit waits for its pause: does the file still hold what Splat last read? When
@@ -2544,6 +2690,34 @@ mod tests {
     )]
     use super::*;
 
+    /// Both Plan and Timeline use edit_event. Read the file while more keys
+    /// are arriving, before any blur, forced save or capture can flush it.
+    #[test]
+    fn event_notes_save_during_typing_and_after_a_pause() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut book = book(dir.path());
+        let id = book.add(Kind::Travel, None);
+        book.save();
+        let ctx = StateContext::new();
+        let read = || {
+            parse(&fs::read_to_string(dir.path().join(FILE)).unwrap()).unwrap()[0]
+                .notes
+                .clone()
+        };
+        for tick in 0..=21 {
+            splat_design::frame_clock::set(f64::from(tick) / 2.0);
+            assert!(book.edit_event(&id, |event| event.notes.push('x')));
+            book.poll(&ctx);
+            assert_eq!(read().len(), if tick < 20 { 0 } else { 21 });
+        }
+        splat_design::frame_clock::set(12.49);
+        book.poll(&ctx);
+        assert_eq!(read().len(), 21);
+        splat_design::frame_clock::set(12.5);
+        book.poll(&ctx);
+        assert_eq!(read().len(), 22);
+    }
+
     #[test]
     fn i20_s1_separate_edits_keep_both_changes_without_a_conflict() {
         let dir = tempfile::tempdir().unwrap();
@@ -2630,9 +2804,39 @@ mod tests {
             1
         );
         assert!(draft.contains("Outside notes"));
+        let mut drafts = splat_content::recovery::Drafts::new(Some(Uuid::from_u128(7)));
+        book.recover(&mut drafts);
+        drafts.finish();
+        let id = book.events[0].id.clone();
+        book.edit_event(&id, |e| e.notes = "A warning on the bridge".into());
+        book.recover(&mut drafts);
+        let (draft, _) = book.conflict_comparison().unwrap();
+        drafts.restart();
+        // The campaign moved its session folder before the DM reopened it.
+        let moved = tempfile::tempdir().unwrap();
+        fs::rename(path, moved.path().join(FILE)).unwrap();
+        let dir = moved;
+        let path = dir.path().join(FILE);
+        let mut book = self::book(dir.path());
+        book.recover(&mut drafts);
+        book.save_pending();
+        assert!(book.conflict());
+        assert_eq!(book.events[0].notes, "A warning on the bridge");
+        assert_eq!(book.events[1].notes, "Outside notes");
+        assert_eq!(
+            book.conflict_comparison().unwrap(),
+            (draft.clone(), disk.clone())
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), disk);
         book.overwrite();
         assert!(!book.unsaved());
         assert_eq!(fs::read_to_string(&path).unwrap(), draft);
+        // A crash after Overwrite but before local cleanup does not restore a stale edit.
+        drafts.restart();
+        let mut again = self::book(dir.path());
+        again.recover(&mut drafts);
+        assert!(!again.unsaved());
+        assert!(drafts.is_empty());
         // iter-23-S FK2: Overwrite merges A's event back from outside too, so its notice and
         // Undo end there, while the DM's own B edit wins.
         let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
@@ -4104,6 +4308,16 @@ mod tests {
         fs::set_permissions(dir.path(), open).unwrap();
         assert!(!path.exists(), "the folder refused the restore");
         assert!(book.not_saved(), "the failed restore says so");
+        let mut drafts = splat_content::recovery::Drafts::default();
+        book.recover(&mut drafts);
+        drafts.restart();
+        let expected = book.events.clone();
+        let mut book = self::book(dir.path());
+        book.recover(&mut drafts);
+        book.save_pending();
+        assert!(!path.exists(), "recovery waits for an explicit retry");
+        assert!(book.not_saved());
+        assert_eq!(book.events, expected);
         // The retry writes the events, but the system does not confirm the folder: that too
         // waits for the next retry, which writes again.
         splat_campaign::file_batch::fail_folder_sync(true);

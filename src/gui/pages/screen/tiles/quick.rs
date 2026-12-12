@@ -74,7 +74,7 @@ struct Slot {
 /// them (at most nine), and the file's entries past the ninth, which the save writes back as
 /// they are.
 pub(crate) struct Draft {
-    chosen: Nine,
+    pub(in crate::gui::pages::screen) chosen: Nine,
     beyond: Vec<ActionRef>,
 }
 

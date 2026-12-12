@@ -1,5 +1,5 @@
 //! The campaign's notes and Timeline events as every note editor's link picker reads them
-//! (`kit::LinkSource`). Each host of `kit::NoteEditor` gives `note_links(root, cx)`: one source,
+//! (`kit::LinkSource`). Each host of `kit::NoteEditor` gives `note_links(root, cx, host)`: one source,
 //! so the session note, World and Lookup's notes and a DM screen tile find, link and make notes
 //! the same way.
 //!
@@ -17,17 +17,66 @@ use crate::world::WorldType;
 use gpui::{App, Context, WeakEntity};
 use kit::{Made, NewNote, NoteKey, NoteLink};
 use splat_content_ui::note_editor::LinkContext;
+use splat_content_ui::npc_generator::Generated;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
+use uuid::Uuid;
+
+/// A slash card belongs to the note, even when another view of it opens. Never remember an
+/// insertion point: the next /gen chooses one in the current words, also after an outside edit.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Host {
+    Session(Option<Uuid>),
+    World(Uuid),
+    Template(Rc<std::path::Path>),
+}
+
+type Card = Rc<RefCell<Generated>>;
+type Cards = Rc<RefCell<BTreeMap<Host, Card>>>;
+
+#[derive(Default)]
+pub(crate) struct NpcDrafts(BTreeMap<Uuid, Cards>);
+
+impl NpcDrafts {
+    pub(crate) fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
+        let Some(campaign) = drafts.campaign() else {
+            return;
+        };
+        let mut cards = self.0.entry(campaign).or_default().borrow_mut();
+        const KEY: &str = "slash-npcs";
+        if let Some(saved) = drafts.restore::<Vec<(Host, Card)>>(KEY) {
+            for (host, card) in saved {
+                cards.entry(host).or_insert(card);
+            }
+        }
+        drafts.keep(
+            KEY,
+            (!cards.is_empty()).then(|| cards.iter().collect::<Vec<_>>()),
+        );
+    }
+}
 
 /// The link source for a note editor drawn in this frame. It keeps the indexes weakly: an editor
 /// kept for a session that is not on screen holds no old index alive; the next frame that draws
 /// it gives the indexes then. A draw never makes the events' index: it gives the one made for
 /// the events now, if any, and an open picker asks for it (`LinkSource::prepare`).
-pub(crate) fn note_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> kit::NoteLinks {
+pub(crate) fn note_links(
+    root: &mut SplatRoot,
+    cx: &Context<SplatRoot>,
+    host: Host,
+) -> kit::NoteLinks {
     #[cfg(test)]
     SOURCES_GIVEN.with(|given| given.set(given.get() + 1));
-    Rc::new(campaign_links(root, cx))
+    let mut links = campaign_links(root, cx);
+    links.owner = root.app.campaigns.active_id().map(|campaign| {
+        (
+            host,
+            root.pages.slash_npcs.0.entry(campaign).or_default().clone(),
+        )
+    });
+    Rc::new(links)
 }
 
 #[cfg(test)]
@@ -40,6 +89,7 @@ fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLink
     let index = root.app.lookup.index();
     let events = root.app.timeline.event_names_made();
     CampaignLinks {
+        owner: None,
         generation: index.as_ref().map_or(0, |index| index.generation()),
         index: index.as_ref().map_or_else(Weak::new, Arc::downgrade),
         serial: events.as_ref().map_or(0, |events| events.serial()),
@@ -49,6 +99,7 @@ fn campaign_links(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> CampaignLink
 }
 
 struct CampaignLinks {
+    owner: Option<(Host, Cards)>,
     index: Weak<ContentIndex>,
     generation: u64,
     events: Weak<EventNames>,
@@ -598,6 +649,24 @@ impl kit::LinkSource for CampaignLinks {
                 }),
             }),
         })
+    }
+
+    fn held_npc(&self) -> Option<Card> {
+        let (host, cards) = self.owner.as_ref()?;
+        cards.borrow().get(host).cloned()
+    }
+
+    fn keep_npc(&self, card: Option<Card>) {
+        if let Some((host, cards)) = &self.owner {
+            match card {
+                Some(card) => {
+                    cards.borrow_mut().insert(host.clone(), card);
+                }
+                None => {
+                    cards.borrow_mut().remove(host);
+                }
+            }
+        }
     }
 
     fn roll_npc(&self) -> Result<splat_content_ui::npc_generator::Generated, String> {

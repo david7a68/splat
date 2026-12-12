@@ -310,9 +310,37 @@ impl CombatSync {
         self.changed = Some(Instant::now());
     }
 
+    pub fn preparing_rest(&self) -> bool {
+        self.rest_form.is_some()
+    }
+
+    /// A rest is a form until Take rest. Neither the request queue nor the
+    /// editable sheet is part of its draft. Wait for the sheet's own identity.
+    pub fn recover_rest(&mut self, drafts: &mut splat_content::recovery::Drafts, owner: &str) {
+        let Some(sheet) = self.remote.as_ref().filter(|_| self.enabled) else {
+            return;
+        };
+        let key = format!("{owner}/rest/{}", sheet.id);
+        if self.rest_form.is_none() {
+            self.rest_form = drafts.restore(&key);
+        }
+        drafts.keep(&key, self.rest_form.as_ref());
+    }
+
+    fn changed_dice(&self) -> Option<&'static str> {
+        let RestForm::Short { hit_dice, .. } = self.rest_form.as_ref()? else {
+            return None;
+        };
+        self.remote
+            .as_ref()?
+            .check_rest_dice(hit_dice)
+            .is_err()
+            .then_some("The hit dice changed. Check the amounts or cancel this rest.")
+    }
+
     /// Rests and recovery: the buttons, or the rest the DM is setting up.
     pub fn rest(&self) -> Rest {
-        let blocker = self.action_blocker();
+        let blocker = self.action_blocker().or_else(|| self.changed_dice());
         let max_hp = self.max_hp().unwrap_or(0);
         match &self.rest_form {
             None => Rest::Choose {
@@ -421,6 +449,9 @@ impl CombatSync {
         let Some(form) = self.rest_form.clone() else {
             return Err("No rest is set up.");
         };
+        if let Some(reason) = self.changed_dice() {
+            return Err(reason);
+        }
         self.request(form.into_action())?;
         self.rest_form = None;
         Ok(())
@@ -678,6 +709,14 @@ mod tests {
         sync.open_rest(false);
         sync.set_rest_dice(6, 9);
         sync.set_rest_reset(true);
+        let mut drafts = splat_content::recovery::Drafts::new(Some(uuid::Uuid::new_v4()));
+        sync.recover_rest(&mut drafts, "party");
+        drafts.restart();
+        sync = read(true);
+        sync.recover_rest(&mut drafts, "run");
+        assert!(matches!(sync.rest(), Rest::Choose { .. }));
+        sync.recover_rest(&mut drafts, "party");
+        assert!(matches!(sync.action, super::super::ActionState::Idle));
         let Rest::Short {
             dice,
             reset_max_hp_bonus,
@@ -689,7 +728,12 @@ mod tests {
         assert_eq!(dice[0].1.value, 4, "at most the dice left");
         assert_eq!(dice[0].1.note.as_deref(), Some("4 of 6 left"));
         assert!(reset_max_hp_bonus);
+        sync.remote.as_mut().unwrap().hit_dice[0].used = 5;
+        assert!(sync.take_rest().is_err(), "the sheet has fewer dice now");
         sync.cancel_rest();
+        sync.recover_rest(&mut drafts, "party");
+        drafts.restart();
+        sync.recover_rest(&mut drafts, "party");
         assert!(matches!(sync.rest(), Rest::Choose { .. }));
         sync.open_rest(true);
         sync.set_rest_exhaustion(false);

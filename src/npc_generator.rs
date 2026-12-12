@@ -126,7 +126,7 @@ impl Table {
 }
 
 /// A table fault in plain words, with its source marker kept for hover details.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TableProblem {
     pub path: String,
     pub marker: String,
@@ -190,7 +190,7 @@ impl Tables {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Generated {
     pub name: String,
     pub attributes: [String; 3],

@@ -127,6 +127,21 @@ pub struct AskingView<'a> {
 }
 
 impl ViewState {
+    /// Done and both forms of Dismiss consume a choice. A failed write, a missing rule
+    /// or a day count that has not loaded yet leaves it alone.
+    pub(super) fn end_resolved(&mut self, ledger: &super::Ledger) {
+        if self.unticked.is_empty() {
+            return;
+        }
+        let ended: HashSet<_> = ledger
+            .changes
+            .iter()
+            .filter(|change| change.done || change.dismissed)
+            .filter_map(|change| change.notice.as_ref())
+            .collect();
+        self.unticked.retain(|(notice, _)| !ended.contains(notice));
+    }
+
     /// The amount field again for `asker`, with the number typed for an act that recorded
     /// nothing.
     pub(super) fn ask_again(&mut self, asked: Asked, amount: i64, asker: Asker) {
@@ -371,6 +386,22 @@ impl Trackers {
         }
     }
 
+    /// The tile and the Trackers view share the same choices, keyed by what each change does.
+    pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
+        const KEY: &str = "tracker-choices";
+        if self.campaign.as_ref().map(|campaign| campaign.id) != drafts.campaign() {
+            return;
+        }
+        if let Some(saved) = drafts.restore::<HashSet<Tick>>(KEY) {
+            self.view.unticked.extend(saved);
+            self.view.end_resolved(&self.ledger);
+        }
+        drafts.keep(
+            KEY,
+            (!self.view.unticked.is_empty()).then_some(&self.view.unticked),
+        );
+    }
+
     /// Whether a proposed change of a Due row is ticked (the default) or the DM unticked it.
     pub fn ticked(&self, tick: &Tick) -> bool {
         !self.view.unticked.contains(tick)
@@ -493,12 +524,7 @@ fn apply(trackers: &mut Trackers, act: Act, asker: Asker) {
             }
         }
         Act::Roll(notice, table) => trackers.roll_notice(&notice, &table, from),
-        Act::Done(notice, ticked) => {
-            trackers.done(&notice, &ticked, from);
-            if trackers.reason.is_none() {
-                trackers.view.unticked.retain(|(id, _)| *id != notice.id);
-            }
-        }
+        Act::Done(notice, ticked) => trackers.done(&notice, &ticked, from),
         Act::Dismiss(notice) => trackers.dismiss(&notice, from),
         Act::DismissAll(notice) => trackers.dismiss_all(&notice, from),
         Act::Undo(entries) => trackers.undo(&entries, from),

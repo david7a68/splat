@@ -343,6 +343,8 @@ mod history;
 pub mod model;
 #[path = "encounters/reading.rs"]
 mod reading;
+#[path = "encounters/recovery.rs"]
+mod recovery;
 #[path = "encounters/results_key.rs"]
 mod results_key;
 #[path = "encounters/run_settings_view.rs"]
@@ -847,12 +849,15 @@ fn roster_fault_reason(path: &str, faults: &[RosterFault]) -> Option<String> {
     })
 }
 
+#[derive(Serialize, Deserialize)]
 struct Draft {
+    #[serde(skip)]
     recovery: disk::Recovery,
     id: Uuid,
     path: String,
     /// Whether this encounter was ever saved (R37): `New` from `Draft::new`, `Saved` from
     /// `Draft::open` and the first successful save. Its own fact, not `baseline`.
+    #[serde(with = "recovery::Origin")]
     origin: design::save_row::DraftOrigin,
     baseline: Option<String>,
     source: String,
@@ -860,13 +865,22 @@ struct Draft {
     setup: Setup,
     /// What the DM reads to the table, and their notes: the note's own text, a document of its
     /// own (layout PR 9b).
+    #[serde(
+        serialize_with = "recovery::words",
+        deserialize_with = "recovery::document"
+    )]
     body: TextDraft,
     saved_name: String,
     saved_setup: Setup,
     /// The saved text, with its revision (layout PR 9b-C): `dirty` compares two revisions on a
     /// quiet frame.
+    #[serde(
+        serialize_with = "recovery::words",
+        deserialize_with = "recovery::saved"
+    )]
     saved_body: Revised<String>,
     /// The last answer of the body's compare with the saved one.
+    #[serde(skip)]
     same_body: KeptCompare,
     /// The note's `## Loot` list, one line each, kept apart from `body` while this owns it.
     loot: Vec<String>,
@@ -876,6 +890,7 @@ struct Draft {
     loot_owned: bool,
     /// The heading after the note's Loot section, so a save puts the list back in its place.
     loot_before: Option<String>,
+    #[serde(skip)]
     flags: Vec<splat::content::layout::Flag>,
     /// The groups that belong to this encounter. They are built here and saved with it.
     groups: Vec<GroupDraft>,
@@ -885,18 +900,23 @@ struct Draft {
     /// The group that takes what the search adds, by its path. With none, the roster does.
     add_to: Option<String>,
     /// A group just made, whose name takes the keyboard.
+    #[serde(skip)]
     focus_group: Option<String>,
     /// A creature just went to the group the DM chose, so that group comes into view.
+    #[serde(skip)]
     reveal_group: bool,
     /// The last save wrote a group, even if it then stopped, so the campaign needs a new read.
+    #[serde(skip)]
     groups_written: bool,
     /// Results just made (a group detached from this draft, a replacement of missing roster
     /// rows), each with what its Undo gives back. The draft keeps none: the page moves each into
     /// its store (`Encounters::record_editor_results`), which issues its order and holds it with
     /// its ticket, so an Undo applies only its own data.
+    #[serde(skip)]
     new_results: Vec<DraftUndo>,
     /// A Save ended this draft's results (FC3: after a Save a replacement's Undo would make a
     /// draft that differs from the file while it looks like it; a removed group is written).
+    #[serde(skip)]
     results_ended: bool,
     /// This draft's content, as the owner of its results: a fresh one at each open, kept by a
     /// clone, so a discarded draft and the clean draft that replaces it (same note, same `id`)
@@ -1257,14 +1277,7 @@ impl Draft {
         // On disk (`done`): the baseline moves below, then a folder the system did not confirm
         // shows.
         let unsynced = crate::file_batch::apply(&changes).done()?;
-        self.source = text.clone();
-        self.baseline = Some(text);
-        self.origin = design::save_row::DraftOrigin::Saved;
-        self.saved_name = self.name.clone();
-        self.saved_setup = self.setup.clone();
-        self.saved_body = Revised::new(self.body.as_str().to_owned());
-        self.saved_loot = self.loot.clone();
-        self.recovery = Default::default();
+        self.saved_text(text);
         for (index, text) in group_texts {
             let group = &mut self.groups[index];
             group.saved_text(&text);
@@ -1280,6 +1293,16 @@ impl Draft {
         self.new_results.clear();
         self.results_ended = true;
         unsynced.map_or(Ok(()), |words| Err(words.into()))
+    }
+    fn saved_text(&mut self, text: String) {
+        self.source = text.clone();
+        self.baseline = Some(text);
+        self.origin = design::save_row::DraftOrigin::Saved;
+        self.saved_name = self.name.clone();
+        self.saved_setup = self.setup.clone();
+        self.saved_body = Revised::new(self.body.as_str().to_owned());
+        self.saved_loot = self.loot.clone();
+        self.recovery = Default::default();
     }
     /// Save's and Start's check: read the campaign now and check this draft against that read.
     /// A refusal carries the read, so the page shows what the check saw (`take_refused_read`).
@@ -1545,7 +1568,7 @@ enum CreatureStep {
 }
 
 /// What the DM can change on a creature, as they typed it.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct CreatureFields {
     name: String,
     hp: String,
@@ -1555,15 +1578,22 @@ struct CreatureFields {
     /// Its challenge rating (`splat_creature.cr_text`), as typed: `2`, `1/4`. Its XP follows it.
     cr: String,
     /// The creature's text, a document of its own (layout PR 9b).
+    #[serde(
+        serialize_with = "recovery::words",
+        deserialize_with = "recovery::document"
+    )]
     body: TextDraft,
 }
 
 /// A creature the DM made their own, open beside the roster.
+#[derive(Serialize, Deserialize)]
 struct CreatureEditor {
+    #[serde(skip)]
     recovery: disk::Recovery,
     /// `New` for a creature the DM makes up beside the roster: it has no file until its first
     /// Save, which writes it in `MADE_UP_FOLDER` and adds it to the roster; `path` is empty
     /// until then.
+    #[serde(with = "recovery::Origin")]
     origin: design::save_row::DraftOrigin,
     path: String,
     baseline: String,
@@ -1571,10 +1601,13 @@ struct CreatureEditor {
     saved: CreatureFields,
     /// The last answer of the text's compare with the saved text (layout PR 9b-C): by the two
     /// drafts' revisions, so a quiet frame compares two numbers.
+    #[serde(skip)]
     same_body: KeptCompare,
+    #[serde(skip)]
     error: Option<String>,
     /// The field that takes the keyboard in the next frame (the pane just opened, or a
     /// roster row asked to set its CR); asking ends it.
+    #[serde(skip)]
     focus: Option<forms::CreatureField>,
     /// A draft of a campaign copy of a package creature (`Make it yours`, `Set CR`): nothing is
     /// written until its Save, which writes the copy and puts it in its roster row. Closing
@@ -1584,6 +1617,7 @@ struct CreatureEditor {
 
 /// The copy a creature draft makes at its Save: the reviewed copy (`CopyPlan`), the roster row
 /// it goes to (its place, and the creature the row named), the copy's id and its source's name.
+#[derive(Serialize, Deserialize)]
 struct CreatureCopy {
     plan: crate::content_workspace::CopyPlan,
     slot: usize,
@@ -3735,6 +3769,9 @@ pub struct Encounters {
     /// The background read of the campaign: idle, asked for, or in flight (`reading`).
     reading: reading::Reading,
     draft: Option<Draft>,
+    /// A pending roll, effect or field can be the editor’s only work. It holds Back and
+    /// offers Discard, without making Save accept it. A new editor has another key.
+    staged: Option<Uuid>,
     search: String,
     group_finder: model::GroupFinder,
     /// The order of Add participants' results.
@@ -4025,8 +4062,14 @@ impl design::DraftOwner for Encounters {
         #[cfg(any(test, feature = "test-support"))]
         PLAN_BLOCK_CHECKS.with(|checks| checks.set(checks.get() + 1));
         match draft {
-            design::Unsaved::Group => self.group_draft.as_ref().is_some_and(GroupDraft::dirty),
-            design::Unsaved::Encounter => self.draft.as_ref().is_some_and(Draft::dirty),
+            design::Unsaved::Group => self
+                .group_draft
+                .as_ref()
+                .is_some_and(|g| g.dirty() || self.staged == Some(g.results_key())),
+            design::Unsaved::Encounter => self
+                .draft
+                .as_ref()
+                .is_some_and(|d| d.dirty() || self.staged == Some(d.results_key.id())),
             design::Unsaved::Creature => self.creature_dirty(),
         }
     }
@@ -4439,6 +4482,7 @@ impl Encounters {
             .as_ref()
             .is_some_and(crate::encounter_run::Run::needs_save)
             || self.draft_dirty()
+            || self.has_staged()
             || self.settings_unsaved()
             || self.edited_folder().is_some()
     }
@@ -4725,11 +4769,23 @@ impl Encounters {
             run.show_arrivals();
         }
     }
+    /// Save cannot accept a roll or add an effect for the DM.
+    fn held_reason(&self, draft: design::Unsaved) -> (&'static str, &'static str) {
+        if self.has_staged() && !self.encounter_dirty() {
+            (
+                "Finish or discard the pending choice first.",
+                "Finish or discard it first.",
+            )
+        } else {
+            (draft.reason(), draft.short_reason())
+        }
+    }
+
     /// B4, E1: an unsaved draft (encounter, group or creature) holds the open drafts: a plan or
     /// run route that would replace one is refused with that draft's reason, and every draft is
     /// kept. The reason when refused.
     fn replacement_held(&mut self) -> Option<&'static str> {
-        let reason = design::first_unsaved(self)?.reason();
+        let reason = self.held_reason(design::first_unsaved(self)?).0;
         self.fail(reason.to_owned());
         Some(reason)
     }
@@ -4893,7 +4949,7 @@ impl Encounters {
         #[cfg(any(test, feature = "test-support"))]
         PLAN_BLOCK_CHECKS.with(|checks| checks.set(checks.get() + 1));
         design::first_unsaved(self)
-            .map(design::Unsaved::reason)
+            .map(|draft| self.held_reason(draft).0)
             .or(self
                 .snapshot
                 .is_none()
@@ -9482,6 +9538,7 @@ mod tests {
         d.setup.roster[2]
             .initial
             .insert("temporary_hp".into(), 3.into());
+        let before_first_save = serde_json::to_value(&d).unwrap();
         d.save(&campaign, &[]).unwrap();
         assert!(!d.dirty());
         let reopened = Draft::open(dir.path(), &d.path).unwrap();
@@ -9489,6 +9546,11 @@ mod tests {
         assert_eq!(reopened.setup, d.setup);
         assert_ne!(reopened.setup.roster[1].key, reopened.setup.roster[2].key);
         let snapshot = Snapshot::load(&campaign, &[]).unwrap();
+        // A crash between the first Save and the next checkpoint must not recreate it.
+        let mut interrupted: Draft = serde_json::from_value(before_first_save).unwrap();
+        interrupted.resume(&snapshot);
+        assert_eq!(interrupted.path, d.path);
+        assert!(!interrupted.dirty());
         assert!(snapshot.creatures.iter().any(|c| c.id == pc && c.party));
         assert!(snapshot.templates.iter().any(|t| t.path == d.path));
         assert!(dir.path().join("Campaign.md").exists());
@@ -9947,6 +10009,51 @@ mod tests {
         d.setup.roster[0].initial.clear();
         d.setup.roster[0].side = "missing".into();
         assert!(d.save(&campaign, &[]).is_err());
+        // A restart keeps raw and invalid input in each editor without saving an object.
+        d.body = "Open with the owl".into();
+        d.setup.roster[0]
+            .overrides
+            .insert("note".into(), "Limp".into());
+        d.groups.push(GroupDraft::for_encounter(d.id));
+        let mut page = Encounters {
+            active: Some(campaign.clone()),
+            snapshot: Some(Snapshot::load(&campaign, &[]).unwrap()),
+            draft: Some(d),
+            ..Default::default()
+        };
+        page.edit_group_at(model::GroupAt::Owned(0), |group| {
+            group.notes("Arrive on turn two")
+        });
+        page.new_creature();
+        page.edit_creature(forms::CreatureField::Hp, "2d");
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
+        page.recover(&mut drafts, |_, _| false);
+        let mut page = Encounters {
+            active: Some(campaign.clone()),
+            snapshot: page.snapshot.take(),
+            ..Default::default()
+        };
+        drafts.restart();
+        page.recover(&mut drafts, |_, _| false);
+        assert_eq!(page.creature_view().unwrap().hp, "2d");
+        assert_eq!(
+            page.owned_groups(&StateContext::new()).unwrap().cards[0]
+                .fields
+                .notes,
+            "Arrive on turn two"
+        );
+        let mut d = page.draft.unwrap();
+        assert_eq!(d.body.as_str(), "Open with the owl");
+        assert_eq!(
+            d.setup.roster[0]
+                .overrides
+                .get("note")
+                .and_then(Value::as_str),
+            Some("Limp")
+        );
+        assert_eq!(d.setup.roster[0].side, "missing");
+        assert_eq!(fs::read_to_string(dir.path().join(&d.path)).unwrap(), saved);
+        d.groups.clear();
         d.setup.roster[0].side = "enemies".into();
         fs::remove_file(dir.path().join("Monster.md")).unwrap();
         assert!(d.save(&campaign, &[]).is_err());
@@ -9984,8 +10091,11 @@ mod tests {
         let external = fs::read_to_string(&path)
             .unwrap()
             .replace("splat_schema:", "tags: [DM]\nsplat_schema:");
-        fs::write(&path, &external).unwrap();
         draft.body = "My words".into();
+        let draft = serde_json::to_value(draft).unwrap();
+        fs::write(&path, &external).unwrap();
+        let mut draft: Draft = serde_json::from_value(draft).unwrap();
+        draft.resume(&Snapshot::load(&campaign, &[]).unwrap());
         assert!(draft.save(&campaign, &[]).is_err());
         assert_eq!(
             draft.recovery.change.as_ref().unwrap().text.as_deref(),

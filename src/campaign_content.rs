@@ -115,7 +115,10 @@ impl Uses {
 }
 
 pub struct Snapshot {
-    document: CampaignDocument,
+    document: recovery::Document,
+    /// If the recovered choices and Campaign.md both changed, Discard shows the current file.
+    /// Until then, no action may write the old choices over it.
+    conflicting_choices: Option<Vec<PackageSelection>>,
     catalogue: Arc<Catalogue>,
     /// The closure of these selections. It is too slow to calculate on every frame. Only
     /// `Snapshot::close` sets it, and the needed entries' index with it.
@@ -161,6 +164,7 @@ impl Snapshot {
             })
             .collect();
         let mut snapshot = Self {
+            conflicting_choices: None,
             members,
             closure: (Vec::new(), Closure::default()),
             needed: Needed::default(),
@@ -170,7 +174,7 @@ impl Snapshot {
             issues: None,
             entry_ids: None,
             entry_words,
-            document,
+            document: recovery::Document::new(document),
         };
         let selections = snapshot.document.selections.clone();
         let closure = snapshot
@@ -536,6 +540,7 @@ enum Payload {
     Discarded {
         selections: Vec<PackageSelection>,
         baseline: Option<String>,
+        conflicting_choices: Option<Vec<PackageSelection>>,
     },
     ManifestWrite {
         package: Uuid,
@@ -1652,6 +1657,10 @@ impl CampaignContent {
         self.reconcile.error = None;
         match checked.proposals {
             Ok(proposals) => {
+                if !self.reconcile.declined.is_empty() {
+                    let keys: BTreeSet<_> = proposals.iter().map(|p| &p.key).collect();
+                    self.reconcile.declined.retain(|key| keys.contains(key));
+                }
                 self.reconcile.proposals = proposals;
                 self.reconcile.rows = None;
             }
@@ -1904,7 +1913,7 @@ impl CampaignContent {
                     });
                     self.forget_discard_of_changed_file(
                         campaign,
-                        result.as_ref().map(|s| &s.document),
+                        result.as_ref().map(|s| &*s.document),
                     );
                     match result {
                         Ok(snapshot) => {
@@ -2162,9 +2171,14 @@ impl CampaignContent {
                     repair.draft_changed(&active, &mut self.repair_checks);
                 }
             }
-            Payload::Discarded { selections, .. } => {
+            Payload::Discarded {
+                selections,
+                conflicting_choices,
+                ..
+            } => {
                 if let Some(snapshot) = self.snapshot.as_mut() {
                     snapshot.document.selections = selections.clone();
+                    snapshot.conflicting_choices.clone_from(conflicting_choices);
                 }
             }
             // This package's write only; the others keep theirs.
@@ -2609,6 +2623,10 @@ impl CampaignContent {
             None => {}
         }
         if let Some(i) = remove {
+            if snapshot.conflicting_choices.is_some() {
+                self.fail(Cause::Failed, recovery::CHANGED.to_owned());
+                return;
+            }
             let selection = document.selections[i].clone();
             let before = document.selections.clone();
             let users = self.uses.of(&selection, catalogue);
@@ -2736,6 +2754,8 @@ impl HeldApply {
     }
 }
 
+#[path = "campaign_content/recovery.rs"]
+mod recovery;
 #[cfg(any(test, feature = "test-support"))]
 #[path = "campaign_content/tests.rs"]
 mod tests;

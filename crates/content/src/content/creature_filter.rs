@@ -52,7 +52,7 @@ impl Filtered {
 // Keep each filter's menu order, labels, search aliases and optional note fields together.
 macro_rules! facets {
     ($( $kind:ident { $( $facet:ident => ($label:literal, $aliases:expr, $field:expr) ),+ $(,)? } )+) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
         pub enum Facet { $( $( $facet ),+ ),+ }
 
         impl Filtered {
@@ -599,7 +599,7 @@ fn languages_in(text: &str) -> Vec<String> {
 }
 
 /// The chosen values for each fact, and a challenge range.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Filter {
     pub chosen: BTreeMap<Facet, BTreeSet<String>>,
     pub challenge: (Option<f64>, Option<f64>),

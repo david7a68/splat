@@ -11,6 +11,20 @@ use std::{
 };
 use uuid::Uuid;
 
+/// Only the inputs survive. The dependency check and copy plan must use the
+/// current catalogue and compare the source against the original bytes.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CopyDraft {
+    path: String,
+    text: String,
+    root: Option<PathBuf>,
+    campaign: Option<Uuid>,
+    destination: Option<(bool, Uuid)>,
+    name: String,
+    folder: String,
+    not_used: bool,
+}
+
 pub struct CopyDialog {
     source: CopySource,
     destination: Option<(bool, Uuid)>,
@@ -37,6 +51,54 @@ pub struct CopyDialog {
     pub made: Option<(crate::content_workspace::Made, String)>,
 }
 impl CopyDialog {
+    pub fn recover(
+        open: &mut Option<Self>,
+        drafts: &mut splat_content::recovery::Drafts,
+        campaigns: &Campaigns,
+        ctx: &StateContext,
+    ) {
+        if let Some(draft) = drafts.restore::<CopyDraft>("library-copy") {
+            if open.is_some()
+                || draft
+                    .campaign
+                    .is_some_and(|id| campaigns.active_id() != Some(id))
+            {
+                return;
+            }
+            let Ok(entry) = splat::content::Entry::parse(&draft.path, &draft.text) else {
+                return;
+            };
+            let source = CopySource {
+                entry,
+                text: draft.text,
+                root: draft.root,
+                campaign: draft.campaign.and_then(|_| campaigns.active_campaign()),
+            };
+            *open = Some(Self {
+                destination: draft.destination,
+                name: draft.name,
+                folder: draft.folder,
+                not_used: draft.not_used,
+                ..Self::new(source, campaigns, ctx)
+            });
+        }
+        drafts.keep(
+            "library-copy",
+            open.as_ref()
+                .filter(|d| d.completed.is_none())
+                .map(|d| CopyDraft {
+                    path: d.source.entry.path.clone(),
+                    text: d.source.text.clone(),
+                    root: d.source.root.clone(),
+                    campaign: d.source.campaign.as_ref().map(|c| c.id),
+                    destination: d.destination,
+                    name: d.name.clone(),
+                    folder: d.folder.clone(),
+                    not_used: d.not_used,
+                }),
+        );
+    }
+
     pub fn prefer_package(&mut self, package: Uuid) {
         self.destination = Some((false, package));
     }
@@ -128,7 +190,10 @@ impl CopyDialog {
     pub fn prepare(&mut self, destinations: &[Destination]) -> Option<&'static str> {
         let blocked = if self.catalogue.is_none() {
             Some("Still checking content dependencies.")
-        } else if self.destination.is_none() {
+        } else if !destinations
+            .iter()
+            .any(|(campaign, id, ..)| self.destination == Some((*campaign, *id)))
+        {
             Some("Choose a destination first.")
         } else {
             None

@@ -39,6 +39,13 @@ pub struct Party {
     rested: std::collections::BTreeMap<uuid::Uuid, uuid::Uuid>,
 }
 impl Party {
+    pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
+        self.by_hand.recover(drafts);
+        if self.campaign == drafts.campaign() && self.campaign.is_some() {
+            self.combat.recover_rest(drafts, "party");
+        }
+    }
+
     /// A read of the party is running. The rail shows a spinner beside Connected.
     pub fn busy(&self) -> bool {
         self.reader.loading()

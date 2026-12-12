@@ -223,6 +223,7 @@ fn a_party_made_by_hand() {
         shell.click("Party");
         shell.settle();
         shell.capture(&format!("party__12-no-party-yet__{w}x{h}"));
+        shell.block_campaign_drafts();
         shell.click("id:party-empty-add");
         let type_in = |shell: &mut Shell, field: &str, words: &str| {
             shell.click(field);

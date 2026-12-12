@@ -23,10 +23,13 @@ to them, and to no stricter bar.
 - **A wrong file stops only itself.** A note that does not parse, a second copy of a note (a sync conflict
   can leave two files with one id) and a mistyped field are ordinary states. Splat names the file, blocks
   only what that file can affect, and keeps the rest of the campaign working.
-- **Saved work stays saved.** Each file is written whole (a temporary file, then a rename), so a crash
-  damages no file. A crash may lose work that was not saved yet. To keep that small: a note the DM writes is
-  saved without a press within seconds, a minute at most; a larger form keeps its work in progress as a
-  draft; a small form, one the DM can fill in again in a moment, may stay unsaved until its own save.
+- **Saved work stays saved.** Write each file whole (a temporary file, then a rename). A crash can lose
+  edits since the last write. Save the DM's words automatically after 2 seconds idle or within 10 seconds
+  of the first unsaved edit, whichever comes first. A minute is the outer limit. Judge unfinished work by
+  what the DM would have to recreate. Keep it as a [local draft](docs/design-system.md#keeping-a-draft)
+  through a close or crash, even for one field or an invalid value. Recovery never submits an action.
+  Keep credentials out of drafts. Searches and temporary commands can wait for the DM to act.
+  Ask before closing only when the DM could lose work or an operation needs a decision.
 - **Not guaranteed:** an operation over several files that is whole after a kill (it needs no journal and
   no recovery); two people in one campaign at the same time; a file made to mislead Splat; a kill together
   with an outside change. A review finding needs a path that one DM, an editor and a sync tool can take.

@@ -22,6 +22,8 @@ pub mod model;
 mod owned;
 #[path = "world/properties.rs"]
 pub mod properties;
+#[path = "world/recovery.rs"]
+mod recovery;
 #[path = "world/related.rs"]
 pub mod related;
 #[path = "world/rename_file.rs"]
@@ -1249,8 +1251,26 @@ fn creature(entry: &Entry) -> Option<Reference> {
 /// The type a new or changed World note is written with. Only `from_words` and the named types
 /// make one, so the words the DM types (`NPC`, ` Faction `) become the stored form (`npc`,
 /// `faction`) on every path that writes a type.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(from = "String")]
 pub struct WorldType(std::borrow::Cow<'static, str>);
+
+impl From<String> for WorldType {
+    fn from(words: String) -> Self {
+        Self::from_words(&words)
+    }
+}
 
 impl WorldType {
     /// A note with no type: it keeps no front matter.
@@ -1920,7 +1940,7 @@ fn new_note_link(index: &ContentIndex, name: &str, relative: &str) -> Result<Str
 /// A note a create row makes (`Create location “words”`, `Create faction “words”`): nothing is
 /// on disk until `make`, which the act that sets the field calls, so an edit form that is
 /// discarded makes no file.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct NewNote {
     pub name: String,
     pub kind: WorldType,
@@ -3022,9 +3042,13 @@ pub enum Nav {
     Reload(Uuid),
 }
 
-#[derive(Default)]
+/// Pending join choices belong to a note in one run. A reloaded index can move a creature.
+type JoinOwner = (Option<(Uuid, Uuid)>, Uuid);
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Adding {
-    stat_block: Option<usize>,
+    stat_block: Option<Uuid>,
+    #[serde(skip)]
     search: String,
     save: bool,
     side: String,
@@ -3037,7 +3061,9 @@ impl Adding {
     fn new(item: &Item, index: &ContentIndex, sides: Option<&[String]>) -> Self {
         let sides = sides.unwrap_or_default();
         Self {
-            stat_block: index.world_target(&item.entry, "creature"),
+            stat_block: index
+                .world_target(&item.entry, "creature")
+                .map(|at| index.items[at].entry.id),
             save: true,
             side: if sides.is_empty() || sides.iter().any(|side| side == "enemies") {
                 "enemies".to_owned()
@@ -3236,7 +3262,7 @@ thread_local! {
 /// Each result shows only in its own campaign, so it can outlive a campaign change.
 pub struct Held {
     /// Each open `Add to Log` field, by its entry and the session it was opened in. Its words
-    /// wait while the reader shows another entry; a restart loses them, as every held form.
+    /// wait while the reader shows another entry. Recovery keeps the stamp of a done scene.
     log_fields: LogFields,
     /// The Log lines whose entry is gone, for the footer, until the DM copies or dismisses each.
     gone_log_lines: Vec<GoneLog>,
@@ -3273,6 +3299,7 @@ impl Default for Held {
 }
 
 /// A note's Status words that the DM left unsaved, with the note's name for the leave question.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct StatusDraft {
     words: String,
     name: String,
@@ -3300,8 +3327,8 @@ pub struct Reader {
     /// the keyboard when the reader last drew (`set_fields_focused`).
     form_focused: bool,
     pub compact: bool,
-    other_type: String,
-    adding: Option<Adding>,
+    other_types: HashMap<Uuid, String>,
+    adding: std::collections::BTreeMap<JoinOwner, Adding>,
     picker: Option<Picker>,
     /// The form closed with nothing to write: the note's path and its text, while it reads so.
     kept: Option<(String, String)>,
@@ -3435,10 +3462,17 @@ pub(crate) fn discarded_outcome(name: &str, act: FooterAct) -> KeptOutcome<Foote
 /// played at Enter, so a renamed, closed or changed session cannot hide typed words.
 pub(crate) type LogKey = (Uuid, Uuid);
 
-/// The typed words of a Log line whose entry is gone: the footer says them, with `Copy text`,
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+enum GoneField {
+    Status,
+    Log,
+}
+
+/// The typed words of a field whose entry is gone: the footer says them, with `Copy text`,
 /// until the DM copies or dismisses them.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GoneLog {
+    field: GoneField,
     /// This notice's own number, so two drafts lost from one entry stay two notices.
     id: u64,
     /// The campaign of the entry: the notice shows only there.
@@ -3452,6 +3486,7 @@ pub(crate) struct GoneLog {
 #[derive(Default)]
 struct LogField {
     field: design::AddField,
+    check: Option<recovery::LogCheck>,
     /// The entry's name, for the warnings that list unsaved work.
     name: String,
     /// The words came from a done scene, so typing replaces them and Enter keeps them.
@@ -3463,7 +3498,7 @@ struct LogField {
 
 /// The session a done scene's Log line names: the session's id, and the link to its note as
 /// the note is named now (`Reader::relink_log_sessions` follows a rename).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SceneSession {
     pub id: Uuid,
     pub link: String,
@@ -3942,17 +3977,7 @@ impl Reader {
     pub fn open_item(&mut self, item: &Item) {
         if self.showing != Some(item.entry.id) {
             self.kept = None;
-            if let Some(previous) = self.showing
-                && self.status_unsaved_now()
-            {
-                self.status_drafts.insert(
-                    previous,
-                    StatusDraft {
-                        words: self.status.clone(),
-                        name: std::mem::take(&mut self.showing_name),
-                    },
-                );
-            }
+            self.keep_status();
             self.showing = Some(item.entry.id);
             self.showing_name = item.entry.name.clone();
             status(&item.entry).clone_into(&mut self.status_start);
@@ -3967,8 +3992,6 @@ impl Reader {
             self.status_select = false;
             // Only a form with changes is worth keeping. It opens again where it was left.
             self.edits.retain(|_, draft| draft.dirty());
-            self.other_type.clear();
-            self.adding = None;
             self.picker = None;
             self.place_choices_open = None;
             self.error = None;
@@ -4185,15 +4208,19 @@ impl Reader {
         go
     }
 
+    fn stamped_line(&self, key: LogKey, words: &str) -> String {
+        match self.line_stamp_of(key) {
+            Some(stamp) => format!("{stamp}: {words}"),
+            None => words.to_owned(),
+        }
+    }
+
     /// `Add to Log`: one line in the entry's own note, at the end of its Log, stamped as a
     /// change is at this moment. It reads the file now, so an edit made a moment before stays,
     /// and writes only when the file still holds what it read. A failed write keeps the field
     /// and its words, and names the file.
     fn add_log_line(&mut self, campaign: &Campaign, item: &Item, words: &str) -> Option<Go> {
-        let line = match self.line_stamp_of((campaign.id, item.entry.id)) {
-            Some(stamp) => format!("{stamp}: {words}"),
-            None => words.to_owned(),
-        };
+        let line = self.stamped_line((campaign.id, item.entry.id), words);
         let result = (|| {
             let written = self.held.texts.write(
                 campaign,
@@ -7825,7 +7852,23 @@ mod tests {
         // An edit in Obsidian a moment before, while the field holds typed words: the line
         // goes after it, in the entry's new Log heading.
         let edited = format!("{}Seen at the ford.\n", fs::read_to_string(&path).unwrap());
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
+        let other = &index.items[index.position(oren).unwrap()];
+        lookup.open_item(other);
+        lookup.press_change("status", other);
+        lookup.set_status_text("on the run");
+        lookup.clear();
+        lookup.played = reader().played;
+        lookup.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
         fs::write(&path, &edited).unwrap();
+        drafts.restart();
+        lookup = reader();
+        lookup.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+        assert_eq!(
+            lookup.log_view(item, &index, &campaign).unwrap().words,
+            "Told who burned the ropes."
+        );
         assert!(
             lookup
                 .add_log_line(&campaign, item, "Told who burned the ropes.")
@@ -7839,6 +7882,26 @@ mod tests {
         assert!(
             !lookup.held.log_fields.contains_key(&key),
             "Enter closes the field"
+        );
+        // Crash between writing the note and retiring its local draft.
+        drafts.restart();
+        let mut after = reader();
+        after.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        assert!(
+            after.log_view(item, &index, &campaign).is_none(),
+            "the submitted line cannot return"
+        );
+        after.open_item(other);
+        assert_eq!(after.status_field(), Some("on the run"));
+        // A deliberate repeat starts from the new file and remains a draft.
+        after.open_log(campaign.id, hob, "Hob", "Told who burned the ropes.");
+        after.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        drafts.restart();
+        let mut repeat = reader();
+        repeat.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        assert_eq!(
+            repeat.log_view(item, &index, &campaign).unwrap().words,
+            "Told who burned the ropes."
         );
 
         // Act A in Lookup, an unrelated act B in the World page's reader, then Undo of A: A's
@@ -8140,6 +8203,19 @@ mod tests {
             !lookup.held.dismissed.is_empty(),
             "R3: the dismissed words keep an Undo"
         );
+
+        // Oren's saved status is still available for Copy without keeping a lock on
+        // the campaign when the note itself is gone on restart.
+        fs::remove_file(dir.path().join("NPCs/Oren.md")).unwrap();
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        drafts.restart();
+        let mut reopened = reader();
+        reopened.recover(&mut drafts, "lookup-reader", &campaign, Some(&index));
+        reopened.forget_gone_log_lines(&index);
+        assert!(!reopened.has_unsaved_edits());
+        assert!(reopened.gone_logs(campaign.id).any(|gone| {
+            gone.field == GoneField::Status && gone.name == "Oren" && gone.words == "on the run"
+        }));
     }
 
     #[test]

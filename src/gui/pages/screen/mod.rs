@@ -56,11 +56,26 @@ pub(crate) struct TabState<Kind: ViewState = tiles::Kept> {
 /// key. A campaign switch makes another (the old one is dropped with its tiles), and a new read
 /// retires the state of each tile it no longer holds.
 pub(crate) struct Loaded {
+    campaign: Option<uuid::Uuid>,
     file: screen::ScreenFile,
     /// The revision of the read it was matched to.
     seen: Option<crate::design::memo::Revision>,
     tiles: HashMap<TileKey, TileState>,
     tabs: HashMap<TabKey, TabState>,
+    edits: settings::Edits,
+}
+
+impl Loaded {
+    fn new(file: screen::ScreenFile, campaign: Option<uuid::Uuid>) -> Self {
+        Self {
+            file,
+            campaign,
+            seen: None,
+            tiles: HashMap::new(),
+            tabs: HashMap::new(),
+            edits: Default::default(),
+        }
+    }
 }
 
 /// This area's GPUI-only state, kept in `root.pages.screen`. The page has no keyboard of its
@@ -134,14 +149,15 @@ impl State {
     /// again. `Some` when what was read changed since the last frame, with the tiles that left
     /// the screen by it: the caller ends their state through [`tiles_hidden`], the one event of
     /// a tile that leaves, whatever the cause.
-    pub(crate) fn follow(&mut self, screen: &screen::DmScreen) -> Option<Left> {
+    fn follow(&mut self, screen: &screen::DmScreen, campaign: Option<uuid::Uuid>) -> Option<Left> {
         let Some(file) = screen.file() else {
             self.loaded = None;
+            self.mode = Default::default();
             return None;
         };
         let revision = screen.revision();
         match &mut self.loaded {
-            Some(loaded) if loaded.file == file => {
+            Some(loaded) if loaded.file == file && loaded.campaign == campaign => {
                 if loaded.seen == Some(revision) {
                     return None;
                 }
@@ -162,11 +178,10 @@ impl State {
             }
             loaded => {
                 let left = loaded.is_some().then_some(Left::All);
+                self.mode = Default::default();
                 *loaded = Some(Loaded {
-                    file,
                     seen: Some(revision),
-                    tiles: HashMap::new(),
-                    tabs: HashMap::new(),
+                    ..Loaded::new(file, campaign)
                 });
                 Some(left.unwrap_or(Left::Removed {
                     tiles: Vec::new(),
@@ -183,12 +198,7 @@ impl State {
             .as_ref()
             .is_none_or(|loaded| loaded.file != *key.file())
         {
-            self.loaded = Some(Loaded {
-                file: key.file().clone(),
-                seen: None,
-                tiles: HashMap::new(),
-                tabs: HashMap::new(),
-            });
+            self.loaded = Some(Loaded::new(key.file().clone(), None));
         }
         let loaded = self.loaded.as_mut().expect("made above");
         loaded
@@ -262,7 +272,11 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         .sessions
         .gv_composing(composing.as_ref().and_then(tiles::Composing::session));
     root.pages.screen.composing = composing;
-    if let Some(left) = root.pages.screen.follow(&root.app.screen) {
+    if let Some(left) = root
+        .pages
+        .screen
+        .follow(&root.app.screen, root.app.campaigns.active_id())
+    {
         // A read that drops a tile (a sync, an edit by hand) is one more way a tile leaves.
         tiles_hidden(root, &left);
         let ground = ground(root, window, cx);

@@ -87,11 +87,15 @@ impl Place {
 }
 
 /// A grid's id in the file: the grid shown is kept by it (UI state).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct GridId(pub String);
 
 /// A tile's id in the file: its keyboard focus and scroll place are kept by it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct TileId(pub String);
 
 /// One tile: its id, its place, what it shows, and the fields of it that this Splat does not

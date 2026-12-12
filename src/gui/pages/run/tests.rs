@@ -1115,6 +1115,25 @@ fn run_end_undo_and_close() {
         "Pause fight saves the fight in one step"
     );
     assert_ne!(shell.page(), Page::Run);
+
+    // The fight itself can save even when the local draft cannot.
+    drop(shell);
+    let mut blocked = Shell::new("run-pause-draft", Seed::Campaign);
+    open_saved(&mut blocked, RUN);
+    blocked.block_campaign_drafts();
+    blocked.update_and_notify(|root| {
+        let run = root.app.encounters.run_mut().unwrap();
+        run.note_fields
+            .insert(run.state.participants[0].key.clone(), "Hold here".into());
+    });
+    blocked.click_through(&["Run options", "Pause fight"]);
+    assert!(closing(&mut blocked));
+    assert!(blocked.has_text(|text| text.contains("could not save this run’s draft")));
+    blocked.capture("run-pause-draft__01-draft-not-saved__1200x800");
+    blocked.click("Keep running");
+    assert!(blocked.read_run(|run| run.note_fields.values().any(|words| words == "Hold here")));
+    blocked.click_through(&["Run options", "Pause fight", "Close and lose changes"]);
+    assert!(!blocked.read_app(|app| app.encounters.has_run()));
 }
 
 /// On another page the strip keeps the turn; Next turn there moves it, and Back to fight returns.

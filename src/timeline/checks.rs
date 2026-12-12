@@ -653,10 +653,29 @@ pub fn span(start: Option<u64>, length: &str) -> Option<String> {
     Some(format!("{} to {}", clock_words(start), clock_words(end)))
 }
 
-/// **How long** while it has focus: the event, the words typed, and the length the event had
-/// when the typing began.
+/// **How long** keeps the words and original length for each journey. Opening
+/// the app does not give a recovered field focus or trigger its blur action.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct LengthDraft(Option<(String, String, String)>);
+pub struct LengthDraft {
+    typing: Option<String>,
+    lines: BTreeMap<String, (String, String)>,
+}
+
+impl Book {
+    pub fn recover(&mut self, drafts: &mut splat_content::recovery::Drafts) {
+        if self.path().is_none() {
+            return;
+        }
+        self.recover_failed_edits(drafts);
+        if let Some(lines) = drafts.restore("journey-lengths") {
+            self.length.lines = lines;
+        }
+        drafts.keep(
+            "journey-lengths",
+            (!self.length.lines.is_empty()).then_some(&self.length.lines),
+        );
+    }
+}
 
 /// What a length's field did to its event this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -673,17 +692,20 @@ pub enum Taken {
 impl LengthDraft {
     /// The words in view for this event: the typed ones while it has a draft.
     pub fn words(&self, event: &Event) -> String {
-        match &self.0 {
-            Some((id, words, _)) if *id == event.id => words.clone(),
-            _ => event.duration.clone(),
-        }
+        self.lines
+            .get(&event.id)
+            .map_or(&event.duration, |(words, _)| words)
+            .clone()
     }
 
     /// The event takes the typed words.
     fn take(&mut self, event: &mut Event) -> Taken {
-        let Some((_, words, base)) = self.0.take() else {
+        let Some((words, base)) = self.lines.remove(&event.id) else {
             return Taken::Nothing;
         };
+        if self.typing.as_ref() == Some(&event.id) {
+            self.typing = None;
+        }
         if words == event.duration {
             return Taken::Nothing;
         }
@@ -695,35 +717,28 @@ impl LengthDraft {
             Taken::Length
         }
     }
-}
 
-impl LengthDraft {
     /// Words typed in **How long** of `event` while it has focus: the draft holds them, with the
     /// length the event had when the typing began (for a field drawn by another UI).
     pub fn type_words(&mut self, event: &Event, words: &str) {
-        let base = match &self.0 {
-            Some((id, _, base)) if *id == event.id => base.clone(),
-            _ => event.duration.clone(),
-        };
-        self.0 = Some((event.id.clone(), words.to_owned(), base));
+        self.typing = Some(event.id.clone());
+        let (typed, _) = self
+            .lines
+            .entry(event.id.clone())
+            .or_insert_with(|| (String::new(), event.duration.clone()));
+        words.clone_into(typed);
     }
 }
 
 /// Enter in **How long** of the journey `id`, or focus gone elsewhere: the event takes the typed
 /// length, as the field does when it loses focus.
 pub fn commit_length(book: &mut Book, id: &str) {
-    if book.length.0.as_ref().is_none_or(|(held, _, _)| held != id) {
-        return;
+    if book.length.lines.contains_key(id)
+        && let Some(at) = book.position(id)
+    {
+        let taken = book.length.take(&mut book.events[at]);
+        note_taken(book, taken);
     }
-    // A taken length is an edit: `note_taken` touches the book, which moves its revision.
-    let taken = match book.events.iter_mut().find(|event| event.id == id) {
-        Some(event) => book.length.take(event),
-        None => {
-            book.length.0 = None;
-            Taken::Nothing
-        }
-    };
-    note_taken(book, taken);
 }
 
 /// Note what a length's field did: a new length is an edit; one typed over a newer length
@@ -746,25 +761,12 @@ pub fn settle_length(book: &mut Book, open: Option<usize>) {
         .and_then(|at| book.events().get(at))
         .filter(|event| shown(event))
         .map(|event| event.id.as_str());
-    let Some(id) = book
-        .length
-        .0
-        .as_ref()
-        .map(|(id, _, _)| id.as_str())
-        .filter(|id| Some(*id) != held)
-        .map(str::to_owned)
-    else {
-        return;
-    };
-    // A taken length is an edit: `note_taken` touches the book, which moves its revision.
-    let taken = match book.events.iter_mut().find(|event| event.id == id) {
-        Some(event) => book.length.take(event),
-        None => {
-            book.length.0 = None;
-            Taken::Nothing
-        }
-    };
-    note_taken(book, taken);
+    if let Some(id) = book.length.typing.as_deref()
+        && Some(id) != held
+    {
+        let id = id.to_owned();
+        commit_length(book, &id);
+    }
 }
 
 #[cfg(test)]
@@ -939,20 +941,37 @@ mod tests {
         book.open(Some(dir.path()));
         let id = book.add(Kind::Travel, None);
         book.save();
-        let draft = LengthDraft(Some((id.clone(), "2 days".into(), String::new())));
+        let mut draft = LengthDraft::default();
+        draft.type_words(&book.events()[0], "2 days");
         // Typed against the length the event had: an edit.
         let taken = draft.clone().take(&mut book.events()[0].clone());
         book.length = draft;
         assert_eq!(taken, Taken::Length);
-        // The file gave the event a length meanwhile: the typed one does not overwrite it
-        // silently, and saving waits for the DM's choice.
+        // Recovery restores the field. Only the DM commits the recovered words.
+        let mut drafts = splat_content::recovery::Drafts::default();
+        book.recover(&mut drafts);
+        drafts.restart();
+        let mut book = Book::default();
+        book.open(Some(dir.path()));
         book.events_mut()[0].duration = "3 days".into();
+        book.recover(&mut drafts);
         settle_length(&mut book, None);
+        assert_eq!(book.length.words(&book.events()[0]), "2 days");
+        assert_eq!(book.events()[0].duration, "3 days");
+        assert!(!book.unsaved());
+        commit_length(&mut book, &id);
+        book.recover(&mut drafts);
+        // The held field is gone. Its words now belong to the unresolved file edit.
+        assert_eq!(
+            drafts.keys(""),
+            [splat_content::recovery::key::TIMELINE_FAILED]
+        );
         assert_eq!(book.length, LengthDraft::default());
         assert!(book.conflict() && book.events()[0].duration == "2 days");
         // With its form open, a journey that shows its checks holds the typed length. One whose
         // checks went (an edit in Obsidian) holds none: its field changes the event as typed.
-        let typed = LengthDraft(Some((id.clone(), "4 days".into(), "2 days".into())));
+        let mut typed = LengthDraft::default();
+        typed.type_words(&book.events()[0], "4 days");
         book.events_mut()[0].checks_table = Some("road".into());
         book.length = typed.clone();
         settle_length(&mut book, Some(0));

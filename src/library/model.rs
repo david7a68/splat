@@ -518,7 +518,7 @@ impl Library {
 
     /// Which form shows in the reader's place: the package form, the New entry form or none.
     pub fn forms(&self) -> (bool, bool) {
-        (self.form, self.new_form)
+        (self.form == Form::Packages, self.form == Form::Entry)
     }
 
     /// The open note, while the notes keep the layout it was opened in.
@@ -738,17 +738,18 @@ impl Library {
 
     /// `New entry` in the header.
     pub fn open_new_entry(&mut self) {
-        self.new_form = true;
-        self.new_folder = kind_folder(&self.new_kind).into();
+        self.start_entry();
         self.focus_new_name = true;
-        self.form = false;
     }
 
     /// `Manage packages…`: the package form opens, or closes.
     pub fn toggle_package_form(&mut self) {
-        self.new_form = false;
-        self.form = !self.form;
-        self.focus_package_name = self.form;
+        if self.form == Form::Packages {
+            self.close_package_form();
+        } else {
+            self.form = Form::Packages;
+            self.focus_package_name = true;
+        }
     }
 
     /// A file of the issues menu, against the link index `index`.
@@ -963,7 +964,7 @@ impl Library {
                     .find(|m| m.id == id)
                     .map_or("this package", |m| m.name.as_str())
                     .to_owned(),
-                form: self.new_form,
+                form: self.form == Form::Entry,
             },
             _ => {
                 let filtered = self
@@ -1195,16 +1196,15 @@ impl Library {
 
     /// The empty campaign scope's `New entry`.
     pub fn start_entry(&mut self) {
-        self.new_form = true;
-        self.new_folder = kind_folder(&self.new_kind).into();
+        self.form = Form::Entry;
+        if self.new_entry.kind.is_empty() {
+            self.set_new_kind("creature");
+        }
     }
 
     /// The empty package's `New entry`: a creature, in its folder.
     pub fn start_package_entry(&mut self) {
-        self.new_form = true;
-        self.focus_new_name = true;
-        self.new_kind = "creature".into();
-        self.new_folder = "Creatures".into();
+        self.open_new_entry();
     }
 
     /// Whether a field asked for the keyboard (a form that opened), once.
@@ -1260,18 +1260,17 @@ impl Library {
         kept: Option<(&Path, &str)>,
     ) -> Option<(PathBuf, Vec<String>)> {
         let places = Self::new_places(campaigns);
-        let (place, _) = self.new_place_now(&places);
-        let root = places.get(place)?.root()?;
-        if kept.is_some_and(|(at, kind)| at == root && kind == self.new_kind) {
+        let root = places.get(self.new_place_now(&places)?)?.root()?;
+        if kept.is_some_and(|(at, kind)| at == root && kind == self.new_entry.kind) {
             return None;
         }
-        let folders = folder_choices(root, Some(&self.new_kind));
+        let folders = folder_choices(root, Some(&self.new_entry.kind));
         Some((root.to_path_buf(), folders))
     }
 
     /// The New entry form's kind.
     pub fn new_kind(&self) -> &str {
-        &self.new_kind
+        &self.new_entry.kind
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1626,7 +1625,7 @@ impl Library {
     /// The entry the reader shows, by its file: the open note's, none while a form or Edit
     /// Markdown is in the reader's place.
     pub fn reading(&self) -> Option<Reading> {
-        if self.form || self.new_form || self.source {
+        if self.form != Form::Closed || self.source {
             return None;
         }
         let note = self.open_note()?;
@@ -2503,7 +2502,7 @@ impl Library {
     /// A toolbar belongs to the open file and the entry in it. Either can
     /// change independently when a sync lands. A form replaces the toolbar.
     pub fn toolbar_owner(&self) -> Option<ToolbarOwner> {
-        if self.form || self.new_form {
+        if self.form != Form::Closed {
             return None;
         }
         let note = self.open_note()?;
@@ -2791,7 +2790,7 @@ pub struct NewEntryView {
     pub kind: String,
     pub kinds: Vec<(String, String)>,
     pub places: Vec<String>,
-    pub place: usize,
+    pub place: Option<usize>,
     pub folder: String,
     /// The `Adds this entry to the campaign’s package choices` box, when it shows: ticked.
     pub use_box: Option<bool>,
@@ -2843,7 +2842,7 @@ pub struct UnregisterView {
 
 impl Library {
     /// The places a new entry can go: the campaign, then each package.
-    fn new_places(campaigns: &Campaigns) -> Vec<Owner> {
+    pub(super) fn new_places(campaigns: &Campaigns) -> Vec<Owner> {
         let mut places: Vec<Owner> = campaigns
             .modules()
             .iter()
@@ -2856,138 +2855,139 @@ impl Library {
         places
     }
 
-    /// The New entry form's chosen place, and the default.
-    fn new_place_now(&self, places: &[Owner]) -> (usize, usize) {
-        let in_scope = places.iter().position(|owner| match self.scope {
-            Scope::Package(id) => owner.is_package(id),
-            Scope::Campaign => matches!(owner, Owner::Campaign(_)),
-            _ => false,
-        });
-        let default_place = in_scope.unwrap_or(0);
-        (
-            self.new_place
-                .filter(|place| *place < places.len())
-                .unwrap_or(default_place),
-            default_place,
-        )
+    /// A missing destination must be chosen again. The same position can name a
+    /// different package after a restart or a change of registered folders.
+    pub(super) fn new_place_now(&self, places: &[Owner]) -> Option<usize> {
+        if let Some(key) = self.new_entry.destination {
+            return places.iter().position(|owner| owner.key() == key);
+        }
+        places
+            .iter()
+            .position(|owner| match self.scope {
+                Scope::Package(id) => owner.is_package(id),
+                Scope::Campaign => matches!(owner, Owner::Campaign(_)),
+                _ => false,
+            })
+            .or_else(|| (!places.is_empty()).then_some(0))
     }
 
     /// The New entry form, or None when it has nothing to offer.
     pub fn new_entry_view(&mut self, campaigns: &Campaigns) -> Option<NewEntryView> {
-        if self.new_kind.is_empty() {
-            self.new_kind = "creature".into();
-            self.new_folder = kind_folder(&self.new_kind).into();
+        if self.new_entry.kind.is_empty() {
+            self.new_entry.kind = "creature".into();
+            self.new_entry.folder = kind_folder(&self.new_entry.kind).into();
         }
         self.loaded.as_ref()?;
         let places = Self::new_places(campaigns);
-        if places.is_empty() {
+        if places.is_empty() && !self.new_entry.changed() {
             return None;
         }
-        let (place, _) = self.new_place_now(&places);
+        let place = self.new_place_now(&places);
+        let owner = place.map(|at| &places[at]);
         let kinds = presentation::NEW_KINDS
             .iter()
             .map(|(kind, word, _)| ((*kind).to_owned(), (*word).to_owned()))
             .collect();
         let blocked = if self.dirty() {
             Some("Save or discard this entry first.")
-        } else if self.new_name.trim().is_empty() {
+        } else if owner.is_none() {
+            Some("Choose a destination first.")
+        } else if self.new_entry.name.trim().is_empty() {
             Some("Type a name first.")
         } else {
             None
         };
         let relative = self.new_relative();
-        let destination = match &places[place] {
-            Owner::Package(package) => package.name.clone(),
-            Owner::Campaign(campaign) => campaign.name.clone(),
-            Owner::Builtin => BUILTIN_NAME.to_owned(),
-        };
+        let root = owner.and_then(Owner::root).map(Path::to_owned);
         Some(NewEntryView {
-            name: self.new_name.clone(),
-            kind: self.new_kind.clone(),
+            name: self.new_entry.name.clone(),
+            kind: self.new_entry.kind.clone(),
             kinds,
             places: places.iter().map(Owner::label).collect(),
             place,
-            folder: self.new_folder.clone(),
-            use_box: (matches!(places[place], Owner::Package(_))
+            folder: self.new_entry.folder.clone(),
+            use_box: (matches!(owner, Some(Owner::Package(_)))
                 && campaigns.active_campaign().is_some())
-            .then_some(!self.new_not_used),
+            .then_some(!self.new_entry.not_used),
             blocked,
-            preview: (blocked.is_none() && !self.new_name.trim().is_empty())
-                .then(|| {
-                    places[place]
-                        .root()
-                        .map(|root| (root.to_path_buf(), relative.clone(), destination.clone()))
-                })
-                .flatten(),
-            root: places[place].root().map(Path::to_path_buf),
+            preview: owner
+                .zip(root.clone())
+                .filter(|_| blocked.is_none())
+                .map(|(owner, root)| {
+                    let destination = match owner {
+                        Owner::Package(package) => package.name.clone(),
+                        Owner::Campaign(campaign) => campaign.name.clone(),
+                        Owner::Builtin => BUILTIN_NAME.to_owned(),
+                    };
+                    (root, relative, destination)
+                }),
+            root,
         })
     }
 
     fn new_relative(&self) -> String {
-        if self.new_folder.trim().is_empty() {
-            format!("{}.md", self.new_name.trim())
+        if self.new_entry.folder.trim().is_empty() {
+            format!("{}.md", self.new_entry.name.trim())
         } else {
             format!(
                 "{}/{}.md",
-                self.new_folder.trim().trim_end_matches('/'),
-                self.new_name.trim()
+                self.new_entry.folder.trim().trim_end_matches('/'),
+                self.new_entry.name.trim()
             )
         }
     }
 
     pub fn set_new_name(&mut self, words: &str) {
-        if self.new_name != words {
-            self.new_name = words.to_owned();
+        if self.new_entry.name != words {
+            self.new_entry.name = words.to_owned();
             // The create attempt's error ends when the DM changes the name.
             self.new_error = None;
         }
     }
 
     pub fn set_new_kind(&mut self, kind: &str) {
-        if self.new_kind != kind {
-            self.new_kind = kind.to_owned();
-            self.new_folder = kind_folder(&self.new_kind).into();
+        if self.new_entry.kind != kind {
+            self.new_entry.kind = kind.to_owned();
+            self.new_entry.folder = kind_folder(&self.new_entry.kind).into();
         }
     }
 
     pub fn set_new_place(&mut self, place: usize, campaigns: &Campaigns) {
-        let places = Self::new_places(campaigns);
-        let (_, default_place) = self.new_place_now(&places);
-        self.new_place = (place != default_place).then_some(place);
+        self.new_entry.destination = Self::new_places(campaigns).get(place).map(Owner::key);
     }
 
     pub fn set_new_folder(&mut self, words: &str) {
-        self.new_folder = words.to_owned();
+        self.new_entry.folder = words.to_owned();
     }
 
     pub fn toggle_new_used(&mut self) {
-        self.new_not_used = !self.new_not_used;
+        self.new_entry.not_used = !self.new_entry.not_used;
     }
 
     /// Cancel, or Escape: the New entry form closes.
     pub fn close_new_entry(&mut self) {
-        self.new_form = false;
+        self.new_entry = NewEntry::default();
+        self.form = Form::Closed;
         self.new_error = None;
     }
 
     /// Create entry (`new_entry`'s create).
     pub fn create_entry(&mut self, campaigns: &Campaigns) {
-        if self.dirty() || self.new_name.trim().is_empty() || self.loaded.is_none() {
+        if self.dirty() || self.new_entry.name.trim().is_empty() || self.loaded.is_none() {
             return;
         }
         let places = Self::new_places(campaigns);
-        if places.is_empty() {
+        let Some(place) = self.new_place_now(&places) else {
             return;
-        }
-        let (place, _) = self.new_place_now(&places);
+        };
         let relative = self.new_relative();
-        let name = self.new_name.trim();
+        let name = self.new_entry.name.trim();
         if name.contains(['/', '\\', '\n', '\r']) || name == "." || name == ".." {
             self.new_error = Some(PageError::Own(NAME_WITHOUT_SEPARATORS.clone()));
             return;
         }
         let path = relative;
-        let text = note_text(name, &self.new_kind, None);
+        let text = note_text(name, &self.new_entry.kind, None);
         let owner = places[place].clone();
         let root = owner.root().expect("a writable owner").to_path_buf();
         #[allow(
@@ -3015,7 +3015,7 @@ impl Library {
                     ));
                 }
                 let l = self.loaded.as_mut().unwrap();
-                if !self.new_not_used
+                if !self.new_entry.not_used
                     && used.is_ok()
                     && let (Some(uses), Some(chosen)) = (&mut l.uses, &mut l.chosen)
                 {
@@ -3035,16 +3035,14 @@ impl Library {
                 self.section = Section::All;
                 self.source = true;
                 let _ = self.draft.replace(text);
-                self.focus_hp = self.new_kind == "creature";
+                self.focus_hp = self.new_entry.kind == "creature";
                 self.focus_body = !self.focus_hp;
-                self.new_name.clear();
-                self.new_error = None;
-                self.new_folder.clear();
-                self.new_form = false;
+
                 self.error = used.err();
                 if opened.is_some_and(|i| !l.in_scope(&l.notes[i], self.scope)) {
                     self.scope = Scope::All;
                 }
+                self.close_new_entry();
                 self.content_changed.reload(Some(root));
             }
             Err(e) => self.new_error = Some(e.into()),
@@ -3053,35 +3051,40 @@ impl Library {
 
     /// Manage packages, this frame. It also ends a copied folder's state when the path left it.
     pub fn package_form_view(&mut self, campaigns: &Campaigns) -> PackageFormView {
-        if self.copied_package.as_ref().is_some_and(|copy| {
-            Path::new(self.path.trim()).canonicalize().ok().as_ref() != Some(&copy.path)
+        if self.package.copy.as_ref().is_some_and(|copy| {
+            Path::new(self.package.path.trim())
+                .canonicalize()
+                .ok()
+                .as_ref()
+                != Some(&copy.path)
         }) {
-            self.copied_package = None;
-            self.copy_name_open = false;
+            self.package.copy = None;
+            self.package.naming = false;
         }
         let lock = self.package_lock();
         let add_reason = lock
-            .or(self.copied_package.is_some().then_some(PackageReason::Copy))
+            .or(self.package.copy.is_some().then_some(PackageReason::Copy))
             .or(self
+                .package
                 .path
                 .trim()
                 .is_empty()
                 .then_some(PackageReason::NoFolder));
         let campaign = campaigns.active_campaign().is_some();
-        let copy = self.copied_package.as_ref().map(|copy| {
+        let copy = self.package.copy.as_ref().map(|copy| {
             let name = campaigns
                 .modules()
                 .iter()
                 .find(|m| m.id == copy.id)
                 .map_or(copy.name.as_str(), |m| m.name.as_str());
             let warning = crate::sentence!("This folder is a copy of {}.", name);
-            let chosen = !self.copy_not_used;
+            let chosen = !self.package.copy_not_used;
             CopyView {
                 warning: fault_line(&LibraryFault::Warning(&warning)).1,
-                naming: self.copy_name_open,
+                naming: self.package.naming,
                 id: copy.id.to_string(),
                 repair_blocked: self.page_lock().map(|reason| reason.as_str().to_owned()),
-                name: self.copy_name.clone(),
+                name: self.package.copy_name.clone(),
                 chosen: campaign.then_some(chosen),
                 help: if chosen {
                     "Uses every entry in this package, including future entries."
@@ -3091,6 +3094,7 @@ impl Library {
                 register_blocked: self
                     .package_lock()
                     .or(self
+                        .package
                         .copy_name
                         .trim()
                         .is_empty()
@@ -3100,24 +3104,29 @@ impl Library {
             }
         });
         let parent = self.package_parent(campaigns);
-        let namespace = Self::namespace(&self.name);
-        let preview = (!self.name.trim().is_empty())
+        let namespace = Self::namespace(&self.package.name);
+        let preview = (!self.package.name.trim().is_empty())
             .then(|| format!("Will create {}", parent.join(&namespace).display()));
         PackageFormView {
-            path: self.path.clone(),
+            path: self.package.path.clone(),
             add_blocked: add_reason.map(|reason| reason_words(reason).to_owned()),
             browse_blocked: lock.map(|_| "Browse waits for the reason below.".to_owned()),
             copy,
-            name: self.name.clone(),
+            name: self.package.name.clone(),
             folder: parent.display().to_string(),
             create_blocked: self
                 .package_lock()
-                .or(self.name.trim().is_empty().then_some(PackageReason::NoName))
+                .or(self
+                    .package
+                    .name
+                    .trim()
+                    .is_empty()
+                    .then_some(PackageReason::NoName))
                 .map(|reason| reason_words(reason).to_owned()),
             create_primary: !self.run_open,
-            clear: !self.name.is_empty() || self.package_folder_changed,
+            clear: !self.package.name.is_empty() || self.package.folder_changed,
             preview,
-            chosen: campaign.then_some(!self.package_not_used),
+            chosen: campaign.then_some(!self.package.not_used),
             registered: campaigns
                 .modules()
                 .iter()
@@ -3148,7 +3157,10 @@ impl Library {
                 })
                 .unwrap_or_default()
         };
-        self.package_path.get_or_insert_with(default_parent).clone()
+        self.package
+            .folder
+            .get_or_insert_with(default_parent)
+            .clone()
     }
 
     fn namespace(name: &str) -> String {
@@ -3160,38 +3172,39 @@ impl Library {
     }
 
     pub fn close_package_form(&mut self) {
-        self.form = false;
+        self.package = Packages::default();
+        self.form = Form::Closed;
     }
 
     pub fn set_package_path(&mut self, words: &str) {
-        self.path = words.to_owned();
+        self.package.path = words.to_owned();
     }
 
     pub fn browse_package_path(&mut self) {
         if self.package_lock().is_none()
             && let Some(path) = crate::hermetic::pick_folder()
         {
-            self.path = path.display().to_string();
+            self.package.path = path.display().to_string();
         }
     }
 
     /// Add folder: register the folder, or find that it is a copy of a registered package.
     pub fn add_package_folder(&mut self, campaigns: &mut Campaigns) {
         if self.package_lock().is_some()
-            || self.copied_package.is_some()
-            || self.path.trim().is_empty()
+            || self.package.copy.is_some()
+            || self.package.path.trim().is_empty()
         {
             return;
         }
-        match local_module(Path::new(self.path.trim())).and_then(|module| {
+        match local_module(Path::new(self.package.path.trim())).and_then(|module| {
             if let Some(original) = campaigns
                 .modules()
                 .iter()
                 .find(|m| m.id == module.id && m.path != module.path)
             {
-                self.copy_name = format!("{} copy", original.name);
-                self.copy_name_open = false;
-                self.copy_not_used = campaigns
+                self.package.copy_name = format!("{} copy", original.name);
+                self.package.naming = false;
+                self.package.copy_not_used = campaigns
                     .active_campaign()
                     .and_then(|campaign| CampaignDocument::load(&campaign).ok())
                     .is_some_and(|document| {
@@ -3200,7 +3213,7 @@ impl Library {
                             .iter()
                             .any(|selection| selection.package.id == Some(module.id))
                     });
-                self.copied_package = Some(module);
+                self.package.copy = Some(module);
                 self.error = None;
                 return Ok(None);
             }
@@ -3209,7 +3222,7 @@ impl Library {
         }) {
             Ok(Some(module)) => {
                 self.scope = Scope::Package(module.id);
-                self.form = false;
+                self.close_package_form();
                 self.stale = true;
             }
             Ok(None) => {}
@@ -3220,25 +3233,25 @@ impl Library {
     /// `Register as a new package`: the name form opens.
     pub fn open_copy_name(&mut self) {
         if self.page_lock().is_none() {
-            self.copy_name_open = true;
+            self.package.naming = true;
         }
     }
 
     pub fn cancel_copy_name(&mut self) {
-        self.copy_name_open = false;
+        self.package.naming = false;
     }
 
     pub fn set_copy_name(&mut self, words: &str) {
-        self.copy_name = words.to_owned();
+        self.package.copy_name = words.to_owned();
     }
 
     pub fn toggle_copy_used(&mut self) {
-        self.copy_not_used = !self.copy_not_used;
+        self.package.copy_not_used = !self.package.copy_not_used;
     }
 
     /// Register: the copy gets a new identity and is registered.
     pub fn register_copied_package(&mut self, campaigns: &mut Campaigns) {
-        if self.package_lock().is_some() || self.copy_name.trim().is_empty() {
+        if self.package_lock().is_some() || self.package.copy_name.trim().is_empty() {
             return;
         }
         if let Err(error) = self.register_copy(campaigns) {
@@ -3247,49 +3260,49 @@ impl Library {
     }
 
     pub fn set_package_name(&mut self, words: &str) {
-        self.name = words.to_owned();
+        self.package.name = words.to_owned();
     }
 
     pub fn set_package_folder(&mut self, words: &str, campaigns: &Campaigns) {
         if words != self.package_parent(campaigns).display().to_string() {
-            self.package_path = Some(PathBuf::from(words));
-            self.package_folder_changed = true;
+            self.package.folder = Some(PathBuf::from(words));
+            self.package.folder_changed = true;
         }
     }
 
     pub fn browse_package_folder(&mut self) {
         if let Some(chosen) = crate::hermetic::pick_folder() {
-            self.package_path = Some(chosen);
-            self.package_folder_changed = true;
+            self.package.folder = Some(chosen);
+            self.package.folder_changed = true;
         }
     }
 
     pub fn toggle_package_used(&mut self) {
-        self.package_not_used = !self.package_not_used;
+        self.package.not_used = !self.package.not_used;
     }
 
     /// Clear: the new package's name and folder go back.
     pub fn clear_package(&mut self) {
-        self.name.clear();
-        self.package_path = None;
-        self.package_folder_changed = false;
+        self.package.name.clear();
+        self.package.folder = None;
+        self.package.folder_changed = false;
     }
 
     /// Create package: the folder and its manifest, registered, chosen when asked; the New
     /// entry form opens in it.
     pub fn create_package(&mut self, campaigns: &mut Campaigns) {
-        if self.package_lock().is_some() || self.name.trim().is_empty() {
+        if self.package_lock().is_some() || self.package.name.trim().is_empty() {
             return;
         }
-        let namespace = Self::namespace(&self.name);
+        let namespace = Self::namespace(&self.package.name);
         let root = self.package_parent(campaigns).join(&namespace);
         let parent = root.parent().unwrap_or(Path::new(""));
         let created = fs::create_dir_all(parent)
             .map_err(splat_content::file_fault::on_make_folder(parent))
-            .and_then(|()| create_module(&root, &self.name, &namespace))
+            .and_then(|()| create_module(&root, &self.package.name, &namespace))
             .and_then(|module| {
                 campaigns.register_module(module.clone())?;
-                if !self.package_not_used
+                if !self.package.not_used
                     && let Some(campaign) = campaigns.active_campaign()
                 {
                     crate::content_workspace::use_in_campaign(
@@ -3306,13 +3319,8 @@ impl Library {
                 self.content_changed
                     .reload(campaigns.active_campaign().map(|c| c.path));
                 self.scope = Scope::Package(module.id);
-                self.form = false;
-                self.new_form = true;
-                self.new_place = None;
-                self.new_name.clear();
-                self.new_folder = kind_folder(&self.new_kind).into();
-                self.new_not_used = false;
-                self.focus_new_name = true;
+                self.close_package_form();
+                self.open_new_entry();
                 self.stale = true;
             }
             Err(error) => self.error = Some(error.into()),

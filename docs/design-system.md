@@ -1079,11 +1079,14 @@ nonzero count. Overflow tabs use a quiet caret menu without a button border; it 
 selected page when that page is inside. Fight and Packages menus put the caret after the word. Keep remains
 the default focus when closing could lose work.
 
-The close prompt lists what the window would lose, including a new template’s name and a scene
-that the DM has yet to add. `Keep editing` opens the first item. Offer `Save and close` only when
-each item has a Save that can run now. A Library draft, a session note or template that failed to
-save, and changes to Session details use their own save checks. If a write fails, keep the window
-open and list the work that remains. Closing never presses Create or Add for the DM.
+The window's close button and Ctrl+Q both save pending notes and [local drafts](#keeping-a-draft).
+Close quietly when the work is safe. Ask only about work the DM could lose or an operation that
+needs a decision, such as stopping a recording. Wait for a package Apply to finish before closing.
+If a draft could not be kept, name what is at risk, even a new template's name or a scene waiting
+for Add. `Keep editing` opens the first item. Offer `Save and close` only when each item has a Save
+that can run now. Use each item's own save checks. If that save fails, keep the window open and
+list the work that remains. Closing never presses Create or Add for the DM.
+
 A campaign switch waits for the DM to submit, clear or cancel a changed session form, a new
 template name or a new scene. It also waits for the session note, template and Timeline to save.
 
@@ -1233,23 +1236,23 @@ full path.
 
 ### How settings apply
 
-One rule for every setting, in Settings and on the Campaign page: a setting changes when the DM presses its
-form's Save, or Ctrl+S. Until then the form is a draft: its save row says `Unsaved`, `Discard` puts the saved
-settings back, the rail names the draft, and closing the window asks first. A form's save row is the kit's
+In Settings and on the Campaign page, a setting changes when the DM presses its form's Save or Ctrl+S.
+Until then Splat keeps a [local draft](#keeping-a-draft). The rail names it and the save row shows
+whether it is ready to save. `Discard` puts the saved settings back. A form's save row is the kit's
 `SaveRow`, drawn from its one `DraftState`, so no form picks its own words, weight or Discard. The forms:
 Packages (`Save selections`), Rules and runs (`Save run settings`), the session folder (`Save folder`), the run,
 encounter and group folders (`Save run folder`, `Save encounter folder` and `Save group folder` on Link and
 folder, each writing only its own property), a campaign's
 details (`Save details`) and Recording and processing (`Save settings`, the form's save row first under the tabs,
-so it stays in view). An API key is a small form of its own with `Save key`, and Connect is the account's.
+so it stays in view). An API key has its own `Save key`, and the account has Connect.
+Keep API keys and sign-in cookies out of recovery files.
 A setting that cannot wait for a Save says so beside it, in the words of `kit::APPLIES_AT_ONCE`: Touchpad's
 scrolling speed (the DM feels it while scrolling) and the D&D Beyond campaign link (an act on the campaign with its
 own result and Undo). A form whose setting saves elsewhere is not a fourth way: it is a bug.
 
-Each form is registered once, in `SettingsForm`: its save row's ids, its rail words, its page and tab, whether it
-holds changes, and its line in the close prompt. The rail, the close guard, the close prompt and its Keep editing all
-read that list, and `SaveRow` is built only for a registered form, so a form cannot have a save row and be missing
-from the rail or the close prompt, and Keep editing opens the tab that holds the draft. `Discard` of the Recording
+Register each form once in `SettingsForm` with its save row's ids, its rail words, its page and tab, whether it
+holds changes and its line for the close prompt if recovery fails. Only a registered form can have a `SaveRow`.
+The rail and close prompt read that list. Keep editing opens the tab that holds the draft. `Discard` of the Recording
 form keeps the whole draft in one result with Undo, until the form's next edit, Save or Discard, or a read of its
 file. Its view reads only the draft; the settings in use (`in_use`) are for recording and processing.
 
@@ -1262,6 +1265,25 @@ it reads again or the DM chooses `Replace it with these settings`. A gone file i
 changes nothing: the key in use stays, and the typed key waits for another try.
 
 ## Keeping a draft
+
+Protect what the DM would have to recreate. A single scene or a carefully rolled NPC can take more work
+than a form with many fields.
+
+- **Writing.** Save after 2 seconds without an edit or within 10 seconds of the first unsaved edit,
+  whichever comes first. Typing again never resets the 10 seconds. Session notes, campaign
+  templates, editable World text and Timeline events save to their files. The session plan and Timeline
+  use the same timer for event edits.
+- **Work waiting for a decision.** Keep a draft on this computer, outside the campaign, even if the input
+  is incomplete or invalid. This includes instructions, source and repairs, a participant's DM note,
+  a Log line, generated NPCs and deliberate choices such as declined package moves and the order of Quick
+  actions. Keep the DM's words within the same deadlines. Save, Add, Create and Apply remain the DM's
+  actions. A search, a dice expression or an initiative correction can stay temporary.
+- **Feedback.** Distinguish saving, a draft kept on this computer, a change saved to its file and a failed
+  write. Use quiet status text for progress and success. A local draft can be safe while its save row
+  still says `Unsaved` or `Invalid`. A failed write must say what needs attention.
+- **Restart.** Restore the draft to its own campaign and object when available. If the file changed,
+  keep both versions. Recovery never publishes source, appends a line, runs a command or sends a sheet
+  change. After a successful submission or discard, end only that draft. An unrelated draft stays.
 
 Draft comparisons align unchanged lines before drawing. Blank rows mark actual additions
 and deletions. Highlights and line counts use these aligned rows. Adjacent changed rows form one group.
@@ -2228,8 +2250,8 @@ which rolls that part again from its table and keeps the others (`npc_generator:
 NPC). World's card, Lookup's and the note editor's `/` card draw the parts with one function (`kit::npc_card::npc_parts`). Discard says `<name> draft discarded.` with
 `Undo discard of <name>`, which brings back the same NPC until another view opens. Lookup's Discard says the same at the
 top of the panel, and its Undo brings back the NPC whole, with its card, until the next roll, another view (Trackers
-too) or another campaign. Closing the app or changing the campaign
-asks about the NPC as it does for other drafts. The rail shows `Unsaved NPC` with the draft icon while the NPC is held;
+too) or another campaign. A held NPC blocks a campaign switch and returns after a restart.
+The rail shows `Unsaved NPC` with the draft icon while the NPC is held;
 it is a link that opens the NPC's card on World from any page. An NPC that Lookup holds (generated there, not saved) is
 named in the rail the same way, also while Lookup is closed; its link opens Lookup, which shows the NPC's card or its
 `<name> ✎ Unsaved NPC · Show` row.
@@ -2372,7 +2394,8 @@ that line only while the file holds what the act wrote, and ends when the entry'
 shows another entry. A failed read or write is the error of the last action, also in the footer: it names the
 file, and the field keeps its words. The typed words belong to the campaign and the entry, not the session:
 the stamp is the session being played at Enter. They wait while the reader shows another entry and across a
-campaign change, and the campaign switch's guard and the close warning count them. When the entry is gone
+campaign change. The campaign switch's guard counts them. A restart restores the line for the DM to add.
+When the entry is gone
 (deleted, or another note took its ID), its draft waits for nothing, and the pane's footer says
 `“<name>” was deleted. The Log line was not added: “<words>”` with `Copy text` and, an `L` gap after it, `Dismiss`
 (the choices of a lost draft), whatever the reader shows and also while Lookup shows no entry, until the DM copies
@@ -2469,8 +2492,8 @@ byte is lost. A package or Library entry, a plain
 note, a second copy and a note that cannot be read keep the drawn reader. The note open in World and in Lookup is one
 text with two editors and one history: Ctrl+Z and Ctrl+Y in either step the note's one history, and the
 other editor follows the change and keeps its caret on the same words: only the editor that asked for the step
-takes the step's selection. The words are saved 2 seconds after the DM stops, and at most 30 seconds after the first
-word not saved, however the DM keeps typing (`FileDraft::deadline`), at Ctrl+S, on `Edit in Obsidian`, and when the DM leaves the note (another note, another
+takes the step's selection. The words follow the [autosave deadlines](#keeping-a-draft) (`FileDraft::deadline`).
+They also save at Ctrl+S, on `Edit in Obsidian`, and when the DM leaves the note (another note, another
 page, Lookup closed); the search index reads them when the DM leaves the note, not at each save. Every World write to
 the note's file (a value, a Log line, a tick, a rename, the edit form's Save, an Undo) goes through
 `texts::Texts::write`: the unsaved words are saved first, as an ordinary save, and then the change is written over
@@ -2530,8 +2553,8 @@ results (`<file> draft discarded.` with Undo discard, the reload result with Und
 below the save row (`design::message_space`, two text lines high, scrolling inside), so the editor never moves. A
 result with a live Undo comes first, so its Undo is on the space's first line, and the reason follows it in the same
 part; with no such result, the reason leads. An edit ends both Undo results, and then the reason leads. That cause belongs to the draft: an edit, Discard, Reload (also when the file holds the draft's words), the
-file followed from disk, or a successful Save ends it. Keep drafts in memory and
-warn before app close or a campaign switch. The unreadable count in the header opens the first broken
+file followed from disk, or a successful Save ends it. Keep a [local draft](#keeping-a-draft) for each
+unfinished repair. A campaign switch waits for the repairs. The unreadable count in the header opens the first broken
 note's repair, keeping other repair drafts. A note that the system will not read (not UTF-8 text, or no
 permission) cannot open in the source editor. Its pane keeps the title and a file line with only `Show file`: no
 editor link, because no editor can open the file either. When a change such as Part of finds an open note that can no
@@ -3899,8 +3922,8 @@ restores the measure. Write and Read, in both layouts, use the one width, and th
 Write) follows the frame's.
 Stored line breaks stay unchanged. Events and recordings follow column width;
 book prose keeps READER_MEASURE. The gallery's Markdown sheet shows both
-views of one note. Autosave runs two seconds after editing; show muted Saving… with the busy icon during
-delay. Disk changes stop saving and open the comparison in Keeping a draft. Missing notes show Not saved
+views of one note. Until the [autosave deadline](#keeping-a-draft), show muted Saving… with the busy icon.
+Disk changes stop saving and open the comparison in Keeping a draft. Missing notes show Not saved
 with warning status in header (the rail says Notes not saved), the tone of their banner: the draft is safe and the DM has a choice.
 A failed write stays an error. Rail conflicts say Notes changed, with Notes changed on disk on hover
 and for accessibility.
@@ -4120,9 +4143,9 @@ Timeline work.
   Ctrl+K are the composition's.
 - While the NPC card is open, Tab and Shift+Tab in the note go to its first and its last control
   (`links::tab_in`). Inside the picker (the card, the Ctrl+K search field) Tab and Shift+Tab stay inside
-  it (its focus trap) until it closes: the card and the NPC it rolled stay until `Save to World`,
-  `Discard`, Escape or a press outside. A press on no control of the picker leaves the keyboard where it
-  was.
+  it until it closes. Escape or a press outside hides the card. `Generate NPC` in the same note brings
+  the NPC back at the new command, even after a restart. Only `Save to World` or `Discard` ends the draft.
+  A press on no control of the picker leaves the keyboard where it was.
 - The written link is one step of its own: one Ctrl+Z takes it back, and leaves the marks and the
   words as typed.
 - `NoteHandle::insert_link(key)` is the one way to put a note's link in a note from elsewhere: at the
@@ -4283,7 +4306,7 @@ session, by its ID, and the file must still hold that note; it reads the file fi
 Undo lasts while that note's words are the words it left, with no time limit. The Undo follows the note when it is
 renamed, never a copy. A fragment that waits in the draft, unsaved, is taken back from the draft alone. A new act saves at once; with unsaved typed words and a changed file it writes nothing, and its place says
 `The note changed on disk. Choose in the note first.` Today's plan acts, a planned fight's line and Remove from
-tonight, join the draft as typed words do and save with them after the pause.
+tonight, join the draft as typed words do and save with them at the [autosave deadline](#keeping-a-draft).
 
 A Timeline event's plan row has one recipe for every kind (`EventRow`): its name; then its second line, the same
 facts in the same places on every row: the day (`Day 3`; a Day row's name already says it), then the event's own
@@ -4737,8 +4760,8 @@ a change it did not see.
   `Remove tile` (`×`) at its end. The grid shows its free cells as one faint dot at each crossing of a column
   gap and a row gap (at the gap's centre), none under a tile, for the rows in use and two more or for the
   rows that fill the room, whichever is more; only the rows in view are painted.
-  A small form opened in Arrange (a tile's settings, `Rename`) is Arrange's: when Arrange ends (`Done`, a
-  room that turns stacked), it closes and its words go, with no write.
+  When Arrange ends (`Done`, a room that turns stacked), a tile's settings or `Rename` closes.
+  Keep unfinished changes locally for the next time the DM opens that form on the same grid or tile.
   While `DM screen.json` cannot be read, Arrange waits (`Mode::Waiting`): the page shows the file's fault,
   and the form open is kept with its words, not drawn, and nothing writes it; when the file reads again
   on the same grid, Arrange comes back with the form as it was (its refusal that the file could not be
@@ -4925,7 +4948,8 @@ a change it did not see.
   footer) only while the tile is as held. When a sync changed the tile meanwhile, the dialog stays open with
   `This tile changed in DM screen.json since you opened it.` and its choices under it, from its text: `Keep
   editing` (a second `Save` replaces that change), then `L`, then `Discard`; when the tile is gone, `This
-  tile is no longer in DM screen.json.` and `Discard`. `Cancel` and Escape leave the file as it was. The form is small, so its words stay unsaved until its own `Save`.
+  tile is no longer in DM screen.json.` and `Discard`. `Cancel` and Escape leave the file as it was.
+  Only `Save` writes the settings to the screen file.
 
 Each kind has a least span, below which a resize stops, and a default span for a new tile:
 

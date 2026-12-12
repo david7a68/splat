@@ -9,8 +9,11 @@ use crate::gui::{SplatRoot, icons, kit};
 use gpui::{Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Styled, div};
 use splat_content::content::creature_filter::{Facet, Filter};
 use splat_content::content::loot::{Loot, MAX_ROLLS, SEPARATOR, parts};
+use splat_content::recovery::Drafts;
+use splat_encounters_ui::encounters::Encounters;
 use splat_encounters_ui::encounters::model::{ChangeEdit, ChangesOf, KeyWatch};
 use splat_encounters_ui::loot_editor::{self, Catalogue, Mode, Search};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 const PAGE: usize = 6;
@@ -22,11 +25,14 @@ struct Undo {
     action: &'static str,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct LootState {
+    #[serde(skip)]
     pub(super) draft: KeyWatch,
+    #[serde(skip)]
     search: Search,
     mode: Mode,
+    #[serde(default, skip_serializing_if = "tables::Tables::idle")]
     tables: tables::Tables,
     add: String,
     filter: Filter,
@@ -35,13 +41,24 @@ pub struct LootState {
     highlight: Option<String>,
     /// Keep the separate quantity while the description is temporarily empty.
     editing: Option<(usize, u32)>,
+    #[serde(skip)]
     focus_edit: std::cell::Cell<bool>,
     count: Option<(usize, String)>,
+    #[serde(skip)]
     undo: Option<Undo>,
+    #[serde(skip)]
     reason: Option<String>,
     cell: Option<Vec<String>>,
 }
 impl LootState {
+    fn pending(&self) -> bool {
+        (self.mode != Mode::Items && !self.add.is_empty())
+            || self.quantity.is_some()
+            || self.count.is_some()
+            || self.editing.is_some()
+            || !self.tables.idle()
+    }
+
     fn show(&mut self, mode: Mode) {
         self.mode = mode;
         if self.tables.replace.is_some() {
@@ -54,6 +71,36 @@ impl LootState {
     pub(super) fn close_picker(&mut self) {
         self.show(Mode::Quick);
     }
+}
+
+/// A preview or a half-written line can be the editor's only change.
+pub(super) fn recover(
+    lists: &mut HashMap<String, LootState>,
+    page: &Encounters,
+    drafts: &mut Drafts,
+) -> bool {
+    const KEY: &str = "loot";
+    let restored = drafts.restore::<BTreeMap<String, LootState>>(KEY);
+    if restored.is_none() && !lists.values().any(LootState::pending) {
+        drafts.keep::<()>(KEY, None);
+        return false;
+    }
+    let owners = page.loot_watches();
+    if let Some(restored) = restored {
+        for (key, mut list) in restored {
+            if let Some(owner) = owners.get(&key) {
+                list.draft = owner.clone();
+                lists.entry(key).or_insert(list);
+            }
+        }
+    }
+    let active: BTreeMap<_, _> = lists
+        .iter()
+        .filter(|(key, list)| list.pending() && owners.contains_key(*key))
+        .collect();
+    let pending = !active.is_empty();
+    drafts.keep(KEY, pending.then_some(active));
+    pending
 }
 
 /// Whose loot a list edits.
