@@ -77,54 +77,23 @@ pub(super) fn poll(root: &mut SplatRoot) {
     }
 }
 
-fn counts(root: &SplatRoot, id: Uuid) -> Option<&Counts> {
-    match &root.pages.settings.scan.as_ref()?.state {
-        Progress::Ready(counts) => counts.get(&id),
-        Progress::Reading(_) => None,
-    }
-}
-
-fn matches_at(counts: &Counts, age: usize) -> String {
-    let n = count(counts.matches[age]);
-    if counts.incomplete {
-        format!("At least {n}")
-    } else {
-        n
-    }
-}
-
 /// Prefer the default threshold. When only more recent copies qualify, show
-/// the oldest available threshold and open the chooser at that same age.
+/// the oldest available threshold and open the preview at that same age.
 pub(super) fn notice(root: &SplatRoot, id: Uuid) -> Option<(String, usize)> {
-    let counts = counts(root, id)?;
+    let Progress::Ready(all) = &root.pages.settings.scan.as_ref()?.state else {
+        return None;
+    };
+    let counts = all.get(&id)?;
     let age = (0..=DEFAULT_AGE).rev().find(|&i| counts.matches[i] > 0)?;
+    let prefix = if counts.incomplete { "At least " } else { "" };
     Some((
-        format!("{} older than {} days", matches_at(counts, age), AGES[age]),
+        format!(
+            "{prefix}{} older than {} days",
+            count(counts.matches[age]),
+            AGES[age]
+        ),
         age,
     ))
-}
-
-fn age_summary(root: &SplatRoot, cleanup: &Cleanup) -> String {
-    let Some(counts) = counts(root, cleanup.campaign.id) else {
-        return "Preview to check the campaign folder.".into();
-    };
-    let age = cleanup.age;
-    if counts.matches[age] == 0 {
-        if let Some((suggestion, _)) = notice(root, cleanup.campaign.id) {
-            return format!("No matches at {} days. {suggestion}.", AGES[age]);
-        }
-        return if counts.incomplete {
-            "Preview to see which files Splat could not check.".into()
-        } else {
-            "No archives match.".into()
-        };
-    }
-    let verb = if counts.matches[age] == 1 {
-        "matches"
-    } else {
-        "match"
-    };
-    format!("{} {verb}.", matches_at(counts, age))
 }
 
 pub(super) struct Cleanup {
@@ -135,7 +104,6 @@ pub(super) struct Cleanup {
 }
 
 enum Step {
-    Choose,
     Reading(Receiver<Result<Preview, String>>),
     Review(Preview),
     Deleting(Receiver<Report>),
@@ -152,11 +120,16 @@ pub(super) fn open(root: &mut SplatRoot, id: Uuid, age: Option<usize>) {
         return;
     }
     if let Some(campaign) = root.app.campaigns.all().iter().find(|c| c.id == id) {
+        let age = age.unwrap_or(DEFAULT_AGE);
+        let selected = campaign.clone();
+        let job = root
+            .ctx
+            .background(move || Preview::read(&selected, AGES[age], SystemTime::now()));
         root.pages.settings.archives = Some(Cleanup {
             campaign: campaign.clone(),
-            age: age.unwrap_or(DEFAULT_AGE),
+            age,
             page: 0,
-            step: Step::Choose,
+            step: Step::Reading(job),
         });
     }
 }
@@ -195,27 +168,14 @@ fn close(root: &mut SplatRoot) {
     }
 }
 
-fn preview(root: &mut SplatRoot) {
-    if let Some(cleanup) = &mut root.pages.settings.archives {
-        let campaign = cleanup.campaign.clone();
-        let days = AGES[cleanup.age];
-        cleanup.step = Step::Reading(
-            root.ctx
-                .background(move || Preview::read(&campaign, days, SystemTime::now())),
-        );
-    }
-}
-
 fn delete(root: &mut SplatRoot) {
     let Some(cleanup) = &mut root.pages.settings.archives else {
         return;
     };
-    if !matches!(cleanup.step, Step::Review(_)) {
-        return;
-    }
-    let Step::Review(preview) = std::mem::replace(&mut cleanup.step, Step::Choose) else {
+    let Step::Review(preview) = &mut cleanup.step else {
         return;
     };
+    let preview = std::mem::take(preview);
     cleanup.page = 0;
     let campaign = &cleanup.campaign;
     if !root
@@ -250,60 +210,37 @@ pub(super) fn dialog(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<An
         Button::secondary("archives-cancel", label).on_click(kit::clicked(cx, close))
     };
     let frame = match &cleanup.step {
-        Step::Choose => Dialog::new("archive-age", format!("Clean up archives in {name}"))
-            .child(kit::body_text(
-                "Archives are spare copies. They may contain edits missing from your notes.",
-            ))
-            .child(
-                kit::h_flex()
-                    .gap(S)
-                    .py(XS)
-                    .child(kit::secondary_text("Older than"))
-                    .child(
-                        Segmented::new(
-                            "archive-age-days",
-                            AGES.map(|days| format!("{days} days")),
-                            cleanup.age,
-                        )
-                        .on_select(cx.listener(
-                            |root, age: &usize, _, cx| {
-                                if let Some(cleanup) = &mut root.pages.settings.archives {
-                                    cleanup.age = *age;
-                                }
-                                cx.notify();
-                            },
-                        )),
-                    ),
-            )
-            .child(kit::text(
-                Type::Strong,
-                colors().text,
-                age_summary(root, cleanup),
-            ))
-            .action(cancel(cx, "Cancel"))
-            .action(
-                Button::primary("archives-preview", "Preview archives")
-                    .on_click(kit::clicked(cx, preview)),
-            ),
         Step::Reading(_) => {
             Dialog::new("archives-reading", format!("Checking archives in {name}…"))
                 .action(cancel(cx, "Cancel"))
         }
         Step::Review(preview) => {
             let total = preview.count();
-            let frame = Dialog::new("archive-preview", format!("Archives in {name}"))
-                .action(cancel(cx, "Cancel"))
-                .action(
-                    Button::quiet("archives-age", "Change age").on_click(kit::clicked(
-                        cx,
-                        |root| {
-                            if let Some(cleanup) = &mut root.pages.settings.archives {
-                                cleanup.step = Step::Choose;
-                                cleanup.page = 0;
-                            }
-                        },
-                    )),
-                );
+            let id = cleanup.campaign.id;
+            let ages = Segmented::new(
+                "archive-age-days",
+                AGES.map(|days| format!("{days} days")),
+                cleanup.age,
+            )
+            .on_select(cx.listener(move |root, age: &usize, _, cx| {
+                open(root, id, Some(*age));
+                cx.notify();
+            }));
+            // A new selection is a new confirmation. Enter starts on Cancel again.
+            let frame = Dialog::new(
+                ("archive-preview", cleanup.age),
+                format!("Clean up archives in {name}"),
+            )
+            .child(kit::secondary_text(
+                "Archives are spare copies. They may contain edits missing from your notes.",
+            ))
+            .child(
+                kit::h_flex()
+                    .gap(S)
+                    .child(kit::secondary_text("Older than"))
+                    .child(ages),
+            )
+            .action(cancel(cx, "Cancel"));
             let summary = format!("{} older than {} days.", count(total), AGES[cleanup.age]);
             let mut frame = rows(
                 frame,
@@ -346,6 +283,10 @@ pub(super) fn dialog(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<An
                         Button::destructive("archives-delete", label)
                             .on_click(kit::clicked(cx, delete)),
                     );
+            } else if let Some((suggestion, age)) = notice(root, id)
+                && age < cleanup.age
+            {
+                frame = frame.child(kit::secondary_text(format!("{suggestion}.")));
             }
             frame
         }

@@ -5386,10 +5386,11 @@ when registrations change and after a clean-up. For campaigns with matches, alig
 folder status below the link status. Show the count older than 90 days with a quiet
 `Clean up…` beside it. If none qualify, try 30 days and then 7 days.
 The button opens the dialog at the age shown. Each row menu also offers `Clean up archives…`
-before `Remove…`, starting at 90 days. The dialog names the campaign and shows the count
-for the age selected in the segmented control (7, 30, 90 or 365 days). If that count is zero,
-show an age with matches when one exists. `Preview archives` checks again and opens a confirmation
-with the count and age beside quiet Previous and Next actions for long lists. Show the
+before `Remove…`, starting at 90 days. Both open the same preview. Check the folder on open
+and when the DM changes the age (7, 30, 90 or 365 days). Clear the old list and delete action
+while checking. The dialog names the campaign and shows the count for the selected age.
+When it is zero, suggest an age with matches when one exists.
+For long lists put quiet Previous and Next actions beside the count. Show the
 page number between them and reserve space for a full page on the last page. Show read
 errors first. Group the filenames under their relative folder, repeating the folder at the
 start of a new page. Keep the warning close to the delete action. Give the number going to

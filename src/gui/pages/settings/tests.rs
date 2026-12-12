@@ -876,36 +876,42 @@ fn archive_cleanup_in_the_campaign_menu() {
             .unwrap();
         assert_eq!(notice.origin.x, linked.origin.x, "align the two statuses");
         capture(&mut shell, "campaigns");
-        shell.click(&shortcut);
-        assert!(shell.shows_text("6 archives match."));
-        capture(&mut shell, "matches");
-        shell.press("escape");
-        shell.click(&more);
-        capture(&mut shell, "menu");
-        shell.click("Clean up archives…");
-        capture(&mut shell, "age");
-        shell.click("Preview archives");
-        assert!(shell.poll_until(200, |shell| shell.has_target("Change age")));
-        assert!(shell.shows_text("0 archives older than 90 days."));
-        shell.expect_no_target("Delete for good", "no files at the default age");
-        shell.click("Change age");
-        let show = |shell: &mut Shell| {
-            shell.click_through(&["30 days", "Preview archives"]);
-            assert!(shell.poll_until(200, |shell| shell.has_target("Change age")));
+        let matches = |shell: &mut Shell| {
             assert!(
-                shell.shows_text("6 archives older than 30 days."),
-                "the chosen campaign and age"
+                shell.poll_until(200, |shell| {
+                    shell.has_target("Delete for good")
+                        && shell.shows_text("6 archives older than 30 days.")
+                }),
+                "the chosen campaign and age open directly in the preview"
             );
-            assert!(shell.has_target("Delete for good"));
         };
-        show(&mut shell);
+        shell.click(&shortcut);
+        matches(&mut shell);
         capture(&mut shell, "preview");
         shell.press("enter");
         assert!(
-            !shell.has_target("Change age") && edited.exists() && items.iter().all(|p| p.exists())
+            !shell.has_target("Delete for good")
+                && edited.exists()
+                && items.iter().all(|p| p.exists())
         );
-        shell.click_through(&[&more, "Clean up archives…"]);
-        show(&mut shell);
+        shell.click(&more);
+        capture(&mut shell, "menu");
+        shell.click("Clean up archives…");
+        assert!(shell.poll_until(200, |shell| {
+            shell.shows_text("0 archives older than 90 days.")
+        }));
+        capture(&mut shell, "age");
+        shell.expect_no_target("Delete for good", "no files at the default age");
+        shell.click("30 days");
+        matches(&mut shell);
+        shell.press("enter");
+        assert!(
+            !shell.has_target("Delete for good")
+                && edited.exists()
+                && items.iter().all(|p| p.exists())
+        );
+        shell.click(&shortcut);
+        matches(&mut shell);
         let paths = |shell: &mut Shell| {
             let mut folder = String::new();
             let mut paths = Vec::new();

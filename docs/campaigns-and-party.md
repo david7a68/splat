@@ -66,9 +66,8 @@ the result to open the archived copy.
    older than a week, its row shows a count and the age used for that count.
    Select **Clean up…** to start with that age. You can also select
    **More actions → Clean up archives…** to start at 90 days.
-2. Choose 7, 30, 90 or 365 days. The count changes with your choice.
-   **Preview archives** checks the folder again and lists the copies last
-   changed more than that many days ago.
+2. The preview lists the copies last changed more than that many days ago.
+   Choose 7, 30, 90 or 365 days to update the list.
 3. Check the files under each folder on all pages. An archive can hold
    edits that are missing from the current note. **Cancel** keeps all the files.
 4. Confirm to remove all the listed copies. Splat uses the system Trash where
