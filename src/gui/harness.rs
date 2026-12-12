@@ -318,6 +318,11 @@ impl Shell {
         Self::sized(name, seed, 1200.0, 800.0)
     }
 
+    /// A compact window for the 960×640 scenarios.
+    pub(crate) fn small(name: &str, seed: Seed) -> Self {
+        Self::sized(name, seed, 960.0, 640.0)
+    }
+
     pub(crate) fn sized(name: &str, seed: Seed, width: f32, height: f32) -> Self {
         Self::with_size(name, seed, size(px(width), px(height)))
     }
@@ -381,7 +386,7 @@ impl Shell {
             root: root.expect("the root view"),
             _home: home,
         };
-        shell.settle();
+        shell.after_action();
         shell
     }
 
@@ -398,7 +403,7 @@ impl Shell {
         match exit {
             Exit::Close => assert!(self.close_window(), "the app closes with nothing to lose"),
             Exit::Quit => {
-                self.dispatch_key_down("ctrl-q");
+                self.dispatch_key(self.key("ctrl-q"));
                 assert!(
                     self.idle_until_closed(Duration::ZERO),
                     "Ctrl+Q closed the window"
@@ -419,14 +424,14 @@ impl Shell {
             self.cx.run_until_parked();
             assert!(self.cx.update_window(self.window, |_, _, _| ()).is_err());
         } else {
-            self.settle();
+            self.after_action();
         }
         closed
     }
 
     pub(crate) fn screen_reader(&mut self) {
         self.cx.activate_accessibility(self.window);
-        self.settle();
+        self.after_action();
     }
 
     pub(crate) fn accessibility_tree(&mut self) -> serde_json::Value {
@@ -454,51 +459,55 @@ impl Shell {
         splat_design::frame_clock::advance(by);
     }
 
-    /// Run frames until nothing is left to do: pending tasks, then a draw, a few times over so
-    /// what a frame's logic changed is drawn too. Each of the app's reads on its own thread
-    /// (`BACKGROUND_READS`) that is in flight is waited for on its own result first, as the app
-    /// shows it within a frame or two.
+    /// One quiet frame, including any reads it starts. Display callbacks belong to
+    /// `display_frame` and `asked_frames`.
     pub(crate) fn settle(&mut self) {
-        self.draw_frames();
-        for _ in 0..10 {
-            let busy = BACKGROUND_READS
-                .iter()
-                .filter(|read| self.read(|root| (read.busy)(root)))
-                .collect::<Vec<_>>();
-            if busy.is_empty() {
-                return;
-            }
-            let root = self.root.clone();
-            self.cx
-                .update_window(self.window, |_, _, cx| {
-                    root.update(cx, |root, _| {
-                        for read in busy {
-                            (read.wait)(root);
-                        }
-                    });
-                })
-                .expect("the window");
-            self.draw_frames();
-        }
-        assert!(
-            BACKGROUND_READS
-                .iter()
-                .all(|read| !self.read(|root| (read.busy)(root))),
-            "background reads did not settle"
-        );
+        self.finish_frames(false);
     }
 
-    fn draw_frames(&mut self) {
-        for _ in 0..4 {
-            self.cx.run_until_parked();
-            self.cx
-                .update_window(self.window, |_, window, cx| {
-                    window.refresh();
-                    window.draw(cx).clear(cx);
-                })
-                .expect("the window");
-        }
+    /// Layout can set a scroll offset during paint. Draw its result, then follow
+    /// changing controls and text through at most four frames in all.
+    fn after_action(&mut self) {
+        self.finish_frames(true);
+    }
+
+    fn finish_frames(&mut self, action: bool) {
         self.cx.run_until_parked();
+        for pass in 0..=10 {
+            self.draw();
+            self.cx.run_until_parked();
+            if action || pass > 0 {
+                for _ in 1..4 {
+                    self.draw();
+                    self.cx.run_until_parked();
+                    if !kit::probe::layout_changed() {
+                        break;
+                    }
+                }
+            }
+            if !self.read(|root| BACKGROUND_READS.iter().any(|read| (read.busy)(root))) {
+                return;
+            }
+            assert!(pass < 10, "background reads did not settle");
+            self.update_root(|root, _, _| {
+                for read in BACKGROUND_READS {
+                    if (read.busy)(root) {
+                        (read.wait)(root);
+                    }
+                }
+            });
+            self.cx.run_until_parked();
+        }
+    }
+
+    /// Exactly one full draw. No tasks or display callbacks run between draws.
+    fn draw(&mut self) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            })
+            .expect("the window");
     }
 
     /// Let `time` pass on the app's clock and run what is due (the poll timer), with no frame
@@ -576,25 +585,13 @@ impl Shell {
         splat_campaign::file_batch::outside::write(folder.join(name), bytes)
             .expect("the file in the campaign");
         check(self);
-        // The check of the files, then the loads it starts (Lookup's, then the content that
-        // follows it, as Encounters): each a background thread.
-        for _ in 0..4 {
-            if self.read(&took) {
-                break;
-            }
-            self.update(|root, _, _| {
-                root.app.lookup.wait_for_load();
-                root.app.encounters.wait_for_load();
-            });
-            self.settle();
-        }
         assert!(
             self.read(&took),
             "the app read the new bytes of {name} through its own check of the files"
         );
     }
 
-    /// Poll a background job. Advance the UI clock, then give the worker real time to run.
+    /// Give a worker real time to run before advancing the UI clock to poll its result.
     pub(crate) fn poll_until(
         &mut self,
         attempts: usize,
@@ -604,30 +601,25 @@ impl Shell {
             if ready(self) {
                 return true;
             }
-            self.wait(Duration::from_millis(50));
             std::thread::sleep(Duration::from_millis(20));
+            self.wait(Duration::from_millis(50));
         }
-        false
+        ready(self)
     }
 
     /// Let `time` pass (timers, the background poll), then settle.
     pub(crate) fn wait(&mut self, time: Duration) {
         self.cx.advance_clock(time);
-        self.settle();
+        self.after_action();
     }
 
-    /// Wait for background work (a read on another thread) until `ready`: each step lets 50 ms
-    /// of app time pass and gives the thread 20 ms of real time. A wait that runs out fails with
-    /// `why`, so no test goes on in a state that is not ready.
+    /// Wait for a job outside `BACKGROUND_READS`, failing if it never finishes.
+    #[track_caller]
     pub(crate) fn wait_until(&mut self, why: &str, ready: impl Fn(&SplatRoot) -> bool) {
-        for _ in 0..400 {
-            if self.read(&ready) {
-                return;
-            }
-            self.wait(Duration::from_millis(50));
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(self.read(&ready), "the wait ran out: {why}");
+        assert!(
+            self.poll_until(400, |shell| shell.read(&ready)),
+            "the wait ran out: {why}"
+        );
     }
 
     /// Another window takes the focus, and the app's window gets it back: the DM came back from
@@ -653,7 +645,7 @@ impl Shell {
         self.cx
             .update_window(away.into(), |_, window, _| window.remove_window())
             .expect("the other window");
-        self.settle();
+        self.after_action();
     }
 
     /// Run `act` in a second window of this app, which draws nothing, then close that window: what
@@ -682,8 +674,17 @@ impl Shell {
         self.cx
             .update_window(other, |_, window, _| window.remove_window())
             .expect("the other window");
-        self.settle();
+        self.after_action();
         result
+    }
+
+    /// Read GPUI entities without updating the root, running tasks or drawing.
+    pub(crate) fn inspect<R>(&self, read: impl FnOnce(&App) -> R) -> R {
+        self.cx.read_entity(&self.root, |_, cx| read(cx))
+    }
+
+    pub(crate) fn clipboard_text(&self) -> Option<String> {
+        self.inspect(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
     }
 
     /// Read the root's state.
@@ -805,14 +806,13 @@ impl Shell {
     }
 
     pub(crate) fn wait_for_campaign_content(&mut self) {
-        self.poll_until(200, |shell| {
-            shell.read_app(|app| !app.campaign_content.loading())
+        self.wait_until("campaign content", |root| {
+            !root.app.campaign_content.loading()
         });
-        self.settle();
     }
 
     pub(crate) fn target_starting(&mut self, prefix: &str) -> String {
-        self.settle();
+        self.own_frame();
         kit::probe::first_name(|name| name.starts_with(prefix)).unwrap_or_else(|| {
             panic!(
                 "no target starts with {prefix:?}. Targets: {:?}",
@@ -844,7 +844,7 @@ impl Shell {
         update: impl FnOnce(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>) -> R,
     ) -> R {
         let result = self.update_root(update);
-        self.settle();
+        self.after_action();
         result
     }
 
@@ -868,7 +868,7 @@ impl Shell {
             .cx
             .update_window(self.window, |_, window, cx| act(window, cx))
             .expect("the window");
-        self.settle();
+        self.after_action();
         result
     }
 
@@ -882,10 +882,8 @@ impl Shell {
     }
 
     pub(crate) fn text_bounds(&mut self, matches: impl Fn(&str) -> bool) -> Option<Bounds<Pixels>> {
-        self.texts()
-            .into_iter()
-            .find(|(text, _)| matches(text))
-            .map(|(_, bounds)| bounds)
+        self.own_frame();
+        kit::probe::text_bounds(matches)
     }
 
     pub(crate) fn visible_words(&mut self) -> impl Iterator<Item = String> + use<> {
@@ -899,7 +897,7 @@ impl Shell {
 
     /// Whether any visible text part matches the predicate.
     pub(crate) fn has_text(&mut self, matches: impl Fn(&str) -> bool) -> bool {
-        self.visible_words().any(|word| matches(&word))
+        self.text_bounds(matches).is_some()
     }
 
     pub(crate) fn show_preview(&mut self, preview: super::pages::reader::Preview) {
@@ -907,7 +905,6 @@ impl Shell {
             root.pages.reader.preview = Some(preview);
             cx.notify();
         });
-        self.settle();
     }
 
     /// Whether the frame laid out a target with this name.
@@ -941,12 +938,27 @@ impl Shell {
         bounds
     }
 
+    /// Require the whole control in the current view. Never scroll to make it fit.
+    #[track_caller]
+    pub(crate) fn expect_unclipped(&mut self, name: &str) -> Bounds<Pixels> {
+        self.own_frame();
+        let (bounds, mask) =
+            kit::probe::find_in_view(name).unwrap_or_else(|| panic!("missing control {name:?}"));
+        let room = mask.intersect(&Bounds::new(Default::default(), self.size()));
+        let lost = kit::probe::layout::overflow(bounds, room);
+        assert!(
+            !bounds.is_empty() && lost == [0.; 4],
+            "{name:?} has bounds {bounds:?} in {room:?}, pixels outside [left, top, right, bottom] {lost:?}"
+        );
+        bounds
+    }
+
     /// The probe's records are of this shell's window: when another shell on this thread drew
     /// last, this window draws again first. Every read of the records goes through here.
     fn own_frame(&mut self) {
         let window = self.read(|root| root.probe_window);
         if kit::probe::drawn() != Some(window) {
-            self.draw_frames();
+            self.draw();
         }
     }
 
@@ -1097,14 +1109,14 @@ impl Shell {
             self.dispatch(input);
             self.cx.run_until_parked();
         }
-        self.settle();
+        self.after_action();
     }
 
     /// Files from another program dropped at `at` (`ExternalPaths`), as the platform sends a
     /// drop: they enter the window, move over it (`hold_files`), and land. Then settle.
     pub(crate) fn drop_files(&mut self, at: Point<Pixels>, paths: &[&str]) {
         self.hold_files(at, paths);
-        self.file_drop(gpui::FileDropEvent::Submit { position: at });
+        self.release_files(at);
     }
 
     /// Files from another program held at `at`: they enter the window and move over it. Then
@@ -1130,13 +1142,8 @@ impl Shell {
     }
 
     fn file_drop(&mut self, event: gpui::FileDropEvent) {
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                window.dispatch_event(PlatformInput::FileDrop(event), cx);
-            })
-            .expect("the window");
-        self.cx.run_until_parked();
-        self.settle();
+        self.dispatch(PlatformInput::FileDrop(event));
+        self.after_action();
     }
 
     /// Press at `from`, move to `to` in a few steps with the button held, and let go (a splitter's
@@ -1190,7 +1197,7 @@ impl Shell {
                 }
             })
             .expect("the window");
-        self.settle();
+        self.after_action();
     }
 
     /// One part of a press with `modifiers` held, then settle: the button goes down at `at`
@@ -1198,7 +1205,7 @@ impl Shell {
     /// (`Exit`), or the button comes up at `at` (`Up`). A test splits a click this way to change things between its parts.
     pub(crate) fn mouse(&mut self, part: MouseInput, at: Point<Pixels>, modifiers: Modifiers) {
         self.dispatch(part.event(at, modifiers, MouseButton::Left));
-        self.settle();
+        self.after_action();
     }
 
     /// The `count`th press of a quick series (a double press is 2) at `at`: the button goes down
@@ -1207,7 +1214,7 @@ impl Shell {
         for input in pointer::click(at, MouseButton::Left, Modifiers::default(), count) {
             self.dispatch(input);
         }
-        self.settle();
+        self.after_action();
     }
 
     /// Press the right button (down and up) on the middle of the target `name`, scrolled into
@@ -1216,7 +1223,7 @@ impl Shell {
         let at = self.scroll_into_view(name);
         for input in pointer::click(at, MouseButton::Right, Modifiers::default(), 1) {
             self.dispatch(input);
-            self.settle();
+            self.after_action();
         }
     }
 
@@ -1266,7 +1273,32 @@ impl Shell {
             ..Default::default()
         });
         self.dispatch(input);
-        self.settle();
+        self.after_action();
+    }
+
+    fn key(&self, text: &str) -> Keystroke {
+        let os = self.inspect(|cx| cx.platform_info().os);
+        Keystroke::parse_with_os(text, os).unwrap_or_else(|_| panic!("{text:?} is not a keystroke"))
+    }
+
+    fn text_key(text: String) -> Keystroke {
+        Keystroke {
+            modifiers: Modifiers::default(),
+            key: text.clone(),
+            key_char: Some(text),
+        }
+    }
+
+    fn dispatch_key(&mut self, keystroke: Keystroke) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.dispatch_keystroke(keystroke, cx);
+            })
+            .expect("the window");
+    }
+
+    fn release_key(&mut self, keystroke: Keystroke) {
+        self.dispatch(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }));
     }
 
     /// Press keys, as GPUI writes them: `"ctrl-k"`, `"escape"`, `"tab shift-tab"`. Each key goes
@@ -1274,20 +1306,11 @@ impl Shell {
     /// as the key comes up.
     pub(crate) fn press(&mut self, keystrokes: &str) {
         for text in keystrokes.split_whitespace() {
-            let os = self.cx.update(|cx| cx.platform_info().os);
-            let keystroke = Keystroke::parse_with_os(text, os)
-                .unwrap_or_else(|_| panic!("{text:?} is not a keystroke"));
-            let up = PlatformInput::KeyUp(gpui::KeyUpEvent {
-                keystroke: keystroke.clone(),
-            });
-            self.cx
-                .update_window(self.window, |_, window, cx| {
-                    window.dispatch_keystroke(keystroke, cx);
-                })
-                .expect("the window");
+            let key = self.key(text);
+            self.dispatch_key(key.clone());
             self.cx.run_until_parked();
-            self.dispatch(up);
-            self.settle();
+            self.release_key(key);
+            self.after_action();
         }
     }
 
@@ -1298,9 +1321,7 @@ impl Shell {
         update: impl FnOnce(&mut SplatRoot, &mut Window, &mut Context<SplatRoot>),
         keystroke: &str,
     ) {
-        let os = self.cx.update(|cx| cx.platform_info().os);
-        let keystroke = Keystroke::parse_with_os(keystroke, os)
-            .unwrap_or_else(|_| panic!("{keystroke:?} is not a keystroke"));
+        let keystroke = self.key(keystroke);
         let up = PlatformInput::KeyUp(gpui::KeyUpEvent {
             keystroke: keystroke.clone(),
         });
@@ -1312,53 +1333,28 @@ impl Shell {
                 window.dispatch_event(up, cx);
             })
             .expect("the window");
-        self.settle();
+        self.after_action();
     }
 
     /// Put the key `keystroke` down (as GPUI writes it), without letting it up, then settle.
     pub(crate) fn key_down(&mut self, keystroke: &str) {
-        self.dispatch_key_down(keystroke);
-        self.settle();
-    }
-
-    fn dispatch_key_down(&mut self, keystroke: &str) {
-        let os = self.cx.update(|cx| cx.platform_info().os);
-        let keystroke = Keystroke::parse_with_os(keystroke, os)
-            .unwrap_or_else(|_| panic!("{keystroke:?} is not a keystroke"));
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                window.dispatch_keystroke(keystroke, cx);
-            })
-            .expect("the window");
+        self.dispatch_key(self.key(keystroke));
+        self.after_action();
     }
 
     /// Let the key `keystroke` up (the end of `key_down`), then settle.
     pub(crate) fn key_up(&mut self, keystroke: &str) {
-        let os = self.cx.update(|cx| cx.platform_info().os);
-        let keystroke = Keystroke::parse_with_os(keystroke, os)
-            .unwrap_or_else(|_| panic!("{keystroke:?} is not a keystroke"));
-        let up = PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke });
-        self.dispatch(up);
-        self.settle();
+        self.release_key(self.key(keystroke));
+        self.after_action();
     }
 
     /// Type words into the focused field, one character at a time.
     pub(crate) fn type_text(&mut self, words: &str) {
         for character in words.chars() {
-            let key = character.to_string();
-            let keystroke = Keystroke {
-                modifiers: Modifiers::default(),
-                key: key.clone(),
-                key_char: Some(key),
-            };
-            self.cx
-                .update_window(self.window, |_, window, cx| {
-                    window.dispatch_keystroke(keystroke, cx);
-                })
-                .expect("the window");
+            self.dispatch_key(Self::text_key(character.to_string()));
             self.cx.run_until_parked();
         }
-        self.settle();
+        self.after_action();
     }
 
     /// Type words into the focused field, then press `keystrokes`, with no settle and no task
@@ -1371,54 +1367,30 @@ impl Shell {
     /// effects end, so a frame can come between the last letter and the key. A field that waits
     /// for the next draw cannot be caught through this input.
     pub(crate) fn type_then_press_unsettled(&mut self, words: &str, keystrokes: &str) {
-        let os = self.cx.update(|cx| cx.platform_info().os);
-        let mut strokes: Vec<Keystroke> = words
-            .chars()
-            .map(|character| Keystroke {
-                modifiers: Modifiers::default(),
-                key: character.to_string(),
-                key_char: Some(character.to_string()),
-            })
-            .collect();
-        strokes.extend(keystrokes.split_whitespace().map(|text| {
-            Keystroke::parse_with_os(text, os)
-                .unwrap_or_else(|_| panic!("{text:?} is not a keystroke"))
-        }));
-        // Each key is its own platform event, as the OS sends it (its effects end with it), and
-        // no task runs between them. A dirty window can still be drawn as an event ends.
-        for keystroke in strokes {
-            let up = PlatformInput::KeyUp(gpui::KeyUpEvent {
-                keystroke: keystroke.clone(),
-            });
-            self.cx
-                .update_window(self.window, |_, window, cx| {
-                    window.dispatch_keystroke(keystroke, cx);
-                })
-                .expect("the window");
-            self.dispatch(up);
+        let send = |shell: &mut Self, key: Keystroke| {
+            shell.dispatch_key(key.clone());
+            shell.release_key(key);
+        };
+        for character in words.chars() {
+            send(self, Self::text_key(character.to_string()));
         }
-        self.settle();
+        for text in keystrokes.split_whitespace() {
+            let key = self.key(text);
+            send(self, key);
+        }
+        self.after_action();
     }
 
     /// Put words into the focused field in one input, as a paste or an input method gives them:
     /// the field changes once, not once per character.
     pub(crate) fn insert_text(&mut self, words: &str) {
-        let keystroke = Keystroke {
-            modifiers: Modifiers::default(),
-            key: words.to_owned(),
-            key_char: Some(words.to_owned()),
-        };
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                window.dispatch_keystroke(keystroke, cx);
-            })
-            .expect("the window");
-        self.settle();
+        self.dispatch_key(Self::text_key(words.to_owned()));
+        self.after_action();
     }
 
     /// Render the window and give its pixels (a test reads what a capture shows).
     pub(crate) fn screenshot(&mut self) -> image::RgbaImage {
-        self.settle();
+        self.after_action();
         self.cx
             .capture_screenshot(self.window)
             .unwrap_or_else(|error| panic!("no screenshot: {error:#}"))
@@ -1429,7 +1401,10 @@ impl Shell {
     /// (the session note, the template, the Timeline): the capture shows what the DM sees once the
     /// timer has run, never a held "Saving…". A failed write is not tried again: it waits for the
     /// DM's retry, as in the app.
+    #[track_caller]
     pub(crate) fn capture(&mut self, name: &str) -> PathBuf {
+        kit::probe::layout::reserve(name);
+        kit::probe::layout::begin();
         self.update(|root, _, cx| {
             root.app.sessions.save_pending();
             root.app.timeline.save_pending();
@@ -1443,9 +1418,23 @@ impl Shell {
         let dir = capture_dir();
         std::fs::create_dir_all(&dir).expect("the capture folder");
         let path = dir.join(format!("{name}.png"));
+        // Adjacent rows of the UI are mostly alike. Subtract the previous row instead
+        // of trying every PNG filter on every row of every capture.
+        use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a test capture outside the campaign"
+        )]
+        let file = std::fs::File::create(&path)
+            .unwrap_or_else(|error| panic!("{name}: could not create {path:?}: {error}"));
         image
-            .save(&path)
+            .write_with_encoder(PngEncoder::new_with_quality(
+                file,
+                CompressionType::Fast,
+                FilterType::Up,
+            ))
             .unwrap_or_else(|error| panic!("{name}: could not save {path:?}: {error}"));
+        kit::probe::layout::finish(&path);
         path
     }
 
@@ -1472,33 +1461,37 @@ impl Shell {
         self.settle();
         let started = std::time::Instant::now();
         for _ in 0..frames {
-            self.cx
-                .update_window(self.window, |_, window, cx| {
-                    window.refresh();
-                    window.draw(cx).clear(cx);
-                })
-                .expect("the window");
+            self.draw();
         }
         started.elapsed() / frames.max(1)
     }
 
-    /// Wait for the campaign's content index, and for Lookup's check of the files, which run on
-    /// threads. A check that finds the files changed loads the index again, and a new index
-    /// prepares a note again (its links may resolve differently), so a count of prepares taken while
-    /// a check is in flight can count that load. Waits on each one's result, not on a clock.
-    pub(crate) fn wait_for_index(&mut self) {
-        for _ in 0..600 {
-            if self.read(|root| root.app.lookup.index().is_some() && !root.app.lookup.busy()) {
-                self.settle();
-                return;
-            }
-            // An index read in flight: block on its result (`Lookup::wait_for_load`).
-            self.update(|root, _, _| root.app.lookup.wait_for_load());
-            // The files' check has no result to block on: give its thread real time.
-            self.wait(std::time::Duration::from_millis(50));
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        panic!("the content index never loaded");
+    pub(crate) fn index_generation(&mut self) -> Option<u64> {
+        self.read_app(|app| app.lookup.index().map(|index| index.generation()))
+    }
+
+    /// An action settles all reads it starts, including the check of the files.
+    #[track_caller]
+    pub(crate) fn expect_index(&mut self) {
+        assert!(
+            self.read_app(|app| app.lookup.index().is_some() && !app.lookup.busy()),
+            "the content index is ready"
+        );
+    }
+
+    /// Read the campaign again after a fixture edit. Check the generation even when
+    /// the note under test was already in the old index.
+    #[track_caller]
+    pub(crate) fn reload_index(&mut self, id: Option<uuid::Uuid>) {
+        let before = self.index_generation();
+        self.update_app(|app| app.lookup.refresh());
+        assert!(
+            self.read_app(|app| app.lookup.index().is_some_and(|index| {
+                Some(index.generation()) != before
+                    && id.is_none_or(|id| index.position(id).is_some())
+            })),
+            "expected a new content index with {id:?}"
+        );
     }
 
     /// Read the campaign's content index again, as a saved note or a sync does, and let the new
@@ -1507,36 +1500,15 @@ impl Shell {
     /// and the next frame takes it. It fails unless exactly one frame was drawn with the new
     /// index.
     pub(crate) fn new_index_in_one_frame(&mut self) {
-        let root = self.root.clone();
-        let generation = |shell: &mut Self| {
-            shell.read(|root| root.app.lookup.index().map(|index| index.generation()))
-        };
-        let draw = |shell: &mut Self| {
-            shell
-                .cx
-                .update_window(shell.window, |_, window, cx| {
-                    window.refresh();
-                    window.draw(cx).clear(cx);
-                })
-                .expect("the window");
-        };
-        let old = generation(self);
-        self.cx
-            .update_window(self.window, |_, _, cx| {
-                root.update(cx, |root, _| root.app.lookup.refresh());
-            })
-            .expect("the window");
+        let old = self.index_generation();
+        self.update_root(|root, _, _| root.app.lookup.refresh());
         // The frame that starts the read: a quick read lands in it.
-        draw(self);
-        if generation(self) == old {
-            self.cx
-                .update_window(self.window, |_, _, cx| {
-                    root.update(cx, |root, _| root.app.lookup.wait_for_load());
-                })
-                .expect("the window");
-            draw(self);
+        self.draw();
+        if self.index_generation() == old {
+            self.update_root(|root, _, _| root.app.lookup.wait_for_load());
+            self.draw();
         }
-        assert_ne!(generation(self), old, "a new index landed");
+        assert_ne!(self.index_generation(), old, "a new index landed");
         assert_eq!(
             FRAMES.with(|frames| frames.get().with_index()),
             1,
@@ -1679,6 +1651,27 @@ fn settle_waits_for_the_art_index() {
         !shell.read(|root| root.app.art.busy())
             && shell.read(|root| crate::art::generation(&root.ctx)) != generation,
         "settle waited for the art index in flight, and it is in use"
+    );
+
+    // A quiet follow-up pass needs just one full draw, including checking the result.
+    let before = FRAMES.get().drawn;
+    shell.settle();
+    assert!(!shell.inspect(|cx| shell.root.read(cx).app.art.busy()));
+    assert_eq!(
+        FRAMES.get().drawn - before,
+        1,
+        "one quiet draw after the read"
+    );
+
+    // A session title change asks for another index during routing, after Lookup's poll.
+    let before = shell.index_generation();
+    shell.update_root(|root, _, _| root.app.sessions.wants_index_refresh = true);
+    shell.settle();
+    shell.expect_index();
+    assert_ne!(
+        shell.index_generation(),
+        before,
+        "settle missed a queued index read"
     );
 }
 

@@ -136,15 +136,7 @@ fn scroll_to(shell: &mut Shell, scroll: &ScrollHandle, name: &str) {
 
 fn shell(name: &str, seed: Seed, window: Size<Pixels>) -> Shell {
     let mut shell = Shell::with_size(name, seed, window);
-    // The content index loads in the background.
-    for _ in 0..300 {
-        if shell.read_app(|app| app.lookup.index().is_some()) {
-            break;
-        }
-        shell.wait(std::time::Duration::from_millis(100));
-        // The index loads on a real thread: give it real time too, as a loaded machine needs.
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    shell.expect_index();
     shell
 }
 
@@ -254,7 +246,6 @@ fn creature_stat_block_and_its_dice() {
             }),
         );
     });
-    shell.settle();
     // The armed action's follow-up shows under its tiles: `scroll_to` fails the test otherwise.
     scroll_to(&mut shell, &scroll, "Stop");
     shell.capture("reader-armed-tile__01-armed-action-in-a-run__1200x800");

@@ -115,6 +115,8 @@ Apply the rules below to the code and checks your trace reaches.
   each size it is taken. An app control or text over a splitter or scroll bar is an app fault; fix the
   clearance. Look at a new or wider menu at the narrowest size yourself. A test of a changed page takes its
   captures at each size its page's tests use, each under a name used once, so no capture overwrites another.
+  Use [the capture review tool](docs/development.md#review-captures-together) for labeled sheets,
+  clipping reports and changed regions. Use `shell.expect_unclipped(name)` to check a whole control.
 - **A proof must be able to fail.** Break the code once and see each new check go red; say so in the PR. Do the
   same for an existing check when you edit its setup. A check that also passes on the old code proves nothing.
   Watch for a filtered assertion that passes on an empty match, an assertion that reads state before
@@ -145,5 +147,6 @@ Apply the rules below to the code and checks your trace reaches.
   change that raises a count and its allowance together passes the test. Say in the PR why each raised line is
   needed (a straight apostrophe in file content, a phrase outside its owner), or remove the use.
 - **GUI tests.** A focused run (`devenv shell -- gui-test gui::pages::<page>`) covers every page the change can
-  affect. A shell's ids and dice come from a hash of its name (`first_uuid` in `src/gui/harness.rs`). Renaming
+  affect. [Combine filters and reuse a full run](docs/development.md#gui-tests) on the same source.
+  A shell's ids and dice come from a hash of its name (`first_uuid` in `src/gui/harness.rs`). Renaming
   it gives it new ids and dice.
