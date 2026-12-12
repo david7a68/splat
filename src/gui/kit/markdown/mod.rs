@@ -2313,7 +2313,7 @@ impl RenderOnce for Markdown {
                     .is_none_or(|old| (old - width).abs() > px(0.5));
                 if changed {
                     measured.update(cx, |kept, _| kept.width = Some(width));
-                    window.on_next_frame(|window, _| window.refresh());
+                    crate::gui::kit::refresh_next_frame(window);
                 }
             }),
         };

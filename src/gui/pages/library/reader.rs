@@ -156,7 +156,7 @@ fn toolbar(
         .child(kit::on_prepaint(move |bounds, window, cx| {
             if *width.read(cx) != bounds.size.width {
                 width.update(cx, |width, _| *width = bounds.size.width);
-                window.on_next_frame(|window, _| window.refresh());
+                crate::gui::kit::refresh_next_frame(window);
             }
         }));
     // With Lookup beside a narrow list even the mode may need the menu.

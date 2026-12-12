@@ -428,6 +428,8 @@ impl TestDraft {
 /// (`draft`, mirrored in `note_words` after each write); the plain editor's are the words its
 /// `on_change` last gave.
 struct Pair {
+    /// Only this editor needs painting during an isolated comparison pass.
+    only: Rc<Cell<Option<Which>>>,
     note: NoteHandle,
     plain: EditorHandle,
     draft: Rc<RefCell<TestDraft>>,
@@ -465,6 +467,8 @@ fn show(shell: &mut Shell, words: &str) -> Pair {
 
 fn show_with_plain_type(shell: &mut Shell, words: &str, ty: Type) -> Pair {
     let kept: Rc<RefCell<Option<(NoteHandle, EditorHandle)>>> = Rc::default();
+    let only = Rc::new(Cell::new(None));
+    let draw_only = only.clone();
     let draft = Rc::new(RefCell::new(TestDraft::default()));
     {
         let mut draft = draft.borrow_mut();
@@ -492,7 +496,13 @@ fn show_with_plain_type(shell: &mut Shell, words: &str, ty: Type) -> Pair {
             draw_plain.clone(),
             draw_changes.clone(),
         );
-        root.pages.reader.preview = Some(Rc::new(move |_, window, cx| {
+        let only = draw_only.clone();
+        root.pages.reader.preview = Some(Rc::new(move |root, window, cx| {
+            let only = if root.pages.reader.isolated {
+                only.get()
+            } else {
+                None
+            };
             let (note, plain) = kept
                 .borrow_mut()
                 .get_or_insert_with(|| {
@@ -502,18 +512,21 @@ fn show_with_plain_type(shell: &mut Shell, words: &str, ty: Type) -> Pair {
                     )
                 })
                 .clone();
-            let (typed_plain, counted) = (plain_words.clone(), changes.clone());
-            let (edits, steps) = (draft.clone(), draft.clone());
-            let (edited_words, stepped_words) = (note_words.clone(), note_words.clone());
-            let snapshot = draft.borrow().snapshot();
-            // The plain editor under the note, so the note keeps the width it is given.
+            // Keep both slots so the wrap widths and every gesture's coordinates stay the same.
+            let draw_note = only != Some(Which::Plain) || note.focused(window, cx);
+            let draw_plain = only != Some(Which::Note) || plain.focused(window, cx);
             v_flex()
                 .gap(px(16.0))
                 .child(
                     div()
                         .w(px(NOTE_WIDTH.get()))
                         .h(px(NOTE_HEIGHT.get()))
-                        .child(
+                        .children(draw_note.then(|| {
+                            let counted = changes.clone();
+                            let (edits, steps) = (draft.clone(), draft.clone());
+                            let (edited_words, stepped_words) =
+                                (note_words.clone(), note_words.clone());
+                            let snapshot = draft.borrow().snapshot();
                             {
                                 let links: super::NoteLinks =
                                     LINKS.with(|links| links.borrow().clone());
@@ -544,23 +557,27 @@ fn show_with_plain_type(shell: &mut Shell, words: &str, ty: Type) -> Pair {
                                 let stepped = versions.step(words, back);
                                 words.clone_into(&mut stepped_words.borrow_mut());
                                 stepped.map(|_| draft.snapshot())
-                            }),
-                        ),
+                            })
+                        })),
                 )
                 .child(
                     // Tall enough to lay out every row of `PLAIN_NOTE`: the text area places an
                     // Up or Down into a row it has not laid out by its column, not its x.
-                    div().w(px(PLAIN_WIDTH.get())).h(px(600.0)).child(
-                        TextEditor::new("plain-editor", plain_words.borrow().clone())
-                            .handle(&plain)
-                            .name("Plain editor")
-                            .markdown_source()
-                            .text_type(ty)
-                            .fill()
-                            .on_change(move |now: &str, _, _| {
-                                *typed_plain.borrow_mut() = now.to_owned();
-                            }),
-                    ),
+                    div()
+                        .w(px(PLAIN_WIDTH.get()))
+                        .h(px(600.0))
+                        .children(draw_plain.then(|| {
+                            let typed_plain = plain_words.clone();
+                            TextEditor::new("plain-editor", plain_words.borrow().clone())
+                                .handle(&plain)
+                                .name("Plain editor")
+                                .markdown_source()
+                                .text_type(ty)
+                                .fill()
+                                .on_change(move |now: &str, _, _| {
+                                    *typed_plain.borrow_mut() = now.to_owned();
+                                })
+                        })),
                 )
                 .into_any_element()
         }));
@@ -568,6 +585,7 @@ fn show_with_plain_type(shell: &mut Shell, words: &str, ty: Type) -> Pair {
     });
     let (note, plain) = kept.borrow().clone().expect("the handles");
     Pair {
+        only,
         note,
         plain,
         draft,
@@ -657,10 +675,13 @@ impl Pair {
         start: Range<usize>,
         mut run: impl FnMut(&mut Shell, Which) -> T,
     ) -> [T; 2] {
-        [first, first.other()].map(|which| {
+        let results = [first, first.other()].map(|which| {
+            self.only.set(Some(which));
             self.reset(shell, which, words, start.clone(), false);
             run(shell, which)
-        })
+        });
+        self.only.set(None);
+        results
     }
 
     /// The app's own write of the whole note, with the caret it leaves: one step of the draft's
@@ -5781,6 +5802,13 @@ fn random_walk(
             PLAIN_WIDTH.with(|width| width.set(plain_width));
             shell.update(move |_, window, _| window.set_scale_factor(scale));
         }
+        // A tab or a drag outside the note can reach the plain editor. Keep
+        // its real tab stop and bounds for the whole pass in those walks.
+        let needs_both = which == Which::Note
+            && steps
+                .iter()
+                .any(|s| matches!(s, Walk::TabAway | Walk::Drag(_) | Walk::Burst(_)));
+        pair.only.set((!needs_both).then_some(which));
         pair.reset(shell, which, words, start..start, false);
         let mut states = Vec::new();
         let mut composing = false;
@@ -6204,6 +6232,7 @@ fn random_walk(
             }
             states.push(Some(state));
         }
+        pair.only.set(None);
         seen.push(states);
     }
     for (n, (note, plain)) in seen[0].iter().zip(&seen[1]).enumerate() {

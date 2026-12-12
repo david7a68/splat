@@ -28,6 +28,7 @@ struct Packed {
     conversion_parent: Option<Box<str>>,
     conversion_first_line: Option<u64>,
     references: Result<Vec<Reference>, String>,
+    validation: OnceLock<Box<super::FieldChecks>>,
     expanded: OnceLock<Box<Mapping>>,
 }
 
@@ -250,6 +251,21 @@ impl Fields {
         }
     }
 
+    /// Reopening Library checks the same bundled definitions. Keep just the
+    /// references and faults, leaving the YAML packed. Editing a field switches
+    /// to Parsed, so an edit cannot keep an old check.
+    pub(super) fn validation(&self) -> std::borrow::Cow<'_, super::FieldChecks> {
+        use std::borrow::Cow;
+        match &self.0 {
+            Backing::Parsed(mapping) => Cow::Owned(super::check_fields(mapping)),
+            Backing::Packed(packed) => Cow::Borrowed(
+                packed
+                    .validation
+                    .get_or_init(|| Box::new(self.inspect(super::check_fields))),
+            ),
+        }
+    }
+
     pub(super) fn references(&self) -> Result<Vec<Reference>, String> {
         match &self.0 {
             Backing::Parsed(mapping) => field_references(mapping),
@@ -313,6 +329,7 @@ impl Fields {
             conversion_parent,
             conversion_first_line,
             references,
+            validation: OnceLock::new(),
             expanded: OnceLock::new(),
         }));
     }
@@ -413,11 +430,15 @@ mod tests {
         .unwrap();
         let before = serde_json::to_string(&fields).unwrap();
         let required = fields.references().unwrap();
+        let validation = fields.validation().into_owned();
+        assert!(!validation.targets.is_empty());
         let names = fields.keys().cloned().collect::<Vec<_>>();
         fields.pack(&FieldPool::default(), true);
         let Backing::Packed(packed) = &fields.0 else {
             panic!("the rule's fields are packed");
         };
+        assert_eq!(*fields.validation(), validation);
+        assert_eq!(packed.validation.get().map(Box::as_ref), Some(&validation));
         assert_eq!(fields.rule_implementation(), Some("splat:ward"));
         assert_eq!(fields.stat("max_hp"), Some(21));
         assert_eq!(fields.stat("armor_class"), None);
@@ -453,6 +474,9 @@ mod tests {
         let sibling = fields.clone();
         fields.insert("splat_name".into(), "New name".into());
         assert_eq!(serde_json::to_string(&sibling).unwrap(), before);
+        fields.remove("splat_rule");
+        assert_ne!(*fields.validation(), validation);
+        assert_eq!(*sibling.validation(), validation);
         assert_eq!(fields.get("splat_name").unwrap(), "New name");
 
         let pool = FieldPool::default();

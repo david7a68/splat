@@ -19,6 +19,10 @@ pub const RECORDINGS: &str = "Recordings";
 pub fn folder_setting(campaign: &Campaign) -> Result<String, String> {
     let document = CampaignDocument::load(campaign)?;
     let entry = Entry::parse(&document.path, &document.text)?;
+    directory(&entry)
+}
+
+fn directory(entry: &Entry) -> Result<String, String> {
     match entry
         .fields
         .get(FOLDER_FIELD)
@@ -42,9 +46,12 @@ pub fn folder(campaign: &Campaign) -> Result<PathBuf, String> {
 
 /// The campaign's session folder, or why it cannot be used, as a typed fault.
 pub fn folder_typed(campaign: &Campaign) -> Result<PathBuf, FolderFault> {
-    let path = resolve(campaign, &folder_setting(campaign)?)?;
-    let document = CampaignDocument::load(campaign)?;
+    folder_of(&CampaignDocument::load(campaign)?)
+}
+
+pub(crate) fn folder_of(document: &CampaignDocument) -> Result<PathBuf, FolderFault> {
     let entry = Entry::parse(&document.path, &document.text)?;
+    let path = resolve(&document.campaign, &directory(&entry)?)?;
     if entry.fields.contains_key(FOLDER_FIELD) && !path.is_dir() {
         return Err(FolderFault::Missing(path));
     }

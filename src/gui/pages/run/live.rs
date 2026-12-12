@@ -170,7 +170,7 @@ pub(super) fn render(
                                 let height = f32::from(bounds.size.height);
                                 if (roster_whole.get() - height).abs() > 0.5 {
                                     roster_whole.set(height);
-                                    window.on_next_frame(|window, _| window.refresh());
+                                    crate::gui::kit::refresh_next_frame(window);
                                 }
                             },
                             |_, _, _, _| {},
@@ -190,7 +190,7 @@ pub(super) fn render(
                                         let height = f32::from(bounds.size.height);
                                         if (roster_box.get() - height).abs() > 0.5 {
                                             roster_box.set(height);
-                                            window.on_next_frame(|window, _| window.refresh());
+                                            crate::gui::kit::refresh_next_frame(window);
                                         }
                                     },
                                     |_, _, _, _| {},
