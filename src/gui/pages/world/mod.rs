@@ -241,15 +241,16 @@ fn header(
         // The rows are built only while the menu is open: a closed menu costs nothing however
         // many notes need fixing.
         let open = kit::menu::is_open(&gpui::ElementId::from("world-fixing"), window, cx);
-        for &at in index.note_faults().listed().iter().filter(|_| open) {
-            let id = index.items[at].entry.id;
-            menu = menu.item(
-                kit::MenuItem::keyed(id.to_string(), index.items[at].entry.name.clone()).on_click(
-                    act(cx, move |root, _, _, _, _| {
-                        root.app.world_page.press_note(id)
-                    }),
-                ),
-            );
+        if open {
+            for at in index.note_faults().listed() {
+                let id = index.items[at].entry.id;
+                menu = menu.item(
+                    kit::MenuItem::keyed(id.to_string(), index.items[at].entry.name.clone())
+                        .on_click(act(cx, move |root, _, _, _, _| {
+                            root.app.world_page.press_note(id)
+                        })),
+                );
+            }
         }
         line = line.child(menu);
     }

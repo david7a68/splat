@@ -103,10 +103,11 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, cx: &mut Context<
         app.page = Page::Settings;
         cx.notify();
     }
-    if let Some(folder) = app.library.content_changed.take() {
+    let changes = std::mem::take(&mut app.library.content_changed);
+    for folder in changes.folders {
         app.campaign_content.refresh_destination(&folder);
-        app.lookup.refresh();
     }
+    app.lookup.files_written(changes.lookup);
 }
 
 /// The link index the reader and the list read (`requests::LINK_INDEX`), as the frame logic

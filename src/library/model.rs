@@ -141,11 +141,11 @@ pub struct Issues {
     /// A counted file cannot be read: the error tone.
     pub unreadable: bool,
     /// The faults' words, shared with the kept rows.
-    pub lines: Arc<[String]>,
+    pub lines: Arc<IssueLines>,
     /// A stopped read's words, after the faults'.
     pub stopped: Option<String>,
     /// Each file with broken links: its note and its words, shared with the kept rows.
-    pub links: Arc<[(IssueLink, String)]>,
+    pub links: Arc<IssueLinks>,
     /// While a draft holds the open entry, no other entry opens: why.
     pub open_lock: Option<String>,
 }
@@ -1333,8 +1333,8 @@ impl Library {
                     Some((undo, _)) => undo.undo().map(|()| {
                         let _ = self.kept.take_identities();
                         self.stale = true;
-                        self.content_changed =
-                            campaigns.active_campaign().map(|campaign| campaign.path);
+                        self.content_changed
+                            .reload(campaigns.active_campaign().map(|campaign| campaign.path));
                     }),
                     None => Ok(()),
                 };
@@ -1586,7 +1586,7 @@ impl Library {
                     return Err(words);
                 }
             };
-        self.content_changed = Some(root.clone());
+        self.content_changed.reload(Some(root.clone()));
         self.kept.remove_copy(at);
         self.stale = true;
         unsynced.map_or(Ok(()), Err)
@@ -1605,7 +1605,7 @@ impl Library {
             .find(|n| n.entry.as_ref().is_some_and(|e| e.id == id))
             && let Some(root) = Self::copy_dependency(&mut self.kept, note, source, campaigns)?
         {
-            self.content_changed = Some(root);
+            self.content_changed.reload(Some(root));
             self.stale = true;
         }
         Ok(())
@@ -2526,7 +2526,7 @@ impl Library {
                     match crate::world::make_npc_note(&texts, &campaign, entry) {
                         Ok(id) => {
                             self.stale = true;
-                            self.content_changed = Some(campaign.path.clone());
+                            self.content_changed.reload(Some(campaign.path.clone()));
                             self.open_world_npc = Some(id);
                         }
                         Err(error) => self.error = Some(error.into()),
@@ -3003,7 +3003,7 @@ impl Library {
                 if opened.is_some_and(|i| !l.in_scope(&l.notes[i], self.scope)) {
                     self.scope = Scope::All;
                 }
-                self.content_changed = Some(root);
+                self.content_changed.reload(Some(root));
             }
             Err(e) => self.new_error = Some(e.into()),
         }
@@ -3261,7 +3261,8 @@ impl Library {
             });
         match created {
             Ok(module) => {
-                self.content_changed = campaigns.active_campaign().map(|c| c.path);
+                self.content_changed
+                    .reload(campaigns.active_campaign().map(|c| c.path));
                 self.scope = Scope::Package(module.id);
                 self.form = false;
                 self.new_form = true;

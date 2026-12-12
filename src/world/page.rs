@@ -609,7 +609,7 @@ impl WorldPage {
         let Some(found) = self
             .checks
             .as_ref()
-            .and_then(|(_, checks)| checks.questions.get(place))
+            .and_then(|(_, checks)| checks.questions.iter().nth(place))
         else {
             return;
         };

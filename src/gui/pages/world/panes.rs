@@ -395,14 +395,14 @@ fn checks(
     let mut column = kit::v_flex().gap(theme::XS).max_w(theme::READER_MEASURE);
     // One page's lines, then its name.
     let by_page = |column: gpui::Div,
-                   found: &[crate::world::checks::Found],
+                   found: &crate::world::checks::Findings,
                    questions: bool,
                    cx: &mut Context<SplatRoot>| {
         let mut column = column;
         let mut place = 0;
-        let groups: Vec<_> = found.chunk_by(|a, b| a.page == b.page).collect();
-        for group in groups.iter().take(ROWS) {
-            for line in *group {
+        let groups = found.groups();
+        for group in groups.take(ROWS) {
+            for line in group {
                 let link = kit::Link::new(("world-check-line", place), line.words.clone())
                     .wrap()
                     .on_click(open(cx, line.page, line.heading.clone()));
@@ -449,9 +449,9 @@ fn checks(
                     .pb(theme::S),
             );
         }
-        if groups.len() > ROWS {
+        if found.groups().len() > ROWS {
             column = column.child(note(crate::design::count(
-                groups.len() - ROWS,
+                found.groups().len() - ROWS,
                 "more",
                 "more",
             )));
@@ -498,25 +498,25 @@ fn checks(
             .child(note("A date in words belongs on an event’s note. An event has a date that Splat can put in order.".to_owned()));
         column = by_page(column, &checks.loose_dates, false, cx);
     }
-    if !checks.wanted.is_empty() {
+    if checks.wanted().len() > 0 {
         column = column
             .child(kit::heading(kit::Heading::Section("Pages to write"), false))
             .child(note("A link names each of these, and no note has the name. The note that most lines want is first.".to_owned()));
-        for (name, lines, from) in checks.wanted.iter().take(ROWS) {
+        for (name, lines, from) in checks.wanted().take(ROWS) {
             column = column.child(
                 kit::wrapping_row()
                     .gap_x(theme::S)
-                    .child(kit::body_text(name.clone()))
+                    .child(kit::body_text(name.to_owned()))
                     .child(note(format!(
                         "{} in",
-                        crate::design::count(*lines, "line", "lines")
+                        crate::design::count(lines, "line", "lines")
                     )))
                     .child(pages(cx, from)),
             );
         }
-        if checks.wanted.len() > ROWS {
+        if checks.wanted().len() > ROWS {
             column = column.child(note(crate::design::count(
-                checks.wanted.len() - ROWS,
+                checks.wanted().len() - ROWS,
                 "more",
                 "more",
             )));
@@ -538,7 +538,10 @@ fn checks(
             column = column
                 .child(kit::heading(kit::Heading::Section(title), false))
                 .child(note(words.to_owned()))
-                .child(pages(cx, &found[..found.len().min(ROWS)]));
+                .child(pages(
+                    cx,
+                    &found.iter().take(ROWS).copied().collect::<Vec<_>>(),
+                ));
             if found.len() > ROWS {
                 column = column.child(note(crate::design::count(
                     found.len() - ROWS,

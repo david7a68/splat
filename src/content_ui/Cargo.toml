@@ -6,6 +6,7 @@ rust-version = "1.95"
 publish = false
 
 [dependencies]
+imbl = "7.0.2"
 splat-campaign = { path = "../../crates/campaign" }
 splat-character = { path = "../../crates/character" }
 splat-content = { path = "../../crates/content" }
@@ -42,3 +43,6 @@ splat-campaign = { path = "../../crates/campaign", features = ["test-support"] }
 splat-content = { path = "../../crates/content", features = ["test-support"] }
 splat-design = { path = "../../src/design", features = ["test-support"] }
 splat-trackers = { path = "../../src/trackers", features = ["test-support"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+inotify = { version = "0.11", default-features = false }

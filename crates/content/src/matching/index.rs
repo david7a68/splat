@@ -26,7 +26,8 @@
 //! finds nothing more.
 use super::blocks::Blocks;
 use super::{Postings, Typed, typos_allowed, words};
-use std::collections::HashMap;
+use imbl::Vector;
+use std::{collections::HashMap, sync::Arc};
 
 /// See the module's words. The one way to make one is [`WordIndex::new`]: an empty index is
 /// the index of no documents (`Default`), with the same parts as any other.
@@ -36,16 +37,16 @@ pub struct WordIndex {
     len: usize,
     /// Every different word of the documents, by its number: a word keeps its number while the
     /// index stands, so a new word moves no other word's number.
-    words: Vec<Box<str>>,
+    words: Vector<Arc<str>>,
     /// Each word's documents, in order, by the word's number.
-    docs: Vec<Vec<u32>>,
+    docs: Vector<Arc<Vec<u32>>>,
     /// The words' numbers, sorted by their words.
     sorted: Blocks<u32>,
     /// Every suffix of every word, as the word's number and the byte where it starts, sorted by
     /// the suffix: the words that hold some letters are one range.
     suffixes: Blocks<(u32, u32)>,
     /// The documents that have each character that is not a letter or a digit.
-    marks: HashMap<char, Vec<u32>>,
+    marks: imbl::HashMap<char, Arc<Vec<u32>>>,
     /// The letters of the longest word: a typed word longer than it by more than the typo limit
     /// is within the limit of no word.
     longest: usize,
@@ -99,7 +100,10 @@ impl WordIndex {
                 suffixes.push((at, u32::try_from(start).expect("a short word")));
             }
         }
-        let (words, docs): (Vec<Box<str>>, Vec<Vec<u32>>) = sorted.into_iter().unzip();
+        let (words, docs): (Vec<Arc<str>>, Vec<Vec<u32>>) = sorted
+            .into_iter()
+            .map(|(word, docs)| (Arc::from(word), docs))
+            .unzip();
         suffixes.sort_unstable_by(|a, b| suffix(&words, *a).cmp(suffix(&words, *b)));
         let longest = words
             .iter()
@@ -111,11 +115,14 @@ impl WordIndex {
         Self {
             longest,
             len,
-            words,
-            docs,
+            words: words.into_iter().collect(),
+            docs: docs.into_iter().map(Arc::new).collect(),
             sorted: Blocks::of(numbers),
             suffixes: Blocks::of(suffixes),
-            marks,
+            marks: marks
+                .into_iter()
+                .map(|(mark, docs)| (mark, Arc::new(docs)))
+                .collect(),
         }
     }
 
@@ -162,7 +169,7 @@ impl WordIndex {
             .filter(|word| new_words.binary_search(word).is_err())
         {
             if let Some(known) = self.number_of(word) {
-                unpost(&mut self.docs[known as usize], number);
+                unpost(Arc::make_mut(&mut self.docs[known as usize]), number);
             }
         }
         for word in new_words
@@ -170,7 +177,7 @@ impl WordIndex {
             .filter(|word| old_words.binary_search(word).is_err())
         {
             match self.number_of(word) {
-                Some(known) => post(&mut self.docs[known as usize], number),
+                Some(known) => post(Arc::make_mut(&mut self.docs[known as usize]), number),
                 None => self.insert_word(word, number),
             }
         }
@@ -179,14 +186,14 @@ impl WordIndex {
             .filter(|mark| new_marks.binary_search(mark).is_err())
         {
             if let Some(docs) = self.marks.get_mut(mark) {
-                unpost(docs, number);
+                unpost(Arc::make_mut(docs), number);
             }
         }
         for mark in new_marks
             .iter()
             .filter(|mark| old_marks.binary_search(mark).is_err())
         {
-            post(self.marks.entry(*mark).or_default(), number);
+            post(Arc::make_mut(self.marks.entry(*mark).or_default()), number);
         }
         self.len = self.len.max(doc + 1);
     }
@@ -214,8 +221,8 @@ impl WordIndex {
         let at = self
             .sorted
             .partition_point(|&other| &*self.words[other as usize] < word);
-        self.words.push(word.into());
-        self.docs.push(vec![number]);
+        self.words.push_back(word.into());
+        self.docs.push_back(Arc::new(vec![number]));
         self.sorted.insert(at, known);
         for (start, _) in word.char_indices() {
             let tail = &word[start..];
@@ -465,8 +472,11 @@ fn tokenised() {
 }
 
 /// The suffix `at` names.
-fn suffix(words: &[Box<str>], (word, start): (u32, u32)) -> &str {
-    &words[word as usize][start as usize..]
+fn suffix(
+    words: &impl std::ops::Index<usize, Output = Arc<str>>,
+    (word, start): (u32, u32),
+) -> &str {
+    &words[word as usize].as_ref()[start as usize..]
 }
 
 /// The most typos a typed word is allowed (`typos_allowed`).

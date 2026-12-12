@@ -92,7 +92,6 @@ pub(super) fn render(
                 content = content.child(kit::secondary_text(lock.clone()));
             }
             for (row, (link, words)) in issues.links.iter().enumerate() {
-                let link = *link;
                 let index = index.clone();
                 drawn += 1;
                 content = if issues.open_lock.is_some() {
