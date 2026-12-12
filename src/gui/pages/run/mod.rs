@@ -35,7 +35,6 @@ use gpui::{
     AnyElement, App, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
     Styled, Window, div, prelude::*, px,
 };
-use theme::{Type, colors};
 
 pub(crate) use keys::{KeySource, key_listener};
 pub(crate) use strip::render_strip;
@@ -346,19 +345,6 @@ fn closed(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     }
     root.app.run_page_end(true);
     cx.notify();
-}
-
-/// The two-line title of setup and the ended view: `Run · <name>` over the state.
-fn run_title(run: &Run, what: impl Into<gpui::SharedString>) -> gpui::Div {
-    let c = colors();
-    kit::v_flex()
-        .min_w_0()
-        .child(kit::text::one_line(
-            Type::Small,
-            c.muted,
-            format!("Run · {}", run.name),
-        ))
-        .child(kit::text::one_line(Type::Title, c.text, what))
 }
 
 /// A participant's picture (`kit::portrait`); absent participants are dimmed.

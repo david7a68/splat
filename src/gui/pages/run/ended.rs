@@ -1,7 +1,7 @@
 //! The Ended phase: the title
 //! with the outcome, the save state, Undo of the ending or Continue fight (or why not), Close
 //! run; the final state's rows and the loot; beside them sync, Prep and the combat log.
-use super::{on_run, panel, roster, run_title, save_status};
+use super::{on_run, panel, roster, save_status};
 use crate::encounter_run::loot::{Holder, place};
 use crate::encounter_run::{Phase, Run, Unend};
 use crate::gui::{SplatRoot, icons, kit, theme};
@@ -54,7 +54,11 @@ pub(super) fn render(
     let title = kit::v_flex()
         .flex_1()
         .min_w_0()
-        .child(run_title(run, run.state_words(false)))
+        .child(kit::text::one_line(
+            Type::Title,
+            colors().text,
+            run.state_words(false),
+        ))
         .child(kit::secondary_text(format!("Outcome: {outcome}")))
         // The XP line `Add rewards` writes in the session note, from the same rewards.
         .child(kit::secondary_text(run.rewards().xp_words()));
@@ -123,6 +127,7 @@ pub(super) fn render(
     let messages = super::footer::messages(run, false, cx);
     kit::v_flex()
         .size_full()
+        .child(super::header::path(run, cx))
         .child(header)
         .child(kit::rule())
         .child(kit::gap(theme::S))
@@ -207,12 +212,29 @@ fn ended_panel(run: &Run, width: gpui::Pixels, cx: &mut Context<SplatRoot>) -> i
 }
 
 /// One loot line: its mark, the words (a note's name as a link), and where a roll came from.
-fn loot_line(mark: &'static str, line: &str, source: Option<String>) -> impl IntoElement {
+fn loot_line(
+    id: ElementId,
+    mark: &'static str,
+    line: &str,
+    source: Option<String>,
+    cx: &mut Context<SplatRoot>,
+) -> impl IntoElement {
     let c = colors();
     let words = splat_encounters_ui::loot_editor::shown(line)
         .map(str::to_owned)
         .unwrap_or_else(|| line.to_owned());
-    let link = splat_encounters_ui::loot_editor::link_target(line).is_some();
+    let item = match splat_encounters_ui::loot_editor::link_target(line) {
+        Some(target) => {
+            let target = target.to_owned();
+            kit::Link::new(id, words)
+                .wrap()
+                .on_click(kit::clicked(cx, move |root| {
+                    crate::markdown_view::send_note_link(&root.ctx, target.clone(), None);
+                }))
+                .into_any_element()
+        }
+        None => kit::body_text(words).into_any_element(),
+    };
     kit::flex_row()
         .flex_wrap()
         .items_baseline()
@@ -222,11 +244,7 @@ fn loot_line(mark: &'static str, line: &str, source: Option<String>) -> impl Int
         } else {
             kit::icon(mark, Type::Body, c.muted)
         })
-        .child(kit::text(
-            Type::Body,
-            if link { c.accent } else { c.text },
-            words,
-        ))
+        .child(item)
         .children(source.map(kit::secondary_text))
 }
 
@@ -237,8 +255,10 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> impl In
     let sources = run.content.as_ref().map(|index| index.loot_sources());
     let mut column = kit::v_flex().gap(theme::XS);
     for (at, line) in holder.lines.iter().enumerate() {
+        // Repeated results from a table each have a distinct keyboard target.
+        let id = |n: usize| ElementId::Name(format!("run-loot-{}-{at}-{n}", holder.key).into());
         let Loot::Roll { times, key } = Loot::parse(line) else {
-            column = column.child(loot_line("•", line, None));
+            column = column.child(loot_line(id(0), "•", line, None, cx));
             continue;
         };
         let plain = crate::encounter_run::loot::plain_roll_words(times, &key);
@@ -249,7 +269,13 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> impl In
                     crate::encounter_run::loot::found_values(found),
                     found[0].dice
                 );
-                column = column.child(loot_line(icons::DICE, &found[0].text, Some(source)));
+                column = column.child(loot_line(
+                    id(0),
+                    icons::DICE,
+                    &found[0].text,
+                    Some(source),
+                    cx,
+                ));
             }
             Some(found) => {
                 let dice = found.first().map_or("", |one| one.dice.as_str());
@@ -257,8 +283,8 @@ fn loot_list(run: &Run, holder: &Holder, cx: &mut Context<SplatRoot>) -> impl In
                     "{plain} · {} on {dice}",
                     crate::encounter_run::loot::found_values(found)
                 )));
-                for one in found {
-                    column = column.child(loot_line(icons::DICE, &one.text, None));
+                for (n, one) in found.iter().enumerate() {
+                    column = column.child(loot_line(id(n), icons::DICE, &one.text, None, cx));
                 }
             }
             None => {

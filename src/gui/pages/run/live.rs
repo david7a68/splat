@@ -59,6 +59,7 @@ pub(super) fn render(
     } else {
         f32::from(height)
             - (theme::RUN_REGULAR.hp * 1.6).max(36.0)
+            - f32::from(Density::Scan.control())
             - 32.0
             - if hide_panel { view::DOCK_HEIGHT } else { 0.0 }
             - if hide_panel {

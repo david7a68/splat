@@ -470,13 +470,13 @@ fn run_sync_states() {
     shell.show_page(Page::Library);
     crate::gui::pages::library::tests::loaded(&mut shell);
     // The strip's link (`kit::status_link`) names its words as its target; it stands in view,
-    // before Back to run (the strip reads from its right edge).
-    let back = shell.expect_bounds("Back to run", "Back to run");
+    // before Back to fight (the strip reads from its right edge).
+    let back = shell.expect_bounds("Back to fight", "Back to fight");
     let (link, view) = kit::probe::find_in_view("Sync conflict: Brannoch Vale")
         .unwrap_or_else(|| panic!("the strip shows the conflict: {:?}", kit::probe::names()));
     assert!(
         view.contains(&link.center()) && link.right() < back.left(),
-        "the strip’s conflict link {link:?} is in view {view:?}, before Back to run {back:?}"
+        "the strip’s conflict link {link:?} is in view {view:?}, before Back to fight {back:?}"
     );
     shell.capture("run-sync-states__04-conflict-on-strip__1200x800");
 
@@ -850,7 +850,7 @@ fn run_edge_states() {
     change_on_disk(&mut shell, &path, "3");
     shell.capture("run-edge-states__06-changed-on-disk__1200x800");
 
-    shell.click_through(&["Run options", "Close run"]);
+    shell.click_through(&["Run options", "Pause fight"]);
     assert!(has_target(&mut shell, "Save as a new run and close"));
     shell.capture("run-edge-states__07-close-while-not-saved__1200x800");
 
@@ -874,7 +874,7 @@ fn run_edge_states() {
     );
     let before = std::fs::read_to_string(&new_path).expect("read the new run");
     change_on_disk(&mut shell, &new_path, "1");
-    shell.click_through(&["Run options", "Close run"]);
+    shell.click_through(&["Run options", "Pause fight"]);
     assert!(has_target(&mut shell, "Save as a new run and close"));
     shell.capture("run-edge-states__08-save-new-run-before-close__1200x800");
 
@@ -928,7 +928,7 @@ fn run_edge_states() {
     shell.capture("run-edge-states__09-saved-new-run-and-closed__1200x800");
 
     // 10: the first Resume (the list is last closed first) opens the recovery copy closed
-    // last, with End beside Close run. Three buttons say Resume: the DM presses the top one.
+    // last, with End beside Pause fight. Three buttons say Resume: the DM presses the top one.
     let top = kit::probe::find_all("Resume")
         .into_iter()
         .min_by(|a, b| a.top().partial_cmp(&b.top()).unwrap())
@@ -943,8 +943,8 @@ fn run_edge_states() {
     );
     shell.click("Run options");
     assert!(
-        has_target(&mut shell, "End encounter…") && has_target(&mut shell, "Close run"),
-        "End stays beside Close run"
+        has_target(&mut shell, "End encounter…") && has_target(&mut shell, "Pause fight"),
+        "End stays beside Pause fight"
     );
     shell.capture("run-edge-states__10-resumed-last-closed-copy__1200x800");
 
@@ -1427,8 +1427,8 @@ fn npc_in_encounter() {
     assert_eq!(shell.page(), Page::Encounters);
     assert!(shell.encounter_editor_open());
     assert!(
-        has_target(&mut shell, "Back to run"),
-        "the editor leads back to the run"
+        has_target(&mut shell, "Back to setup"),
+        "the editor leads back to setup"
     );
     shell.capture("npc-in-encounter__04-edit-encounter-from-prep__1200x800");
 
@@ -1437,10 +1437,21 @@ fn npc_in_encounter() {
     const NOTES: &str = "Rook waits under the bridge.";
     shell.click("Read-aloud and notes");
     shell.type_text(NOTES);
+    shell.click_through(&["Back to setup", "id:nav-Encounters"]);
+    shell.settle();
+    assert!(shell.encounter_editor_open() && shell.encounter_dirty());
     shell.click("Save encounter");
     assert!(!shell.encounter_dirty());
-    shell.click("Back to run");
+    shell.click("Back to setup");
     assert_eq!(shell.page(), Page::Run);
+    shell.click("Back to Encounters");
+    shell.settle();
+    assert_eq!(shell.page(), Page::Encounters);
+    assert!(
+        !shell.encounter_editor_open(),
+        "the clean builder returns to the list"
+    );
+    shell.click("Back to setup");
     on_run(&mut shell, |run| run.panel = Panel::Encounter);
     shell.settle();
     let shown = shell.texts();
@@ -1714,7 +1725,7 @@ fn run_restart() {
     let current = current_name(&mut shell);
     shell.capture("run-restart__01-before-restart__1200x800");
 
-    shell.click_through(&["Run options", "Close run"]);
+    shell.click_through(&["Run options", "Pause fight"]);
     assert!(!shell.read_app(|app| app.encounters.has_run()));
     open_saved(&mut shell, RUN);
     assert_eq!(
@@ -1722,7 +1733,7 @@ fn run_restart() {
         current,
         "the saved turn comes back"
     );
-    shell.capture("run-restart__06-paused-run-resumed-from-rail__1200x800");
+    shell.capture("run-restart__06-paused-run-resumed__1200x800");
 }
 
 // ---------------------------------------------------------------------------------------------

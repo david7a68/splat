@@ -45,7 +45,8 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 - Select **Fight** to add or create an encounter. Splat adds a link such as
   `- [[Bridge Ambush]]` under `Plan for tonight` in the note.
 - Select **Start fight** to enter setup or **Resume** to open a paused fight.
-  **Close run** returns to the page where you opened it.
+  **Pause fight** in **Run options** returns to the page where you opened it.
+  In setup or after the fight ends, choose **Close run**.
 - Open a plan row to read the event's title, length, place and notes or the
   fight's final HP and log.
 - Use **Scene** in the Add strip's **More** menu to add a task line. Checking a

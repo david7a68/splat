@@ -860,7 +860,7 @@ fn write_loot(campaign: &Campaign, module: &Path, party: &[EntitySnapshot]) -> R
         RUN_VAULT,
         participants,
         &format!(
-            "# {RUN_VAULT}\n\nWater to the knees.\n\n## Loot\n\n- 120 gp in a locked coffer\n- Roll 2× gems\n"
+            "# {RUN_VAULT}\n\nWater to the knees.\n\n## Loot\n\n- 120 gp in a locked coffer\n- [[Veilglass Lantern]]\n- Roll 2× gems\n"
         ),
     )
 }

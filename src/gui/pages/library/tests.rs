@@ -3123,7 +3123,7 @@ fn package_file_changed() {
     );
     shell.capture("package-file-changed__13-invalid-package-in-paused-run__1200x800");
     // The file repaired in Library.
-    shell.click_through(&["Run options", "Close run"]);
+    shell.click_through(&["Run options", "Pause fight"]);
     shell.settle();
     library(&mut shell);
     search(&mut shell, "Cinder Wolf");

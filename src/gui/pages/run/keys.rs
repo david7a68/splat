@@ -146,7 +146,13 @@ fn take_key(
             kit::menu::open_popup(super::roster::row_menu_id(&key), window, cx);
         }
         Took::SetupMenu(key) => {
-            kit::menu::open_popup(super::setup::row_menu_id(&key), window, cx);
+            // Tab can focus another row without changing the selected card.
+            let row = stack
+                .iter()
+                .rev()
+                .find_map(|context| context.get(super::setup::ROW_KEY))
+                .map_or(key.as_str(), |focused| focused.as_str());
+            kit::menu::open_popup(super::setup::row_menu_id(row), window, cx);
         }
     }
     cx.stop_propagation();

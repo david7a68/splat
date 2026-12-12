@@ -194,21 +194,37 @@ pub(super) fn render(
         kit::v_flex()
             .flex_none()
             .child(
-                div()
-                    .id("run-panel-title")
-                    .ty(Type::Title)
-                    .text_color(c.text)
-                    .truncate()
-                    .child(shown)
-                    .with_tooltip(title.clone()),
+                kit::h_flex()
+                    .gap(theme::S)
+                    .child(
+                        div()
+                            .id("run-panel-title")
+                            .flex_1()
+                            .min_w_0()
+                            .ty(Type::Title)
+                            .text_color(if fight { c.text } else { c.accent })
+                            .truncate()
+                            .child(shown)
+                            .with_tooltip(title.clone()),
+                    )
+                    .when(fight, |line| {
+                        line.child(
+                            kit::IconButton::new(
+                                "run-back-to-creature",
+                                icons::CLOSE,
+                                if is_sheet { "Sheet" } else { "Stat block" },
+                            )
+                            .on_click(on_run(cx, |run| run.panel = Panel::Reference)),
+                        )
+                    }),
             )
-            .child(tabs(
-                run,
-                if is_sheet { "Sheet" } else { "Stat block" },
-                inner,
-                window,
-                cx,
-            ))
+            .when(!fight, |top| {
+                top.child(participant_tabs(
+                    run,
+                    if is_sheet { "Sheet" } else { "Stat block" },
+                    cx,
+                ))
+            })
             .child(kit::rule())
     };
     if run.state.phase == Phase::Setup {
@@ -313,90 +329,57 @@ pub(super) fn render(
         .into_any_element()
 }
 
-/// `This fight · Log` and the other fight tabs' titles.
+/// Setup separates the two views of this fight from the tools for one row.
 pub(super) fn fight_title(panel: Panel) -> &'static str {
     match panel {
-        Panel::Log => "This fight · Log",
-        Panel::Encounter => "This fight · Prep",
-        Panel::Groups => "This fight · Arrivals",
+        Panel::Log => "Combat log",
+        Panel::Encounter => "Encounter prep",
+        Panel::Groups => "Add to fight",
         _ => "This fight",
     }
 }
 
-/// The participant's tabs, then the fight's (`panel_tabs`). When both do not fit in `room`, the
-/// fight's tabs become a `Fight` menu, underlined in the accent while one of them shows.
-fn tabs(
+pub(super) fn fight_tabs(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
+    tabs(
+        run,
+        "run-panel-fight-tabs",
+        ["Log", "Prep"],
+        [Panel::Log, Panel::Encounter],
+        cx,
+    )
+}
+
+fn participant_tabs(
     run: &Run,
     reference: &'static str,
-    room: Pixels,
-    window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> impl IntoElement {
-    const PARTICIPANT: [Panel; 3] = [Panel::Reference, Panel::Conditions, Panel::Record];
-    const FIGHT: [(Panel, &str); 2] = [(Panel::Log, "Log"), (Panel::Encounter, "Prep")];
-    let chosen = |list: &[Panel]| {
-        list.iter()
-            .position(|panel| *panel == run.panel)
-            .unwrap_or(usize::MAX)
-    };
-    let participant_words = [reference, "Conditions", "Correct"];
-    let width = |words: &mut dyn Iterator<Item = &str>| {
-        words
-            .map(|label| super::measure::width(window, Type::Strong, label) + theme::L)
-            .fold(px(0.0), |sum, one| sum + one)
-    };
-    let fits = width(&mut participant_words.iter().copied())
-        + width(&mut FIGHT.iter().map(|(_, label)| *label))
-        + theme::L
-        <= room;
-    let participant =
-        kit::Segmented::new("run-panel-tabs", participant_words, chosen(&PARTICIPANT)).on_select(
-            kit::on_edit(cx, |root, at: &usize| {
-                if let Some(run) = root.app.encounters.run_mut() {
-                    run.panel = PARTICIPANT[*at];
-                }
-            }),
-        );
-    let fight: AnyElement = if fits {
-        let panels: Vec<Panel> = FIGHT.iter().map(|(panel, _)| *panel).collect();
-        kit::Segmented::new(
-            "run-panel-fight-tabs",
-            FIGHT.map(|(_, label)| label),
-            chosen(&panels),
-        )
-        .on_select(kit::on_edit(cx, |root, at: &usize| {
-            if let Some(run) = root.app.encounters.run_mut() {
-                run.panel = FIGHT[*at].0;
-            }
-        }))
-        .into_any_element()
-    } else {
-        let current = FIGHT.iter().any(|(panel, _)| *panel == run.panel);
-        let mut menu = kit::MenuButton::new(
-            "run-panel-fight-menu",
-            kit::Button::quiet("run-panel-fight", "Fight")
-                .icon(icons::DOWN)
-                .name("Fight menu")
-                .density(Density::Read),
-        );
-        for (panel, label) in FIGHT {
-            menu = menu.item(
-                kit::MenuItem::new(label)
-                    .checked(run.panel == panel)
-                    .on_click(on_run(cx, move |run| run.panel = panel)),
-            );
+    tabs(
+        run,
+        "run-panel-tabs",
+        [reference, "Conditions", "Correct"],
+        [Panel::Reference, Panel::Conditions, Panel::Record],
+        cx,
+    )
+}
+
+fn tabs<const N: usize>(
+    run: &Run,
+    id: &'static str,
+    labels: [&'static str; N],
+    panels: [Panel; N],
+    cx: &mut Context<SplatRoot>,
+) -> kit::Segmented {
+    let chosen = panels
+        .iter()
+        .position(|panel| !run.hide_panel && *panel == run.panel)
+        .unwrap_or(usize::MAX);
+    kit::Segmented::new(id, labels, chosen).on_select(kit::on_edit(cx, move |root, at: &usize| {
+        if let Some(run) = root.app.encounters.run_mut() {
+            run.panel = panels[*at];
+            run.close_lookup |= run.hide_panel;
         }
-        kit::v_flex()
-            .child(menu)
-            .when(current, |menu| {
-                menu.child(div().h(theme::HAIRLINE_WIDTH).w_full().bg(colors().accent))
-            })
-            .into_any_element()
-    };
-    kit::h_flex()
-        .gap(theme::L)
-        .child(div().flex_none().child(participant))
-        .child(div().flex_none().child(fight))
+    }))
 }
 
 /// The Arrivals footer: the newest arrival's result with a tie's `Move`, and each group's

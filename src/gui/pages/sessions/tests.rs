@@ -161,7 +161,7 @@ fn selected_label(shell: &mut Shell) -> Option<String> {
 fn session_notes_main_states() {
     let mut shell = Shell::new("session-notes", Seed::Campaign);
     shell.click("Session");
-    // The campaign's paused run shows in the rail once its encounters are read.
+    // Wait for the campaign's paused fight to be available in Encounters.
     wait_for_fights(&mut shell);
     shell.capture("session-notes__01-sessions-empty__1200x800");
     shell.click("New session");
@@ -835,7 +835,7 @@ fn plain_evening_small_window() {
 fn session_recording_states() {
     let mut shell = Shell::new("session-recording", Seed::Campaign);
     shell.click("Session");
-    // The campaign's paused run shows in the rail once its encounters are read.
+    // Wait for the campaign's paused fight to be available in Encounters.
     wait_for_fights(&mut shell);
     new_session(&mut shell, "The Bridge");
     shell.update_app(|app| app.processing.simulate_input("table.mic"));
@@ -863,7 +863,7 @@ fn session_recording_states() {
     let undo = crate::gui::kit::probe::first_name(|name| name.starts_with("Undo: 7 damage"))
         .unwrap_or_else(|| panic!("the damage's Undo: {:?}", crate::gui::kit::probe::names()));
     shell.click(&undo);
-    shell.click_through(&["Run options", "Close run"]);
+    shell.click_through(&["Run options", "Pause fight"]);
     if shell.has_target("Close now") {
         shell.click("Close now");
     }
@@ -1333,7 +1333,7 @@ fn session_carry_over_offered() {
 fn recording_banner_priority() {
     let mut shell = Shell::new("recording-banner-priority", Seed::Campaign);
     shell.click("Session");
-    // The campaign's paused run shows in the rail once its encounters are read.
+    // Wait for the campaign's paused fight to be available in Encounters.
     wait_for_fights(&mut shell);
     // The first session's processing fails while the DM is there...
     new_session(&mut shell, "Failed processing");

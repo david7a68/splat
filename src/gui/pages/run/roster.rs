@@ -551,7 +551,7 @@ pub(super) fn labels(plan: &Plan, count: usize) -> gpui::Div {
         })
 }
 
-fn perception(p: &Participant) -> Option<i64> {
+pub(super) fn perception(p: &Participant) -> Option<i64> {
     use crate::library::creature::{field, stat};
     stat(&p.definition, "passive_perception").or_else(|| {
         let senses = field(&p.definition, "senses_text")?;

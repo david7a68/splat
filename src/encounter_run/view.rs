@@ -2330,7 +2330,7 @@ pub fn close_saved_words(sync: bool) -> String {
     if sync {
         "The run stays saved. Sync stops."
     } else {
-        "The run stays saved. Resume it from Paused run on the left, or from Encounters."
+        "The fight stays saved. Resume it from Encounters."
     }
     .to_owned()
 }
@@ -3418,7 +3418,7 @@ mod tests {
     fn close_names_only_the_live_losses() {
         assert_eq!(
             close_saved_words(false),
-            "The run stays saved. Resume it from Paused run on the left, or from Encounters."
+            "The fight stays saved. Resume it from Encounters."
         );
         assert_eq!(close_saved_words(true), "The run stays saved. Sync stops.");
         // AL1: a close keeps Undo, so no close words say that it ends.

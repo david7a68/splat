@@ -300,6 +300,37 @@ fn letters(name: &str, fit: impl Fn(&str) -> bool) -> Option<String> {
         .find(|cut| fit(cut))
 }
 
+/// The route stays visible through setup, play and the result. Leaving the
+/// page keeps the fight open, including a pending sync or an unsaved edit.
+pub(super) fn path(run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
+    kit::h_flex()
+        .flex_none()
+        .gap(theme::S)
+        .child(
+            kit::Button::quiet("run-back-encounters", "Encounters")
+                .line_start()
+                .icon_after(icons::HISTORY_BACK)
+                .density(Density::Scan)
+                .name("Back to Encounters")
+                .hint("Return to Encounters and keep this fight open")
+                .on_click(cx.listener(|root: &mut SplatRoot, _, _, cx| {
+                    root.show_page(crate::Page::Encounters, cx);
+                })),
+        )
+        .child(
+            div()
+                .id("run-encounter")
+                .min_w_0()
+                .child(kit::text::one_line(
+                    Type::Small,
+                    colors().muted,
+                    run.name.clone(),
+                ))
+                .with_tooltip(run.name.clone()),
+        )
+        .children(run.copy_label.clone().map(kit::secondary_text))
+}
+
 /// The header of the live view.
 pub(super) fn live(
     run: &Run,
@@ -414,6 +445,7 @@ pub(super) fn live(
 
     kit::v_flex()
         .flex_none()
+        .child(path(run, cx))
         .child(first)
         .child(kit::gap(px(2.0)))
         .child(actions.when(!separate, |bar| {

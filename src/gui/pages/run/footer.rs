@@ -1,5 +1,5 @@
 //! The run's footers and second steps:
-//! the live footer's Close run, End encounter…, Sync party and the save state; the end
+//! the fight's Pause fight, End encounter…, Sync party and save state; the end
 //! step's outcome field; the close dialog; and the message footer under each body.
 use super::on_run;
 use crate::encounter_run::{Command, NO_OUTCOME, Panel, PartySync, Run, view};
@@ -10,10 +10,12 @@ use gpui::{
 use splat_party::combat_sync::SyncState;
 use theme::Density;
 
-/// The words of Close run: while sync must settle first, `Close after sync`.
+/// Setup can be discarded when untouched. Only a running fight always pauses.
 fn close_word(run: &Run) -> &'static str {
     if run.close_block().is_some() {
         "Close after sync"
+    } else if run.state.phase == crate::encounter_run::Phase::Running {
+        "Pause fight"
     } else {
         "Close run"
     }

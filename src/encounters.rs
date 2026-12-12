@@ -4684,7 +4684,7 @@ impl Encounters {
         self.history_blocked = read.and_then(rule);
         self.continue_key = Some(key);
     }
-    /// The newest unfinished save is one click away from any page.
+    /// The DM screen can offer the newest unfinished fight when none is open.
     pub fn paused_run(&self) -> Option<&crate::encounter_run::SavedRunInfo> {
         if self.has_run() {
             return None;
@@ -10770,7 +10770,7 @@ mod tests {
     }
 
     #[test]
-    fn the_rail_resumes_the_newest_unfinished_run_and_keeps_a_draft() {
+    fn resuming_the_newest_unfinished_run_keeps_a_draft() {
         let (dir, campaign) = temp_campaign(campaign);
         let wolf = stat_creature(dir.path(), "Wolf", 20);
         let mut draft = Draft::new();

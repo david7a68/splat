@@ -175,10 +175,10 @@ read` with the error icon while `Trackers.md`, `Campaign.md` or a house rule not
 nothing. Its hover and accessible name say `N notices are
 due. Open Trackers (Ctrl+T).`, and a click shows Trackers. It never says `Trackers` alone.
 
-No rail target moves when a state comes or goes. `DM screen` is the first item. The Run slot is always the
-second: the open run, the
-paused run, or, with no run, a quiet `Run` with `No fight open` on line two that opens Encounters. All three
-are one height, so Encounters, Session and the rest keep their places when a run opens or closes.
+No rail target moves when a fight opens, pauses or ends. `DM screen` comes first and `Encounters` second.
+Encounters stays selected in the list, builder, initiative setup, live fight and results. From a fight,
+the rail item and the back link both return to Encounters. A draft that needs attention stays open.
+The strip on other pages keeps the fight one press away. Find paused fights under In progress.
 
 ## Widgets
 
@@ -307,7 +307,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Edge column (`edge`) | `EdgeColumn::new(key, Side, natural, min..=max).page_keeps(px).name(words)`, `.width(room, cx)`, `.render(room, content, window, cx)`; `edge::column_width(key, cx)`, `set_column_width` | A side column with a splitter on its inner edge: the rail, the side panel, the run's panel, the package list on Campaign → Packages, the Timeline's open event (`timeline_detail_panel`), the note beside the plan (`session_note_frame`). See [Columns and side panels](#columns-and-side-panels) |
 | Layer (`layer`) | `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::room_start(lane)` / `room_end()` | Where a raised layer opens (menus, drop-downs and popovers use it). A part that owns a room other than `Pane` and `EdgeColumn` wraps its children in `room_start`/`room_end` |
 | Markdown (`markdown`) | `markdown(id, source)` / `Markdown::new(id, source)` | Every Markdown document. See [Reader parts](#reader-parts) |
-| Nav (`nav`) | `NavItem::new(..).detail(..).selected(bool).hint(..).name(..).on_click(f)`, `NavToggle::new(..).hint(..).on_click(f)` | The rail only: icon and word, an accent bar when selected. A toggle (Lookup, panels) has its own `Open` word, so it is not read as the current page. Its accessible name is its word alone, and open is its expanded state |
+| Nav (`nav`) | `NavItem::new(..).detail(..).selected(bool).on_click(f)`, `NavToggle::new(..).hint(..).on_click(f)` | The rail only: icon and word, an accent bar when selected. A toggle (Lookup, panels) has its own `Open` word, so it is not read as the current page. Its accessible name is its word alone, and open is its expanded state |
 | Tooltip (`tooltip`) | `.with_tooltip(words)` on an element with an id (`WithTooltip`), `tooltip::tip(words)` | Hints and blocked reasons |
 | Target | `kit::target(element, name)` | Name your own pressable element for the harness |
 
@@ -422,7 +422,7 @@ window's state does not go in one.
 - A split button is a default action, then a caret menu for other actions.
 - Header actions have at most one bordered secondary button, for `New …`. Other header actions are quiet
   and come first. Only one accent-filled primary action can be visible. An open run's strip owns primary
-  `Next turn` on other pages; `Back to run` is secondary. A status link, such as `Running · Round 2`, opens
+  `Next turn` on other pages; `Back to fight` is secondary. A status link, such as `Running · Round 2`, opens
   its state. An on toggle uses `selected`, its word and an icon or check, without accent fill. Use red only
   for an action that loses something. Keep Delete and Remove in row menus.
 - Every focusable kit control is a Tab stop with an accessibility role and name (`role` and
@@ -962,9 +962,8 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   the name is cut: `’s turn` gives way first, then `Next turn`'s `N` and its room, then the name's words
   (whole words, then the first word's letters). With Lookup open the letter does not show and its room
   goes with it. The fit is chosen again only when the data or the metrics change.
-- The run strip on other pages (M0274, M0275) fits by the same rules: its title (`Round 3`, or the run's
-  state and name), `<name>’s turn` in the turn colour and `Next: <name>` in the next colour, then its end
-  (Next turn, Undo, Back to run and the statuses), right to left. `Next: …` goes first; then the turn's name
+- The run strip on other pages (M0274, M0275) fits by the same rules: the encounter name and state, `<name>’s turn` in the turn colour and `Next: <name>` in the next colour, then its end
+  (Next turn, Undo, Back to fight and the statuses), right to left. `Next: …` goes first; then the turn's name
   gives up whole words, then letters, never all of them (at least its first letter and copy mark); the end
   never shortens. A shortened piece keeps its whole words as its name and hover.
 - The Add strip has `Add` in its own `Label` column and one line of quiet icon-and-word buttons. It shows
@@ -2609,10 +2608,7 @@ disk keeps its icon, with its name, hint and blocked reason on hover. New encoun
 
 Unfinished rows show Setup · Paused or Round 2 · Paused and Resume. Every paused run's line two starts with the
 run icon, also when its first part is a warning (`▷ ⚠ Changed on disk · …`). Open rows use status links Setup or Round
-2, with only saved time on line two. One paused run uses Paused run in the rail, then the fitted encounter
-name; full hover and accessible text includes name and state. It resumes in one click. With several, Paused
-runs and `2 fights` open Encounters. An open run keeps Run and its round or Setup. Rail details never end on a
-separator; a short rail shows Ended or Paused with full state on hover. Every unsaved-draft status in the rail
+2, with only saved time on line two. Every unsaved-draft status in the rail
 (`Encounter draft`, `Group draft`, `Creature draft`, `Run settings draft`, `Library draft`, `World draft`, `World repair
 draft`, `Campaign draft`, `Session folder draft`, `Run folder draft`, `Encounter folder draft`, `Group folder draft`,
 `Campaign details draft`, `Recording settings draft`) is a `status_link`, as `Unsaved NPC` is: it opens the page, and the
@@ -2947,7 +2943,8 @@ adds, Escape clears the chosen suggestion, or the words when none is chosen, and
 lines follow each other, as loot lines do. Suggestions under it, `ROLL TABLES` then `ITEMS`, are chosen
 only by arrows then Enter, or a click. `Roll on a table` beside the field lists every table. A creature's list
 refuses `;`, with the reason beside the field. Its Changes link stays one word, `Loot`, and names any key with no
-table. In a run, a standing creature's card has one muted `Loot · …` line, and the list opens at 0 HP. A result
+table. In a run, a standing creature's card has one muted `Loot · …` line, and the list opens at 0 HP. A note link opens its item in Lookup from both the card and the results, including links rolled
+on a table. Each occurrence has its own keyboard target. A result
 replaces its Roll button: the found thing first, then muted `<key> · <values> on <dice>`. A count of rolls on screen
 uses the roster's form, `2 × gems`, with a blank on each side of `×`; the saved line keeps `Roll 2× gems`. The ended view puts
 Final state first, so the whole party's HP is in view, then `L`, then `LOOT`, a muted `N to roll`, secondary `Roll all N`
@@ -2996,7 +2993,9 @@ Shared NPC rolls are one roll group with quiet brackets and ordering arrows; onl
 independent rolls warn as ties. Header and overflow count those tied rows; the band says `2 tied`. Arrows
 still work inside shared rolls.
 
-Setup has a `Label` column heading INITIATIVE above empty, labelled number fields.
+Setup shows the participant count and an INITIATIVE heading above labelled number fields.
+When the list has at least the full large roster width, use the live AC, PP and HP columns,
+including temporary HP. In a smaller space, HP and AC move under the name and PP stays on the card.
 
 An off Absent toggle in setup uses muted text and no fill, and keeps the frame's padding, so its icon and word keep one x on and off. Setup rows stay in place. Once all present rows
 have initiative, a muted ordinal follows each field, also while the last field has focus. It updates with
@@ -3011,7 +3010,7 @@ button heals by the run's one heal step (`Run::heal_in_setup`), up to the maximu
 (`Run::setup_heal`) decides for both: it reads the words with Amount's reader as a heal, so words it cannot read
 (`1.5`), a number that is not above 0, or a row at full HP heal nothing, the button says why, and Enter puts the reason
 in the footer. The field keeps the words as typed. The amount belongs to its row, by its key. Shift+F10 or Menu
-opens the keyboard's row's Setup menu, as it opens the row menu in combat. `Tag…` opens Correct with the keyboard
+opens the focused row's setup menu, even if another participant's sheet is still selected. `Tag…` opens Correct with the keyboard
 in its `Tag` field (in setup and in combat): Enter or `Set tag` sets a short tag (at most 16 characters) by one step,
 and empty words take it away. The roster shows the tag after the name (`start::shown_name`, which the plan measures),
 and a setup row's detail line says `Tag: …`. An NPC row's menu then has `Every row of this creature`: `Roll
@@ -3029,7 +3028,8 @@ after the DM stops sync for that character; an untouched linked row has no sync 
 
 ### Header and selected participant
 
-The current turn starts the header. Keep Round beside Next turn on the right. The toolbar below has Run options, Add to fight, Log, Prep and the party sync control. Close and End are in Run options. End still asks first. Show a notice line when the run needs one. Keep Undo visible.
+Setup, play and results share one line above the title. It has the back link to Encounters, the
+encounter name and any copy number. The link keeps the fight open. The current turn starts the live header. Keep Round beside Next turn on the right. The toolbar below has Run options, Add to fight, Log, Prep and the party sync control. Pause fight and End encounter are in Run options. End still asks first. Show a notice line when the run needs one. Keep Undo visible.
 When the turn heading does not fit, drop `’s turn` before shortening the name. When the name at its least size
 does not fit beside Next turn, Next turn gives up its `N` key letter and the letter's room before the name is cut
 (R22; the Keys list keeps N). A companion rule of R22: the letter shows only while every name of the roster (absent
@@ -3191,7 +3191,8 @@ and Review stay.
 
 Overflow clips above a separate page-filled band and hairline. Count rows above and below, including rows cut
 by the edge, and their Conflict, 0 HP and Bloodied states. Each turn scrolls current and next rows into view.
-Other pages keep the strip's turn, conflict, secondary Back to run, `Undo` and primary Next turn. The strip's
+Other pages show the encounter name and state in the strip. The return button says Back to setup,
+Back to fight or Back to results. During play keep the current turn, conflict, `Undo` and primary Next turn. The strip's
 `Undo` is the run's one Undo of its newest step (`Run::undo`, as the header's), so a Next turn pressed on the
 strip has the same Undo as on the Run page. It shows only while that newest step is a Next turn
 (`Run::newest_is_next_turn`): the strip takes back only what it does, and another step is undone on the Run
@@ -3204,9 +3205,9 @@ Log and Prep open below the roster and keep the selected card visible. Each scro
 Selecting the same view again or pressing its close button returns the space to the roster.
 Add to fight opens Arrivals in the side panel. A narrow roster keeps the plus icon and Add.
 The full accessible name stays Add to fight. In setup it has a fixed place at the roster's left edge, on the Undo line, at Undo's height; Undo and its
-reason take the rest of that line from the right, so no Undo label moves it. Ctrl+G also opens it. Setup keeps its participant and fight tabs. Titles stay on one line and retain copy
-numbers when shortened. When tight, fight tabs share a Fight caret menu with tab underline. Never wrap the tab
-row. At zero HP, party-side participants show death-save counts and actions above the stat block or sheet.
+reason take the rest of that line from the right, so no Undo label moves it. Ctrl+G also opens it. Setup puts Log and Prep at the end of the back line. Select a name or its details to
+see the sheet or stat block. Conditions and Correct stay beside it while a participant is in view.
+Titles stay on one line and retain copy numbers when shortened. At zero HP, party-side participants show death-save counts and actions above the stat block or sheet.
 Other participants show them only if a success or failure is already recorded, so no existing count is hidden.
 Clicking a count edits it. Sheet
 shows live death saves once, with correct singular and plural words. A character's sheet panel starts with its sync status and facts on one line, one blank before each `·`
@@ -3444,7 +3445,7 @@ arranged (`Arranged::in_progress_order`), and only with two or more closed rows:
 then a short UTC date. Edit stays for recovery copies whose encounter exists; reserve an empty slot otherwise.
 Measure actions before assigning paused-row text width. Saved time follows turn without a full stop. State
 words come from one function: Setup, Setup · Paused, Round 2, Round 2 · Paused, Ended · Round 2. An open run
-with other unfinished copies names its copy beside Saved and in rail hover.
+with other unfinished copies names its copy beside Saved and in the back line.
 
 A disconnected run has Connect to sync on its header. A blocked Sync party gives the cause on hover.
 Keep End encounter… in Run options, including on recovery copies. The Keys panel (F1) lists the run's keys.
@@ -3495,7 +3496,7 @@ into view. A stat-block error keeps its one-line band below the
 roster. A run whose saved Undo steps cannot be read says so once, as a warning `message` with a Dismiss button. The
 Log keeps the line.
 
-Footer and strip Close run close at once only when saved with nothing unsent; otherwise ask for a choice. List
+Pause fight and Close run act at once only when saved with nothing unsent; otherwise ask for a choice. List
 lost changes on separate lines, up to three, then the remaining count. Deleted runs with unsent changes use
 warning. App close says Keep running, Keep recording or Keep processing for each task; recording and job
 titles name the unfinished session. Sync conflicts name the character and offer Review conflict. The run's
@@ -3507,7 +3508,7 @@ run's Undo steps, so no close words say that Undo ends.
 The app-close and run-close dialogs draw their recovery actions through one shared function: bordered secondary
 buttons on one line, Connect to sync before Review conflict, and the first one's border starts at the dialog text. Stop and
 close is secondary when saved work remains. While the run-close dialog is open, the run's footer line stays behind it
-as it was (Close run, End encounter… and the save state); the dialog takes the input.
+as it was; the dialog takes the input.
 
 Incoming sheet changes remove only that character's Undo steps. Remaining snapshots keep current sheet values.
 Atomic steps involving others end older affected steps when needed to avoid stale values; Log names each
@@ -4579,7 +4580,7 @@ waits, with its reason under the controls in muted `Small`, while the room is st
 `DM screen.json` cannot be read (`Fix DM screen.json to arrange tiles.`); then the file's fault follows, the
 same message as the page's fault view. A press on `New session` goes to the new-session form; one that is
 open already is shown as it is. Its rail
-item `DM screen` is the rail's first item, above the Run slot. No page change happens on its own: a session
+item `DM screen` is the rail's first item, above Encounters. No page change happens on its own: a session
 that starts does not open the DM screen.
 
 It is a ledger's spread, not a dashboard. A tile has no card, no fill and no radius in play: a `Label` title
@@ -5154,8 +5155,9 @@ exceptions in the allowlist until they move. Named limits: the rule reads one fu
 find a join made in another function and returned, nor a label made in a closure and passed through another
 function (such as `label()`) into `stat_tile`. Review finds those.
 
-Overview uses one group-heading style, with `L` above sheet groups. Saving throws and skills start at tile
-edges, in two or three columns; skills sort A to Z and fill columns top to bottom. Skills use muted Small words `Proficient`, `Expertise` and `Half` after the skill name. Paired cells share the
+Overview uses one group-heading style, with `L` above sheet groups. Saving throws and skills share the width
+equally in two or three columns. Skills sort A to Z and fill columns top to bottom.
+A long name or mark wraps within its column, clear of the next roll. Skills use muted Small words `Proficient`, `Expertise` and `Half` after the skill name. Paired cells share the
 taller height. Use a true minus for negative modifiers. Rows without detail use one Read row. At eight entries
 or fewer, omit filters and separate count lines; count in the group heading. Death-save counts use words.
 Compact rows omit a missing spell save DC; wide tables keep the empty cell. Spell help says: “Spell text shows the printed numbers. Splat does not work out upcasting or this character’s own bonuses.”
