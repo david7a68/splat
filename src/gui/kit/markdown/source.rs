@@ -31,6 +31,8 @@ pub(super) struct Stretch {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Map {
     pub stretches: Vec<Stretch>,
+    /// A table cell shows inline code in the same face as prose.
+    pub code: Vec<Range<usize>>,
     len: usize,
 }
 
@@ -194,6 +196,7 @@ pub(super) fn code_span(
     range: Range<usize>,
     source: &Map,
 ) {
+    map.code.push(map.len..map.len + shown.len());
     let raw = &parsed[range.clone()];
     let open = raw.len() - raw.trim_start_matches('`').len();
     let close = raw.len() - raw.trim_end_matches('`').len();
@@ -1342,7 +1345,7 @@ impl Presses {
                 &hit.layout,
                 &hit.words,
                 hit.visible,
-                |_| false,
+                |word| crate::gui::kit::spelling::skipped(&hit.map.code, word),
                 window,
                 cx,
                 |word, bounds, window| {

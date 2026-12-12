@@ -27,7 +27,9 @@ pub fn suggestions(word: &str) -> Vec<String> {
 }
 
 pub fn key(word: &str) -> String {
-    word.replace('’', "'").to_lowercase()
+    let mut normalized = word.replace('’', "'");
+    normalized.make_ascii_lowercase();
+    normalized
 }
 
 pub fn accepted(word: &str, extra: impl Fn(&str) -> bool) -> bool {
@@ -35,7 +37,7 @@ pub fn accepted(word: &str, extra: impl Fn(&str) -> bool) -> bool {
     extra(&lower)
         || lower.strip_suffix("'s").is_some_and(extra)
         || english().check(&lower)
-        || english().check(&word.replace('’', "'"))
+        || (word != lower && english().check(word))
 }
 
 // Keep offsets in the original UTF-8. Skip identifiers, dice, addresses and URLs.
@@ -149,7 +151,7 @@ impl File {
         let read = match std::fs::read_to_string(&path) {
             Ok(text) => Ok(Some(text)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(format!("Could not read {FILE}. {error}")),
+            Err(error) => Err(splat_content::file_fault::on_read(&path)(error)),
         };
         let mut file = Self {
             path,
@@ -241,10 +243,6 @@ impl File {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "exercise outside edits in a temporary campaign"
-)]
 mod tests {
     use super::*;
 
@@ -261,14 +259,24 @@ mod tests {
         assert_eq!(file.change(None), None);
         assert!(!path.exists());
         let old = "\u{feff}Thraxx\r\nBelvar";
-        std::fs::write(&path, old).unwrap();
+        assert!(matches!(
+            file_batch::write(&path, None, old.as_bytes()),
+            Written::Done(())
+        ));
         assert!(file.follow(root.path()));
         assert!(file.contains("thraxx"));
         assert_eq!(file.change(Some("Zyrrith")), None);
         assert_eq!(file.change(None), None);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
         assert_eq!(file.change(Some("Zyrrith")), None);
-        std::fs::write(&path, "Sync").unwrap();
+        assert!(matches!(
+            file_batch::write(
+                &path,
+                Some(std::fs::read(&path).unwrap().as_slice()),
+                b"Sync"
+            ),
+            Written::Done(())
+        ));
         assert!(file.change(None).is_some());
         assert!(file.change(Some("Elvar")).is_some());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "Sync");

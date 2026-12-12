@@ -11101,7 +11101,7 @@ fn spelling_in_drawn_words_and_source() {
             width as f32,
             800.,
         );
-        let words = "Cross the **brdge**. `zzcode` [gate](zzurl) 2d20\n\nFind Zyrrith.\n\n| Watch |\n| --- |\n| brdge |";
+        let words = "Cross the **brdge**. `zzcode` [gate](zzurl) 2d20\n\nFind Zyrrith.\n\n| Watch `zzcell` |\n| --- |\n| brdge |";
         let pair = show(&mut shell, words);
         let marks = |shell: &mut Shell| {
             shell.in_window(|window, _| {
@@ -11140,6 +11140,21 @@ fn spelling_in_drawn_words_and_source() {
         });
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "Zyrrith\n");
         let note = pair.note.clone();
+        // A second editor races a sync. Its warning must not take this editor's Undo.
+        shell.in_window(|window, cx| {
+            use crate::gui::kit::spelling;
+            let second = NoteHandle::new("", window, cx);
+            std::fs::write(&path, "Outside\n").unwrap();
+            spelling::change(second.0.entity_id(), Some("Kyrvax"), window, cx);
+            let (added, problem) = spelling::result(second.0.entity_id(), window, cx);
+            assert!(added.is_none() && problem.is_some());
+            assert_eq!(
+                spelling::result(note.0.entity_id(), window, cx).0,
+                Some("Zyrrith")
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "Outside\n");
+            std::fs::write(&path, "Zyrrith\n").unwrap();
+        });
         shell.in_window(|window, cx| {
             note.set_caret(words.find("brdge").unwrap() + 2, window, cx);
             note.focus(window, cx);
@@ -11165,11 +11180,21 @@ fn spelling_in_drawn_words_and_source() {
         shell.settle();
         assert_eq!(*pair.note_words.borrow(), words);
 
-        shell.in_window(|window, cx| note.set_caret(words.rfind("brdge").unwrap() + 2, window, cx));
+        let cell = shell.text_bounds(|s| s == "brdge").expect("drawn cell");
+        shell.click_at(cell.center());
+        shell.settle();
+        assert!(shell.in_window(|_, cx| note.model(cx, |model| model.active_cell().is_some())));
         shell.press("shift-f10");
         shell.expect_bounds("Insert row below", "cell actions remain available");
         shell.expect_bounds("bridge", "cell suggestions");
         shell.capture(&format!("note-spelling__cell__{width}x800"));
+        shell.press("escape");
+        let wrapped = "W".repeat(60);
+        pair.reset_note_at(&mut shell, &wrapped, 2);
+        shell.settle();
+        assert!(marks(&mut shell) >= 2, "both rows of a wrapped word");
+        shell.press("shift-f10");
+        shell.expect_bounds("Add to campaign words", "wrapped word at the caret");
         shell.press("escape");
         let long = format!("brdge\n\n{}Distantzz", "Quiet water.\n\n".repeat(1000));
         pair.reset_note_at(&mut shell, &long, 2);

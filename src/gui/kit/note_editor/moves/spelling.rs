@@ -67,10 +67,7 @@ impl NoteState {
         let bad = spelling::check(
             view.text,
             shown,
-            |word| {
-                let next = skip.partition_point(|part| part.end <= word.start);
-                skip.get(next).is_some_and(|part| part.start < word.end)
-            },
+            |word| spelling::skipped(skip, word),
             window,
             cx,
         );

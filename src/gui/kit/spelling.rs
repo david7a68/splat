@@ -21,6 +21,7 @@ pub(super) struct State {
     root: Option<PathBuf>,
     file: Option<File>,
     checked: Option<Instant>,
+    wake: Option<crate::state_context::Waker>,
     party: HashSet<String>,
     revisions: Option<(crate::design::memo::Revision, crate::design::memo::Revision)>,
     index: Option<u64>,
@@ -29,6 +30,8 @@ pub(super) struct State {
     owner: Option<EntityId>,
     problem: Option<(EntityId, String)>,
 }
+
+const EVERY: Duration = Duration::from_secs(2);
 
 pub(crate) fn poll(root: &crate::gui::SplatRoot, window: &Window, cx: &mut App) {
     let state = &mut layer::of(window, cx).spelling;
@@ -43,14 +46,13 @@ pub(crate) fn poll(root: &crate::gui::SplatRoot, window: &Window, cx: &mut App) 
         };
     }
     if let (Some(file), Some(path)) = (&mut state.file, path) {
-        const EVERY: Duration = Duration::from_secs(2);
         if state.checked.is_none_or(|at| at.elapsed() >= EVERY) {
             if file.follow(path) {
                 state.known.clear();
             }
             state.checked = Some(Instant::now());
         }
-        root.ctx.request_repaint_after(EVERY);
+        state.wake = Some(root.ctx.waker());
     }
     let (linked, _, hand) = app.party.glance_revisions();
     if state.revisions != Some((linked, hand)) {
@@ -85,7 +87,7 @@ pub(crate) fn poll(root: &crate::gui::SplatRoot, window: &Window, cx: &mut App) 
 pub(super) fn change(owner: EntityId, word: Option<&str>, window: &mut Window, cx: &mut App) {
     let state = &mut layer::of(window, cx).spelling;
     if let Some(file) = &mut state.file {
-        if word.is_none() && state.owner != Some(owner) {
+        if (word.is_none() && state.owner != Some(owner)) || word == file.added() {
             return;
         }
         state.problem = file.change(word).map(|problem| (owner, problem));
@@ -158,6 +160,11 @@ impl Marks {
     }
 }
 
+pub(super) fn skipped(skip: &[Range<usize>], word: &Range<usize>) -> bool {
+    let next = skip.partition_point(|part| part.end <= word.start);
+    skip.get(next).is_some_and(|part| part.start < word.end)
+}
+
 /// Include the parts of words across soft wraps at either edge of the viewport.
 /// A bounded lookaround also keeps a single long unbroken paste cheap.
 pub(super) fn check(
@@ -173,6 +180,10 @@ pub(super) fn check(
     let start = text.floor_char_boundary(visible.start.saturating_sub(68));
     let end = text.ceil_char_boundary((visible.end + 68).min(text.len()));
     let state = &mut layer::of(window, cx).spelling;
+    // Only a frame with visible note text needs a follow-up for outside edits.
+    if let Some(wake) = state.wake.take() {
+        wake.request_repaint_after(EVERY);
+    }
     let mut bad = Vec::new();
     spelling::words(&text[start..end], |range, word| {
         let range = start + range.start..start + range.end;

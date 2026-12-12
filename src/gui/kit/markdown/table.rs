@@ -551,6 +551,14 @@ pub(super) fn draw(
                 root.child(div().absolute().bottom_0().w_full().child(popup))
             });
         }
+        let skip = spelling.then(|| {
+            table
+                .sources
+                .get(row)
+                .and_then(|cells| cells.get(position))
+                .map(|map| map.code.clone())
+                .unwrap_or_default()
+        });
         if position == 0 && laid.slot > px(0.0) {
             // The rolled row's mark sits in the slot; every row's range starts after it.
             return div()
@@ -571,7 +579,7 @@ pub(super) fn draw(
                         words.clone(),
                         at,
                         row * table.columns.len() + position,
-                        spelling,
+                        skip,
                     ));
                     #[cfg(test)]
                     let shown = super::super::shown_text(shown, &words);
@@ -588,7 +596,7 @@ pub(super) fn draw(
                     words.clone(),
                     at,
                     row * table.columns.len() + position,
-                    spelling,
+                    skip,
                 ));
                 #[cfg(test)]
                 let shown = super::super::shown_text(shown, &words);
