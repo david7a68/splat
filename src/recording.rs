@@ -581,10 +581,15 @@ fn last_second_peak(path: &Path, size: u64) -> Option<i32> {
     file.seek(SeekFrom::Start(start)).ok()?;
     let mut bytes = Vec::with_capacity(length as usize);
     file.take(length).read_to_end(&mut bytes).ok()?;
-    bytes
-        .chunks_exact(2)
-        .map(|sample| i32::from(i16::from_le_bytes([sample[0], sample[1]])).abs())
-        .max()
+    amplitudes(&bytes).max().map(i32::from)
+}
+
+/// Magnitudes of complete 16-bit PCM samples. A live recording can end mid-sample.
+fn amplitudes(bytes: &[u8]) -> impl Iterator<Item = u16> {
+    let (samples, _) = bytes.as_chunks::<2>();
+    samples
+        .iter()
+        .map(|&sample| i16::from_le_bytes(sample).unsigned_abs())
 }
 
 const WAV_HEADER: usize = 44;
@@ -766,10 +771,7 @@ impl Layout {
             .chunks_exact(frame as usize)
             .enumerate()
             .min_by_key(|(index, samples)| {
-                let loudness: u64 = samples
-                    .chunks_exact(2)
-                    .map(|s| u64::from(i16::from_le_bytes([s[0], s[1]]).unsigned_abs()))
-                    .sum();
+                let loudness: u64 = amplitudes(samples).map(u64::from).sum();
                 (loudness, usize::MAX - index)
             })
             .map_or(0, |(index, _)| index as u64);

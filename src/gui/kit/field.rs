@@ -828,16 +828,18 @@ impl RenderOnce for TextEditor {
             .items_start()
             .w_full()
             .child({
-                // The text area fills the frame's rows, so a press anywhere in the frame puts
-                // the caret in it (a frame of no fixed height gives `h_full` nothing to fill).
+                // With only a minimum height, an EditorHandle's input receives presses
+                // on the first row alone. Size the input for every row and both insets.
                 let area = Textarea::new(&input)
                     .appearance(false)
                     .readonly(self.read_only)
-                    .aria_label(name.clone())
-                    .h_full()
-                    .when(!self.fill, |area| {
-                        area.min_h(ty.line_px() * self.rows as f32 - FOCUS_WIDTH * 2.0)
-                    });
+                    .aria_label(name.clone());
+                let area = if self.fill {
+                    area.h_full()
+                } else {
+                    area.h(ty.line_px() * self.rows as f32
+                        + gpui_component::Size::default().input_py() * 2.0)
+                };
                 // gpui-component sets its own small size and line; the editor's type replaces
                 // them always.
                 area.font(ty.font())

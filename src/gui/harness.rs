@@ -345,9 +345,11 @@ impl Shell {
                 top: None,
             },
         );
-        let text_system = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
-            super::theme::family::UI,
-        ));
+        let text_system = Arc::new(
+            gpui_renderer_wgpu::CosmicTextSystem::new_without_system_fonts(
+                super::theme::family::UI,
+            ),
+        );
         let mut cx = HeadlessAppContext::with_platform(text_system, Arc::new(()), || {
             gpui_platform::current_headless_renderer()
         });

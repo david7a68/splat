@@ -4033,27 +4033,23 @@ impl Sessions {
             .find(|note| note.id == session)
             .map_or_else(|| "this session".to_owned(), Note::label);
         let path = new_recording_path(folder, session);
-        match Recorder::start(tool, input, path) {
-            Ok(recorder) => {
-                self.processed_session = None;
-                self.processed_recording = None;
-                self.job_done = false;
-                self.job_warned = false;
-                self.end_notice();
-                // A new recording answers an old failure of this session.
-                self.alerts
-                    .retain(|alert| !(alert.can_record && alert.session == session));
-                // And it ends the session's last `Recording saved: …` (`RecordingSaved`).
-                self.saved.owner_changed(&self.of_session(Some(session)));
-                self.live = Some(Live {
-                    session,
-                    label,
-                    recorder,
-                });
-                self.refresh_recordings();
-            }
-            Err(error) => return Err(error),
-        }
+        let recorder = Recorder::start(tool, input, path)?;
+        self.processed_session = None;
+        self.processed_recording = None;
+        self.job_done = false;
+        self.job_warned = false;
+        self.end_notice();
+        // A new recording answers an old failure of this session.
+        self.alerts
+            .retain(|alert| !(alert.can_record && alert.session == session));
+        // And it ends the session's last `Recording saved: …` (`RecordingSaved`).
+        self.saved.owner_changed(&self.of_session(Some(session)));
+        self.live = Some(Live {
+            session,
+            label,
+            recorder,
+        });
+        self.refresh_recordings();
         Ok(())
     }
 

@@ -3780,11 +3780,12 @@ moves the blocks below it.
   own character; after a press on drawn text it is the first press's character (the click opened the
   block and moved the words), also when the second press comes before the next frame. The word and the
   line are read by the text area's rules in the text of the press's own block: the open block's, as its
-  text area holds it, or a drawn block's own source, never across a block's edge, so a double press right
-  of a paragraph's end leaves the caret there and takes no blank line. Letters, digits and `_` make a
+  text area holds it, or a drawn block's own source, never across a block's edge. A double press at
+  a paragraph break leaves the caret there and takes no blank line. At the end of the note it selects
+  the preceding word unless the note ends in a line break. Letters, digits and `_` make a
   word, a run of blanks is one, and any other character is one alone, so a double press at a word's end
-  selects the blank after it and one in `12.50` selects `12`. A drag after a double
-  press keeps that word whole and moves by character; after a triple press it moves from the line's start.
+  selects the blank after it and one in `12.50` selects `12`. Drag after a double press to select
+  whole words or after a triple press to select whole lines. The first word or line stays selected.
   On a row of the open block, a point past the last character's left edge is the row's end: right of a
   soft-wrapped row that is the next row's first byte. A second or third press counts only while the frame
   puts the words where the first press read them: after a scroll (also one while the button was held), a
@@ -3844,7 +3845,7 @@ moves the blocks below it.
   with its combining mark). Copies, each with the text area's file and line and the walk kind that is its
   oracle: the word rule (`word_at`, the Double kind), the line rule (`line_at`, the Triple kind) and the
   drag's extension (`extend`, the drag kinds). In the open block any move with the button held is a drag,
-  also one back to the press's own place (after a triple press it moves the line's end to the pointer).
+  also one back to the press's own place.
   A Ctrl+press on a link is the link's while the pointer stays within 3 px (the link handler's own test
   and allowance, `field::past_slop`). The keyboard leaving the editor ends a press; a move of the keyboard
   inside the editor does not. Of the text area's press the editor keeps: the end of the typing group, the

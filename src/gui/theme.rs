@@ -360,13 +360,13 @@ pub fn font_bytes() -> Vec<std::borrow::Cow<'static, [u8]>> {
         .collect()
 }
 
-/// Load the fonts and set gpui-component's theme from Splat's tokens, so its widgets (inputs,
-/// scroll bars, menus, popovers, dialogs) match the kit. Call once, after
-/// `gpui_component::init`.
+/// GPUI Kit resolves its default fonts during init. Load Splat's fonts first so
+/// GPUI has its IBM Plex Sans fallback even on a system with no installed fonts.
 pub fn install(cx: &mut App) {
     if let Err(error) = cx.text_system().add_fonts(font_bytes()) {
         eprintln!("Splat could not load its fonts: {error}");
     }
+    gpui_component::init(cx);
     use gpui_component::{Theme, ThemeMode};
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| {
