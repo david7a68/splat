@@ -8,6 +8,7 @@ publish = false
 default-run = "splat"
 
 [workspace]
+exclude = [".devenv/gpui-pre", ".devenv/gpui-base"]
 members = [
     "crates/*",
     "src/campaign_packages",
@@ -38,6 +39,10 @@ default-members = [
     "src/world_page",
 ]
 resolver = "3"
+
+[patch.crates-io]
+gpui-base = { path = ".devenv/gpui-base" }
+gpui-pre = { path = ".devenv/gpui-pre" }
 
 [dependencies]
 splat-party = { path = "src/party_support" }

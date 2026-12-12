@@ -252,6 +252,10 @@ impl OpenNote {
     }
 }
 
+/// A file can change its id, and two files can have the same id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolbarOwner(FileId, Option<Uuid>);
+
 /// What the reader's toolbar holds.
 pub struct Toolbar {
     pub source: bool,
@@ -2496,8 +2500,42 @@ impl Library {
         Self::discard_draft((&mut self.kept, &mut self.draft, &mut self.error), note);
     }
 
-    /// A toolbar extra.
-    pub fn reader_act(&mut self, act: ReaderAct, campaigns: &Campaigns) {
+    /// A toolbar belongs to the open file and the entry in it. Either can
+    /// change independently when a sync lands. A form replaces the toolbar.
+    pub fn toolbar_owner(&self) -> Option<ToolbarOwner> {
+        if self.form || self.new_form {
+            return None;
+        }
+        let note = self.open_note()?;
+        Some(ToolbarOwner(
+            (note.owner.key(), note.path.clone()),
+            note.entry.as_ref().map(|e| e.id),
+        ))
+    }
+
+    /// A queued press can outlive its file or a change in what a draft allows.
+    pub fn reader_act(
+        &mut self,
+        owner: &ToolbarOwner,
+        label: &str,
+        act: ReaderAct,
+        campaigns: &Campaigns,
+        index: Option<&Arc<crate::lookup::ContentIndex>>,
+    ) {
+        if self.toolbar_owner().as_ref() != Some(owner) {
+            return;
+        }
+        let Some((view, _)) = self.reader_view(campaigns, index, &self.open_subtitle()) else {
+            return;
+        };
+        if !view
+            .toolbar
+            .actions
+            .iter()
+            .any(|&(name, action, ref reason)| name == label && action == act && reason.is_none())
+        {
+            return;
+        }
         let Some(note) = self.open_note() else {
             return;
         };

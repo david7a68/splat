@@ -6,9 +6,8 @@
 //! markup (`##`, `**`, a link's target, comments) faint, link words in the accent, and a rule under
 //! each section heading.
 //!
-//! What GPUI's editor cannot do, and what it does in its place: one editor lays out one font size
-//! and one family, so a title or section heading keeps the prose size and is bold, and code
-//! keeps the prose face. A `splat:` mark stays in full, faint, as all markup is: folding it needs
+//! Each text area has one size. The note editor opens a heading at its own size.
+//! Code uses Mono even within prose. A `splat:` mark stays in full, faint: folding it needs
 //! an editor that can hide text, which gpui-component's cannot do safely (its inline tokens
 //! change what the caret, the input method and extra carets step over).
 use crate::gui::theme::TypeFace;
@@ -25,7 +24,7 @@ use std::ops::Range;
 
 /// A source's decorations and the byte where each section heading ends.
 pub(crate) struct SourceStyle {
-    /// The text area wraps in one face, before applying the decorations.
+    /// The base face for text outside a code run.
     pub(crate) prose: Type,
     pub(crate) decorations: Vec<TextDecoration>,
     pub(crate) rules: Vec<usize>,
@@ -93,7 +92,7 @@ fn style_from(text: &str, start: usize) -> SourceStyle {
                 Role::Prose => None,
                 Role::Strong | Role::MinorHeading => Some(Type::ProseStrong),
                 Role::Italic => Some(Type::ProseItalic),
-                Role::InlineCode | Role::CodeBlock => None,
+                Role::InlineCode | Role::CodeBlock => Some(Type::Mono),
                 Role::Title => Some(Type::Title),
                 Role::Section => Some(Type::Section),
             };
@@ -106,6 +105,7 @@ fn style_from(text: &str, start: usize) -> SourceStyle {
             };
             let style = HighlightStyle {
                 color,
+                font_family: (face == Some(Type::Mono)).then(|| Type::Mono.family_name()),
                 font_weight: face.map(|face| face.weight()),
                 font_style: face
                     .filter(|face| *face == Type::ProseItalic)

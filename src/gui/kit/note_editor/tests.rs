@@ -7937,6 +7937,34 @@ fn a_heading_seat_takes_the_heading_type() {
             "an open code block gives l and o the same width: {narrow:?}, {wide:?}"
         );
     });
+    // Open inline code in a paragraph and keep typing. Only the code changes face.
+    pair.reset_note_at(&mut shell, "ilW `iW`", 6);
+    shell.type_text("l");
+    assert_eq!(&*pair.note_words.borrow(), "ilW `ilW`");
+    shell.update(|_, _, cx| {
+        let x = |i| pair.note.bounds_at(i, cx).unwrap().left();
+        let width = |i| x(i + 1) - x(i);
+        assert!(width(2) > width(0), "the prose keeps its proportional face");
+        assert!(
+            width(5) > px(0.) && (width(5) - width(7)).abs() < px(0.1),
+            "inline i and W have equal advances: {:?}, {:?}",
+            width(5),
+            width(7)
+        );
+    });
+    let long = format!("One `{}` end", "iiii ".repeat(36));
+    pair.reset_note_at(&mut shell, &long, long.len());
+    shell.update(|_, _, cx| {
+        let input = pair.note.input(cx);
+        let area = input.read(cx).input_bounds();
+        for i in 0..long.len() {
+            let glyph = pair.note.bounds_at(i, cx).unwrap();
+            assert!(
+                glyph.left() <= area.right() + px(1.) && glyph.bottom() <= area.bottom() + px(1.),
+                "byte {i} of inline code at {glyph:?} outside {area:?}"
+            );
+        }
+    });
     // The text area fits the rows its words wrap to in the seat's type: a long table row opened
     // from a paragraph (a narrower type) shows every row, with nothing to scroll, after only the
     // frames the editor asks for (the read delivers them: `update_unsettled`).

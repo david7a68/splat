@@ -12,6 +12,7 @@ mod forms;
 mod header;
 mod list;
 mod reader;
+pub(crate) use reader::dismiss_more;
 #[cfg(test)]
 #[cfg(test)]
 pub(crate) mod tests;

@@ -1,0 +1,147 @@
+--- a/src/input/editor/decorations.rs
++++ b/src/input/editor/decorations.rs
+@@ -787,7 +787,7 @@
+     }
+ }
+
+-fn adjust_range_for_edit(
++pub(super) fn adjust_range_for_edit(
+     range: &Range<usize>,
+     edited_range: &Range<usize>,
+     inserted_len: usize,
+@@ -891,6 +891,10 @@
+     pub fn set_decorations(&mut self, decorations: Vec<TextDecoration>, cx: &mut Context<Self>) {
+         let decorations = normalize(&self.text, decorations);
+         if self.extras.decorations != decorations {
++            let families = decorations.iter().filter_map(|d| {
++                Some((d.range.clone(), d.style.font_family?))
++            }).collect();
++            self.display_map.set_families(families, cx);
+             self.extras.decorations = decorations;
+             cx.notify();
+         }
+--- a/src/input/editor/display_map/display_map.rs
++++ b/src/input/editor/display_map/display_map.rs
+@@ -242,6 +242,15 @@
+         self.rebuild_fold_projection();
+     }
+
++    pub(crate) fn set_families(
++        &mut self,
++        families: Vec<(std::ops::Range<usize>, &'static str)>,
++        cx: &mut App,
++    ) {
++        self.wrap_map.set_families(families, cx);
++        self.rebuild_fold_projection();
++    }
++
+     /// Update layout parameters (wrap width or font)
+     pub(crate) fn set_inline_metrics(
+         &mut self,
+--- a/src/input/editor/display_map/wrap_map.rs
++++ b/src/input/editor/display_map/wrap_map.rs
+@@ -116,6 +116,14 @@
+         self.wrapper.update(changed_text, range, new_text, cx);
+     }
+
++    pub(super) fn set_families(
++        &mut self,
++        families: Vec<(std::ops::Range<usize>, &'static str)>,
++        cx: &mut App,
++    ) {
++        self.wrapper.set_families(families, cx);
++    }
++
+     /// Update layout parameters (wrap width or font)
+     pub(super) fn set_inline_metrics(
+         &mut self,
+--- a/src/input/editor/display_map/text_wrapper.rs
++++ b/src/input/editor/display_map/text_wrapper.rs
+@@ -517,6 +517,7 @@
+     pub(crate) lines: SumTree<LineItem>,
+
+     inline_metrics: Rc<[(Range<usize>, Pixels)]>,
++    families: Rc<[(Range<usize>, &'static str)]>,
+     /// Exact native widths avoid reshaping the same prefix when a drag crosses wrap thresholds.
+     width_measurements: Rc<std::cell::RefCell<WidthMeasurements>>,
+     /// Whether the font measures printable ASCII by lookup; `None` until first needed.
+@@ -541,6 +542,7 @@
+             tab_size: TabSize::default().tab_size,
+             lines: SumTree::new(&()),
+             inline_metrics: Rc::from([]),
++            families: Rc::from([]),
+             width_measurements: Rc::default(),
+             monospace: None,
+             scratch: WrapScratch::default(),
+@@ -797,6 +799,7 @@
+             .text_system()
+             .line_wrapper(self.font.clone(), self.font_size);
+         let metrics = self.inline_metrics.clone();
++        let families = self.families.clone();
+         let measurements = self.width_measurements.clone();
+         if reuse == Reuse::Nothing {
+             measurements.borrow_mut().clear();
+@@ -872,6 +875,39 @@
+                 offset = range.end;
+             }
+             if fragments.is_empty() {
++                // The same word and grapheme breaks, measured with the painted
++                // families. The plain-text cache cannot distinguish these runs.
++                let first = families.partition_point(|(r, _)| r.end <= line_start);
++                if families.get(first).is_some_and(|(r, _)| r.start < line_start + line_str.len()) {
++                    return measured_wrap_ranges(line_str, wrap_width, wrapping_indent, &mut scratch, |range| {
++                        let text = &line_str[range.clone()];
++                        let mut at = line_start + range.start;
++                        let end = line_start + range.end;
++                        let mut runs = SmallVec::<[gpui::TextRun; 4]>::new();
++                        let mut push = |len, font| runs.push(gpui::TextRun {
++                            len, font, color: gpui::black(), background_color: None,
++                            underline: None, strikethrough: None,
++                        });
++                        let start = families.partition_point(|(r, _)| r.end <= at);
++                        for (r, family) in &families[start..] {
++                            if at >= end || r.start >= end { break; }
++                            if at < r.start {
++                                push(r.start - at, font.clone());
++                                at = r.start;
++                            }
++                            let to = r.end.min(end);
++                            if to > at {
++                                let mut code = font.clone();
++                                code.family = gpui::SharedString::new_static(*family);
++                                push(to - at, code);
++                                at = to;
++                            }
++                        }
++                        if at < end { push(end - at, font.clone()); }
++                        let layout = text_system.layout_line(text, font_size, &runs, None);
++                        expanded_width(&layout, text, tab_stop)
++                    });
++                }
+                 if let Some(monospace) = &monospace
+                     && is_printable_ascii(line_str)
+                 {
+@@ -928,7 +964,23 @@
+         self.char_widths = char_widths;
+     }
+
++    pub(super) fn set_families(&mut self, mut families: Vec<(Range<usize>, &'static str)>, cx: &mut App) {
++        families.sort_by_key(|(r, _)| r.start);
++        if self.families.as_ref() != families.as_slice() {
++            self.families = families.into();
++            if self.is_prepared() {
++                self.update_all(&self.text.clone(), cx);
++            }
++        }
++    }
++
+     pub(crate) fn adjust_inline_metrics(&mut self, range: &Range<usize>, new_len: usize) {
++        if !self.families.is_empty() {
++            self.families = self.families.iter().filter_map(|(r, family)| {
++                let r = crate::input::decorations::adjust_range_for_edit(r, range, new_len);
++                (!r.is_empty()).then_some((r, *family))
++            }).collect();
++        }
+         if self.inline_metrics.is_empty() {
+             return;
+         }

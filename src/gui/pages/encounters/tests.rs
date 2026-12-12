@@ -3716,3 +3716,101 @@ fn use_it_offers_a_creature_from_an_unused_package() {
         "Use it puts the creature in the campaign's search"
     );
 }
+
+#[test]
+fn list_formats_group() {
+    use crate::gui::harness::{list_capture, list_formats};
+    use std::fs;
+    list_formats("list-group", |shell, size| {
+        let path = shell
+            .campaign()
+            .path
+            .join("Encounter Groups/Bridge guards.md");
+        let before = fs::read_to_string(&path).unwrap();
+        ready(shell);
+        shell.click_starting("Groups ");
+        shell.scroll_into_view("id:edit-group:Encounter Groups/Bridge guards.md");
+        list_capture(shell, size, "06-flagged-group");
+        crate::gui::pages::sessions::tests::new_session_on_page(shell, "The crossing");
+        shell.click("id:plan-add-group-button");
+        shell.click("Bridge guards");
+        assert!(shell.has_text(|s| s.contains("HP lots")));
+        list_capture(shell, size, "07-group-in-plan");
+        crate::gui::pages::run::test_open::open_saved(shell, crate::fixtures::RUN);
+        shell.click("Add to fight");
+        shell.type_in("Find a group", "Bridge guards");
+        assert!(shell.has_text(|s| s.contains("HP lots")));
+        list_capture(shell, size, "08-group-in-arrivals");
+        shell.press("escape");
+        shell.click("Back to Encounters");
+        ready(shell);
+        open_group(shell, "Bridge guards");
+        assert!(shell.has_text(|s| s.contains("HP lots")));
+        list_capture(shell, size, "09-flagged-cell");
+        // An unread row is a warning. Repair the cell on disk, as the DM
+        // can in a text editor, then open that member's changes in Splat.
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        shell.click("Back to encounters");
+        let corrected = before.replace("HP lots", "HP +2");
+        fs::write(&path, &corrected).unwrap();
+        reload(shell);
+        open_group(shell, "Bridge guards");
+        shell.click("More actions for Scout");
+        list_capture(shell, size, "10-member-menu");
+        shell.press("escape");
+        shell.click("id:member-change-0");
+        assert!(shell.has_target("Maximum HP: how it changes"));
+        list_capture(shell, size, "11-repair-cell");
+        assert_eq!(fs::read_to_string(&path).unwrap(), corrected);
+        shell.replace_in("Maximum HP: amount", "5");
+        shell.press("enter");
+        shell.click_through(&["Done with changes", "Save group"]);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            before.replace("HP lots", "HP +5")
+        );
+        list_capture(shell, size, "12-repaired-cell");
+    });
+}
+
+#[test]
+fn list_formats_roster() {
+    use crate::gui::harness::{list_capture, list_formats};
+    use std::fs;
+    list_formats("list-roster", |shell, size| {
+        let campaign = shell.campaign();
+        let file = "Encounters/Shrine of Cinders.md";
+        let path = campaign.path.join(file);
+        let text = fs::read_to_string(&path).unwrap();
+        use splat::content::list_formats::{Column, owned_table};
+        let table = owned_table(&text, false).unwrap();
+        let changes = table
+            .cell(table.table.rows.last().unwrap(), Column::Changes)
+            .unwrap();
+        let mut bad = text.clone();
+        bad.replace_range(changes.range.clone(), "HP lots");
+        fs::write(&path, &bad).unwrap();
+        ready(shell);
+        shell.click(&format!("id:edit:{file}"));
+        assert!(shell.has_text(|s| s.contains("HP lots")));
+        list_capture(shell, size, "13-flagged-roster");
+        assert_eq!(fs::read_to_string(&path).unwrap(), bad);
+        shell.click("Back to encounters");
+        fs::write(&path, &text).unwrap();
+        crate::gui::pages::run::test_open::start(shell, file);
+        fs::write(&path, &bad).unwrap();
+        shell.update_app(|app| {
+            app.encounters
+                .run_mut()
+                .unwrap()
+                .guard_campaign(&campaign.path)
+        });
+        assert!(shell.has_text(|s| s.contains("HP lots")));
+        assert!(shell.read_run(|run| {
+            run.setup_blocked()
+                .is_some_and(|reason| reason.contains("unread row"))
+        }));
+        list_capture(shell, size, "14-unread-roster-in-setup");
+        assert_eq!(fs::read_to_string(&path).unwrap(), bad);
+    });
+}
