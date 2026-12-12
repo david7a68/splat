@@ -38,6 +38,19 @@ pub(crate) fn new_session_on_page(shell: &mut Shell, title: &str) {
     new_session(shell, title);
 }
 
+/// Exercise the same workflows with a folder outside the campaign.
+pub(crate) fn external_sessions(shell: &mut Shell) -> tempfile::TempDir {
+    let outside = tempfile::tempdir().unwrap();
+    shell.update_app(|app| {
+        app.sessions
+            .set_folder_text(outside.path().to_str().unwrap());
+        app.sessions
+            .folder_act(&app.timeline, crate::sessions::page::FolderAct::Save);
+    });
+    shell.settle();
+    outside
+}
+
 /// Add a day and a journey through the plan's Add menu.
 pub(crate) fn plan_travel_on_new_day(shell: &mut Shell) {
     shell.click_through(&[
@@ -7969,11 +7982,14 @@ fn planner_and_play_keep_different_places() {
     for (width, height) in [(960., 1080.), (1200., 800.), (1920., 1080.), (1920., 2160.)] {
         let dims = format!("{}x{}", width as u32, height as u32);
         let mut shell = Shell::sized(&format!("planner-{dims}"), Seed::Campaign, width, height);
+        let _outside = (width == 960.).then(|| external_sessions(&mut shell));
         new_session_on_page(&mut shell, "The ferry");
-        let initial = "## Crossing\n\nMeet [[Rowan]] at the pier.\n\n### Current\n\nSlow.\n\n## Tower\n\nWatch the hill.\n\n## What happened\n\n";
+        let initial = "## Crossing\n\nMeet [[Rowan]] at the pier. %% [[Spy]] %%\n\n### Current\n\nSlow.\n\n## Tower\n\nWatch the hill.\n\n## What happened\n\n";
         set_note(&mut shell, initial);
         shell.click("Scene outline");
         shell.click("Crossing");
+        shell.expect_bounds("Rowan", "the outline lists the visible link");
+        shell.expect_no_target("Spy", "the outline omits links inside comments");
         shell.capture(&format!("planner__01-outline__{dims}"));
         shell.click("Note text");
         shell.press("ctrl-end");
@@ -8054,6 +8070,21 @@ fn planner_and_play_keep_different_places() {
         );
         set_note(&mut shell, &repeated);
         shell.settle();
+        set_note(&mut shell, &repeated.replacen("## Tower", "## Beacon", 1));
+        shell.settle();
+        shell.click("Return to play");
+        shell.settle();
+        assert!(
+            shell.has_target("Beacon")
+                && shell
+                    .texts()
+                    .iter()
+                    .any(|(text, _)| text.contains("Watch the hill")),
+            "renaming the live scene keeps it in play even when another Tower remains"
+        );
+        shell.click("Prep");
+        set_note(&mut shell, &repeated);
+        shell.settle();
         shell.click("Move section down");
         shell.click("Return to play");
         assert!(
@@ -8120,11 +8151,11 @@ fn storylines_from_a_session_task_and_at_the_table() {
         );
         let path = shell.campaign().path.join("Storylines/The seal.md");
         let mut text = std::fs::read_to_string(&path).unwrap();
-        text.push_str("\n## Reminders\n\n- [[Court]]: A clerk might warn the judge.\n- [[Court]]: Check the wax.\n");
+        text.push_str("\n## Reminders\n\n- [[Court]]: A clerk might warn the judge.\n- [[Court]]: Check the wax. ^wax\n");
         std::fs::write(&path, &text).unwrap();
         new_session_on_page(&mut shell, "The writ");
         reload(&mut shell, story);
-        let original = "## Garden\n\nGo to [[Court]].\n\n## River\n\nNo clerk.\n\n## Open threads\n\n- [ ] Return the lantern to [[Court]].\n";
+        let original = "## Garden\n\nGo to [[Court]].\n\n## River\n\nNo clerk. `[[Court]]` %% [[Court]] %%\n\n## Open threads\n\n- [ ] Return the lantern to [[Court]].  ^lamp-1\n";
         set_note(&mut shell, original);
         shell.click("Scene outline");
         shell.click("Note text");
@@ -8177,7 +8208,7 @@ fn storylines_from_a_session_task_and_at_the_table() {
         shell.settle();
         let saved = std::fs::read_to_string(&path).unwrap();
         assert!(
-            saved.contains("The seal is intact. · [[Court]]")
+            saved.contains("The seal is intact. · [[Court]] ^wax")
                 && saved.contains("A clerk might warn")
                 && !saved.contains("Check the wax"),
             "recording from play clears only the selected reminder: {saved}"

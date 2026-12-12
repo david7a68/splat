@@ -7,7 +7,7 @@ use crate::gui::{
 use crate::sessions::{self, HeadingKey, Headings};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, ScrollHandle, Styled, Window, div};
 use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
-use std::{collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc, sync::Arc};
 use uuid::Uuid;
 
 #[derive(Clone, PartialEq)]
@@ -15,30 +15,6 @@ struct Scene {
     session: Uuid,
     name: HeadingKey,
     occurrence: usize,
-}
-impl Scene {
-    fn of(session: Uuid, h: &Headings, at: usize) -> Self {
-        let name = h.as_slice()[at].key.clone();
-        let occurrence = h.as_slice()[..at]
-            .iter()
-            .filter(|item| item.key == name)
-            .count();
-        Self {
-            session,
-            name,
-            occurrence,
-        }
-    }
-    fn find(&self, id: Uuid, h: &Headings) -> Option<usize> {
-        if self.session != id {
-            return None;
-        }
-        h.iter()
-            .enumerate()
-            .filter(|(_, item)| item.key == self.name)
-            .nth(self.occurrence)
-            .map(|(at, _)| at)
-    }
 }
 
 #[derive(Default, Clone)]
@@ -70,28 +46,25 @@ impl State {
         }
         self.live = scene;
     }
-    fn selected(&self, id: Uuid, h: &Headings) -> Option<usize> {
-        self.chosen.as_ref()?.find(id, h)
-    }
-    fn outline(&mut self, id: Uuid, s: &Snapshot, h: &Headings) -> Rc<Outline> {
+    fn outline(&mut self, id: Uuid, s: &Snapshot) -> Rc<Outline> {
         if self.model.as_ref().is_none_or(|m| m.revision != s.revision) {
             self.error = None;
-            let model = Outline::new(s, h);
+            let model = Outline::new(id, s);
             // Follow a rename through the editor's log. A deleted heading has no
             // place to follow. Moving a section keeps its name and subtree.
             if let Some(old) = &self.model
                 && let Some(steps) = s.since(old.revision)
             {
                 for scene in [&mut self.chosen, &mut self.live] {
-                    let Some(at) = old.find(id, scene.as_ref()) else {
+                    let Some(at) = old.find(scene.as_ref()) else {
                         continue;
                     };
-                    let name = &scene.as_ref().unwrap().name;
-                    // A move or Undo can change the order of repeated headings.
-                    // Match a unique intact section before relying on its ordinal.
-                    if let Some(matches) = model.places.get(name)
-                        && (matches.len() > 1 || old.places[name].len() > 1)
-                    {
+                    let heading = &old.headings.as_slice()[at];
+                    if let Some(matches) = model.places.get(&heading.key) {
+                        if matches.len() == 1 && old.places[&heading.key].len() == 1 {
+                            continue;
+                        }
+                        // A move or Undo can change the order of repeated headings.
                         let before = old.section(at);
                         let mut kept = matches
                             .iter()
@@ -100,21 +73,21 @@ impl State {
                         if let Some(moved) = kept.next()
                             && kept.next().is_none()
                         {
-                            *scene = Some(Scene::of(id, h, moved));
+                            *scene = Some(model.scene(moved));
                             continue;
                         }
                     }
-                    if model.find(id, scene.as_ref()).is_none() {
-                        let start = old.sections[at].start;
-                        let mut mark = start..start + 1;
-                        for change in steps.iter().flat_map(|step| step.changes.iter()) {
-                            mark = change.covering(mark);
-                        }
-                        if !mark.is_empty()
-                            && let Some(at) = h.starting_at(mark.start)
-                        {
-                            *scene = Some(Scene::of(id, h, at));
-                        }
+                    // On a rename another heading can take the old name and position.
+                    // Follow the original heading mark before falling back to its ordinal.
+                    let start = heading.lines.start;
+                    let mut mark = start..start + 1;
+                    for change in steps.iter().flat_map(|step| step.changes.iter()) {
+                        mark = change.covering(mark);
+                    }
+                    if !mark.is_empty()
+                        && let Some(at) = model.headings.starting_at(mark.start)
+                    {
+                        *scene = Some(model.scene(at));
                     }
                 }
             }
@@ -131,46 +104,43 @@ enum Line {
 
 /// The outline belongs to the editor revision. Only visible links need a lookup.
 struct Outline {
+    session: Uuid,
     revision: BodyRevision,
     rows: Vec<Line>,
     index: Rc<kit::RowIndex>,
     places: HashMap<HeadingKey, Vec<usize>>,
-    earlier: Vec<bool>,
-    words: std::sync::Arc<str>,
-    sections: Vec<std::ops::Range<usize>>,
+    earlier: Vec<Option<usize>>,
+    words: Arc<str>,
+    headings: Arc<Headings>,
 }
 impl Outline {
-    fn new(s: &Snapshot, h: &Headings) -> Self {
+    fn new(session: Uuid, s: &Snapshot) -> Self {
+        let h = s.headings();
         let mut rows = Vec::new();
         let mut places = HashMap::<HeadingKey, Vec<usize>>::new();
         let mut earlier = Vec::new();
-        let mut stack = Vec::new();
-        for block in h.blocks(&s.words, 0..s.words.len()) {
-            match block.kind {
-                sessions::Kind::Code { .. } => {}
-                sessions::Kind::Heading => {
-                    let at = earlier.len();
-                    let item = &h.as_slice()[at];
-                    places.entry(item.key.clone()).or_default().push(at);
-                    while stack.last().is_some_and(|level| *level > item.level) {
-                        stack.pop();
-                    }
-                    earlier.push(stack.last() == Some(&item.level));
-                    if !earlier[at] {
-                        stack.push(item.level);
-                    }
-                    rows.push(Line::Heading(at));
-                    rows.extend(
-                        sessions::each_linked_name(&s.words[block.lines])
-                            .into_iter()
-                            .map(Line::Link),
-                    );
-                }
-                sessions::Kind::Words(line) => {
-                    rows.extend(sessions::each_linked_name(line).into_iter().map(Line::Link))
-                }
+        let mut stack: Vec<usize> = Vec::new();
+        let mut links = crate::world::visible_links(&s.words)
+            .filter(|(_, _, name)| !name.starts_with("Timeline#"))
+            .peekable();
+        for (at, item) in h.as_slice().iter().enumerate() {
+            while let Some((_, _, name)) = links.next_if(|(start, _, _)| *start < item.lines.start)
+            {
+                rows.push(Line::Link(name));
             }
+            places.entry(item.key.clone()).or_default().push(at);
+            // Only the latest heading at each enclosing level can be a sibling.
+            while stack
+                .last()
+                .is_some_and(|&i| h.as_slice()[i].level > item.level)
+            {
+                stack.pop();
+            }
+            earlier.push(stack.pop_if(|i| h.as_slice()[*i].level == item.level));
+            stack.push(at);
+            rows.push(Line::Heading(at));
         }
+        rows.extend(links.map(|(_, _, name)| Line::Link(name)));
         let index = Rc::new(kit::RowIndex::new(rows.iter().enumerate().map(
             |(i, line)| {
                 Some(match line {
@@ -180,41 +150,47 @@ impl Outline {
             },
         )));
         Self {
+            session,
             revision: s.revision,
             rows,
             index,
             places,
             words: s.words.clone(),
-            sections: h
-                .iter()
-                .enumerate()
-                .map(|(i, item)| item.lines.start..h.section_end(i))
-                .collect(),
+            headings: h,
             earlier,
         }
     }
     fn section(&self, i: usize) -> &str {
-        self.words[self.sections[i].clone()].trim_end()
+        self.words[self.headings.as_slice()[i].lines.start..self.headings.section_end(i)].trim_end()
     }
-    fn find(&self, id: Uuid, scene: Option<&Scene>) -> Option<usize> {
-        let scene = scene.filter(|s| s.session == id)?;
+    fn scene(&self, at: usize) -> Scene {
+        let name = self.headings.as_slice()[at].key.clone();
+        let occurrence = self.places[&name].binary_search(&at).unwrap();
+        Scene {
+            session: self.session,
+            name,
+            occurrence,
+        }
+    }
+    fn find(&self, scene: Option<&Scene>) -> Option<usize> {
+        let scene = scene.filter(|s| s.session == self.session)?;
         self.places.get(&scene.name)?.get(scene.occurrence).copied()
     }
 }
 
 #[derive(Clone, Copy)]
 enum Change {
-    Insert,
-    Earlier,
-    Later,
+    Insert(Option<usize>),
+    Move { from: usize, to: usize },
 }
 
 /// Whole sibling subtrees move together. Keep an unterminated final line at the end.
-fn changed(s: &Snapshot, h: &Headings, at: Option<usize>, how: Change) -> Option<(String, usize)> {
+fn changed(s: &Snapshot, how: Change) -> Option<(String, usize)> {
     let mut words = s.words.to_string();
+    let h = s.headings();
     let headings = h.as_slice();
     let start = match how {
-        Change::Insert => {
+        Change::Insert(at) => {
             let level = at.map_or(2, |at| headings[at].level);
             let end = at.map_or(words.len(), |at| h.section_end(at));
             let break_line = if end > 0 && !words[..end].ends_with('\n') {
@@ -226,16 +202,8 @@ fn changed(s: &Snapshot, h: &Headings, at: Option<usize>, how: Change) -> Option
             words.insert_str(end, &format!("{break_line}{marks} New scene\n\n"));
             end + break_line.len()
         }
-        Change::Earlier | Change::Later => {
-            let at = at?;
-            let level = headings[at].level;
-            let (a, b) = match how {
-                Change::Earlier => (headings[..at].iter().rposition(|x| x.level <= level)?, at),
-                _ => (at, h.starting_at(h.section_end(at))?),
-            };
-            if headings[a].level != headings[b].level {
-                return None;
-            }
+        Change::Move { from, to } => {
+            let (a, b) = (from.min(to), from.max(to));
             let (left, mid, end) = (
                 headings[a].lines.start,
                 headings[b].lines.start,
@@ -249,8 +217,8 @@ fn changed(s: &Snapshot, h: &Headings, at: Option<usize>, how: Change) -> Option
                 format!("{second}\n{}", first.strip_suffix('\n')?)
             };
             words.replace_range(left..end, &replacement);
-            if a == at {
-                left + replacement.len() - first.len() + usize::from(!second.ends_with('\n'))
+            if a == from {
+                left + second.len() + usize::from(!second.ends_with('\n'))
             } else {
                 left
             }
@@ -258,7 +226,7 @@ fn changed(s: &Snapshot, h: &Headings, at: Option<usize>, how: Change) -> Option
     };
     // A fence or a setext underline may absorb a heading at the join.
     let after = sessions::headings(&words);
-    let wanted = headings.len() + usize::from(matches!(how, Change::Insert));
+    let wanted = headings.len() + usize::from(matches!(how, Change::Insert(_)));
     (after.as_slice().len() == wanted && after.starting_at(start).is_some())
         .then_some((words, start))
 }
@@ -270,7 +238,7 @@ fn change(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
-    let Some((s, h)) = root.app.sessions.gv_note_headings() else {
+    let Some(s) = root.app.sessions.gv_note_snapshot() else {
         return;
     };
     let Some(id) = root.app.sessions.gv_selected() else {
@@ -280,7 +248,7 @@ fn change(
         return;
     }
     let state = &mut root.pages.sessions.planner;
-    let Some((words, start)) = changed(&s, &h, state.selected(id, &h), how) else {
+    let Some((words, start)) = changed(&s, how) else {
         state.error =
             Some("Cannot move or insert the heading here. Check the surrounding Markdown.".into());
         cx.notify();
@@ -290,8 +258,8 @@ fn change(
     sessions.gv_note_own(words, start);
     let (s, h) = sessions.gv_note_headings().unwrap();
     let at = h.starting_at(start).unwrap();
-    state.outline(id, &s, &h);
-    state.chosen = Some(Scene::of(id, &h, at));
+    let model = state.outline(id, &s);
+    state.chosen = Some(model.scene(at));
     state.error = None;
     let range = h.as_slice()[at].text.clone();
     if sessions.gv_reading_note() {
@@ -308,23 +276,15 @@ fn change(
     cx.notify();
 }
 
-fn choose(root: &mut SplatRoot, base: BodyRevision, at: usize, cx: &mut Context<SplatRoot>) {
-    let Some((s, h)) = root.app.sessions.gv_note_headings() else {
-        return;
-    };
-    let Some(id) = root.app.sessions.gv_selected() else {
-        return;
-    };
-    if s.revision != base {
-        return;
-    }
-    root.pages.sessions.planner.chosen = Some(Scene::of(id, &h, at));
-    root.pages.sessions.planner.error = None;
+fn choose(root: &mut SplatRoot, model: &Outline, at: usize, cx: &mut Context<SplatRoot>) {
+    let state = &mut root.pages.sessions.planner;
+    state.chosen = Some(model.scene(at));
+    state.error = None;
     if !root.pages.lookup.keep_open {
         root.app.lookup.close();
     }
     root.app.sessions.gv_set_tab(1);
-    super::note::jump(root, h.as_slice()[at].text.start);
+    super::note::jump(root, model.headings.as_slice()[at].text.start);
     cx.notify();
 }
 
@@ -338,11 +298,12 @@ fn go(root: &mut SplatRoot, id: Uuid, show: bool, cx: &mut Context<SplatRoot>) {
         if !root.app.sessions.gv_start_play(id) {
             return;
         }
-        let scene = root.app.sessions.gv_note_headings().and_then(|(_, h)| {
-            state
-                .selected(id, &h)
-                .or_else(|| (!h.as_slice().is_empty()).then_some(0))
-                .map(|at| Scene::of(id, &h, at))
+        let scene = root.app.sessions.gv_note_snapshot().and_then(|s| {
+            let model = state.outline(id, &s);
+            model
+                .find(state.chosen.as_ref())
+                .or_else(|| (!model.headings.as_slice().is_empty()).then_some(0))
+                .map(|at| model.scene(at))
         });
         state.show(scene);
     }
@@ -388,10 +349,10 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
     };
     let base = s.revision;
     let state = &mut root.pages.sessions.planner;
-    let model = state.outline(id, &s, &h);
-    let at = model.find(id, state.chosen.as_ref());
+    let model = state.outline(id, &s);
+    let at = model.find(state.chosen.as_ref());
     let playing = root.app.sessions.gv_explicit_play() == Some(id);
-    let live = model.find(id, state.live.as_ref().filter(|_| playing));
+    let live = model.find(state.live.as_ref().filter(|_| playing));
     let mut tools = kit::h_flex()
         .gap(XS)
         .child(kit::text(Type::Label, colors().muted, "Outline"))
@@ -401,37 +362,30 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                 .icon(icons::ADD)
                 .density(Density::Read)
                 .on_click(cx.listener(move |root, _, window, cx| {
-                    change(root, base, Change::Insert, window, cx)
+                    change(root, base, Change::Insert(at), window, cx)
                 })),
         );
     if let Some(at) = at {
-        let item = &h.as_slice()[at];
-        let earlier = model.earlier[at];
         let later = h
             .starting_at(h.section_end(at))
-            .is_some_and(|i| h.as_slice()[i].level == item.level);
-        for (key, icon, name, how, enabled) in [
+            .filter(|&i| model.earlier[i] == Some(at));
+        for (key, icon, name, sibling) in [
             (
                 "outline-up",
                 icons::MOVE_UP,
                 "Move section up",
-                Change::Earlier,
-                earlier,
+                model.earlier[at],
             ),
-            (
-                "outline-down",
-                icons::MOVE_DOWN,
-                "Move section down",
-                Change::Later,
-                later,
-            ),
+            ("outline-down", icons::MOVE_DOWN, "Move section down", later),
         ] {
             tools = tools.child(
                 kit::IconButton::new(key, icon, name)
-                    .disabled(!enabled)
-                    .on_click(
-                        cx.listener(move |root, _, window, cx| change(root, base, how, window, cx)),
-                    ),
+                    .disabled(sibling.is_none())
+                    .on_click(cx.listener(move |root, _, window, cx| {
+                        if let Some(to) = sibling {
+                            change(root, base, Change::Move { from: at, to }, window, cx)
+                        }
+                    })),
             );
         }
     }
@@ -482,13 +436,9 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
     if let Some(at) = at {
         let name = h.as_slice()[at].words.clone();
         if let Some(active) = root.app.campaigns.active_campaign()
-            && let Some(path) = root
-                .app
-                .sessions
-                .gv_note_of(id)
-                .and_then(|n| n.path.strip_prefix(&active.path).ok())
-                .map(|p| p.to_string_lossy().to_string())
+            && let Some(note) = root.app.sessions.gv_note_of(id)
         {
+            let path = crate::world::indexed_path(&active.path, &note.path);
             bottom = bottom.child(
                 kit::Button::quiet("outline-pin", "Pin")
                     .icon(icons::PIN)
@@ -536,7 +486,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                 return;
             }
             match &acted.rows[row] {
-                Line::Heading(j) => choose(root, base, *j, cx),
+                Line::Heading(j) => choose(root, &acted, *j, cx),
                 Line::Link(name) => {
                     let index = root.app.lookup.index();
                     root.app.sessions.gv_open_link(index.as_deref(), name);
@@ -657,8 +607,8 @@ pub(crate) fn play_bar(
         && let Some((s, h)) = root.app.sessions.gv_note_headings()
     {
         let state = &mut root.pages.sessions.planner;
-        let model = state.outline(id, &s, &h);
-        let at = model.find(id, state.live.as_ref());
+        let model = state.outline(id, &s);
+        let at = model.find(state.live.as_ref());
         let title = at.map_or_else(
             || "Choose scene".to_string(),
             |i| h.as_slice()[i].words.clone(),
@@ -671,20 +621,19 @@ pub(crate) fn play_bar(
                 .fit(),
         );
         let entity = cx.entity().downgrade();
-        let rows = h.clone();
+        let scenes = model.clone();
         menu = menu.items_when_open(move || {
-            rows.iter()
+            scenes
+                .headings
+                .iter()
                 .enumerate()
                 .map(|(i, item)| {
                     let entity = entity.clone();
-                    let rows = rows.clone();
+                    let scenes = scenes.clone();
                     kit::MenuItem::keyed(format!("live-{i}"), item.words.clone()).on_click(
                         move |_, _, cx| {
                             let _ = entity.update(cx, |root, cx| {
-                                root.pages
-                                    .sessions
-                                    .planner
-                                    .show(Some(Scene::of(id, &rows, i)));
+                                root.pages.sessions.planner.show(Some(scenes.scene(i)));
                                 cx.notify();
                             });
                         },

@@ -3398,11 +3398,7 @@ impl ContentIndex {
         let Some(campaign) = &self.campaign else {
             return Vec::new();
         };
-        let path = session_note
-            .strip_prefix(&campaign.path)
-            .unwrap_or(session_note)
-            .to_string_lossy()
-            .replace('\\', "/");
+        let path = world::indexed_path(&campaign.path, session_note);
         self.lines_about(world::note_id(&path))
             .iter()
             .filter_map(|mention| {

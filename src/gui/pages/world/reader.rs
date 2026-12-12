@@ -2112,7 +2112,6 @@ impl RenderOnce for NoteSections {
     }
 }
 
-/// What is here, its members, its history, and the lines other notes hold about it.
 /// A plain note's properties, above its text as Obsidian shows them: a closed `Properties`
 /// section, each property a fact line. Its open state is the note's (its id is in the section's).
 fn properties(host: Host, item: &Item) -> Option<AnyElement> {
@@ -2295,22 +2294,16 @@ fn related(
                 row.child(kit::secondary_text(page.detail))
             })
     };
-    if !facts.linked.is_empty() {
-        column = column.child(kit::heading(kit::Heading::Section("Linked notes"), false));
-        for page in facts.linked {
-            column = column.child(page_row(cx, "world-linked", page));
-        }
-    }
-    if !facts.here.is_empty() {
-        column = column.child(kit::heading(kit::Heading::Section("Here"), false));
-        for page in facts.here {
-            column = column.child(page_row(cx, "world-here", page));
-        }
-    }
-    if !facts.residents.is_empty() {
-        column = column.child(kit::heading(kit::Heading::Section("Residents"), false));
-        for page in facts.residents {
-            column = column.child(page_row(cx, "world-resident", page));
+    for (heading, group, pages) in [
+        ("Linked notes", "world-linked", facts.linked),
+        ("Here", "world-here", facts.here),
+        ("Residents", "world-resident", facts.residents),
+    ] {
+        if !pages.is_empty() {
+            column = column.child(kit::heading(kit::Heading::Section(heading), false));
+            for page in pages {
+                column = column.child(page_row(cx, group, page));
+            }
         }
     }
     if !facts.members.is_empty() {

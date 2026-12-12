@@ -2205,7 +2205,7 @@ Under **Open threads**, a story without a task offers to add a link to the sessi
 
 When editing a session, **Make storyline…** in the scene outline takes the unchecked task at
 the cursor. The DM gives the story a title. The task's words move to the story and a link
-takes their place. The task keeps its checkbox.
+takes their place. The task keeps its checkbox and any block ID that links to the task.
 
 The reader keeps the note in the centre. **Connections** sits to its right when there is room and
 follows the note in Directory or a narrow window. The DM can hide it. Here, Residents, Members,
@@ -3602,7 +3602,8 @@ The Session page keeps the plan and the note together. **Scene outline** gives t
 plan's column, or a scroll above the note in a narrow pane. At full height the outline can also
 sit above the plan. When the expanded outline and note leave enough room, the plan sits on the
 right. Each heading comes from the draft's Markdown parse. Its linked notes sit
-under it. Selecting a heading brings that point into Read or Write. **Scene** inserts a sibling
+under it. Ignore links in comments and code examples in the outline and live reminders.
+Selecting a heading brings that point into Read or Write. **Scene** inserts a sibling
 after the selected heading and its children. Without a selection it adds a heading at the end.
 The up and down buttons exchange whole sibling sections. Each change is one text step in the
 draft, with the same autosave and Undo as typing. The plan's task lines still work independently.
@@ -5102,7 +5103,8 @@ Pin from Lookup, World, Library or the Session outline to choose a destination w
 the page. The map starts on the current grid. Its menu previews any other grid without changing
 the one in play. The centre adds a tab. An available edge splits the tile. A free area adds a
 tile there, including below the last row. The map shows only splits that fit every tab on both
-sides. The arrow keys move by position. Enter or **Pin here** commits the choice. Escape
+sides. Arrow keys move by position. Page Up and Page Down visit every destination in order.
+Enter or **Pin here** commits the choice. Escape
 returns to the source without a write. Dragging an entry over an unstacked grid shows the
 destination before release. A split and its reference share one checked write and Undo.
 

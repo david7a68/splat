@@ -359,50 +359,47 @@ impl Layout {
     }
 
     fn groups(self, index: &ContentIndex, search: &str, filter: &Filter) -> WorldGroups {
-        if self.stories() {
-            use splat::content::creature_filter::Facet;
-            let mut groups = WorldGroups::new();
-            if self == Self::Storylines {
-                let mut stories = Filter::default();
-                stories.toggle(Facet::WorldType, "Storyline");
-                for (at, _) in index
-                    .world_groups_filtered(search, &stories)
+        let mut groups = WorldGroups::new();
+        if self == Self::Storylines {
+            let mut stories = Filter::default();
+            stories.toggle(
+                splat::content::creature_filter::Facet::WorldType,
+                "Storyline",
+            );
+            let matches = index.world_groups_filtered(search, &stories);
+            for (at, _) in matches.into_values().flatten() {
+                let item = &index.items[at];
+                if crate::world::stories::is_story(item)
+                    && index.world_facets_of(at).is_some_and(|f| filter.matches(f))
+                {
+                    groups
+                        .entry(crate::world::stories::group(item))
+                        .or_default()
+                        .push((at, 0));
+                }
+            }
+            return groups;
+        }
+        if self == Self::Reminders {
+            let add = |at: usize| {
+                let item = &index.items[at];
+                if item.is_private() && crate::world::is_world(item) {
+                    groups
+                        .entry(index.world_group_key(at))
+                        .or_default()
+                        .push((at, 0));
+                }
+            };
+            if search.is_empty() && filter.is_empty() {
+                index.stories.places().for_each(add);
+            } else {
+                index
+                    .world_groups_filtered(search, filter)
                     .into_values()
                     .flatten()
-                {
-                    let item = &index.items[at];
-                    if crate::world::stories::is_story(item)
-                        && index.world_facets_of(at).is_some_and(|f| filter.matches(f))
-                    {
-                        groups
-                            .entry(crate::world::stories::group(item))
-                            .or_default()
-                            .push((at, 0));
-                    }
-                }
-            } else {
-                let mut add = |at: usize| {
-                    let item = &index.items[at];
-                    if item.is_private() && crate::world::is_world(item) {
-                        groups
-                            .entry(index.world_group_key(at))
-                            .or_default()
-                            .push((at, 0));
-                    }
-                };
-                if search.is_empty() && filter.is_empty() {
-                    index.stories.places().for_each(add);
-                } else {
-                    for (at, _) in index
-                        .world_groups_filtered(search, filter)
-                        .into_values()
-                        .flatten()
-                    {
-                        if index.stories.at(at).next().is_some() {
-                            add(at);
-                        }
-                    }
-                }
+                    .map(|(at, _)| at)
+                    .filter(|&at| index.stories.at(at).next().is_some())
+                    .for_each(add);
             }
             return groups;
         }
@@ -420,7 +417,6 @@ impl Layout {
                     .map(|(at, _)| (at, 0))
                     .collect(),
             };
-            let mut groups = WorldGroups::new();
             if !rows.is_empty() {
                 rows.sort_unstable();
                 groups.insert(directory_key(), rows);

@@ -16,17 +16,21 @@ pub(super) struct Fields {
     focus: Option<Key>,
 }
 
+fn change(root: &mut SplatRoot, index: &ContentIndex, key: Key, edit: Edit) -> bool {
+    let (campaign, session, entry) = key;
+    let changed = root.app.campaigns.active_id() == Some(campaign)
+        && root.app.sessions.change_thread(index, session, entry, edit);
+    if changed {
+        root.app.world_page.reload.add(Changed::Everything);
+    }
+    changed
+}
+
 fn add(root: &mut SplatRoot, index: &ContentIndex, key: Key) {
-    let Some(words) = root.pages.world.threads.drafts.get(&key) else {
-        return;
-    };
-    if root
-        .app
-        .sessions
-        .change_thread(index, key.1, key.2, Edit::Add(words.clone()))
+    if let Some(words) = root.pages.world.threads.drafts.get(&key).cloned()
+        && change(root, index, key, Edit::Add(words))
     {
         root.pages.world.threads.drafts.remove(&key);
-        root.app.world_page.reload.add(Changed::Everything);
     }
 }
 
@@ -39,8 +43,7 @@ pub(super) fn render(
     let threads = root.app.sessions.open_threads(index)?;
     let id = item.entry.id;
     let at = index.position(id)?;
-    let session = threads.session;
-    let key = (root.app.campaigns.active_id()?, session, id);
+    let key = (root.app.campaigns.active_id()?, threads.session, id);
     let mut column =
         kit::v_flex().child(kit::heading(kit::Heading::Section("Open threads"), false));
     let source = format!("{} · {}", threads.label, threads.heading);
@@ -60,8 +63,9 @@ pub(super) fn render(
                 }
             })),
     );
-    for (at, thread) in threads.on(id).iter().enumerate() {
-        let thread = thread.clone();
+    let open = threads.on(id);
+    for (at, thread) in open.iter().enumerate() {
+        let target = thread.clone();
         column = column.child(
             kit::flex_row()
                 .items_start()
@@ -69,21 +73,10 @@ pub(super) fn render(
                     kit::Checkbox::new(("world-thread", at), "", false)
                         .name(format!("Complete {}", thread.words))
                         .on_click(act(cx, move |root, _, index, _, _| {
-                            if root.app.sessions.change_thread(
-                                index,
-                                session,
-                                id,
-                                Edit::Complete(thread.clone()),
-                            ) {
-                                root.app.world_page.reload.add(Changed::Everything);
-                            }
+                            change(root, index, key, Edit::Complete(target.clone()));
                         })),
                 )
-                .child(
-                    kit::body_text(threads.on(id)[at].words.clone())
-                        .flex_1()
-                        .min_w_0(),
-                ),
+                .child(kit::body_text(thread.words.clone()).flex_1().min_w_0()),
         );
     }
     if let Some(words) = root.pages.world.threads.drafts.get(&key) {
@@ -122,20 +115,13 @@ pub(super) fn render(
             );
     } else {
         let link = index.link_to(at);
-        if crate::world::stories::is_story(item) && threads.on(id).is_empty() {
+        if crate::world::stories::is_story(item) && open.is_empty() {
             let label = format!("Add to {}", threads.label);
             column = column.child(
                 kit::Button::quiet("world-thread-story", label)
                     .line_start()
                     .on_click(act(cx, move |root, _, index, _, _| {
-                        if root.app.sessions.change_thread(
-                            index,
-                            session,
-                            id,
-                            Edit::Add(link.clone()),
-                        ) {
-                            root.app.world_page.reload.add(Changed::Everything);
-                        }
+                        change(root, index, key, Edit::Add(link.clone()));
                     })),
             );
             return Some(column.into_any_element());

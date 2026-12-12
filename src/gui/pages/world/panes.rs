@@ -26,7 +26,7 @@ pub(super) fn render(
     let pane = match root.app.world_page.pane(index) {
         Pane::Repair => repair(root, campaign, cx),
         Pane::Unread => unread(root, campaign, index, cx),
-        Pane::Creation => creation(root, campaign, index, cx),
+        Pane::Creation => creation(root, index, cx),
         Pane::Checks(view) => checks(root, campaign, index, view, cx),
         Pane::Note(at) => super::reader::render(root, campaign, index, at, window, cx),
         Pane::Empty => empty(root, campaign, index, cx),
@@ -108,12 +108,7 @@ fn empty(
 }
 
 /// A creation form, the held NPC's card, or the page's error with its Cancel.
-fn creation(
-    root: &mut SplatRoot,
-    campaign: &Campaign,
-    index: &ContentIndex,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+fn creation(root: &mut SplatRoot, index: &ContentIndex, cx: &mut Context<SplatRoot>) -> AnyElement {
     let lines = root.app.world_page.creation_footer();
     let footer = footer::render(lines, cx);
     let mut column = kit::v_flex().max_w(theme::FORM_WIDTH + px(160.0));
@@ -149,7 +144,6 @@ fn creation(
             ),
         );
     }
-    let _ = campaign;
     pane("world-creation", footer, column)
 }
 
@@ -164,25 +158,14 @@ fn new_form(
     let page = &root.app.world_page;
     let (name, note_type) = page.new_fields();
     let (name, note_type) = (name.to_owned(), note_type.to_owned());
-    let title = match kind {
-        "npc" => "New NPC",
-        "location" => "New location",
-        "storyline" => "New storyline",
-        _ => "New note",
-    };
-    let label = match kind {
-        "npc" => "Create NPC",
-        "location" => "Create location",
-        "storyline" => "Create storyline",
-        _ => "Create note",
+    let (title, label) = match kind {
+        "npc" => ("New NPC", "Create NPC"),
+        "location" => ("New location", "Create location"),
+        "storyline" => ("New storyline", "Create storyline"),
+        _ => ("New note", "Create note"),
     };
     let reason = name.trim().is_empty().then_some("Type a name first.");
-    let create = if root.app.world_page.run_open() {
-        kit::Button::secondary("world-create", label)
-    } else {
-        kit::Button::primary("world-create", label)
-    };
-    let create = create
+    let create = kit::Button::primary_when(!page.run_open(), "world-create", label)
         .blocked(reason)
         .on_click(act(cx, |root, campaign, _, _, _| {
             root.app.world_page.create(campaign);
@@ -437,19 +420,12 @@ fn checks(
     // One page's lines, then its name.
     let by_page = |column: gpui::Div,
                    found: &crate::world::checks::Findings,
+                   current: usize,
                    questions: bool,
                    cx: &mut Context<SplatRoot>| {
         let mut column = column;
         let mut place = 0usize;
-        let groups = found.groups();
-        for group in groups
-            .skip(if view == View::Questions {
-                root.app.world_page.question_page * ROWS
-            } else {
-                0
-            })
-            .take(ROWS)
-        {
+        for group in found.groups_from(current).take(ROWS) {
             for line in group {
                 let link = kit::Link::new(("world-check-line", place), line.words.clone())
                     .wrap()
@@ -590,30 +566,24 @@ fn checks(
                 .to_owned(),
             ));
         }
-        let current = page.question_page;
-        column = column.child(
-            kit::h_flex()
-                .gap(theme::S)
-                .when(current > 0, |row| {
-                    row.child(
-                        kit::Button::quiet("world-previous", "Previous")
-                            .line_start()
-                            .on_click(kit::clicked(cx, |root| {
-                                root.app.world_page.question_page =
-                                    root.app.world_page.question_page.saturating_sub(1)
-                            })),
-                    )
-                })
-                .when(found.groups().len() > (current + 1) * ROWS, |row| {
-                    row.child(
-                        kit::Button::quiet("world-next", "Next")
-                            .on_click(kit::clicked(cx, |root| {
-                                root.app.world_page.question_page += 1
-                            })),
-                    )
-                }),
-        );
-        column = by_page(column, found, !resolved, cx);
+        let (previous, current, next) = found.page_starts(page.question_page, ROWS);
+        if previous.is_some() || next.is_some() {
+            let actions = [
+                ("world-previous", "Previous", previous),
+                ("world-next", "Next", next),
+            ]
+            .into_iter()
+            .filter_map(|(id, label, target)| {
+                let target = target?;
+                Some(
+                    kit::Button::quiet(id, label).on_click(kit::clicked(cx, move |root| {
+                        root.app.world_page.question_page = target;
+                    })),
+                )
+            });
+            column = column.child(kit::button::line(actions));
+        }
+        column = by_page(column, found, current, !resolved, cx);
         return pane("world-questions", footer, column);
     }
     column = column
@@ -640,7 +610,7 @@ fn checks(
         column = column
             .child(kit::heading(kit::Heading::Section("Dates outside events"), false))
             .child(note("A date in words belongs on an event’s note. An event has a date that Splat can put in order.".to_owned()));
-        column = by_page(column, &checks.loose_dates, false, cx);
+        column = by_page(column, &checks.loose_dates, 0, false, cx);
     }
     if checks.wanted().len() > 0 {
         column = column

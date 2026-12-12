@@ -1662,7 +1662,9 @@ pub fn thread_at(body: &str, found: &Headings, caret: usize) -> Option<std::ops:
         return None;
     }
     let at = start + line.trim_end().len() - words.len();
-    Some(at..at + words.len())
+    let end = splat_content_ui::note_draft::headings::block_id_start(words).unwrap_or(words.len());
+    let len = words[..end].trim_end().len();
+    (len > 0).then_some(at..at + len)
 }
 
 /// A line's box and words, when it is a task line that starts at the line's start.

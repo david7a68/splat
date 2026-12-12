@@ -4932,6 +4932,8 @@ fn world_continuity() {
             width as f32,
             height as f32,
         );
+        let outside = (width == 960)
+            .then(|| crate::gui::pages::sessions::tests::external_sessions(&mut shell));
         let town = flat_entry(
             &mut shell,
             "Places/Bellhaven.md",
@@ -4973,6 +4975,12 @@ fn world_continuity() {
         let original = std::fs::read(&third).unwrap();
         new_session(&mut shell, "The chart");
         let fourth = session_file(&mut shell);
+        if let Some(folder) = &outside {
+            assert!(
+                fourth.starts_with(folder.path()),
+                "using an external session folder"
+            );
+        }
         shell.click("Carry over");
         let carried = std::fs::read_to_string(&fourth).unwrap();
         assert!(
@@ -5064,10 +5072,26 @@ fn world_continuity() {
         shell.update_app(|app| {
             assert_eq!(app.sessions.gv_selected_note().unwrap().number, 4);
             let (_, body) = crate::sessions::split_note(&carried).unwrap();
+            let body = body.replace(
+                task,
+                &format!("{task}\n- [ ] Ask [[Ira]] %% [[Esen]] knows %%"),
+            );
             app.sessions
                 .gv_note_set(&format!("{body}\nA gull stole the key.\n"));
         });
         shell.settle();
+        shell.update_app(|app| {
+            let threads = app
+                .sessions
+                .open_threads(&app.lookup.index().unwrap())
+                .unwrap();
+            assert_eq!(threads.on(pilot).len(), 1, "a hidden link adds no thread");
+            assert_eq!(
+                threads.on(keeper)[1].words,
+                "Ask Ira",
+                "only visible words are offered"
+            );
+        });
         assert_eq!(
             std::fs::read_to_string(&fourth).unwrap(),
             carried,
@@ -5290,6 +5314,30 @@ fn storylines_keep_private_reminders_after_the_party_moves_on() {
         });
         shell.click("Record outcome for The seal");
         shell.insert_text("An old answer.");
+        shell.update_and_notify(|root| root.app.world_page.press_note(place));
+        shell.settle();
+        shell.click("Record outcome for The seal");
+        shell.settle();
+        assert!(
+            shell.has_text(|text| text.contains("Finish or cancel the open Log line")),
+            "a second Record explains why the original outcome is still open"
+        );
+        shell.click("Log and clear");
+        shell.settle();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("An old answer.")
+        );
+        shell.click("Undo add Log line");
+        until(&mut shell, "the cue returns after Undo", |root| {
+            root.app
+                .lookup
+                .index()
+                .is_some_and(|i| i.stories.at(i.position(place).unwrap()).next().is_some())
+        });
+        shell.click("Record outcome for The seal");
+        shell.insert_text("A stale answer.");
         let outside = before.replace("might warn", "did warn");
         std::fs::write(&path, &outside).unwrap();
         shell.press("enter");

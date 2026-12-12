@@ -82,7 +82,6 @@ pub struct PlayedLine {
     pub words: String,
     pub heading: Option<String>,
     line: usize,
-    number: u32,
 }
 
 /// What the reader shows of related notes, as data.
@@ -256,7 +255,8 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
 /// Session lines about this entry, and its own and other entries’ Log lines.
 /// A past task is never an active thread. Keep that decision with the session reader.
 pub fn recent_play(item: &Item, index: &ContentIndex) -> Vec<PlayedLine> {
-    let mut recent = Vec::new();
+    const LIMIT: usize = 8;
+    let mut recent = Vec::<(u32, usize, usize)>::new();
     let mut add = |source: usize, at: usize| {
         let from = &index.items[source];
         let line = &from.lines[at];
@@ -264,11 +264,6 @@ pub fn recent_play(item: &Item, index: &ContentIndex) -> Vec<PlayedLine> {
         if line.bare || line.task.is_some() || !(session || line.in_log()) {
             return;
         }
-        let name = if item.entry.id == from.entry.id {
-            format!("{} · Log", index.name_of(from))
-        } else {
-            source_name(index, item, source)
-        };
         let label = if session {
             Some(index.name_of(from))
         } else {
@@ -280,14 +275,10 @@ pub fn recent_play(item: &Item, index: &ContentIndex) -> Vec<PlayedLine> {
             .and_then(|label| label.strip_prefix("Session "))
             .and_then(|number| number.split(':').next()?.parse().ok())
             .unwrap_or(0);
-        recent.push(PlayedLine {
-            source,
-            line: at,
-            name,
-            number,
-            words: line.words(),
-            heading: line.heading.clone(),
-        });
+        // Newest session first. Within a session the last line comes first.
+        let position = recent.partition_point(|&(other, _, _)| other > number);
+        recent.insert(position, (number, source, at));
+        recent.truncate(LIMIT);
     };
     if let Some(at) = index.position(item.entry.id) {
         for (line, _) in item
@@ -304,8 +295,21 @@ pub fn recent_play(item: &Item, index: &ContentIndex) -> Vec<PlayedLine> {
             add(mention.source, line);
         }
     }
-    recent.reverse();
-    recent.sort_by_key(|line| std::cmp::Reverse(line.number));
-    recent.truncate(8);
     recent
+        .into_iter()
+        .map(|(_, source, line)| {
+            let from = &index.items[source];
+            PlayedLine {
+                source,
+                line,
+                name: if item.entry.id == from.entry.id {
+                    format!("{} · Log", index.name_of(from))
+                } else {
+                    source_name(index, item, source)
+                },
+                words: from.lines[line].words(),
+                heading: from.lines[line].heading.clone(),
+            }
+        })
+        .collect()
 }

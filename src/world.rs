@@ -380,11 +380,7 @@ pub(crate) fn plain_note(
             (stem, role)
         }
     };
-    let path = path
-        .strip_prefix(root)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .replace('\\', "/");
+    let path = indexed_path(root, path);
     let properties = front.filter(|_| role == Role::World).map(|front| {
         let previous = before.and_then(|index| index.plain_properties(&path));
         properties::Cached::read(front, previous)
@@ -396,6 +392,15 @@ pub(crate) fn plain_note(
         body: body.to_owned(),
         properties,
     })
+}
+
+/// The key a World reader or index uses for a note. Sessions outside the
+/// campaign folder keep their absolute path.
+pub fn indexed_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
 }
 
 pub fn scan(root: &Path, sessions_folder: &Path) -> Scan {
@@ -562,6 +567,34 @@ fn outside_code_at(body: &str, mut plain: impl FnMut(&str, usize, &mut String)) 
         }
     }
     output
+}
+
+/// Wiki links as the reader sees them, with their byte offset and embed flag.
+/// Code examples and comments must never create a connection or a prompt.
+pub fn visible_links(text: &str) -> impl Iterator<Item = (usize, bool, String)> + '_ {
+    let comments = crate::note_editor::comments::Commented::of(text);
+    text.contains("[[")
+        .then(|| crate::note_editor::parse(text))
+        .into_iter()
+        .flatten()
+        .filter_map(move |(event, range)| {
+            let embed = match event {
+                Event::Start(Tag::Link {
+                    link_type: LinkType::WikiLink { .. },
+                    ..
+                }) => false,
+                Event::Start(Tag::Image {
+                    link_type: LinkType::WikiLink { .. },
+                    ..
+                }) => true,
+                _ => return None,
+            };
+            if comments.holds(range.start) {
+                return None;
+            }
+            let (_, _, target, _) = each_link(&text[range.clone()]).into_iter().next()?;
+            Some((range.start, embed, target))
+        })
 }
 
 /// Every `[[link]]` in a text, as (is an embed, target, words).
@@ -3965,6 +3998,7 @@ impl Reader {
 
     /// Reuse the Log composer, including its draft, session stamp, protected write and Undo.
     pub fn open_reminder(&mut self, campaign: Uuid, item: &Item, reminder: stories::Reminder) {
+        self.open_item(item);
         let key = (campaign, item.entry.id);
         if self
             .held

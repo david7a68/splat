@@ -1,9 +1,10 @@
 //! Storylines are World entries. Only an explicit reminder calls for attention in a scene.
 //! Ordinary links, including old Log lines, remain ordinary connections.
 use super::{ContentIndex, Go, Item, WorldType, each_link, lines, sessions, world_type};
-use crate::note_draft::headings::{Kind, headings};
+use crate::note_draft::headings::{block_id_start, headings};
 use crate::note_editor::comments::Commented;
 use imbl::{OrdMap, OrdSet};
+use pulldown_cmark::{Event, Tag};
 use std::{ops::Range, sync::Arc};
 
 pub const STAGES: [&str; 5] = ["Pursuing", "Waiting", "Lead", "Set aside", "Resolved"];
@@ -45,17 +46,19 @@ impl Reminder {
 
     /// Remove just the prompted bullet. A stale form never clears a different reminder.
     pub(super) fn record(&self, before: &str, outcome: &str) -> Result<String, String> {
-        let Some(current) = read(before).into_iter().find(|r| r == self) else {
+        if !read(before).contains(self) {
             return Err(
                 "The reminder changed. Check the note before recording the outcome.".into(),
             );
-        };
+        }
         let mut after = before.to_owned();
-        after.replace_range(current.range, "");
-        Ok(lines::add_log(
-            &after,
-            &format!("{outcome} · {}", self.link),
-        ))
+        after.replace_range(self.range.clone(), "");
+        let mut entry = format!("{outcome} · {}", self.link);
+        if let Some(at) = block_id_start(&self.original) {
+            entry.push(' ');
+            entry.push_str(self.original[at..].trim_end());
+        }
+        Ok(lines::add_log(&after, &entry))
     }
 }
 
@@ -68,29 +71,41 @@ pub(crate) fn read(file: &str) -> Vec<Reminder> {
     let comments = Commented::of(body);
     let mut reminders = Vec::new();
     let mut inside = false;
-    for block in found.blocks(body, 0..body.len()) {
-        match block.kind {
-            Kind::Heading => {
+    for (event, range) in crate::note_editor::parse(body) {
+        match event {
+            Event::Start(Tag::Heading { .. }) => {
                 inside = found
-                    .starting_at(block.lines.start)
+                    .starting_at(range.start)
                     .is_some_and(|i| found.as_slice()[i].words.eq_ignore_ascii_case("Reminders"));
             }
-            Kind::Words(line) if inside && !comments.holds(block.lines.start) => {
+            Event::Start(Tag::Item) if inside && !comments.holds(range.start) => {
+                // The parser includes nested items and continuation paragraphs in
+                // this span. Leave those to the editor. Keep any blank lines after it.
+                let item = &body[range.clone()];
+                let line = item.trim_end_matches(['\r', '\n']);
                 let Some(text) = line.strip_prefix("- ") else {
                     continue;
                 };
+                if line.contains(['\r', '\n']) || line.contains("%%") {
+                    continue;
+                }
                 let Some((span, false, target, _)) = each_link(text).into_iter().next() else {
                     continue;
                 };
-                if span.start != 0 || line.contains("%%") {
+                if span.start != 0 {
                     continue;
                 }
-                let words = text[span.end..].trim_start_matches([' ', ':', '—']).trim();
+                let end = block_id_start(text).unwrap_or(text.len());
+                let words = text[span.end..end]
+                    .trim_start_matches([' ', ':', '—'])
+                    .trim();
                 if words.is_empty() {
                     continue;
                 }
+                let start = offset + range.start;
+                let len = item.find('\n').map_or(item.len(), |n| n + 1);
                 reminders.push(Reminder {
-                    range: offset + block.lines.start..offset + block.lines.end,
+                    range: start..start + len,
                     original: line.to_owned(),
                     target,
                     link: text[span].to_owned(),
@@ -173,6 +188,12 @@ mod tests {
         assert!(updated.starts_with(&format!("{start}{end}")));
         assert!(updated.contains("No answer. · [[Places/Court|Court]]"));
         assert!(read(&updated).is_empty());
+        let continued = format!("{start}{line}  Only if the clerk fled.\n{end}");
+        assert!(
+            found[0].record(&continued, "Late").is_err(),
+            "never strand a new condition"
+        );
+        assert!(read(&continued).is_empty());
         assert!(
             found[0]
                 .record(&file.replace("who signed", "again"), "Late")

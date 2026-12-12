@@ -217,6 +217,7 @@ An entry has an optional last heading, `## Log`. Each line is one thing that hap
 Use one World note with `splat_type: storyline`. Its `splat_status` starts at `lead`. The other
 suggested values are `pursuing`, `waiting`, `set aside` and `resolved`. A DM can use other words.
 Party plan and Waiting for are free text. Under Reminders, start each bullet with a link.
+Keep each reminder on one line. Edit longer items and nested lists in the note.
 
 ```md
 ## Reminders
@@ -228,7 +229,8 @@ Party plan and Waiting for are free text. Under Reminders, start each bullet wit
 The first link names the trigger. A scene that links to Court shows the first prompt.
 The DM can write out the result. This replaces the bullet with a Log entry that names Court
 and contains only the DM's account of what happened. It does not copy the prompt.
-An old Log link cannot trigger another reminder. The note remains private to the DM.
+A block ID on the reminder moves to its Log entry so links still work. A link in a comment,
+a code example or an old Log entry cannot trigger a reminder. The note remains private to the DM.
 
 ## 6. Open questions and checks
 

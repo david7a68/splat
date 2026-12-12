@@ -8043,6 +8043,13 @@ fn placement_map_checks_the_preview_and_undo_keeps_other_tabs() {
         };
         let path = shell.read_app(|app| app.screen.file().unwrap());
         open(&mut shell);
+        shell.press("pagedown");
+        assert!(
+            shell.has_text(|text| text.starts_with("Split left · Party")),
+            "Page Down steps through every destination in order"
+        );
+        shell.press("pageup");
+        assert!(shell.has_text(|text| text.starts_with("Add tab · Party")));
         shell.press("right");
         shell.capture(&format!("screen-map__01-split__{}", dims(window)));
         shell.press("escape");

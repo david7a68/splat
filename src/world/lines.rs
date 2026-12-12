@@ -224,12 +224,7 @@ fn plain_named(raw: &str, names: &HashMap<String, String>) -> String {
         }
     }
     // A block ID at the end is for links, not for readers.
-    if let Some(at) = output.rfind(" ^")
-        && output[at + 2..]
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-')
-        && output.len() > at + 2
-    {
+    if let Some(at) = crate::note_draft::headings::block_id_start(&output) {
         output.truncate(at);
     }
     output.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -320,7 +315,7 @@ fn line(
     }
     let mut links = Vec::new();
     let mut targets = Vec::new();
-    for (_, embed, target, _) in each_link(raw) {
+    for (_, embed, target) in super::visible_links(raw) {
         let name = target.split('#').next().unwrap_or("").trim();
         let name = name.strip_suffix(".md").unwrap_or(name);
         if !name.is_empty() {

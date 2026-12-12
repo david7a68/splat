@@ -8,7 +8,7 @@ use crate::{
         results::{Ends, Kept, Ticket},
     },
     lookup::ContentIndex,
-    note_editor::comments::Commented,
+    note_editor::comments::{Commented, without_comments},
     sessions::{ActFault, Apply, Draft, Kind, Note, NoteUndo, headings, task_parts, ticked},
     world::{self, FooterAct, Go},
 };
@@ -31,12 +31,6 @@ pub struct Threads {
     by_entry: HashMap<Uuid, Vec<Thread>>,
 }
 
-impl Threads {
-    pub fn on(&self, entry: Uuid) -> &[Thread] {
-        self.by_entry.get(&entry).map_or(&[], Vec::as_slice)
-    }
-}
-
 fn open(body: &str) -> (&'static str, Vec<Thread>) {
     let found = headings(body);
     let heading = carry::threads_heading(body, &found);
@@ -53,7 +47,8 @@ fn open(body: &str) -> (&'static str, Vec<Thread>) {
             if comments.holds(block.lines.start) {
                 return None;
             }
-            let (false, words) = task_parts(line)? else {
+            let visible = without_comments(line);
+            let (false, words) = task_parts(&visible)? else {
                 return None;
             };
             Some(Thread {
@@ -67,9 +62,8 @@ fn open(body: &str) -> (&'static str, Vec<Thread>) {
 }
 
 fn linked(index: &ContentIndex, line: &str) -> Vec<Uuid> {
-    let mut ids = world::each_link(line)
-        .into_iter()
-        .filter_map(|(_, embed, target, _)| {
+    let mut ids = world::visible_links(line)
+        .filter_map(|(_, embed, target)| {
             if embed {
                 return None;
             }
@@ -85,7 +79,11 @@ fn linked(index: &ContentIndex, line: &str) -> Vec<Uuid> {
 }
 
 impl Threads {
-    fn read(note: &Note, source: Uuid, body: &str, index: &ContentIndex) -> Self {
+    pub fn on(&self, entry: Uuid) -> &[Thread] {
+        self.by_entry.get(&entry).map_or(&[], Vec::as_slice)
+    }
+
+    fn read(session: Uuid, label: String, source: Uuid, body: &str, index: &ContentIndex) -> Self {
         let (heading, lines) = open(body);
         let mut by_entry = HashMap::<Uuid, Vec<Thread>>::new();
         for line in lines {
@@ -94,9 +92,9 @@ impl Threads {
             }
         }
         Self {
-            session: note.id,
+            session,
             source,
-            label: note.label(),
+            label,
             heading,
             by_entry,
         }
@@ -114,13 +112,11 @@ impl Edit {
         let mut after = body.to_owned();
         match self {
             Self::Complete(thread) => {
+                // An open task must still have this exact text at the original byte offset.
                 if !lines.contains(thread) {
                     return None;
                 }
                 let at = thread.start..thread.start + thread.line.len();
-                if body.get(at.clone())? != thread.line {
-                    return None;
-                }
                 after.replace_range(at, &ticked(&thread.line, true));
             }
             Self::Add(words) => {
@@ -190,17 +186,11 @@ impl Sessions {
         {
             return Some(view.clone());
         }
-        let note = self.gv_note_of(session)?.clone();
+        let label = self.gv_note_of(session)?.label();
         let body = self.source_words(session, seen)?;
         let root = self.campaign_root()?;
-        let source = world::note_id(
-            &path
-                .strip_prefix(root)
-                .ok()?
-                .to_string_lossy()
-                .replace('\\', "/"),
-        );
-        let view = Arc::new(Threads::read(&note, source, body, index));
+        let source = world::note_id(&world::indexed_path(&root, &path));
+        let view = Arc::new(Threads::read(session, label, source, body, index));
         let owner = self.thread_owner(session)?;
         if self
             .threads

@@ -31,22 +31,10 @@ impl Scene {
     ) -> Option<AnyElement> {
         let key = (index.generation(), revision, at);
         if self.key != Some(key) {
-            let h = crate::sessions::headings(section);
-            let comments = splat_content_ui::note_editor::comments::Commented::of(section);
             let mut targets = BTreeSet::new();
-            for block in h.blocks(section, 0..section.len()) {
-                if matches!(block.kind, crate::sessions::Kind::Code { .. }) {
-                    continue;
-                }
-                for (range, embed, target, _) in
-                    crate::world::each_link(&section[block.lines.clone()])
-                {
-                    if !embed
-                        && !comments.holds(block.lines.start + range.start)
-                        && let Go::Item(target, _) = index.resolve_link(&target, None)
-                    {
-                        targets.insert(target);
-                    }
+            for (_, embed, name) in crate::world::visible_links(section) {
+                if !embed && let Go::Item(target, _) = index.resolve_link(&name, None) {
+                    targets.insert(target);
                 }
             }
             self.cues = targets
