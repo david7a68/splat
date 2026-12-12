@@ -785,7 +785,11 @@ impl Reader {
     /// World's reader and Lookup's show the same rows.
     pub fn value_rows(&self, item: &Item, index: &ContentIndex) -> Vec<ValueRow> {
         let mut rows = Vec::new();
-        for (key, label) in [("creature", "Stat block"), ("in", "Place")] {
+        for (key, label) in [
+            ("creature", "Stat block"),
+            ("in", "Place"),
+            ("home", "Home base"),
+        ] {
             if key == "creature" && !fights(&item.entry) {
                 continue;
             }
@@ -798,7 +802,7 @@ impl Reader {
             let target = if key == "in" {
                 index.place_of(item.entry.id)
             } else {
-                index.world_target(&item.entry, "creature")
+                index.world_target(&item.entry, key)
             };
             if key != "creature" && reader_field(&item.entry, key).is_none_or(Value::is_null) {
                 continue;
@@ -874,6 +878,7 @@ impl Reader {
         [
             ("creature", "Stat block"),
             ("in", "Place"),
+            ("home", "Home base"),
             ("status", "Status"),
         ]
         .into_iter()
@@ -939,6 +944,7 @@ impl Reader {
             key: picker.key,
             label: match picker.key {
                 "in" => "Find a location",
+                "home" => "Find a home base",
                 "part_of" => "Find a group",
                 _ => "Find a stat block",
             },
@@ -1037,7 +1043,9 @@ impl Reader {
             PickAct::Remove(_) => None,
             PickAct::Clear => Some(Chosen::Value(FieldValue::cleared(key))),
             PickAct::Cancel => None,
-            PickAct::CreateLocation(ref name) if key == "in" => new(name, WorldType::LOCATION),
+            PickAct::CreateLocation(ref name) if matches!(key, "in" | "home") => {
+                new(name, WorldType::LOCATION)
+            }
             PickAct::CreateFaction(ref name) if key == "part_of" => {
                 new(name, WorldType::from_words("faction"))
             }

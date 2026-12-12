@@ -2685,7 +2685,7 @@ pub fn redirect_reference(text: &str, old: &Entry, new_id: Uuid) -> Result<Strin
                 }
             }
         } else if key.as_str() == Some("splat_world") {
-            for field in ["creature", "in"] {
+            for field in content::formats::WORLD_REFERENCES {
                 if let Some(value) = updated.get_mut(field) {
                     redirect(value);
                 }

@@ -10,7 +10,7 @@ use super::{SplatRoot, on_words};
 use crate::gui::kit::RowIds as _;
 use crate::gui::{icons, kit, theme};
 use crate::lookup::ContentIndex;
-use crate::world::page::{ListRow, View};
+use crate::world::page::{Layout, ListRow, Scope, View};
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ListAlignment, ListState,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div,
@@ -114,7 +114,7 @@ impl ListRowData {
             if self.terms.is_empty() {
                 return None;
             }
-            let line = index.and_then(|index| index.match_line(self.position, &self.terms))?;
+            let line = index.and_then(|index| index.world_match(self.position, &self.terms))?;
             Some(match self.kept.as_str() {
                 "" => line,
                 kept => format!("{kept} · {line}"),
@@ -128,6 +128,8 @@ impl ListRowData {
 /// What the rows were made from: when it is the same, the rows are too.
 #[derive(Clone, PartialEq, Default)]
 struct Key {
+    branches: u64,
+    layout: Layout,
     generation: u64,
     search: String,
     filter: Filter,
@@ -207,20 +209,25 @@ pub(super) fn render(
     let reveal = root.app.world_page.take_reveal(index);
     let (before, after) = small_rows(root, index);
     let page = &root.app.world_page;
+    let layout = page.layout();
     let key = Key {
+        branches: page.branch_changes(),
+        layout,
         generation: index.generation(),
         search: page.search().to_owned(),
         filter: page.filter(),
         before: before.clone(),
         after: after.clone(),
     };
-    let place =
-        kit::PlaceKey::new("world-list", root.app.campaigns.active_id()).view(&page.search());
+    let place = kit::PlaceKey::new("world-list", root.app.campaigns.active_id())
+        .view(&(layout, page.search()));
     let folds = page.fold_count();
     // A patch of the index changed some notes only (`ContentIndex::changed_since`): with no
     // words and no filter, their rows and the check rows change in place.
     let changed = root.pages.world.list.key.as_ref().and_then(|old| {
-        let only_notes = old.search.trim().is_empty()
+        let only_notes = old.layout == layout
+            && old.branches == key.branches
+            && old.search.trim().is_empty()
             && old.filter.is_empty()
             && old.search == key.search
             && old.filter == key.filter
@@ -309,6 +316,64 @@ pub(super) fn render(
         .filter(|&id| page.row_selected(id))
         .map(|id| id.to_string());
     let keys = keys(rows.len()).start_at(open);
+    let tools = match layout {
+        Layout::Directory(scope) => {
+            let mut bar = kit::wrapping_row().gap(theme::XS);
+            if let Some(scope) = scope {
+                let place = index
+                    .position(scope.place)
+                    .map_or_else(|| "Missing place".into(), |at| index.shown_name(at));
+                bar = bar
+                    .child(kit::secondary_text(place))
+                    .child(
+                        kit::Button::quiet("world-everywhere", "Clear place").on_click(
+                            kit::clicked(cx, |root| {
+                                root.app.world_page.show_list(Layout::Directory(None))
+                            }),
+                        ),
+                    )
+                    .child(
+                        kit::Checkbox::new(
+                            "world-nested",
+                            "Include nested locations",
+                            scope.nested,
+                        )
+                        .on_click(kit::clicked(cx, move |root| {
+                            root.app.world_page.show_list(Layout::Directory(Some(Scope {
+                                nested: !scope.nested,
+                                ..scope
+                            })))
+                        })),
+                    );
+            } else if let Some(place) = page.selected().filter(|&id| index.has_contents(id)) {
+                bar = bar.child(
+                    kit::Button::quiet("world-here", "Only here")
+                        .line_start()
+                        .on_click(kit::clicked(cx, move |root| {
+                            root.app.world_page.show_list(Layout::Directory(Some(Scope {
+                                place,
+                                nested: false,
+                            })))
+                        })),
+                );
+            }
+            bar.into_any_element()
+        }
+        _ => kit::Segmented::new(
+            "world-group",
+            ["Places", "Types"],
+            usize::from(layout == Layout::Types),
+        )
+        .small()
+        .on_select(kit::on_edit(cx, |root, at: &usize| {
+            root.app.world_page.show_list(if *at == 0 {
+                Layout::Places
+            } else {
+                Layout::Types
+            })
+        }))
+        .into_any_element(),
+    };
     kit::v_flex()
         .size_full()
         .child(
@@ -345,7 +410,13 @@ pub(super) fn render(
                     ))
                 }),
         )
-        .child(div().pb(theme::XS).child(filter_bar))
+        .child(
+            kit::wrapping_row()
+                .gap(theme::XS)
+                .pb(theme::XS)
+                .child(filter_bar)
+                .child(tools),
+        )
         .when_some(
             root.app.world_page.widened().map(str::to_owned),
             |column, name| {
@@ -594,14 +665,57 @@ fn row(
             let selected = root.is_some_and(|root| root.app.world_page.row_selected(note.id));
             let unsaved = root.is_some_and(|root| root.app.world_note_unsaved(note.id));
             let index = root.and_then(|root| root.app.lookup.index());
-            note_row(
+            let row = note_row(
                 note,
-                (selected, unsaved),
+                (
+                    selected,
+                    unsaved,
+                    root.is_some_and(|root| {
+                        matches!(root.app.world_page.layout(), Layout::Directory(_))
+                    }),
+                ),
                 index.as_deref(),
                 press(entity, keys, at),
                 keys.listed(),
-            )
-            .into_any_element()
+            );
+            let indent = theme::L * note.depth.min(6) as f32;
+            let tree = root.is_some_and(|root| root.app.world_page.tree_shown());
+            if let Some(root) = root
+                && tree
+                && let Some(index) = index.as_deref()
+                && index.has_contents(note.id)
+                && !index.in_place_loop(note.id)
+            {
+                let open = root.app.world_page.place_open(note.id);
+                let id = note.id;
+                let target = entity.clone();
+                let action = if open { "Collapse" } else { "Expand" };
+                let fold = kit::FoldHeading::new(
+                    ("world-branch", id.as_u128() as u64),
+                    format!("{action} {}", note.name),
+                    open,
+                )
+                .on_toggle(move |open, _, cx| {
+                    let _ = target.update(cx, |root, cx| {
+                        root.app.world_page.set_place_open(id, *open);
+                        cx.notify();
+                    });
+                });
+                return kit::h_flex()
+                    .items_center()
+                    .pl(indent)
+                    .child(div().w(theme::MIN_TARGET).flex_none().child(fold))
+                    .child(div().min_w_0().flex_1().child(row))
+                    .into_any_element();
+            }
+            div()
+                .pl(if tree && note.depth > 0 {
+                    indent + theme::MIN_TARGET
+                } else {
+                    indent
+                })
+                .child(row)
+                .into_any_element()
         }
         Flat::BrokenHeading(count) => {
             kit::group_heading("Cannot be read", *count, false).into_any_element()
@@ -691,7 +805,7 @@ fn heading(
 /// with no second line is one `Read` row tall. Each level of depth sets it in by `S`.
 fn note_row(
     note: &ListRowData,
-    (selected, unsaved): (bool, bool),
+    (selected, unsaved, directory): (bool, bool, bool),
     index: Option<&ContentIndex>,
     press: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
     listed: kit::Listed,
@@ -715,19 +829,48 @@ fn note_row(
         .selected(selected)
         .unsaved(unsaved)
         .on_click(press);
-    let row = match second {
-        None => row.height(theme::Density::Read.row()).child(title),
-        Some(second) => row.height(px(40.0)).child(
+    let row = if let Some(index) = index.filter(|_| directory) {
+        let item = &index.items[note.position];
+        let kind = if item.is_world_note() {
+            "Note".to_owned()
+        } else {
+            crate::world::type_label(&crate::world::world_type(&item.entry))
+        };
+        let place = index
+            .place_of(id)
+            .map_or_else(|| "Unplaced".into(), |at| index.shown_name(at));
+        let detail = second
+            .filter(|_| !note.terms.is_empty() || !note.kept.is_empty())
+            .unwrap_or_else(|| item.summary().to_owned());
+        row.grows().child(
             kit::v_flex()
                 .min_w_0()
                 .flex_1()
+                .py(theme::XS)
                 .child(title)
-                .child(marked_line(&second, &note.terms)),
-        ),
+                .child(kit::text::one_line(
+                    theme::Type::Small,
+                    c.muted,
+                    format!("{place} · {kind}"),
+                ))
+                .when(!detail.is_empty(), |row| {
+                    row.child(marked_line(&detail, &note.terms))
+                }),
+        )
+    } else {
+        match second {
+            None => row.height(theme::Density::Read.row()).child(title),
+            Some(second) => row.height(px(40.0)).child(
+                kit::v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .child(title)
+                    .child(marked_line(&second, &note.terms)),
+            ),
+        }
     };
     div()
         .id(("world-note-place", id.as_u128() as u64))
-        .pl(theme::S * note.depth as f32)
         .tooltip(kit::tooltip::tip(SharedString::from(note.path.clone())))
         .child(row)
 }

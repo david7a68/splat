@@ -647,6 +647,7 @@ pub struct ContentIndex {
     members: imbl::HashMap<Uuid, Vec<usize>>,
     /// The world entries whose place (`In`) is each entry, in World order.
     inside: imbl::HashMap<Uuid, Vec<usize>>,
+    residents: imbl::HashMap<Uuid, Vec<usize>>,
     /// The dated entries that concern each entry, oldest first.
     history: imbl::HashMap<Uuid, Vec<usize>>,
     /// World entries whose `In` chain leads back to themselves, each with its loop (in
@@ -1065,6 +1066,12 @@ fn note_words(item: &Item, add: &mut dyn FnMut(&str)) {
     add(item.lower_body.as_str());
 }
 
+/// Directory paths are searchable only in World. Keep Lookup ranking unchanged.
+fn world_words(item: &Item, add: &mut dyn FnMut(&str)) {
+    note_words(item, add);
+    add(&item.entry.path.to_lowercase());
+}
+
 /// The words a file's rename finds a linking note by (`linking_candidates`): a campaign file's
 /// body and each key and value of its properties, in lower case. A load (`index_words`) and a
 /// patch (`world_note_changed`) both read them here.
@@ -1139,7 +1146,7 @@ fn identity(
 ) -> (
     (Uuid, &str, &str, &str, Option<&String>, Vec<&str>),
     (
-        Option<&serde_yaml_ng::Value>,
+        [Option<&serde_yaml_ng::Value>; 2],
         Vec<&serde_yaml_ng::Value>,
         world::WorldType,
         &str,
@@ -1164,7 +1171,7 @@ fn identity(
             world::aliases(&item.entry),
         ),
         (
-            world("in"),
+            [world("in"), world("home")],
             world::part_of(&item.entry),
             world::world_type(&item.entry),
             item.lower.as_str(),
@@ -1779,6 +1786,13 @@ impl ContentIndex {
             }
         }
         for &at in index.world.iter() {
+            if let Some(home) = index.world_target(&index.items[at].entry, "home") {
+                index
+                    .residents
+                    .entry(index.items[home].entry.id)
+                    .or_default()
+                    .push(at);
+            }
             let groups = index.find_groups(&index.items[at].entry);
             for group in groups.iter().filter_map(|(_, group)| *group) {
                 if group != at {
@@ -1825,7 +1839,7 @@ impl ContentIndex {
             matching::WordIndex::new(items.len(), |at, add| link_texts(&items[at], add));
         let world = &self.world;
         self.world_words =
-            matching::WordIndex::new(world.len(), |doc, add| note_words(&items[world[doc]], add));
+            matching::WordIndex::new(world.len(), |doc, add| world_words(&items[world[doc]], add));
         self.world_facets = world
             .iter()
             .map(|&at| world::facets(&items[at].entry))
@@ -2024,6 +2038,7 @@ impl ContentIndex {
             groups,
             members,
             inside,
+            residents,
             history,
             place_loop,
             place_loops,
@@ -2081,6 +2096,7 @@ impl ContentIndex {
             groups: groups.clone(),
             members: members.clone(),
             inside: inside.clone(),
+            residents: residents.clone(),
             history: history.clone(),
             place_loop: place_loop.clone(),
             place_loops: place_loops.clone(),
@@ -2315,8 +2331,8 @@ impl ContentIndex {
         }
         self.world_words.apply(
             doc,
-            |add| note_words(&old, add),
-            |add| note_words(&item, add),
+            |add| world_words(&old, add),
+            |add| world_words(&item, add),
         );
         self.link_words.apply(
             at,
@@ -2586,6 +2602,10 @@ impl ContentIndex {
         self.world_value_target(entry.fields.get("splat_world")?.get(key)?)
     }
 
+    pub fn residents(&self, id: Uuid) -> &[usize] {
+        self.residents.get(&id).map_or(&[], Vec::as_slice)
+    }
+
     /// What this entry is part of: each group's name as written, and the group when found.
     pub(crate) fn groups_of(&self, entry: &Entry) -> &[(String, Option<usize>)] {
         self.groups.get(&entry.id).map_or(&[], Vec::as_slice)
@@ -2622,6 +2642,7 @@ impl ContentIndex {
             .mentions_of(id)
             .into_iter()
             .chain(self.members(id).iter().copied())
+            .chain(self.residents(id).iter().copied())
             .chain(self.inside(&self.items[here].entry))
             .filter(|&at| world::when(&self.items[at].entry).is_some())
             .collect();
@@ -2787,7 +2808,7 @@ impl ContentIndex {
         item.properties.as_ref()
     }
 
-    pub(crate) fn shown_name(&self, at: usize) -> String {
+    pub fn shown_name(&self, at: usize) -> String {
         #[cfg(any(test, feature = "test-support"))]
         SHOWN_NAMES.with(|count| count.set(count.get() + 1));
         let entry = &self.items[at].entry;
@@ -2806,7 +2827,7 @@ impl ContentIndex {
     }
 
     /// Whether this world entry's `In` chain leads back to it.
-    pub(crate) fn in_place_loop(&self, id: Uuid) -> bool {
+    pub fn in_place_loop(&self, id: Uuid) -> bool {
         self.place_loop.contains_key(&id)
     }
 
@@ -3441,6 +3462,27 @@ impl ContentIndex {
         }
     }
 
+    /// Why World found a note. A title needs no explanation and hidden markup stays hidden.
+    pub fn world_match(&self, position: usize, terms: &[String]) -> Option<String> {
+        let item = &self.items[position];
+        let matches = |words: &str| {
+            let lower = words.to_lowercase();
+            terms.iter().all(|term| lower.contains(term))
+        };
+        if !matches(&item.entry.name) {
+            if let Some(alias) = world::aliases(&item.entry)
+                .into_iter()
+                .find(|alias| matches(alias))
+            {
+                return Some(format!("Alias · {alias}"));
+            }
+            if matches(&item.entry.path) {
+                return Some(format!("File · {}", item.entry.path));
+            }
+        }
+        self.match_line(position, terms)
+    }
+
     /// The World filter's choices: each fact's values among the World notes, with how many
     /// have each, counted once for this index and shared with the open menu.
     pub fn world_choices(&self) -> Arc<creature_filter::Choices> {
@@ -3459,7 +3501,10 @@ impl ContentIndex {
         for doc in docs {
             let at = self.world[doc];
             let item = &self.items[at];
-            if !item.lower.contains(search) && !item.lower_body.as_str().contains(search) {
+            if !item.lower.contains(search)
+                && !item.lower_body.as_str().contains(search)
+                && !item.entry.path.to_lowercase().contains(search)
+            {
                 continue;
             }
             if !filter.matches(&self.world_facets[doc]) {
@@ -3514,35 +3559,47 @@ impl ContentIndex {
         self.world_facets.get(doc)
     }
 
-    fn location_tree(&self, locations: &[usize]) -> Vec<(usize, usize)> {
-        fn walk(
-            children: &BTreeMap<Option<usize>, Vec<usize>>,
-            parent: Option<usize>,
-            depth: usize,
-            rows: &mut Vec<(usize, usize)>,
-        ) {
-            for &at in children.get(&parent).into_iter().flatten() {
-                rows.push((at, depth));
-                walk(children, Some(at), depth + 1, rows);
-            }
-        }
+    /// Walk iteratively so a long chain cannot exhaust the stack. A cyclic place is a
+    /// root in the outline only. Its stored parent and its repair stay visible.
+    pub fn location_tree(&self, locations: &[usize]) -> Vec<(usize, usize)> {
         let present: HashSet<usize> = locations.iter().copied().collect();
-        let mut children: BTreeMap<Option<usize>, Vec<usize>> = BTreeMap::new();
+        let mut children = BTreeMap::<Option<usize>, Vec<usize>>::new();
         for &at in locations {
-            let parent = self.parent(at).filter(|parent| present.contains(parent));
+            let parent = self.parent(at).filter(|parent| {
+                present.contains(parent) && !self.in_place_loop(self.items[at].entry.id)
+            });
             children.entry(parent).or_default().push(at);
         }
-        let mut rows = Vec::new();
-        walk(&children, None, 0, &mut rows);
-        // A loop has no root. It still shows, flat, and the index reports it.
-        let seen: HashSet<usize> = rows.iter().map(|&(at, _)| at).collect();
-        rows.extend(
-            locations
-                .iter()
-                .filter(|at| !seen.contains(at))
-                .map(|&at| (at, 0)),
-        );
+        let mut rows = Vec::with_capacity(locations.len());
+        let mut stack = vec![(None, 0)];
+        while let Some((parent, depth)) = stack.pop() {
+            if let Some(at) = parent {
+                rows.push((at, depth - 1));
+            }
+            if let Some(group) = children.remove(&parent) {
+                stack.extend(group.into_iter().rev().map(|at| (Some(at), depth + 1)));
+            }
+        }
         rows
+    }
+
+    pub fn has_contents(&self, id: Uuid) -> bool {
+        self.inside.contains_key(&id)
+    }
+
+    /// Direct contents or the subtree. Visit each entry once even for a loop.
+    pub fn contents(&self, place: Uuid, nested: bool) -> HashSet<usize> {
+        let mut found = HashSet::new();
+        let mut stack = vec![place];
+        while let Some(id) = stack.pop() {
+            for &at in self.inside.get(&id).into_iter().flatten() {
+                let child = self.items[at].entry.id;
+                if child != place && found.insert(at) && nested {
+                    stack.push(child);
+                }
+            }
+        }
+        found
     }
 
     /// The note a result opens, and the heading to show, for a heading's result.
@@ -5640,6 +5697,7 @@ mod tests {
             groups,
             members,
             inside,
+            residents,
             history,
             place_loop,
             place_loops,
@@ -5744,6 +5802,7 @@ mod tests {
             ("groups", sorted(groups.iter())),
             ("members", sorted(members.iter())),
             ("inside", sorted(inside.iter())),
+            ("residents", sorted(residents.iter())),
             ("history", sorted(history.iter())),
             (
                 "place_loop",

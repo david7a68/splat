@@ -775,7 +775,7 @@ package, Register a copy; the Library's New entry):
   while the pointer presses, holds or releases in that column. The DM's own wheel is never pulled back. A
   block taller than the view is never pulled to its top by a click.
 - Room that an act will fill is kept before the act (ruling R30). While a field whose act writes a Log
-  line is open (Status, Place, Part of), the body keeps room under the note for one new Log entry
+  line is open (Status, Place, Home base, Part of), the body keeps room under the note for one new Log entry
   (`L`, a Log heading, `S` and two prose lines), plus `S` and two `Read` controls for a result line and
   its Undo. When the keyboard comes to the field, the field, that room and the growth come into view
   above the footer together. So nothing moves at the act.
@@ -2186,6 +2186,25 @@ until the next note or plan edit.
 
 ## World
 
+World starts in **Outline**. **Places** nests entries under their current place and keeps unplaced
+entries under their type or folder. **Types** groups entries by kind. **Directory** shows summaries,
+types and immediate places in a wider list. **Only here** filters to the selected place.
+**Include nested locations** includes its descendants. Search gives the matching alias, file path or
+line of prose. Both lists use the same filters and virtual rows.
+
+The reader keeps the note in the centre. **Connections** sits to its right when there is room and
+follows the note in Directory or a narrow window. The DM can hide it. Here, Residents, Members,
+History and From other notes have separate sources. Recent play links to the session or Log that
+holds each line. Open threads belongs to the played session. A tick or addition has one Undo on
+that session, available on each linked entry until the session note changes. **Back** (Alt+Left)
+returns to the previous note or list of questions with its search and filters.
+
+**Open questions** shows the source of each task. The DM can tick the box or choose **Answer**,
+write a decision and save it on that task. Each action has its own Undo. **Resolved** shows checked tasks.
+**Add to Log** accepts the DM's own account of a discovery and links it to the session in play.
+New typed entries, including generated NPCs, show the suggested place and **Clear place**.
+A held NPC keeps that choice. A plain note has no suggestion.
+
 The header's New menu lists `Note…`, `NPC…`, `Location…` and `Generate NPC`. `…` marks each choice that asks for a
 name before it creates anything; Generate NPC makes its card at once, so it has no mark.
 
@@ -2268,10 +2287,10 @@ group, a group moved or deleted on save, a removed encounter (`Removed encounter
 edit form and in a reader with no file line (ruling M23: round 9's quiet link and round 20's link at the words give way
 to the typed repair).
 
-Set values show labelled rows: Stat block, Place, Part of and Status. An NPC also shows its empty Stat block row. Status shows once (`ReaderStatus`): when the reader draws a campaign entry's Status row, World's and Lookup's kind line has no status (`NPC · Campaign`); an entry with no Status row (a package entry, a built-in creature) keeps its status on the kind line. Lookup shows a campaign entry's value rows (Stat block, Place, Part of and Status) with their Change, from the one function that draws World's (`Reader::relationships`), so a value in a given state has the same row and the same act in both readers: the DM changes a value where the entry is read, with the same write, Log line and Undo in Lookup's footer. A Part of list that was not read keeps its `not read` row and its blocked Change in both. `Change` puts the keyboard in the field with its words selected, in both readers. While a field whose act writes a Log line is open (Status, Place, Part of), the body keeps the room for the new entry under it (`pane::keep_room(ui, Room::LogEntry)`); Status names that room and the room its result and Undo will take in the footer with its field (`reveal_with_focus_and_growth`), so the act moves nothing (Widgets: Body room). A compact reader has no file line: while a duplicate-note repair message shows, its kind line drops the fault and names the open file instead (`NPC · Campaign · NPCs/Rook Ambry copy.md`). The result rows keep the fault. Use a fixed label column, aligned
+Set values show labelled rows: Stat block, Place, Home base, Part of and Status. An NPC also shows its empty Stat block row. Status shows once (`ReaderStatus`): when the reader draws a campaign entry's Status row, World's and Lookup's kind line has no status (`NPC · Campaign`); an entry with no Status row (a package entry, a built-in creature) keeps its status on the kind line. Lookup shows a campaign entry's value rows (Stat block, Place, Home base, Part of and Status) with their Change, from the one function that draws World's (`Reader::relationships`), so a value in a given state has the same row and the same act in both readers: the DM changes a value where the entry is read, with the same write, Log line and Undo in Lookup's footer. A Part of list that was not read keeps its `not read` row and its blocked Change in both. `Change` puts the keyboard in the field with its words selected, in both readers. While a field whose act writes a Log line is open (Status, Place, Home base, Part of), the body keeps the room for the new entry under it (`pane::keep_room(ui, Room::LogEntry)`); Status names that room and the room its result and Undo will take in the footer with its field (`reveal_with_focus_and_growth`), so the act moves nothing (Widgets: Body room). A compact reader has no file line: while a duplicate-note repair message shows, its kind line drops the fault and names the open file instead (`NPC · Campaign · NPCs/Rook Ambry copy.md`). The result rows keep the fault. Use a fixed label column, aligned
 values and a 32 px pitch. Change uses one column at the widest visible value in the block plus an `L`
 gap, capped at the value measure. Values wrap within their column, with Change level with the value's first line (a missing link's name line, not
-`Not found` below it). Read mode hides empty relationship and status values. An NPC keeps its empty Stat block row and Change action, in World's reader and in Lookup's, so assigning its first stat block still takes three interactions from the reader. This row says `not set`. A set value is `Body` in the text colour, as a set link is, so a value and its absence differ at a glance; only `not set` (muted) and `not read` (warning) stay `Small`. The edit form draws its values the same way, groups included. Edit on the title line opens all fields, including empty ones. A typed page with no set values shows its prose directly, except for this NPC Stat block row: with no row, the value block adds no gap, so the prose starts as far below the file line as a plain note's does. Missing links retain names and keep `Not found` on one line beside a label column. A missing link's icon and name
+`Not found` below it). Read mode hides empty relationship and status values. On an editable entry, quiet actions let the DM set a missing Place or Home base. An NPC keeps its empty Stat block row and Change action, in World's reader and in Lookup's, so assigning its first stat block still takes three interactions from the reader. This row says `not set`. A set value is `Body` in the text colour, as a set link is, so a value and its absence differ at a glance; only `not set` (muted) and `not read` (warning) stay `Small`. The edit form draws its values the same way, groups included. Edit on the title line opens all fields, including empty ones. On an entry with no set values the first place actions follow the file line or the NPC's Stat block row. Missing links retain names and keep `Not found` on one line beside a label column. A missing link's icon and name
 are in `Body` in the warning tone, as large as a set link; only ` · Not found` is `Small`. In a narrow pane (Lookup beside World), each label stands
 above its value with an `S` gap above the label. The value then keeps the label column's room, and only Change and its
 `L` gap come off its width; there a missing link's name keeps its line, wrapping by whole words only when it must, and

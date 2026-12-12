@@ -32,8 +32,8 @@ pub(crate) struct Place {
 enum Item {
     /// The page itself: no item of its own, or none open.
     Page,
-    /// A World note.
-    World(Uuid),
+    /// A World note or a list of checks, with its search and filters.
+    World(Box<crate::world::page::Place>),
     /// A session's note.
     Session(Uuid),
     /// A saved encounter in the editor.
@@ -52,8 +52,8 @@ impl Item {
         match (self, other) {
             (Self::Page, Self::Page) => true,
             (Self::Page, _) | (_, Self::Page) => page != Page::Encounters,
-            (Self::World(a), Self::World(b))
-            | (Self::Session(a), Self::Session(b))
+            (Self::World(a), Self::World(b)) => a.is(b),
+            (Self::Session(a), Self::Session(b))
             | (Self::Encounter(a), Self::Encounter(b))
             | (Self::Run(a), Self::Run(b)) => a == b,
             (Self::Library(a), Self::Library(b)) => a.is(b),
@@ -135,6 +135,16 @@ impl Places {
             .find(|place| live.has(place) && !self.is_here(place))
     }
 
+    /// The World button follows the window trail only as far as another World visit.
+    /// Do not ask other pages to check their items on each frame.
+    pub(crate) fn world_back(&self, app: &Splat) -> bool {
+        let live = Live::new(app);
+        self.trail
+            .ahead(Step::Back)
+            .take_while(|place| place.page == Page::World)
+            .any(|place| live.has(place) && !self.is_here(place))
+    }
+
     /// Whether the window shows `place` now, so a step passes it: what is shown holds it.
     fn is_here(&self, place: &Place) -> bool {
         self.here.as_ref().is_some_and(|here| here.holds(place))
@@ -191,10 +201,11 @@ impl<'a> Live<'a> {
         place.campaign == self.campaign
             && match &place.item {
                 Item::Page => place.page != Page::Run || app.encounters.has_run(),
-                Item::World(id) => app
-                    .lookup
-                    .index()
-                    .is_none_or(|index| index.position(*id).is_some()),
+                Item::World(at) => at.note.is_none_or(|id| {
+                    app.lookup
+                        .index()
+                        .is_none_or(|index| index.position(id).is_some())
+                }),
                 Item::Session(id) => self
                     .sessions
                     .get_or_init(|| app.sessions.gv_notes().iter().map(|note| note.id).collect())
@@ -210,7 +221,7 @@ impl Splat {
     /// What `page` has open now.
     fn item_on(&self, page: Page) -> Item {
         let item = match page {
-            Page::World => self.world_page.selected().map(Item::World),
+            Page::World => self.world_page.place().map(Box::new).map(Item::World),
             Page::Sessions => self.sessions.selected().map(Item::Session),
             Page::Encounters => self.encounters.open_encounter().map(Item::Encounter),
             Page::Run => self.encounters.run().map(|run| Item::Run(run.id())),
@@ -246,6 +257,7 @@ impl Splat {
             && place.campaign == self.campaigns.active_id()
             && self.settled()
             && match &place.item {
+                Item::World(at) => self.world_page.shows(at),
                 Item::Library(at) => self.library.shows(at),
                 Item::Page if self.page == Page::Library => self.library.selected().is_none(),
                 item => self.page != Page::Library && *item == self.item_on(self.page),
@@ -269,9 +281,9 @@ impl Splat {
                 },
                 _ => true,
             },
-            Item::World(id) => {
+            Item::World(at) => {
                 if let Some(campaign) = self.campaigns.active_campaign() {
-                    self.world_page.reveal(campaign.id, *id);
+                    self.world_page.open_place(campaign.id, at);
                 }
                 true
             }

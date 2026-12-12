@@ -393,6 +393,7 @@ macro_rules! sentence {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verb {
     Add,
+    Answer,
     /// `Undo carry over`, `Carried over …`.
     CarryOver,
     Change,
@@ -456,6 +457,7 @@ impl Verb {
             Self::Restore => ("restore", "Restored", None),
             Self::Roll => ("roll", "Rolled", None),
             Self::Separate => ("separate", "Separated", None),
+            Self::Answer => ("answer", "Answered", None),
             Self::Tick => ("tick", "Ticked", None),
             Self::Unregister => ("unregister", "Unregistered", None),
             Self::Use => ("use", "Used", None),

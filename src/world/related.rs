@@ -48,6 +48,7 @@ fn source_name(index: &ContentIndex, item: &Item, source: usize) -> String {
 }
 
 /// One page in a related list, as data: its place, name and what it is.
+#[derive(Clone)]
 pub struct PageFacts {
     pub position: usize,
     pub name: String,
@@ -55,6 +56,7 @@ pub struct PageFacts {
 }
 
 /// A line from another page: its label, its words and the heading it opens at.
+#[derive(Clone)]
 pub struct LineFacts {
     pub label: String,
     pub text: String,
@@ -63,6 +65,7 @@ pub struct LineFacts {
 
 /// One kind of page under From other notes: its title, its count of lines, whether it starts
 /// open, and each page with its lines and the count left out.
+#[derive(Clone)]
 pub struct FromGroup {
     pub title: String,
     pub count: usize,
@@ -70,10 +73,24 @@ pub struct FromGroup {
     pub pages: Vec<(usize, String, Vec<LineFacts>, usize)>,
 }
 
+/// Evidence from play. The line and the note it belongs to travel together, even
+/// when it names several people. The session number comes from the session's own label.
+#[derive(Clone)]
+pub struct PlayedLine {
+    pub source: usize,
+    pub name: String,
+    pub words: String,
+    pub heading: Option<String>,
+    line: usize,
+    number: u32,
+}
+
 /// What the reader shows of related notes, as data.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct RelatedFacts {
+    pub recent: Vec<PlayedLine>,
     pub here: Vec<PageFacts>,
+    pub residents: Vec<PageFacts>,
     /// Members by kind; the kind's title only when there are several kinds.
     pub members: Vec<(Option<String>, Vec<PageFacts>)>,
     pub history: Vec<(Option<String>, PageFacts)>,
@@ -98,8 +115,25 @@ fn page_facts(index: &ContentIndex, position: usize) -> PageFacts {
 pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
     let mut facts = RelatedFacts::default();
     let here = index.inside(&item.entry);
-    let mut listed = here.clone();
+    let mut listed: std::collections::HashSet<_> = here.iter().copied().collect();
     facts.here = here.iter().map(|&at| page_facts(index, at)).collect();
+    let residents = index.residents(item.entry.id);
+    listed.extend(residents);
+    facts.residents = residents
+        .iter()
+        .map(|&at| {
+            let mut page = page_facts(index, at);
+            let entry = &index.items[at].entry;
+            let place = index.place_of(entry.id);
+            if place.is_none_or(|at| index.items[at].entry.id != item.entry.id) {
+                page.detail = place.map_or_else(
+                    || "Place unknown".into(),
+                    |at| format!("Now at {}", index.shown_name(at)),
+                );
+            }
+            page
+        })
+        .collect();
     let members = index.members(item.entry.id);
     listed.extend(members);
     let mut groups: BTreeMap<(u8, String), Vec<usize>> = BTreeMap::new();
@@ -125,6 +159,8 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
         .iter()
         .map(|&at| (date_words(&index.items[at].entry), page_facts(index, at)))
         .collect();
+    facts.recent = recent_play(item, index);
+    listed.extend(facts.recent.iter().map(|line| line.source));
     let mentions = index.lines_about(item.entry.id);
     if mentions.is_empty() {
         return facts;
@@ -139,8 +175,18 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
         let summary = index.items[source].summary();
         let lines: Vec<&Line> = page
             .iter()
-            .filter_map(|&Mention { line, .. }| Some(&index.items[source].lines[line?]))
+            .filter_map(|&Mention { line, .. }| {
+                let line = line?;
+                (!facts
+                    .recent
+                    .iter()
+                    .any(|shown| shown.source == source && shown.line == line))
+                .then(|| &index.items[source].lines[line])
+            })
             .filter(|line| !line.bare)
+            .filter(|line| {
+                line.task.is_none() || index.items[source].note_role() != Some(Role::Session)
+            })
             .filter(|line| !(said && line.label.is_none() && line.text == summary))
             .collect();
         if lines.is_empty() {
@@ -192,4 +238,61 @@ pub fn related_facts(item: &Item, index: &ContentIndex) -> RelatedFacts {
         })
         .collect();
     facts
+}
+
+/// Session lines about this entry, and its own and other entries’ Log lines.
+/// A past task is never an active thread. Keep that decision with the session reader.
+pub fn recent_play(item: &Item, index: &ContentIndex) -> Vec<PlayedLine> {
+    let mut recent = Vec::new();
+    let mut add = |source: usize, at: usize| {
+        let from = &index.items[source];
+        let line = &from.lines[at];
+        let session = from.note_role() == Some(Role::Session);
+        if line.bare || line.task.is_some() || !(session || line.in_log()) {
+            return;
+        }
+        let name = if item.entry.id == from.entry.id {
+            format!("{} · Log", index.name_of(from))
+        } else {
+            source_name(index, item, source)
+        };
+        let label = if session {
+            Some(index.name_of(from))
+        } else {
+            line.links()
+                .iter()
+                .find_map(|link| index.session_names().get(link).map(String::as_str))
+        };
+        let number = label
+            .and_then(|label| label.strip_prefix("Session "))
+            .and_then(|number| number.split(':').next()?.parse().ok())
+            .unwrap_or(0);
+        recent.push(PlayedLine {
+            source,
+            line: at,
+            name,
+            number,
+            words: line.words(),
+            heading: line.heading.clone(),
+        });
+    };
+    if let Some(at) = index.position(item.entry.id) {
+        for (line, _) in item
+            .lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.in_log())
+        {
+            add(at, line);
+        }
+    }
+    for mention in index.lines_about(item.entry.id) {
+        if let Some(line) = mention.line {
+            add(mention.source, line);
+        }
+    }
+    recent.reverse();
+    recent.sort_by_key(|line| std::cmp::Reverse(line.number));
+    recent.truncate(8);
+    recent
 }

@@ -217,6 +217,12 @@ A Lookup action that rolls a name and three attributes (look, manner, want) from
 **Location**:
 A world entry for a place. Locations can be inside other locations.
 
+**Place**:
+Where an entry is now. **Here** lists the entries directly in that place.
+
+**Home base**:
+Where an entry is based. **Residents** includes entries that are away. Moving an entry leaves its home base in place.
+
 **Line**:
 One list item, one paragraph or one table row of a note. A line that links to a page or names it is a fact about that page, and Splat shows it there.
 _Avoid_: Mention, backlink.
@@ -237,7 +243,14 @@ their own words, with `Add to Log`.
 _Avoid_: Ledger, which is the history of trackers.
 
 **Open question**:
-An unticked task line in a world note: a fact the DM has not decided.
+An unticked task line in a world note about a fact the DM has yet to decide. An answer stays on that line.
+
+**Open thread**:
+An unchecked task in the session's Open threads or Next time section. A link names a subject of the task.
+Carry over brings unfinished threads to the next session. Each session keeps its own copy.
+
+**Recent play**:
+Lines about a subject in session notes and World Logs. A line names its source. A link alone says nothing about who heard it.
 
 **House rule note**:
 A rule entry with `implementation: splat:house_rules` whose `splat_members` hold trackers and day marks. It counts nothing until

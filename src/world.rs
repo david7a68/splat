@@ -1386,6 +1386,7 @@ pub fn create_entry(campaign: &Campaign, name: &str, kind: &WorldType) -> Result
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LinkProblem {
     PlaceNotFound,
+    HomeNotFound,
     /// The place link matches this many notes, and waits for the DM to choose one.
     PlaceMatches(usize),
     StatBlockNotFound,
@@ -1397,6 +1398,7 @@ pub enum LinkProblem {
 impl std::fmt::Display for LinkProblem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::HomeNotFound => f.write_str("Home base not found"),
             Self::PlaceNotFound => f.write_str("Place not found"),
             Self::PlaceMatches(count) => write!(f, "Place has {count} matches"),
             Self::StatBlockNotFound => f.write_str("Stat block not found"),
@@ -1586,6 +1588,11 @@ pub fn broken_links(item: &Item, index: &ContentIndex) -> Vec<LinkProblem> {
             0 => LinkProblem::PlaceNotFound,
             count => LinkProblem::PlaceMatches(count),
         });
+    }
+    if reader_field(&item.entry, "home").is_some()
+        && index.world_target(&item.entry, "home").is_none()
+    {
+        problems.push(LinkProblem::HomeNotFound);
     }
     if index.in_place_loop(item.entry.id) {
         problems.push(LinkProblem::PlaceLoop);
@@ -1800,9 +1807,46 @@ pub fn planned_entry(campaign: &Campaign, name: &str, kind: &WorldType) -> Resul
     Ok(relative)
 }
 
-/// The new entry's identity, its path in the campaign and the bytes written.
+/// The proposed parent belongs to the creation form (or the held card), never to the selection.
+#[derive(Clone, Debug)]
+pub struct SuggestedPlace {
+    pub name: String,
+    link: Value,
+}
+
+impl SuggestedPlace {
+    pub fn of(index: &ContentIndex, id: Uuid) -> Option<Self> {
+        let at = index.position(id)?;
+        let entry = &index.items[at].entry;
+        let place = if world_type(entry) == WorldType::LOCATION {
+            at
+        } else {
+            index.place_of(id)?
+        };
+        let item = &index.items[place];
+        if !edit::editable(item, index) || index.in_place_loop(item.entry.id) {
+            return None;
+        }
+        let link = stored_link(&item.entry);
+        (index.world_value_target(&link) == Some(place)).then(|| Self {
+            name: index.shown_name(place),
+            link,
+        })
+    }
+}
+
 fn create_at(
     campaign: &Campaign,
+    name: &str,
+    kind: &WorldType,
+    details: &str,
+) -> Result<MadeNote, String> {
+    create_placed(campaign, None, name, kind, details)
+}
+
+pub fn create_placed(
+    campaign: &Campaign,
+    place: Option<&SuggestedPlace>,
     name: &str,
     kind: &WorldType,
     details: &str,
@@ -1815,7 +1859,11 @@ fn create_at(
     let mut text = if kind.is_none() {
         new_body(name)
     } else {
-        typed_text(campaign, id, name, kind)?
+        let text = typed_text(campaign, id, name, kind)?;
+        match place {
+            Some(place) => fields::patch(&text, "in", place.link.clone())?,
+            None => text,
+        }
     };
     if !details.is_empty() {
         text.push('\n');
@@ -2009,6 +2057,7 @@ fn set_world_field(
 fn log_words(index: &ContentIndex, key: &str, before: Option<&Value>, after: &Value) -> String {
     let label = match key {
         "in" => "Place",
+        "home" => "Home base",
         "part_of" => "Part of",
         _ => "Status",
     };
@@ -2072,7 +2121,7 @@ fn set_value(
         });
     }
     let mut after = fields::patch(text, key, stored)?;
-    if let Some(stamp) = stamp.filter(|_| matches!(key, "in" | "part_of" | "status")) {
+    if let Some(stamp) = stamp.filter(|_| matches!(key, "in" | "home" | "part_of" | "status")) {
         let words = log_words(index, key, before.as_ref(), shown);
         after = lines::add_log(&after, &format!("{stamp}: {words}"));
     }
@@ -2216,6 +2265,7 @@ pub struct Change {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ChangeKind {
     Place,
+    Home,
     PartOf,
     StatBlock,
     Status,
@@ -2234,6 +2284,7 @@ impl ChangeKind {
     fn of_key(key: &str) -> Self {
         match key {
             "in" => Self::Place,
+            "home" => Self::Home,
             "part_of" => Self::PartOf,
             "status" => Self::Status,
             _ => Self::StatBlock,
@@ -2247,6 +2298,7 @@ impl ChangeKind {
     /// (`Undo separate Rook copy.md`, FG5). `note` is the note's name, `file` its file's.
     fn undo_step(self, note: &str, file: &str) -> UndoStep {
         match self {
+            Self::Home => UndoStep::of(Verb::Change, "Home base"),
             Self::Place => UndoStep::of(Verb::Change, "Place"),
             Self::PartOf => UndoStep::of(Verb::Change, "Part of"),
             Self::Status => UndoStep::of(Verb::Change, "Status"),
@@ -3517,6 +3569,7 @@ pub enum FooterAct {
     TextDiscard(Uuid),
     /// `Undo tick` of an open question: the World page's ticks.
     Untick,
+    UndoThread,
     /// `Edit in Obsidian` of the file the error names.
     OpenEditor(std::path::PathBuf),
 }
@@ -4100,6 +4153,7 @@ impl Reader {
         };
         let label = match key {
             "in" => "Place",
+            "home" => "Home base",
             "part_of" => "Part of",
             "status" => "Status",
             _ => "Stat block",
@@ -5094,16 +5148,17 @@ mod tests {
         ] {
             for (key, warning) in [
                 ("in", LinkProblem::PlaceNotFound),
+                ("home", LinkProblem::HomeNotFound),
                 ("creature", LinkProblem::StatBlockNotFound),
             ] {
                 let dir = tempfile::tempdir().unwrap();
                 let campaign = sample_campaign(dir.path());
                 let id = create_entry(&campaign, "Rook", &WorldType::NPC).unwrap();
                 let path = dir.path().join("NPCs/Rook.md");
-                let field = if key == "creature" {
-                    "splat_stat_block"
-                } else {
-                    "splat_in"
+                let field = match key {
+                    "creature" => "splat_stat_block",
+                    "home" => "splat_home",
+                    _ => "splat_in",
                 };
                 let file = fs::read_to_string(&path).unwrap().replacen(
                     "---\n",
@@ -5387,7 +5442,7 @@ mod tests {
     fn iter8_d2_compact_reader_warns_only_for_nonempty_unresolved_links() {
         let mut actual = Vec::new();
         let mut expected = Vec::new();
-        for key in ["splat_in", "splat_stat_block"] {
+        for key in ["splat_in", "splat_home", "splat_stat_block"] {
             for (value, warning) in [("''", false), ("'  '", false), ("'[[Nowhere]]'", true)] {
                 let dir = tempfile::tempdir().unwrap();
                 let campaign = sample_campaign(dir.path());
@@ -7532,6 +7587,28 @@ mod tests {
         assert_eq!(group.word, "Part of set to Harvest Cart.");
         assert_eq!(group.kind, ChangeKind::PartOf);
 
+        // A home base stays separate from the place and memberships, and has one checked Undo.
+        let home = change(
+            "home",
+            serde_yaml_ng::to_value(EntryRef::id(arena)).unwrap(),
+        );
+        assert_eq!(home.word, "Home base set to The Arena.");
+        assert!(
+            home.after()
+                .ends_with("- [[Session 1]], Day 2: Home base not set → [[The Arena]].\n")
+        );
+        let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
+        assert_eq!(index.residents(arena), &[index.position(hob).unwrap()]);
+        assert_eq!(index.place_of(hob), index.position(arena));
+        assert_eq!(index.members(cart), &[index.position(hob).unwrap()]);
+        home.undo(&crate::world::texts::Texts::new(), &campaign)
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            text,
+            "Undo restores the original fields and Log"
+        );
+
         // The session, the place and the group each show the line. The entry holds it.
         let index = ContentIndex::load(&[], Some(&campaign)).unwrap();
         let changes = index.world_changes(&dir.path().join("Sessions/Session 1.md"));
@@ -7662,6 +7739,10 @@ mod tests {
             ("status", Value::from("missing")),
             ("creature", Value::from("Guard")),
             ("in", serde_yaml_ng::to_value(EntryRef::id(guild)).unwrap()),
+            (
+                "home",
+                serde_yaml_ng::to_value(EntryRef::id(arena)).unwrap(),
+            ),
             ("part_of", groups),
         ] {
             let outside = fields::patch(

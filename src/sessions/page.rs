@@ -84,6 +84,8 @@ mod kept;
 mod plan;
 #[path = "plan_order.rs"]
 mod plan_order;
+#[path = "threads.rs"]
+pub mod threads;
 pub use plan::FIGHT_SEARCH_FROM;
 pub use plan_order::{Mover, PlanMove, RowId, RowOrder};
 
@@ -969,6 +971,7 @@ pub struct Sessions {
     last_time: Option<(Uuid, Option<LastTime>)>,
     /// The results of carry-over acts, by the session each changed.
     carries: carry::Carries,
+    threads: threads::State,
     /// The listed notes. Every change gives a new revision, so what is worked out from them
     /// (the session being played) is kept until they change.
     notes: crate::design::memo::Revised<Vec<Note>>,
@@ -2412,6 +2415,7 @@ impl Sessions {
         // Row 123: a journey's acts, results and plan line are the campaign's: the change ends
         // them here, as it happens.
         self.travel = plan::Travel::default();
+        self.threads = threads::State::default();
         // A saved recording's result is its campaign's: the change ends it, not only hides it.
         self.saved = design::Results::new();
         self.explicit_play = None;

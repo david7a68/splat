@@ -30,6 +30,12 @@ pub struct Findings {
 }
 
 impl Findings {
+    pub fn on(&self, position: usize) -> &[Found] {
+        self.pages
+            .get(&position)
+            .map_or(&[], |rows| rows.as_slice())
+    }
+
     pub fn groups(&self) -> impl ExactSizeIterator<Item = &[Found]> {
         self.pages.values().map(|lines| lines.as_slice())
     }
@@ -59,6 +65,7 @@ impl Findings {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Checks {
     pub questions: Findings,
+    pub resolved: Findings,
     pub loose_dates: Findings,
     pub no_summary: OrdSet<usize>,
     pub alone: OrdSet<usize>,
@@ -150,12 +157,17 @@ pub fn run(index: &ContentIndex) -> Checks {
             names.entry(name.to_lowercase()).or_default().insert(at);
         }
         // A relation shows from both ends. Only a load changes names or relations.
-        for target in index.place_of(item.entry.id).into_iter().chain(
-            index
-                .groups_of(&item.entry)
-                .iter()
-                .filter_map(|(_, target)| *target),
-        ) {
+        for target in index
+            .place_of(item.entry.id)
+            .into_iter()
+            .chain(index.world_target(&item.entry, "home"))
+            .chain(
+                index
+                    .groups_of(&item.entry)
+                    .iter()
+                    .filter_map(|(_, target)| *target),
+            )
+        {
             checks.related.insert(at);
             checks.related.insert(target);
         }
@@ -204,6 +216,7 @@ impl Checks {
             return Arc::default();
         }
         let mut questions = Vec::new();
+        let mut resolved = Vec::new();
         let mut dates = Vec::new();
         let mut words = Words::default();
         let dated = super::when(&item.entry).is_some();
@@ -215,7 +228,9 @@ impl Checks {
                 words,
                 open_box: None,
             };
-            if line.task == Some(false) {
+            if line.task == Some(true) {
+                resolved.push(found(line.words()));
+            } else if line.task == Some(false) {
                 questions.push(Found {
                     open_box: line.open_box.clone(),
                     ..found(line.words())
@@ -250,6 +265,7 @@ impl Checks {
             }
         }
         self.questions.replace(page, questions);
+        self.resolved.replace(page, resolved);
         self.loose_dates.replace(page, dates);
         if self::page(index, item) == Page::Written && item.summary().is_empty() {
             self.no_summary.insert(page);
@@ -355,21 +371,66 @@ impl Checks {
 /// the note's body. `None` unless that place holds the whole question, its box in the other
 /// state: the act never looks for another line that reads the same.
 pub fn tick_file(text: &str, at: usize, question: &str, done: bool) -> Option<String> {
-    let front =
-        crate::session_notes::split_note(text).map_or(0, |(front, _)| front.matches('\n').count());
-    let mut lines = question.split('\n');
-    let line = lines.next()?;
-    let mut held = text.split('\n').skip(front + at + 1);
-    if !lines.all(|wanted| held.next().map(|at| at.trim_end_matches('\r')) == Some(wanted)) {
+    decide_file(text, at, question, "", done)
+}
+
+/// The decision stays on the original task. Undo verifies the decision as well as the box.
+pub fn decide_file(
+    text: &str,
+    at: usize,
+    question: &str,
+    answer: &str,
+    done: bool,
+) -> Option<String> {
+    if answer.contains(['\r', '\n']) {
         return None;
     }
-    let ticked = crate::session_notes::ticked(line, true);
-    let (from, to) = if done {
-        (line, ticked.as_str())
-    } else {
-        (ticked.as_str(), line)
-    };
-    crate::session_notes::change_line(text, front + at, from, Some(to))
+    let front =
+        crate::session_notes::split_note(text).map_or(0, |(front, _)| front.matches('\n').count());
+    let start = front + at;
+    let mut decided = question.split('\n').map(str::to_owned).collect::<Vec<_>>();
+    decided[0] = crate::session_notes::ticked(&decided[0], true);
+    if !answer.is_empty() {
+        // Keep a trailing block identifier at the end so existing links still land.
+        let last = decided.last_mut()?;
+        let end = last.trim_end();
+        let end = end
+            .rfind(" ^")
+            .filter(|&at| {
+                end[at + 2..]
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c == '-')
+            })
+            .unwrap_or(end.len());
+        last.insert_str(end, &format!(" {answer}"));
+    }
+    let mut held = text.split('\n').skip(start);
+    let mut changes = Vec::new();
+    for (offset, (open, closed)) in question.split('\n').zip(&decided).enumerate() {
+        let (from, to) = if done {
+            (open, closed.as_str())
+        } else {
+            (closed.as_str(), open)
+        };
+        if held.next()?.trim_end_matches('\r') != from {
+            return None;
+        }
+        if from != to {
+            changes.push((start + offset, from, to));
+        }
+    }
+    changes
+        .into_iter()
+        .try_fold(text.to_owned(), |body, (at, from, to)| {
+            crate::session_notes::change_line(&body, at, from, Some(to))
+        })
+}
+
+/// A plain World note has its path for identity. A typed or session note replacing it
+/// must never receive a pending answer, even if a task happens to have the same words.
+pub fn still_plain(text: &str) -> bool {
+    let front = crate::session_notes::split_note(text).map(|(front, _)| front);
+    super::role_of(front, None) == Some(super::Role::World)
 }
 
 #[cfg(test)]
@@ -514,6 +575,21 @@ mod tests {
         );
         let changed = body.replace("open the gate", "kill the king");
         assert_eq!(tick_file(&changed, at, &question, true), None);
+        let body = body.replace("gate?", "gate? ^gate");
+        let question = question.replace("gate?", "gate? ^gate");
+        let answered = decide_file(&body, at, &question, "The guild.", true).unwrap();
+        assert_eq!(
+            answered,
+            "- [x] Who pays Rook\n  to open the gate? The guild. ^gate\n"
+        );
+        assert_eq!(
+            decide_file(&answered, at, &question, "The guild.", false),
+            Some(body.clone())
+        );
+        assert_eq!(
+            decide_file(&answered, at, &question, "Somebody else.", false),
+            None
+        );
         // Kaun has no page, and two lines want it.
         assert_eq!(checks.wanted().len(), 1);
         assert_eq!(

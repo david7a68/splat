@@ -29,7 +29,7 @@ const PLAN: &str = "Plan for tonight";
 
 /// The note's threads heading: the first of `THREAD_HEADINGS` that it holds outside a comment,
 /// else the first.
-fn threads_heading(body: &str, found: &Headings) -> &'static str {
+pub(super) fn threads_heading(body: &str, found: &Headings) -> &'static str {
     let headings = crate::sessions::THREAD_HEADINGS;
     let comments = Commented::of(body);
     headings
@@ -518,7 +518,7 @@ type Put = (std::ops::Range<usize>, usize, std::ops::Range<usize>);
 /// words go in at a block boundary (`Headings::blocks`): after the section's last block, or,
 /// in a section with no words, before the heading that ends it. Nothing else changes: every
 /// byte of the note before and after the inserted words stays as it was.
-fn add_below(body: &mut String, heading: &str, block: &str) -> Put {
+pub(super) fn add_below(body: &mut String, heading: &str, block: &str) -> Put {
     let found = headings(body);
     let (at, before, after) = match found.section(body, heading).map(|section| section.words) {
         Some(std::ops::Range { start, end }) => {

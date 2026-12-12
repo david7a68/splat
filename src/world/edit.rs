@@ -83,6 +83,7 @@ struct Fields {
     status: String,
     creature: Option<Value>,
     place: Option<Value>,
+    home: Option<Value>,
     groups: Vec<Value>,
     groups_unread: Option<super::fields::Unread>,
 }
@@ -92,6 +93,7 @@ struct Changed {
     status: bool,
     creature: bool,
     place: bool,
+    home: bool,
     groups: bool,
 }
 
@@ -106,6 +108,7 @@ impl Fields {
             status: status(entry).to_owned(),
             creature: set("creature"),
             place: set("in"),
+            home: set("home"),
             groups: super::part_of(entry).into_iter().cloned().collect(),
             groups_unread: super::fields::unread_groups(entry, file),
         }
@@ -132,6 +135,7 @@ impl Fields {
             status: self.status.trim() != start.status,
             creature: self.creature != start.creature,
             place: self.place != start.place,
+            home: self.home != start.home,
             groups: self.groups != start.groups,
         }
     }
@@ -245,7 +249,7 @@ impl EditDraft {
 
     pub fn dirty(&self) -> bool {
         let changed = self.now.changed(&self.start);
-        changed.status || changed.creature || changed.place || changed.groups
+        changed.status || changed.creature || changed.place || changed.home || changed.groups
     }
 
     /// The index read the entry again since the form saw it. Shared fields avoid a front
@@ -324,6 +328,11 @@ impl EditDraft {
                 changed.place,
                 self.now.place.as_ref().unwrap_or(&null),
             ),
+            (
+                "home",
+                changed.home,
+                self.now.home.as_ref().unwrap_or(&null),
+            ),
             ("part_of", changed.groups, &groups),
         ] {
             if !changed {
@@ -381,15 +390,18 @@ impl EditDraft {
         let asked = std::mem::take(&mut self.new_notes);
         let mut rest = asked.into_iter();
         while let Some((stand_in, note)) = rest.next() {
-            let held =
-                self.now.place.as_ref() == Some(&stand_in) || self.now.groups.contains(&stand_in);
+            let held = self.now.place.as_ref() == Some(&stand_in)
+                || self.now.home.as_ref() == Some(&stand_in)
+                || self.now.groups.contains(&stand_in);
             if !held {
                 continue;
             }
             match note.make(campaign, index) {
                 Ok((value, created)) => {
-                    if self.now.place.as_ref() == Some(&stand_in) {
-                        self.now.place = Some(value.clone());
+                    for slot in [&mut self.now.place, &mut self.now.home] {
+                        if slot.as_ref() == Some(&stand_in) {
+                            *slot = Some(value.clone());
+                        }
                     }
                     for group in &mut self.now.groups {
                         if *group == stand_in {
@@ -451,6 +463,7 @@ impl EditDraft {
                 &theirs.creature,
             ),
             ("Place", changed.place, &self.now.place, &theirs.place),
+            ("Home base", changed.home, &self.now.home, &theirs.home),
         ] {
             if now != disk {
                 effects.push((
@@ -557,6 +570,9 @@ impl EditDraft {
                     }
                     if !changed.place {
                         now.place.clone_from(&theirs.place);
+                    }
+                    if !changed.home {
+                        now.home.clone_from(&theirs.home);
                     }
                     self.groups_refused = changed.groups && theirs.groups_unread.is_some();
                     now.groups = self.start.overwritten_groups(now, &theirs, index);
@@ -2097,6 +2113,8 @@ mod tests {
         assert!(words.starts_with("- **Look:** A scar"), "{words}");
         let typed = format!("{words}\nOwes Nell a favour.\n");
         texts.edited(campaign.id, id, crate::world::texts::Place::World, &typed);
+        draft.now.home = Some("[[East Gate]]".into());
+        assert!(draft.dirty(), "a home base alone marks the form as changed");
         draft.now.status = " missing ".into();
         draft.now.place = serde_yaml_ng::to_value(EntryRef::id(place)).ok();
         draft.now.groups = vec![Value::String("[[Watch House]]".into())];
@@ -2112,6 +2130,10 @@ mod tests {
         assert_eq!(
             world_field(&saved, "in").and_then(Value::as_str),
             Some("[[Locations/Watch House|Watch House]]")
+        );
+        assert_eq!(
+            world_field(&saved, "home").and_then(Value::as_str),
+            Some("[[East Gate]]")
         );
         assert_eq!(
             super::super::part_of(&saved),
@@ -2229,6 +2251,7 @@ pub struct DraftView {
     /// Stat block, for an NPC; Place; Part of.
     pub creature: Option<DraftValue>,
     pub place: DraftValue,
+    pub home: DraftValue,
     pub groups: DraftValue,
     /// Why Part of cannot change: its reason cut and whole.
     pub groups_error: Option<(String, String)>,
@@ -2319,6 +2342,7 @@ impl Reader {
             path: draft.path.clone(),
             creature: super::fights(&item.entry).then(|| slot(&draft.now.creature, "Stat block")),
             place: slot(&draft.now.place, "Place"),
+            home: slot(&draft.now.home, "Home base"),
             groups,
             groups_error,
             status: draft.now.status.clone(),
@@ -2391,6 +2415,8 @@ impl Reader {
                 let value = Some(value.into_value()).filter(|value| !value.is_null());
                 if key == "creature" {
                     draft.now.creature = value;
+                } else if key == "home" {
+                    draft.now.home = value;
                 } else {
                     draft.now.place = value;
                 }
