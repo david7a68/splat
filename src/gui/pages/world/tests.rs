@@ -1925,13 +1925,13 @@ fn a_heading_link_in_a_sync_copy_stays_in_its_file() {
     let folder = shell.campaign().path;
     let fill = "Down the bank.\n\n".repeat(70);
     let body = |link: &str| format!("\n[[#Ford|{link}]]\n\n{fill}### Ford\n\nThe ford.\n\n{fill}");
-    // The link as the reader draws it, not a search result's line of the file's words.
-    let press = |shell: &mut Shell, link: &str| {
+    // The search excerpt and the reader can show the same link text.
+    let press = |shell: &mut Shell, link: &str, reader: gpui::Bounds<gpui::Pixels>| {
         let seen = shell
             .texts()
             .into_iter()
-            .find(|(words, _)| words.contains(link) && !words.contains("[["))
-            .unwrap_or_else(|| panic!("{link} is drawn"))
+            .find(|(words, bounds)| words.contains(link) && reader.contains(&bounds.center()))
+            .unwrap_or_else(|| panic!("{link} is drawn in the reader at {reader:?}"))
             .1;
         shell.click_at(gpui::point(seen.left() + px(5.0), seen.center().y));
     };
@@ -1965,14 +1965,12 @@ fn a_heading_link_in_a_sync_copy_stays_in_its_file() {
         ("Ford Guard Copy", "Copy ford"),
     ] {
         look_up(&mut shell, name);
-        shell.update(move |root, _, _| {
-            root.pages
-                .lookup
-                .jump
-                .scroll(id)
-                .set_offset(gpui::point(px(0.0), px(0.0)))
+        let reader = shell.update(move |root, _, _| {
+            let scroll = root.pages.lookup.jump.scroll(id);
+            scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+            scroll.bounds()
         });
-        press(&mut shell, link);
+        press(&mut shell, link, reader);
         let down = shell.update(move |root, _, _| root.pages.lookup.jump.scroll(id).offset().y);
         assert_eq!(
             (shell.lookup_entry_name().as_deref(), down < px(-500.0)),
@@ -2020,7 +2018,8 @@ fn a_heading_link_in_a_sync_copy_stays_in_its_file() {
             })
         };
         assert_eq!(path(&mut shell), Some(format!("Places/{file}")));
-        press(&mut shell, link);
+        let reader = shell.update(move |root, _, _| root.pages.world.jump.scroll(shown).bounds());
+        press(&mut shell, link, reader);
         let down = shell.update(move |root, _, _| root.pages.world.jump.scroll(shown).offset().y);
         assert_eq!(
             (
