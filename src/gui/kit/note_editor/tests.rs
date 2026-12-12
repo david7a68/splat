@@ -6933,7 +6933,10 @@ fn undo_goes_back_across_blocks() {
         // Ctrl+Shift+V puts the URL in as text.
         let url = "https://example.com/gate";
         shell.update(move |_, _, cx| {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.to_owned()));
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string_with_metadata(
+                url.to_owned(),
+                format!("<a href=\"{url}\">{url}</a>"),
+            ));
         });
         pair.reset(&mut shell, which, words, count..count + 5, true);
         shell.press("ctrl-v");
@@ -6958,6 +6961,70 @@ fn undo_goes_back_across_blocks() {
             pasted,
             "{which:?}: Ctrl+Shift+V pastes the URL as text"
         );
+        let plain = "Gate\n\nVisit the gate or ask a keeper.";
+        let html = concat!(
+            "<h2>Gate</h2><p>Visit <strong>the gate</strong> or ",
+            "<a href=\"https://example.com/keeper\">ask a keeper</a>.</p>",
+            "<ul><li>Knock</li></ul>",
+            "<table><tr><th>Time</th></tr><tr><td>Dusk</td></tr></table>",
+        );
+        let put_rich = |shell: &mut Shell| {
+            shell.update(|_, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string_with_metadata(
+                    plain.to_owned(),
+                    html.to_owned(),
+                ));
+            });
+            pair.reset(&mut *shell, which, words, 0..words.len(), false);
+        };
+        put_rich(&mut shell);
+        shell.press("ctrl-v");
+        let rich = pair.state(&mut shell, which).0;
+        let mut has_list = false;
+        let mut has_table = false;
+        for (event, _) in splat_content::content::source_events(&rich) {
+            match event {
+                pulldown_cmark::Event::Start(pulldown_cmark::Tag::List(None)) => has_list = true,
+                pulldown_cmark::Event::Start(pulldown_cmark::Tag::Table(_)) => has_table = true,
+                _ => {}
+            }
+        }
+        assert!(
+            rich.starts_with("## Gate\n\n")
+                && rich.contains("**the gate**")
+                && rich.contains("[ask a keeper](https://example.com/keeper)")
+                && rich.contains("Knock")
+                && has_list
+                && has_table,
+            "{which:?}: Ctrl+V preserves rich formatting: {rich:?}"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(
+            pair.state(&mut shell, which).0,
+            words,
+            "{which:?}: one Undo takes back the rich paste"
+        );
+        put_rich(&mut shell);
+        shell.press("ctrl-shift-v");
+        assert_eq!(
+            pair.state(&mut shell, which).0,
+            plain,
+            "{which:?}: plain paste uses the text offer"
+        );
+        pair.reset(&mut shell, which, "Birch", at(5), false);
+        shell.type_text(" and ");
+        shell.update(|_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string_with_metadata(
+                "Oak".to_owned(),
+                "<b>Oak</b>".to_owned(),
+            ));
+        });
+        shell.press("ctrl-v");
+        shell.type_text(".");
+        shell.press("ctrl-z");
+        assert_eq!(pair.state(&mut shell, which).0, "Birch and **Oak**");
+        shell.press("ctrl-z");
+        assert_eq!(pair.state(&mut shell, which).0, "Birch and ");
         // Tab nests a list item under the item above it and Shift+Tab moves it out, each one
         // Undo step, the caret on its words; Ctrl+] and Ctrl+[ do the same. Where the item cannot
         // move, Tab keeps the keyboard and changes nothing; Escape, then Tab, moves it on.

@@ -3773,8 +3773,12 @@ moves the blocks below it.
   selected words on one line makes them a link, `[words](url)` (`markdown_keys::link_over`; a URL with a
   bracket goes in `<…>`), one Undo step, the caret after it. The Reader decides
   (`KeyReader::accepts_link`): every link keeps its destination and it draws one new link, to the URL,
-  over the selected words; else, and in code, a table, HTML or a comment, with no selection, or for any
-  other text, the paste puts the text in. Ctrl+Shift+V puts the clipboard's text in as typed words, a URL too.
+  over the selected words. The URL rule applies to selected words outside code, tables, HTML and
+  comments. When it does not apply, Ctrl+V on Linux in Write, Markdown source and the Notes panel
+  turns clipboard HTML into Markdown when the clipboard reader can get it. It keeps headings,
+  lists, emphasis, web links and simple tables. A link to an address the Reader cannot follow keeps
+  its label as text. The usual paste applies when HTML is absent or cannot be converted.
+  Ctrl+Shift+V puts the clipboard's text in as typed words, a URL too.
   After a step of the run, Enter in a list makes the list's next item, with no break before it.
 - While the left button is held, no block opens or closes: the rows under the pointer stay where they are
   from the press to the release (the hold). The note's frame keeps its words in place when it takes the

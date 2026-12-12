@@ -103,6 +103,7 @@ pub mod picker;
 pub mod portrait;
 pub mod quiet_section;
 pub mod reveal;
+pub(crate) mod rich_paste;
 pub mod roll_link;
 pub mod save_row;
 pub mod scroll;

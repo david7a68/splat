@@ -2192,51 +2192,7 @@ impl NoteState {
                 true
             }
             Key::Swallow => true,
-            Key::Paste { plain } => {
-                let item = cx.read_from_clipboard();
-                // The clipboard's image, when it holds one and no words: saved and embedded
-                // (`links::attach`). Ctrl+Shift+V pastes words only.
-                let image = item.as_ref().filter(|_| !plain).and_then(|item| {
-                    item.entries().iter().find_map(|entry| match entry {
-                        gpui::ClipboardEntry::Image(image) if item.text().is_none() => {
-                            Some(super::NewImage::Pasted {
-                                bytes: image.bytes.clone(),
-                            })
-                        }
-                        _ => None,
-                    })
-                });
-                if let Some(image) = image {
-                    self.attach(vec![image], window, cx);
-                    return true;
-                }
-                let text = item.and_then(|item| item.text());
-                if self.note.read().active_cell().is_some()
-                    && text.as_ref().is_some_and(|s| s.contains(['\n', '\r']))
-                {
-                    // Let the DM choose the source editor without losing the clipboard or the cell.
-                    return self.key(Key::Table(None), window, cx);
-                }
-                let reader = crate::gui::kit::markdown::KeyReader::of(cx);
-                let (from, managed) = (self.links.from.clone(), self.managed);
-                let link = text.filter(|_| !plain).and_then(|text| {
-                    self.dm(window, cx, |model, _, _| {
-                        model.paste_link(&text, |words, proposal| {
-                            reader.accepts_link(words, proposal, from.as_ref(), managed)
-                        })
-                    })
-                });
-                if let Some(edit) = link {
-                    self.note.edited(edit);
-                    return true;
-                }
-                self.dm(window, cx, |_, _, _| ());
-                if plain {
-                    let input = self.note.input().clone();
-                    super::super::markdown_source::paste_plain(&input, window, cx);
-                }
-                plain
-            }
+            Key::Paste { plain } => self.paste(plain, window, cx),
             // Enter where no rule applies is the text area's line break; Ctrl+B, Ctrl+I,
             // Ctrl+] and Ctrl+[ do nothing there.
             Key::Markdown(MarkdownKey::Enter) if self.note.read().active_cell().is_some() => {
@@ -2267,6 +2223,69 @@ impl NoteState {
                 }
             }
         }
+    }
+
+    fn paste(&mut self, plain: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let clipboard = cx.read_from_clipboard();
+        let text = clipboard.as_ref().and_then(|item| item.text());
+        if !plain {
+            if let Some(text) = text.as_deref() {
+                let reader = crate::gui::kit::markdown::KeyReader::of(cx);
+                let (from, managed) = (self.links.from.clone(), self.managed);
+                if let Some(edit) = self.dm(window, cx, |model, _, _| {
+                    model.paste_link(text, |words, proposal| {
+                        reader.accepts_link(words, proposal, from.as_ref(), managed)
+                    })
+                }) {
+                    self.note.edited(edit);
+                    return true;
+                }
+            } else if let Some(image) = clipboard.as_ref().and_then(|item| {
+                item.entries().iter().find_map(|entry| match entry {
+                    gpui::ClipboardEntry::Image(image) => Some(super::NewImage::Pasted {
+                        bytes: image.bytes.clone(),
+                    }),
+                    _ => None,
+                })
+            }) {
+                self.attach(vec![image], window, cx);
+                return true;
+            }
+            if let Some(words) = super::super::rich_paste::markdown(clipboard.as_ref()) {
+                self.dm(window, cx, |_, _, _| ());
+                return self.insert_rich_paste(&words, window, cx);
+            }
+        }
+        if text
+            .as_deref()
+            .is_some_and(|words| self.offer_table_source(words, window, cx))
+        {
+            return true;
+        }
+        self.dm(window, cx, |_, _, _| ());
+        if plain && let Some(text) = text {
+            super::super::markdown_source::paste_plain(self.note.input(), &text, window, cx);
+        }
+        plain
+    }
+
+    /// A multiline paste into a cell offers the table's source editor.
+    fn offer_table_source(
+        &mut self,
+        words: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        words.contains(['\n', '\r']) && self.key(Key::Table(None), window, cx)
+    }
+
+    fn insert_rich_paste(
+        &mut self,
+        words: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.offer_table_source(words, window, cx) || self.note.paste(words, window, cx)
     }
 
     /// A Markdown key's rule (`NoteModel::markdown_key`): true when it made its edit. The Reader
@@ -3635,6 +3654,16 @@ impl NoteHandle {
         let input = self.0.read(cx).note.input().clone();
         let bounds = input.read(cx).input_bounds();
         gpui::ElementInputHandler::new(bounds, input)
+    }
+
+    /// Give the note a rich paste while the Notes panel's host has the keyboard.
+    pub(crate) fn paste_markdown(&self, words: &str, window: &mut Window, cx: &mut App) -> bool {
+        self.focus(window, cx);
+        self.0.update(cx, |state, cx| {
+            let took = state.insert_rich_paste(words, window, cx);
+            state.defer_flush(window, cx);
+            took
+        })
     }
 
     /// Start or go on with an input method's composition at the caret (tests).
