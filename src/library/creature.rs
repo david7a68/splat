@@ -272,17 +272,20 @@ fn block_anchor(text: &str) -> bool {
     })
 }
 
-/// The spells a creature's spellcasting lists. The built-in files keep the list under
-/// `spells` (the Priest, the Adult Bronze Dragon) or under `options` (the Druid, the Mage).
+/// A creature lists its spells directly or inside its spellcasting profile.
 pub fn spell_references(entry: &Entry) -> Vec<Reference> {
     let spellcasting = ["parameters", "features", "spellcasting"]
         .into_iter()
         .fold(entry.fields.get("splat_rule"), |value, key| {
             value.and_then(|v| v.get(key))
         });
-    ["spells", "options"]
+    let Some(casting) = spellcasting else {
+        return Vec::new();
+    };
+    let profile = casting.get("profile").and_then(|p| p.get("spells"));
+    [casting.get("spells"), casting.get("options"), profile]
         .into_iter()
-        .filter_map(|key| spellcasting.and_then(|v| v.get(key)))
+        .flatten()
         .filter_map(|v| v.as_sequence())
         .flatten()
         .filter_map(|row| {
