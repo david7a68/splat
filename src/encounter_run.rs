@@ -85,9 +85,6 @@ pub struct UnreadRunFile {
     pub cause: UnreadCause,
     pub words: Arc<str>,
     pub detail: Arc<str>,
-    /// Where Show file goes, and its hover (the whole path).
-    pub url: Option<Arc<str>>,
-    pub shown: Arc<str>,
 }
 
 impl UnreadRunFile {
@@ -111,8 +108,6 @@ impl UnreadRunFile {
             cause,
             words: format!("{words} Whether it holds an unfinished fight is unknown.").into(),
             detail: detail.into(),
-            url: crate::design::outcome::file_url(path).map(Into::into),
-            shown: path.display().to_string().into(),
         }
     }
 }

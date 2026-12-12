@@ -919,12 +919,9 @@ fn unread_file(file: &crate::encounter_run::UnreadRunFile) -> kit::Message {
             unread_id(file, "words"),
             SharedString::from(file.detail.clone()),
         );
-    if let Some(url) = file.url.clone() {
-        message = message.action(
-            kit::Link::new(unread_id(file, "show"), "Show file")
-                .hint(SharedString::from(file.shown.clone()))
-                .on_click(move |_, _, cx| cx.open_url(&url)),
-        );
+    if file.path.is_absolute() {
+        message = message
+            .action(kit::OpenFile::Show(file.path.to_path_buf()).link(unread_id(file, "show")));
     }
     message
 }

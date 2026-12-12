@@ -375,33 +375,15 @@ fn message_in<A: Clone + 'static>(
         let mut row = wrapping_row()
             .gap(crate::gui::theme::S)
             .child(super::text::secondary_text(file.shown.clone()));
-        if let Some(path) = file.path.clone() {
+        if let Some(path) = &file.path {
             if file.edit {
-                let url = crate::design::outcome::obsidian_url(&path);
                 row = row.child(
-                    Link::new(child("edit"), crate::design::outcome::EDIT_IN_OBSIDIAN)
-                        .small()
-                        .name(format!(
-                            "{}: {}",
-                            crate::design::outcome::EDIT_IN_OBSIDIAN,
-                            file.shown
-                        ))
-                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                    super::OpenFile::Edit(path.clone()).footer_link(child("edit"), &file.shown),
                 );
             }
-            if file.show
-                && let Some(url) = crate::design::outcome::file_url(&path)
-            {
+            if file.show {
                 row = row.child(
-                    Link::new(child("show"), crate::design::outcome::SHOW_FILE)
-                        .small()
-                        .name(format!(
-                            "{}: {}",
-                            crate::design::outcome::SHOW_FILE,
-                            file.shown
-                        ))
-                        .hint(path.display().to_string())
-                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                    super::OpenFile::Show(path.clone()).footer_link(child("show"), &file.shown),
                 );
             }
         }

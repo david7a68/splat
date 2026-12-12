@@ -755,7 +755,23 @@ impl Pair {
                     model.source().to_owned(),
                     model.seat(),
                     model.selection().map(|selection| {
-                        splat_content_ui::note_editor::seat(model.source(), selection)
+                        let block = splat_content_ui::note_editor::seat(model.source(), selection);
+                        if let Some(cell) = model.active_cell() {
+                            let table = model.table_at(block.start().get()).expect("cell in table");
+                            let words = table.words(cell).expect("explicit cell");
+                            assert!(
+                                words.start <= selection.range().start
+                                    && selection.range().end <= words.end
+                            );
+                            let mut fresh =
+                                splat_content_ui::note_editor::NoteModel::new(model.source());
+                            fresh.set_selection(selection);
+                            fresh.resume_cell();
+                            assert_eq!(fresh.active_cell(), Some(cell));
+                            fresh.seat().expect("seat for the selected cell")
+                        } else {
+                            block
+                        }
                     }),
                 )
             });
@@ -5367,7 +5383,7 @@ fn drawn_now(pair: &Pair, shell: &mut Shell) -> Option<Drawn> {
             seat,
             stops: pair
                 .note
-                .drawn_stops(cx)
+                .stops_for(crate::gui::kit::markdown::RowStops::Navigation, cx)
                 .into_iter()
                 .map(|(at, x, top, name)| (at, x, top - scroll, name))
                 .collect(),
@@ -10774,4 +10790,147 @@ fn the_link_picker() {
         "a key asks for the same rows at 5,000 notes and at 20,000"
     );
     LINKS.with(|kept| *kept.borrow_mut() = Rc::new(TestLinks::of(&[])));
+}
+
+#[test]
+fn table_cells_in_a_note() {
+    let mut shell = Shell::new("table-cells", Seed::Campaign);
+    let pair = show(&mut shell, "Before\n\n\n\nAfter");
+    let original = "Before\n\n\n\nAfter";
+    pair.reset_note_at(&mut shell, original, 8);
+    shell.type_text("/");
+    shell.type_text("4x3");
+    shell.settle();
+    shell.capture("note-table__01-size__1200x800");
+    shell.press("enter");
+    shell.settle();
+    let blank =
+        "Before\n\n|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |\n|  |  |  |\n\nAfter";
+    assert_eq!(
+        pair.note_words.borrow().as_str(),
+        blank,
+        "size creates a table"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(pair.note_words.borrow().as_str(), "Before\n\n/4x3\n\nAfter");
+    shell.press("ctrl-shift-z");
+    shell.type_text("Watch");
+    shell.press("tab");
+    shell.type_text("Post");
+    shell.press("enter");
+    shell.type_text("A|B");
+    shell.settle();
+    assert!(
+        pair.note_words
+            .borrow()
+            .contains("| Watch | Post |  |\n| --- | --- | --- |\n|  | A\\|B |  |"),
+        "edit only the target cell: {}",
+        pair.note_words.borrow()
+    );
+
+    shell.capture("note-table__02-cell__1200x800");
+    shell.press("ctrl-alt-down");
+    shell.type_text("Third");
+    assert!(pair.note_words.borrow().contains("| Third |  |  |"));
+    shell.press("ctrl-z ctrl-z");
+    assert!(!pair.note_words.borrow().contains("Third"));
+    shell.press("ctrl-shift-z ctrl-shift-z");
+    assert!(pair.note_words.borrow().contains("| Third |  |  |"));
+}
+
+#[test]
+fn table_cells_in_a_note_with_the_mouse() {
+    for width in [960, 1200] {
+        let mut shell = Shell::sized(
+            &format!("table-mouse-{width}"),
+            Seed::Campaign,
+            width as f32,
+            800.,
+        );
+        let words = "Tonight\n\n| Watch | Post | Signal |\n| :--- | --- | ---: |\n| First | North gate | Bell |\n| Second | East gate | Torch |\n\nAt dawn";
+        let pair = show(&mut shell, words);
+        shell.settle();
+        let at = |shell: &mut Shell, word: &str| {
+            shell
+                .text_bounds(|s| s == word)
+                .unwrap_or_else(|| panic!("expected {word} in the rendered table"))
+                .center()
+        };
+        let after = at(&mut shell, "At dawn");
+        let first = at(&mut shell, "First");
+        let gate = at(&mut shell, "North gate");
+        let heading = at(&mut shell, "Watch");
+        let hover = |shell: &mut Shell, point| {
+            shell.pointer_batch(vec![pointer::hover(point)]);
+            shell.settle()
+        };
+        hover(&mut shell, heading);
+        shell.capture(&format!("note-table__03-hover__{width}x800"));
+        let active = |shell: &mut Shell| {
+            let note = pair.note.clone();
+            shell.update(move |_, _, cx| {
+                note.model(cx, |model| model.active_cell().map(|c| (c.row, c.column)))
+            })
+        };
+        shell.click_at(first);
+        assert_eq!(active(&mut shell), Some((1, 0)), "click opens one cell");
+        assert_eq!(at(&mut shell, "At dawn"), after);
+        shell.click_at(gate);
+        assert_eq!(
+            active(&mut shell),
+            Some((1, 1)),
+            "a second cell on the same row"
+        );
+        assert_eq!(pair.note_words.borrow().as_str(), words);
+        shell.press("shift-f10");
+        shell.expect_bounds("Insert column left", "the cell menu");
+        shell.capture(&format!("note-table__04-menu__{width}x800"));
+        shell.click("Insert column left");
+        assert_eq!(active(&mut shell), Some((0, 1)));
+        assert!(
+            pair.note_words
+                .borrow()
+                .contains("| First |  | North gate | Bell |")
+        );
+        shell.press("ctrl-z");
+        assert_eq!(pair.note_words.borrow().as_str(), words);
+        hover(&mut shell, heading);
+        shell.click("Insert row below row 1");
+        assert!(
+            pair.note_words
+                .borrow()
+                .contains("| :--- | --- | ---: |\n|  |  |  |\n| First")
+        );
+        shell.click("Add row");
+        assert_eq!(active(&mut shell), Some((4, 0)));
+        shell.click("Add column");
+        assert_eq!(active(&mut shell), Some((0, 3)));
+        hover(&mut shell, heading);
+        shell.click("Insert column to the right of column 1");
+        assert_eq!(active(&mut shell), Some((0, 1)));
+        shell.press("shift-f10");
+        shell.click("Edit table as source");
+        assert_eq!(active(&mut shell), None);
+
+        // The fixed column and the scrolling columns must grow together when the
+        // Markdown behind a short link wraps to several lines in the text area.
+        let wide = format!(
+            "Tonight\n\n| Post | {} |\n| --- | --- |\n| [Gate](https://example.org/long/destination/behind/a/short/label) | East |\n| Next | West |",
+            "Destination".repeat(20)
+        );
+        pair.reset_note_at(&mut shell, &wide, 0);
+        shell.settle();
+        let gate = at(&mut shell, "Gate");
+        shell.click_at(gate);
+        shell.press("end");
+        shell.settle();
+        shell.capture(&format!("note-table__05-wide__{width}x800"));
+        assert_eq!(active(&mut shell), Some((1, 0)));
+        let caret = shell.update(|_, _, cx| pair.note.drawn_caret(cx).expect("link caret"));
+        let next = shell.text_bounds(|s| s == "Next").expect("next row");
+        let west = shell.text_bounds(|s| s == "West").expect("scrolling row");
+        assert_eq!(next.top(), west.top(), "both halves of the row line up");
+        assert!(caret.bottom() <= next.top(), "link fits above the next row");
+        assert_eq!(pair.note_words.borrow().as_str(), wide);
+    }
 }

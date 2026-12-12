@@ -158,6 +158,50 @@ fn session_notes_timeline_steps() {
     );
 }
 
+/// The two links under a Timeline warning both belong to its file, even after a sync.
+#[test]
+fn a_copy_disappears_before_its_file_links_are_pressed() {
+    for (width, height) in [(1200, 800), (960, 640)] {
+        let mut shell = Shell::sized("timeline-copy", Seed::Campaign, width as f32, height as f32);
+        shell.click("Timeline");
+        let copy = shell.read_app(|app| app.timeline.path().unwrap().with_file_name("A & B.md"));
+        let marker = "timeline_version: 2";
+        fs::write(&copy, marker).unwrap();
+        shell.update_app(|app| app.timeline.reload());
+        let show = "Show file: A & B.md";
+        let edit = "Edit in Obsidian: A & B.md";
+        shell.expect_bounds(show, "the copy has its own file line");
+        fs::remove_file(&copy).unwrap();
+        for link in [edit, show] {
+            shell.click(link);
+            assert!(
+                shell.read(|root| root.opened_files.is_empty())
+                    && shell.shows_text("This file is no longer there.")
+                    && shell.shows_text(&copy.display().to_string()),
+                "{link} must refuse the missing copy by name"
+            );
+            if link == edit {
+                shell.click("Dismiss file warning");
+                assert!(
+                    !shell.shows_text("This file is no longer there."),
+                    "dismissed"
+                );
+            }
+        }
+        shell.capture(&format!("timeline-copy__missing__{width}x{height}"));
+        fs::write(&copy, marker).unwrap();
+        shell.click_through(&[edit, show]);
+        assert_eq!(
+            shell.read(|root| root.opened_files.clone()),
+            [
+                crate::design::outcome::obsidian_url(&copy),
+                crate::design::outcome::file_url(&copy).unwrap()
+            ],
+            "each link opens the restored copy in its own app"
+        );
+    }
+}
+
 /// The file changed under an edit of the same event: the draft beside the file, aligned, the
 /// differing line marked (`kit::DraftComparison`), until the DM chooses. A later change of the
 /// file shows in the comparison.

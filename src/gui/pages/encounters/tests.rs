@@ -465,13 +465,17 @@ fn history_opens_a_run_in_place() {
     // outside its count, and in History's Unreadable group: its base name and a short sentence,
     // the reader's whole words on hover, and Show file for that path. The search keeps it by
     // its name, in both places.
-    let folder = shell.read_app(|app| {
-        let campaign = app.campaigns.active_campaign().unwrap();
-        app.encounters.run_directory(&campaign).unwrap()
-    });
-    let broken = folder.join("Broken run.json");
-    std::fs::write(&broken, "{ not a run").unwrap();
-    reload(&mut shell);
+    let unread_run = |shell: &mut Shell| {
+        let folder = shell.read_app(|app| {
+            let campaign = app.campaigns.active_campaign().unwrap();
+            app.encounters.run_directory(&campaign).unwrap()
+        });
+        let broken = folder.join("Broken run.json");
+        std::fs::write(&broken, "{ not a run").unwrap();
+        reload(shell);
+        broken
+    };
+    let broken = unread_run(&mut shell);
     let words = "Splat cannot read Broken run.json in the run folder as a run of this campaign. \
                  Whether it holds an unfinished fight is unknown.";
     // The words above History's heading (In progress, beside its rows) and under it (its
@@ -509,6 +513,7 @@ fn history_opens_a_run_in_place() {
         "the reader's whole words are the words' hover"
     );
     shell.capture("encounter-history__03-unreadable-run__1200x800");
+    missing_run(&mut shell, &broken, &show, "1200x800");
     // The search keeps the file by its name, in both places, and leaves it out by another.
     shell.type_in("Search encounters, groups and runs by name", "broken");
     assert_eq!(
@@ -536,6 +541,35 @@ fn history_opens_a_run_in_place() {
         "no unfinished run is known"
     );
     assert_eq!(places(&mut shell), (1, 1, 2), "the file is named beside it");
+    let mut narrow = small("encounter-history", Seed::History);
+    ready(&mut narrow);
+    let other = unread_run(&mut narrow);
+    missing_run(&mut narrow, &other, "Show file", "960x640");
+}
+
+/// A sync tool removes the file after the row is drawn. Restoration alone never opens it.
+fn missing_run(shell: &mut Shell, broken: &std::path::Path, show: &str, size: &str) {
+    std::fs::remove_file(broken).unwrap();
+    shell.click(show);
+    let missing = "This file is no longer there.";
+    assert!(
+        shown(shell, missing) && shown(shell, &broken.display().to_string()),
+        "the warning names the missing run file"
+    );
+    shell.capture(&format!("encounter-history__04-missing-run__{size}"));
+    std::fs::write(broken, "{ not a run").unwrap();
+    shell.wait(std::time::Duration::from_secs(2));
+    assert!(!shown(shell, missing), "the file is back");
+    assert!(
+        shell.read(|root| root.opened_files.is_empty()),
+        "no automatic launch"
+    );
+    shell.click(show);
+    assert_eq!(
+        shell.read(|root| root.opened_files.clone()),
+        [crate::design::outcome::file_url(broken).unwrap()],
+        "a fresh press opens the restored run once"
+    );
 }
 
 /// Whether the words `words` are laid out in view, whole.

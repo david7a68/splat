@@ -46,6 +46,7 @@ pub mod folds;
 pub mod history;
 pub mod markdown_keys;
 pub mod structure;
+pub mod table;
 use history::{Change, Edit, Exact, Joining, Replacement};
 
 /// The cells of a table row past `head` (its table's column count), which the parse leaves out
@@ -56,28 +57,7 @@ use history::{Change, Edit, Exact, Joining, Replacement};
 /// in the bytes `start` counts. The one rule for those cells: the Reader draws them
 /// (`kit::markdown::parse`), and the comment finder reads their marks (`comments`).
 pub fn excess_cells(row: &str, start: usize, head: usize) -> Vec<Range<usize>> {
-    const SPACE: [char; 2] = [' ', '\t'];
-    let line = row.trim_end_matches(['\n', '\r']);
-    let bytes = line.as_bytes();
-    let lead = line.len() - line.trim_start_matches(SPACE).len();
-    let mut from = lead + usize::from(bytes.get(lead) == Some(&b'|'));
-    let bars = (from..bytes.len())
-        .filter(|&at| bytes[at] == b'|' && bytes[at - 1] != b'\\')
-        .chain(std::iter::once(bytes.len()));
-    let mut cells = Vec::new();
-    for (count, bar) in bars.enumerate() {
-        let piece = &line[from..bar];
-        let words = piece.trim_matches(SPACE);
-        if bar == bytes.len() && words.is_empty() {
-            break;
-        }
-        if count >= head {
-            let space = piece.len() - piece.trim_start_matches(SPACE).len();
-            cells.push(start + from + space..start + from + space + words.len());
-        }
-        from = bar + 1;
-    }
-    cells
+    table::excess(row, start, head)
 }
 
 /// Whether a link's destination is a web address the Reader follows (`https://` or `http://`,
@@ -217,6 +197,8 @@ impl ViewSelection {
 /// [`NoteByte`] and back.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Seat {
+    /// Only an open table cell narrows the seat to part of a row.
+    cell: Option<table::Cell>,
     start: NoteByte,
     end: NoteByte,
 }
@@ -659,6 +641,7 @@ fn owner(segments: &[Segment], at: usize) -> usize {
 fn derived(segments: &[Segment], selection: Selection) -> Seat {
     let range = selection.range();
     Seat {
+        cell: None,
         start: NoteByte(segments[owner(segments, range.start)].seat_start(range.start)),
         end: NoteByte(segments[owner(segments, range.end)].text.end),
     }
@@ -758,7 +741,11 @@ impl Mode {
         gap: Option<NoteByte>,
     ) -> Mode {
         let seat_of = |selection: Selection| match gap {
-            Some(at) if selection.range() == (at.0..at.0) => Seat { start: at, end: at },
+            Some(at) if selection.range() == (at.0..at.0) => Seat {
+                start: at,
+                end: at,
+                cell: None,
+            },
             _ => derived(segments, selection),
         };
         let open = |selection: Selection| Mode::Open {
@@ -1461,12 +1448,26 @@ impl NoteModel {
 
     /// A move bounded by the window as it is before the move.
     fn go(&mut self, to: ModeMove) {
+        let table = self
+            .active_cell()
+            .filter(|_| !matches!(to, ModeMove::Track(..)))
+            .and_then(|cell| {
+                self.table_at(cell.table)
+                    .filter(|t| t.range.start == cell.table)
+            });
+        self.go_in(to, table.as_ref());
+    }
+
+    fn go_in(&mut self, to: ModeMove, table: Option<&table::Table>) {
         let window = self.window();
         let window = (
             owner(&self.segments, window.start.0),
             owner(&self.segments, window.end.0),
         );
         self.mode = self.mode.next(to, &self.segments, window, self.gap());
+        if let Some(table) = table {
+            self.fit_cell(table);
+        }
     }
 
     /// The view's window on the note (`Window`): the view shows the note from its start to its
@@ -1584,12 +1585,16 @@ impl NoteModel {
         // moved with them (the text area is given those words back, `sync`).
         let text = normalise_line_endings(text);
         let clip = |at: SeatByte| SeatByte(normalised_at(original, at.0));
-        let selection = ViewSelection {
+        let mut selection = ViewSelection {
             anchor: clip(selection.anchor),
             head: clip(selection.head),
         };
-        let text = text.as_ref();
         let old = &self.source[seat.range()];
+        let text = if seat.cell.is_some() {
+            table::cell_text(old, text, &mut selection, replaced.as_ref())
+        } else {
+            text
+        };
         let (prefix, suffix) = match replaced {
             // No report: the same words are a caret move, or nothing.
             None if old == text => {
@@ -1623,7 +1628,7 @@ impl NoteModel {
             }
         };
         let at = seat.start.0 + prefix;
-        let old_part = old[prefix..old.len() - suffix].to_owned();
+        let old_len = old.len() - prefix - suffix;
         // A seat of no bytes at the place of a part with no line (`PartAt::Empty`): the words
         // typed there are a new line of the part, so the next heading keeps its own line (and a
         // note that ends on the heading's line gets a line ending before them).
@@ -1640,35 +1645,30 @@ impl NoteModel {
                 .mark
                 .as_ref()
                 .is_some_and(|mark| mark.end == at);
-        let (lead, trail) = match gap {
-            true if at == self.source.len() => (
-                if self.source.ends_with('\n') {
-                    ""
-                } else {
-                    "\n"
-                },
-                "",
-            ),
-            true => ("", "\n"),
-            false if needs_separator => (" ", ""),
-            false => ("", ""),
+        let (lead, trail) = if let Some(cell) = seat.cell {
+            cell.padding(&self.source, seat, &text)
+        } else {
+            match gap {
+                true if at == self.source.len() => (
+                    if self.source.ends_with('\n') {
+                        ""
+                    } else {
+                        "\n"
+                    },
+                    "",
+                ),
+                true => ("", "\n"),
+                false if needs_separator => (" ", ""),
+                false => ("", ""),
+            }
         };
         let new_part = format!("{lead}{added}{trail}");
-        self.source
-            .replace_range(at..at + old_part.len(), &new_part);
-        self.resplit();
-        self.last_change = Some((
-            self.revision,
-            Change {
-                at,
-                old: old_part.len(),
-                new: new_part.len(),
-            },
-        ));
+        self.replace_bytes(at..at + old_len, &new_part);
         let start = NoteByte(seat.start.0 + lead.len());
         let end = NoteByte(start.0 + text.len());
         // The view's selection is in its own text, the seat as the edit left it.
-        let after = Seat { start, end }.selection(selection);
+        let edited = Seat { start, end, ..seat };
+        let after = edited.selection(selection);
         let after = match self.part.as_ref().map(|part| &part.rule) {
             // A bounded part's window is read from that seat after the move (`window`): this
             // view's own edit, so it is clipped to the words only, never to the window from
@@ -1684,14 +1684,14 @@ impl NoteModel {
         self.go(if gap {
             ModeMove::Open(after)
         } else {
-            ModeMove::Track(after, Seat { start, end })
+            ModeMove::Track(after, edited)
         });
         let joining = match std::mem::take(&mut self.since) {
             Since::Edit => Joining::Continues,
             Since::Move | Since::TypingPosition => Joining::AfterMove,
         };
         Taken::Edited(Edit::Replace {
-            range: at..at + old_part.len(),
+            range: at..at + old_len,
             text: new_part,
             before,
             after,
@@ -2015,12 +2015,8 @@ impl NoteModel {
         }))
     }
 
-    /// Make one rule's replace (a Markdown key, a pasted link, a pick, a find's replace) and leave its
-    /// selection: the one path by which a rule's edit changes the words.
-    fn apply_replace(&mut self, edit: Replacement) -> Edit {
-        let Replacement {
-            range, text, after, ..
-        } = &edit;
+    /// Update the source, its parsed blocks and the byte map together.
+    fn replace_bytes(&mut self, range: Range<usize>, text: &str) {
         self.source.replace_range(range.clone(), text);
         self.resplit();
         self.last_change = Some((
@@ -2031,6 +2027,15 @@ impl NoteModel {
                 new: text.len(),
             },
         ));
+    }
+
+    /// Make one rule's replace (a Markdown key, a pasted link, a pick, a find's replace) and leave its
+    /// selection: the one path by which a rule's edit changes the words.
+    fn apply_replace(&mut self, edit: Replacement) -> Edit {
+        let Replacement {
+            range, text, after, ..
+        } = &edit;
+        self.replace_bytes(range.clone(), text);
         let after = Selection {
             anchor: self.in_words(after.anchor.0),
             head: self.in_words(after.head.0),

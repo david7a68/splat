@@ -210,12 +210,5 @@ fn footer_press(
     if let Some(nav) = nav {
         root.app.lookup.follow_nav(nav);
     }
-    match effect {
-        Some(crate::world::model::Effect::Copy(words)) => {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(words));
-        }
-        Some(crate::world::model::Effect::Open(url)) => cx.open_url(&url),
-        None => {}
-    }
-    cx.notify();
+    root.reader_effect(effect, cx);
 }

@@ -183,11 +183,12 @@ fn file_line(view: &ReaderView) -> AnyElement {
             if !relative.is_empty() && !line.status.1.contains("deleted") {
                 row = row.child(kit::secondary_text(relative.clone()));
             }
-            let url = footer::file_url(&folder);
-            row = row.child(
-                kit::link("library-show-folder", "Show folder")
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
-            );
+            if let Some(url) = crate::design::outcome::file_url(&folder) {
+                row = row.child(
+                    kit::link("library-show-folder", "Show folder")
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                );
+            }
         } else {
             row = row.child(
                 div()
@@ -201,17 +202,9 @@ fn file_line(view: &ReaderView) -> AnyElement {
                 row = row.child(kit::secondary_text(from.clone()));
             }
             if line.obsidian {
-                let url = footer::obsidian_url(&path);
-                row = row.child(
-                    kit::link("library-obsidian", "Edit in Obsidian")
-                        .on_click(move |_, _, cx| cx.open_url(&url)),
-                );
+                row = row.child(kit::OpenFile::Edit(path.clone()).link("library-obsidian"));
             }
-            let url = footer::file_url(&path);
-            row = row.child(
-                kit::link("library-show-file", "Show file")
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
-            );
+            row = row.child(kit::OpenFile::Show(path).link("library-show-file"));
         }
     }
     row.into_any_element()

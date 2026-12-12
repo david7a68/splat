@@ -214,7 +214,19 @@ impl Note {
         window: &mut Window,
         cx: &mut Context<NoteState>,
     ) {
-        self.typing(TypingStep::Reported(event), window, cx);
+        if self.typing(TypingStep::Reported(event), window, cx)
+            && self.model.active_cell().is_some()
+            && let Some((_, last)) = event.edits().last()
+            && let (text, _) = self.view_of(cx)
+            && *last == text.as_ref()
+            && self
+                .model
+                .view()
+                .is_some_and(|view| view.text != text.as_ref())
+        {
+            // The model escaped a pipe. Publish the new input offsets before the next edit.
+            self.sync(window, cx);
+        }
     }
 
     /// The text area changed (an edit, a caret move, its notify): the model takes it. Nothing
@@ -612,7 +624,14 @@ impl Note {
             let line = source[..start].rfind('\n').map_or(0, |newline| newline + 1);
             &source[line..start]
         });
-        let style = crate::gui::kit::markdown_source::style_after(lead, &text);
+        let style = crate::gui::kit::markdown_source::style_after(
+            if self.model.active_cell().is_some() {
+                ""
+            } else {
+                lead
+            },
+            &text,
+        );
         self.styled = text;
         self.prose = style.prose;
         self.rules = Rc::new(style.rules);

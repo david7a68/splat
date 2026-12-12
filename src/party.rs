@@ -24,13 +24,13 @@ impl PartyPage {
             .into_plain()
     }
 
-    /// Do a press of the page's footer; a file to show comes back as its URL.
+    /// Do a press of the page's footer; a file to show comes back as its path.
     pub fn footer_press(
         &mut self,
         party: &mut PartyState,
         press: design::outcome::Press<PartyPress>,
-    ) -> Option<String> {
-        Party { view: self, party }.press(Some(press))
+    ) -> Option<std::path::PathBuf> {
+        Party { view: self, party }.press(press)
     }
 }
 
@@ -247,9 +247,9 @@ impl Party<'_> {
         messages
     }
 
-    /// Do a footer press; a file to show comes back as its URL.
-    fn press(&mut self, pressed: Option<design::outcome::Press<PartyPress>>) -> Option<String> {
-        let design::outcome::Press { id, ticket } = pressed?;
+    /// Do a footer press; a file to show comes back as its path.
+    fn press(&mut self, pressed: design::outcome::Press<PartyPress>) -> Option<std::path::PathBuf> {
+        let design::outcome::Press { id, ticket } = pressed;
         match id {
             PartyPress::DismissStopped => self.party.sync_stopped = false,
             // Its own result only: a newer one keeps its line.
@@ -270,11 +270,7 @@ impl Party<'_> {
                     self.party.reader.force_read_character(&id);
                 }
             }
-            PartyPress::ShowFile(path) => {
-                if let Ok(url) = url::Url::from_file_path(&path) {
-                    return Some(url.to_string());
-                }
-            }
+            PartyPress::ShowFile(path) => return Some(path),
         }
         None
     }
@@ -640,11 +636,11 @@ mod tests {
             .filter(|line| line.choices.iter().any(|c| c.words == "Show file"))
             .collect();
         assert_eq!(kept.len(), 2, "both results stay when B is selected");
-        let url = page.footer_press(&mut party, kept[1].press_choice(0).expect("A's Show file"));
-        assert!(
-            url.as_deref()
-                .is_some_and(|url| url.ends_with("/campaign/a-old.md")),
-            "A’s Show file opens A’s file only: {url:?}"
+        let path = page.footer_press(&mut party, kept[1].press_choice(0).expect("A's Show file"));
+        assert_eq!(
+            path.as_deref(),
+            Some(std::path::Path::new("/campaign/a-old.md")),
+            "A’s Show file opens A’s file only"
         );
         let close = kept[0]
             .choices

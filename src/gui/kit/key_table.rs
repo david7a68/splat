@@ -46,6 +46,8 @@ pub enum Chord {
     Arrows,
     /// Left, Right, Up or Down with Shift only.
     ShiftArrows,
+    /// Left, Right, Up or Down with Ctrl and Alt only.
+    CtrlAltArrows,
     /// A pointer press with these keys held: shown in the panel, never dispatched.
     Click(Held),
     /// A digit 1 to 9 with no modifier.
@@ -108,6 +110,7 @@ impl Chord {
             Self::AltDigit => "Alt+1 to 9".to_owned(),
             Self::Arrows => "Arrows".to_owned(),
             Self::ShiftArrows => "Shift+arrows".to_owned(),
+            Self::CtrlAltArrows => "Ctrl+Alt+arrows".to_owned(),
             Self::Click(Held::Shift) => "Shift+click".to_owned(),
             Self::Click(Held::Ctrl) => "Ctrl+click".to_owned(),
             Self::OneToNine => "1 to 9".to_owned(),
@@ -132,6 +135,10 @@ impl Chord {
             Self::Digit => digits(0, false, false),
             Self::CtrlDigit => digits(1, true, false),
             Self::AltDigit => digits(1, false, true),
+            Self::CtrlAltArrows => ARROWS
+                .iter()
+                .map(|key| Stroke::new(true, false, true, *key))
+                .collect(),
             Self::Arrows | Self::ShiftArrows => ARROWS
                 .iter()
                 .map(|key| Stroke::new(false, self == Self::ShiftArrows, false, *key))
@@ -186,6 +193,9 @@ impl Chord {
             Self::AltDigit => alt_only && digit('1'),
             Self::Arrows => plain && ARROWS.contains(&key),
             Self::ShiftArrows => shift_only && ARROWS.contains(&key),
+            Self::CtrlAltArrows => {
+                ctrl && !modifiers.shift && modifiers.alt && ARROWS.contains(&key)
+            }
             Self::OneToNine => plain && digit('1'),
             Self::Click(_) => false,
         }

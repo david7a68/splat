@@ -23,14 +23,27 @@ fn pressed(root: &mut SplatRoot, press: Press<FooterAct>, cx: &mut Context<Splat
         &campaign,
         &mut crate::trackers::Reader(&mut app.trackers),
     );
-    match effect {
-        Some(crate::world::model::Effect::Copy(words)) => {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(words));
+    root.reader_effect(effect, cx);
+}
+
+impl SplatRoot {
+    /// World and Lookup share the same reader and the same file and clipboard actions.
+    pub(crate) fn reader_effect(
+        &mut self,
+        effect: Option<crate::world::model::Effect>,
+        cx: &mut Context<Self>,
+    ) {
+        match effect {
+            Some(crate::world::model::Effect::Copy(words)) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(words));
+            }
+            Some(crate::world::model::Effect::Edit(path)) => {
+                self.open_file(&kit::OpenFile::Edit(path), cx)
+            }
+            None => {}
         }
-        Some(crate::world::model::Effect::Open(url)) => cx.open_url(&url),
-        None => {}
+        cx.notify();
     }
-    cx.notify();
 }
 
 /// The lines as kit messages.

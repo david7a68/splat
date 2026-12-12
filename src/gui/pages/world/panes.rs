@@ -597,7 +597,6 @@ fn unread(
         return div().into_any_element();
     };
     let path = campaign.path.join(&view.path);
-    let show = crate::world::model::file_link(&path);
     let folder = view
         .path
         .rsplit_once('/')
@@ -611,11 +610,7 @@ fn unread(
                 .when_some(folder, |line, folder| {
                     line.child(kit::secondary_text(folder))
                 })
-                .child(
-                    kit::Link::new("world-unread-show", "Show file")
-                        .hint(path.display().to_string())
-                        .on_click(move |_, _, cx| cx.open_url(&show)),
-                ),
+                .child(kit::OpenFile::Show(path).link("world-unread-show")),
         )
         .child(
             div().max_w(theme::READER_MEASURE + px(40.0)).child(
@@ -669,10 +664,6 @@ fn repair(root: &mut SplatRoot, campaign: &Campaign, cx: &mut Context<SplatRoot>
         }),
     );
     let path = campaign.path.join(&view.path);
-    let (edit, show) = (
-        crate::world::model::obsidian_link(&path),
-        crate::world::model::file_link(&path),
-    );
     let folder = view
         .path
         .rsplit_once('/')
@@ -686,16 +677,8 @@ fn repair(root: &mut SplatRoot, campaign: &Campaign, cx: &mut Context<SplatRoot>
                 .when_some(folder, |line, folder| {
                     line.child(kit::secondary_text(folder))
                 })
-                .child(
-                    kit::Link::new("world-repair-edit", "Edit in Obsidian")
-                        .hint(path.display().to_string())
-                        .on_click(move |_, _, cx| cx.open_url(&edit)),
-                )
-                .child(
-                    kit::Link::new("world-repair-show", "Show file")
-                        .hint(path.display().to_string())
-                        .on_click(move |_, _, cx| cx.open_url(&show)),
-                ),
+                .child(kit::OpenFile::Edit(path.clone()).link("world-repair-edit"))
+                .child(kit::OpenFile::Show(path).link("world-repair-show")),
         );
     let choose = |cx: &mut Context<SplatRoot>, choice: DiskConflictChoice| {
         act::<gpui::ClickEvent>(cx, move |root, campaign, _, _, _| {
@@ -976,7 +959,7 @@ pub(super) fn edit_form(
         if key == "part_of"
             && let Some((reason, whole)) = &view.groups_error
         {
-            let url = crate::world::model::obsidian_link(&campaign.path.join(&view.path));
+            let path = campaign.path.join(&view.path);
             form = form.child(
                 div().pb(theme::S).child(
                     kit::Message::new(kit::Tone::Warning, reason.clone()).action(
@@ -991,7 +974,7 @@ pub(super) fn edit_form(
                             host,
                             campaign.id,
                             id,
-                            url,
+                            path,
                         )),
                     ),
                 ),
