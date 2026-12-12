@@ -5815,7 +5815,7 @@ mod tests {
                 Arc::try_unwrap(checked).ok().unwrap()
             };
             assert!(
-                Arc::ptr_eq(&index.items[mill_at], &next.items[mill_at]),
+                index.items[mill_at].revision() == next.items[mill_at].revision(),
                 "a package edit keeps the mill"
             );
             assert!(

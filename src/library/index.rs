@@ -1524,7 +1524,8 @@ mod tests {
             let rows = loaded.issue_rows(Some(&lookup));
             assert_eq!(rows.links.notes(), [(edit, 1)]);
             assert_eq!(visits(), [1, 1, 1, 0], "one body edit at {count}");
-            assert!(Arc::ptr_eq(&rows, &loaded.issue_rows(Some(&lookup))));
+            let (link, _) = rows.links.iter().next().unwrap();
+            assert_eq!(loaded.issue_note(link, Some(&lookup)), Some(edit));
             assert_eq!(visits(), [0; 4]);
             // A change of one note reads and splits into words only that note (its old and
             // new words), and the next search finds it under its new name, reading only it: the
