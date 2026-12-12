@@ -46,7 +46,7 @@ use splat_campaign::file_batch::Change;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use uuid::Uuid;
 
 pub const FOLDER: &str = "Campaign Package";
@@ -3203,19 +3203,53 @@ fn replaced(path: &Path, outcome: splat_campaign::file_batch::Written) -> Result
 mod proof {
     use super::*;
 
-    /// One save at a time reads and replaces the manifest and shared notes. Characters refresh on
-    /// separate threads, and two saves that each add a route must not drop the other's.
+    // Production and any operation involving shared packages are
+    // exclusive. Test campaigns with no shared destinations can save
+    // concurrently, but saves inside one campaign still take turns.
+    static SAVING: std::sync::RwLock<()> = std::sync::RwLock::new(());
     pub(crate) fn saving() -> Saving {
-        static SAVING: Mutex<()> = Mutex::new(());
         Saving {
-            _guard: SAVING.lock().unwrap_or_else(PoisonError::into_inner),
+            _guard: Guard::Exclusive {
+                _all: SAVING.write().unwrap_or_else(PoisonError::into_inner),
+            },
         }
     }
-    /// The save lock, held. A function that reads or replaces the manifest (and the notes it
-    /// decides) takes `&Saving`, so it cannot run without the lock; only `saving()` makes one, and
-    /// the lock is not re-entrant, so a function that takes it never calls `saving()`.
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn saving_to(campaign: &Path, destinations: &Destinations) -> Saving {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        if !destinations.packages.is_empty() {
+            return saving();
+        }
+        let Ok(path) = campaign.canonicalize() else {
+            return saving();
+        };
+        static ROOTS: [Mutex<()>; 64] = [const { Mutex::new(()) }; 64];
+        let mut hash = DefaultHasher::new();
+        path.hash(&mut hash);
+        let root = &ROOTS[hash.finish() as usize % ROOTS.len()];
+        Saving {
+            _guard: Guard::Campaign {
+                _all: SAVING.read().unwrap_or_else(PoisonError::into_inner),
+                _root: root.lock().unwrap_or_else(PoisonError::into_inner),
+            },
+        }
+    }
+
+    /// Proof of the non-reentrant lock for manifest and note updates.
     pub(crate) struct Saving {
-        _guard: MutexGuard<'static, ()>,
+        _guard: Guard,
+    }
+
+    enum Guard {
+        Exclusive {
+            _all: std::sync::RwLockWriteGuard<'static, ()>,
+        },
+        #[cfg(feature = "test-support")]
+        Campaign {
+            _all: std::sync::RwLockReadGuard<'static, ()>,
+            _root: std::sync::MutexGuard<'static, ()>,
+        },
     }
 
     /// A package note proved to be the one (`Destinations::target`).
@@ -3697,6 +3731,8 @@ mod proof {
     }
     pub(super) const OUTSIDE: &str = "It is outside the campaign package.";
 }
+#[cfg(feature = "test-support")]
+pub(super) use proof::saving_to;
 use proof::{Away, KeyScope, Live, Notes, Outside, PackagePath, Unreadable};
 pub(super) use proof::{Saving, saving};
 #[path = "campaign_package_former.rs"]
