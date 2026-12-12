@@ -362,7 +362,8 @@ fn library_browse() {
   After a key they use GPUI's own draw when the layout stayed still. Page tests
   and captures always use the full window and follow delayed scroll changes.
 - `settle()` runs pending tasks, draws one quiet frame and waits for the reads in
-  `BACKGROUND_READS` in `src/gui/harness.rs`. It draws again for their results. Add a new read
+  `BACKGROUND_READS` in `src/gui/harness.rs`, including the open Packages tab. It draws
+  again for their results. Use `expect_campaign_content()` to assert readiness. Add a new read
   that changes what a page shows to that list. For other jobs use `wait_until` with the result
   you need. Use `wait(Duration)` to advance the clock for timers.
 - `expect_index()` checks that the content index is ready. After editing fixture files,

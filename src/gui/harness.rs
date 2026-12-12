@@ -840,10 +840,12 @@ impl Shell {
         })
     }
 
-    pub(crate) fn wait_for_campaign_content(&mut self) {
-        self.wait_until("campaign content", |root| {
-            !root.app.campaign_content.loading()
-        });
+    #[track_caller]
+    pub(crate) fn expect_campaign_content(&mut self) {
+        assert!(
+            !self.read_app(|app| app.campaign_content.loading()),
+            "campaign content is still loading"
+        );
     }
 
     pub(crate) fn target_starting(&mut self, prefix: &str) -> String {
@@ -1611,6 +1613,18 @@ struct BackgroundRead {
 /// The app's reads that `settle` waits for: the one list of them. A new read whose result
 /// changes what a page shows goes here.
 const BACKGROUND_READS: &[BackgroundRead] = &[
+    // Loading Packages can move a button between pointer down and up.
+    BackgroundRead {
+        busy: |root| {
+            root.app.page == crate::Page::Campaign
+                && root.app.campaign_tab() == crate::CampaignTab::Packages
+                && root
+                    .app
+                    .campaign_content
+                    .reading_packages(&root.app.campaigns)
+        },
+        wait: |root| root.app.campaign_content.wait_for_packages(),
+    },
     // Only the Library page takes its load, in Library::begin when the page draws.
     BackgroundRead {
         busy: |root| root.app.page == crate::Page::Library && root.app.library.busy(),

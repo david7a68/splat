@@ -1508,6 +1508,28 @@ impl CampaignContent {
         self.pending.is_some() || self.reconcile.pending.is_some()
     }
 
+    /// Only the open Packages tab takes these reads in `prepare`. A test can
+    /// hold an Apply open on purpose, so never wait for reconciliation here.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reading_packages(&self, campaigns: &Campaigns) -> bool {
+        (self.loading() || self.uses.pending.is_some())
+            && self.active.as_ref().is_some_and(|open| {
+                campaigns
+                    .active_campaign()
+                    .is_some_and(|active| open.id == active.id && open.path == active.path)
+            })
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn wait_for_packages(&mut self) {
+        if let Some(load) = &mut self.pending {
+            crate::state_context::wait_for_answer(load);
+        }
+        if let Some((_, uses)) = &mut self.uses.pending {
+            crate::state_context::wait_for_answer(uses);
+        }
+    }
+
     /// Whether the package selection differs from the saved one, for tests.
     #[cfg(any(test, feature = "test-support"))]
     pub fn selections_changed(&self) -> bool {

@@ -136,6 +136,7 @@ fn link_and_folder() {
     let moved = active.path.with_file_name(format!("{} moved", active.name));
     std::fs::rename(&active.path, &moved).unwrap();
     shell.click("Packages");
+    shell.expect_campaign_content();
     assert!(shell.shows_text("The campaign folder is missing."));
     let choose = shell.expect_bounds("Choose its new folder…", "the first choice");
     let create = shell.expect_bounds("Create campaign folder", "the second");
@@ -174,9 +175,7 @@ fn packages_choose_and_discard() {
     let mut shell = campaign("campaign-content");
     shell.block_campaign_drafts();
     assert!(shell.read_app(|app| app.campaign_tab() == CampaignTab::Packages));
-    shell.poll_until(200, |shell| {
-        shell.read_app(|app| !app.campaign_content.loading())
-    });
+    shell.expect_campaign_content();
     // The definition belongs where a package is added. Leave the space here for entries.
     let definition = crate::library::presentation::PACKAGE_MEANS;
     let repeated = shell.shows_text(definition);
@@ -246,7 +245,7 @@ fn packages_choose_and_discard() {
             gpui::size(gpui::px(1200.0), gpui::px(800.0)),
         );
         restarted.click("Campaign");
-        restarted.wait_for_campaign_content();
+        restarted.expect_campaign_content();
         let edge = restarted
             .bounds(splitter)
             .expect("the splitter after a start");
@@ -444,7 +443,7 @@ fn packages_choose_and_discard() {
     assert!(shell.bounds("Choose in Rules and runs").is_none());
     std::fs::write(&manifest, flagged).unwrap();
     shell.click("Reload from disk");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     shell.expect_bounds(
         "Choose in Rules and runs",
         "the issue list opened with the flag",
@@ -471,7 +470,7 @@ fn packages_choose_and_discard() {
     )
     .unwrap();
     shell.click("Reload from disk");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     let now = shell.update_app(|app| {
         let active = app.campaigns.active_campaign().expect("a campaign");
         app.campaign_content
@@ -518,7 +517,7 @@ fn packages_choose_and_discard() {
         |shell: &mut Shell, error: &str| shell.texts().iter().any(|(text, _)| text == error);
     std::fs::write(&manifest, &flagless).unwrap();
     shell.click("Reload from disk");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     let (heading, errors, flags) = issues(&mut shell);
     assert!(
         flags == 0 && !errors.is_empty(),
@@ -535,7 +534,7 @@ fn packages_choose_and_discard() {
     // A flag comes; the DM closes the flagged list.
     std::fs::write(&manifest, flagged_manifest(&flagless)).unwrap();
     shell.click("Reload from disk");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     let (heading, _, flags) = issues(&mut shell);
     assert_eq!(flags, 1);
     if shell.has_target("Choose in Rules and runs") {
@@ -545,7 +544,7 @@ fn packages_choose_and_discard() {
     // The flag repaired: the error-only list is open as the DM left it, with no press.
     std::fs::write(&manifest, &flagless).unwrap();
     shell.click("Reload from disk");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     assert!(
         error_seen(&mut shell, &error),
         "the error-only list keeps its own setting (open)"
@@ -942,7 +941,7 @@ fn flagged_manifest(manifest: &str) -> String {
 fn packages_repair_an_invalid_note() {
     const BROKEN: &str = "Notes/Broken.md";
     let mut shell = campaign("campaign-content-repair");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     let active = shell.campaign();
     std::fs::create_dir_all(active.path.join("Notes")).unwrap();
     std::fs::write(
@@ -951,7 +950,7 @@ fn packages_repair_an_invalid_note() {
     )
     .unwrap();
     shell.click("Reload from disk");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     let open = |shell: &mut Shell| {
         shell.read(|root| {
             let open = root.pages.campaigns.repairs_open.clone();
@@ -999,7 +998,7 @@ fn packages_repair_an_invalid_note() {
     );
     // Ctrl+S saves the repair; the page reads the campaign again and the repair ends.
     shell.press("ctrl-s");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     assert_eq!(
         std::fs::read_to_string(active.path.join(BROKEN)).unwrap(),
         valid
@@ -1041,7 +1040,7 @@ fn packages_review_and_apply() {
     const OLD: &str = "Campaign Package/Items/Old Rod.md";
     const KEPT: &str = "Campaign Package/Items/Kept Rod.md";
     let mut shell = campaign(NAME);
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     let active = shell.campaign();
     std::fs::create_dir_all(active.path.join("Campaign Package/Items")).unwrap();
     std::fs::write(
@@ -1074,7 +1073,7 @@ fn packages_review_and_apply() {
     )
     .unwrap();
     shell.click("Reload from disk");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     assert!(
         shell.update_app(|app| app.campaign_content.review().is_none()),
         "no list before a check"
@@ -1143,7 +1142,7 @@ fn packages_review_and_apply() {
     shell.click("Old Rod (item): remove; no current entry uses it");
     shell = shell.reopen(NAME);
     shell.click("Campaign");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     check(&mut shell);
     let (_, apply, refusal) = review(&mut shell);
     assert_eq!(
@@ -1200,7 +1199,7 @@ fn packages_review_and_apply() {
     std::fs::write(&manifest, "---\nsplat_schema: 2\nsplat_id: [\n---\n").unwrap();
     shell.click("Apply 1 change");
     checked(&mut shell);
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     shell.frame_cost(3);
     let lines = toned(&mut shell);
     let (tone, failed) = lines
@@ -1280,7 +1279,7 @@ fn packages_review_and_apply() {
             .toggle_package(active_id(root), package.0, !package.1);
     });
     shell.press("ctrl-s");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     let saved_b = std::fs::read(&campaign_md).unwrap();
     assert_ne!(saved_b, before_b, "B wrote Campaign.md");
     assert!(
@@ -1290,7 +1289,7 @@ fn packages_review_and_apply() {
     );
     shell.click("Undo apply");
     checked(&mut shell);
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     assert_eq!(
         std::fs::read(active.path.join(OLD)).ok(),
         Some(old_words),
@@ -1326,7 +1325,7 @@ fn packages_review_and_apply() {
             .toggle_package(active_id(root), package.0, package.1);
     });
     shell.press("ctrl-s");
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     let ticked = |bytes: &[u8]| {
         String::from_utf8_lossy(bytes)
             .lines()
@@ -1425,7 +1424,7 @@ fn packages_review_and_apply() {
     // Apply on the Finish row finishes it: the old note goes to its archive and the record goes.
     shell.click("Apply 1 change");
     checked(&mut shell);
-    shell.wait_for_campaign_content();
+    shell.expect_campaign_content();
     assert!(!active.path.join(GONE).exists());
     assert!(
         active
@@ -1465,7 +1464,7 @@ fn packages_review_and_apply() {
             ),
         ]));
         checked(&mut shell);
-        shell.wait_for_campaign_content();
+        shell.expect_campaign_content();
         shell.frame_cost(3);
         // R11: the kept line says what was applied; a warning under it says the rest.
         let done = "1 change applied.";
@@ -1502,7 +1501,7 @@ fn packages_review_and_apply() {
                 shell.update(|root, _, _| root.app.campaign_content.hold_apply(active_id(root)));
             held.finish_undo(Applied::of_lines(Vec::new()), undone);
             checked(&mut shell);
-            shell.wait_for_campaign_content();
+            shell.expect_campaign_content();
             shell.frame_cost(3);
             assert!(
                 shell.shows_text(warning)
@@ -1541,7 +1540,7 @@ fn packages_review_and_apply() {
             NotKnown::Changed,
         ));
         checked(&mut shell);
-        shell.wait_for_campaign_content();
+        shell.expect_campaign_content();
         shell.frame_cost(3);
         let why = "1 change applied. This Apply has no Undo: another program changed Orb.md \
                    while Splat wrote it.";
@@ -1911,9 +1910,9 @@ fn list_formats_campaign() {
         assert_ne!(before, after);
         fs::write(&path, &after).unwrap();
         shell.click("Campaign");
-        shell.wait_for_campaign_content();
+        shell.expect_campaign_content();
         shell.click("Reload from disk");
-        shell.wait_for_campaign_content();
+        shell.expect_campaign_content();
         assert!(shell.has_target("Use Ashen Marches"));
         let add = shell.expect_bounds("Add package…", "the source list action");
         let edge = shell.expect_bounds("Resize campaign packages column", "the source list edge");
@@ -1926,11 +1925,11 @@ fn list_formats_campaign() {
         let flagged = flagged_manifest(&after);
         fs::write(&path, &flagged).unwrap();
         shell.click("Reload from disk");
-        shell.wait_for_campaign_content();
+        shell.expect_campaign_content();
         assert!(shell.has_target("Choose in Rules and runs"));
         list_capture(shell, size, "03-flagged-rule");
         shell.focus_window_again();
-        shell.wait_for_campaign_content();
+        shell.expect_campaign_content();
         shell.click("Choose in Rules and runs");
         assert!(shell.has_target("Roll NPC initiative"));
         list_capture(shell, size, "04-flagged-choice");
