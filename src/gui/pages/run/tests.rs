@@ -1143,6 +1143,7 @@ fn encounter_run_setup() {
 #[test]
 fn run_end_undo_and_close() {
     let mut shell = Shell::new("run-continue", Seed::Campaign);
+    crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "Riverside");
     open_saved(&mut shell, RUN);
     shell.click_through(&["Run options", "End encounter…"]);
     assert!(shell.read_run(|run| run.ending));
@@ -1153,6 +1154,7 @@ fn run_end_undo_and_close() {
         Phase::Ended { outcome } if outcome == "Fled"
     ));
     assert!(shell.shows_text("Outcome: Fled"));
+    shell.expect_unclipped("Add rewards");
     shell.expect_bounds("Back to Encounters", "leave the result open");
     shell.capture("run-continue__02-ended-undo-is-the-way-on__1200x800");
     // The ended view says the fight's XP line, as Add rewards counts it, with nothing to enter.
@@ -1341,6 +1343,10 @@ fn run_strip_on_another_page() {
 #[test]
 fn run_loot() {
     let mut shell = Shell::new("run-loot", Seed::Loot);
+    crate::gui::pages::sessions::tests::new_session_on_page(&mut shell, "Below the lake");
+    let note = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().clone());
+    let read = || std::fs::read_to_string(&note.path).unwrap();
+    let before = read();
     // The fixture's run with loot, by name: the first saved run depends on when the list is read.
     open_saved(&mut shell, crate::fixtures::RUN_VAULT);
     shell.capture("run-loot__01-loot-on-the-card__1200x800");
@@ -1373,6 +1379,16 @@ fn run_loot() {
     );
     assert_eq!(shell.page(), Page::Run);
     shell.capture("run-loot__04-item-in-lookup__1200x800");
+    shell.expect_unclipped("Add rewards");
+    shell.click("Add rewards");
+    let written = read();
+    assert!(
+        written.contains("120 gp") && written.contains("XP "),
+        "{written}"
+    );
+    shell.expect_no_target("Add rewards", "already recorded");
+    shell.expect_unclipped("Undo add rewards");
+    shell.capture("run-loot__05-rewards-written__1200x800");
     let close = shell.expect_unclipped("Close run");
     let undo = shell.expect_unclipped("id:run-undo");
     let resume = shell.expect_unclipped("Continue fight");
@@ -1383,6 +1399,91 @@ fn run_loot() {
     shell.click("Undo: 3 loot rolls");
     assert!(shell.read_run(|run| run.ended() && run.state.loot.is_empty()));
     assert!(shell.shows_text("2 lines to roll"));
+    assert_eq!(read(), written, "loot changes leave recorded awards alone");
+    shell.click("Undo add rewards");
+    assert_eq!(read(), before);
+    shell.click("Add rewards");
+    let unrolled = read();
+    assert!(unrolled.contains("not rolled") && unrolled != written);
+    let mut shell = shell.restart("run-loot", crate::gui::harness::Exit::Crash);
+    crate::gui::pages::encounters::tests::ready(&mut shell);
+    shell.click_starting("History ");
+    shell.click_starting("id:history-open:");
+    assert!(shell.read_app(|app| app.encounters.history_open()));
+    assert!(shell.shows_text("In notes"));
+    shell.capture("run-loot__06-history-after-restart__1200x800");
+    shell.expect_no_target("Add rewards", "restart recognises the existing block");
+    shell.expect_no_target("Undo add rewards", "Undo ends on restart");
+    assert_eq!(read(), unrolled);
+}
+
+#[test]
+fn run_loot_by_keyboard_beside_lookup() {
+    for width in [960, 1920] {
+        let mut shell = Shell::sized("run-rewards", Seed::Loot, width as f32, 1080.);
+        crate::gui::pages::sessions::tests::new_session_on_page(
+            &mut shell,
+            "The vaulted halls below the lake",
+        );
+        let note = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().clone());
+        let before = std::fs::read_to_string(&note.path).unwrap();
+        crate::gui::pages::sessions::tests::new_session(&mut shell, "The submerged door");
+        let next = shell.read_app(|app| app.sessions.gv_selected_note().unwrap().clone());
+        let untouched = std::fs::read_to_string(&next.path).unwrap();
+        open_saved(&mut shell, crate::fixtures::RUN_VAULT);
+        shell.click_through(&[
+            "Run options",
+            "End encounter…",
+            "id:run-end-confirm",
+            "Veilglass Lantern",
+        ]);
+        assert!(shell.lookup_open());
+        shell.update_app(|app| {
+            let id = app.encounters.run().unwrap().id();
+            let event = app
+                .timeline
+                .run_events()
+                .of_run(id)
+                .next()
+                .unwrap()
+                .1
+                .id
+                .clone();
+            app.timeline.edit_event(&event, |event| {
+                event.move_run_to(note.id);
+                event.record_play(Some(next.id), 10);
+            });
+            app.timeline.save();
+        });
+        shell.expect_no_target(
+            "Add rewards",
+            "choose one of the fight’s two sessions first",
+        );
+        shell.click("Choose session");
+        shell.capture(&format!("run-rewards__00-choose__{width}x1080"));
+        shell.click(&note.label());
+        shell.click("Copy loot");
+        use crate::gui::pages::party::tests::tab_to_entry;
+        shell.expect_unclipped("Add rewards");
+        tab_to_entry(&mut shell, "Add rewards");
+        shell.capture(&format!("run-rewards__01-add__{width}x1080"));
+        shell.press("enter");
+        assert!(
+            std::fs::read_to_string(&note.path)
+                .unwrap()
+                .contains("120 gp")
+        );
+        shell.click("Copy loot");
+        shell.expect_unclipped("Undo add rewards");
+        tab_to_entry(&mut shell, "Undo add rewards");
+        shell.capture(&format!("run-rewards__02-undo__{width}x1080"));
+        shell.press("space");
+        assert_eq!(std::fs::read_to_string(&note.path).unwrap(), before);
+        assert!(shell.lookup_open());
+        assert_eq!(std::fs::read_to_string(&next.path).unwrap(), untouched);
+        assert_eq!(shell.selected_session(), Some(next.id));
+        assert_eq!(shell.page(), Page::Run);
+    }
 }
 
 #[test]
@@ -1398,6 +1499,7 @@ fn run_loot_only_standing() {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("Keep this".into()));
     });
     shell.expect_unclipped("Copy loot");
+    shell.expect_no_target("Add rewards", "this fight has no session");
     shell.click("Copy loot");
     assert_eq!(shell.clipboard_text().as_deref(), Some("Keep this"));
     assert!(!shell.shows_text("Loot copied."));

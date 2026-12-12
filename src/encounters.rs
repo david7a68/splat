@@ -10932,8 +10932,31 @@ mod tests {
             facts,
             "the run list read again is new facts"
         );
+        // No action can pair the old summary with the ID of the file now at its path.
+        let history_id = |editor: &mut Encounters, played: &mut crate::timeline::Book| {
+            let story = Story {
+                events: played.run_events(),
+                sessions: &Vec::new,
+                planned: &Default::default(),
+                revision: None,
+            };
+            let body = editor.ledger_data(&story);
+            let model::Body::Ledger(ledger) = &**body else {
+                panic!("expected history")
+            };
+            let row = ledger
+                .history
+                .sessions
+                .iter()
+                .flat_map(|(_, runs)| runs)
+                .find(|row| row.path == path)
+                .unwrap();
+            row.read.as_ref().map(|read| read.id)
+        };
+        assert_eq!(history_id(&mut editor, &mut played), None);
         editor.open_saved_run(&path, &campaign);
         editor.follow_continue_rule(&played);
+        assert_eq!(history_id(&mut editor, &mut played), Some(later.id));
         assert_eq!(
             editor.history_blocked, None,
             "the run now at this path is the fight played last"
@@ -11542,7 +11565,8 @@ mod tests {
             .unwrap();
         run.save().unwrap();
         let saved =
-            splat_session_records::rewards::rewards(run.path().unwrap(), campaign.id).unwrap();
+            splat_session_records::rewards::rewards(run.path().unwrap(), campaign.id, run.id())
+                .unwrap();
         assert!(
             saved.downed.is_empty() && saved.standing.is_empty(),
             "no neutral award or unknown XP in session rewards"

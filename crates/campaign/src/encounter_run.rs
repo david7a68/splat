@@ -1116,6 +1116,7 @@ pub struct Carry {
 
 /// One fight after the fact: how each participant ended, and what the log says.
 pub struct FightSummary {
+    pub id: Uuid,
     /// Combat ended, so these are the final values. A run can also be closed mid-fight.
     pub ended: bool,
     pub end_reason: String,
@@ -1262,8 +1263,10 @@ pub fn party_at_end(path: &Path, campaign: Uuid) -> Result<BTreeMap<Uuid, (i64, 
 
 /// A finished or interrupted fight, to read in place.
 pub fn fight_summary(path: &Path, campaign: Uuid) -> Result<FightSummary, String> {
-    let state = read_saved::<()>(path, campaign)?.state;
+    let run = read_saved::<()>(path, campaign)?;
+    let state = run.state;
     Ok(FightSummary {
+        id: run.id,
         ended: matches!(state.phase, Phase::Ended { .. }),
         end_reason: "Ended manually".to_owned(),
         rows: state

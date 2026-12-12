@@ -89,7 +89,7 @@ mod plan;
 mod plan_order;
 #[path = "threads.rs"]
 pub mod threads;
-pub use plan::{FIGHT_SEARCH_FROM, RoadFight};
+pub use plan::{FIGHT_SEARCH_FROM, RewardRow, RewardStatus, RoadFight, RunRewards};
 pub use plan_order::{Mover, PlanMove, RowId, RowOrder};
 
 const MOVE_FILES: &str = "Move files and save";
@@ -2361,7 +2361,9 @@ impl Sessions {
                             .also
                             .is_empty()
                             .then(|| (draft.path.clone(), note.path.clone()));
-                        self.draft = None;
+                        if let Some(leaving) = self.draft.take() {
+                            self.rewards.park(id, leaving);
+                        }
                         self.select(Some(id));
                         if let Some((from, to)) = moved {
                             if let Some((.., undo)) = &mut self.removed_fight {
@@ -2831,12 +2833,15 @@ impl Sessions {
         // The draft that was open may have saved the played note: it is read again.
         self.played_plan = None;
         self.tonight_links = None;
+        if let (Some(id), Some(draft)) = (self.selected, self.draft.take()) {
+            self.rewards.park(id, draft);
+        }
         self.selected = session;
         self.caret_to_show = None;
         self.note_scroll_to_top = true;
         self.draft = session
             .and_then(|id| self.notes.iter().find(|note| note.id == id))
-            .and_then(|note| Draft::open(&note.path, note.id).ok())
+            .and_then(|note| self.rewards.open(note).ok())
             .map(|draft| draft.in_campaign(self.campaign_root().as_deref()));
         self.reading = None;
         self.open_event = None;

@@ -11,6 +11,7 @@ mod list;
 pub(crate) mod note;
 mod panel;
 mod plan;
+pub(crate) use plan::in_notes;
 pub(crate) mod planner;
 mod recordings;
 mod session;

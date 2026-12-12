@@ -11837,7 +11837,9 @@ mod tests {
         // F7: what the saved run gives the session note, read from its file: the encounter's
         // loot and the downed guard's, as Copy loot words them. The guard has no XP that Splat
         // knows, so it is named, and no amount is counted for it; what stood is not counted.
-        let rewards = loot::rewards(run.path().unwrap(), campaign).unwrap();
+        let path = run.path().unwrap();
+        assert!(loot::rewards(path, campaign, Uuid::new_v4()).is_err());
+        let rewards = loot::rewards(path, campaign, run.id()).unwrap();
         assert_eq!(
             rewards.loot,
             [

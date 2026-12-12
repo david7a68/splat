@@ -111,8 +111,20 @@ pub struct Rewards {
 }
 
 /// The rewards of the run saved at `path`, read now.
-pub fn rewards(path: &std::path::Path, campaign: uuid::Uuid) -> Result<Rewards, String> {
+pub fn rewards(
+    path: &std::path::Path,
+    campaign: uuid::Uuid,
+    run: uuid::Uuid,
+) -> Result<Rewards, String> {
     let saved = read_saved::<()>(path, campaign)?;
+    if saved.id != run
+        || !matches!(
+            saved.state.phase,
+            splat_campaign::encounter_run::Phase::Ended { .. }
+        )
+    {
+        return Err("This file no longer holds the ended fight.".into());
+    }
     let prep = crate::encounter_run::prep_parts(&saved.setup_details).0;
     Ok(Rewards::of(&saved.name, prep, &saved.state))
 }

@@ -1888,6 +1888,7 @@ pub enum RewardsAct {
 /// One `Add rewards` that holds: the block as it left it, and the words of its result. Its Undo
 /// is the draft's rewards record (`Draft::undo_rewards`).
 struct RewardsDone {
+    ticket: design::results::Ticket,
     written: crate::sessions::RewardsBlock,
     /// `XP 400, as in your last rewards.`, or the words for no XP or a choice not known.
     choice: String,
@@ -1900,13 +1901,10 @@ struct RewardsDone {
 }
 
 /// A played fight's name for its rewards result and fault, read once at the act.
-fn fight_name(book: &Book, event: &str) -> String {
+fn fight_name(event: &timeline::Event) -> String {
     #[cfg(any(test, feature = "test-support"))]
     FIGHT_NAME_READS.with(|reads| reads.set(reads.get() + 1));
-    book.events()
-        .iter()
-        .find(|one| one.id == event)
-        .map_or_else(|| "this fight".to_owned(), |one| one.title.clone())
+    event.title.clone()
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1930,20 +1928,25 @@ struct RewardsSeen {
 /// act, another session or another page leaves it.
 #[derive(Default)]
 pub(super) struct Rewards {
-    done: BTreeMap<(Uuid, String), RewardsDone>,
+    /// A fight can span game nights. The DM chooses before adding to one of them.
+    destination: Option<(Uuid, Uuid)>,
+    choices: Option<RewardDestinations>,
+    /// The exact undo record lives in the draft. Only a saved record can leave the editor.
+    parked: BTreeMap<Uuid, crate::sessions::Draft>,
+    done: BTreeMap<RewardsOwner, RewardsDone>,
     /// Each result of `done` in the plan's store: its footer order (issued at the act, so the
     /// footer lists results newest first) and its Undo's ticket.
     marks: design::Results<RewardsOwner, RewardsMark>,
     /// What an act could not do: the note, the fight, the whole words (with the fight's name,
     /// read at the act), the draft's revision it met, and its tone (R41: a run folder's cause
     /// keeps its own). A change of the note ends it.
-    fault: Option<(Uuid, String, String, u64, Severity)>,
+    fault: Option<(RewardsOwner, String, Option<u64>, Severity)>,
     seen: Option<RewardsSeen>,
 }
 
 /// Whose rewards result it is: the note the act wrote in, and the played fight's event. A note's
 /// ID is its own in every campaign.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct RewardsOwner {
     note: Uuid,
     event: String,
@@ -1966,6 +1969,37 @@ impl design::results::Kept for RewardsMark {
 }
 
 impl Rewards {
+    pub(super) fn park(&mut self, id: Uuid, draft: crate::sessions::Draft) {
+        if !draft.is_waiting()
+            && draft
+                .record_now()
+                .is_some_and(|record| !record.live.is_empty())
+        {
+            self.parked.insert(id, draft);
+        } else {
+            self.parked.remove(&id);
+        }
+    }
+
+    pub(super) fn open(
+        &mut self,
+        note: &crate::sessions::Note,
+    ) -> Result<crate::sessions::Draft, String> {
+        if self
+            .fault
+            .as_ref()
+            .is_some_and(|(owner, _, _, _)| owner.note == note.id)
+        {
+            self.fault = None;
+        }
+        if let Some(mut draft) = self.parked.remove(&note.id)
+            && draft.follow_rewards(note)
+        {
+            return Ok(draft);
+        }
+        crate::sessions::Draft::open(&note.path, note.id)
+    }
+
     /// Read the selected note again when its draft changed; a result whose block no longer
     /// stands as the act left it ends.
     pub(super) fn see(
@@ -1987,13 +2021,11 @@ impl Rewards {
         }
         let fights = played_fights(book);
         let mut ended = Vec::new();
-        self.done.retain(|(id, event), done| {
-            let holds = *id != note || crate::sessions::rewards_stand(&draft.body, &done.written);
+        self.done.retain(|owner, done| {
+            let holds =
+                owner.note != note || crate::sessions::rewards_stand(&draft.body, &done.written);
             if !holds {
-                ended.push(RewardsOwner {
-                    note: *id,
-                    event: event.clone(),
-                });
+                ended.push(owner.clone());
             }
             holds
         });
@@ -2021,15 +2053,18 @@ impl Rewards {
         frame: &'f PaneFrame,
         messages: &mut Messages<'f, super::SessionAct>,
         note: Uuid,
-        revision: u64,
+        revision: Option<u64>,
     ) {
-        if let Some((id, _, words, met, severity)) = &self.fault
-            && (*id, *met) == (note, revision)
+        if let Some((owner, words, met, severity)) = &self.fault
+            && (owner.note, *met) == (note, revision)
         {
             messages.outcome(FaultMessage::new(&PlanFault::Toned(
                 as_sentence(words),
                 *severity,
             )));
+        }
+        if revision.is_none() {
+            return;
         }
         // One walk of the store, each entry's data found by its key: no lookup of the store per
         // result (review of PR 658, P2).
@@ -2039,7 +2074,7 @@ impl Rewards {
                 continue;
             }
             let event = &owner.event;
-            let Some(done) = self.done.get(&(note, event.clone())) else {
+            let Some(done) = self.done.get(owner) else {
                 continue;
             };
             let fight = &done.fight;
@@ -2111,29 +2146,255 @@ fn played_fights(book: &Book) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
+/// The ended fight uses the same result as the plan. The press carries its displayed owner
+/// and, for Undo, the ticket of the exact write.
+pub struct RunRewards {
+    pub session: String,
+    pub status: RewardStatus,
+    pub notice: Option<String>,
+    owner: RewardsOwner,
+    pub run: Uuid,
+    undo: Option<Box<design::outcome::plain::PlainLine<()>>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RewardStatus {
+    Available,
+    InDraft,
+    InNotes,
+}
+
+impl RunRewards {
+    pub fn can_undo(&self) -> bool {
+        self.undo.is_some()
+    }
+}
+
+/// A duplicated run reference cannot decide which event gets the block.
+fn reward_event(book: &mut Book, run: Uuid) -> Result<Option<usize>, String> {
+    if let Some(why) = book.unreadable() {
+        return Err(why.to_owned());
+    }
+    let mut entries = book.run_events().of_run(run);
+    let first = entries.next().map(|(at, _)| at);
+    if entries.next().is_some() {
+        return Err(
+            "Several Timeline events name this fight. Keep one before adding rewards.".into(),
+        );
+    }
+    Ok(first)
+}
+
+type SessionLabels = Arc<[(Uuid, String)]>;
+
+struct RewardDestinations {
+    run: Uuid,
+    inputs: (
+        design::memo::Revision,
+        design::memo::Revision,
+        u64,
+        Option<u64>,
+    ),
+    labels: SessionLabels,
+    target: Option<Uuid>,
+}
+
+pub enum RewardRow {
+    Choose(SessionLabels),
+    Ready(RunRewards, Option<SessionLabels>),
+}
+
 impl Sessions {
-    /// `Add rewards` or `Undo rewards`, through the note's one act path: it follows the disk,
-    /// patches one block and saves at once. The run, the earlier notes and the Timeline are read
-    /// now. What it could not do shows under the fight's row.
-    /// The footer's `Undo add rewards` by its line's `ticket`: a result replaced or ended since
-    /// is gone, and nothing changes. A refused Undo ends its result too: the footer says why,
-    /// once, and offers it no more.
-    fn undo_rewards(
+    pub fn gv_choose_reward_session(&mut self, run: Uuid, note: Uuid) {
+        self.rewards.destination = Some((run, note));
+        self.rewards.choices = None;
+    }
+
+    /// A continuation can have more than one destination. A single existing block
+    /// identifies its note, even after a restart. Never choose by the active session.
+    fn reward_destinations(
         &mut self,
-        ticket: design::results::Ticket,
-        event: String,
-        book: &Book,
-        session: Option<Uuid>,
-        plan: &Plan<'_>,
-    ) {
-        let Some(note) = session else {
-            return;
+        run: Uuid,
+        event: &timeline::Event,
+        shape: design::memo::Revision,
+    ) -> &RewardDestinations {
+        let inputs = (
+            shape,
+            self.notes.revision(),
+            self.folder_read.words_revision(),
+            self.draft.as_ref().map(|d| d.revision()),
+        );
+        if self
+            .rewards
+            .choices
+            .as_ref()
+            .is_none_or(|old| old.run != run || old.inputs != inputs)
+        {
+            let mut labels = Vec::new();
+            let mut listed = Vec::new();
+            let mut target = None;
+            for id in event.sessions().flatten() {
+                let Some(note) = self.gv_note_of(id).filter(|note| note.also.is_empty()) else {
+                    continue;
+                };
+                labels.push((id, note.label()));
+                if self.rewards.destination == Some((run, id)) {
+                    target = Some(id);
+                }
+                let in_note = match self.draft.as_ref().filter(|_| self.selected == Some(id)) {
+                    Some(draft) => {
+                        crate::sessions::listed_references(&draft.body).contains(&event.id)
+                    }
+                    None => self.folder_read.lists_event(id, &event.id) == Some(true),
+                };
+                if in_note {
+                    listed.push(id);
+                }
+            }
+            if let [only] = listed.as_slice() {
+                target.get_or_insert(*only);
+            }
+            self.rewards.choices = Some(RewardDestinations {
+                run,
+                inputs,
+                labels: labels.into(),
+                target,
+            });
+        }
+        self.rewards.choices.as_ref().expect("read above")
+    }
+
+    pub fn gv_run_rewards(
+        &mut self,
+        book: &mut Book,
+        run: Uuid,
+    ) -> Result<Option<RewardRow>, String> {
+        let Some(at) = reward_event(book, run)? else {
+            return Ok(None);
         };
+        let event = &book.events()[at];
+        let mut sessions = event.sessions().flatten();
+        let Some(first) = sessions.next() else {
+            return Ok(None);
+        };
+        let (note, choices) = if sessions.next().is_some() {
+            let choices = self.reward_destinations(run, event, book.shape_revision());
+            if choices.labels.is_empty() {
+                return Err("Check the session files before adding rewards.".into());
+            }
+            let Some(note) = choices.target else {
+                return Ok(Some(RewardRow::Choose(choices.labels.clone())));
+            };
+            (note, Some(choices.labels.clone()))
+        } else {
+            (first, None)
+        };
+        let owner = RewardsOwner {
+            note,
+            event: event.id.clone(),
+        };
+        let id = owner.note;
+        let note = self
+            .gv_note_of(id)
+            .ok_or("This fight’s session note is missing.")?;
+        let session = note.label();
+        if !note.also.is_empty() {
+            return Err(format!(
+                "Several files claim {session}. Keep one before adding rewards."
+            ));
+        }
+        let editor = self.draft.as_ref().filter(|_| self.selected == Some(id));
+        let listed = if let Some(draft) = editor {
+            self.rewards.see(Some(draft), Some(id), book);
+            self.rewards.listed(&owner.event)
+        } else {
+            self.folder_read
+                .lists_event(id, &owner.event)
+                .ok_or_else(|| format!("Splat cannot read {session}."))?
+        };
+        let notice = self
+            .rewards
+            .fault
+            .as_ref()
+            .filter(|(key, _, met, _)| {
+                key == &owner && *met == editor.map(|draft| draft.revision())
+            })
+            .map(|(_, words, _, _)| words.clone())
+            .or_else(|| {
+                editor
+                    .filter(|d| d.is_waiting())
+                    .and_then(|draft| draft.save_failure())
+                    .filter(|why| !why.is_empty())
+            });
+        let undo = self
+            .rewards
+            .done
+            .get(&owner)
+            .filter(|_| listed)
+            .and_then(|done| self.rewards.marks.get_by(&done.ticket))
+            .map(|shown| {
+                shown
+                    .outcome(&PaneFrame::new(), |_| {
+                        Said::new(as_sentence("Rewards added."))
+                            .undo(UndoStep::of(Verb::Add, "rewards").pressed_as(()))
+                            .into()
+                    })
+                    .into_plain()
+            })
+            .map(Box::new);
+        Ok(Some(RewardRow::Ready(
+            RunRewards {
+                status: if !listed {
+                    RewardStatus::Available
+                } else if editor.is_some_and(|d| d.is_waiting()) {
+                    RewardStatus::InDraft
+                } else {
+                    RewardStatus::InNotes
+                },
+                session,
+                notice,
+                owner,
+                run,
+                undo,
+            },
+            choices,
+        )))
+    }
+
+    pub fn gv_press_run_rewards(
+        &mut self,
+        shown: &RunRewards,
+        book: &mut Book,
+        directory: Option<&Path>,
+        expected: Option<&splat_session_records::rewards::Rewards>,
+    ) {
+        let owner = &shown.owner;
+        if shown.status != RewardStatus::Available {
+            if let Some(press) = shown.undo.as_ref().and_then(|line| line.press_undo())
+                && let Some(ticket) = press.ticket
+            {
+                self.undo_rewards(ticket, owner);
+            }
+        } else {
+            self.add_fight_rewards(
+                owner,
+                shown.run,
+                book,
+                directory,
+                RewardFrom::Fight(expected),
+            );
+        }
+    }
+
+    fn undo_rewards(&mut self, ticket: design::results::Ticket, owner: &RewardsOwner) {
         let mut marks = std::mem::take(&mut self.rewards.marks);
         marks
-            .undo_by(ticket, |_| {
-                self.rewards_act(RewardsAct::Undo(event.clone()), book, session, plan);
-                if self.rewards.done.contains_key(&(note, event.clone())) {
+            .undo_by(ticket, |mark| {
+                if mark.0 != *owner {
+                    return Err(());
+                }
+                self.write_rewards(owner, None);
+                if self.rewards.done.contains_key(owner) {
                     Err(())
                 } else {
                     Ok(())
@@ -2143,162 +2404,272 @@ impl Sessions {
         self.rewards.marks = marks;
     }
 
-    fn rewards_act(
+    fn reward_fault(&mut self, owner: &RewardsOwner, why: String, severity: Severity) {
+        let revision = self.session_draft(owner.note).map(|draft| draft.revision());
+        self.rewards.fault = Some((owner.clone(), why, revision, severity));
+    }
+
+    fn add_fight_rewards(
         &mut self,
-        act: RewardsAct,
-        book: &Book,
-        session: Option<Uuid>,
-        plan: &Plan<'_>,
+        owner: &RewardsOwner,
+        run: Uuid,
+        book: &mut Book,
+        directory: Option<&Path>,
+        origin: RewardFrom<'_>,
     ) {
-        let (Some(note), Some(draft)) = (session, &mut self.draft) else {
+        // A pending edit elsewhere can pin an old Timeline in memory after a sync.
+        // A matching event in that old copy is not proof of the current destination.
+        let current = book.read_if_changed();
+        if current && book.event_unsaved(&owner.event) {
+            book.save();
+        }
+        let at = reward_event(book, run).ok().flatten().filter(|at| {
+            let event = &book.events()[*at];
+            current
+                && event.id == owner.event
+                && event.is_in(Some(owner.note))
+                && book.event_not_saved(&owner.event).is_none()
+        });
+        let Some(at) = at else {
+            self.reward_fault(
+                owner,
+                "Check the fight’s session in Timeline before adding rewards.".into(),
+                Severity::NeedsFixing,
+            );
             return;
         };
-        let rewards = &mut self.rewards;
-        rewards.fault = None;
-        // The fight's name, read once here: the result and the fault keep it.
-        let fight = match &act {
-            RewardsAct::Undo(event) => rewards
-                .done
-                .get(&(note, event.clone()))
-                .map(|done| done.fight.clone())
-                .unwrap_or_default(),
-            RewardsAct::Add(event, _) => fight_name(book, event),
+        let fight = fight_name(&book.events()[at]);
+        let fail = |why: &str| format!("Rewards for “{fight}” not added. {why}");
+        let blocked = || (REWARDS_BLOCKED.to_owned(), Severity::NeedsFixing);
+        let read = || {
+            let directory = directory.ok_or_else(blocked)?;
+            let campaign = self.campaign.as_ref().ok_or_else(blocked)?.id;
+            let path = crate::encounter_run::find_run_typed(directory, campaign, run).map_err(
+                |fault| match fault {
+                    crate::encounter_run::FindRunFault::Folder(folder) => {
+                        (folder.message(), folder.severity())
+                    }
+                    crate::encounter_run::FindRunFault::File(_) => blocked(),
+                },
+            )?;
+            splat_session_records::rewards::rewards(&path, campaign, run).map_err(|_| blocked())
         };
-        let fault = |words: &str| format!("Rewards for “{fight}” not added. {words}");
-        match act {
-            RewardsAct::Undo(event) => {
-                if !rewards.done.contains_key(&(note, event.clone())) {
-                    return;
-                }
-                // The draft's rewards record writes the file without this block: exactly the
-                // bytes from before the first Add once no block is left, in any order. Any other
-                // write of the file since (typing, another act, a reload) ended the record, and
-                // the Undo refuses with no byte changed.
-                let result = draft.undo_rewards(note, &event);
-                // Done, or refused: either way the result and its Undo go. A refusal says why,
-                // once, in the footer (it ends with the note's next change).
-                rewards.done.remove(&(note, event.clone()));
-                let words = match result {
-                    Ok(None) => return,
-                    // The block left the draft; the note's own state says the save failed.
-                    Ok(Some(_)) => format!("Rewards for “{fight}” taken back. {NOT_SAVED}"),
-                    Err(fault) => format!(
+        let found = match read() {
+            Ok(found) if !matches!(origin, RewardFrom::Fight(Some(shown)) if *shown != found) => {
+                found
+            }
+            Ok(_) => {
+                self.reward_fault(
+                    owner,
+                    fail("The saved rewards differ from this run."),
+                    Severity::NeedsFixing,
+                );
+                return;
+            }
+            Err((why, severity)) => {
+                self.reward_fault(owner, fail(&why), severity);
+                return;
+            }
+        };
+        let reference =
+            timeline::reference(&book.events()[at], timeline::day_numbers(book.events())[at]);
+        self.write_rewards(
+            owner,
+            Some(RewardAdd {
+                reveal: matches!(origin, RewardFrom::Plan),
+                found,
+                reference,
+                fight,
+                book,
+            }),
+        );
+    }
+
+    /// Only the note that owns this event participates. A second note can have unsaved edits
+    /// or a conflict and stays open, with its caret, history and save timer intact.
+    fn write_rewards(&mut self, owner: &RewardsOwner, add: Option<RewardAdd<'_>>) {
+        let note = owner.note;
+        let Some(folder) = self.folder.clone() else {
+            return;
+        };
+        let notes = crate::sessions::list_notes(&folder);
+        let Some(file) = notes
+            .iter()
+            .find(|file| file.id == note && file.also.is_empty())
+        else {
+            self.reward_fault(
+                owner,
+                "Check the session folder. The note is missing or has more than one copy.".into(),
+                Severity::NeedsFixing,
+            );
+            self.refresh();
+            return;
+        };
+        let earlier = add.as_ref().map_or_else(Vec::new, |_| {
+            crate::sessions::earlier_from(&folder, note, &notes)
+        });
+        if let Some(draft) = self.draft.as_mut().filter(|_| self.selected == Some(note)) {
+            if draft.path != file.path && !draft.follow_rewards(file) {
+                self.reward_fault(
+                    owner,
+                    "The session note moved. Open it again before changing rewards.".into(),
+                    Severity::NeedsFixing,
+                );
+                return;
+            }
+            if let Some(byte) = self.rewards.apply(owner, draft, add, earlier, true) {
+                self.caret_to_show = draft.body.place_now(byte..byte).map(|place| (note, place));
+            }
+            return;
+        }
+
+        let mut draft = match self.rewards.open(file) {
+            Ok(draft) => draft.in_campaign(self.campaign_root().as_deref()),
+            Err(why) => {
+                self.reward_fault(owner, why, Severity::NeedsFixing);
+                return;
+            }
+        };
+        // A failed offscreen act is never queued for later. Only the editor can own
+        // a pending write. Its predecessor's Undo still holds if no byte changed.
+        let before = draft.record_now().map(|_| draft.clone());
+        self.rewards.apply(owner, &mut draft, add, earlier, false);
+        if !draft.is_waiting() {
+            self.rewards.park(note, draft);
+        } else if let Some(before) = before {
+            self.rewards.park(note, before);
+        }
+        self.read_note_again(note, &file.path);
+        self.played_plan = None;
+        self.last_time = None;
+    }
+}
+
+enum RewardFrom<'a> {
+    Plan,
+    Fight(Option<&'a splat_session_records::rewards::Rewards>),
+}
+
+struct RewardAdd<'a> {
+    reveal: bool,
+    found: splat_session_records::rewards::Rewards,
+    reference: String,
+    fight: String,
+    book: &'a Book,
+}
+
+impl Rewards {
+    fn apply(
+        &mut self,
+        owner: &RewardsOwner,
+        draft: &mut crate::sessions::Draft,
+        add: Option<RewardAdd<'_>>,
+        earlier: Vec<Option<String>>,
+        selected: bool,
+    ) -> Option<usize> {
+        let note = owner.note;
+        let event = &owner.event;
+        self.fault = None;
+        let mut report = |draft: &crate::sessions::Draft, words| {
+            self.fault = Some((
+                owner.clone(),
+                words,
+                selected.then(|| draft.revision()),
+                Severity::NeedsFixing,
+            ));
+        };
+        let Some(RewardAdd {
+            reveal,
+            found,
+            reference,
+            fight,
+            book,
+        }) = add
+        else {
+            let fight = &self.done.get(owner)?.fight;
+            let result = draft.undo_rewards(note, event);
+            // A failed write in a closed note leaves the block and its Undo intact.
+            if !selected && draft.is_waiting() {
+                report(
+                    draft,
+                    format!("Rewards for “{fight}” not taken back. {NOT_SAVED}"),
+                );
+                return None;
+            }
+            match result {
+                Ok(Some(why)) if !selected => report(draft, why),
+                Err(fault) => report(
+                    draft,
+                    format!(
                         "Rewards for “{fight}” not taken back. {}",
                         undo_refusal(&fault)
                     ),
-                };
-                rewards.fault = Some((note, event, words, draft.revision(), Severity::NeedsFixing));
+                ),
+                Ok(_) => {}
             }
-            RewardsAct::Add(event, run) => {
-                let Some(at) = book.events().iter().position(|one| one.id == event) else {
-                    return;
-                };
-                let reference = timeline::reference(
-                    &book.events()[at],
-                    timeline::day_numbers(book.events())[at],
-                );
-                // R41 (round 30): a run folder's cause says itself (missing, unreadable);
-                // `REWARDS_BLOCKED` is for the run's own file.
-                let read = match (&plan.run_directory, &self.campaign) {
-                    (Some(directory), Some(campaign)) => {
-                        crate::encounter_run::find_run_typed(directory, campaign.id, run)
-                            .map_err(|fault| match fault {
-                                crate::encounter_run::FindRunFault::Folder(folder) => {
-                                    (folder.message(), folder.severity())
-                                }
-                                crate::encounter_run::FindRunFault::File(_) => {
-                                    (REWARDS_BLOCKED.to_owned(), Severity::NeedsFixing)
-                                }
-                            })
-                            .and_then(|path| {
-                                splat_session_records::rewards::rewards(&path, campaign.id).map_err(
-                                    |_| (REWARDS_BLOCKED.to_owned(), Severity::NeedsFixing),
-                                )
-                            })
-                    }
-                    _ => Err((REWARDS_BLOCKED.to_owned(), Severity::NeedsFixing)),
-                };
-                let found = match read {
-                    Ok(found) => found,
-                    Err((why, severity)) => {
-                        rewards.fault =
-                            Some((note, event, fault(&why), draft.revision(), severity));
-                        return;
-                    }
-                };
-                let earlier = self.folder.as_deref().map_or_else(
-                    || vec![None],
-                    |folder| crate::sessions::earlier_notes(folder, note),
-                );
-                let fights = played_fights(book);
-                let (xp, xp_sum, unknown) = found.xp_line();
-                let mut made = None;
-                let result = draft.add_rewards(note, |text| {
-                    // Put there on disk a moment ago: the row then says `In notes`.
-                    if crate::sessions::listed_references(text).contains(&event) {
-                        return None;
-                    }
-                    let notes =
-                        std::iter::once(Some(text)).chain(earlier.iter().map(Option::as_deref));
-                    let with_xp =
-                        crate::sessions::rewards_with_xp(notes, &|id| fights.contains(id));
-                    let xp_shown = (with_xp != Some(false)).then_some(xp.as_str());
-                    let written = crate::sessions::RewardsBlock {
-                        id: event.clone(),
-                        block: rewards_block(&reference, xp_shown, &found.loot),
-                    };
-                    made = Some((written.clone(), with_xp));
-                    Some(written)
-                });
-                let ((at, failed), (written, with_xp)) = match (result, made) {
-                    (Ok(wrote), Some(made)) => (wrote, made),
-                    (Err(refused), _) => {
-                        let why = match refused {
-                            RewardsFault::Act(fault) => fault.words(),
-                            RewardsFault::NotRead(why) => why,
-                        };
-                        rewards.fault = Some((
-                            note,
-                            event,
-                            fault(why),
-                            draft.revision(),
-                            Severity::NeedsFixing,
-                        ));
-                        return;
-                    }
-                    (Ok(_), None) => return,
-                };
-                let has_xp = with_xp != Some(false);
-                // The note beside the plan shows the block's last line.
-                let byte = at + written.block.len() - 1;
-                rewards.done.insert(
-                    (note, event.clone()),
-                    RewardsDone {
-                        written,
-                        choice: rewards_choice(with_xp, xp_sum),
-                        with_xp: has_xp,
-                        not_rolled: found.not_rolled,
-                        unknown: unknown * u64::from(has_xp),
-                        fight: fight.clone(),
-                    },
-                );
-                rewards.marks.record(RewardsMark(RewardsOwner {
-                    note,
-                    event: event.clone(),
-                }));
-                self.caret_to_show = draft.body.place_now(byte..byte).map(|place| (note, place));
-                // The block waits in the draft: the note's own state says the save failed.
-                if failed.is_some() {
-                    rewards.fault = Some((
-                        note,
-                        event,
-                        fault(NOT_SAVED),
-                        draft.revision(),
-                        Severity::NeedsFixing,
-                    ));
-                }
+            self.done.remove(owner);
+            return None;
+        };
+        let fault = |words: &str| format!("Rewards for “{fight}” not added. {words}");
+        let fights = played_fights(book);
+        let (xp, xp_sum, unknown) = found.xp_line();
+        let mut made = None;
+        let mut listed = false;
+        let result = draft.add_rewards(note, |text| {
+            // Put there on disk a moment ago: the row then says `In notes`.
+            if crate::sessions::listed_references(text).contains(event) {
+                listed = true;
+                return None;
             }
+            let notes = std::iter::once(Some(text)).chain(earlier.iter().map(Option::as_deref));
+            let with_xp = crate::sessions::rewards_with_xp(notes, &|id| fights.contains(id));
+            let xp_shown = (with_xp != Some(false)).then_some(xp.as_str());
+            let written = crate::sessions::RewardsBlock {
+                id: event.clone(),
+                block: rewards_block(&reference, xp_shown, &found.loot),
+            };
+            made = Some((written.clone(), with_xp));
+            Some(written)
+        });
+        if listed {
+            return None;
         }
+        let (at, failed) = match result {
+            Ok(wrote) => wrote,
+            Err(refused) => {
+                let why = match refused {
+                    RewardsFault::Act(fault) => fault.words(),
+                    RewardsFault::NotRead(why) => why,
+                };
+                report(draft, fault(why));
+                return None;
+            }
+        };
+        // The editor reports its own current save status, including after a retry.
+        if !selected && let Some(why) = failed {
+            if draft.is_waiting() {
+                report(draft, fault(NOT_SAVED));
+                return None;
+            }
+            report(draft, why);
+        }
+        let (written, with_xp) = made?;
+        let byte = at + written.block.len() - 1;
+        let has_xp = with_xp != Some(false);
+        let ticket = self.marks.record_ticketed(RewardsMark(owner.clone()));
+        self.done.insert(
+            owner.clone(),
+            RewardsDone {
+                ticket,
+                written,
+                choice: rewards_choice(with_xp, xp_sum),
+                with_xp: has_xp,
+                not_rolled: found.not_rolled,
+                unknown: unknown * u64::from(has_xp),
+                fight,
+            },
+        );
+        reveal.then_some(byte)
     }
 }
 
@@ -3408,13 +3779,19 @@ impl Sessions {
         book: &mut Book,
         plan: &Plan<'_>,
     ) {
-        let session = self.selected;
+        let Some(note) = self.selected else { return };
         match (act, ticket) {
             (RewardsAct::Undo(event), Some(ticket)) => {
-                self.undo_rewards(ticket, event, book, session, plan);
+                self.undo_rewards(ticket, &RewardsOwner { note, event })
             }
             (RewardsAct::Undo(_), None) => {}
-            (act, _) => self.rewards_act(act, book, session, plan),
+            (RewardsAct::Add(event, run), _) => self.add_fight_rewards(
+                &RewardsOwner { note, event },
+                run,
+                book,
+                plan.run_directory.as_deref(),
+                RewardFrom::Plan,
+            ),
         }
     }
 
@@ -3509,9 +3886,9 @@ impl Sessions {
         self.removed_group_message(frame, &mut messages, session);
         // Round 27 FN1, FK3, SK2: rewards results and their fault are the footer's, by fight.
         self.rewards.see(self.draft.as_ref(), session, book);
-        if let (Some(note), Some(draft)) = (session, self.draft.as_ref()) {
-            self.rewards
-                .in_footer(frame, &mut messages, note, draft.revision());
+        if let Some(note) = session {
+            let revision = self.draft.as_ref().map(|draft| draft.revision());
+            self.rewards.in_footer(frame, &mut messages, note, revision);
         }
         // Round 27 FE7: `Plan “<name>”`'s result and `Undo plan line`, in the plan of its
         // journey's session, while the note is as the act left it; a refused Undo's answer,
@@ -6527,6 +6904,147 @@ mod tests {
                 .find(|line| line.words.contains(&format!("Rewards for “{fight}”")))
                 .and_then(crate::design::outcome::plain::PlainLine::press_undo)
         };
+        // A Run press is a press on one saved fight in one session, even if the
+        // editor moves to another note before it arrives.
+        let other = plan_note(&sessions, 3, "Market", "2026-11-02", "Next week.\n");
+        page.refresh();
+        let show = |page: &mut Sessions, book: &mut Book| {
+            let Some(RewardRow::Ready(row, _)) = page.gv_run_rewards(book, bridge.id).unwrap()
+            else {
+                panic!("expected rewards for the bridge")
+            };
+            row
+        };
+        let path = crate::encounter_run::find_run(&runs, campaign, bridge.id).unwrap();
+        let expected = splat_session_records::rewards::rewards(&path, campaign, bridge.id).unwrap();
+        let press = |page: &mut Sessions, book: &mut Book, shown: &RunRewards| {
+            page.gv_press_run_rewards(shown, book, Some(&runs), Some(&expected));
+        };
+        let add = show(&mut page, &mut book);
+        assert_eq!(add.status, RewardStatus::Available);
+        press(&mut page, &mut book, &add);
+        let saved = read();
+        assert!(
+            page.caret_to_show.is_none(),
+            "a Run press leaves the editor alone"
+        );
+        assert!(saved.contains(&block_a));
+        let undo = show(&mut page, &mut book);
+        assert!(undo.can_undo());
+        page.select(Some(other.id));
+        let next = fs::read_to_string(&other.path).unwrap();
+        page.gv_last_time(&book, &plan);
+        assert!(page.gv_previous_body().unwrap().1.contains(&block_a));
+        page.gv_note_set("A question for the mayor.");
+        let original_draft = page.draft.as_ref().unwrap().revision();
+        assert_eq!(show(&mut page, &mut book).status, RewardStatus::InNotes);
+        press(&mut page, &mut book, &add);
+        assert_eq!(read(), saved, "two presses cannot duplicate a reward");
+        let moved = sessions.join("Bridge renamed.md");
+        fs::rename(&note.path, &moved).unwrap();
+        page.refresh();
+        press(&mut page, &mut book, &undo);
+        assert_eq!(fs::read_to_string(&moved).unwrap(), before_probe);
+        fs::rename(&moved, &note.path).unwrap();
+        page.refresh();
+        assert_eq!(read(), before_probe, "restore the first file exactly");
+        page.gv_last_time(&book, &plan);
+        assert!(!page.gv_previous_body().unwrap().1.contains(&block_a));
+        assert_eq!(show(&mut page, &mut book).status, RewardStatus::Available);
+        press(&mut page, &mut book, &add);
+        assert_eq!(read(), saved);
+        press(&mut page, &mut book, &undo);
+        assert_eq!(read(), saved, "an old press cannot undo a later addition");
+        assert_eq!(page.selected, Some(other.id));
+        let active = page.draft.as_ref().unwrap();
+        assert_eq!(active.revision(), original_draft);
+        assert!(active.unsaved() && active.body.contains("A question for the mayor."));
+        assert_eq!(fs::read_to_string(&other.path).unwrap(), next);
+        page.select(Some(note.id));
+        assert!(
+            fs::read_to_string(&other.path)
+                .unwrap()
+                .contains("A question for the mayor.")
+        );
+        let take_back = press_of(&mut page, &mut book, "Bridge").unwrap();
+        page.gv_plan_press(take_back, &mut book, &plan);
+        assert_eq!(read(), before_probe, "the plan shares Run’s Undo");
+
+        let copied = sessions.join("sync copy.md");
+        fs::copy(&note.path, &copied).unwrap();
+        press(&mut page, &mut book, &add);
+        assert_eq!(read(), before_probe);
+        assert!(page.gv_run_rewards(&mut book, bridge.id).is_err());
+        fs::remove_file(copied).unwrap();
+        page.refresh();
+        let duplicate = runs.join("second.json");
+        fs::copy(&path, &duplicate).unwrap();
+        press(&mut page, &mut book, &add);
+        assert_eq!(read(), before_probe);
+        assert!(show(&mut page, &mut book).notice.is_some());
+        fs::rename(&duplicate, runs.join("second.old")).unwrap();
+        fs::rename(&path, &duplicate).unwrap();
+        let changed = splat_session_records::rewards::Rewards::default();
+        page.gv_press_run_rewards(&add, &mut book, Some(&runs), Some(&changed));
+        assert_eq!(read(), before_probe, "never record stale treasure");
+        fs::rename(&duplicate, &path).unwrap();
+        book.edit_event(&a, |event| event.move_run_to(other.id));
+        press(&mut page, &mut book, &add);
+        assert_eq!(read(), before_probe);
+        assert_eq!(show(&mut page, &mut book).session, other.label());
+        book.edit_event(&a, |event| event.move_run_to(note.id));
+        book.save();
+        // An unrelated local edit can keep an old owner visible after a sync.
+        let mut outside = Book::default();
+        outside.open(Some(&sessions));
+        assert!(book.edit_event(&b, |event| event.title = "Waiting edit".into()));
+        assert!(outside.edit_event(&a, |event| event.move_run_to(other.id)));
+        outside.save();
+        press(&mut page, &mut book, &add);
+        assert_eq!(read(), before_probe, "do not trust a stale Timeline owner");
+        assert!(book.unsaved() && book.events().iter().any(|e| e.title == "Waiting edit"));
+        assert!(show(&mut page, &mut book).notice.is_some());
+        outside.edit_event(&a, |event| event.move_run_to(note.id));
+        outside.save();
+        book = outside;
+
+        book.edit_event(&a, |event| {
+            event.record_play(Some(other.id), 9);
+        });
+        book.save();
+        let Some(RewardRow::Choose(choices)) = page.gv_run_rewards(&mut book, bridge.id).unwrap()
+        else {
+            panic!("choose between both sessions")
+        };
+        assert_eq!(choices.len(), 2);
+        page.gv_choose_reward_session(bridge.id, other.id);
+        let chosen = show(&mut page, &mut book);
+        let other_before = fs::read_to_string(&other.path).unwrap();
+        press(&mut page, &mut book, &chosen);
+        assert_eq!(read(), before_probe);
+        assert!(fs::read_to_string(&other.path).unwrap().contains(&block_a));
+        page.rewards.destination = None;
+        page.rewards.choices = None;
+        let existing = show(&mut page, &mut book);
+        assert_eq!(existing.status, RewardStatus::InNotes);
+        assert_eq!(existing.session, other.label());
+        page.select(Some(other.id));
+        let take_back = press_of(&mut page, &mut book, "Bridge").unwrap();
+        page.gv_plan_press(take_back, &mut book, &plan);
+        assert_eq!(fs::read_to_string(&other.path).unwrap(), other_before);
+        page.select(Some(note.id));
+        book.edit_event(&a, |event| event.move_run_to(note.id));
+        book.save();
+
+        // A repaired note may be in the list before its editor opens.
+        page.draft = None;
+        press(&mut page, &mut book, &add);
+        assert_eq!(read(), saved);
+        let repaired = show(&mut page, &mut book);
+        press(&mut page, &mut book, &repaired);
+        assert_eq!(read(), before_probe);
+        page.select(Some(note.id));
+
         let compact = before_probe.replace(
             "## Loot and rewards\n\n## Open threads",
             "## Loot and rewards\n## Open threads",
@@ -6571,11 +7089,27 @@ mod tests {
             }
             add_rewards(&mut page, &mut book, &a, bridge.id);
             if fail_add {
+                let waiting = show(&mut page, &mut book);
+                assert_eq!(waiting.status, RewardStatus::InDraft);
+                assert!(waiting.can_undo());
                 let draft = page.draft.as_mut().unwrap();
                 assert!(draft.unsaved());
                 draft.failing_write = None;
                 draft.save();
                 assert!(!draft.unsaved());
+                let retried = show(&mut page, &mut book);
+                assert_eq!(retried.status, RewardStatus::InNotes);
+                assert!(retried.can_undo());
+                assert!(
+                    retried.notice.is_none(),
+                    "a successful save ends the warning"
+                );
+                assert!(
+                    !page
+                        .gv_plan_footer(&settings, &mut book, &plan, None, false)
+                        .iter()
+                        .any(|line| line.words.contains(NOT_SAVED))
+                );
             } else {
                 add_rewards(&mut page, &mut book, &b, shrine.id);
             }

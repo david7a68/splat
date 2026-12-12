@@ -2969,7 +2969,9 @@ The detail pane opens at the top with the read-only final state and the combat l
 stays open. Names share a column, so the HP values start at the same place. Temporary HP and
 conditions follow and wrap in the room left. Rows put outcome before ended
 state and retain outcome and round. The detail shows Read-only and the end reason above the final state. History rows keep
-Open or Close and their menu; Start and Edit stay in that menu.
+Open or Close and their menu. Start and Edit stay in that menu. The open detail has the same
+rewards controls as an ended run. They write to the session note. The saved fight stays read-only.
+Show `Rewards` in place of the session name when the detail already names that session.
 
 ### Rosters and search
 
@@ -3299,7 +3301,9 @@ on a table. Each occurrence has its own keyboard target. A result
 replaces its Roll button: the found thing first, then muted `<key> · <values> on <dice>`. A count of rolls on screen
 uses the roster's form, `2 × gems`, with a blank on each side of `×`; the saved line keeps `Roll 2× gems`. The ended view puts
 Final state first, so the whole party's HP is in view, then `L`, then `LOOT`, a muted `N lines to roll`,
-secondary `Roll all` and quiet `Copy loot` on one line, with the lists below. One line can call for
+secondary `Roll all` and quiet `Copy loot` on one line when they fit. Actions can wrap beside Lookup.
+Keep the session destination and `Add rewards` together below the actions and above the lists.
+Keep this row for an XP-only fight. Omit it when the fight has no session. One line can call for
 several rolls. Undo counts the actual rolls. Show `No outcome recorded` for the saved placeholder.
 Block Copy when there are no eligible rewards. Keep the clipboard intact.
 `Copy loot` copies what `Add rewards` writes
@@ -4708,6 +4712,19 @@ row, or as the last line of the row's menu. Splat reads the note's Markdown bloc
 a heading and never a block. The note beside the plan
 (in Write) scrolls to the block; behind its tab, the Note tab shows it. A run that cannot be read blocks the act
 with `Splat cannot read this fight’s run, so its rewards are not known.` under the row.
+
+Run, History and the plan share the same rewards command and Undo. Use the fight’s Timeline event
+to find the session. When the fight spans game nights, `Choose session` offers the sessions it belongs
+to. If exactly one already lists the rewards, show that note first. Otherwise wait for a choice.
+Only `Add rewards` writes there. Run and History leave the active session, the caret and unsaved
+words in place. Stop if the event, session file or saved fight cannot be
+identified, or the saved rewards differ from those in the open fight.
+
+In Run and History show `In notes` for the existing block, including after a restart. Rolling loot
+again leaves that block alone. Show `In draft` for a pending reward write in the editor. Follow its
+save state through a retry. A failed write to a closed note leaves no queued action. Offer
+`Undo add rewards` for the same result as the plan. Opening another note keeps this Undo.
+Recheck the note and its file before restoring any words. Restart ends the Undo.
 
 An act that changes a session note's words goes through `Draft::apply`, the one path for a note act: it is for one
 session, by its ID, and the file must still hold that note; it reads the file first, changes one fragment, and its
