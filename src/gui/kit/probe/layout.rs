@@ -57,6 +57,10 @@ pub(crate) fn overflow(bounds: Bounds<Pixels>, room: Bounds<Pixels>) -> [f32; 4]
     .map(|n| f32::from(n).max(0.))
 }
 
+pub(crate) fn unclipped(bounds: Bounds<Pixels>, room: Bounds<Pixels>) -> bool {
+    !bounds.is_empty() && overflow(bounds, room) == [0.; 4]
+}
+
 pub(crate) fn menu(id: &gpui::ElementId, bounds: Bounds<Pixels>, room: Bounds<Pixels>) {
     REVIEW.with_borrow_mut(|review| {
         if let Some(issues) = review

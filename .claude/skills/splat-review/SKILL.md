@@ -10,6 +10,12 @@ you can show. Read source at the reviewed commit, list the author's claims, and 
 
 ## What this repository's reviews most often missed
 
+- **Use of space.** For each changed layout, what does the DM gain from 1200 × 800 to 1920 × 1080,
+  and then to 3840 × 2160? Compare the same populated state side by side at all six sizes in
+  `docs/development.md` (Test a layout). Check width and height separately. Look for scrolling,
+  cut-off text or hidden controls that the spare room could remove. Check that the test measures
+  useful content across sizes and that any limit has a reason, such as readable line length.
+  Report missing sizes, missing proof and unexplained limits as required repairs.
 - **Captures are not a gate.** `devenv shell -- gui-test` writes the GPUI pages' captures to
   `artifacts/screenshots/gpui/`, and no test compares them. Look at each capture the change can affect, at each
   size it is taken. An app control or text over a splitter or scroll bar is an app fault. For a new or wider

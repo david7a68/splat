@@ -3,7 +3,8 @@
 //! capture.
 //!
 //! ```ignore
-//! let mut shell = Shell::new("library-browse", Seed::Campaign);   // 1200×800
+//! // One interaction. For a layout, use `layout` to compare the same state at all six sizes.
+//! let mut shell = Shell::new("library-browse", Seed::Campaign);
 //! shell.click("Library");                                          // a kit target's words
 //! shell.capture("library-browse__01-list");                        // artifacts/screenshots/gpui/
 //! assert_eq!(shell.read(|root| root.app.page), Page::Library);
@@ -25,6 +26,43 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod renderer;
+
+/// Measurements of one populated state. Compare equal heights to isolate width and vice versa.
+#[derive(Debug)]
+#[must_use = "compare what the DM can see or do across window sizes"]
+pub(crate) struct Layout<T> {
+    pub minimum: T,
+    pub narrow: T,
+    pub compact: T,
+    pub desktop: T,
+    pub tall: T,
+    pub full_4k: T,
+}
+
+/// Open a fresh copy of the same fixture at each size. Keep the shell name (and hence ids and
+/// dice) fixed. Only the capture name includes the size. Measure the frame we captured.
+pub(crate) fn layout<T>(
+    name: &str,
+    seed: Seed,
+    prepare: impl Fn(&mut Shell),
+    measure: impl Fn(&mut Shell) -> T,
+) -> Layout<T> {
+    let at = |(width, height)| {
+        let mut shell = Shell::sized(name, seed, width, height);
+        prepare(&mut shell);
+        shell.settle();
+        shell.capture(&format!("{name}__layout__{width}x{height}"));
+        measure(&mut shell)
+    };
+    Layout {
+        minimum: at(super::WINDOW_MIN_SIZE),
+        narrow: at((960., 1080.)),
+        compact: at(super::WINDOW_SIZE),
+        desktop: at((1920., 1080.)),
+        tall: at((1920., 2160.)),
+        full_4k: at((3840., 2160.)),
+    }
+}
 
 /// One part of a batch (`Shell::pointer_batch`): a platform event, or a change of the app's own
 /// that comes between two events with no frame drawn (a column that is narrower from then on).
@@ -323,12 +361,14 @@ fn first_uuid(name: &str) -> u128 {
 impl Shell {
     /// The app at 1200×800 over `seed`'s fixture.
     pub(crate) fn new(name: &str, seed: Seed) -> Self {
-        Self::sized(name, seed, 1200.0, 800.0)
+        let (width, height) = super::WINDOW_SIZE;
+        Self::sized(name, seed, width, height)
     }
 
     /// A compact window for the 960×640 scenarios.
     pub(crate) fn small(name: &str, seed: Seed) -> Self {
-        Self::sized(name, seed, 960.0, 640.0)
+        let (width, height) = super::WINDOW_MIN_SIZE;
+        Self::sized(name, seed, width, height)
     }
 
     pub(crate) fn sized(name: &str, seed: Seed, width: f32, height: f32) -> Self {
@@ -983,6 +1023,14 @@ impl Shell {
         bounds
     }
 
+    /// Count complete rows by their target ids. A partly visible row and rows laid out beyond
+    /// the scroll view do not count.
+    pub(crate) fn whole_rows(&mut self, id_prefix: &str) -> usize {
+        self.own_frame();
+        let window = Bounds::new(Default::default(), self.size());
+        kit::probe::whole_targets(&format!("id:{id_prefix}"), window)
+    }
+
     /// Require the whole control in the current view. Never scroll to make it fit.
     #[track_caller]
     pub(crate) fn expect_unclipped(&mut self, name: &str) -> Bounds<Pixels> {
@@ -990,10 +1038,10 @@ impl Shell {
         let (bounds, mask) =
             kit::probe::find_in_view(name).unwrap_or_else(|| panic!("missing control {name:?}"));
         let room = mask.intersect(&Bounds::new(Default::default(), self.size()));
-        let lost = kit::probe::layout::overflow(bounds, room);
         assert!(
-            !bounds.is_empty() && lost == [0.; 4],
-            "{name:?} has bounds {bounds:?} in {room:?}, pixels outside [left, top, right, bottom] {lost:?}"
+            kit::probe::layout::unclipped(bounds, room),
+            "{name:?} has bounds {bounds:?} in {room:?}, pixels outside [left, top, right, bottom] {:?}",
+            kit::probe::layout::overflow(bounds, room)
         );
         bounds
     }

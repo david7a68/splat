@@ -78,6 +78,47 @@ fn fireball_matches(shell: &mut Shell) {
     );
 }
 
+/// Keep a long result list beside an open entry, even in the tallest window.
+#[test]
+fn library_search_layout() {
+    #[derive(Debug)]
+    struct Results {
+        rows: usize,
+        width: gpui::Pixels,
+    }
+    let views = crate::gui::harness::layout(
+        "library-search",
+        Seed::Empty,
+        |shell| {
+            library(shell);
+            search(shell, "dragon");
+        },
+        |shell| {
+            let first = shell.target_starting("Dragon Orb · ");
+            Results {
+                rows: shell.whole_rows("library-row-"),
+                width: shell.expect_unclipped(&first).size.width,
+            }
+        },
+    );
+    assert!(
+        views.minimum.rows > 0
+            && views.compact.rows > views.minimum.rows
+            && views.narrow.rows > views.minimum.rows
+            && views.desktop.rows > views.compact.rows
+            && views.tall.rows > views.desktop.rows
+            && views.full_4k.rows >= views.tall.rows,
+        "a taller Library shows more whole results: {views:?}"
+    );
+    assert!(
+        views.desktop.width > views.narrow.width
+            && views.desktop.width > views.compact.width
+            && views.tall.width >= views.desktop.width
+            && views.full_4k.width >= views.tall.width,
+        "result rows grow until the column reaches its width limit: {views:?}"
+    );
+}
+
 #[test]
 fn library_browse() {
     let mut shell = Shell::new("library-browse", Seed::Empty);
