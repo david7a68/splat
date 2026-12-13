@@ -312,7 +312,12 @@ fn splitter(
             div()
                 .h_full()
                 .w(FOCUS_WIDTH)
-                .when(focused, |line| line.bg(c.focus))
+                .when(focused, |line| {
+                    super::target(
+                        line.bg(c.focus),
+                        format!("Resize {} column (focused)", column.name),
+                    )
+                })
                 .hover(|line| line.bg(c.rule)),
         );
     super::target(band, format!("Resize {} column", column.name))
