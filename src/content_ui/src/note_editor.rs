@@ -1416,26 +1416,6 @@ impl NoteModel {
         }
     }
 
-    /// The `[[link]]` whose bytes `range` reaches into, when there is one: a link is edited as
-    /// one unit (Ctrl+K over part of it takes it whole). O(the segment).
-    pub fn link_around(&self, range: Range<usize>) -> Option<Range<usize>> {
-        let segment = &self.segments[owner(&self.segments, range.start.min(self.source.len()))];
-        let text = &self.source[segment.text.clone()];
-        let base = segment.text.start;
-        parse(text).find_map(|(event, found)| {
-            let Event::Start(Tag::Link {
-                link_type: pulldown_cmark::LinkType::WikiLink { .. },
-                ..
-            }) = event
-            else {
-                return None;
-            };
-            let found = base + found.start..base + found.end;
-            (found.start < range.end.max(range.start + 1) && range.start < found.end)
-                .then_some(found)
-        })
-    }
-
     /// Words the DM types at their end (the link picker's `[[` and the words after it), kept
     /// from older words: the same range while the words are the same; one change on, the range
     /// with its end moved when that change was made at the end (letters typed there, or a delete

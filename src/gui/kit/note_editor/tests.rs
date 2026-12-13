@@ -11241,6 +11241,21 @@ fn the_link_picker() {
     shell.type_text("bran");
     shell.press("enter");
     assert_eq!(words(&pair), "See [[NPCs/Bran|wolf]] now");
+    // A partial label also takes a Markdown link whole. Opening and
+    // dismissing the picker keeps the original URL and selection.
+    let web = "See [wolf](https://example.org/wolf) now";
+    pair.reset(&mut shell, Which::Note, web, 6..8, false);
+    shell.press("shift-f10");
+    shell.click("Link");
+    shell.expect_unclipped("Find a note");
+    assert_eq!(words(&pair), web);
+    shell.press("escape");
+    assert_eq!(words(&pair), web);
+    assert_eq!(pair.note_selection(&mut shell), 6..8);
+    shell.press("ctrl-k enter");
+    assert_eq!(words(&pair), "See [[Creatures/Cinder Wolf|wolf]] now");
+    shell.press("ctrl-z");
+    assert_eq!(words(&pair), web);
     // A long selection on one line opens the picker too, not Lookup.
     let long = "The harbour master owes the guild a great deal of silver this winter.";
     pair.reset(&mut shell, Which::Note, long, 0..long.len(), false);
@@ -11512,6 +11527,14 @@ fn note_link_and_selection_menus() {
         pair.reset(&mut shell, Which::Note, words, dusk..dusk + 4, false);
         let middle = at(&mut shell, dusk + 2);
         right(&mut shell, middle);
+        assert!(
+            shell.in_window(|window, cx| pair
+                .note
+                .input(cx)
+                .read(cx)
+                .has_selection_focus(window, cx)),
+            "the selected word stays highlighted while the menu has the keyboard"
+        );
         for action in [
             "Bold",
             "Italic",

@@ -74,11 +74,7 @@ fn chosen(model: &NoteModel) -> Option<Chosen> {
         return None;
     }
     let (range, shown) = match model.link_around(start..end) {
-        Some(link) => {
-            let inner = slice(words, link.start + 2..link.end - 2);
-            let shown = inner.split_once('|').map_or(inner, |(_, shown)| shown);
-            (link, shown.trim_end_matches('\\').to_owned())
-        }
+        Some((link, label)) => (link, slice(words, label).to_owned()),
         None => (start..end, slice(words, start..end).to_owned()),
     };
     if shown.contains("[[") || shown.contains("]]") {
@@ -425,12 +421,14 @@ impl NoteState {
     pub(in crate::gui::kit::note_editor) fn link_hints(&self, cx: &App) -> Vec<AnyElement> {
         let mut hints = Vec::new();
         let links = &self.note.links;
-        if links.is_empty() || self.note.read().seat().is_none() {
+        if links.is_empty() {
             return hints;
         }
+        let Some(view) = self.note.read().display() else {
+            return hints;
+        };
         let input = self.note.input().read(cx);
-        let Some(lines) =
-            field::AreaLines::visible(input, self.scroll.bounds(), input.value().len())
+        let Some(lines) = field::AreaLines::visible(input, self.scroll.bounds(), view.text.len())
         else {
             return hints;
         };

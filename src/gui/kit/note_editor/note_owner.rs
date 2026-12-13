@@ -681,8 +681,23 @@ impl Note {
 
     /// Style the open words in their Markdown context.
     fn restyle(&mut self, text: SharedString, cx: &mut Context<NoteState>) {
+        use crate::gui::kit::markdown::LinkTarget;
         let (source, start) = self.model.style_source();
         let mut style = crate::gui::kit::markdown_source::style_from(source, start);
+        // Cache only links the input can follow. The accent colour also
+        // marks image captions and dice, which have no Ctrl+click action.
+        self.links.clear();
+        if source.contains(['[', '<']) {
+            self.links.extend(
+                crate::gui::kit::markdown_source::links(source)
+                    .into_iter()
+                    .filter(|(range, target)| {
+                        range.start >= start
+                            && matches!(target, LinkTarget::Note(_) | LinkTarget::Url(_))
+                    })
+                    .map(|(range, _)| range.start - start..range.end - start),
+            );
+        }
         if let Some(map) = self.model.projection() {
             let project = |range: &mut Range<usize>| {
                 *range = map.shown(range.start)..map.shown(range.end);
@@ -692,13 +707,12 @@ impl Note {
                 .decorations
                 .retain_mut(|decoration| project(&mut decoration.range));
             style.skip_spelling.retain_mut(project);
-            style.links.retain_mut(project);
+            self.links.retain_mut(project);
             for rule in &mut style.rules {
                 *rule = map.shown(*rule);
             }
         }
         self.skip_spelling = style.skip_spelling;
-        self.links = style.links;
         self.styled = text;
         self.prose = style.prose;
         self.rules = Rc::new(style.rules);

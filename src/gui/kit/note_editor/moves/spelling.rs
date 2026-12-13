@@ -1,6 +1,8 @@
 //! Right-click and Shift+F10 act on the same selection, link or spelling mark.
 //! Keep the menu tied to the words and selection the DM saw when it opened.
-use super::{Input, NoteState, Selection, Stamped, TableEditor, field, library, links, table};
+use super::{
+    Input, NoteState, Selection, Stamped, TableCell, TableEditor, field, library, links, table,
+};
 use crate::gui::{
     kit::{
         self,
@@ -27,6 +29,7 @@ pub(super) struct Popup {
     selection: Option<Format>,
     link: Option<Link>,
     mark: Option<Mark>,
+    cell: Option<(TableCell, bool)>,
     choices: Vec<String>,
 }
 
@@ -164,7 +167,7 @@ impl NoteState {
             None => Some(model.selection()?.head.get()),
         });
         let link = byte.and_then(|at| {
-            let label = model.link_label(at)?;
+            let (_, label) = model.link_around(at..at)?;
             Some(Link {
                 label,
                 target: markdown_source::link_at(model.source(), at)
@@ -185,15 +188,27 @@ impl NoteState {
         let choices = mark.as_ref().map_or_else(Vec::new, |mark| {
             splat_content_ui::spelling::suggestions(&model.source()[mark.range.clone()])
         });
+        let cell = match &mark {
+            Some(mark) => mark.cell,
+            None if drawn.is_none() => model.active_cell(),
+            None => None,
+        }
+        .and_then(|cell| Some((cell, model.table_at(cell.table)?.rectangular())));
+        let focus = menu::open_layer(menu_id(&cx.entity()), window, cx);
+        if selection.is_some() {
+            self.note.input().update(cx, |input, cx| {
+                input.set_selection_focus(Some(focus), cx);
+            });
+        }
         self.menu = Some(Popup {
             stamp: model.stamp(model.selection()),
             at,
             selection,
             link,
             mark,
+            cell,
             choices,
         });
-        menu::open_popup(menu_id(&cx.entity()), window, cx);
         true
     }
 
@@ -345,13 +360,7 @@ pub(in crate::gui::kit::note_editor) fn context_layer(
     if let Some(mark) = &popup.mark {
         layer = spelling_actions(layer, state, popup, mark, window, cx);
     }
-    if let Some(cell) = popup
-        .mark
-        .as_ref()
-        .and_then(|mark| mark.cell)
-        .or_else(|| popup.selection.as_ref().and(model.active_cell()))
-    {
-        let rectangular = model.table_at(cell.table)?.rectangular();
+    if let Some((cell, rectangular)) = popup.cell {
         layer = table::cell_menu(layer, cell, tables, rectangular);
     }
     let at = popup.at - editor.place.origin;

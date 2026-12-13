@@ -14,10 +14,11 @@ pub(super) fn implicit_target(link: LinkType) -> bool {
 }
 
 impl super::NoteModel {
-    /// A label the formatted editor can replace while retaining its destination.
-    /// Read the pairs in the block or individual cell that will open for editing.
-    /// Whole tables stay literal. A bare URL has no separate label.
-    pub fn link_label(&self, at: usize) -> Option<Range<usize>> {
+    /// The link and its label where the selection touches it. Ctrl+K changes
+    /// the whole link. Edit label selects only the words. Both read the pairs
+    /// in the block or individual cell that will open for editing.
+    pub fn link_around(&self, range: Range<usize>) -> Option<(Range<usize>, Range<usize>)> {
+        let at = range.start;
         let seat = match self.link_context(at)? {
             super::LinkContext::Prose => self.press_text(self.byte(at)),
             super::LinkContext::Table => {
@@ -27,14 +28,21 @@ impl super::NoteModel {
         };
         let start = seat.start;
         let at = at.checked_sub(start)?;
+        let end = range.end.saturating_sub(start).max(at.saturating_add(1));
         Projection::in_note(self.source(), seat)
             .pairs
             .into_iter()
             .find(|pair| {
-                pair.outer.contains(&at)
+                pair.outer.start < end
+                    && at < pair.outer.end
                     && !matches!(pair.link, None | Some(LinkType::Autolink | LinkType::Email))
             })
-            .map(|pair| start + pair.inner.start..start + pair.inner.end)
+            .map(|pair| {
+                (
+                    start + pair.outer.start..start + pair.outer.end,
+                    start + pair.inner.start..start + pair.inner.end,
+                )
+            })
     }
 }
 

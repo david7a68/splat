@@ -248,8 +248,9 @@ pub fn open_for_reading(id: ElementId, window: &mut Window, cx: &mut App) {
     give_keyboard(&frame, window, cx);
 }
 
-/// Keep the opener for Escape and return the new layer's frame.
-fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
+/// Keep the opener for Escape and return the new layer's frame. A text
+/// input can keep its selection highlighted while the menu has focus.
+pub(super) fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
     let opener = window.focused(cx);
     let frame_focus = cx.focus_handle();
     let popup = state(window, cx);

@@ -8496,8 +8496,15 @@ fn find_in_the_note() {
             gpui::Modifiers::default(),
         );
     };
-    scroll_matches(&mut shell);
-    let position = shell.inspect(|cx| note.scroll(cx).offset());
+    let show_middle = |shell: &mut Shell| {
+        let position = gpui::point(px(0.0), -area.size.height);
+        shell.update(|_, _, cx| {
+            note.scroll(cx).set_offset(position);
+            cx.notify();
+        });
+        assert_eq!(shell.inspect(|cx| note.scroll(cx).offset()), position);
+    };
+    show_middle(&mut shell);
     let (visited, _) = quiet(&mut shell);
     assert!(visited > 0, "a quiet frame marks the matches in view");
     let visible = shell
@@ -8511,11 +8518,7 @@ fn find_in_the_note() {
     );
     read(&mut shell, 300, 0);
     assert!(painted(&mut shell, "1 of 340"), "{:?}", shell.texts());
-    shell.update(|_, _, cx| {
-        note.scroll(cx).set_offset(position);
-        cx.notify();
-    });
-    assert_eq!(shell.inspect(|cx| note.scroll(cx).offset()), position);
+    show_middle(&mut shell);
     let (far, _) = quiet(&mut shell);
     assert!(
         far <= visited + 2,
