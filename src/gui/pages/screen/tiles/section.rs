@@ -945,7 +945,7 @@ fn reader(
     text: kit::TileProse,
     body: std::ops::Range<usize>,
     cx: &mut Context<SplatRoot>,
-) -> kit::TileProse {
+) -> gpui::AnyElement {
     use crate::lookup::card::Destination;
     let live = matches!(reading, Reading::Live(_));
     let scroll = scroll_for(root, key, reading, cx);
@@ -1113,7 +1113,7 @@ pub(super) fn view(
             View {
                 actions: named(Some(name), window),
                 warning: None,
-                body: Body::Content(text.into_any_element()),
+                body: Body::Content(text),
             }
         }
         BodyState::Editing {

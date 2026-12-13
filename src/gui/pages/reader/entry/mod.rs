@@ -212,7 +212,7 @@ impl Layout {
 
     fn prose(self, document: kit::Markdown) -> AnyElement {
         match self {
-            Self::Tile => kit::TileProse::from(document).into_any_element(),
+            Self::Tile => kit::TileProse::show(document),
             Self::Reader => document.into_any_element(),
             Self::Library => document.wide_tables().into_any_element(),
         }

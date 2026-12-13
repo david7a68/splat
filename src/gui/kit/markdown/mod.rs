@@ -1379,10 +1379,8 @@ impl Markdown {
             }
             mode => mode,
         };
-        let on_press_source = self
-            .on_press_source
-            .clone()
-            .filter(|_| matches!(mode, Mode::Reader | Mode::Compact | Mode::Tile));
+        let prose = matches!(mode, Mode::Reader | Mode::Compact | Mode::Tile);
+        let on_press_source = self.on_press_source.clone().filter(|_| prose);
         // The find's words, while its bar is open: the document marks their matches.
         let find_words = self.find.as_ref().and_then(super::find::FindHandle::query);
         let selectable = !self.written && !matches!(mode, Mode::Row { .. });
@@ -1407,7 +1405,7 @@ impl Markdown {
         // notes shown around it; Write and the compact rows draw each embed as a link.
         let embeds: Option<Rc<[uuid::Uuid]>> = self
             .note()
-            .filter(|_| matches!(mode, Mode::Reader | Mode::Compact | Mode::Tile) && !self.written)
+            .filter(|_| prose && !self.written)
             .map(|document| self.embedded_in.iter().copied().chain([document]).collect());
         let fold_headings = match &self.heading_folds {
             None => parse::FoldHeadings::Off,
@@ -1933,10 +1931,7 @@ fn embed_reader(
     words.find = host.find;
     words.given = host.given;
     words.kept_in = Some(kept);
-    match host.mode {
-        Mode::Tile => TileProse::embedded(words),
-        Mode::Compact | Mode::Reader | Mode::Dense | Mode::Row { .. } => words,
-    }
+    words.when(host.mode == Mode::Tile, Markdown::in_tile)
 }
 
 impl RenderOnce for Markdown {
@@ -3086,14 +3081,12 @@ impl Draw {
                     fold,
                 } if !hidden => {
                     let heading = match look {
-                        _ if self.mode == Mode::Tile => {
-                            TileProse::heading(title, *first || fold.is_some())
+                        SectionLook::Entry if self.heading_rules => {
+                            super::ruled_heading(title.clone(), *first)
                         }
-                        SectionLook::Note => crate::gui::kit::heading(
-                            crate::gui::kit::Heading::Section(title),
-                            *first || fold.is_some(),
-                        ),
-                        SectionLook::Entry => crate::gui::kit::ruled_heading(title.clone(), *first),
+                        SectionLook::Note | SectionLook::Entry => {
+                            super::heading(super::Heading::Section(title), *first || fold.is_some())
+                        }
                     };
                     let heading = match fold {
                         Some(fold) => self.folding(

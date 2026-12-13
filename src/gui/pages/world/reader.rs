@@ -2162,12 +2162,11 @@ impl RenderOnce for NoteSections {
                 .lands(&landing)
                 .find(&find)
                 .into_any_element(),
-            NoteHost::Tile { on_named } => kit::TileProse::from(
+            NoteHost::Tile { on_named } => kit::TileProse::show(
                 markdown
                     .sections(kit::markdown::SectionLook::Note, true)
                     .on_named(move |words, window, cx| on_named(words, window, cx)),
-            )
-            .into_any_element(),
+            ),
         }
     }
 }
