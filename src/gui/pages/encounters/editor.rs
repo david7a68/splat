@@ -9,7 +9,7 @@ use super::loot::{self, LootOwner};
 use crate::gui::kit::RowIds as _;
 use crate::gui::theme::TypeFace;
 use crate::gui::theme::{
-    Density, FORM_WIDTH, HAIRLINE_WIDTH, L, M, PANEL_MIN_WIDTH, READER_MEASURE, S,
+    Density, FORM_WIDTH, HAIRLINE_WIDTH, L, LIST_MEASURE, M, PANEL_MIN_WIDTH, READER_MEASURE, S,
     SCROLL_BAR_WIDTH, Type, TypeExt, XS, XXL, colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
@@ -62,15 +62,22 @@ fn search_share(room: Pixels) -> Pixels {
     (room * 0.30).clamp(PANEL_MIN_WIDTH, READER_MEASURE).round()
 }
 
-/// Size the second search from the room Lookup actually leaves, including a dragged width.
-pub(super) fn natural_add_width(root: &SplatRoot, window: &Window, content: Pixels) -> Pixels {
-    if beside_lookup(root) {
-        return search_share(content);
-    }
-    px(crate::design::side_panel_width(f32::from(
-        window.viewport_size().width,
-    )))
-    .min(READER_MEASURE)
+/// Measure the editor in its actual pane, which can also be a session plan.
+pub(super) fn widths(root: &SplatRoot, window: &Window, cx: &gpui::App) -> (Pixels, Pixels) {
+    let page = root.page_width(window, cx);
+    let content = root.pages.encounters.room.get().unwrap_or(page).min(page);
+    let search = if beside_lookup(root) {
+        search_share(content)
+    } else {
+        px(crate::design::side_panel_width(f32::from(
+            window.viewport_size().width,
+        )))
+        .min(READER_MEASURE)
+    };
+    (
+        content,
+        search.min((content - PANEL_MIN_WIDTH).max(PANEL_MIN_WIDTH)),
+    )
 }
 
 /// The encounter editor.
@@ -117,26 +124,17 @@ pub(super) fn render(
     let focus_name = root.app.encounters.take_focus_name();
     let focus_search = root.app.encounters.take_focus_search();
 
-    // The room the editor is laid out in (beside Lookup, in the session plan), never more than
-    // the window gives the page: content wider than the room must not widen it.
-    let page = root.page_width(window, cx);
-    let content = root
-        .pages
-        .encounters
-        .room
-        .get()
-        .map_or(page, |room| room.min(page));
-
+    let (content, natural) = widths(root, window, cx);
     let search = kit::EdgeColumn::new(
         ADD_PANE,
         kit::edge::Side::Right,
-        natural_add_width(root, window, content),
+        natural,
         PANEL_MIN_WIDTH..=ADD_PANE_MAX_WIDTH,
     )
     .page_keeps(PANEL_MIN_WIDTH)
     .name(kit::edge::column_words(ADD_PANE));
     let add_width = search.width(content, cx);
-    let layout = Layout::new(content, add_width);
+    let layout = Layout::new(content, add_width, window);
     let narrow = matches!(layout, Layout::Tabs(_));
     let head = head(root, &view, layout, focus_name, cx);
     let body: AnyElement = match (roster, add, view.reading) {
@@ -183,21 +181,10 @@ pub(super) fn render(
                 narrow_body(root, &roster, creature.is_some(), roster_pane, side, cx)
             } else {
                 let side = kit::target(
-                    div().size_full().child(
-                        div()
-                            .size_full()
-                            .border_l(HAIRLINE_WIDTH)
-                            .border_color(colors().hairline)
-                            .pl(M - HAIRLINE_WIDTH)
-                            .child(side),
-                    ),
+                    div().size_full().child(search_pane(side)),
                     format!("column {ADD_PANE}"),
                 );
-                kit::flex_row()
-                    .size_full()
-                    .child(div().flex_1().min_w_0().h_full().pr(S).child(roster_pane))
-                    .child(search.render(content, side, window, cx))
-                    .into_any_element()
+                panes(roster_pane, search.render(content, side, window, cx))
             }
         }
         _ => reading(),
@@ -294,11 +281,17 @@ pub(super) fn back_line(
 pub(super) enum Layout {
     Tabs(Pixels),
     Stacked(Pixels),
-    Beside { writing: Pixels },
+    Beside(Writing),
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Writing {
+    width: Pixels,
+    rows: usize,
 }
 
 impl Layout {
-    pub(super) fn new(content: Pixels, search: Pixels) -> Self {
+    pub(super) fn new(content: Pixels, search: Pixels, window: &Window) -> Self {
         if content < NARROW {
             return Self::Tabs(content);
         }
@@ -308,9 +301,21 @@ impl Layout {
             let writing = (columns * 0.45)
                 .min(columns - READER_MEASURE)
                 .min(FORM_WIDTH);
-            Self::Beside { writing }
+            // Keep roughly a quarter of the window available for notes on tall screens.
+            let rows = (window.viewport_size().height / Type::Body.line_px() / 4.0) as usize;
+            Self::Beside(Writing {
+                width: writing,
+                rows: rows.max(14),
+            })
         } else {
             Self::Stacked(room)
+        }
+    }
+
+    pub(super) fn writing(self) -> Option<Writing> {
+        match self {
+            Self::Beside(writing) => Some(writing),
+            _ => None,
         }
     }
 
@@ -322,7 +327,7 @@ impl Layout {
         actions: impl IntoElement,
     ) -> Div {
         let width = match self {
-            Self::Beside { .. } => READER_MEASURE,
+            Self::Beside(_) => READER_MEASURE,
             Self::Stacked(width) | Self::Tabs(width) => width,
         };
         let title = kit::wrapping_row()
@@ -338,7 +343,7 @@ impl Layout {
             .child(state);
         let head = kit::v_flex().gap(XS).pb(S);
         let toolbar = kit::wrapping_row().gap_y(XS).child(back);
-        if matches!(self, Self::Beside { .. }) {
+        if matches!(self, Self::Beside(_)) {
             head.child(
                 toolbar
                     .gap_x(L)
@@ -352,27 +357,54 @@ impl Layout {
     }
 }
 
-/// Keep the roster next to search. Both columns share a scroll pane, and anonymous containers keep
-/// the text editors' identities when the notes move under the roster.
-pub(super) fn columns(writing: Div, list: Div, width: Pixels) -> Div {
+pub(super) fn panes(roster: AnyElement, search: impl IntoElement) -> AnyElement {
     kit::flex_row()
-        .w_full()
-        .child(
-            writing
-                .w(width + L)
-                .flex_none()
-                .border_r(HAIRLINE_WIDTH)
-                .border_color(colors().hairline)
-                .pr(L - HAIRLINE_WIDTH),
-        )
-        .child(kit::target(list.flex_1().min_w_0().ml(L), "Roster column"))
+        .size_full()
+        .child(div().flex_1().min_w_0().h_full().pr(S).child(roster))
+        .child(search)
+        .into_any_element()
 }
 
-pub(super) fn notes_field(label: &'static str, editor: kit::TextEditor, beside: bool) -> Div {
-    if beside {
+pub(super) fn search_pane(side: impl IntoElement) -> Div {
+    div()
+        .size_full()
+        .border_l(HAIRLINE_WIDTH)
+        .border_color(colors().hairline)
+        .pl(M - HAIRLINE_WIDTH)
+        .child(side)
+}
+
+/// Keep the roster next to search. Both columns share a scroll pane, and anonymous containers keep
+/// the text editors' identities when the notes move under the roster.
+impl Writing {
+    pub(super) fn columns(self, writing: Div, list: Div) -> Div {
+        kit::flex_row()
+            .w_full()
+            .justify_between()
+            .child(
+                writing
+                    .w(self.width + L)
+                    .flex_none()
+                    .border_r(HAIRLINE_WIDTH)
+                    .border_color(colors().hairline)
+                    .pr(L - HAIRLINE_WIDTH),
+            )
+            .child(kit::target(
+                list.flex_1().min_w_0().max_w(LIST_MEASURE).ml(L),
+                "Roster column",
+            ))
+    }
+}
+
+pub(super) fn notes_field(
+    label: &'static str,
+    editor: kit::TextEditor,
+    writing: Option<Writing>,
+) -> Div {
+    if let Some(writing) = writing {
         kit::v_flex()
             .child(section_title(label))
-            .child(editor.rows(14))
+            .child(editor.rows(writing.rows))
     } else {
         kit::field(label, None, None, editor).mt(M)
     }
@@ -648,11 +680,7 @@ fn roster_column(
     .on_change(kit::on_edit(cx, |root, words: &str| {
         root.app.encounters.edit_draft(|draft| draft.notes(words));
     }));
-    let notes = notes_field(
-        "Read-aloud and notes",
-        notes,
-        matches!(layout, Layout::Beside { .. }),
-    );
+    let notes = notes_field("Read-aloud and notes", notes, layout.writing());
     let mut options = kit::v_flex();
     if let Some(sync) = &roster.sync {
         options = options.child(
@@ -700,13 +728,12 @@ fn roster_column(
     let groups = owned.map(|owned| owned_groups(root, owned, cx));
     super::common::reveal_drawn(root);
     match layout {
-        Layout::Beside { writing } => columns(
+        Layout::Beside(writing) => writing.columns(
             kit::v_flex()
                 .child(notes)
                 .child(kit::group_heading("Fight options", 0, false))
                 .child(options),
             column.children(groups).child(loot),
-            writing,
         ),
         _ => column
             .child(notes)

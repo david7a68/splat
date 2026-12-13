@@ -9,6 +9,7 @@ use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
 use crate::gui::theme::TypeFace;
 use gpui::{point, px, size};
+use splat_encounters_ui::encounters::model::Roster;
 
 /// The page after its campaign is read (the read runs on a thread of its own): `settle` waits
 /// for each read in flight on its own result, never a clock, and the frames after it take it.
@@ -781,10 +782,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
         let filter = super::editor::filter(&root.ctx);
         root.app
             .encounters
-            .add_view(
-                splat_encounters_ui::encounters::model::Roster::Encounter,
-                filter,
-            )
+            .add_view(Roster::Encounter, filter)
             .map_or_else(Vec::new, |add| {
                 add.results
                     .iter()
@@ -1603,32 +1601,6 @@ fn a_group_is_edited_and_saved() {
     );
     shell.click("id:group-back");
     assert_eq!(shell.read_app(|app| app.encounters.group_open()), None);
-
-    let mut shell = Shell::sized("encounter-groups", Seed::Groups, 1920.0, 1080.0);
-    ready(&mut shell);
-    open_group(&mut shell, "Rival Team");
-    expect_full_width(
-        &mut shell,
-        "Group name",
-        "Group notes",
-        "Find a creature",
-        "Save group",
-        true,
-    );
-    shell.capture("encounter-groups__02-group-editor__1920x1080");
-    shell.press("ctrl-k");
-    shell.expect_index();
-    shell.type_text("Guard");
-    shell.expect_unclipped(crate::lookup::SEARCH_NAME);
-    shell.capture("encounter-groups__02b-group-lookup__1920x1080");
-    expect_full_width(
-        &mut shell,
-        "Group name",
-        "Group notes",
-        "Find a creature",
-        "Save group",
-        true,
-    );
 }
 
 /// New group: an empty group cannot be saved; a creature from the search makes it savable.
@@ -2717,10 +2689,7 @@ fn an_encounters_own_groups() {
             .position(|item| item.entry.name == "Cinder Wolf")
             .unwrap();
         let file = index.entry_file(at).unwrap();
-        assert!(app.encounters.add_dropped(
-            splat_encounters_ui::encounters::model::Roster::Encounter,
-            &file
-        ));
+        assert!(app.encounters.add_dropped(Roster::Encounter, &file));
     });
     shell.settle();
     assert_eq!(
@@ -3923,6 +3892,101 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
     }
 }
 
+/// The same open draft with and without Lookup, including the two widths at 2160 px high.
+fn editor_layout(name: &str, roster: Roster, lookup: bool) {
+    let (seed, title, notes, search, action) = match roster {
+        Roster::Encounter => (
+            Seed::Campaign,
+            "Encounter name",
+            "Read-aloud and notes",
+            "Find a creature or party member",
+            "id:encounter-start",
+        ),
+        Roster::Group => (
+            Seed::Groups,
+            "Group name",
+            "Group notes",
+            "Find a creature",
+            "Save group",
+        ),
+    };
+    #[derive(Debug)]
+    struct View {
+        notes: gpui::Size<gpui::Pixels>,
+        adds: usize,
+    }
+    let views = crate::gui::harness::layout(
+        name,
+        seed,
+        |shell| {
+            ready(shell);
+            match roster {
+                Roster::Encounter => open_encounter(shell, ""),
+                Roster::Group => open_group(shell, "Rival Team"),
+            }
+            if lookup {
+                shell.press("ctrl-k");
+                shell.expect_index();
+                shell.type_text("Guard");
+            }
+        },
+        |shell| {
+            if lookup {
+                shell.expect_unclipped(crate::lookup::SEARCH_NAME);
+            }
+            if shell.size().width >= px(1920.0) {
+                expect_full_width(shell, title, notes, search, action, true);
+            }
+            View {
+                notes: shell.expect_unclipped(notes).size,
+                adds: shell.whole_rows("add:"),
+            }
+        },
+    );
+    let wider = views.desktop.notes.height > views.narrow.notes.height
+        && views.desktop.notes.height > views.compact.notes.height
+        && views.full_4k.notes.width > views.tall.notes.width;
+    let taller = views.desktop.adds > views.compact.adds
+        && views.tall.notes.height > views.desktop.notes.height
+        && views.tall.adds > views.desktop.adds
+        && views.full_4k.adds >= views.tall.adds;
+    assert!(
+        wider && taller,
+        "{name}: wider shows more notes ({wider}), taller shows more notes and Add buttons ({taller}): {views:?}"
+    );
+    if lookup {
+        assert_eq!(
+            (views.minimum.adds, views.narrow.adds, views.compact.adds),
+            (0, 0, 0)
+        );
+    } else {
+        assert!(
+            views.minimum.adds > 0 && views.narrow.adds > views.minimum.adds,
+            "{views:?}"
+        );
+    }
+}
+
+#[test]
+fn encounter_editor_layout() {
+    editor_layout("encounter-editor", Roster::Encounter, false);
+}
+
+#[test]
+fn encounter_editor_layout_with_lookup() {
+    editor_layout("encounter-editor-lookup", Roster::Encounter, true);
+}
+
+#[test]
+fn group_editor_layout() {
+    editor_layout("group-editor", Roster::Group, false);
+}
+
+#[test]
+fn group_editor_layout_with_lookup() {
+    editor_layout("group-editor-lookup", Roster::Group, true);
+}
+
 /// Search and actions stay at the page edge. The roster always touches the search gutter.
 fn expect_full_width(
     shell: &mut Shell,
@@ -3933,7 +3997,7 @@ fn expect_full_width(
     beside: bool,
 ) {
     use crate::gui::theme::{
-        FORM_WIDTH, HAIRLINE_WIDTH, M, PANEL_MIN_WIDTH, S, SCROLL_BAR_WIDTH, XXL,
+        FORM_WIDTH, HAIRLINE_WIDTH, LIST_MEASURE, M, PANEL_MIN_WIDTH, S, SCROLL_BAR_WIDTH, XXL,
     };
     let right = shell.update(|root, window, cx| {
         window.viewport_size().width - root.side_width(window, cx).unwrap_or_default() - M
@@ -3950,9 +4014,10 @@ fn expect_full_width(
     );
     if beside {
         let roster = shell.expect_unclipped("Roster column");
+        let available = edge - notes.right() - HAIRLINE_WIDTH - XXL;
         assert!(
             (roster.right() - edge).abs() <= px(1.0)
-                && (roster.left() - notes.right() - HAIRLINE_WIDTH - XXL).abs() <= px(1.0),
+                && (roster.size.width - available.min(LIST_MEASURE)).abs() <= px(1.0),
             "notes, then the roster directly beside search: {notes:?}, {roster:?}, {search:?}"
         );
         assert!(
@@ -4439,10 +4504,7 @@ fn an_npc_is_found_and_added_by_its_name() {
         index.entry_file(at).expect("its file")
     });
     assert_eq!(
-        shell.read_app(|app| app.encounters.drop_adds(
-            splat_encounters_ui::encounters::model::Roster::Encounter,
-            &rook,
-        )),
+        shell.read_app(|app| app.encounters.drop_adds(Roster::Encounter, &rook,)),
         None,
         "the NPC in the roster does not land again"
     );

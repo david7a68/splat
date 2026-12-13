@@ -606,9 +606,17 @@ impl SplatRoot {
         Some(self.panel_column(window, room, key, name))
     }
 
-    fn panel_column(&self, window: &Window, room: gpui::Pixels, key: &'static str, name: &'static str) -> kit::EdgeColumn {
+    fn panel_column(
+        &self,
+        window: &Window,
+        room: gpui::Pixels,
+        key: &'static str,
+        name: &'static str,
+    ) -> kit::EdgeColumn {
         let natural = pages::encounters::lookup_width(self, room).unwrap_or_else(|| {
-            px(crate::design::side_panel_width(f32::from(window.viewport_size().width)))
+            px(crate::design::side_panel_width(f32::from(
+                window.viewport_size().width,
+            )))
         });
         kit::EdgeColumn::new(
             key,
@@ -623,7 +631,8 @@ impl SplatRoot {
     /// Include the saved drag even while Lookup is closed.
     fn lookup_width(&self, window: &Window, cx: &App) -> gpui::Pixels {
         let room = window.viewport_size().width - self.rail_width(window, cx);
-        self.panel_column(window, room, "lookup", "Lookup").width(room, cx)
+        self.panel_column(window, room, "lookup", "Lookup")
+            .width(room, cx)
     }
 
     /// The rail's width now: worked out from the page shown and the DM's dragged widths at each

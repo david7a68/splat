@@ -3161,10 +3161,12 @@ Closing Lookup restores the editor's usual layout.
 
 When the space left after search and the scroll lane fits a 488 px roster, a 32 px gutter and a 340 px
 writing column, put notes on the left and the roster directly beside search. Notes take 45% of the
-space for both columns, up to `FORM_WIDTH` (560 px), and show 14 lines. Fight options follow the notes.
-The roster takes the rest, with groups and loot below it so they stay close to their pickers.
-Both columns scroll together. An open group uses the same layout
-for its members and notes. Inside an encounter, a group's notes stay with its members.
+space for both columns, up to `FORM_WIDTH` (560 px). Show at least 14 lines of notes and use a quarter
+of the window height on taller screens. Fight options follow the notes.
+The roster grows up to `LIST_MEASURE` (880 px) to keep actions near names. Keep groups and loot below
+it, close to their pickers. Once both columns reach their limits, leave any extra space between notes
+and the roster. Both columns scroll together. An open group uses the same layout for its members
+and notes. Inside an encounter, a group's notes stay with its members.
 
 With less space, show notes under the roster, followed by sync and repeat options, loot and groups.
 The Party tab says where party members come from in the DM's words: `Party members come from the sheets Splat
