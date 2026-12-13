@@ -1,50 +1,28 @@
 # Splat UX intent
 
-> Paths under `src/visual_tests/` and `artifacts/dm-audit/` in this document name a visual suite and its
-> audit that are no longer in the repository. The GUI tests are in
-> `src/gui/` (see [Development](development.md#gui-tests)).
+Use this brief to decide what the DM needs. The [design system](design-system.md)
+sets the layout and interaction rules. [Development](development.md#gui-tests)
+explains how to check the app.
 
-This document states who uses Splat, what they try to do, and why each screen
-exists. The design system and the redesign review use it as their brief. It
-separates what the user needs from how the app works today. No current screen
-is fixed. Full-page and cross-page changes are allowed.
-
-**Reading order.** For the 10-minute version, read section 1, workflows W1 to W4,
-section 3, and section 5. Sections 4, 6, 7, and 8 are reference tables.
-
-Evidence: `file:line` refers to the working tree on 2026-11-01 (base `7a25305`).
-The README citations refer to [the README at that commit](https://github.com/david7a68/splat/blob/7a25305/README.md).
-No screenshots existed during this research. Layout claims come from the code.
-Items marked *(estimate)* need a check against a screenshot.
-
-**Interaction** has the meaning that `src/visual_tests/driver.rs` uses: one
-click, one typed string, one key press, or one scroll gesture. To click a field
-and then type in it is 2 interactions. All counts for "today" use this meaning.
+Start with session preparation (W11), live play (W14) and the task you are changing.
+The workflow numbers are stable references. Section 8 preserves the original
+scenarios so you can trace a design decision back to the task that prompted it.
 
 ## 1. Product intent
 
-**Splat helps a Dungeon Master (DM) prepare D&D 2024 encounters and run them at
-the table.** It keeps the rules, the party, and the combat state in one local
-desktop app (`CONTEXT.md:3`, `README.md:3-5`). Files stay in the user's own
-folders, often an Obsidian vault (`README.md:30-32`).
+**Splat helps a Dungeon Master (DM) prepare and run a D&D 2024 campaign.**
+Characters and places can matter as much as combat. A whole evening can pass
+without a fight. The DM keeps campaign notes in local Markdown files, often in
+an Obsidian vault, and can edit them by hand between visits to Splat.
 
-**Splat records rulings. It does not make them.** The DM resolves attacks,
-conditions, and death. The run stores the result (`src/encounter_run.rs:1`,
-`README.md:219-221`).
+**The DM makes the rulings.** Splat records the outcome of attacks, conditions
+and death. Players manage their own characters. A virtual tabletop with tokens,
+map geometry and automatic combat resolution is outside the scope of the app.
 
-**Splat is not:**
-- a virtual tabletop. Maps and geometry are out of scope (`docs/design/README.md:72`).
-- a player app or a character builder.
-- a publishing tool. Packages are local (`docs/design/packages.md`, Scope).
-- a simulator today. Simulation is designed but is a placeholder (`README.md:5`,
-  `src/main.rs:255-265`). Automatic combat resolution is also later work.
+**The user.** One DM, working alone on one computer. The campaign can be local
+or linked to D&D Beyond, where players can keep their own sheets.
 
-**The user.** One DM, working alone on one computer, with a D&D Beyond campaign
-and players who keep their own sheets there. See
-assumptions A1 to A3.
-
-**Two contexts of use.** They have opposite needs. Most design disputes come from
-this difference.
+The same DM divides attention differently at the desk and at the table.
 
 | | Desk (between sessions) | Table (live session) |
 |---|---|---|
@@ -57,397 +35,225 @@ this difference.
 
 ## 2. Workflows
 
-Order is importance. Frequency values are inferred (A2). Test IDs map to section 8.
-
 ### W1. Run combat, turn by turn
-**Trigger:** initiative is set, combat starts. **Goal:** always know whose turn it
-is and keep every HP and condition correct. **Context:** table. **Frequency:**
-every session, dozens of times per combat.
 
-**Today (Campaign → Encounters, run open):**
-1. `Next turn`: 1 interaction. It selects the current participant.
-2. Damage on another participant: click the name, click `Amount`, type, click
-   `Apply damage`: 4. Add 1 scroll if the controls are below the fold.
-3. Condition: click the name, click the field, type the name, click `Add condition`: 4.
-4. Monster turn: scroll down, expand `Creature details (starting snapshot)`, read.
+At a glance, the DM needs to know whose turn it is, who goes next and who is
+hurt. Several times a round the DM changes HP or conditions, checks a creature's
+actions and advances the turn.
 
-**Friction:**
-- The controls sit below all participant rows in one scroll area
-  (`src/encounter_run.rs:707-736`). With about 8 rows at 960x640 they fall below
-  the fold *(estimate)*. Selecting a name does not scroll to them.
-- The current row is marked only by the text `CURRENT TURN` (`:712`). Nothing
-  scrolls it into view, so in a long roster it can be off-screen.
-- HP, temp HP, and AC share one plain text string (`:715`). Three explanation lines
-  stay above the list during play (`:616-620`).
-- `Amount` keeps its last value after use (`:744`, `:802-803`). This can repeat a
-  wrong number. `Apply damage`, `Heal`, and `Replace temporary HP` have equal weight.
-- `Save and close run` sits beside `Next turn` and closes with no confirmation
-  (`:660-672`, `:679`). A mis-click loses undo history and sync (`:1119`, `:1128`).
-- Conditions are typed from memory. The 15 official names exist only inside the
-  sync panel (`src/combat_sync.rs:21-37`). A mistyped name stays local and does not
-  sync (`src/encounter_run.rs:852-875`).
-- `Undo` does not say what it undoes (`:654-659`). A dice roll takes an undo step.
-- The dice control, `End encounter`, and the log are at the bottom of the scroll
-  area (`:787-796`).
-- There are no keyboard commands. The source has only Ctrl+S in the Library and
-  Escape in the copy dialog (`src/library.rs:983`, `src/copy_dialog.rs:67`).
+Try a crowded fight with more than 12 participants, several conditions and a
+spellcaster with a long list of actions. Check that the DM can read a spell,
+apply its effects to a different creature and find the next turn without losing
+track of the current one.
 
-**Done well:** T1.1 to T1.8.
+Bring the current turn into view when the turn advances. Distinguish the target of
+an action from the creature taking its turn. An interrupted DM should be able
+to check the last change and undo it.
+
+**Scenarios** T1.1 to T1.8 and T16.1 to T16.11.
 
 ### W2. Look something up during a run, then return
-**Trigger:** a player asks what a spell does, or a monster's turn starts.
-**Goal:** read the text and keep the combat in view. **Context:** table.
-**Frequency:** several times per combat. **This is the most important cross-page journey.**
 
-**Today:**
-1. Click `Library` (1). The run disappears, and no trace of it remains on screen.
-2. Click `Search`, type (2). The top result opens by itself (`src/library.rs:806-807`).
-   Click another result if needed (0 or 1).
-3. Click `Campaign` (1). This always lands on Content (`src/main.rs:156-161`).
-4. Click `Encounters` (1). Total: 5 or 6, with the run hidden throughout.
+When a player asks about a spell, the DM needs its text alongside the roster.
+Follow a link or search across available sources without changing campaigns.
+Return to the same participant and scroll position. A draft open elsewhere
+must stay safe and must not block the lookup.
 
-**Friction:**
-- The run and the rules cannot be on screen together.
-- Clicking `Campaign` while already in it also leaves the run (`src/main.rs:156-161`).
-- Library search covers one package only, and only name, path, and section
-  (`src/library.rs:33-37`, `:593-604`). It does not list campaign-owned entries.
-- If the Library has an unsaved draft, every other entry is locked
-  (`src/library.rs:765`, `:849`). The DM cannot look anything up without first saving.
-- Spell links exist only in the Library reader. The run uses a plainer reader with
-  no links and no styled stat block (`src/encounter_run.rs:779`, `src/library.rs:1050`).
-- To see a player's full sheet: `Party`, member, page, then `Encounters`: 4.
-
-**Done well:** T2.1 to T2.5.
+**Scenarios** T2.1 to T2.5.
 
 ### W3. Keep player state correct with D&D Beyond
-**Trigger:** a player changes their sheet, or the DM damages a linked character.
-**Goal:** both sides agree, and the DM knows at once when they do not.
-**Context:** table. **Frequency:** optional. Every round if used (A10).
 
-**Today:** select the participant, expand `D&D Beyond combat sync`, tick the
-checkbox: 2 or 3 per character, and again after every resume (`src/encounter_run.rs:776`,
-`:1128`). On conflict: select, expand, then `Use D&D Beyond values` or
-`Keep Splat values and retry` (`src/combat_sync.rs:696-743`).
+In a linked campaign the DM needs to see which values are current, pending
+or in conflict. Show whose sheet needs attention and let the DM choose which
+change to keep. A problem with one sheet must leave the rest of the fight
+playable. Explain any pending write before the DM closes the app.
 
-**Friction:**
-- A participant row shows no sync state (`src/encounter_run.rs:711-721`). A conflict
-  stays hidden in a collapsed section of one participant. The log only says
-  "See sync status" (`:982`).
-- Incoming changes clear undo history with no visible warning (`:985-987`).
-- `Save and close run` is disabled during sync, but its reason is only hover text, which a
-  disabled control did not show (`:662-665`).
-- App close does not warn about pending sync (`src/main.rs:98`,
-  `src/encounters.rs:293-296`), although the README tells the user to wait
-  (`README.md:266-267`).
-- Two HP editors exist for one character: the run controls and the sync panel.
+**Scenarios** T3.1 to T3.5.
 
-**Done well:** T3.1 to T3.5.
+### W4. Start or resume a run
 
-### W4. Go from prep to the table: start or resume a run
-**Trigger:** the session starts, or the app restarted mid-session. **Goal:** reach the
-first turn, or the exact turn left off, fast. **Context:** boundary of desk and table.
-**Frequency:** 1 to 4 times per session.
+For a planned fight, start with the prepared roster. Keep initiative entries stable
+as the DM takes numbers from the players. After an interruption, make the
+unfinished fight easy to find and resume on the saved turn with its history.
+Keep a paused fight distinct from one that ended. See
+[Saving and closing](design-system.md#saving-and-closing) for when the DM
+can continue an ended fight.
 
-**Today, new run:** app opens on Library (`src/main.rs:79-80`). `Campaign`,
-`Encounters`, open `Select encounter`, pick it, `Run encounter as DM`: 5. Then
-`Roll NPC initiative` (1). For each player: tick `Initiative`, click value, type: 3.
-`Begin combat` (1). With 4 players the total is 19.
-
-**Today, resume:** `Campaign`, `Encounters`, expand `Saved runs`, `Resume`: 4.
-
-**Friction:**
-- The app does not remember the last page or an open run.
-- During setup, rows re-sort on each initiative change (`src/encounter_run.rs:600-602`).
-  The next row can move while the DM enters values.
-- Setup and live play share one screen and one layout.
-- Resume selects the first participant, not the current one (`:1120`).
-- Saved run labels are name, round, and status. They have no date (`:1143-1152`).
-  There is no way to delete a run. Runs are not grouped by encounter.
-- Saved runs and run settings are in collapsed sections of the builder page.
-- A resumed ended run could not be reopened, because undo was not saved (`:261`, `:1119`). Now the run file keeps
-  the Undo steps, and **Continue fight** takes an ending away from the fight that was played last (T17.1 to
-  T17.4, T17.8).
-
-**Done well:** T4.1 to T4.6.
+**Scenarios** T4.1 to T4.6 and T17.1 to T17.8.
 
 ### W5. Build an encounter
-**Trigger:** the DM plans the next session. **Goal:** a saved roster the DM trusts.
-**Context:** desk. **Frequency:** a few per session of prep.
 
-**Today (4 players, 2 goblins, 1 boss):** `Campaign`, `Encounters`, `New encounter`,
-name (2), `Add all cached party members`, search (2), `Add`, `Duplicate`, search (2),
-`Add`, `Save encounter`: about 14.
+Compare creature stats and the party's XP budget while building the roster.
+Try four players, two copies of a creature and a boss. Inspect a full stat
+block, adjust the count and save without losing the search or the draft.
 
-**Friction:**
-- Search results show a name only. No CR, HP, or AC (`src/encounters.rs:675-680`).
-  To judge a monster, leave for the Library and return: 5 or more.
-- Results sit below the roster in one scroll area. The list is not virtualised, with
-  about 340 built-in creatures (`:675`).
-- `Move up` has no `Move down` (`:649`). Phases and notes need the Markdown editor
-  in another workspace (`README.md:198-200`).
-- A new draft counts as dirty until saved (`:92`). `Reload` is disabled while dirty
-  (`:498`), and it drops the open draft when it runs (`:308`).
-- **Defect:** edit `Run folder` with no draft open, then click `Save encounter`. The
-  button is enabled and calls `unwrap` on a missing draft (`:522-528`). The app should
-  panic. From code reading only; not run.
-
-The editor says how the roster compares with the party's XP budget.
-
-**Done well:** T5.1 to T5.5, and T5.7.
+**Scenarios** T5.1 to T5.7.
 
 ### W6. Read rules and content
-**Trigger:** the DM studies a monster, a class, or a rule. **Goal:** find it, read it
-in comfort, follow related entries. **Context:** desk, long reading. **Frequency:**
-every prep session.
 
-**Today:** the app opens here. Search: 2. Pick: 0 or 1. Follow a link: 1.
+Find a monster, class or rule. Follow a related entry and return to the
+same passage. The same text should read consistently in the Library, in
+Lookup and during a fight, including tables and stat blocks.
 
-**Friction:**
-- Links clear the search and have no Back (`src/library.rs:485-500`).
-- Three readers exist: the Library reader, `markdown_view`, and the character sheet.
-  Campaign entries and runs get the weakest one (`src/campaign_content.rs:665`).
-- The header, `New entry`, validation, and search stack above the reader
-  (`src/library.rs:581-737`). This uses height at 960x640.
-- List subtitles show schema terms such as "Definition · creature"
-  (`src/library/presentation.rs:85-94`). Most DMs want CR or spell level instead (A12).
-
-**Done well:** T6.1 to T6.4.
+**Scenarios** T6.1 to T6.4.
 
 ### W7. Read a character sheet
-**Trigger:** the DM needs a player's stats or spells. **Goal:** the answer, and how fresh
-it is. **Context:** desk and table. **Frequency:** weekly at the desk, sometimes live.
 
-**Today:** `Campaign`, `Party` (Content opens first), member card, page tab: 4.
-`Filter` on 4 pages adds 2.
+Compare party HP and AC without opening each sheet. Open a character's
+spells or stats from the fight and check when the sheet was last updated.
+Keep the roster in view.
 
-**Friction:**
-- Member cards show name, level, and class only (`src/party.rs:120-127`). To compare
-  AC or HP, open each sheet.
-- `Source & parity` holds technical data at the same level as `Overview` (`:245-252`).
-- New characters do not reach the builder until `Reload` (`README.md:196-197`).
-
-**Done well:** T7.1 to T7.3.
+**Scenarios** T7.1 to T7.3.
 
 ### W8. Make content your own and use it
-**Trigger:** the DM wants a changed monster or a homebrew spell. **Goal:** the entry is
-in the encounter. **Context:** desk, cross-page. **Frequency:** sometimes.
 
-**Today (copy a monster into the campaign and add it to an open encounter):** `Library`,
-search (2), result, `Copy to…`, open destination, pick, `Review copy`, `Create copy`,
-`Close`: 10. Then `Campaign`, `Encounters`, `Reload`, reopen the encounter (2), search
-(2), `Add`, `Save encounter`: 9. Total: about 19. To change the copy: `Campaign`,
-`Content`, `Campaign entries`, entry, `Edit Markdown`, then YAML by hand.
+Copy a monster into the campaign, change it and add it to an encounter
+already in progress in the editor. Keep the original entry and the open
+draft intact. If a save fails, keep the DM's changes and explain how to retry.
 
-**Friction:**
-- The copy dialog refreshes Library and Content, but not Encounters (`src/main.rs:277-280`).
-- If the encounter draft is unsaved, `Reload` is blocked (`src/encounters.rs:498`).
-- All authoring is raw Markdown and YAML (`src/library.rs:886`, `:1026-1031`). This
-  may be acceptable (A1).
-- Campaign entries have no search (`src/campaign_content.rs:559-599`).
-- The UI says "module" in Campaign and "package" in Library. `CONTEXT.md:30` says
-  avoid "module". Use **package**.
-
-**Done well:** T8.1 to T8.4.
+**Scenarios** T8.1 to T8.4.
 
 ### W9. Choose what a campaign uses
-**Trigger:** a new campaign or a new homebrew package. **Goal:** the right content is
-available, and missing dependencies are clear. **Context:** desk. **Frequency:** rare.
 
-**Today:** `Campaign` → Content → `Modules`: tick a package or entries, `Save selections`: 3
-or more. The built-in default means many DMs never need this.
+When adding a package, show what it needs and what the campaign will use.
+Name a missing dependency or damaged note and provide a path to repair it
+without discarding the DM's selections.
 
-**Friction:** this rare setup task is the first screen of the Campaign workspace
-(`src/main.rs:160`). Invalid notes appear as repair editors above the tabs
-(`src/campaign_content.rs:162-197`). Save is disabled with no stated reason (`:242`).
-
-**Done well:** T9.1 to T9.2.
+**Scenarios** T9.1 to T9.2.
 
 ### W10. Set up and switch campaigns
-**Trigger:** first launch, or a second campaign. **Goal:** a working campaign, linked if
-wanted. **Context:** desk. **Frequency:** rare.
 
-**Today:** `⚙ Settings`, open sign-in in a browser, copy the `CobaltSession` cookie from
-developer tools, paste, `Connect`. Then `Add from D&D Beyond`, pick a campaign, `Browse…`,
-`Open campaign`. To switch: `Campaign`, then the selector.
+On first launch, make the next step clear for a local or linked campaign.
+Keep the Library available without a campaign. When switching campaigns,
+identify the destination and explain any work that needs a decision first.
 
-**Friction:** the campaign selector is visible only in the Campaign workspace
-(`src/main.rs:162-171`). `Remove from Splat` and `Unregister package` have no confirmation
-or impact count (`src/campaigns.rs:402`, `src/library.rs:679-683`). A run or draft blocks
-switching (`src/main.rs:164`), which is correct and must stay.
-
-**Done well:** T10.1 to T10.3.
+**Scenarios** T10.1 to T10.3.
 
 ### W11. Keep the session's notes and its timeline
-**Trigger:** the DM prepares a session, or something happens at the table. **Goal:** the notes are in the
-campaign's folder, and each encounter, rest, journey, day and major event is on one timeline that any note
-can refer to. **Context:** desk and table. **Frequency:** every session.
 
-A journey that the DM asks to check rolls its encounter checks in its own row, and a result becomes a planned
-fight in one step.
+Keep the session's notes in the campaign folder. Record encounters, rests,
+journeys and major events on one timeline that any note can refer to.
 
-**Done well:** T11.1 to T11.4, T11.8 to T11.10.
+During preparation the DM writes the next note while consulting the previous
+one and looking up a person or place. Keep the draft and the DM's place in it
+when the reference changes. Try this with a campaign's own Markdown template,
+including one with different headings and no fixed order of scenes. The DM
+should be able to use familiar Markdown editing commands throughout.
+
+During travel the DM can roll encounter checks from the journey and turn a
+result into a planned fight.
+
+**Scenarios** T11.1 to T11.4, T11.8 to T11.10.
 
 ### W12. Record a session and process it later
-**Trigger:** the table agrees to be recorded. **Goal:** the audio is safe, its state is plain, and later it
-becomes a raw transcript, a clean transcript with event markers that a second pass has checked, and a draft
-summary, from services the DM chose. **Context:** table to
-start and stop, desk to process. **Frequency:** optional.
 
-Recording records. It does not rule: a marker is a suggestion, and only the DM puts it on the timeline.
+With the table's consent, start and stop recording and check that the audio
+is safe. Later, use the DM's chosen services to transcribe the recording,
+clean up the text and draft a summary. The DM decides which suggested events
+go on the timeline.
 
-**Done well:** T11.5 to T11.7.
+**Scenarios** T11.5 to T11.7.
 
-### W13. Prepare arrivals, and add them to a fight
-**Trigger:** rival adventurers, reinforcements, or a released beast can arrive in any room, or in the one room they
-were prepared for. **Goal:** the group is ready once, is offered only where it belongs, and it joins the running fight
-in one step when it arrives, with its changes in plain view. **Context:** desk to
-prepare, table to add. **Frequency:** every fight that has arrivals.
+### W13. Prepare arrivals and add them to a fight
 
-An encounter group is added by the DM. Splat records it. It does not decide that the group arrives. A change
-to a creature is never hidden: the editor and the card show the old value, the new value, and what the DM must
-add by hand.
+Prepare a group once for a specific encounter or for use anywhere. When
+the DM calls for reinforcements, add the group to the running fight in one
+step. Show the original stats, each change and anything left to apply by hand.
 
 A creature can also arrive with nothing prepared. The DM finds it in the campaign, or names it and types its
 HP, and it follows the same initiative rules as a group. A creature made up this way stays in that one run.
 
-**Done well:** T13.1 to T13.7, T14.6.
+**Scenarios** T13.1 to T13.7, T14.6.
 
-### W14. Run the evening from one page
-**Trigger:** the DM sits down at the table, or a fight ends. **Goal:** the next thing to do is on the page already: the
-recap, the plan, the note, the rest to record. **Context:** table. **Frequency:** every session. The session's page holds
-the plan, so that a DM never chooses between Encounters, Timeline and the note in the gap between two fights.
+### W14. Run the evening from the DM screen
 
-When a fight ends, the party searches it. The ended view lists the encounter's loot and the loot of each creature
-at 0 HP, and each roll on a loot table is one button, with Undo.
+The DM keeps the DM screen open at the table. The session note and plan supply
+material for play. The DM chooses which parts to keep in view alongside the
+party, campaign notes and other references.
 
-While a session is played, a party bar stays above the Session page: each player's portrait and HP, then AC,
-passive Perception and Insight, and spell save DC, as many as the width allows, with the rest on hover. A click
-opens the sheet. The numbers come from the open fight, then tonight's fights, then the sheets, and the bar says
-which. A session is played when a fight is open, a recording is live, or the current session is not dated
-before today. The DM can hide or show the bar, and Splat remembers it. The Run page has no bar: its rows
-already show the party.
+Try an unplanned visit to a shop. Keep the shop inventory and a table of NPC
+names in view together. Find the shopkeeper in Lookup, choose where to pin
+the entry, then record what the players did. Check that the DM can return
+to the conversation without finding those references again.
 
-The plan also holds scenes, with a done mark. A creature's or an NPC's page starts a fight that nobody planned.
+The **session being played** is the current session when the DM chooses
+`Play session`, a fight is open, a recording is live or the current note is
+dated today or later. Reading an older note must leave that choice intact.
+Show where the party's current numbers came from. See the
+[party bar](design-system.md#party-bar) and [DM screen](design-system.md#the-dm-screen).
 
-**Done well:** T12.0 to T12.15, T14.1 to T14.5, T14.7 and T14.8.
+The DM can mark a planned scene done or start an unplanned fight from a
+creature or NPC. After a fight, show the encounter's loot and the loot of
+each creature at 0 HP. Let the DM undo each loot roll.
+
+**Scenarios** T12.0 to T12.15 cover the session plan and related actions.
+T14.1 to T14.5 cover both `world` and `session-plan`. T14.7 covers the NPC
+generator and T14.8 covers loot.
 
 ### W15. Keep track of what lasts
-**Trigger:** a spell, a condition or a creature's power lasts past this turn. **Goal:** on each turn the DM sees
-what they asked to be reminded of, and how long it lasts, with no answer needed. **Context:** table.
-**Frequency:** most fights.
 
-The DM pins words to a row: `E` in the dock, or the Conditions tab's field. A time at their end counts: `10
-rounds` goes down when that participant's turn ends, and `on its turn` repeats each turn. The row and the notice
-line show it; Splat removes nothing. Uses and a recharge are spent and rolled on the row. Words with no time,
-and the words of an encounter or an older run, stay labels. (The design's T17.1 to T17.6 are T20.1 to T20.6
-here, because F8 has T17.)
+On each turn, remind the DM about effects, remaining uses and recharges
+without interrupting play. Count down a duration such as “10 rounds” and
+repeat a reminder such as “on its turn”. The DM decides when to remove an
+effect. Keep a label with no duration until the DM changes it.
 
-**Done well:** T20.1 to T20.6.
+**Scenarios** T20.1 to T20.6.
 
 ### W16. Close the evening and open the next
-**Trigger:** play ends, or a scene is done. **Goal:** rewards, what changed in the world, the recap and the open
-threads are where the next step needs them, with nothing typed twice. **Context:** table and desk.
-**Frequency:** every session.
 
-What happened to a person or a place goes in its own note. A fact that a field holds, such as a death, is a
-**Change** of Status, which writes its Log line. For anything else the DM uses `Add to Log`, beside Edit in the
-entry's reader or on a done scene that links it, and types one line. The line has the same stamp as a Change,
-and the session lists it under World changes.
+Record a change to a person or place once. A status change writes a Log line.
+For other events the DM can add a line from the entry or the scene that links
+to it. Both appear under World changes for that session.
 
-**Done well:** T18.2.
+After a fight, `Add rewards` puts its link, loot and optional XP in the note.
+When preparing the next session, let the DM carry over the recap link,
+unfinished plans and open threads in one step with Undo. Leave the old note
+intact. Start the new session's first fight with HP from the sheets.
 
-**Trigger:** the fights are over, or the week between sessions. **Goal:** rewards, what changed in the world, the
-recap and the open threads are where the next step needs them, with nothing typed twice. **Context:** wrap-up.
-**Frequency:** every session. A played fight's row puts its link, its XP and its loot in the session note in one act,
-`Add rewards`; the newest rewards block says whether the next has XP, so a campaign with no XP deletes one line,
-once.
+**Scenarios** T15.1 to T15.5 and T18.1 to T18.4.
 
-The Last time line shows last week's words. While the new session has no event and no run, `Carry over` at the
-end of that line adds the last session's recap as a link, the plan lines that were not played and the open
-threads to the new note, in one act with its Undo. HP carries inside one session only: the new session's first
-fight starts from the sheets.
-
-**Done well:** T18.1, T18.3 and T18.4.
 ### W17. Run a house rule's numbers
-**Trigger:** a house rule such as a race clock, a crowd's favour or seals moves between fights. **Goal:** between
-fights, one press records a change, a due notice stays in view, and the history is a file. **Context:** table,
-between fights. **Frequency:** a campaign with house rules, many times a session. A house rule note that the DM
-puts in play shows its trackers in Trackers (Ctrl+T). A press writes one entry to `Trackers.md`; a value that passes
-a mark raises a Due row and the rail's `Due N` on every page; `Done` finishes it. Splat counts and shows; the DM
-rules. In a fight the DM opens Trackers with Ctrl+T, presses, and goes back; the run shows no other tracker part.
-A day mark raises its Due row when the Timeline's day count reaches its day, with the same words, rolls, `Done`
-and `Dismiss`.
-A wrong press of an older session, or one with no opposite action, is removed from the tracker's history in the
-house rule note's reader.
 
-**Done well:** T19.1 to T19.6.
+The DM can track a race or a crowd's favour throughout play. Open Trackers
+from the current task, change a value, then return. When a value or day
+reaches a mark, keep the reminder visible until the DM deals with it. Keep
+the history in the campaign so the DM can correct an earlier mistake.
+
+**Scenarios** T19.1 to T19.6.
 
 ## 3. Information architecture
 
-### Current model
-The sidebar has two levels: `Library` or `Campaign`, then 5 tabs under Campaign. `⚙ Settings`
-is a value of the same `Tab` enum (`src/main.rs:77-93`).
+Keep the active campaign in context as the DM moves between tasks.
 
-| # | Problem | Evidence | Effect |
-|---|---|---|---|
-| 1 | Clicking a workspace overwrites the tab | `main.rs:150-161` | Returning to Campaign always shows Content |
-| 2 | A run is not a place | `encounters.rs:417-432` | It has no nav item and no trace on other pages. Its only hint is text about changing campaigns (`main.rs:167-171`) |
-| 3 | Settings is a tab in both workspaces | `main.rs:183-185, 205` | Two items look selected at once |
-| 4 | Dead destinations | `main.rs:177-178, 255-265` | `Creatures` and `Simulations` are placeholders. The text "content editing… not implemented" is false |
-| 5 | Prep-rare screen first | `main.rs:160` | Content opens before Encounters and Party |
-| 6 | Content is split by owner | `library.rs:593`, `campaign_content.rs:537` | Three lists, three searches, three readers |
-| 7 | Campaign setup is split | `campaigns.rs:341`, `encounters.rs:457` | Link and folder in Settings; run folder and initiative in Encounters |
-| 8 | Data goes stale between pages | `main.rs:277-280`, `README.md:197` | A manual `Reload` that drops the draft |
-| 9 | Windows behave differently | `main.rs:144-146`, `library.rs:634` | Copy blocks the app; `Manage packages` does not |
-| 10 | The app starts on Library | `main.rs:79-80` | A DM at the table starts 5 interactions from a run |
+### Main pages
 
-### Recommended model
-One flat level, always in the context of the active campaign. The design stage chooses the
-visual form (sidebar or top bar).
+- **DM screen** keeps the DM's chosen material at hand during play.
+- **Encounters** holds groups, prepared encounters, live fights and fight history.
+- **Session** covers preparation, previous notes, templates, recordings and their processing.
+- **Timeline** records events in story order across sessions.
+- **World** keeps people, places and their connections available across sessions.
+- **Party** brings together the players' sheets.
+- **Library** brings together built-in, package and campaign entries.
+- **Campaign** holds package selections, rules, folder and connection choices.
+- **Settings** holds the account connection and campaign list.
 
-**Top-level**
-- **Run**: exists only while a run is open. Always first. It is a place, not a mode of a tab.
-- **Encounters**: runs in progress, encounters ready to run, encounter groups, and a collapsed History of ended runs under their sessions. Reached first when a campaign is active.
-- **Sessions**: session notes, session templates, recordings and their processing.
-- **Timeline**: every encounter, rest, travel interval, day and major event, apart from any one session.
-- **Party**: sheets.
-- **Library**: one catalogue of built-in, package, and campaign-owned entries. Default scope
-  is what this campaign can use, with a switch to all. Editing and `Copy to…` stay here.
-  Browsing must not change the active campaign (`README.md:115`).
-- **Campaign**: package selections, rule choices, run folder, D&D Beyond link, folder, and repair.
-- **Settings**: account connection and the campaign list. App-level only.
+### Across pages
 
-Remove `Creatures` (the Library covers it) and `Simulations` until it exists. When built,
-simulation is an action on an encounter, because it answers a question about one encounter (A9).
-
-**Reachable from anywhere**
-- **Run strip:** while a run is open, every page shows round, current participant, a sync warning,
-  and `Next turn`. One click returns to the run.
-- **Lookup:** one shortcut or click opens search and a reader beside the current page. It does not
-  navigate and does not take away the run strip.
-- **Trackers:** Ctrl+T shows the trackers and the Due list in the Lookup panel, and goes back. (T19.1)
-- **Campaign switcher:** always visible. Blocked with a stated reason during a run or draft.
-- **Status:** connection state, and which drafts are unsaved.
-
-**Modal, and only these:** discard unsaved work on close or switch; an action with no undo that
-removes access to data; the copy review, as a focused task. **Never modal:** damage or condition
-entry, sync conflicts (the table must not stop), lookup, errors, confirmation messages.
+Keep a running fight one action away. Open Lookup beside the current task.
+Let the DM switch between a reference and Trackers without losing the reference.
+Show the active campaign, connection problems and work that needs attention.
 
 ### What must persist
 
-| State | Across navigation | Across restart | Today |
-|---|---|---|---|
-| Current page and sub-view | Yes | Yes | Lost on workspace click; lost on restart |
-| Open run: selection, amount, scroll, undo | Yes | Run yes, selection = current turn, undo yes (A8) | Navigation yes. Restart keeps the run, its turn and its Undo steps |
-| Sync enabled per participant | Yes | Yes, with a fresh read first | Lost on resume |
-| Library: scope, section, search, entry, scroll | Yes | Scope and section | Navigation yes, expected for scroll; verify |
-| Lookup: last query and entry | Yes | No | Does not exist |
-| Reading history for Back | Yes | No | Does not exist |
-| Library and campaign drafts | Yes | Warn on close (A8) | Navigation yes |
-| Encounter draft | Yes, **and through a data refresh** | Warn on close | Lost on `Reload` |
-| Party: member, page, filter | Yes | Member | Navigation yes |
-| Active campaign | Yes | Yes | Yes |
-| Column widths the DM dragged | Yes | Yes | Yes |
+| State | Across navigation | Across restart |
+|---|---|---|
+| Active campaign, page, view and chosen column widths | Keep | Restore |
+| Open fight | Keep the turn, selection, amount, scroll and Undo | Resume on the current turn with saved Undo steps |
+| Participant sync | Keep each choice | Read fresh data before syncing |
+| Library | Keep scope, section, search, entry and scroll | Restore scope and section |
+| Lookup and reading history | Keep the search, entry and path back | A fresh search is fine |
+| Unfinished edits | Keep with their owner through navigation and refresh | Restore the [local draft](design-system.md#keeping-a-draft) without submitting it |
+| Party | Keep the member, page and filter | Restore the member |
 
 ## 4. Per-screen intent
 
@@ -455,6 +261,8 @@ These describe need, not layout. Screens can merge or split.
 
 | Screen | Question it answers | Primary action | Key information, in order | Secondary | Density | States to handle |
 |---|---|---|---|---|---|---|
+| **DM screen** | What do I need at the table now? | Consult the material kept in view | Session in play, chosen references, party state | Pin a reference, arrange tiles | Glanceable to reading | No session, several possible destinations, missing note or heading |
+| **World** | Who or what is involved here? | Find and update a campaign note | Name, description, links to people and places | Consult earlier events | Scanning to reading | Similar names, missing links, outside edits |
 | **Run: live** | Whose turn, and who is hurt? | `Next turn`; apply change to a participant | Round, current participant; next up; each row: name, side, HP, temp, AC, conditions, concentration, absent, 0 HP, sync | Current stat block, dice, notes, log, encounter notes | Glanceable | HP unknown; 0 HP; absent; all absent; autosave failed; changed on disk; sync states (section 6); long roster; long names; many conditions |
 | **Run: setup** | Is everyone ready to start? | `Begin combat` | Missing initiative or HP; initiative order; ties | Roll mode, NPC flag, initiative rule in use | Scanning | Missing HP; missing bonus (`Roll` off); no NPCs; tie order locked by rule; absent at start |
 | **Run: ended** | What happened? | Close; undo ending if still possible | Outcome, end reason, final round, final HP | Log | Scanning | Undo available or not; controls read-only |
@@ -464,11 +272,11 @@ These describe need, not layout. Screens can merge or split.
 | **Run: arrivals** | Who can arrive now, and what do they add? | Add one creature, add a group, or drag a group to the list | Each group's name, members, count, XP | Notes, a typed total | Scanning | No groups; a group that cannot be added, with its reason; XP not known 
 | **Library: browse/read** | What does this say? | Search, read | Title, type, summary, body; related links | Engine support, source, technical details | Reading | Loading; load error; no results; empty section; invalid note; read-only; unavailable link; validation messages |
 | **Library: author** | Is my entry correct and saved? | `Save` | Editor text; parse and validation errors; save state | `Copy to…`, `Discard changes`, `New entry`, packages | Reading | Clean; dirty; saved; invalid note; duplicate identity; external change; name clash; built-in read-only |
-| **Lookup** (new) | What does this say, right now? | Type, read | Result name, type; entry text | Open in Library | Glanceable to reading | No results; loading first time; draft elsewhere does not block |
+| **Lookup** | What does this say, right now? | Type, read | Result name, type; entry text | Open in Library | Glanceable to reading | No results; loading first time; draft elsewhere does not block |
 | **Campaign: packages** | What can this campaign use? | Tick, `Save selections` | Package state (all, some, none); required dependencies and reasons; unavailable packages | Entry list and search | Scanning, 2,000+ rows | No manifest; dirty; saved; partial; required locked; unavailable package; content issues; repair blocks save; missing folder |
 | **Campaign entries** | What does this campaign own? | Open, edit | Name, kind, text | `Copy to…` | Reading | Empty; no selection; dirty; invalid note repair; save error |
 | **Party** | What is this character's state, and how fresh? | Choose member, read | Name, HP, AC, status with age; page content | `Refresh party`, Combat sync, Source & parity | Scanning, then reading | Not linked; no session; offline cached; refreshing; live; polling; no members; no local copy; fetch error; storage warning |
-| **Sessions** | What did we do, and what is next? | Write notes; `New session` | Session list; notes; save state; recording state | Markdown source, events, recordings, templates, folder | Reading | No session; new form; unsaved; changed on disk; save failed; no recorder; recording in another session |
+| **Session** | What did we do, and what is next? | Write notes; `New session` | Session list; notes; save state; recording state | Markdown source, events, recordings, templates, folder | Reading | No session; new form; unsaved; changed on disk; save failed; no recorder; recording in another session |
 | **Recordings** | Is the audio safe, and what became of it? | `Record`, `Stop recording`, `Process` | Live state and time; each recording's length and state; where Process sends it | Transcript, marked transcript, summary, markers, delete | Glanceable to record, reading after | Consent step; hearing; silent; stalled; stopped by itself; not configured; processing; cancelled; failed; processed |
 | **Timeline** | What happened, in what order? | Add an event, read | Days; events in story order; kind; duration, place, result; session | Filters, search, reference, mentions, move, remove | Scanning | Empty; no match; changed on disk; unreadable file; save failed; removed with undo |
 | **Sync panel** | Do Splat and D&D Beyond agree? | Resolve conflict | Conflict: Splat value, D&D Beyond value; pending; last match | Slots, limited uses, conditions | Glanceable when in conflict | Off; first read; matching; pending; conflict; read-only; wrong campaign; duplicate character; error; disconnected |
@@ -480,61 +288,42 @@ These describe need, not layout. Screens can merge or split.
 
 ## 5. Design principles
 
-**1. The table wins.** When a choice helps the run but costs prep, choose the run. *Dispute:* a
-shared sidebar helps desk navigation but costs run width at 960 px. Reduce the sidebar.
+**1. Protect the DM’s attention.** On the DM screen, keep chosen references
+in view. During a fight, give the roster priority over navigation. Leave room
+for sustained writing and comparison on the Session page.
 
-**2. Prominence during a run follows this order:** (1) round and current participant, (2) every
-participant's HP and conditions, (3) the current participant's actions, (4) entry controls, (5)
-everything else. *Dispute:* a large stat block or a neat action form that pushes rows off-screen
-loses. The DM must be able to read items 1 and 2 in one look, from a normal seated distance, with
-no scrolling and no hover.
+**2. Show the turn first.** Give priority to the round and current participant, then each
+participant's HP and conditions, then the current participant's actions.
+Keep these values readable without hover. When the roster overflows, let it
+scroll independently of the selected creature's details.
 
-**3. Never leave the run to use the run.** Lookup, stat blocks, sheets, and sync conflicts open
-beside the initiative list. *Dispute:* a clean full-page reader against a smaller side panel. In a
-run, the side panel wins, and `Next turn` must stay clickable.
+**3. Keep the fight in reach.** Open Lookup, stat blocks, sheets and sync
+conflicts beside the initiative list. Keep `Next turn` available.
 
-**4. Act from the row. Undo, do not confirm.** Frequent actions start on the participant row and
-take no dialog. Mistakes are fixed by a named `Undo` ("Undo: 7 damage to Goblin 2"). *Dispute:* "Are
-you sure?" on damage or `Next turn` is rejected. Confirmation is only for work that undo cannot restore.
+**4. Act from the row.** Apply damage directly and name the change that Undo
+will reverse. Ask for confirmation only when Undo cannot restore the work.
 
-**5. Reading is its own mode.** Long text gets one column, about 60 to 75 characters per line,
-comfortable line spacing, a clear heading scale, and no competing controls. Every entry uses one
-reader everywhere, including the run. Stat lines and tables keep alignment. Source, identifiers,
-and engine support stay collapsed. *Dispute:* a reader that fills a wide window, or a dense "power
-user" reader, is rejected. Dense layouts are for lists, not for rules prose. A session's own notes
-and transcripts are the exception: they follow their column, at the width the DM chooses.
+**5. Give prose room.** Use the same reader for an entry wherever it appears.
+Aim for 60 to 75 characters per line in rules prose. Keep tables and stat lines
+aligned. Session notes and transcripts follow the width the DM chooses.
 
-**6. Show what is unsure.** Stale, offline, local-only, unsaved, conflicting, read-only, and
-unsupported states are always visible where the DM looks, as words or icons as well as colour.
-*Dispute:* a sync dot in a collapsed panel, or a colour-only state, fails. A disabled control always
-states why.
+**6. Show uncertainty.** Mark stale, offline, local-only, unsaved, conflicting,
+read-only and unsupported states where the DM looks. Use words or icons as well
+as colour. Explain why a control is unavailable.
 
-**7. Record, do not rule.** The interface must not imply a rule was applied. Zero HP does not remove
-a turn. A condition does not change a number. *Dispute:* greying out or skipping a 0 HP participant
-automatically is rejected. A visible "0 HP" label with a one-click `absent` is accepted. Engine
-support is never shown as approval of an entry.
+**7. Let the DM rule.** At 0 HP, show the value and leave the participant in
+the turn order. The DM decides who is absent and what a condition changes.
 
 ## 6. Design direction constraints
 
-**Window.** Minimum 960x640, default 1200x800 (`src/main.rs:29-30`). All run essentials fit at the
-minimum with 12 participants, and work with 20 by list scroll alone. Also check high-density displays.
+Use the [window sizes and layout rules](design-system.md#use-the-available-space)
+and [campaign sizes](../AGENTS.md#what-splat-is-built-for) when choosing examples.
+Check both a small fight and one large enough to scroll. Include long names,
+numbered copies and a participant with several conditions.
 
-**Density.** Three levels, from section 4: glanceable, scanning, reading. A level belongs to a
-screen, not to the app. Run rows are compact but use large type for HP and name. Library rows stay
-efficient at 2,065 entries.
-
-**Keyboard.** The run needs commands for `Next turn`, `Undo`, focus on the amount, and open Lookup.
-Numeric entry commits with Enter. Lookup opens, types, and closes with the keyboard. Ctrl+S saves
-every draft, not only Library drafts. Escape closes the top layer. Tab order follows reading order.
-Pointer use remains complete: the DM may have one hand on dice.
-
-**Pointer targets.** The run's frequent controls have large targets and clear separation. `Next turn`
-is never next to a run-closing or destructive control.
-
-**Long sessions.** Sessions can last hours in dim light (A4). Avoid large bright areas and motion that
-draws the eye. The current code mixes theme-aware text with fixed light grey (`src/library.rs:534-538`
-against `src/encounter_run.rs:614`, `src/encounters.rs:401`, `src/party.rs:37`). On a light OS theme,
-those fixed screens are likely to be hard to read. Every theme shipped must be tested on every screen.
+Keep common actions reachable by keyboard and by pointer. A DM may have one
+hand on the dice. Separate `Next turn` from actions that end the fight. Avoid
+bright flashes and unnecessary movement during long sessions in dim rooms.
 
 **Colour meaning.** Colour is one signal, never the only one. Each meaning below is stable across
 screens and is not reused for decoration.
@@ -542,7 +331,7 @@ screens and is not reused for decoration.
 | Domain | States that need a distinct meaning |
 |---|---|
 | Turn | Current; next up; not current |
-| HP | Healthy; damaged; Bloodied (half or less; A11); 0 HP; temp HP (separate from HP); unknown (`?`) |
+| HP | Healthy; damaged; Bloodied (half or less); 0 HP; temp HP (separate from HP); unknown (`?`) |
 | Participant | Present; absent; concentrating; each condition as a readable label |
 | Side | Party; enemies; other named sides, without implying good or bad |
 | Sync | Off; first read; matching; pending; conflict; read-only; error |
@@ -550,47 +339,32 @@ screens and is not reused for decoration.
 | Document | Clean; unsaved; saved; invalid; external change; read-only |
 | Result | Error; warning; success, each with a word as well as a colour |
 
-**Data scale.** Design with real volumes: 2,065 Library rows,
-including 339 spells, 415 items, 336 creatures, and 975 rule entries (counted from
-`builtin/dnd2024-definitions`). 51 search results for "dragon". Note bodies across `builtin/` have a median of
-about 270 words and a maximum near 5,600 words. Lists
-must stay virtualised. Encounter creature results must join them.
-Expect a run log of hundreds of lines and an unbounded list of saved runs.
+Use [campaign terminology](../CONTEXT.md) in the UI. Save file format details
+and internal identifiers for troubleshooting.
 
-**Long text in tight places.** Handle long names ("Rohan of Unc"), numbered copies ("Goblin 12"), 5 or more
-conditions on a row, and long condition text from custom effects. Truncation always has a way to the full text.
+## 7. Questions for a design review
 
-**Terms.** Use `CONTEXT.md` terms: package, not module; campaign, not project. Avoid schema words in everyday
-text: "reference", "definition", "UUID", "frontmatter". Keep them in technical details.
-
-## 7. Open assumptions
-
-Nothing below has direct evidence. Please check A1, A3, A4, A5, and A9 first.
-
-| ID | Assumption | Evidence | Recommended default |
-|---|---|---|---|
-| A1 | One experienced, technical DM is the only user. Raw Markdown authoring is acceptable | Personal paths and one campaign in the docs; cookie paste from developer tools | Do not design for beginners or add a form editor now. Keep first-run clear |
-| A2 | All frequency values in section 2 | None | Use them for priority only |
-| A3 | Laptop or desktop with mouse and keyboard at the table. No touch. No second screen | Linux desktop build only | Keyboard and pointer. No touch work |
-| A4 | Players can see the screen but do not read it. It stays a DM view. The room may be dim and sessions are 3 to 5 hours | The heading says "DM view". No player view exists | No spoiler mode and no player display. Dark-first, tested in both themes if both ship |
-| A5 | Rosters are usually 5 to 12, and up to 20 | Party of 3 in the docs. Code limit of 2,000 is only a guard | Design for 12, test 20 |
-| A6 | Players roll real dice and tell the DM their initiative | Run text and `README.md:210` allow both | Typed totals are the fast path. `Roll` remains |
-| A7 | The DM reads monster actions on most monster turns | `README.md:221` lists details as "reference" only | The current stat block is visible or 1 interaction away |
-| A8 | Drafts stay in memory. A run's Undo steps are saved in its file | `README.md`, Run storage | Warn on close for drafts. A run that closes or ends by mistake comes back with its Undo |
-| A9 | Unifying Library and campaign entries is acceptable. Removing `Creatures` and `Simulations` is acceptable | `README.md:115` keeps Library separate from the campaign. Tabs exist as placeholders | One catalogue with a scope switch. Simulation returns as an encounter action |
-| A10 | D&D Beyond sync is used live. Live writes are still unverified | `README.md:271-273` | Show sync state in full, but the run works fully without it. Do not show it for unlinked participants |
-| A11 | Bloodied is worth showing as a state. Splat does not compute it today | 61 built-in notes mention it, and the SRD defines it (`grep builtin/`) | Show the label. Add no automation |
-| A12 | The DM wants CR, spell level, or item type in lists and creature results. The designer must not invent values | Data exists in entries; not shown today | Show existing fields only. If a field is missing, show nothing |
+- Can the DM prepare a session with a custom template and no planned combat?
+- Can the DM look up a different reference without losing a draft or hiding
+  the information needed to make the next decision?
+- Can the DM tell which session, participant or file an action affects?
+- After an interruption, can the DM resume without reconstructing work?
 
 ## 8. Workflow-to-test mapping
 
-**Types:** `cost` = `Driver::goal` interaction count against the target. `view` = `is_visible` or a
-geometry check at the stated size. `keys` = keyboard run with `keyboard_result`. `state` = assert text
-or control after a scripted step. `look` = screenshot for human review. Sizes are 960x640 unless stated.
-Scenarios marked **new** do not exist in `src/visual_tests/mod.rs:37` yet. "Fail" means expected from
-reading the code, not from a test run.
+These scenarios preserve design targets and historical observations from the
+[original research and follow-up designs](https://github.com/david7a68/splat/blob/38e6751c97c519cf72c76d28b67138ca8a75933b/docs/ux-intent.md).
+The final column records estimates and results at the time. For current coverage
+check the [GUI tests](development.md#gui-tests). The scenario names and
+**new** labels refer to the original suite. Where IDs overlap, use the
+scenario name as well as the number.
 
-| ID | Observable test | Scenario | Type | Today |
+`cost` counts clicks, typed strings, key presses and scroll gestures.
+`view` checks visibility or geometry, `keys` checks keyboard use, `state` checks
+the result of an action and `look` calls for visual review. The default size
+for these scenarios was 960 × 640.
+
+| ID | Observable test | Scenario | Type | Historical baseline |
 |---|---|---|---|---|
 | T1.1 | `Next turn` takes 1 and is visible with 12 participants | encounter-run | cost, view | 1, pass |
 | T1.2 | Damage to a named non-current participant in ≤ 3 (target, type, commit), without leaving or scrolling the list | encounter-run | cost | 4 to 5 |
@@ -694,7 +468,6 @@ reading the code, not from a test run.
 | T12.14 | The fold counts each row as it is when closed: an opened Travel row with its checks does not fold scenes below the next fight at 1200x800, and the scene just added stays in view at 960x640 while the DM types the next one. `Scene added to tonight.` shows under the field, and no row above it moves; `Undo scene` takes a line of its own only when it is wider than the room after the words (X13). A scene's `Undo remove` stays in reach when the fight before it is played or the scenes fold, and puts back only the scene. A result in the footer never folds the scenes, and a refused `Undo scene` says why in the footer once the field is closed | session-plan-scenes, unit test of the plan | state, view | New |
 | T12.15 | Beside the encounter editor, Lookup's reader offers no `Start fight`: the editor's primary one is the one there | encounter-build | view | New |
 | T18.1 | A fight's loot reaches the note in 1, with its reference and one Undo, and the note shows the block. The row says `In notes`, also after the heading is renamed. The XP line follows the newest block, and no block that exists is changed; an unreadable note stops that search. A made-up NPC at 0 HP gives an XP line that names the award that is not known; the next block still has an XP line, and the sum leaves that award out. A title that fills the row has the action as the last link of the opened row, at the same row height. Undo of one fight's block, after another act, leaves the other act | session-plan, run-loot | cost, state | New |
-| T12.12 | A reader starts a fight in 1, and a scene row's menu in 2. An NPC with no stat block opens the made-up form with its name and focus in HP. After `Close run`, also after a restart, a second `Start fight` starts the same encounter. `Remove…` and `Undo remove encounter` remove and restore an encounter with no saved run | session-plan-scenes, npc-in-lookup, encounter-build | cost, state | New |
 | T12.0 | A creature made the campaign's own in ≤ 7, with no page change. Party compares passive scores with no sheet open. A Library save after an encounter save is not a conflict | session-plan | cost, state | New |
 | T14.2 | A wrong initiative is corrected during combat, as one step of undo, and the current turn stays | session-plan | state | New |
 | T14.3 | Exhaustion is one level with a control, and each step replaces the last | session-plan | state | New |
@@ -707,9 +480,7 @@ reading the code, not from a test run.
 | T17.2 | An ended fight has one control that takes the ending away: Undo while the ending is the newest step, otherwise Continue fight. Play returns to the turn the fight ended on in 1, and Undo puts the ending back with its loot | run-continue | cost, state | New |
 | T17.3 | A closed, ended fight that was played last goes on in ≤ 2 from History and in ≤ 3 from the plan's played row | run-continue | cost, state | New |
 | T17.4 | After Continue fight, Timeline, the plan row and the Encounters lists show a live fight. After Undo, and after a second ending, they show an ended one. Close run puts the last result in `Timeline.md` at once | run-continue | state | New |
-| T17.5 | A run whose saved Undo steps cannot be read opens on its turn, says so once, and Undo starts again | run-continue | state | New |
 | T18.2 | A line reaches an entry's Log in ≤ 4 from a done scene, stamped as a **Change** at that moment, and one Undo takes back that line. The header's actions follow section 1.2 of the session-cycle design for titles of 10, 13 and 19 letters in Lookup at 960x640 and 1200x800 and on the World page, and every title keeps its width | log-from-play, world-facts, session-plan-scenes, npc-in-lookup | cost, state | New |
-| T17.6 | The ended view, the History row, the sentence that stands where Continue fight would be, and the unread-steps message are whole with Lookup open and closed at 960x640, and none of their actions closes or changes Lookup | run-continue | view, state | New |
 | T17.5 | A run whose saved Undo steps cannot be read opens on its turn, says so once, in the run's message footer, and Undo starts again | run-continue | state | New |
 | T17.6 | The ended view, the History row, the sentence that stands where Continue fight would be, and the unread-steps message are whole with Lookup open and closed at 960x640, and none of their actions closes or changes Lookup. Beside Continue fight or its reason, the ended header's Undo keeps its target, on the second line where the title's line has no room for it. In History the line under Read-only is `S` below it and `M` above Final state | run-continue | view, state | New |
 | T17.7 | After Continue fight, End encounter starts with the outcome of the ending that Continue removed, selected: Enter keeps it and typing replaces it | run-continue | state | New |
@@ -735,10 +506,3 @@ reading the code, not from a test run.
 | G5 | Read text stays readable under every shipped theme | all | look | Fail on fixed-grey screens |
 | G6 | The unchanged evening gives the counts it gave before: each task's page transitions, interactions and path, and no counted act misses its control | none | cost, state | Not measured: no audit tool counts the evening now |
 | G7 | The plain campaign differs from its reference only by rows of `docs/design/session-cycle.md` section 2.5, each listed in `src/visual_tests/plain_evening/allowed.json`: every view that `SCREENS` names (pages, readers, open menus, hover texts), every act's words and file writes, and every campaign file by its bytes | plain-evening | view, state | Pass |
-
-**New scenarios, in priority order:** `run-lookup`, `prep-to-table`, `run-resume`, `run-large-roster`,
-`run-sync-conflict`, `nav-state`, `party-from-run`, `library-to-encounter`.
-
-The `Seed::Campaign` fixture already has a run in progress and a party (`src/visual_tests/fixture.rs:35-37`).
-`run-large-roster` needs a roster of 20. `run-sync-conflict` needs a simulated D&D Beyond response, as the
-sync tests use (`README.md:271`).

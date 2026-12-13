@@ -1,7 +1,7 @@
 # Splat design system
 
-The brief is `docs/ux-intent.md`. This document records the visual decisions and why they were made. The UI is
-GPUI. The code is in two places: `src/gui/` draws (the theme and the kit), and `src/design/` holds the tokens,
+The [product brief](ux-intent.md) describes what the DM needs. This document sets the rules for
+layout and interaction. In the GPUI app, `src/gui/` draws the theme and kit, and `src/design/` holds the tokens,
 the plain-data parts (messages, kept results, the save row) and the lint ([Widgets](#widgets)). Tokens are the
 only source of colour, size and type. A lint test (`src/design/lint.rs`) keeps other code from adding raw
 values.
@@ -609,6 +609,9 @@ window's state does not go in one.
 
 A title line holds a title (and its context) and its actions, placed by measure, never by a fixed width.
 
+- Name the subject once per pane. When the DM compares two session notes, put each note’s
+  number and title in its own heading. Repeat the subject on a control only if the DM could
+  mistake which note it affects. Keep the target clear in the accessible name.
 - The actions follow the title when all fit on its line, the first one's icon `L` after the title. Else
   they all sit on one row under the title, when that row fits. Only when it cannot do the rows wrap at
   whole actions, filled from the left. The title and its count go first; the actions get the width they
