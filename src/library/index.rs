@@ -374,7 +374,7 @@ impl BodySearch {
         if hits.is_none() && keep {
             return None;
         }
-        Some(index.find_with_text(loaded, place, query, filter, hits.unwrap_or_default()))
+        Some(index.find_with_text(loaded, place, query, filter, |_| hits.unwrap_or_default()))
     }
 
     fn poll(
@@ -730,13 +730,9 @@ impl LibraryIndex {
         query: &str,
         filter: &Filter,
     ) -> Found {
-        let words = Query::parse(query).words;
-        let bodies = if words.is_empty() {
-            BodyHits::new()
-        } else {
-            self.bodies.search(&Typed::new(&words))
-        };
-        self.find_with_text(loaded, place, query, filter, bodies)
+        self.find_with_text(loaded, place, query, filter, |typed| {
+            self.bodies.search(typed)
+        })
     }
 
     fn find_with_text(
@@ -745,7 +741,7 @@ impl LibraryIndex {
         (scope, section, unreadable_kind): (Scope, Section, Option<Section>),
         query: &str,
         filter: &Filter,
-        mut bodies: BodyHits,
+        body_hits: impl FnOnce(&Typed) -> BodyHits,
     ) -> Found {
         // The caller gives the filter in force (`Library::filter`): empty where the list has none.
         let filtering = !filter.is_empty();
@@ -754,6 +750,7 @@ impl LibraryIndex {
         // With no words and no facts, the rule keeps the section's notes (an unreadable kind's,
         // when nothing is typed): one of the scope's postings.
         let by_place = parsed.words.is_empty() && !parsed.names_facts();
+        let section = if by_place { section } else { Section::All };
         let kind = unreadable_kind.filter(|_| query.is_empty() && section == Section::Unreadable);
         let place = self.place(scope, section, kind);
         if by_place && !filtering {
@@ -768,12 +765,8 @@ impl LibraryIndex {
                 revision: self.revision,
             };
         }
-        let mut sources = vec![Postings::one(
-            self.scope(scope).map_or(&[][..], |notes| &notes.notes[..]),
-        )];
-        if by_place {
-            sources.push(Postings::one(&place));
-        }
+        // Each section is already a subset of its scope.
+        let mut sources = vec![Postings::one(&place)];
         if filtering && let Some(facts) = self.facts.filter_candidates(filter) {
             sources.push(facts);
         }
@@ -804,6 +797,7 @@ impl LibraryIndex {
                 && (!filtering || facets[i].as_ref().is_some_and(|f| filter.matches(f)))
                 && kind.is_none_or(|kind| place.unread_kind == Some(kind))
         };
+        let mut bodies = body_hits(&typed);
         let mut found: Vec<_> = smallest
             .iter()
             .filter_map(|&at| {
@@ -1335,6 +1329,7 @@ mod tests {
             "subtitles follow each edit"
         );
         let (followed, new) = (loaded.index(), fresh.index());
+        assert_eq!(followed.rank, new.rank);
         for &scope in scopes {
             assert_eq!(followed.total(scope), new.total(scope), "{scope:?} total");
             assert_eq!(
@@ -1348,38 +1343,29 @@ mod tests {
                 "{scope:?} unreadable counts"
             );
             assert_eq!(followed.choices(scope), new.choices(scope), "{scope:?}");
-            for section in every_section() {
-                let kinds: &[Option<Section>] = if section == Section::Unreadable {
-                    &[None, Some(Section::Spells), Some(Section::Creatures)]
-                } else {
-                    &[None]
-                };
-                for &kind in kinds {
-                    for query in [
-                        "",
-                        "wolf",
-                        "wlof",
-                        "zephyr",
-                        "winter wolf",
-                        "spells",
-                        "fire",
-                    ] {
-                        for filter in filters {
-                            let place = (scope, section, kind);
-                            let a = followed.find(loaded, place, query, filter);
-                            let b = new.find(&fresh, place, query, filter);
-                            let shown = (a.notes(), a.typo_from());
-                            assert_eq!(
-                                shown,
-                                (b.notes(), b.typo_from()),
-                                "{query:?} in {place:?} with {filter:?}"
-                            );
-                            for note in 0..loaded.notes.len() {
-                                assert_eq!(a.row_of(note), b.row_of(note));
-                            }
-                        }
-                    }
+            let compare = |section, kind, query: &str| {
+                for filter in filters {
+                    let place = (scope, section, kind);
+                    let a = followed.find(loaded, place, query, filter);
+                    let b = new.find(&fresh, place, query, filter);
+                    // Compare the inputs of row_of once instead of looking up every note.
+                    assert_eq!(
+                        (a.notes, a.typo_from, a.rows),
+                        (b.notes, b.typo_from, b.rows),
+                        "{query:?} in {place:?} with {filter:?}"
+                    );
                 }
+            };
+            for section in every_section() {
+                compare(section, None, "");
+            }
+            for kind in [Section::Spells, Section::Creatures] {
+                compare(Section::Unreadable, Some(kind), "");
+            }
+            // Words search the whole scope. The independent scan above checks that
+            // the answer stays the same when the selected section changes.
+            for query in ["wolf", "wlof", "zephyr", "winter wolf", "spells", "fire"] {
+                compare(Section::All, None, query);
             }
         }
         for scope in scopes {
