@@ -734,6 +734,27 @@ fn read_draws_obsidian_constructs() {
             shell.click("Close Lookup");
         }
         assert_eq!(note_words(&mut shell), own);
+        // Tab can offer a line before the first foldable callout. That line
+        // must never replace the first real row when switching to Source.
+        let callout = "> [!tip]- The crossing\n> At dusk.";
+        set_note(&mut shell, callout);
+        shell.in_window(|window, cx| {
+            if editor.is_source(cx) {
+                editor.toggle_source(window, cx);
+            }
+            editor.open_line(
+                splat_content_ui::note_editor::FreshLine {
+                    at: 0,
+                    before: "",
+                    then: "\n\n",
+                },
+                window,
+                cx,
+            );
+        });
+        shell.click("id:session-source");
+        assert!(shell.has_text(|text| text.contains("> [!tip]- The crossing")));
+        assert_eq!(note_words(&mut shell), callout);
     }
 }
 
@@ -8583,9 +8604,29 @@ fn find_in_the_note() {
     );
     shell.press("escape ctrl-z");
     assert_eq!(note_words(&mut shell), dawn);
+    // Catch a jump that a second frame would hide, including inside a table.
+    let toggle_still = |shell: &mut Shell| {
+        let top = |shell: &mut Shell| shell.inspect(|cx| note.caret_bounds(cx).unwrap().top());
+        shell.update_unsettled(|root, window, cx| {
+            super::note::toggle_note_source(root, window, cx);
+            cx.refresh_windows();
+        });
+        let first = top(shell);
+        shell.asked_frames();
+        shell.settle();
+        let settled = top(shell);
+        assert!(
+            (first - settled).abs() < px(1.0),
+            "source={}: caret jumped from {first:?} to {settled:?}",
+            shell.inspect(|cx| note.is_source(cx))
+        );
+    };
     // Opening the linked table cell keeps its destination hidden from Find.
     let cell = shell.text_bounds(|text| text == "dawn").expect("the cell");
     shell.click_at(cell.center());
+    assert!(shell.inspect(|cx| note.model(cx, |model| model.active_cell().is_some())));
+    toggle_still(&mut shell);
+    toggle_still(&mut shell);
     assert!(shell.inspect(|cx| note.model(cx, |model| model.active_cell().is_some())));
     shell.press("ctrl-f");
     assert!(painted(&mut shell, "1 of 4"), "{:?}", shell.texts());
@@ -8683,21 +8724,9 @@ fn find_in_the_note() {
     let caret_top = |shell: &mut Shell| shell.inspect(|cx| note.bounds_at(at, cx).unwrap().top());
     let selected_top = caret_top(&mut shell);
     assert!(painted(&mut shell, "Lantern line 13 of the night watch."));
-    // Catch a jump that a second frame would hide.
     for source in [true, false] {
-        shell.update_unsettled(|root, window, cx| {
-            super::note::toggle_note_source(root, window, cx);
-            cx.refresh_windows();
-        });
-        let first = caret_top(&mut shell);
-        shell.asked_frames();
-        shell.settle();
+        toggle_still(&mut shell);
         check(&mut shell, source);
-        let settled = caret_top(&mut shell);
-        assert!(
-            (first - settled).abs() < px(1.0),
-            "source={source}: caret jumped from {first:?} to {settled:?}"
-        );
     }
     shell.press("ctrl-e");
     check(&mut shell, true);

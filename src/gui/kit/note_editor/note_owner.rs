@@ -24,7 +24,7 @@
 //!
 //! Each of the DM's edits the model hands over waits here ([`Note::take_edits`]) for the draft,
 //! which owns the words: `NoteState::flush` sends it, in order, before anything else reads them.
-use super::{Hit, NoteState};
+use super::{Hit, NoteState, Reveal};
 use crate::gui::theme::Type;
 use gpui::{AppContext as _, Context, Entity, EntityInputHandler as _, SharedString, Window};
 use gpui_component::input::{InputEdit, InputEditsEvent, Rope, TextareaState};
@@ -96,14 +96,6 @@ enum TypingStep<'a> {
     /// The model takes what the text area holds now (a move or a write starts from the words
     /// the DM sees).
     Take,
-}
-
-/// A moved caret needs to be in view. A visible caret stays on its line
-/// when the heights of the blocks above it change on a mode switch.
-#[derive(Clone, Copy)]
-pub(super) enum Reveal {
-    Nearest,
-    Keep(gpui::Pixels),
 }
 
 pub(super) struct Note {

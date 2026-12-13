@@ -562,6 +562,14 @@ pub(super) enum Input<'a> {
     Focus,
 }
 
+/// A moved caret needs to be in view. A visible caret stays on its line
+/// when the heights of the blocks above it change on a mode switch.
+#[derive(Clone, Copy)]
+pub(super) enum Reveal {
+    Nearest,
+    Keep(Pixels),
+}
+
 /// What a frame draws, taken from the state once per frame (`NoteState::frame`).
 pub(super) struct Frame {
     pub input: Entity<TextareaState>,
@@ -584,9 +592,7 @@ pub(super) struct Frame {
     pub scroll: ScrollHandle,
     pub focus: FocusHandle,
     pub probe: SourceProbe,
-    pub reveal: bool,
-    pub keep: Option<Pixels>,
-    pub literal: bool,
+    pub reveal: Option<Reveal>,
     /// The words this frame draws (`words`), stamped: a replace made from the matches drawn
     /// on them is refused once they change (`NoteState::replace`).
     pub drawn: Stamped<()>,
@@ -664,6 +670,17 @@ pub struct NoteState {
 impl NoteState {
     pub(super) fn is_source(&self) -> bool {
         self.note.read().is_source()
+    }
+
+    pub(super) fn view(&self, formatted: impl FnOnce() -> super::Visual) -> super::View {
+        let model = self.note.read();
+        if model.is_whole_source() {
+            super::View::Literal
+        } else if model.is_source() {
+            super::View::Source
+        } else {
+            super::View::Formatted(formatted())
+        }
     }
 
     fn toggle_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1003,7 +1020,7 @@ impl NoteState {
         // The bytes the hole in the drawn blocks takes: the seat's, and the empty line after its
         // last line ending, which the text area shows as its last row (an empty blank run at the
         // seat's end).
-        let fresh_line = model.fresh_line().filter(|_| !model.is_source());
+        let fresh_line = model.fresh_line();
         let hole = model.seat().map(|seat| {
             let range = model.active_table().unwrap_or_else(|| seat.range());
             // Two blank lines are one drawn row. If the insertion uses the
@@ -1051,19 +1068,7 @@ impl NoteState {
             scroll: self.scroll.clone(),
             focus: self.focus.clone(),
             probe: self.probe.clone(),
-            reveal: self.note.reveal().is_some(),
-            keep: match self.note.reveal() {
-                Some(note::Reveal::Keep(top)) => {
-                    let input = self.note.input().read(cx);
-                    model.display().map(|view| {
-                        let row =
-                            display_row(input.display_map(), view.text, view.selection.head.get());
-                        top - line * row as f32
-                    })
-                }
-                _ => None,
-            },
-            literal: model.is_whole_source(),
+            reveal: self.note.reveal(),
             drawn: model.stamp(()),
             tables: {
                 let state = cx.entity();
@@ -2700,6 +2705,28 @@ impl NoteState {
         }
     }
 
+    /// Position the input before the scroll column places its children.
+    pub(super) fn keep_caret(&self, top: Pixels, bounds: gpui::Bounds<Pixels>, cx: &mut App) {
+        if let Some(view) = self.note.read().display() {
+            let input = self.note.input().read(cx);
+            let (ty, line) = self.seat_type();
+            let head = view.selection.head.get();
+            // When a cell becomes a whole table, the input still wraps at
+            // the old cell width until its own prepaint. Use the new width now.
+            let row = if input.input_bounds().size.width == bounds.size.width {
+                display_row(input.display_map(), view.text, head)
+            } else {
+                let width = (bounds.size.width - super::LIBRARY_WRAP_MARGIN).max(px(1.));
+                let text = input.display_map().text().clone();
+                let mut map = library::DisplayMap::new(ty.font(), ty.size_px(), Some(width));
+                map.set_text(&text, cx);
+                display_row(&map, view.text, head)
+            };
+            let y = self.scroll.bounds().top() + top - bounds.top() - line * row as f32;
+            self.scroll.set_offset(point(self.scroll.offset().x, y));
+        }
+    }
+
     fn caret_line(&self, cx: &App) -> Option<gpui::Bounds<Pixels>> {
         let head = self.note.read().display()?.selection.head.get();
         self.note.input().read(cx).range_to_bounds(&(head..head))
@@ -2719,9 +2746,9 @@ impl NoteState {
         let offset = self.scroll.offset();
         let (top, bottom) = (caret.top() - line, caret.bottom() + line);
         let y = match self.note.reveal() {
-            Some(note::Reveal::Keep(at)) => offset.y + (column.top() + at - caret.top()),
-            Some(note::Reveal::Nearest) if top < column.top() => offset.y + (column.top() - top),
-            Some(note::Reveal::Nearest) if bottom > column.bottom() => {
+            Some(Reveal::Keep(at)) => offset.y + (column.top() + at - caret.top()),
+            Some(Reveal::Nearest) if top < column.top() => offset.y + (column.top() - top),
+            Some(Reveal::Nearest) if bottom > column.bottom() => {
                 offset.y - (bottom - column.bottom())
             }
             _ => return false,

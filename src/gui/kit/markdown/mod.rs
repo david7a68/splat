@@ -217,7 +217,7 @@ pub struct Markdown {
 
 /// Both editor views keep source positions. Only the formatted view can
 /// replace blocks with page previews.
-enum View {
+pub(super) enum View {
     Reader,
     Note,
     Source,
@@ -231,12 +231,7 @@ impl View {
     }
 }
 
-/// A handle to the input's layout node for this frame only. A note can
-/// position its scroll column before GPUI places any of the rows.
-pub(super) type HoleLayout = Rc<std::cell::Cell<Option<gpui::LayoutId>>>;
-
 struct Hole {
-    layout: Option<HoleLayout>,
     range: Range<usize>,
     element: AnyElement,
 }
@@ -650,17 +645,9 @@ impl Markdown {
     /// quote: inside the quote).
     pub fn hole(mut self, range: Range<usize>, element: impl IntoElement) -> Self {
         self.hole = Some(Hole {
-            layout: None,
             range,
             element: element.into_any_element(),
         });
-        self
-    }
-
-    pub(super) fn track_hole(mut self, layout: Option<HoleLayout>) -> Self {
-        if let Some(hole) = &mut self.hole {
-            hole.layout = layout;
-        }
         self
     }
 
@@ -718,22 +705,14 @@ impl Markdown {
 
     /// The note as it is written: each source line keeps its line.
     pub fn written(self) -> Self {
-        self.editor(None)
+        self.editor(View::Source)
     }
 
-    pub(super) fn literal(mut self) -> Self {
-        self.view = View::Literal;
-        self
-    }
-
-    pub(super) fn editor(mut self, visual: Option<Visual>) -> Self {
-        self.view = match visual {
-            Some(mut visual) => {
-                self.on_note = visual.on_destination.take();
-                View::Formatted(visual)
-            }
-            None => View::Source,
-        };
+    pub(super) fn editor(mut self, mut view: View) -> Self {
+        if let View::Formatted(visual) = &mut view {
+            self.on_note = visual.on_destination.take();
+        }
+        self.view = view;
         self
     }
 
@@ -1448,13 +1427,7 @@ impl Markdown {
         // notes shown around it. A source view and compact rows leave embeds as links.
         let embeds: Option<Rc<[uuid::Uuid]>> = self
             .note()
-            .filter(|_| {
-                prose
-                    && !matches!(
-                        parsed_source,
-                        parse::Source::Written | parse::Source::Literal
-                    )
-            })
+            .filter(|_| prose && !parsed_source.source_view())
             .map(|document| self.embedded_in.iter().copied().chain([document]).collect());
         let fold_headings = self.heading_folds.is_some();
         let key = WordsKey {
@@ -2226,7 +2199,6 @@ impl RenderOnce for Markdown {
                 (
                     Some(hole.range),
                     Some(placed::HoleRow {
-                        layout: hole.layout,
                         covered: covered.start.clamp(first, end)..covered.end.clamp(first, end),
                         element: element.into_any_element(),
                     }),

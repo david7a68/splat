@@ -64,6 +64,10 @@ pub(super) fn rows(
     for segment in segments_with(text, managed) {
         let span = segment.text;
         let start = Some(span.start);
+        // Keep each item's literal marker in the same column as in Formatted.
+        // Both views can then use the same input and task targets.
+        let words_at = segment.mark.map(|mark| mark.end);
+        let body = words_at.unwrap_or(span.start)..span.end;
         let first = lines.line(SourceByte(span.start));
         let end = lines.line(SourceByte(span.end)) + 1;
         let range = lines.bytes(first..end);
@@ -91,11 +95,11 @@ pub(super) fn rows(
                     if let Some(map) = paragraph.words.source {
                         for mut link in paragraph.links {
                             let label = map.range(link.range);
-                            if label.start.0 >= span.start
+                            if label.start.0 >= body.start
                                 && label.end.0 <= span.end
                                 && !label.is_empty()
                             {
-                                link.range = label.start.0 - span.start..label.end.0 - span.start;
+                                link.range = label.start.0 - body.start..label.end.0 - body.start;
                                 links.push(link);
                             }
                         }
@@ -119,22 +123,8 @@ pub(super) fn rows(
         } else {
             ty.line_px()
         };
-        let mut words = words(text, &runs, span.clone(), ty, line);
-        // The existing task target sits over the literal check mark, with the same label.
-        let words_at = segment.mark.filter(|_| task.is_some()).map(|mark| mark.end);
-        let lead = words_at.map(|at| {
-            let cut = at - span.start;
-            let (mark, rest) = std::mem::take(&mut words).split(cut);
-            words = rest;
-            links.retain_mut(|link| {
-                if link.range.start < cut {
-                    return false;
-                }
-                link.range = link.range.start - cut..link.range.end - cut;
-                true
-            });
-            mark
-        });
+        let lead = words_at.map(|at| words(text, &runs, span.start..at, ty, line));
+        let words = words(text, &runs, body, ty, line);
         out.push(
             Block::Paragraph(Box::new(Paragraph {
                 words,

@@ -737,7 +737,6 @@ impl TabRows {
 /// The hole, as given to the element: the rows it covers, and its element (built once, by the
 /// caller).
 pub(super) struct HoleRow {
-    pub layout: Option<super::HoleLayout>,
     pub covered: Range<usize>,
     pub element: AnyElement,
 }
@@ -917,11 +916,7 @@ impl Element for PlacedRows {
                         .child(super::quoted(hole.element, quotes))
                         .children(hidden)
                         .into_any_element();
-                    let id = element.request_layout(window, cx);
-                    if let Some(layout) = hole.layout {
-                        layout.set(Some(id));
-                    }
-                    (id, Some(element))
+                    (element.request_layout(window, cx), Some(element))
                 }
             };
             laid.push(Laid {

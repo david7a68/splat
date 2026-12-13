@@ -1582,20 +1582,7 @@ impl NoteModel {
         let previous = self.seat();
         let gap = self.gap().map(|line| NoteByte(line.at));
         self.mode = self.mode.next(to, &self.segments, window, gap);
-        if self.is_whole_source() {
-            // Literal rows have no separate list marker or table grid. Keep the
-            // marker in the input too, including after a click or a history step.
-            if let Mode::Open { seat, .. } = &mut self.mode {
-                let first = &self.segments[owner(&self.segments, seat.start.0)];
-                if first
-                    .mark
-                    .as_ref()
-                    .is_some_and(|mark| mark.end == seat.start.0)
-                {
-                    seat.start = NoteByte(first.text.start);
-                }
-            }
-        } else if let Some(table) = table {
+        if let Some(table) = table.filter(|_| !self.is_whole_source()) {
             self.fit_cell(table);
         }
         if self.seat() != previous {

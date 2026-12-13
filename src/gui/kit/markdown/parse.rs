@@ -684,7 +684,11 @@ impl Source {
     }
 
     fn written(self) -> bool {
-        matches!(self, Source::Written | Source::Visual)
+        self.source_view() || self == Source::Visual
+    }
+
+    pub(super) fn source_view(self) -> bool {
+        matches!(self, Source::Written | Source::Literal)
     }
 }
 
@@ -954,7 +958,7 @@ fn paragraph(blocks: &mut Blocks, words: &mut Words, target: &mut Targets, size:
     }
     if let Some((caret, id)) = block_id(&words, &links) {
         // A `[[Note#^id]]` jump lands here, as on a heading. Only source view shows the id.
-        if blocks.source != Source::Written {
+        if !blocks.source.source_view() {
             let len = words.text[..caret].trim_end().len();
             shorten(&mut words, &mut links, len);
         }
@@ -1295,7 +1299,7 @@ fn callout_title(
             .map(|piece| &parsed[piece.clone()])
             .collect::<String>()
     });
-    if blocks.source == Source::Written {
+    if blocks.source.source_view() {
         // The source view draws the line with a faint marker. Each drawn letter is
         // its own source byte, as the Markdown keys' guard reads the words; a comment draws its
         // mark at its start, as the Reader's comments do (`Uncommented`).
@@ -1727,16 +1731,6 @@ fn embedded(words: &str, inputs: &Inputs<'_>) -> Option<Embedded> {
 pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     #[cfg(test)]
     PREPARES.with(|prepares| prepares.set(prepares.get() + 1));
-    // Literal rows keep the same controls and folds as written rows. Only their text changes.
-    let literal = inputs.source == Source::Literal;
-    let inputs = &Inputs {
-        source: if literal {
-            Source::Written
-        } else {
-            inputs.source
-        },
-        ..*inputs
-    };
     let c = colors();
     let dense = inputs.mode == Mode::Dense;
     let tile = inputs.mode == Mode::Tile;
@@ -1987,7 +1981,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             Event::Start(Tag::Paragraph)
                 if lists.is_empty()
                     && quote_depth == 0
-                    && inputs.source != Source::Written
+                    && !inputs.source.source_view()
                     && !commented(&comments, range.start)
                     && let Some(embed) = embedded(&parsed[range.clone()], inputs) =>
             {
@@ -2509,9 +2503,8 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     let line_end = range.start + found.line_end;
                     // The source editor and the Markdown keys' guard read all the words.
                     // Only a formatted view folds a callout.
-                    let foldable = found.fold != callout::Fold::None
-                        && inputs.source != Source::Written
-                        && drawn;
+                    let foldable =
+                        found.fold != callout::Fold::None && !inputs.source.source_view() && drawn;
                     let marker = range.start + found.marker.start..range.start + found.marker.end;
                     let state = match fold_key.filter(|_| foldable) {
                         Some(key) => (inputs.folds)(key),
@@ -2736,7 +2729,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     paragraph(&mut blocks, &mut words, &mut target, size);
     sections.end(markdown.len(), parsed, &mut blocks);
     let mut spans = Spans(blocks.controls.0);
-    let mut prepared = if literal {
+    let mut prepared = if inputs.source == Source::Literal {
         literal::rows(blocks.prepared, markdown, &blocks.lines, inputs.managed)
     } else if inputs.source.written() {
         fill_source_lines(blocks.prepared, markdown, &blocks.lines, inputs.managed)
