@@ -58,6 +58,9 @@ row and press Shift+F10 for the same choices. Searches include hidden items.
 - **Add an item.** Choose **Add item** and search the D&D Beyond catalogue. The count
   beside a result includes copies in containers. Select a result. Use **Put in** to choose
   a shared container if one is available. The default is **Loose items**.
+  To add several items to one container, point to its heading and choose **+**.
+  With the keyboard, select the container and press Shift+F10, then choose **Add item**
+  for that container. It stays the default until you leave the catalogue.
   Containers and packs always go there. Set the quantity, then check the count on
   **Add**. For bundles, this count includes all the items in the bundles.
   Search again to add another item. **Back to inventory** restores your previous filter.

@@ -2021,6 +2021,33 @@ fn shared_inventory_layout() {
                         two.bottom() <= three.top(),
                         "numbered scrolls in reading order"
                     );
+                    let detail = shell.text_bounds(|s| s == "4 of 6 charges left").unwrap();
+                    let count = shell
+                        .texts()
+                        .into_iter()
+                        .find(|(s, b)| {
+                            s == "3" && b.top() >= first.top() && b.bottom() <= first.bottom()
+                        })
+                        .expect("Lantern quantity")
+                        .1;
+                    shell.pointer_batch(vec![pointer::hover(first.center())]);
+                    assert_eq!(shell.text_bounds(|s| s == "Lantern"), Some(item));
+                    assert_eq!(
+                        shell.text_bounds(|s| s == "4 of 6 charges left"),
+                        Some(detail)
+                    );
+                    let input = shell.expect_unclipped("Lantern count in Backpack #201");
+                    use crate::gui::theme::{HAIRLINE_WIDTH, S};
+                    assert_eq!(
+                        count.left(),
+                        input.left() + HAIRLINE_WIDTH + S,
+                        "the number stays in place"
+                    );
+                    shell.pointer_batch(vec![pointer::hover(bag.center())]);
+                    shell.expect_unclipped("Add item to Backpack #201");
+                    assert_eq!(shell.text_bounds(|s| s == "Backpack #201"), Some(heading));
+                    assert_eq!(shell.text_bounds(|s| s == "Lantern"), Some(item));
+                    assert_eq!(shell.expect_unclipped("id:inventory-row-12"), first);
                     "id:inventory-row-10"
                 };
                 (
@@ -2081,7 +2108,9 @@ fn shared_inventory_changes() {
         "both locations stay visible in search results"
     );
     shell.capture("party-inventory__filtered__1200x800");
+    let place = shell.text_bounds(|s| s == "Backpack #202").unwrap();
     shell.press("down down");
+    assert_eq!(shell.text_bounds(|s| s == "Backpack #202"), Some(place));
     shell.expect_unclipped("Increase Hempen rope count in Backpack #202");
     assert!(
         shell.shows_text("Backpack #202"),
@@ -2174,6 +2203,41 @@ fn shared_inventory_container_actions() {
         let at = shell.expect_unclipped(id).center();
         shell.pointer_batch(vec![pointer::hover(at)]);
     };
+    let destination = |shell: &mut Shell| {
+        shell.expect_unclipped("Put in");
+        shell.read_app(|app| {
+            let splat_party::inventory::Pane::Confirm(change) = app.party.reader.inventory.pane()
+            else {
+                panic!("expected an add question");
+            };
+            change.location().map(|bag| bag.id)
+        })
+    };
+    hover(&mut shell, "id:inventory-row-12");
+    shell.capture("party-inventory__item-hover__960x640");
+    hover(&mut shell, "id:inventory-row-203");
+    shell.expect_unclipped("Add item to Belt pouch");
+    hover(&mut shell, "id:inventory-row-201");
+    shell.capture("party-inventory__bag-hover__960x640");
+    shell.click("Add item to Backpack #201");
+    assert!(shell.shows_text("Adding to Backpack #201"));
+    shell.type_in("Search D&D Beyond items", "rope");
+    shell.press("down enter");
+    assert_eq!(destination(&mut shell), Some(201));
+    shell.press("escape");
+    shell.click("id:inventory-row-definition-2-2");
+    shell.capture("party-inventory__bag-add__960x640");
+    shell.click("Add 1");
+    shell.settle();
+    assert!(shell.shows_text("Added 1 × Hempen rope to Backpack #201."));
+    shell.click("id:inventory-row-definition-2-2");
+    assert_eq!(destination(&mut shell), Some(201), "repeat in the same bag");
+    shell.press("escape");
+    shell.click("Back to inventory");
+    shell.click("id:inventory-row-206");
+    shell.click("Remove item");
+    shell.settle();
+    shell.click("Dismiss inventory result");
     let last = shell.whole_rows("inventory-row-") - 12;
     let last_id = format!("id:inventory-row-{}", 16 + last);
     hover(&mut shell, &last_id);
@@ -2225,6 +2289,11 @@ fn shared_inventory_container_actions() {
     shell.click("Add item");
     shell.type_in("Search D&D Beyond items", "rope");
     shell.press("down enter");
+    assert_eq!(
+        destination(&mut shell),
+        None,
+        "the general Add starts in Loose items"
+    );
     shell.click("Put in");
     shell.capture("party-inventory__destination__960x640");
     shell.click("Backpack #201");
@@ -2257,6 +2326,9 @@ fn shared_inventory_container_actions() {
     shell.right_click("id:inventory-row-201");
     shell.capture("party-inventory__container-menu__960x640");
     shell.press("escape");
+    shell.press("shift-f10 down enter");
+    assert!(shell.shows_text("Adding to Backpack #201"));
+    shell.click("Back to inventory");
     shell.click("Filter party inventory");
     shell.type_text("absent");
     assert!(shell.shows_text("No items match this search."));

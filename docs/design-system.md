@@ -6173,8 +6173,14 @@ Give containers with the same name distinct labels everywhere, including **Put i
 confirmation and the result. A filter matches the container name as well as the item name.
 Show the location on filtered stacks so it remains visible when the heading is absent.
 
-Hovering or selecting an ordinary stack puts a Stepper in place of its quantity. Keep the
-stack’s location or status visible. Ask for confirmation below the row and show both
+Reserve a quiet **+** at the right edge of each eligible container. Show it on hover
+or keyboard selection. Name it **Add item to <container>** and offer the same action
+in the row menu. Show the destination in the catalogue. Use that default for each
+add until the DM leaves the catalogue. The main **Add item** starts in **Loose items**.
+
+Hovering or selecting an ordinary stack puts a Stepper in place of its quantity.
+Use `stepper::resting` with the same well width so the digits, item name and status
+stay in place. Keep the stack’s location or status visible. Ask for confirmation below the row and show both
 the original and proposed counts. At zero, ask to remove the whole stack. Cancel keeps
 the original count. Never send on blur.
 Custom items, containers and protected items have no stepper.

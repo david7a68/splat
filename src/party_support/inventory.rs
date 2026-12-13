@@ -32,6 +32,15 @@ pub struct Item {
     raw: Arc<serde_json::Value>,
 }
 
+impl Item {
+    pub fn bag(&self) -> Option<Bag> {
+        self.can_store.then(|| Bag {
+            id: self.id,
+            name: self.name.clone(),
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Definition {
     pub id: u64,
@@ -201,11 +210,8 @@ impl Stock {
         let names = entries
             .iter()
             .map(|item| {
-                if item.can_store {
-                    bags.push(Bag {
-                        id: item.id,
-                        name: item.name.clone(),
-                    });
+                if let Some(bag) = item.bag() {
+                    bags.push(bag);
                 }
                 if let Some(d) = &item.definition {
                     *totals.entry((d.kind, d.id)).or_default() += u64::from(item.quantity);
@@ -308,6 +314,8 @@ pub struct Inventory {
     catalog: Option<Rows<Definition>>,
     query: String,
     catalog_query: String,
+    // Like the query, the shortcut's default lasts through questions and repeated adds.
+    catalog_bag: Option<Bag>,
     catalog_matches: Option<Shown>,
     collapsed: HashSet<u64>,
     next: Option<Instant>,
@@ -335,6 +343,7 @@ impl Inventory {
     pub fn show(&mut self, pane: Pane) {
         self.pane = pane;
         self.catalog_query.clear();
+        self.catalog_bag = None;
         if matches!(self.pane, Pane::Closed) {
             self.query.clear();
         }
@@ -466,6 +475,10 @@ impl Inventory {
             .unwrap_or_default()
     }
 
+    pub fn catalog_bag(&self) -> Option<&Bag> {
+        self.catalog_bag.as_ref()
+    }
+
     pub fn destination(&mut self, bag: Option<Bag>) {
         if let Pane::Confirm(change) = &mut self.pane
             && let Change::Add(_, _, selected) = Arc::make_mut(change)
@@ -497,7 +510,11 @@ impl Inventory {
     pub fn row(&self, at: usize) -> Option<Change> {
         Some(if self.adding() {
             let i = self.catalog_matches.as_ref()?.at(at)?;
-            Change::Add(self.catalog.as_ref()?.entries[i].clone(), 1, None)
+            Change::Add(
+                self.catalog.as_ref()?.entries[i].clone(),
+                1,
+                self.catalog_bag.clone(),
+            )
         } else {
             let stock = self.items.as_ref()?;
             let item = &stock.rows.entries[(*stock.visible.get(at)?)?];
@@ -631,11 +648,12 @@ impl Reader {
         )
     }
 
-    pub fn open_catalog(&mut self, session: Session, ctx: &StateContext) {
+    pub fn open_catalog(&mut self, session: Session, ctx: &StateContext, bag: Option<Bag>) {
         if self.inventory_blocked().is_some() {
             return;
         }
         self.inventory.show(Pane::Catalog);
+        self.inventory.catalog_bag = bag;
         if self.inventory.catalog.is_none() && !self.inventory.refreshing() {
             self.request_inventory(session, ctx, Request::Catalog);
         }

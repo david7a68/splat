@@ -19,7 +19,7 @@
 //! ```
 use super::{IconButton, TextField};
 use crate::gui::icons;
-use crate::gui::theme::{Density, Type, XS};
+use crate::gui::theme::{Density, HAIRLINE_WIDTH, S, Type, XS};
 use gpui::{
     App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
     ScrollDelta, SharedString, Styled, Window, div, px,
@@ -29,6 +29,21 @@ use std::rc::Rc;
 
 /// The narrowest well: a control's least width.
 pub const MIN_WELL: Pixels = px(40.0);
+
+fn gap() -> Pixels {
+    XS / 2.0
+}
+
+/// Reserve both buttons and start the resting value at the text field's first digit.
+/// A long list can reveal the field on demand without keeping an input per row.
+pub fn resting(well: Pixels, value: impl IntoElement) -> gpui::Div {
+    let side = Density::Read.control() + gap();
+    super::h_flex()
+        .flex_none()
+        .w(well + side * 2.)
+        .pl(side + HAIRLINE_WIDTH + S)
+        .child(value)
+}
 
 type OnValue = Rc<dyn Fn(&i64, &mut Window, &mut App)>;
 /// Steps by a count (down when negative); whether the value changed.
@@ -367,7 +382,7 @@ impl RenderOnce for Stepper {
             .flex_row()
             .flex_none()
             .items_center()
-            .gap(XS / 2.0)
+            .gap(gap())
             .h(Density::Read.control())
             .child(
                 IconButton::new(
