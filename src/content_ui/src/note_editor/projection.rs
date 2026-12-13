@@ -488,6 +488,28 @@ pub(super) fn adjust_matches(
 ) {
     let marks = Marks::read(source, None);
     let breaks_label = with.contains(['[', ']', '\\', '\n']);
+    // Whole tables and multi-block selections can show syntax in Formatted.
+    // Only an explicit Source view may change a destination. Filter the
+    // original matches before expanding deletions to include a label's marks.
+    let literal = |span: &Range<usize>| {
+        literal
+            .as_ref()
+            .is_some_and(|r| r.start <= span.start && span.end <= r.end)
+    };
+    let mut protected = marks.unlabelled;
+    protected.retain(|span| !literal(span));
+    for pair in &marks.pairs {
+        if pair.link.is_some() && !literal(&pair.outer) {
+            if matches!(pair.link, Some(LinkType::Autolink | LinkType::Email)) {
+                // The displayed address is itself the destination.
+                protected.push(pair.outer.clone());
+            } else {
+                protected.push(pair.outer.start..pair.inner.start);
+                protected.push(pair.inner.end..pair.outer.end);
+            }
+        }
+    }
+    keep_outside(ranges, protected);
     let mut protected = Vec::new();
     // Adjacent deletions can empty one span together. Grow only the ends of
     // the run so each original hit still counts. In Source another match can
@@ -512,16 +534,11 @@ pub(super) fn adjust_matches(
             protected.push(pair.outer);
             continue;
         }
-        // An inline embed can show its source in an otherwise formatted
-        // paragraph. Only explicit source editing may redirect that embed.
+        // Deleting an embed's label must not remove the embed.
         if pair.link.is_some()
-            && source[pair.outer.clone()].starts_with("![[")
-            && !literal
-                .as_ref()
-                .is_some_and(|r| r.start <= pair.outer.start && pair.outer.end <= r.end)
+            && source[pair.outer.clone()].starts_with('!')
+            && !literal(&pair.outer)
         {
-            protected.push(pair.outer.start..pair.inner.start);
-            protected.push(pair.inner.end..pair.outer.end);
             continue;
         }
         let at = runs.partition_point(|(r, _, _)| r.start < pair.inner.start);
@@ -557,6 +574,10 @@ pub(super) fn adjust_matches(
             ranges[*last].end = range.end;
         }
     }
+    keep_outside(ranges, protected);
+}
+
+fn keep_outside(ranges: &mut Vec<Range<usize>>, mut protected: Vec<Range<usize>>) {
     protected.sort_unstable_by_key(|span| span.start);
     let mut blocked = protected.into_iter().peekable();
     ranges.retain(|range| {
@@ -568,6 +589,8 @@ pub(super) fn adjust_matches(
 #[derive(Default)]
 struct Marks {
     pairs: Vec<Pair>,
+    /// Reference definitions and links without label text have no pair.
+    unlabelled: Vec<Range<usize>>,
     prefixes: Vec<Range<usize>>,
     comments: Vec<Range<usize>>,
     escapes: Vec<usize>,
@@ -586,7 +609,16 @@ impl Marks {
         let mut quoted_to = 0;
         let mut table = false;
         let mut label = false;
-        for (event, mut range) in parse(words) {
+        let events = parse(words);
+        if seat.is_none() {
+            marks.unlabelled.extend(
+                events
+                    .reference_definitions()
+                    .iter()
+                    .map(|(_, def)| def.span.clone()),
+            );
+        }
+        for (event, mut range) in events {
             if let Some(c) = &mut comments {
                 c.read(&event, &range);
             }
@@ -594,7 +626,8 @@ impl Marks {
                 // A whole table stays literal. An individual cell still needs
                 // its inline marks. Replace (no seat) needs every cell's marks.
                 Event::Start(Tag::Table(_)) => {
-                    table = seat.is_some_and(|s| !(range.start < s.start && s.end <= range.end))
+                    table = seat
+                        .is_some_and(|s| *s == range || s.start < range.start || s.end > range.end)
                 }
                 Event::End(TagEnd::Table) => table = false,
                 _ => {}
@@ -683,8 +716,7 @@ impl Marks {
                         // and of inline embeds even after it loads. Protect
                         // their targets without changing the image editor.
                         Event::Start(Tag::Image {
-                            link_type: kind @ LinkType::WikiLink { .. },
-                            ..
+                            link_type: kind, ..
                         }) if seat.is_none() => Some(kind),
                         _ => None,
                     };
@@ -704,17 +736,18 @@ impl Marks {
                     if matches!(event, Event::End(TagEnd::Link)) {
                         label = false;
                     }
-                    if let Some(Open {
-                        outer,
-                        inner: Some(inner),
-                        link,
-                    }) = inlines.pop()
+                    let Some(Open { outer, inner, link }) = inlines.pop() else {
+                        continue;
+                    };
+                    if let Some(inner) = inner
                         && outer.start < inner.start
                         && inner.start < inner.end
                         && inner.end < outer.end
                         && (link.is_some() || !matches!(event, Event::End(TagEnd::Image)))
                     {
                         marks.pairs.push(Pair { outer, inner, link });
+                    } else if seat.is_none() && link.is_some() {
+                        marks.unlabelled.push(outer);
                     }
                 }
                 Event::Code(code) => {

@@ -406,6 +406,29 @@ impl NoteModel {
         self.go_in(ModeMove::Open(self.caret(at)), Some(table));
     }
 
+    /// Ctrl+Home and Ctrl+End go to the first or last editable word. The
+    /// outer pipes of a formatted table are outside every cell.
+    pub fn move_to_edge(&mut self, toward: Toward) {
+        let edge = match toward {
+            Toward::Start => self.window().start.0,
+            Toward::End => self.window().end.0,
+        };
+        if !self.is_source()
+            && let Some(table) = self.table_at(edge)
+            && table.rectangular()
+        {
+            let cell = match toward {
+                Toward::Start => table.cell(0, 0),
+                Toward::End => table.cell(table.rows() - 1, table.columns() - 1),
+            };
+            if let Some(words) = table.words(cell) {
+                self.open_in(&table, edge.clamp(words.start, words.end));
+                return;
+            }
+        }
+        self.set_selection(self.caret(edge));
+    }
+
     pub fn table_source(&mut self) {
         self.go_in(ModeMove::Settle, None);
     }
@@ -596,6 +619,32 @@ mod tests {
         assert_eq!(note.view().unwrap().text, "Post");
         assert!(note.move_cell(Move::Tab(false)));
         assert_eq!(note.active_cell(), Some(table.cell(0, 2)));
+
+        let mut bare =
+            NoteModel::new("[Jack](jon.md) | Promise\n--- | ---\nOrr | Wait\n\n[ref]: keep.md");
+        let first = bare.table_at(0).unwrap().cell(0, 0);
+        assert!(bare.open_cell(first, 0));
+        assert_eq!(
+            bare.display().unwrap().text,
+            "Jack",
+            "format the first header without a leading pipe"
+        );
+        let grid = "| Name | Promise |\n| --- | --- |\n| Jack | Return |";
+        let mut only = NoteModel::new(grid);
+        only.set_selection(only.select(0..grid.len(), false));
+        only.move_to_edge(Toward::End);
+        assert_eq!(
+            only.view().unwrap().text,
+            "Return",
+            "leave Select all in a table-only note"
+        );
+        only.toggle_source();
+        only.move_to_edge(Toward::Start);
+        assert_eq!(
+            only.view().unwrap().text,
+            grid,
+            "Source reaches the outer pipe"
+        );
     }
 
     #[test]

@@ -361,24 +361,28 @@ impl Note {
         window: &mut Window,
         cx: &mut Context<NoteState>,
     ) -> bool {
-        let taken = self.program(window, cx, |model| {
-            let Some(view) = model.display() else {
-                return Taken::Same;
-            };
-            let range = view.selection.range();
-            let end = range.start + words.len();
-            let mut text = view.text.to_owned();
-            text.replace_range(range.clone(), words);
-            model.take_display(&text, ViewSelection::of(end..end, false), Some(range))
-        });
-        let Taken::Edited(mut edit) = taken else {
+        let Some(edit) = self.program(window, cx, |model| Self::insert(model, words)) else {
             return false;
+        };
+        self.edited(edit);
+        true
+    }
+
+    /// Pasted words and words passed on by another field use the same display and cell rules.
+    pub(super) fn insert(model: &mut NoteModel, words: &str) -> Option<Edit> {
+        let view = model.display()?;
+        let range = view.selection.range();
+        let end = range.start + words.len();
+        let mut text = view.text.to_owned();
+        text.replace_range(range.clone(), words);
+        let taken = model.take_display(&text, ViewSelection::of(end..end, false), Some(range));
+        let Taken::Edited(mut edit) = taken else {
+            return None;
         };
         if let Edit::Replace { joining, .. } = &mut edit {
             *joining = Joining::Alone;
         }
-        self.edited(edit);
-        true
+        Some(edit)
     }
 
     /// The text area's words go to the model, and nothing more: no move, no write to the text

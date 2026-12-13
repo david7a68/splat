@@ -1551,12 +1551,15 @@ impl NoteModel {
 
     /// An edit can move a table or place the caret in a different one.
     /// Resolve the cell from the new selection so Find still sees the label.
-    fn go_after_edit(&mut self, to: ModeMove, cells: bool) {
+    fn go_after_edit(&mut self, to: ModeMove, cells: bool) -> bool {
         let table = match to {
             ModeMove::Open(after) | ModeMove::Place(after) if cells => self.table_at(after.head.0),
             _ => None,
         };
         self.go_in(to, table.as_ref());
+        // A search can place the caret before the first click. Even when
+        // this view stays at rest, Redo must know to open a cell there.
+        table.is_some()
     }
 
     fn go_in(&mut self, to: ModeMove, table: Option<&table::Table>) {
@@ -1805,6 +1808,7 @@ impl NoteModel {
         Taken::Edited(Edit::Replace {
             range: at..at + old_len,
             text: new_part,
+            cell: seat.cell.is_some(),
             before,
             after,
             joining,
@@ -1965,7 +1969,11 @@ impl NoteModel {
         } else {
             ModeMove::Place(after)
         };
-        let cells = self.active_cell().is_some() || (stated && placement.is_some_and(|p| p.cell));
+        let cells = if stated {
+            placement.is_some_and(|p| p.cell)
+        } else {
+            self.active_cell().is_some()
+        };
         self.go_after_edit(to, cells);
     }
 
@@ -2062,7 +2070,8 @@ impl NoteModel {
             self.pending_style.toggle(key);
             return None;
         }
-        Some(self.apply_replace(proposal.edit))
+        let cell = self.apply_replace(&proposal.edit);
+        Some(proposal.edit.into_edit(cell))
     }
 
     /// Whether the selection starts in a list item (`markdown_keys::in_list_item`): there Tab
@@ -2097,7 +2106,8 @@ impl NoteModel {
         if !reader(&self.source, &proposal) {
             return None;
         }
-        Some(self.apply_replace(proposal.edit))
+        let cell = self.apply_replace(&proposal.edit);
+        Some(proposal.edit.into_edit(cell))
     }
 
     /// The find's replace (Ctrl+H): each of `ranges` (bytes of the whole note, in order) that
@@ -2127,9 +2137,7 @@ impl NoteModel {
                 kept.push(range.clone());
             }
         }
-        let literal = self
-            .seat()
-            .filter(|_| self.is_source() || self.seat_kind() == Some(BlockKind::Table));
+        let literal = self.seat().filter(|_| self.is_source());
         projection::adjust_matches(&self.source, &mut kept, &with, literal.map(Seat::range));
         let mut safe = Vec::with_capacity(kept.len());
         let block = |r: &Range<usize>| owner(&self.segments, r.start);
@@ -2157,18 +2165,13 @@ impl NoteModel {
             .selection()
             .unwrap_or_else(|| Selection::of(span.start..span.start, false));
         let count = safe.len();
-        // Find can run before the first click. Even at rest, Redo needs to
-        // know whether the last match belongs to a formatted table.
-        let cells = self.active_cell().is_some()
-            || (self.uses_cells() && self.segments[block(last)].kind == BlockKind::Table);
         let replacement = Replacement {
             range: span,
             text,
             before,
             after: Selection::of(caret..caret, false),
         };
-        self.apply_replace(replacement.clone());
-        let edit = Edit::Exact(if cells {
+        let edit = Edit::Exact(if self.apply_replace(&replacement) {
             Exact::Table(replacement)
         } else {
             Exact::Replace {
@@ -2213,8 +2216,12 @@ impl NoteModel {
                 LinkEdit::Insert | LinkEdit::UndoFile => Selection::of(end..end, false),
             },
         };
-        self.apply_replace(replacement.clone());
-        Some(Edit::Exact(Exact::Pick(action, replacement)))
+        let cell = self.apply_replace(&replacement);
+        Some(Edit::Exact(Exact::Pick {
+            action,
+            edit: replacement,
+            cell,
+        }))
     }
 
     /// Update the source, its parsed blocks and the byte map together.
@@ -2232,22 +2239,23 @@ impl NoteModel {
     }
 
     /// Make one rule's replace (a Markdown key, a pasted link, a pick, a find's replace) and leave its
-    /// selection: the one path by which a rule's edit changes the words.
-    fn apply_replace(&mut self, edit: Replacement) -> Edit {
+    /// selection. Tell history whether it entered or left a cell.
+    fn apply_replace(&mut self, edit: &Replacement) -> bool {
         let Replacement {
             range, text, after, ..
-        } = &edit;
+        } = edit;
         if self.fresh_line().is_some() {
             self.since = Since::Move;
         }
+        let from_cell = self.active_cell().is_some();
         let cells = self.uses_cells();
         self.replace_bytes(range.clone(), text);
         let after = Selection {
             anchor: self.in_words(after.anchor.0),
             head: self.in_words(after.head.0),
         };
-        self.go_after_edit(ModeMove::Place(after), cells);
-        edit.into_edit()
+        let to_cell = self.go_after_edit(ModeMove::Place(after), cells);
+        from_cell || to_cell
     }
 
     /// The seat takes its first item's mark when it starts at the item's words, so a key that

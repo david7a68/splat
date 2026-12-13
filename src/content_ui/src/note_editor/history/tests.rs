@@ -179,6 +179,7 @@ fn a_view_behind_catches_up_by_changes() {
     // (`Change::covering`): the page's typing changed the bytes it replaced ("Ash" lies inside
     // that change), so they stay, and its new text goes in at the change's end, once.
     let edit = Edit::Replace {
+        cell: false,
         range: 0..3,
         text: "Elm".into(),
         before: selection,
@@ -227,6 +228,7 @@ fn a_view_behind_catches_up_by_changes() {
         &mut suffix.words,
         base,
         Edit::Replace {
+            cell: false,
             range: 4..8,
             text: "fir".into(),
             before: selection,
@@ -248,6 +250,7 @@ fn a_view_behind_catches_up_by_changes() {
         &mut middle.words,
         base,
         Edit::Replace {
+            cell: false,
             range: selection.range(),
             text: "楓".into(),
             before: selection,
@@ -679,6 +682,7 @@ fn a_pause_since_the_last_key_starts_an_undo_step() {
     ] {
         let at = words.len();
         let edit = Edit::Replace {
+            cell: false,
             range: at..at,
             text: text.into(),
             before: Selection::caret(at),
@@ -749,6 +753,7 @@ proptest! {
         let cut = pick(&start.words, changed);
         let changed_words = format!("{}{put}{}", &start.words[..cut.start], &start.words[cut.end..]);
         let replace = |range: Range<usize>| Edit::Replace {
+            cell: false,
             range: range.clone(),
             text: text.clone(),
             before: Selection::of(range.clone(), false),
@@ -823,6 +828,7 @@ proptest! {
         let (a, b) = (a.min(b), a.max(b));
         let caret = Selection::of(a..a, false);
         let late = Edit::Replace {
+            cell: false,
             range: a..b,
             text: MARK.to_owned(),
             before: caret,

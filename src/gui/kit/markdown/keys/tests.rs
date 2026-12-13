@@ -661,7 +661,7 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
         let revision = versions.snapshot(&words).revision;
         let closed = words.find("closed").unwrap();
         let proposal = guarded(Nest, &words, 6..6, false).expect("b nests");
-        versions.edit(&mut words, revision, proposal.edit.into_edit());
+        versions.edit(&mut words, revision, proposal.edit.into_edit(false));
         let snapshot = versions.snapshot(&words);
         let path = path(&snapshot, revision, None).expect("a path");
         let kept = path.iter().fold(closed..closed + 6, |held, (change, _)| {

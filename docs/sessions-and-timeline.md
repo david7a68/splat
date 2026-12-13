@@ -153,6 +153,8 @@ Leave **Replace with** empty to delete the matched words. **Shift+Tab**
 takes you back to **Find**. One **Ctrl+Z** in the note undoes the replacement.
 Deleting a whole bold or italic phrase also removes its formatting marks.
 Splat skips a replacement that would split a table cell or break a link.
+In Formatted, Replace leaves link destinations alone, even if you select
+the whole note. To change a destination, open its block in **Source**.
 
 Click a task box to tick it. Click a table cell to edit it in place.
 

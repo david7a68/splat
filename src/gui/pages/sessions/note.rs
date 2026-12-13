@@ -519,8 +519,11 @@ fn drawn_editor(
             handle.open_line(line, window, cx);
         }
         // The caret the editor shows, of the draft's words now (else the words wait).
-        let caret = handle.at_caret(cx);
-        if root.app.sessions.gv_take_words(caret) == Some(true)
+        let taken = root
+            .app
+            .sessions
+            .gv_take_words(|revision, words| handle.at_caret(revision, words, window, cx));
+        if taken == Some(true)
             && let Some(now) = snapshot(root)
         {
             handle.follow(&now, window, cx);

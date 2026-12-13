@@ -11506,6 +11506,30 @@ fn table_cells_in_a_note_with_the_mouse() {
         );
         shell.press("ctrl-z ctrl-z");
         assert_eq!(pair.note_text(&mut shell), debts);
+        shell.press("ctrl-home ctrl-end");
+        assert_eq!(
+            active(&mut shell),
+            Some((2, 1)),
+            "Ctrl+End enters the last cell"
+        );
+        shell.type_text("!");
+        shell.press("ctrl-home ctrl-z");
+        assert_eq!(
+            active(&mut shell),
+            Some((2, 1)),
+            "Undo returns to the edited cell"
+        );
+        assert_eq!(pair.note_text(&mut shell), debts);
+        let first = "| Name | Promise |\n| --- | --- |\n| Jon | Repair |\n\nAt dawn";
+        pair.reset_note_at(&mut shell, first, first.len());
+        shell.press("ctrl-home");
+        assert_eq!(
+            active(&mut shell),
+            Some((0, 0)),
+            "Ctrl+Home enters the first cell"
+        );
+        shell.press("ctrl-a");
+        assert_eq!(pair.note_selection(&mut shell), 0..first.len());
     }
 }
 

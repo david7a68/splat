@@ -12,8 +12,8 @@ use crate::state_context::StateContext;
 use crate::timeline::Book;
 use crate::timeline::EventDisplay as _;
 use splat_campaign::file_batch::Print;
+use splat_content_ui::note_editor::FreshLine;
 use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Joining, Snapshot};
-use splat_content_ui::note_editor::{FreshLine, InsertPlace};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -1531,7 +1531,9 @@ pub enum EmbedFrom {
 /// (`markdown_keys`) starts with its line break too, so the list goes on with no break before it.
 /// `None`: the edit is recorded as typed.
 fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
+    // The last cell of a row can end at the newline. Keep typing in it.
     let Edit::Replace {
+        cell: false,
         range,
         text,
         before,
@@ -1552,6 +1554,7 @@ fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
     // The break goes in at `at`, before the typed words: the caret after them moves with it.
     let brk = splat_content_ui::note_editor::history::Change { at, old: 0, new: 2 };
     ends_words.then(|| Edit::Replace {
+        cell: false,
         range: range.clone(),
         text: format!("\n\n{text}"),
         before: *before,
@@ -1773,53 +1776,35 @@ impl Sessions {
         Some(line)
     }
 
-    /// Words typed elsewhere that belong at the note's caret (`words_for_note`), put in at the
-    /// caret a view read at revision `at` (a byte of the whole note): the app's own write, with
-    /// the caret after them. `None` when nothing waits; `Some(false)` when the read is not of the
-    /// draft's words now (nothing changes, and the words wait for the next frame); `Some(true)`
-    /// when the request was taken. Words that wait for another draft end unread.
-    pub fn gv_take_words(&mut self, at: Option<(BodyRevision, InsertPlace)>) -> Option<bool> {
+    /// The editor inserts words from Amount only on the draft revision it shows.
+    /// A pending edit waits one frame. Words for another draft end unread.
+    pub fn gv_take_words(
+        &mut self,
+        insert: impl FnOnce(BodyRevision, &str) -> Option<Edit>,
+    ) -> Option<bool> {
         if !self.refocus_note {
             return None;
         }
-        let Some(owner) = self.waiting_words.as_ref().map(|waiting| waiting.owner) else {
+        let Some(waiting) = self.waiting_words.as_ref() else {
             self.refocus_note = false;
             return Some(true);
         };
-        if !self.notes_open || Some(owner) != self.draft_owner() {
+        if !self.notes_open || Some(waiting.owner) != self.draft_owner() {
             self.waiting_words = None;
             self.refocus_note = false;
             return Some(true);
         }
-        let draft = self.draft.as_ref()?;
-        let Some((revision, place)) = at else {
+        let revision = self.draft.as_ref()?.body.revision();
+        let Some(edit) = insert(revision, &waiting.words) else {
             return Some(false);
         };
-        let Some(caret) = draft.body.place(revision, place.range) else {
-            return Some(false);
-        };
-        let at = draft.body.read(&caret)?.start;
         self.refocus_note = false;
-        let added = self.take_waiting_words()?;
+        self.take_waiting_words()?;
         self.break_before_words = None;
         let draft = self.draft.as_mut()?;
-        let words = draft.body.as_str();
-        let before = &words[..at];
-        // Words from the run's Amount are a new thought after the run's step.
-        let ends_words = !before.is_empty()
-            && !before.ends_with('\n')
-            && words[at..].chars().next().is_none_or(|c| c == '\n');
-        let lead = if ends_words && place.before.is_empty() {
-            "\n\n"
-        } else {
-            place.before
-        };
-        let mut text = words.to_owned();
-        text.insert_str(at, &format!("{lead}{added}{}", place.then));
-        let caret = at + lead.len() + added.len();
-        if draft.body.own_words(text, Some((caret..caret, false))) {
-            draft.edited();
-        }
+        let edit = new_thought(draft.body.as_str(), &edit).unwrap_or(edit);
+        draft.body.edit_stating(revision, edit);
+        draft.edited();
         Some(true)
     }
 

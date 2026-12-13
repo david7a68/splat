@@ -1083,6 +1083,8 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   One Undo restores the edits on both sides of a preview. Skip a match when replacing it
   would redirect a link that uses its label as the target or break a label with a bracket
   or backslash. Count these matches under formatting.
+  Protect link destinations in Formatted even when a selection shows table markup.
+  Only an explicit switch to Source allows replacing text in a destination.
   Deleting all the words of a styled span takes its surrounding marks too.
   A replacement that would split a cell leaves that cell alone. Report how many matches were skipped.
   A replace starts from `found::Match::source`, the source bytes that hold the match exactly as it is
@@ -4265,6 +4267,7 @@ then Tab leaves the note. Keep the source spacing and escape a literal bar as `\
 Allow Bold and Italic on selected words within one open cell. Keep the column separators,
 link destinations and other cells intact. Draw the styles when the cell closes.
 Selections across cells, transformed tables and **Edit table as source** open the whole table.
+Ctrl+Home and Ctrl+End enter the first and last cell when the note starts or ends with a table.
 After Replace, Undo or Redo, return to the cell at the new caret position. Keep a whole table
 open when the DM chose to edit its source.
 

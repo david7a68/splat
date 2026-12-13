@@ -766,6 +766,44 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
         "![[Gate]] and ![[Gate|Door]]",
         "keep the embed targets"
     );
+    // A multi-block selection shows the table's punctuation. Only explicit
+    // Source permits Replace to edit a destination along with a label.
+    let grid =
+        "Meet Jon\n\n| Who | Where |\n| --- | --- |\n| [[Jon Reed\\|Jack]] | [Jon](Jon.md) |";
+    let mut all = NoteModel::new(grid);
+    all.set_selection(all.select(0..grid.len(), false));
+    let names: Vec<_> = grid
+        .match_indices("Jon")
+        .map(|(at, _)| at..at + 3)
+        .collect();
+    all.replace_matches(&names, "Sam", |_, _| true);
+    assert_eq!(
+        all.source(),
+        grid.replace("Meet Jon", "Meet Sam")
+            .replace("[Jon]", "[Sam]"),
+        "Select all must protect both destinations"
+    );
+    all.replace_matches(&names[2..3], "", |_, _| true);
+    assert!(
+        !all.source().contains("Jon.md"),
+        "deleting a whole label removes its link"
+    );
+    let targets = "[](/Jon) ![](Jon.png) [Jack][name] <https://Jon.example> <Jon@example.org>\n\n[name]: Jon.md";
+    let mut hidden = NoteModel::new(targets);
+    hidden.set_selection(hidden.select(0..targets.len(), false));
+    let hits: Vec<_> = targets
+        .match_indices("Jon")
+        .map(|(i, _)| i..i + 3)
+        .collect();
+    hidden.replace_matches(&hits, "Sam", |_, _| true);
+    assert_eq!(hidden.source(), targets, "protect unlabelled destinations");
+    hidden.toggle_source();
+    hidden.replace_matches(&hits, "Sam", |_, _| true);
+    assert_eq!(
+        hidden.source(),
+        targets.replace("Jon", "Sam"),
+        "Source can change destinations"
+    );
     let source = "[[Ford|Mara]]\n\n| Name | Promise |\n| --- | --- |\n| Mara | [Mara](port.md) |";
     let mut table = Doc::new(source);
     let hits: Vec<_> = source
@@ -785,9 +823,54 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
         assert!(report.made.is_none(), "{with:?} would split a cell");
         assert_eq!(table.model.source(), source);
     }
+    let cell = table.model.table_at(hits[1].start).unwrap().cell(1, 0);
+    // A click outside the table before each step must not turn a cell into
+    // a source editor. Find would then see the neighbouring link's target.
+    let mut typed = Doc::new(source);
+    assert!(typed.model.open_cell(cell, hits[1].end));
+    type_at(&mut typed, "!");
+    typed.model.set_selection(Selection::caret(0));
+    assert!(typed.undo());
+    assert_eq!(typed.words, source);
+    assert_eq!(
+        typed.model.active_cell(),
+        Some(cell),
+        "Undo cell typing after leaving the table"
+    );
+    typed.model.set_selection(Selection::caret(0));
+    assert!(typed.redo());
+    assert_eq!(
+        typed.model.view().unwrap().text,
+        "Mara!",
+        "Redo cell typing after leaving the table"
+    );
+    typed.take("Mara!", ViewSelection::of(0..4, false));
+    let bold = typed
+        .model
+        .markdown_key(markdown_keys::MarkdownKey::Strong, |_, _| true)
+        .unwrap();
+    typed.hand(Taken::Edited(bold));
+    typed.model.set_selection(Selection::caret(0));
+    assert!(typed.undo());
+    assert_eq!(
+        typed.model.active_cell(),
+        Some(cell),
+        "Undo a style in a cell"
+    );
+    let pick = typed
+        .model
+        .pick(hits[1].clone(), "[Mara](ford.md)", LinkEdit::Insert)
+        .unwrap();
+    typed.hand(Taken::Edited(pick));
+    typed.model.set_selection(Selection::caret(0));
+    assert!(typed.undo());
+    assert_eq!(
+        typed.model.active_cell(),
+        Some(cell),
+        "Undo a link in a cell"
+    );
     // Replacing a word above the table moves it. Undo from the paragraph
     // returns to the cell where the search started.
-    let cell = table.model.table_at(hits[1].start).unwrap().cell(1, 0);
     assert!(table.model.open_cell(cell, hits[1].start));
     let (edit, _) = table
         .model
@@ -866,6 +949,8 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
         ("[[Mara|Mara]]", "[[|]]"),
     ] {
         let mut note = NoteModel::new(source);
+        note.open();
+        note.toggle_source();
         let hits: Vec<_> = source
             .match_indices("Mara")
             .map(|(i, s)| i..i + s.len())

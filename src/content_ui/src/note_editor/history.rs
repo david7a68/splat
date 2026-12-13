@@ -284,7 +284,7 @@ pub struct Logged {
     pub from_load: LoadId,
     pub to: BodyRevision,
     pub changes: Arc<[Change]>,
-    pub selection: Option<Selection>,
+    pub selection: Option<Placement>,
     kind: WriteKind,
 }
 
@@ -292,7 +292,6 @@ pub struct Logged {
 enum WriteKind {
     Edit,
     Step,
-    CellStep,
 }
 
 /// A selection restored by the draft, in the editing surface of that step.
@@ -358,11 +357,7 @@ pub fn path(
             .flat_map(|logged| {
                 let stated = logged
                     .selection
-                    .filter(|_| logged.kind == WriteKind::Edit || asked == Some(logged.to))
-                    .map(|selection| Placement {
-                        selection,
-                        cell: logged.kind == WriteKind::CellStep,
-                    });
+                    .filter(|_| logged.kind == WriteKind::Edit || asked == Some(logged.to));
                 let last = logged.changes.len().saturating_sub(1);
                 logged
                     .changes
@@ -402,6 +397,8 @@ pub enum Edit {
         before: Selection,
         after: Selection,
         joining: Joining,
+        /// The view edited one cell. A later caret move cannot tell Undo this.
+        cell: bool,
     },
     /// An act on a thing the DM saw drawn on the view's words: on other words it means nothing.
     Exact(Exact),
@@ -428,7 +425,11 @@ pub enum Exact {
     /// when it already is, or no box is there, nothing changes. The selection stays.
     SetTask { at: usize, done: bool },
     /// A link or embed written or taken back at the exact bytes the picker saw.
-    Pick(LinkEdit, Replacement),
+    Pick {
+        action: LinkEdit,
+        edit: Replacement,
+        cell: bool,
+    },
     /// The bytes `range` become `text`, a step of its own with the caret after it: the find's
     /// matches the DM saw drawn on these words, replaced (Ctrl+H, `NoteModel::replace_matches`).
     Replace {
@@ -459,7 +460,10 @@ impl Edit {
         match self {
             Self::Replace { after, .. }
             | Self::Exact(Exact::Table(Replacement { after, .. }))
-            | Self::Exact(Exact::Pick(_, Replacement { after, .. })) => Some(*after),
+            | Self::Exact(Exact::Pick {
+                edit: Replacement { after, .. },
+                ..
+            }) => Some(*after),
             Self::Exact(Exact::Replace { range, text, .. }) => {
                 let end = range.start + text.len();
                 Some(Selection::of(end..end, false))
@@ -483,7 +487,7 @@ pub struct Replacement {
 
 impl Replacement {
     /// The history's edit: `Edit::Replace`, a step of its own (`Joining::Alone`).
-    pub fn into_edit(self) -> Edit {
+    pub fn into_edit(self, cell: bool) -> Edit {
         let Self {
             range,
             text,
@@ -496,6 +500,7 @@ impl Replacement {
             before,
             after,
             joining: Joining::Alone,
+            cell,
         }
     }
 }
@@ -529,12 +534,11 @@ pub struct Stepped {
 /// selection where it is (a task box pressed, a write with no caret).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Step {
-    table: bool,
     at: usize,
     old: String,
     new: String,
-    before: Option<Selection>,
-    after: Option<Selection>,
+    before: Option<Placement>,
+    after: Option<Placement>,
     /// What the next edit may join.
     open: Open,
 }
@@ -641,7 +645,7 @@ fn join(last: &mut Step, next: &Step) -> bool {
                 && (next.at == last.at + last.new.len()
                     || last
                         .after
-                        .is_some_and(|at| at.range() == (next.at..next.at))) =>
+                        .is_some_and(|at| at.selection.range() == (next.at..next.at))) =>
         {
             last.new.insert_str(next.at - last.at, &next.new);
         }
@@ -760,7 +764,7 @@ impl Versions {
     fn logged(
         &mut self,
         changes: Vec<Change>,
-        selection: Option<Selection>,
+        selection: Option<Placement>,
         kind: WriteKind,
     ) -> BodyRevision {
         let to = BodyRevision::fresh();
@@ -828,11 +832,13 @@ impl Versions {
             let range = carry(selection.range());
             Selection::of(range, selection.reversed())
         };
-        let table = matches!(edit, Edit::Exact(Exact::Table(_)));
-        let link = match &edit {
-            Edit::Exact(Exact::Pick(action, _)) => Some(*action),
-            _ => None,
+        let (cell, link) = match &edit {
+            Edit::Replace { cell, .. } => (*cell, None),
+            Edit::Exact(Exact::Pick { action, cell, .. }) => (*cell, Some(*action)),
+            Edit::Exact(Exact::Table(_)) => (true, None),
+            Edit::Exact(Exact::Replace { .. } | Exact::SetTask { .. }) => (false, None),
         };
+        let place = |selection| Placement { selection, cell };
         let (range, text, before, after, joining) = match edit {
             Edit::Replace {
                 range,
@@ -840,6 +846,7 @@ impl Versions {
                 before,
                 after,
                 joining,
+                ..
             } => {
                 let range = carry(range);
                 if carried {
@@ -868,7 +875,7 @@ impl Versions {
                     made: false,
                 };
             }
-            Edit::Exact(Exact::Table(replace) | Exact::Pick(_, replace)) => (
+            Edit::Exact(Exact::Table(replace) | Exact::Pick { edit: replace, .. }) => (
                 replace.range,
                 replace.text,
                 replace.before,
@@ -958,7 +965,6 @@ impl Versions {
             Joining::Task => {
                 self.history.close();
                 Step {
-                    table,
                     at: range.start,
                     old,
                     new,
@@ -975,7 +981,6 @@ impl Versions {
                     self.history.close();
                 }
                 Step {
-                    table,
                     open: match joining {
                         Joining::Alone => Open::Closed,
                         Joining::NewThought => Open::Typing(now),
@@ -984,8 +989,8 @@ impl Versions {
                     at: range.start,
                     old,
                     new,
-                    before: Some(before),
-                    after: Some(after),
+                    before: Some(place(before)),
+                    after: Some(place(after)),
                 }
             }
         };
@@ -993,7 +998,7 @@ impl Versions {
             Some(action) => self.history.pick(step, action),
             None => self.history.record(step),
         }
-        let stated = ((carried || restated) && joining != Joining::Task).then_some(after);
+        let stated = ((carried || restated) && joining != Joining::Task).then_some(place(after));
         let revision = self.logged(vec![change], stated, WriteKind::Edit);
         Applied {
             revision,
@@ -1030,10 +1035,12 @@ impl Versions {
         let old = words[start..words.len() - tail].to_owned();
         let new_part = new[start..new.len() - tail].to_owned();
         *words = new.into_owned();
-        let after = after.map(|after| clip(words, after));
+        let after = after.map(|after| Placement {
+            selection: clip(words, after),
+            cell: false,
+        });
         self.history.close();
         self.history.record(Step {
-            table: false,
             at: start,
             old,
             new: new_part,
@@ -1103,19 +1110,17 @@ impl Versions {
             new: restored.len(),
         };
         words.replace_range(step.at..step.at + current.len(), restored);
-        let selection = selection.map(|selection| clip(words, selection));
+        let placement = selection.map(|mut place| {
+            place.selection = clip(words, place.selection);
+            place
+        });
         step.open = Open::Closed;
-        let kind = if step.table {
-            WriteKind::CellStep
-        } else {
-            WriteKind::Step
-        };
         to.push(step);
-        let revision = self.logged(vec![change], selection, kind);
+        let revision = self.logged(vec![change], placement, WriteKind::Step);
         Some(Stepped {
             revision,
             change,
-            selection,
+            selection: placement.map(|p| p.selection),
         })
     }
 

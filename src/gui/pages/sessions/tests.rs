@@ -8413,6 +8413,10 @@ fn find_in_the_note() {
         "{:?}",
         shell.texts()
     );
+    assert!(
+        shell.inspect(|cx| note.model(cx, |model| model.active_cell().is_some())),
+        "Replace all leaves the table formatted"
+    );
     shell.press("ctrl-alt-enter");
     assert_eq!(
         note_words(&mut shell),
@@ -8422,6 +8426,10 @@ fn find_in_the_note() {
     shell.press("escape ctrl-z");
     assert_eq!(note_words(&mut shell), dawn, "one Undo restores both parts");
     shell.press("ctrl-shift-z ctrl-h ctrl-alt-enter");
+    assert!(
+        shell.inspect(|cx| note.model(cx, |model| model.active_cell().is_some())),
+        "Redo leaves the table formatted"
+    );
     assert_eq!(
         note_words(&mut shell),
         host("sunrise"),

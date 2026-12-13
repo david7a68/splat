@@ -98,7 +98,7 @@ pub enum Declared {
 /// use splat_content_ui::note_editor::markdown_keys::{MarkdownKey, markdown_key};
 /// let proposal = markdown_key(MarkdownKey::Strong, "ash", 0..3, false).expect("Ctrl+B acts");
 /// assert!(matches!(
-///     proposal.edit.into_edit(),
+///     proposal.edit.into_edit(false),
 ///     Edit::Replace { joining: Joining::Alone, .. }
 /// ));
 /// ```

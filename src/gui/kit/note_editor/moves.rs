@@ -27,8 +27,8 @@ use splat_content_ui::note_editor::history::{self, BodyRevision, Snapshot};
 use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
 use splat_content_ui::note_editor::table::{Cell as TableCell, Insert, Move as CellMove};
 use splat_content_ui::note_editor::{
-    BlockKind, Follow, FreshLine, InsertPlace, NoteByte, NoteModel, PartRule, Seat, SeatByte,
-    Selection, Stamped, Toward, Window as NoteWindow, floor_boundary, slice,
+    BlockKind, Follow, FreshLine, NoteByte, NoteModel, PartRule, Seat, SeatByte, Selection,
+    Stamped, Toward, Window as NoteWindow, floor_boundary, slice,
 };
 use std::ops::Range;
 
@@ -2204,8 +2204,8 @@ impl NoteState {
                                 .selection()
                                 .is_some_and(|selection| selection.reversed()),
                         ),
-                        Whole::Start => model.caret(0),
-                        Whole::End => model.caret(len),
+                        Whole::Start => return model.move_to_edge(Toward::Start),
+                        Whole::End => return model.move_to_edge(Toward::End),
                         Whole::SelectToStart => model.select(0..anchor, true),
                         Whole::SelectToEnd => model.select(anchor..len, false),
                     };
@@ -2387,7 +2387,7 @@ impl NoteState {
             self.note.edited(edit);
             (count, after)
         });
-        // On words newer than the matches (`Exact::Replace`) the draft makes no change.
+        // A replacement is exact. The draft refuses it if the words have changed.
         let made = self.flush(window, cx);
         cx.notify();
         if made {
@@ -3565,14 +3565,27 @@ impl NoteHandle {
         });
     }
 
-    /// Where words typed elsewhere go, including a fresh line's pending breaks.
-    /// Use the caret end of a selection. A pending edit has no draft revision yet.
-    pub fn at_caret(&self, cx: &App) -> Option<(BodyRevision, InsertPlace)> {
-        let state = self.0.read(cx);
-        let read = state.read();
-        let mut place = state.note.read().insert_place();
-        place.range = read.caret()..read.caret();
-        Some((read.revision?, place))
+    /// Insert words typed elsewhere at the caret end of a selection. The caller
+    /// takes the edit directly, only while the editor shows its current draft.
+    pub fn at_caret(
+        &self,
+        revision: BodyRevision,
+        words: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<history::Edit> {
+        self.0.update(cx, |state, cx| {
+            if state.read().revision? != revision {
+                return None;
+            }
+            state.note.program(window, cx, |model| {
+                let selection = model.selection()?;
+                if !selection.range().is_empty() {
+                    model.set_selection(model.caret(selection.head.get()));
+                }
+                Note::insert(model, words)
+            })
+        })
     }
 
     /// Select the bytes `range` of the words shown (clipped), opening the note.
