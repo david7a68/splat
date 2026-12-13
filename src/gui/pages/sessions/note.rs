@@ -516,7 +516,7 @@ fn drawn_editor(
                     window,
                     cx,
                 ),
-                Frame::Page { .. } => kit::NoteHandle::new("", window, cx),
+                Frame::Page { .. } => kit::NoteHandle::whole_source(window, cx),
             }
         })
         .clone();
@@ -578,6 +578,7 @@ fn drawn_editor(
     .handle(&handle)
     .name("Note text")
     .typed_here(typed_here)
+    .focus_line(matches!(frame, Frame::Page { .. }))
     .fill()
     .document(from.clone())
     .on_note_link(follow_link(from, cx))

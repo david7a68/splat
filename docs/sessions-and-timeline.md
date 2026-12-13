@@ -112,10 +112,11 @@ Splat saves the note as Markdown and keeps the line you type in view.
 If you scroll away to check something, press **Ctrl+End** to see the end
 of the note again.
 
-Press **Ctrl+E** or select **Source** to edit the Markdown of the block at
-the caret. To see the source of several blocks, select them first. Press
+On the Session page, press **Ctrl+E** or select **Source** to see and edit
+the Markdown of the whole note. Sections you folded stay folded. Press
 **Ctrl+E** again or select **Formatted** to return. You keep your place,
-selection and Undo history. Templates use the same keys.
+selection and Undo history. In a template or the Notes panel, **Ctrl+E**
+shows Markdown for the current block or selection.
 
 **Ctrl+C** copies the selected words. Splat can also paste their formatting
 when the clipboard keeps it. **Ctrl+Shift+V** pastes plain text. **Ctrl+X**
@@ -158,7 +159,7 @@ takes you back to **Find**. One **Ctrl+Z** in the note undoes the replacement.
 Deleting a whole bold or italic phrase also removes its formatting marks.
 Splat skips a replacement that would split a table cell or break a link.
 In Formatted, Replace leaves link destinations alone, even if you select
-the whole note. To change a destination, open its block in **Source**.
+the whole note. To change a destination, switch to **Source**.
 
 Click a task box to tick it. Click a table cell to edit it in place.
 

@@ -406,6 +406,16 @@ fn the_seat_is_the_segments_the_selection_touches() {
     let end = at("One") + 4;
     assert_eq!(&source[seat(source, Selection::caret(end)).range()], "One.");
     assert_eq!(&source[seat(source, Selection::caret(end + 1)).range()], "");
+
+    // The first keystroke after a bare list mark supplies its separator in Source too.
+    let mut doc = Doc::new("-");
+    doc.model = doc.model.with_whole_source();
+    doc.model.toggle_source();
+    doc.model.set_typing_caret(doc.model.byte(1));
+    type_at(&mut doc, "Key");
+    assert_eq!(doc.words, "- Key");
+    assert!(doc.undo());
+    assert_eq!(doc.words, "-");
 }
 
 proptest! {
@@ -1544,6 +1554,20 @@ fn a_hold_ends_with_whole_pairs() {
     assert_eq!(
         model.selection(),
         Some(Selection::of(link..source.find("now").unwrap(), true))
+    );
+    // In whole-note Source the destination itself is visible and selectable,
+    // even when the input is still on a different paragraph.
+    let words = format!("Start here.\n\n{source}");
+    let mut model = NoteModel::new(&words).with_whole_source();
+    model.open();
+    model.toggle_source();
+    let path = words.find("ford.md").unwrap();
+    model.hold(model.byte(path + 4), model.byte(path));
+    model.end_hold(None);
+    assert_eq!(
+        model.selection(),
+        Some(Selection::of(path..path + 4, true)),
+        "Source keeps the exact bytes dragged in another paragraph"
     );
 }
 

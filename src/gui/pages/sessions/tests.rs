@@ -197,6 +197,11 @@ fn session_notes_main_states() {
     shell.click("id:session-source");
     shell.expect_unclipped("Formatted");
     shell.capture("session-notes__05-empty-note-source__1200x800");
+    assert!(
+        shell.shows_text("## What happened") && shell.shows_text("## Open threads"),
+        "Source shows Markdown beyond the active block: {:?}",
+        shell.visible_words().collect::<Vec<_>>()
+    );
     shell.click("id:session-source");
     assert_eq!(
         note_words(&mut shell),
@@ -576,7 +581,7 @@ fn read_draws_obsidian_constructs() {
             assert!(folds.is_folded(across.find("### Crossing").unwrap()));
         });
         assert!(
-            painted(&mut shell, "At camp"),
+            painted(&mut shell, "## At camp"),
             "the next section stays visible"
         );
         shell.press("ctrl-e");
@@ -729,6 +734,27 @@ fn read_draws_obsidian_constructs() {
             shell.click("Close Lookup");
         }
         assert_eq!(note_words(&mut shell), own);
+        // Tab can offer a line before the first foldable callout. That line
+        // must never replace the first real row when switching to Source.
+        let callout = "> [!tip]- The crossing\n> At dusk.";
+        set_note(&mut shell, callout);
+        shell.in_window(|window, cx| {
+            if editor.is_source(cx) {
+                editor.toggle_source(window, cx);
+            }
+            editor.open_line(
+                splat_content_ui::note_editor::FreshLine {
+                    at: 0,
+                    before: "",
+                    then: "\n\n",
+                },
+                window,
+                cx,
+            );
+        });
+        shell.click("id:session-source");
+        assert!(shell.has_text(|text| text.contains("> [!tip]- The crossing")));
+        assert_eq!(note_words(&mut shell), callout);
     }
 }
 
@@ -8578,9 +8604,29 @@ fn find_in_the_note() {
     );
     shell.press("escape ctrl-z");
     assert_eq!(note_words(&mut shell), dawn);
+    // Catch a jump that a second frame would hide, including inside a table.
+    let toggle_still = |shell: &mut Shell| {
+        let top = |shell: &mut Shell| shell.inspect(|cx| note.caret_bounds(cx).unwrap().top());
+        shell.update_unsettled(|root, window, cx| {
+            super::note::toggle_note_source(root, window, cx);
+            cx.refresh_windows();
+        });
+        let first = top(shell);
+        shell.asked_frames();
+        shell.settle();
+        let settled = top(shell);
+        assert!(
+            (first - settled).abs() < px(1.0),
+            "source={}: caret jumped from {first:?} to {settled:?}",
+            shell.inspect(|cx| note.is_source(cx))
+        );
+    };
     // Opening the linked table cell keeps its destination hidden from Find.
     let cell = shell.text_bounds(|text| text == "dawn").expect("the cell");
     shell.click_at(cell.center());
+    assert!(shell.inspect(|cx| note.model(cx, |model| model.active_cell().is_some())));
+    toggle_still(&mut shell);
+    toggle_still(&mut shell);
     assert!(shell.inspect(|cx| note.model(cx, |model| model.active_cell().is_some())));
     shell.press("ctrl-f");
     assert!(painted(&mut shell, "1 of 4"), "{:?}", shell.texts());
@@ -8658,7 +8704,7 @@ fn find_in_the_note() {
     shell.press("ctrl-f ctrl-a");
     shell.type_text("lantern");
     shell.press("escape");
-    // Ctrl+E changes how the current block is shown. It leaves the selection, its direction
+    // Ctrl+E changes how the whole note is shown. It leaves the selection, its direction
     // and the draft intact even when the DM scrolls away from the caret.
     let line_12 = "Lantern line 12 of the night watch.";
     let at = original.find(line_12).expect("line 12");
@@ -8678,6 +8724,10 @@ fn find_in_the_note() {
     let caret_top = |shell: &mut Shell| shell.inspect(|cx| note.bounds_at(at, cx).unwrap().top());
     let selected_top = caret_top(&mut shell);
     assert!(painted(&mut shell, "Lantern line 13 of the night watch."));
+    for source in [true, false] {
+        toggle_still(&mut shell);
+        check(&mut shell, source);
+    }
     shell.press("ctrl-e");
     check(&mut shell, true);
     shell.expect_unclipped("Formatted");
@@ -9884,11 +9934,17 @@ fn notebook_layout() {
             shell.expect_no_target("id:plan-add-fight-button", "start in the draft");
             shell.expect_no_target("Session outline", "no fixed outline");
             let size = shell.size();
-            shell.capture(&format!(
-                "session-notebook__pair__{}x{}",
-                f32::from(size.width),
-                f32::from(size.height)
-            ));
+            let dims = format!("{}x{}", f32::from(size.width), f32::from(size.height));
+            shell.capture(&format!("session-notebook__pair__{dims}"));
+            let toggle = shell.expect_unclipped("Source");
+            shell.click("id:session-source");
+            shell.capture(&format!("session-notebook__source__{dims}"));
+            assert_eq!(
+                shell.expect_unclipped("Formatted"),
+                toggle,
+                "the toggle stays in the same place in both views"
+            );
+            shell.click("id:session-source");
             shell.press("ctrl-k");
         },
         |shell| {
