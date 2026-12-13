@@ -5358,6 +5358,66 @@ fn world_unfinished_answers_and_threads_after_play() {
     }
 }
 
+/// The window menu has room for a long trail even when the rail is narrow.
+#[test]
+fn window_history_layout() {
+    #[derive(Debug)]
+    struct History {
+        visits: usize,
+        settings: gpui::Pixels,
+    }
+    let views = crate::gui::harness::layout(
+        "window-history",
+        Seed::Campaign,
+        |shell| {
+            let stops: Vec<_> = (1..=48)
+                .map(|n| {
+                    let name = format!("Beacon district · Pier {n}");
+                    flat_entry(
+                        shell,
+                        &format!("Places/Pier {n}.md"),
+                        &name,
+                        "splat_type: location",
+                        "The harbour watch patrols this pier.",
+                    )
+                })
+                .collect();
+            shell.show_page(Page::World);
+            shell.reload_index(Some(stops[0]));
+            for id in stops {
+                shell.update_and_notify(|root| root.app.world_page.press_note(id));
+            }
+            shell.right_click("id:nav-back");
+        },
+        |shell| {
+            let back = shell.expect_unclipped("id:nav-back");
+            let forward = shell.expect_unclipped("id:nav-forward");
+            let first = shell.expect_unclipped("Beacon district · Pier 47");
+            let settings = shell.expect_unclipped("id:nav-settings");
+            let keys = shell.expect_unclipped("id:nav-keys");
+            assert_eq!(back.right(), forward.left());
+            assert!(first.left() >= back.left() && first.right() > forward.right());
+            assert!(settings.right() <= keys.left());
+            History {
+                visits: shell.whole_rows("nav-back-menu"),
+                settings: settings.size.width,
+            }
+        },
+    );
+    let wider = views.desktop.settings > views.narrow.settings
+        && views.desktop.settings > views.compact.settings
+        && views.full_4k.settings >= views.desktop.settings;
+    let taller = views.minimum.visits > 0
+        && views.compact.visits > views.minimum.visits
+        && views.desktop.visits > views.compact.visits
+        && views.tall.visits > views.desktop.visits
+        && views.full_4k.visits == views.tall.visits;
+    assert!(
+        wider && taller,
+        "wider Settings target {wider}, more whole visits {taller}: {views:?}"
+    );
+}
+
 /// World reads the played session's tasks even while that note holds unsaved words.
 /// The source of a carry stays history when the carried copy is completed.
 #[test]
