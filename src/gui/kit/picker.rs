@@ -157,6 +157,7 @@ pub struct Picker<V: 'static, S: PickerSource<V>> {
     clear: Option<SharedString>,
     create: Option<SharedString>,
     density: Density,
+    trigger_type: Type,
     width: Option<Pixels>,
     blocked: Option<SharedString>,
     on_pick: Option<OnPick<V, S::Key>>,
@@ -182,6 +183,7 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
             clear: None,
             create: None,
             density: Density::Read,
+            trigger_type: Type::Body,
             width: None,
             blocked: None,
             on_pick: None,
@@ -222,6 +224,12 @@ impl<V: 'static, S: PickerSource<V>> Picker<V, S> {
 
     pub fn density(mut self, density: Density) -> Self {
         self.density = density;
+        self
+    }
+
+    /// The chosen object is the page title. Keep its caret beside its name.
+    pub fn title(mut self) -> Self {
+        self.trigger_type = Type::Title;
         self
     }
 
@@ -542,7 +550,7 @@ impl<V: 'static, S: PickerSource<V>> RenderOnce for Picker<V, S> {
             density: self.density,
             locked_look: false,
             focus: false,
-            small: false,
+            ty: self.trigger_type,
         }
         .column(window, cx);
         let column = match held {

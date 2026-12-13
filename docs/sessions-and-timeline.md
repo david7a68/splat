@@ -41,22 +41,34 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 
 ## Plan a session
 
-- Open **Session** to write on the **Note** tab. Select the draft title or
-  press **Ctrl+Shift+O** to find a session.
-- When you create a session with the **Standard session** template, you can
+- Open **Session** to write in the draft. Select its title or press
+  **Ctrl+Shift+O** to find another note by number, date, title or text.
+- To change the title or number, select the pencil beside the title.
+  To change the date, select it above the draft or choose **Change date**
+  from the **⋯** menu in the header. Select **Save** or press Enter to keep
+  the changes. Escape cancels.
+- Select **New** to start a draft. With the **Standard session** template, you can
   start typing under **Plan for tonight** straight away.
-- On a wide screen, the previous session opens to the left. Select its title
+- Use the menu at the top left to choose **Compare**, **Editor**, **Outline**,
+  **Recordings** or **All sessions**. The button beside the menu hides or
+  shows the panel. You can also press `Ctrl+Shift+\`. Use `Ctrl+\` to open or
+  close **All sessions** directly. The list stays open when you select a
+  note. Drag the divider to set the width for all five views. The panel stays
+  beside the draft even in a narrow window. Use **Left** or **Right** on
+  the divider to resize it. Double-click it or press **Home** to reset it.
+- Choose **Editor** to see two parts of the same note. Scroll and search each
+  side independently. An edit on either side appears in both. Ctrl+Z undoes
+  the last edit to the note from either side.
+- On a wide screen, **Compare** opens the previous note on the left. Select its title
   or press **Ctrl+Shift+P** to compare another note. **Alt+Page Up** and
   **Alt+Page Down** step through older and newer notes. The reference is
   read-only. It keeps the line breaks you typed. Your draft and the session
   in play stay where you left them.
-- Drag the right edge of the previous session to change its width. Splat
-  remembers your choice. Double-click the edge to fit the window again.
-  With the edge in focus, use **Left** and **Right** to resize or **Home**
-  to restore the default.
-- Use the book button to show or hide the comparison. Open **Lookup** on the
-  right with **Ctrl+K**. Use **Ctrl+\** for the full session list.
-- Select **Plan** for completed events and fights still to come.
+- Open **Lookup** on the right with **Ctrl+K**. Select **Play** to open the
+  **DM screen**. **Return to play** takes you back to the same live section
+  even if you opened another draft.
+- Select **Scenes and events** above the draft to see tonight’s plan.
+  Select it again to give the draft more room.
 - Select **Fight** to add or create an encounter. Splat adds a link such as
   `- [[Encounters/Bridge Ambush|Bridge Ambush]]` under `Plan for tonight`.
   The link opens the file in Obsidian. You can also use a path with `.md`,
@@ -66,12 +78,10 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   In setup or after the fight ends, choose **Close run**.
 - Open a plan row to read the event's title, length, place and notes or the
   fight's final HP and log.
-- Use **Scene** in the Add strip's **More** menu to add a task line. Checking a
-  scene saves the note.
+- Select **Scene** to add a task line. Checking a scene saves the note.
 
-**Fight**, **Group** and **Long rest** stay on the Add strip. At narrow widths,
-**More Add actions** holds **Day**, **Short rest**, **Travel** and **Major event**.
-Timeline uses the same strip without **Group**.
+The **Add** row has **Fight**, **Group**, **Scene** and **Long rest**.
+Open its **⋯** menu for **Day**, **Short rest**, **Travel** and **Major event**.
 
 **Last time** opens the previous session. It shows a plain text excerpt from
 `What happened`, the recording recap, or the first written line of the note,
@@ -126,15 +136,15 @@ Hidden comments stay in the note. To copy the Markdown as text, switch to
 **Source** first.
 
 Use **Headings** to check the word count or jump to a section. Choosing an
-empty section from **Headings** or **Scene outline** puts the caret below
+empty section from **Headings** or **Outline** puts the caret below
 its heading. Splat adds any missing blank lines around your first words
 when you type. To rename a heading, click its words. Empty sections stay
 visible during prep. In play, Splat can hide unused sections. Choose one
 from **Headings** to write in it or use **Source** to see them all.
 
-If every line under **Plan for tonight** appears in the plan beside the note,
-the editor hides that section. When the plan is out of view, the note shows
-a count instead. Use **Source** to edit the plan lines.
+If **Scenes and events** shows every line under **Plan for tonight**, the
+editor hides that section. When you close **Scenes and events**, the note
+shows a count instead. Use **Source** to edit the plan lines.
 
 A vertical line marks the extent of an embedded passage. **Read only** means
 you cannot change that text here. Select the name after **From** to open
@@ -200,16 +210,19 @@ fights can be taken back in any order. When the last one goes, the note is
 exactly as it was before the first. Any other saved change to the note ends
 these **Undo** actions: your typing, another action, or a change from outside
 Splat. Then **Undo** changes nothing, says why, and goes away.
-**Delete session** in **Details** moves the session's note, and each other
-file that claims it (a sync's copy), to the system Trash. A file that changed
-after Splat read it stays, and Splat says so. Its Timeline events, its fights'
-runs and its recordings stay, with the session's id, so **Undo delete** links
-them again; when it has any, Splat asks first and says what stays. **Undo
-delete** takes the exact words back from the Trash, also from the empty page
-after the last session goes, and refuses with the reason when a file stands at
-the note's place. On a disk with no Trash, Splat always asks, and the delete is
-for good. A new session that takes a deleted session's name gets none of its
-events.
+
+To delete the open note, select **Delete session** from the **⋯** menu
+(**Session actions**) in the page header.
+Splat moves the note and any copies with the same ID to the system Trash.
+If a file changed since Splat read it, Splat keeps it and tells you why.
+If the note has Timeline events, fight runs or recordings, Splat asks first
+and tells you what stays. These items keep the original ID. A new note with
+the same name gets none of them.
+
+**Undo delete** restores the original files and links, even after you delete the
+last note. If another file now occupies the same path, Splat leaves it alone
+and tells you why it cannot restore the note. On a disk without a Trash,
+Splat always asks first. Deletion there is permanent.
 
 The built-in **Standard session** template has a `Secrets and clues` section under
 the plan, for what the players may find out tonight. **Carry over** does not
@@ -319,7 +332,8 @@ folder before creating more files.
 3. In **Settings → Recording and processing**, choose the speech service
    and the service for **Transcript and summary**, then select **Save
    settings** (Ctrl+S). Save each API key with its own **Save key**.
-4. On the recording's row, select **Process**. Check the service destination
+4. Choose **Recordings** from the left panel menu. On the recording's row,
+   select **Process**. Check the service destination
    below the action or on hover before you send it.
 5. Review the generated text and suggested events. Use **Add** beside a
    suggestion to put it on the Timeline. You can still use **Undo add** on

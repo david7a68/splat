@@ -951,6 +951,7 @@ pub struct FindBar {
     id: ElementId,
     handle: FindHandle,
     placeholder: SharedString,
+    stacked: bool,
 }
 
 impl FindBar {
@@ -959,12 +960,19 @@ impl FindBar {
             id: id.into(),
             handle: handle.clone(),
             placeholder: "Find".into(),
+            stacked: false,
         }
     }
 
     /// The field's faint words (`Find in note`).
     pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.placeholder = placeholder.into();
+        self
+    }
+
+    /// In a narrow editor, give each field a line and keep the controls below it.
+    pub fn stacked(mut self, stacked: bool) -> Self {
+        self.stacked = stacked;
         self
     }
 }
@@ -991,7 +999,9 @@ impl RenderOnce for FindBar {
             .on_change(move |now, window, _| words.set_words(now, window));
         let count = handle.count().map(|count| {
             let element = super::secondary_text(count);
-            let element = if open.told.is_some() {
+            let element = if self.stacked {
+                element.max_w_full()
+            } else if open.told.is_some() {
                 // A long replacement result can wrap. Leave room for the query even in Notes.
                 element.max_w(gpui::relative(0.5))
             } else {
@@ -1015,28 +1025,29 @@ impl RenderOnce for FindBar {
                     .placeholder("Replace with")
                     .name("Replace with")
                     .on_change(move |now, window, _| words.set_with(now, window));
-                super::h_flex()
-                    .gap(XS)
-                    .w_full()
-                    .pb(S)
-                    .child(div().key_context(REPLACE).flex_1().min_w_0().child(field))
-                    .child(
-                        Button::quiet(child("replace"), "Replace")
-                            .hint("Replace this match (Enter in the field)")
-                            .on_click(move |_, window, cx| one.replace_one(window, cx)),
-                    )
-                    .child(
-                        Button::quiet(child("replace-all"), "Replace all")
-                            .hint("Replace every editable match (Ctrl+Alt+Enter)")
-                            .on_click(move |_, window, cx| all.replace_all(window, cx)),
-                    )
+                let field = div().key_context(REPLACE).child(field);
+                let buttons = [
+                    Button::quiet(child("replace"), "Replace")
+                        .hint("Replace this match (Enter in the field)")
+                        .on_click(move |_, window, cx| one.replace_one(window, cx)),
+                    Button::quiet(child("replace-all"), "Replace all")
+                        .hint("Replace every editable match (Ctrl+Alt+Enter)")
+                        .on_click(move |_, window, cx| all.replace_all(window, cx)),
+                ];
+                if self.stacked {
+                    super::v_flex()
+                        .gap(XS)
+                        .child(field.w_full())
+                        .child(super::button::line(buttons))
+                } else {
+                    super::h_flex()
+                        .gap(XS)
+                        .w_full()
+                        .pb(S)
+                        .child(field.flex_1().min_w_0())
+                        .children(buttons)
+                }
             });
-        let row = super::h_flex()
-            .gap(XS)
-            .w_full()
-            .pb(S)
-            .child(div().flex_1().min_w_0().self_start().child(field))
-            .children(count);
         let navigation = [
             IconButton::new(child("previous"), icons::UP, "Previous match")
                 .hint("Previous match (Shift+Enter)")
@@ -1058,6 +1069,27 @@ impl RenderOnce for FindBar {
             .flex()
             .flex_col()
             .w_full();
+        if self.stacked {
+            return bar
+                .gap(XS)
+                .pb(S)
+                .child(field)
+                .children(replace)
+                .child(
+                    super::wrapping_row()
+                        .gap(XS)
+                        .justify_between()
+                        .children(count)
+                        .child(super::h_flex().gap(XS).children(navigation)),
+                )
+                .into_any_element();
+        }
+        let row = super::h_flex()
+            .gap(XS)
+            .w_full()
+            .pb(S)
+            .child(div().flex_1().min_w_0().self_start().child(field))
+            .children(count);
         let Some(replace) = replace else {
             return bar.child(row.children(navigation)).into_any_element();
         };

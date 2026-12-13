@@ -3824,30 +3824,17 @@ impl Sessions {
         self.open_event = (self.open_event.as_ref() != Some(&id)).then_some(id);
     }
 
-    /// The plan pane's message footer: on the session page the page's own messages too
-    /// (`session_messages`), then the plan's results, reasons and notices (both UIs).
-    #[allow(clippy::type_complexity)]
     pub(super) fn plan_footer_messages<'f>(
         &mut self,
         frame: &'f PaneFrame,
         book: &mut Book,
         plan: &Plan<'_>,
-        page: Option<(
-            &crate::processing::settings::ProcessingSettings,
-            &crate::sessions::Note,
-        )>,
-        (shown, planned_results): (Shown, &[(String, bool)]),
+        shown: Shown,
+        planned_results: &[(String, bool)],
     ) -> Messages<'f, super::SessionAct> {
-        // Round 26 FL1, round 28: the plan's results, reasons and notices sit in its pane's
-        // message footer, which the part places `S` below the rows (pinned only when the rows
-        // fill the pane), so a result never moves a row or the Add strip. On the session page
-        // the page's own messages share this footer: one footer for what the DM sees.
         let session = self.selected;
         let here = self.group_session == session;
-        let mut messages = match page {
-            Some((settings, note)) => self.session_messages(frame, settings, book, plan, note),
-            None => Messages::new(),
-        };
+        let mut messages = Messages::new();
         if plan.group_open && self.not_being_played().is_none() {
             let label = self
                 .group_session
@@ -6446,7 +6433,6 @@ mod tests {
     fn long_rest_added_on_plan_restores_and_undo_removes_its_ruling() {
         use crate::design::memo::{Changed, Revised};
         use crate::encounter_run::{SavedRunInfo, Standing};
-        use crate::processing::settings::ProcessingSettings;
         use crate::sessions::page::gpui_facade::PlanAct;
         let (session, run) = (Uuid::new_v4(), Uuid::new_v4());
         let mut book = Book::default();
@@ -6462,14 +6448,13 @@ mod tests {
             selected: Some(session),
             ..Default::default()
         };
-        let settings = ProcessingSettings::default();
         let ctx = crate::state_context::StateContext::new();
         let mut runs = Revised::new(vec![saved.clone()]);
         // The app's frame: the owner update, then the plan's footer.
         let footer = |page: &mut Sessions, book: &mut Book, runs: &Revised<Vec<SavedRunInfo>>| {
             page.settle_timed(&ctx);
             with_bare_plan(runs, runs.revision(), None, |plan| {
-                page.gv_plan_footer(&settings, book, plan, None, false)
+                page.gv_plan_footer(book, plan, None)
             })
         };
         let keeps = |lines: &[crate::sessions::page::gpui_facade::FooterLine]| {
@@ -6891,12 +6876,11 @@ mod tests {
         // Rewards for A and B, then Undo in either order: the whole file is back, byte for
         // byte, with the heading there, added, or right before the next heading, and on `\r\n`.
         // An Add whose write failed and whose retry wrote it has an Undo that works too.
-        let settings = crate::processing::settings::ProcessingSettings::default();
         let add_rewards = |page: &mut Sessions, book: &mut Book, event: &str, run| {
             page.do_rewards_act((RewardsAct::Add(event.to_owned(), run), None), book, &plan);
         };
         let press_of = |page: &mut Sessions, book: &mut Book, fight: &str| {
-            page.gv_plan_footer(&settings, book, &plan, None, false)
+            page.gv_plan_footer(book, &plan, None)
                 .iter()
                 .find(|line| line.words.contains(&format!("Rewards for “{fight}”")))
                 .and_then(crate::design::outcome::plain::PlainLine::press_undo)
@@ -7117,7 +7101,7 @@ mod tests {
                 );
                 assert!(
                     !page
-                        .gv_plan_footer(&settings, &mut book, &plan, None, false)
+                        .gv_plan_footer(&mut book, &plan, None)
                         .iter()
                         .any(|line| line.words.contains(NOT_SAVED))
                 );
@@ -7164,7 +7148,7 @@ mod tests {
         let undo = press_of(&mut page, &mut book, "Bridge").unwrap();
         page.gv_plan_press(undo, &mut book, &plan);
         assert_eq!(read(), updated, "a refused Undo changes no byte");
-        let footer = page.gv_plan_footer(&settings, &mut book, &plan, None, false);
+        let footer = page.gv_plan_footer(&mut book, &plan, None);
         let refused =
             "Rewards for “Bridge” not taken back. The note changed after they were added.";
         assert!(
@@ -7213,8 +7197,7 @@ mod tests {
             if typed {
                 add_rewards(&mut page, &mut book, &b, shrine.id);
             }
-            let settings = crate::processing::settings::ProcessingSettings::default();
-            let footer = page.gv_plan_footer(&settings, &mut book, &plan, None, false);
+            let footer = page.gv_plan_footer(&mut book, &plan, None);
             let undo_of = |words: &str| {
                 footer
                     .iter()
@@ -7252,7 +7235,7 @@ mod tests {
             page.gv_plan_press(undo, &mut book, &plan);
             if let Some(undo_b) = undo_b {
                 page.gv_plan_press(undo_b, &mut book, &plan);
-                let footer = page.gv_plan_footer(&settings, &mut book, &plan, None, false);
+                let footer = page.gv_plan_footer(&mut book, &plan, None);
                 assert!(
                     footer
                         .iter()
@@ -7285,9 +7268,9 @@ mod tests {
             &format!("## Loot and rewards\n\n{block_a}\n"),
         );
         assert_eq!(read(), with_a);
-        let shown = page.gv_take_caret_to_show(&crate::sessions::NoteView::<()>::Page);
+        let shown = page.gv_take_caret_to_show(&crate::sessions::NoteView::Page);
         let body = page
-            .gv_note_words(&crate::sessions::NoteView::<()>::Page)
+            .gv_note_words(&crate::sessions::NoteView::Page)
             .unwrap_or_default();
         assert!(
             shown.is_some_and(|at| body[..at].ends_with("30 gp")),
@@ -7317,8 +7300,7 @@ mod tests {
         );
         let with_both = with_a.replace(&block_a, &format!("{block_a}{block_b}"));
         assert_eq!(read(), with_both);
-        let settings = crate::processing::settings::ProcessingSettings::default();
-        let lines = page.gv_plan_footer(&settings, &mut book, &plan, None, false);
+        let lines = page.gv_plan_footer(&mut book, &plan, None);
         let undo_of = |words: &str| {
             lines
                 .iter()
@@ -7339,7 +7321,7 @@ mod tests {
         assert_eq!(read(), with_both.replace(&block_a, ""));
         // A later write of the note (here A's Undo) ends B's waiting jump: its place is gone.
         assert_eq!(
-            page.gv_take_caret_to_show(&crate::sessions::NoteView::<()>::Page),
+            page.gv_take_caret_to_show(&crate::sessions::NoteView::Page),
             None,
             "a later write of the note ends the jump"
         );
@@ -7359,7 +7341,7 @@ mod tests {
             "the second request changed no words"
         );
         assert_eq!(
-            page.gv_take_caret_to_show(&crate::sessions::NoteView::<()>::Page),
+            page.gv_take_caret_to_show(&crate::sessions::NoteView::Page),
             None,
             "the DM's request for the keyboard ends the jump"
         );
@@ -7374,12 +7356,12 @@ mod tests {
         };
         pending(&mut page);
         assert_eq!(
-            page.gv_take_caret_to_show(&crate::sessions::NoteView::<()>::Panel),
+            page.gv_take_caret_to_show(&crate::sessions::NoteView::Panel),
             None,
             "the panel never takes it"
         );
         assert!(
-            page.gv_take_caret_to_show(&crate::sessions::NoteView::<()>::Page)
+            page.gv_take_caret_to_show(&crate::sessions::NoteView::Page)
                 .is_some(),
             "the page's editor does"
         );
@@ -7397,7 +7379,7 @@ mod tests {
             pending(&mut page);
             end(&mut page);
             assert_eq!(
-                page.gv_take_caret_to_show(&crate::sessions::NoteView::<()>::Page),
+                page.gv_take_caret_to_show(&crate::sessions::NoteView::Page),
                 None,
                 "{why} ends the jump"
             );

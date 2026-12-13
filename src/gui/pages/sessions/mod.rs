@@ -9,20 +9,20 @@ pub(crate) use banner::{prepare as prepare_banner, render as render_banner};
 mod comparison;
 mod footer;
 mod form;
+pub(crate) use form::editing_field;
+mod header;
 mod list;
 pub(crate) mod note;
 mod panel;
 mod plan;
+mod selector;
 pub(crate) use plan::in_notes;
 pub(crate) mod planner;
 mod recordings;
 mod session;
+pub(crate) use session::navigate;
 mod templates;
-/// A view of the open session's note, in the GUI: the page, the Notes panel, or a DM screen
-/// tile by its key.
-pub(crate) type NoteView = crate::sessions::NoteView<crate::screen::TabKey>;
-// A DM screen section tile on this session's note is one more view of it (`NoteView::Tile`):
-// its edits and steps go through the note's own.
+pub(crate) use crate::sessions::NoteView;
 pub(crate) use note::{edited as note_edited, stepped as note_stepped};
 #[cfg(test)]
 pub(crate) mod tests;
@@ -33,7 +33,7 @@ use crate::processing::settings::ProcessingSettings;
 use crate::sessions::page::{Plan, Sessions};
 use crate::timeline::Book;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Pixels, Styled, Window, div, px};
-use theme::{L, S, Type, colors};
+
 // The DM screen's encounter tile reads the plan as the plan does and acts through its acts.
 pub(crate) use plan::act as plan_act;
 
@@ -41,12 +41,8 @@ pub(crate) use plan::act as plan_act;
 const LIST_WIDTH: Pixels = px(216.0);
 const LIST_MIN: Pixels = px(170.0);
 const LIST_MAX: Pixels = px(420.0);
-/// The list stands beside the session from this page width (`TWO_COLUMNS_FROM`).
+/// Templates use a separate list and editor above this width.
 const TWO_COLUMNS_FROM: Pixels = px(640.0);
-/// The plan and the note stand side by side from this pane width (`PLAN_BESIDE_NOTE_FROM`).
-const PLAN_BESIDE_NOTE_FROM: Pixels = px(720.0);
-const PLAN_WIDTH: Pixels = px(330.0);
-const PLAN_MAX_WIDTH: Pixels = px(480.0);
 
 /// This area's GPUI-only state, kept in `root.pages.sessions`.
 #[derive(Default)]
@@ -81,7 +77,7 @@ pub struct State {
     pub(super) template_keys: crate::gui::kit::KeyList,
     /// The list's rows by their sessions, for its keys (`list::keys`).
     pub(super) list_index: crate::gui::kit::KeptIndex,
-    /// The Add strip’s Fight button takes focus when Plan opens.
+    /// The Add strip’s Fight button takes focus when the DM expands scenes and events.
     pub(super) add_fight_focus: Option<gpui::FocusHandle>,
     /// The campaign's saved runs as the plan reads them, kept while they and the open run's
     /// facts stay the same (`with_plan`).
@@ -130,14 +126,16 @@ thread_local! {
 pub(crate) use note::toggle_note_source;
 
 /// Once, when the root is built.
-pub(crate) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    note::init(root, window, cx);
+pub(crate) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
+    note::init(root, cx);
+    form::init(cx);
 }
 
 /// What a key of the Session page does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SessionKey {
     List,
+    Panel,
     Source,
     Draft,
     Compare,
@@ -152,6 +150,11 @@ const KEYS: &[kit::KeyRow<SessionKey>] = &[
         chords: &[kit::Chord::Ctrl("\\")],
         words: "Show or hide the session list",
     },
+    kit::KeyRow::new(
+        SessionKey::Panel,
+        &[kit::Chord::CtrlShift("\\")],
+        "Show or hide the left panel",
+    ),
     kit::KeyRow::new(
         SessionKey::Draft,
         &[kit::Chord::CtrlShift("o")],
@@ -189,6 +192,10 @@ pub(crate) fn bindings(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
             SessionKey::Draft | SessionKey::Compare | SessionKey::Older | SessionKey::Newer => {
                 Vec::new()
             }
+            SessionKey::Panel => vec![(
+                Box::new(crate::gui::ToggleSessionPanel) as Box<dyn gpui::Action>,
+                None,
+            )],
             SessionKey::List => vec![(
                 Box::new(crate::gui::ToggleSessionList) as Box<dyn gpui::Action>,
                 None,
@@ -215,18 +222,8 @@ pub(crate) fn key_sections() -> Vec<kit::key_table::Section> {
 }
 
 /// Once per frame, before anything draws.
-pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
+pub(crate) fn poll(root: &mut SplatRoot) {
     planner::follow_play(root);
-    // The width test of the page as it will draw, for `Ctrl+\` (`list_toggle_key`).
-    let width = page_width(root, window, cx);
-    root.app
-        .sessions
-        .gv_set_list_beside(width >= TWO_COLUMNS_FROM);
-}
-
-/// The page's room: the window, less the rail, the side panel and the page's padding.
-pub(super) fn page_width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> Pixels {
-    root.page_width(window, cx)
 }
 
 /// Run `act` with the page's state and what the rest of the app tells it about fights
@@ -309,6 +306,13 @@ pub(crate) fn with_plan<R>(
     ))
 }
 
+/// A row and the title picker switch drafts without changing the left panel.
+fn choose_draft(root: &mut SplatRoot, id: uuid::Uuid) {
+    if !root.app.sessions.gv_locked() && root.app.sessions.gv_note_of(id).is_some() {
+        root.app.sessions.gv_choose(id);
+    }
+}
+
 /// The page.
 pub(crate) fn render(
     root: &mut SplatRoot,
@@ -319,11 +323,11 @@ pub(crate) fn render(
     root.app.sessions.gv_follow_context();
     // Only an editor drawn in this frame can own Ctrl+S.
     root.app.sessions.gv_note_has_focus(false);
-    let width = page_width(root, window, cx);
+    let width = root.page_width(window, cx);
     let sessions = &root.app.sessions;
     let folder_missing = sessions.folder_missing();
     let templates = sessions.gv_templates_shown();
-    let header = header(root, width, folder_missing, cx);
+    let header = header::render(root, width, folder_missing, cx);
     let body = if folder_missing {
         folder_fault(root, cx)
     } else if templates {
@@ -338,144 +342,6 @@ pub(crate) fn render(
         .child(header)
         .child(div().flex_1().min_h_0().child(body))
         .children(dialog)
-        .into_any_element()
-}
-
-/// The page's title line (`Sessions::show`): the title and count, its actions after them, and
-/// the session list's toggle at the line's right end.
-fn header(
-    root: &mut SplatRoot,
-    width: Pixels,
-    folder_missing: bool,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let c = colors();
-    let sessions = &root.app.sessions;
-    let templates = sessions.gv_templates_shown();
-    let (title, count, one, many) = if templates {
-        (
-            "Templates",
-            sessions.gv_templates().len(),
-            "template",
-            "templates",
-        )
-    } else {
-        ("Session", sessions.gv_notes().len(), "session", "sessions")
-    };
-    let context = (count > 0 && !folder_missing).then(|| crate::design::count(count, one, many));
-    let in_form = sessions.gv_form_open();
-    let empty = sessions.gv_notes().is_empty();
-    let locked = sessions.gv_locked();
-    let list_alone = sessions.gv_list_only() && width < TWO_COLUMNS_FROM;
-    let mut actions: Vec<AnyElement> = Vec::new();
-    if !templates && !in_form && !empty && !folder_missing {
-        actions.push(
-            kit::Button::secondary("session-new", "New session")
-                .icon(icons::ADD)
-                .blocked(locked.then_some("Other sessions wait until you choose what to keep."))
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.gv_open_form();
-                }))
-                .into_any_element(),
-        );
-    }
-    if templates && !sessions.gv_new_template_open() {
-        actions.push(
-            kit::Button::secondary("template-new", "New template")
-                .icon(icons::ADD)
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.gv_new_template();
-                    root.pages.sessions.focus_template = true;
-                }))
-                .into_any_element(),
-        );
-    }
-    if sessions.recording()
-        && (folder_missing || templates || in_form || list_alone || (empty && !locked))
-        && let Some(stop) =
-            session::record_control(sessions.gv_record_control(&root.app.processing), cx)
-    {
-        actions.push(stop);
-    }
-    if !templates {
-        actions.push(
-            kit::Button::quiet("session-templates", "Templates")
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.gv_show_templates();
-                }))
-                .into_any_element(),
-        );
-    }
-    if sessions.party_hidden {
-        actions.push(
-            kit::Button::quiet("session-show-party", "Show party")
-                .icon(icons::PARTY)
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.party_bar = Some(true);
-                }))
-                .into_any_element(),
-        );
-    }
-    let toggle = sessions
-        .gv_offers_list_toggle(width >= TWO_COLUMNS_FROM)
-        .then(|| {
-            let hidden = !sessions.list_open;
-            kit::IconButton::new(
-                "session-list-toggle",
-                icons::SESSION_LIST,
-                crate::sessions::page::LIST_TOGGLE,
-            )
-            .hint(if hidden {
-                "Show the session list (Ctrl+\\)"
-            } else {
-                "Hide the session list (Ctrl+\\)"
-            })
-            .toggled(!hidden)
-            .on_click(kit::clicked(cx, |root| {
-                root.app.sessions.toggle_list();
-            }))
-        });
-    if !templates
-        && !in_form
-        && !folder_missing
-        && !empty
-        && (width >= TWO_COLUMNS_FROM || !sessions.gv_list_only())
-        && let Some(id) = sessions.gv_selected()
-        && sessions.gv_note_snapshot().is_some()
-    {
-        actions.insert(0, planner::play_button(root, id, cx).into_any_element());
-    }
-    let mut heading = kit::flex_row()
-        .items_baseline()
-        .gap(S + theme::XS)
-        .flex_none()
-        .child(kit::text(Type::Title, c.text, title).whitespace_nowrap());
-    // The narrow session view keeps the count beside its link to all sessions.
-    if let Some(context) = context
-        && (width >= TWO_COLUMNS_FROM || templates || in_form || list_alone)
-    {
-        heading = heading.child(kit::secondary_text(context).whitespace_nowrap());
-    }
-    kit::v_flex()
-        .w_full()
-        .flex_none()
-        .child(
-            kit::h_flex()
-                .min_h(theme::Density::Scan.control())
-                .gap(L)
-                .child(heading)
-                .child(
-                    kit::flex_row()
-                        .flex_wrap()
-                        .flex_1()
-                        .items_center()
-                        .gap(S)
-                        .children(actions),
-                )
-                .children(toggle),
-        )
-        .child(kit::rule().mt(theme::LINE_GAP))
-        .child(kit::gap(if templates || in_form { L } else { S }))
         .into_any_element()
 }
 
@@ -495,8 +361,7 @@ fn folder_fault(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
         .into_any_element()
 }
 
-/// The notes view (`notes_view`): the empty state, the first form, or the list beside the
-/// session (or, in a narrow page, one of them).
+/// Without a draft, show the empty state, the form or the list on its own.
 fn notes_view(
     root: &mut SplatRoot,
     width: Pixels,
@@ -542,64 +407,13 @@ fn notes_view(
             .children(footer)
             .into_any_element();
     }
-    if sessions.gv_notes().is_empty() && !holding {
-        return form::render(root, window, cx);
+    if sessions.gv_form_open() && !sessions.gv_editing_details() {
+        return kit::scroll_column("session-form", form::fields(root, cx)).into_any_element();
     }
-    let beside = width >= TWO_COLUMNS_FROM;
-    if !beside {
-        let sessions = &root.app.sessions;
-        if sessions.gv_list_only() && !sessions.gv_form_open() {
-            return list::render(root, window, cx);
-        }
-        let form_open = sessions.gv_form_open();
-        let back = (!form_open).then(|| {
-            let count = sessions.gv_notes().len();
-            kit::Button::quiet("session-all", format!("All sessions ({count})"))
-                .name("All sessions")
-                .icon(icons::HISTORY_BACK)
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.gv_set_list_only(true);
-                }))
-        });
-        let body = if form_open {
-            form::render(root, window, cx)
-        } else {
-            session::render(root, width, window, cx)
-        };
-        return kit::v_flex()
-            .size_full()
-            .children(back)
-            .child(div().flex_1().min_h_0().child(body))
-            .into_any_element();
+    if sessions.gv_selected().is_none() && !holding {
+        return list::render(root, window, cx);
     }
-    let list_hides = root.app.sessions.gv_list_hides();
-    // The list's width as the DM dragged and saved it (`session_list_panel`), not its
-    // default: the pane's width chooses between the plan beside the note and the tabs.
-    let list_width = kit::edge::column_width(kit::edge::SESSIONS.key(), cx)
-        .map_or(LIST_WIDTH, px)
-        .clamp(LIST_MIN, LIST_MAX);
-    let session_width = if list_hides {
-        width
-    } else {
-        width - list_width - S - theme::SPLITTER_WIDTH
-    };
-    let body = if root.app.sessions.gv_form_open() {
-        form::render(root, window, cx)
-    } else {
-        session::render(root, session_width, window, cx)
-    };
-    if list_hides {
-        return body;
-    }
-    let list = div()
-        .size_full()
-        .pr(S)
-        .child(list::render(root, window, cx));
-    kit::Columns::new("session-columns")
-        .column(LIST_WIDTH, LIST_MIN..LIST_MAX, list)
-        .saved(kit::edge::SESSIONS)
-        .rest(div().size_full().pl(S).child(body))
-        .into_any_element()
+    session::render(root, width, window, cx)
 }
 
 /// Ctrl+S on the Session page (`pages::save_key`): the shown template's draft; a group open in

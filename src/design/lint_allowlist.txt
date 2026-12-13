@@ -139,10 +139,11 @@ src/fixtures.rs raw-io-error 11
 # place; a status word's underline marks its hover words.
 src/gui/kit/status.rs hand-link 1
 src/gui/pages/run/roster.rs hand-link 1
-# The lint found 18 drop-downs in 15 files with choices built from data (`dropdown-from-data`).
+# The lint found 19 drop-downs in 15 files with choices built from data (`dropdown-from-data`).
 # None lists a kind from the scale table. The fixed sets are the ways to resolve a change
 # (`changes.rs`), new-entry kinds (`forms.rs`), sections in the current scope (`list.rs`),
 # initiative modes (`run/setup.rs`) and recording services (`recording.rs`).
+# A recording has up to four views (summary, clean transcript, check and raw transcript).
 # Lists that grow with data and stay small by what they hold:
 # - Inspiration rule (`run_settings.rs` 1): one choice for each house rule note in play, in the
 #   campaign or its packages, that sets an Inspiration rule. It grows with rule notes the DM
@@ -154,7 +155,7 @@ src/gui/pages/run/roster.rs hand-link 1
 #   sides named by the creatures of one encounter, which AGENTS.md calls small.
 # - The Library's scope (`list.rs` 1), its places (`forms.rs` 1) and Copy's destinations
 #   (`copy.rs`): the DM's campaigns (a few) and the packages (AGENTS.md calls them small).
-# - A recording's parts (`sessions/recordings.rs`): one for each part of one recording, tens.
+# - A recording's parts (`sessions/recordings.rs` 1): one for each part of one recording, tens.
 # - The machine's recording inputs (`recording.rs` 1): its audio devices.
 # - D&D Beyond campaign link (`campaign_list.rs`) and Active campaign (`rail.rs`): the DM's
 #   campaigns on D&D Beyond, and in Splat.
@@ -168,7 +169,7 @@ src/gui/pages/party/inventory.rs dropdown-from-data 1
 src/gui/pages/run/panel.rs dropdown-from-data 1
 src/gui/pages/run/setup.rs dropdown-from-data 1
 src/gui/pages/sessions/form.rs dropdown-from-data 1
-src/gui/pages/sessions/recordings.rs dropdown-from-data 1
+src/gui/pages/sessions/recordings.rs dropdown-from-data 2
 src/gui/pages/settings/campaign_list.rs dropdown-from-data 1
 src/gui/pages/settings/recording.rs dropdown-from-data 2
 src/gui/pages/world/reader.rs dropdown-from-data 1

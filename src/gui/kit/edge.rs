@@ -32,7 +32,12 @@ pub struct ColumnWidths(pub BTreeMap<String, f32>);
 impl Global for ColumnWidths {}
 
 /// Restore the widths this computer remembers (the root, once at the start).
-pub fn restore_column_widths(widths: BTreeMap<String, f32>, cx: &mut App) {
+pub fn restore_column_widths(mut widths: BTreeMap<String, f32>, cx: &mut App) {
+    // All left-panel views now share the list splitter. Keep a previous
+    // comparison width if the DM never resized the list.
+    if let Some(width) = widths.remove("session_comparison") {
+        widths.entry(SESSIONS.key().to_owned()).or_insert(width);
+    }
     cx.set_global(ColumnWidths(widths));
 }
 
@@ -91,7 +96,6 @@ pub const PACKAGES: ColumnId = ColumnId::new("campaign_modules", "campaign packa
 pub const MEMBERS: ColumnId = ColumnId::new("party_members", "party members");
 pub const NOTES: ColumnId = ColumnId::new("session_notes", "session notes");
 pub const NOTE: ColumnId = ColumnId::new("session_note_frame", "note");
-pub const COMPARISON: ColumnId = ColumnId::new("session_comparison", "comparison");
 pub const LOOKUP: ColumnId = ColumnId::new("lookup", "Lookup");
 pub const TIMELINE: ColumnId = ColumnId::new("timeline_detail_panel", "timeline details");
 pub const RUN: ColumnId = ColumnId::new("run_panel", "fight panel");

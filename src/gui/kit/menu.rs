@@ -1346,7 +1346,7 @@ pub(super) struct ChoiceFrame {
     pub density: Density,
     pub locked_look: bool,
     pub focus: bool,
-    pub small: bool,
+    pub ty: Type,
 }
 
 impl ChoiceFrame {
@@ -1354,6 +1354,8 @@ impl ChoiceFrame {
     /// keyboard focus kept under the id. A press on it opens or closes the layer of `id`.
     pub(super) fn column(self, window: &mut Window, cx: &mut App) -> Div {
         let c = colors();
+        let title = self.ty == Type::Title;
+        let clipped = title || self.ty == Type::Small;
         let open = is_open(&self.id, window, cx);
         let enabled = self.blocked.is_none();
         // The trigger's keyboard focus, kept under the drop-down's id so the caller can give it
@@ -1387,23 +1389,30 @@ impl ChoiceFrame {
             .flex()
             .flex_row()
             .items_center()
-            .gap(XS)
+            .gap(if title { S } else { XS })
             .min_h(self.density.control())
-            .px(S)
+            .when(!title, |trigger| trigger.px(S))
             .py(DROPDOWN_PADDING)
             .rounded(RADIUS_CONTROL)
             .border(HAIRLINE_WIDTH)
-            .border_color(c.field_border)
+            .border_color(if title {
+                gpui::transparent_black()
+            } else {
+                c.field_border
+            })
             .role(gpui::Role::ComboBox)
             .aria_label(self.name.clone())
             .aria_expanded(open)
             .child(target(
                 div()
-                    .flex_1()
+                    .when(!title, |text| text.flex_1())
                     .min_w_0()
-                    .ty(if self.small { Type::Small } else { Type::Body })
+                    .ty(self.ty)
                     .text_color(words_color)
-                    .when(self.small, |text| text.line_clamp(2).text_ellipsis())
+                    .when(self.ty == Type::Small, |text| {
+                        text.line_clamp(2).text_ellipsis()
+                    })
+                    .when(title, |text| text.truncate())
                     .child(words.clone()),
                 format!("{} value", self.name),
             ))
@@ -1412,7 +1421,7 @@ impl ChoiceFrame {
                 div()
                     .flex_none()
                     .icon_font(Type::Body)
-                    .text_color(if locked { c.muted } else { c.text })
+                    .text_color(if locked || title { c.muted } else { c.text })
                     .child(SharedString::new_static(if locked {
                         icons::READ_ONLY
                     } else {
@@ -1434,14 +1443,14 @@ impl ChoiceFrame {
             }
             trigger = trigger
                 .aria_description(reason.clone())
-                .tooltip(tip(if self.small {
+                .tooltip(tip(if clipped {
                     format!("{words} · {reason}").into()
                 } else {
                     reason
                 }));
         } else {
             trigger = trigger
-                .when(self.small, |t| t.tooltip(tip(words)))
+                .when(clipped, |t| t.tooltip(tip(words)))
                 .hover(|s| s.bg(c.hover));
         }
         trigger = trigger
@@ -1479,7 +1488,7 @@ impl<K: Eq + std::fmt::Debug + 'static> RenderOnce for Dropdown<K> {
             density: self.density,
             locked_look: self.locked_look,
             focus: self.focus,
-            small: self.small,
+            ty: if self.small { Type::Small } else { Type::Body },
         }
         .column(window, cx);
         if !open {

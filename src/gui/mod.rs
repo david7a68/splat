@@ -70,6 +70,7 @@ actions!(
         ToggleTrackers,
         /// Ctrl+\: the Session page's list.
         ToggleSessionList,
+        ToggleSessionPanel,
         /// Ctrl+E: show or hide the Markdown source of a note.
         ToggleNoteSource,
         /// Escape: close the open layer, then the notes panel or Lookup.
@@ -723,6 +724,21 @@ impl SplatRoot {
         cx.notify();
     }
 
+    fn toggle_session_panel(
+        &mut self,
+        _: &ToggleSessionPanel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.app.page == Page::Sessions
+            && !self.modal_open(window, cx)
+            && self.app.sessions.panel_available()
+        {
+            self.app.sessions.gv_toggle_panel();
+            cx.notify();
+        }
+    }
+
     fn toggle_session_list(
         &mut self,
         _: &ToggleSessionList,
@@ -816,6 +832,13 @@ impl SplatRoot {
             self.return_from_notes(window, cx);
             cx.notify();
             return true;
+        }
+        // The focused header field cancels its own edit before Lookup closes.
+        if app.page == Page::Sessions
+            && app.sessions.gv_editing_details()
+            && pages::sessions::editing_field(window)
+        {
+            return false;
         }
         let view_takes_escape = if app.lookup.on_trackers() {
             // Escape ends a typed amount, not Lookup (the field loses focus).
@@ -1214,6 +1237,13 @@ impl Render for SplatRoot {
             // Without this one, that call went to a part's own key listener: a dialog's frame
             // closed the dialog on the Escape that had closed its drop-down.
             .capture_key_down(|_, _, _| {})
+            // The draft picker stays available with focus in Lookup or after
+            // the current panel (and its focused control) has disappeared.
+            .capture_key_down(cx.listener(|root, event, window, cx| {
+                if root.app.page == Page::Sessions {
+                    pages::sessions::navigate(root, event, window, cx);
+                }
+            }))
             // A focused button is pressed as Space or Enter comes up: the frame clock moves to
             // that time before the press's handler reads it (`watch_keys` for key downs,
             // `clock_on_press` for the pointer).
@@ -1237,6 +1267,7 @@ impl Render for SplatRoot {
             .on_action(cx.listener(Self::toggle_notes))
             .on_action(cx.listener(Self::toggle_trackers))
             .on_action(cx.listener(Self::toggle_session_list))
+            .on_action(cx.listener(Self::toggle_session_panel))
             .on_action(cx.listener(Self::toggle_note_source))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::save))

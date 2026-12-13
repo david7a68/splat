@@ -1,154 +1,194 @@
-//! The New session form, and Session details for a session that exists (`Sessions::show_form`):
-//! Number, Session title, Date and, for a new session, Template; Create and Cancel; then the
-//! reason Create waits or the file it makes. Enter in a field creates; Escape cancels.
-use crate::gui::{SplatRoot, kit, theme};
-use crate::sessions::page::gpui_facade::FormField;
+//! Create a note or edit its header in place. Enter submits the fields, Escape cancels.
+use crate::gui::{SplatRoot, icons, kit, theme};
+use crate::sessions::page::{Panel, gpui_facade::FormField};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, KeyBinding, ParentElement, Styled,
     Window, actions, div,
 };
-use theme::{FORM_WIDTH, L, S};
+use theme::{FORM_WIDTH, L, M, S, Type};
 
 actions!(session_form, [CancelForm]);
 
+const FORM: &str = "SessionForm";
+
+pub(crate) fn editing_field(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains(FORM))
+}
+
 pub(super) fn init(cx: &mut gpui::App) {
-    cx.bind_keys([KeyBinding::new("escape", CancelForm, Some("SessionForm"))]);
+    cx.bind_keys([KeyBinding::new("escape", CancelForm, Some(FORM))]);
 }
 
-fn set(field: FormField) -> impl Fn(&mut SplatRoot, &str, &mut Window, &mut Context<SplatRoot>) {
-    move |root, words, _, cx| {
-        root.app.sessions.gv_form_set(field, words);
-        cx.notify();
-    }
+fn input(
+    key: &str,
+    field: FormField,
+    label: &'static str,
+    words: String,
+    cx: &mut Context<SplatRoot>,
+) -> kit::TextField {
+    let id = gpui::ElementId::Name(format!("session-form-{field:?}-{key}").into());
+    let entity = cx.weak_entity();
+    kit::TextField::new(id, words)
+        .name(label)
+        .on_change(kit::on_edit(cx, move |root, words: &str| {
+            root.app.sessions.gv_form_set(field, words)
+        }))
+        .on_enter(move |_, cx| {
+            let _ = entity.update(cx, |root, cx| {
+                root.app.sessions.gv_form_create();
+                cx.notify();
+            });
+        })
 }
 
-pub(super) fn render(
+fn controls(cx: &mut Context<SplatRoot>) -> gpui::Div {
+    kit::v_flex()
+        .key_context(FORM)
+        .on_action(cx.listener(|root, _: &CancelForm, _, cx| {
+            root.app.sessions.gv_form_cancel();
+            cx.notify();
+        }))
+}
+
+/// Keep the date with its draft. Clicking it puts the caret here, while
+/// clicking the pencil in the header puts the caret in the title.
+pub(super) fn metadata(
     root: &mut SplatRoot,
-    _window: &mut Window,
+    date: String,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    let sessions = &mut root.app.sessions;
+    let mut row = kit::wrapping_row().flex_1().min_w_0().gap(S);
+    if let Some(id) = sessions.gv_selected()
+        && let Some((words, focus)) = sessions.gv_date_field()
+    {
+        let date = input(
+            &id.to_string(),
+            FormField::Date,
+            "Date",
+            words.to_owned(),
+            cx,
+        )
+        .placeholder("YYYY-MM-DD")
+        .focus_selected(focus);
+        return row
+            .child(controls(cx).w(L * 9.).max_w_full().child(date))
+            .into_any_element();
+    }
+    row = row.child(
+        kit::Button::quiet("session-date", date)
+            .density(theme::Density::Read)
+            .icon_after(icons::DAY)
+            .name("Edit date")
+            .hint("Edit date")
+            .line_start()
+            .on_click(kit::clicked(cx, |root| root.app.sessions.gv_edit_date())),
+    );
+    let count = sessions.gv_recording_count();
+    if count > 0 {
+        row = row.child(
+            kit::Button::quiet("open-recordings", count.to_string())
+                .icon(icons::RECORD)
+                .name(crate::design::count(count, "recording", "recordings"))
+                .hint("Open recordings")
+                .density(theme::Density::Read)
+                .on_click(kit::clicked(cx, |root| {
+                    root.app.sessions.gv_choose_panel(Panel::Recordings)
+                })),
+        );
+    }
+    row.into_any_element()
+}
+
+/// The number and title replace the draft picker. The date stays above the editor.
+pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let Some(form) = root.app.sessions.gv_form() else {
         return div().into_any_element();
     };
-    // Each field's id is the session it edits, so its typing history is that form's.
-    let key = if form.editing {
-        root.app
-            .sessions
-            .gv_selected()
-            .map_or_else(String::new, |id| id.to_string())
+    let key = form
+        .editing
+        .map_or_else(|| "new".to_owned(), |id| id.to_string());
+    let number = input(&key, FormField::Number, "Number", form.number, cx);
+    let title = input(&key, FormField::Title, "Session title", form.title, cx)
+        .text_type(Type::Heading)
+        .focus_selected(form.focus_title && form.editing.is_some())
+        .focus(form.focus_title && form.editing.is_none());
+    let (word, name) = if form.editing.is_some() {
+        ("Save", "Save changes")
     } else {
-        "new".to_owned()
+        ("Create", "Create session")
     };
-    let id = |name: &str| gpui::ElementId::Name(format!("session-form-{name}-{key}").into());
-    let entity = cx.entity().downgrade();
-    let on_enter = move |_: &mut Window, cx: &mut gpui::App| {
-        let _ = entity.update(cx, |root, cx| {
-            root.app.sessions.gv_form_create();
-            cx.notify();
-        });
-    };
-    let heading = if form.editing {
-        "Session details"
-    } else {
-        "New session"
-    };
-    let number = kit::TextField::new(id("number"), form.number.clone())
-        .name("Number")
-        .width(L * 5.0)
-        .on_change(cx.listener(set(FormField::Number)))
-        .on_enter(on_enter.clone());
-    let title = kit::TextField::new(id("title"), form.title.clone())
-        .name("Session title")
-        .focus(form.focus_title)
-        .on_change(cx.listener(set(FormField::Title)))
-        .on_enter(on_enter.clone());
-    let date = kit::TextField::new(id("date"), form.date.clone())
-        .name("Date")
-        .on_change(cx.listener(set(FormField::Date)))
-        .on_enter(on_enter);
-    let templates = root.app.sessions.gv_templates();
-    let template = (!form.editing && !templates.is_empty()).then(|| {
-        kit::Dropdown::keyed(
-            "session-template",
-            "Session template",
-            templates.iter().map(|t| (t.name.clone(), t.name.clone())),
-            Some(form.template.clone()),
+    let buttons = kit::h_flex()
+        .flex_none()
+        .gap(S)
+        .child(
+            kit::Button::primary_when(form.primary, "session-create", word)
+                .name(name)
+                .blocked(form.reason)
+                .on_click(kit::clicked(cx, |root| root.app.sessions.gv_form_create())),
         )
-        .on_select(kit::on_edit(cx, |root, name: &String| {
-            root.app.sessions.gv_form_set(FormField::Template, name);
-        }))
-    });
-    let word = if form.editing {
-        "Save details"
-    } else {
-        "Create session"
-    };
-    let create = kit::Button::primary_when(form.primary, "session-create", word)
-        .blocked(form.reason)
-        .on_click(kit::clicked(cx, |root| {
-            root.app.sessions.gv_form_create();
-        }));
-    let cancel =
-        kit::Button::quiet("session-cancel", "Cancel").on_click(kit::clicked(cx, |root| {
-            root.app.sessions.gv_form_cancel();
-        }));
-    // The kept line: the reason Create waits, else the file it makes.
+        .child(
+            kit::Button::quiet("session-cancel", "Cancel")
+                .on_click(kit::clicked(cx, |root| root.app.sessions.gv_form_cancel())),
+        );
     let kept = form
         .reason
         .map(str::to_owned)
-        .or(form.preview.clone())
+        .or(form.preview)
         .map(kit::secondary_text);
     let error = form
         .error
-        .clone()
         .map(|words| kit::Message::new(kit::Tone::Error, words));
-    let fields = kit::v_flex()
-        .w(FORM_WIDTH)
-        .max_w_full()
-        .child(kit::group_heading(heading, 0, true))
-        .child(kit::field("Number", None, None, number).pb(S))
-        .child(
-            kit::field(
-                "Session title",
-                Some("Optional. You can name it after you play.".into()),
-                None,
-                title,
+    let mut column = controls(cx).w(FORM_WIDTH).max_w_full();
+    if root.app.sessions.gv_editing_details() {
+        let line = kit::h_flex()
+            .gap(S)
+            .child(kit::secondary_text("#"))
+            .child(div().flex_none().w(L * 5.).child(number))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(title.placeholder("Title (optional)")),
             )
-            .pb(S),
-        )
-        .child(kit::field("Date", Some("As YYYY-MM-DD.".into()), None, date).pb(S))
-        .children(template.map(|template| kit::field("Template", None, None, template).pb(S)))
-        .child(
-            kit::h_flex()
-                .gap(S)
-                .child(create)
-                .child(cancel)
-                // A session that exists can go, with Undo; `L` before it, after the safe choices.
-                .children(form.editing.then(|| {
-                    div().ml(L - S).child(
-                        kit::Button::quiet("session-delete", "Delete session")
-                            .icon(crate::gui::icons::REMOVE)
-                            .on_click(cx.listener(|root, _, _, cx| {
-                                let book = &root.app.timeline;
-                                root.app.sessions.press_delete_session(book);
-                                cx.notify();
-                            })),
-                    )
-                })),
-        )
-        .children(kept.map(|kept| kept.pt(theme::XS)))
-        .children(error.map(|error| div().pt(S).child(error)));
-    kit::scroll_column(
-        "session-form",
-        div()
-            .key_context("SessionForm")
-            .on_action(cx.listener(|root, _: &CancelForm, _, cx| {
-                root.app.sessions.gv_form_cancel();
-                cx.notify();
+            .child(buttons);
+        column = column.child(line);
+    } else {
+        let date = input(&key, FormField::Date, "Date", form.date, cx);
+        let templates = root.app.sessions.gv_templates();
+        let template = (form.editing.is_none() && !templates.is_empty()).then(|| {
+            kit::Dropdown::keyed(
+                "session-template",
+                "Session template",
+                templates.iter().map(|t| (t.name.clone(), t.name.clone())),
+                Some(form.template),
+            )
+            .on_select(kit::on_edit(cx, |root, name: &String| {
+                root.app.sessions.gv_form_set(FormField::Template, name);
             }))
-            .child(fields),
-    )
-    .into_any_element()
+        });
+        column = column
+            .child(kit::field("Title (optional)", None, None, title).pb(S))
+            .child(
+                kit::wrapping_row()
+                    .gap_x(M)
+                    .child(kit::field("Number", None, None, number).w(L * 6.0).pb(S))
+                    .child(
+                        kit::field("Date (YYYY-MM-DD)", None, None, date)
+                            .w(L * 9.0)
+                            .pb(S),
+                    ),
+            )
+            .children(template.map(|template| kit::field("Template", None, None, template).pb(S)))
+            .child(buttons);
+    }
+    column
+        .children(kept.map(|kept| kept.pt(theme::XS)))
+        .children(error.map(|error| div().pt(S).child(error)))
+        .into_any_element()
 }
 
 /// `Delete this session?`, while it waits for the DM's choice: what goes (the note) and what

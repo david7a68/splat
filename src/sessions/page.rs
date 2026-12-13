@@ -96,17 +96,13 @@ pub use plan_order::{Mover, PlanMove, RowId, RowOrder};
 
 const MOVE_FILES: &str = "Move files and save";
 const SAVED_WORD_FOR: Duration = Duration::from_secs(8);
-/// The header's toggle of the session list, by what a press does.
-/// The session list's toggle: one name in both states; its pressed state says whether the list
-/// is shown (review of PR 618).
-pub const LIST_TOGGLE: &str = "Session list";
 const CHECK_DISK_EVERY: Duration = Duration::from_secs(1);
 const SCAN_EVERY: Duration = Duration::from_secs(5);
 const MISSING_INPUT_ERROR: &str = "no such device";
 const PROCESSING_CANCELLED: &str = "Processing cancelled";
 
 crate::create_reasons! {
-    /// Why the New session form's Create (or the details form's Save details) waits.
+    /// Why Create or Save waits.
     enum FormReason {
         Number => "Enter the session number as a whole number.",
         Date => "Enter the date as YYYY-MM-DD.",
@@ -255,7 +251,7 @@ fn folder_moved<A>(moved: &kept::FolderMoved) -> design::outcome::Done<A> {
 /// session whose recording it names. It shows in that session's footer only, and only while its
 /// file stands: every listing of the recordings and the disk check once a second
 /// (`CHECK_DISK_EVERY`, also while nothing records) ask the disk, and a look that no longer finds
-/// the file ends it, whichever session is open. Leaving the tab the DM was on (`clear_success`),
+/// the file ends it, whichever session is open. Changing tools (`clear_success`),
 /// its `Dismiss`, a recording that starts in the same session (`start_recording`) and a campaign
 /// change (`open_campaign`) end it too.
 struct RecordingSaved {
@@ -266,7 +262,7 @@ struct RecordingSaved {
 impl design::results::Kept for RecordingSaved {
     type Owner = kept::OfSession;
     const ENDS: design::results::Ends = design::results::Ends {
-        // Leaving the tab ends it, as every success of the page (`clear_success`).
+        // Changing tools ends it, as every success of the page (`clear_success`).
         owner_changed: design::results::OwnerChanged::Ends,
         // It holds while its file stands (`refresh_recordings`).
         disk_changed: design::results::DiskChanged::Checked,
@@ -310,12 +306,32 @@ pub enum SessionAct {
     Outside(u8),
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
-enum Tab {
-    Plan,
-    #[default]
-    Note,
+/// The tools that can stand beside the open note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    Compare,
+    Editor,
+    Outline,
     Recordings,
+    List,
+}
+
+/// Choose the default once when there is a second note. A closed panel keeps its view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PanelState {
+    #[default]
+    Auto,
+    Open(Panel),
+    Closed(Panel),
+}
+
+/// The draft's scenes and events can expand independently of the reference.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Agenda {
+    #[default]
+    Closed,
+    FocusAdd,
+    Open,
 }
 
 /// The Encounters store's line of a plan group's discard, for one frame's footer.
@@ -997,8 +1013,6 @@ pub struct Sessions {
     pub party_bar: Option<bool>,
     /// The party has members, and the bar does not show, so the header offers it.
     pub party_hidden: bool,
-    /// The session browser is optional. A missing selection still shows the list.
-    pub list_open: bool,
     pub run_open: bool,
     campaign: Option<Campaign>,
     folder: Option<PathBuf>,
@@ -1023,9 +1037,7 @@ pub struct Sessions {
     /// The words the field opened with, even when the saved folder could not open.
     saved_folder_text: String,
     view: View,
-    tab: Tab,
-    /// The list of sessions stands beside this one, and it already gives the date.
-    list_beside: bool,
+    panel: PanelState,
     /// The event open in place in the plan.
     open_event: Option<String>,
     reveal_event: bool,
@@ -1108,8 +1120,6 @@ pub struct Sessions {
     unreadable: Vec<String>,
     selected: Option<Uuid>,
     today: Option<String>,
-    /// In a narrow page, the list stands in for the session.
-    list_only: bool,
     templates_list_only: bool,
     /// Where new events and runs go, if the DM chose. Otherwise the newest session.
     events_to: EventTarget,
@@ -1176,7 +1186,7 @@ pub struct Sessions {
     /// (`Book::results.acts`, owned by its event), kept as data across frames (ruling L9):
     /// made again only when the store, the book or the saved-run facts changed.
     added_view: design::results::Retained<crate::timeline::OfEvent, SessionAct, plan::AddedInputs>,
-    /// The recording tab shows the Timeline's own Add result until the tab closes.
+    /// The Recordings panel shows the Timeline's own Add result until the DM changes tools.
     marker_add: Option<design::results::Ticket>,
     /// `Recording saved: …`, by the session whose recording it names.
     saved: design::Results<kept::OfSession, RecordingSaved>,
@@ -1192,9 +1202,8 @@ pub struct Sessions {
     focus_notes: Option<NoteLine>,
     /// Back to the note, with its caret where it was.
     refocus_note: bool,
-    focus_form_title: bool,
-    /// Opening Plan puts the keyboard on its first Add action.
-    focus_plan: bool,
+    focus_form: Option<gpui_facade::FormField>,
+    agenda: Agenda,
     /// The open run's name, and the session its event is in.
     pub open_run: Option<(String, Uuid)>,
     /// The open run's id, set with `open_run`: a delete refuses each session the run's event is
@@ -1439,7 +1448,7 @@ pub fn processed_warning() -> Status<'static> {
 
 /// R5: what a recording, its processing or its result shows now. One producer makes it
 /// (`Sessions::recording_status`, and `Sessions::rail_recording_status` for the rail), and every
-/// place that shows it (the rail, the list row, the Record line, the Recordings tab, the banner)
+/// place that shows it (the rail, the list row, the Record line, the Recordings panel, the banner)
 /// takes its colours from it: no screen picks the colour of a live recording. Red is a fault: a
 /// live recording paints only its record icon in the `recording` token, its words in the text
 /// colour (`StatusKind::Recording`).
@@ -2246,18 +2255,17 @@ impl Sessions {
         self.settle_timed(ctx);
     }
 
-    fn recording_row_here(&self, session: Uuid) -> bool {
+    /// A panel can own actions only while the DM can reach its contents.
+    fn recordings_here(&self, session: Uuid) -> bool {
         self.on_page
             && self.selected == Some(session)
-            && self.tab == Tab::Recordings
-            && self.view == View::Notes
-            && !self.gv_form_open()
-            && (self.list_beside || !self.list_only)
+            && self.panel == PanelState::Open(Panel::Recordings)
+            && self.panel_available()
             && self.reading.is_none()
-            && !self.gv_conflict()
-            && !matches!(self.gv_draft_state(), Some(DraftState::Missing { .. }))
-            && !self.recordings.is_empty()
-            && !self.folder_missing()
+    }
+
+    fn recording_row_here(&self, session: Uuid) -> bool {
+        self.recordings_here(session) && !self.recordings.is_empty()
     }
 
     // An older WAV, or the live file under a new name, has no Stop action.
@@ -2367,7 +2375,7 @@ impl Sessions {
         self.notice().is_some_and(|notice| notice.arrived)
     }
 
-    /// Round 26 FM7: the session's own Recordings tab shows the processed row, so the DM has
+    /// Round 26 FM7: the session's own Recordings panel shows the processed row, so the DM has
     /// read the `is processed` notice there. Its banner does not show, and the view ends it.
     fn processed_notice_read_here(&self) -> bool {
         self.notice_arrived()
@@ -2376,11 +2384,15 @@ impl Sessions {
                 .is_some_and(|session| self.recording_row_here(session))
     }
 
+    fn notebook_visible(&self) -> bool {
+        self.on_page
+            && self.view == View::Notes
+            && (!self.gv_form_open() || self.gv_editing_details())
+    }
+
     fn has_banner_notices(&self) -> bool {
-        let notes = self.on_page && self.view == View::Notes && self.form.is_none();
-        let selected = self
-            .selected
-            .and_then(|id| self.notes.iter().find(|note| note.id == id));
+        let notes = self.notebook_visible();
+        let selected = self.gv_selected_note();
         (notes && self.other_recording_shown())
             || (notes
                 && self.notice_arrived()
@@ -2852,7 +2864,7 @@ impl Sessions {
         self.check_saved_recordings();
     }
 
-    // Leaving a tab can dismiss the footer before the rail's word expires.
+    // Changing tools can dismiss the footer before the rail's word expires.
     // Both still end with their own WAV, whichever session is open.
     fn check_saved_recordings(&mut self) {
         self.saved.disk_changed(|saved| saved.path.exists());
@@ -2894,13 +2906,13 @@ impl Sessions {
             || self.folder.as_ref().is_some_and(|folder| !folder.is_dir())
     }
 
-    /// The plan that assembles a group, on its Plan tab: where the rail's `Group draft` link
+    /// The group editor inside the draft: where the rail's `Group draft` link
     /// takes a group that the plan owns (FF2), so that its Save still links it there.
     pub fn show_group_plan(&mut self) {
         if let Some(session) = self.group_session {
             self.open(session);
             if self.selected == self.group_session && !self.gv_locked() {
-                self.tab = Tab::Plan;
+                self.agenda = Agenda::Open;
             }
         }
     }
@@ -2917,15 +2929,19 @@ impl Sessions {
 
     pub fn select(&mut self, session: Option<Uuid>) {
         self.flush();
-        self.list_only = false;
         // Words that could not be saved stay on screen, with the choice of what to do.
         if self.draft.as_ref().is_some_and(Draft::needs_attention) {
-            self.write_in_note();
+            self.gv_cancel_note_jump();
             return;
         }
         // Already open, so there is nothing to read again.
         if session == self.selected && self.draft.is_some() {
             return;
+        }
+        // Undo and note links can switch drafts while inline details are open.
+        // Keep those fields with their owner, just as when leaving via the list.
+        if self.gv_editing_details() && self.selected != session {
+            self.leave_form();
         }
         // The draft that closes leaves its note's links to its file, saved just now.
         if let Some(path) = self.draft.as_ref().map(|draft| draft.path.clone()) {
@@ -2942,6 +2958,7 @@ impl Sessions {
                 self.other_scenes.insert(id, words.to_owned());
             }
             self.scenes = plan::Scenes::default();
+            self.agenda = Agenda::Closed;
             self.resume_scene(session);
             self.end_plan_mark(kept::PlanKind::SceneAdded);
             self.end_plan_mark(kept::PlanKind::SceneRemoved);
@@ -2953,7 +2970,7 @@ impl Sessions {
             self.rewards.park(id, draft);
         }
         self.selected = session;
-        self.caret_to_show = None;
+        self.gv_cancel_note_jump();
         self.draft = session
             .and_then(|id| self.notes.iter().find(|note| note.id == id))
             .and_then(|note| self.rewards.open(note).ok())
@@ -3099,29 +3116,111 @@ impl Sessions {
         self.gv_selected_note().is_some()
     }
 
-    /// The wide page leaves the list out: the DM hid it, and a session stands in its place.
-    /// With no session open, the list is the only thing to show, so it shows; the DM's
-    /// choice stays.
-    pub fn gv_list_hides(&self) -> bool {
-        !self.list_open && self.session_open()
+    fn panel_choice(&self) -> Panel {
+        let choice = match self.panel {
+            PanelState::Auto => Panel::Compare,
+            PanelState::Open(panel) | PanelState::Closed(panel) => panel,
+        };
+        if choice == Panel::Compare && self.notes.len() < 2 {
+            Panel::Outline
+        } else {
+            choice
+        }
     }
 
-    /// The header offers the list's toggle: the notes view of a wide page, with a session open
-    /// and the folder there. `wide` is the page's width test (`TWO_COLUMNS_FROM`).
-    pub fn gv_offers_list_toggle(&self, wide: bool) -> bool {
-        wide && self.view == View::Notes
-            && self.session_open()
-            && self.folder.as_ref().is_some_and(|folder| folder.is_dir())
+    /// Opening Lookup or narrowing the window must never close a panel in use.
+    pub fn gv_init_panel(&mut self, compare: bool) {
+        if self.panel == PanelState::Auto && self.notes.len() > 1 {
+            self.panel = if compare {
+                PanelState::Open(Panel::Compare)
+            } else {
+                PanelState::Closed(Panel::Compare)
+            };
+        }
     }
 
-    /// `Ctrl+\`: hide or show the session list, where the header offers its toggle. The width
-    /// test is the last drawn page's. Returns whether the key does something here.
+    /// Without a selection the list takes over, without changing the DM's choice.
+    pub fn gv_left_panel(&self) -> (Panel, bool) {
+        if !self.session_open() {
+            return (Panel::List, true);
+        }
+        (
+            self.panel_choice(),
+            matches!(self.panel, PanelState::Open(_)),
+        )
+    }
+
+    /// Only a change of tool ends the previous tool's messages. Closing and
+    /// reopening the panel leaves the result available.
+    pub fn gv_choose_panel(&mut self, panel: Panel) {
+        let previous = self.panel_choice();
+        if previous != panel {
+            if previous == Panel::Recordings || panel == Panel::Recordings {
+                self.clear_notice();
+            }
+            self.clear_success();
+        }
+        self.panel = PanelState::Open(panel);
+    }
+
+    pub fn agenda_open(&self) -> bool {
+        self.agenda != Agenda::Closed && self.panel_available()
+    }
+
+    pub fn toggle_agenda(&mut self) {
+        self.agenda = match self.agenda {
+            Agenda::Closed => Agenda::FocusAdd,
+            Agenda::FocusAdd | Agenda::Open => Agenda::Closed,
+        };
+    }
+
+    pub fn gv_hide_panel(&mut self) {
+        self.panel = PanelState::Closed(self.panel_choice());
+    }
+
+    pub fn gv_toggle_panel(&mut self) {
+        let (panel, open) = self.gv_left_panel();
+        if open {
+            self.gv_hide_panel();
+        } else {
+            self.gv_choose_panel(panel);
+        }
+    }
+
+    /// Only an explicit choice of the list goes into the saved window settings.
+    pub fn list_open(&self) -> bool {
+        self.panel == PanelState::Open(Panel::List)
+    }
+
+    pub fn restore_list(&mut self, open: bool) {
+        self.panel = if open {
+            PanelState::Open(Panel::List)
+        } else {
+            PanelState::Auto
+        };
+    }
+
+    pub fn panel_available(&self) -> bool {
+        !self.gv_locked() && self.list_toggle_key()
+    }
+
+    /// A failed save still shows its mark in the list. The rows cannot switch
+    /// notes until the draft is safe.
     pub fn list_toggle_key(&self) -> bool {
-        self.gv_offers_list_toggle(self.list_beside)
+        self.view == View::Notes
+            && !self.gv_form_open()
+            && !self.gv_conflict()
+            && self.session_open()
+            && self.folder.is_some()
+            && !self.folder_missing()
     }
 
     pub fn toggle_list(&mut self) {
-        self.list_open = !self.list_open;
+        if self.list_open() {
+            self.gv_hide_panel();
+        } else {
+            self.gv_choose_panel(Panel::List);
+        }
     }
 
     /// Explicit play confirms the destination without changing the saved date.
@@ -3362,7 +3461,7 @@ impl Sessions {
             })
         {
             self.open(session);
-            self.tab = Tab::Recordings;
+            self.panel = PanelState::Open(Panel::Recordings);
         }
     }
 
@@ -4115,7 +4214,7 @@ impl Sessions {
                 others.insert(id, words);
                 if self.gv_note_of(id).is_some() {
                     self.select(Some(id));
-                    self.tab = Tab::Plan;
+                    self.agenda = Agenda::Open;
                 }
             }
             self.other_scenes = others;
@@ -4178,7 +4277,7 @@ impl Sessions {
             self.select(Some(id));
             let draft = Draft::from_core(file).in_campaign(self.campaign_root().as_deref());
             if draft.needs_attention() {
-                self.write_in_note();
+                self.gv_cancel_note_jump();
             }
             self.draft = Some(draft);
         }
@@ -4357,7 +4456,7 @@ impl Sessions {
     }
 
     /// Show the first session item in the close prompt, also at widths where the list
-    /// or a tab would otherwise hide the edit.
+    /// or another tool would otherwise hide the edit.
     pub fn keep_editing(&mut self, item: CloseWork) {
         match item {
             CloseWork::NewTemplate | CloseWork::Template => {
@@ -4371,7 +4470,6 @@ impl Sessions {
             }
             CloseWork::Form | CloseWork::Scene | CloseWork::Note => {
                 self.view = View::Notes;
-                self.list_only = false;
                 if matches!(item, CloseWork::Form) {
                     if self.unsent_forms().session.is_none()
                         && let Some(form) = self.other_forms.pop()
@@ -4381,7 +4479,7 @@ impl Sessions {
                         }
                         self.form = Some(form);
                     }
-                    self.focus_form_title = true;
+                    self.focus_form = Some(gpui_facade::FormField::Title);
                 } else {
                     if self.unsent_forms().session.is_none() {
                         self.form = None;
@@ -4396,10 +4494,10 @@ impl Sessions {
                         {
                             self.select(Some(id));
                         }
-                        self.tab = Tab::Plan;
+                        self.agenda = Agenda::Open;
                         self.scenes.focus_now = true;
                     } else {
-                        self.write_in_note();
+                        self.gv_cancel_note_jump();
                         self.refocus_note = true;
                     }
                 }
@@ -4851,8 +4949,7 @@ impl Sessions {
     /// the DM screen's). A form open already is the DM's work: it is shown as it is, never
     /// replaced by a blank one.
     pub fn gv_open_form(&mut self) {
-        self.list_only = false;
-        self.focus_form_title = true;
+        self.focus_form = Some(gpui_facade::FormField::Title);
         if self.resume_form(None) {
             return;
         }
@@ -4893,7 +4990,7 @@ impl Sessions {
         );
     }
 
-    /// The form's Create (or Save details): made when nothing blocks it, else the form stays
+    /// The form's Create (or Save): made when nothing blocks it, else the form stays
     /// with its reason or its fault. Returns the form that stays open. Both UIs call it.
     fn press_create(&mut self, mut form: Form) -> Option<Form> {
         // A press reads the templates as the folder holds them now: one changed or removed
@@ -4914,10 +5011,9 @@ impl Sessions {
                 self.select(Some(id));
                 if form.editing.is_none() {
                     self.say_where_the_run_stays(id);
-                }
-                self.write_in_note();
-                if form.editing.is_none() {
                     if self.selected == Some(id) {
+                        self.panel = PanelState::Auto;
+                        self.gv_cancel_note_jump();
                         self.focus_notes = self
                             .draft
                             .as_ref()
@@ -4933,7 +5029,7 @@ impl Sessions {
             Err(error) => {
                 form.error = Some(error);
                 // The act failed and the form stays: the keyboard goes back to it.
-                self.focus_form_title = true;
+                self.focus_form = Some(gpui_facade::FormField::Title);
                 Some(form)
             }
         }
@@ -5179,7 +5275,7 @@ impl Sessions {
     }
 
     pub fn return_focus_to_note(&mut self) {
-        let in_page_editor = self.on_page && self.tab != Tab::Recordings && self.note_had_focus;
+        let in_page_editor = self.on_page && self.note_had_focus;
         self.refocus_note = self.notes_open || in_page_editor;
     }
 
@@ -5187,7 +5283,7 @@ impl Sessions {
     /// events go to, because that is the one being played. The caret starts on a fresh line.
     pub fn toggle_notes(&mut self, on_this_page: bool) {
         // The DM asks for the notes: a rewards jump for the page's note gives way.
-        self.caret_to_show = None;
+        self.gv_cancel_note_jump();
         // A form open here holds typed words, and it comes first.
         if on_this_page && self.form.is_some() {
             return;
@@ -5210,14 +5306,13 @@ impl Sessions {
             self.focus_notes = Some(NoteLine::Play);
             if on_this_page {
                 self.view = View::Notes;
-                self.write_in_note();
             }
         }
     }
 
     /// Back after Lookup, with the caret where it was, on the session being played.
     pub fn notes_come_back(&mut self) {
-        self.caret_to_show = None;
+        self.gv_cancel_note_jump();
         if self.selected.is_some() && self.current() == self.selected {
             self.notes_open = true;
             self.refocus_note = true;
@@ -5264,12 +5359,6 @@ impl Sessions {
             SessionAct::NewSession => self.start_new_session(),
             _ => {}
         }
-    }
-
-    /// Show the note, ready for words.
-    fn write_in_note(&mut self) {
-        self.tab = Tab::Note;
-        self.caret_to_show = None;
     }
 
     /// A run closed, so what was read of any fight may be out of date.
@@ -5644,9 +5733,7 @@ impl Sessions {
         }
         self.kept_lines(frame, book, &mut messages);
         let today = self.today();
-        let writing = self.tab != Tab::Recordings;
-        if writing
-            && !self.confirm_record
+        if !self.confirm_record
             && self.gv_list_playing() == self.selected
             && let Some(words) = self.dated_before_today(note, &today)
         {
@@ -5696,7 +5783,7 @@ impl Sessions {
         messages
     }
 
-    /// Recordings shows the book's result only for the original session and open tab.
+    /// Recordings shows the book's result only for the original session and active tool.
     fn marker_result<'a>(
         &self,
         book: &'a Book,
@@ -5941,21 +6028,19 @@ impl Sessions {
         }
     }
 
-    /// `Delete session…` in Session details. With nothing that points at the session, its note
+    /// `Delete session` in the header menu. With nothing that points at the session, its note
     /// goes to the Trash at once, with `Undo delete`; else, or where its disk has no Trash (a
     /// delete for good), the dialog asks first (`delete_ask`). Its Timeline events, its fights'
     /// runs and its recordings are never deleted with it: they keep the session's id, so its
     /// Undo links them again.
     pub fn press_delete_session(&mut self, book: &Book) {
-        let Some(id) = self
-            .form
-            .as_ref()
-            .and_then(|form| form.editing.as_ref())
-            .map(|note| note.id)
-        else {
+        let Some(id) = self.selected else {
             return;
         };
-        let Some(note) = self.notes.iter().find(|note| note.id == id) else {
+        if self.form.is_some() || self.gv_locked() {
+            return;
+        }
+        let Some(note) = self.gv_selected_note() else {
             return;
         };
         let Some(folder) = &self.folder else {
@@ -6026,19 +6111,19 @@ impl Sessions {
     /// each to the Trash (or for good, as the ask said) only while it holds the words of the
     /// read that listed it (the open draft's baseline for its own file). Words not saved are
     /// saved first; a draft that cannot save, an open fight of the session, or its recording
-    /// or processing stop the delete, with the reason in the form. A file that stays (it
+    /// or processing stop the delete, with the reason in the footer. A file that stays (it
     /// changed, or the system refused) stops the rest; the files that went keep their Undo.
     fn delete_session(&mut self, book: &Book, ask: &DeleteAsk) {
         let id = ask.id;
+        if self.selected != Some(id) || self.form.is_some() {
+            return;
+        }
         let Some(note) = self.notes.iter().find(|note| note.id == id).cloned() else {
             return;
         };
         let label = note.label();
-        let refuse = |sessions: &mut Self, words: String| {
-            if let Some(form) = &mut sessions.form {
-                form.error = Some(words);
-            }
-        };
+        let refuse =
+            |sessions: &mut Self, words: String| sessions.say(Tone::Error, words, Some(id));
         if let Some(words) = self.delete_blocked(book, id) {
             refuse(self, words.to_owned());
             return;
@@ -6117,7 +6202,6 @@ impl Sessions {
         if open {
             self.draft = None;
         }
-        self.form = None;
         if !trashed.is_empty() {
             self.deleted_sessions.record(kept::DeletedSession {
                 session: self.of_session(Some(id)),
@@ -8135,8 +8219,8 @@ mod tests {
         }
     }
 
-    /// The DM's hidden list leaves the wide page only while a session stands in its place, and
-    /// the header offers the toggle only where it does something. The choice outlives both.
+    /// The list is the fallback when no note is open. Showing it then must keep the
+    /// panel choice and visibility the DM made while working on a note.
     #[test]
     fn a_hidden_list_stays_out_only_while_a_session_is_open() {
         let dir = tempfile::tempdir().unwrap();
@@ -8154,45 +8238,53 @@ mod tests {
             selected: Some(note.id),
             ..Sessions::default()
         };
-        assert!(sessions.gv_list_hides(), "the list opens on demand");
-        sessions.toggle_list();
-        assert!(!sessions.gv_list_hides());
-        assert!(sessions.gv_offers_list_toggle(true));
+        assert_eq!(sessions.gv_left_panel(), (Panel::Outline, false));
+        // Sync can remove the comparison after it was explicitly selected.
+        sessions.gv_choose_panel(Panel::Compare);
+        assert_eq!(sessions.gv_left_panel(), (Panel::Outline, true));
         assert!(
-            !sessions.gv_offers_list_toggle(false),
-            "a narrow page has its own back link"
+            sessions.list_toggle_key(),
+            "the shortcut works at any width"
         );
         sessions.toggle_list();
-        assert!(sessions.gv_list_hides());
+        assert_eq!(sessions.gv_left_panel(), (Panel::List, true));
+        assert!(sessions.list_open());
+        sessions.toggle_list();
+        assert_eq!(sessions.gv_left_panel(), (Panel::List, false));
+        assert!(!sessions.list_open());
+        sessions.gv_toggle_panel();
+        assert!(sessions.list_open());
+        sessions.toggle_agenda();
+        assert!(sessions.agenda_open());
+        assert!(sessions.list_open(), "expanding the draft keeps the list");
+        sessions.gv_choose_panel(Panel::Outline);
+        assert_eq!(sessions.gv_left_panel(), (Panel::Outline, true));
+        assert!(!sessions.list_open());
+        sessions.gv_toggle_panel();
+        assert_eq!(sessions.gv_left_panel(), (Panel::Outline, false));
         // No session open: the list is all there is to show, and the choice stays.
         for (case, selected) in [
             ("none chosen", None),
             ("its file went", Some(Uuid::new_v4())),
         ] {
             sessions.selected = selected;
-            assert!(!sessions.gv_list_hides(), "{case}");
-            assert!(!sessions.gv_offers_list_toggle(true), "{case}");
-            assert!(!sessions.list_open, "{case}");
+            assert_eq!(sessions.gv_left_panel(), (Panel::List, true), "{case}");
+            assert!(!sessions.list_toggle_key(), "{case}");
+            assert!(!sessions.list_open(), "{case}");
         }
         sessions.selected = Some(note.id);
-        assert!(
-            sessions.gv_list_hides(),
-            "the session open again: the list stays hidden"
-        );
+        assert_eq!(sessions.gv_left_panel(), (Panel::Outline, false));
         sessions.view = View::Templates;
-        assert!(
-            !sessions.gv_offers_list_toggle(true),
-            "Templates has its own list"
-        );
+        assert!(!sessions.list_toggle_key(), "Templates has its own list");
         sessions.view = View::Notes;
         sessions.folder = Some(dir.path().join("gone"));
         assert!(
-            !sessions.gv_offers_list_toggle(true),
+            !sessions.list_toggle_key(),
             "a missing folder shows its fault alone"
         );
         sessions.folder = Some(dir.path().to_path_buf());
         sessions.toggle_list();
-        assert!(!sessions.gv_list_hides());
+        assert_eq!(sessions.gv_left_panel(), (Panel::List, true));
     }
 
     fn two_campaigns_with_sessions(
@@ -8380,8 +8472,13 @@ mod tests {
         sessions.poll(&ctx, Some(&a), &mut book);
         sessions.recover(&mut drafts);
         sessions.gv_choose(second.id);
+        sessions.gv_choose_panel(Panel::Outline);
         sessions.gv_edit_details();
+        assert!(sessions.gv_editing_details());
+        assert!(sessions.gv_form().unwrap().focus_title);
         sessions.gv_form_create();
+        assert!(!sessions.gv_editing_details());
+        assert_eq!(sessions.gv_left_panel(), (Panel::Outline, true));
         assert!(
             fs::read_to_string(moved)
                 .unwrap()
@@ -8439,6 +8536,7 @@ mod tests {
             Some("Mine".to_owned())
         );
         fs::write(&mine, "Changed outside").unwrap();
+        sessions.restore_list(true);
         sessions.gv_form_create();
         assert!(sessions.form.is_none(), "the session is made");
         sessions.recover(&mut drafts);
@@ -8458,7 +8556,16 @@ mod tests {
             .gv_take_focus()
             .expect("the custom template's prose");
         assert_eq!((line.at, line.before, line.then), (0, "", ""));
-        assert_eq!(sessions.gv_tab(), 1, "a new session opens on the note");
+        sessions.gv_init_panel(false);
+        assert_eq!(sessions.gv_left_panel(), (Panel::Compare, false));
+        sessions.restore_list(false);
+        sessions.gv_init_panel(true);
+        sessions.gv_init_panel(false);
+        assert_eq!(sessions.gv_left_panel(), (Panel::Compare, true));
+        sessions.gv_toggle_panel();
+        assert_eq!(sessions.gv_left_panel(), (Panel::Compare, false));
+        sessions.gv_toggle_panel();
+        assert_eq!(sessions.gv_left_panel(), (Panel::Compare, true));
         // The next New session starts at the template the last one used.
         sessions.gv_open_form();
         assert_eq!(

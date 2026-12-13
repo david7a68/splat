@@ -45,7 +45,7 @@ fn session_notes_timeline_steps() {
     // `Processed` on every page.
     shell.update_and_notify(|root| root.app.sessions.simulate_job_finished());
     shell.click_through(&[
-        "id:session-tabs-Plan",
+        "Scenes and events",
         "Long rest",
         "id:plan-add-more-button",
         "Travel",
@@ -189,9 +189,9 @@ fn session_notes_timeline_steps() {
     );
 
     // Choosing a dated session for play does not rewrite its note.
-    shell.click_through(&["id:nav-Session", "Details"]);
+    shell.click_through(&["id:nav-Session", "Edit date"]);
     shell.replace_in("Date", "2020-01-01");
-    shell.click("Save details");
+    shell.click("Save changes");
     let path = crate::gui::pages::sessions::tests::session_file(&mut shell);
     let before = fs::read(&path).unwrap();
     shell.click_through(&["id:nav-Timeline", "Play this one"]);

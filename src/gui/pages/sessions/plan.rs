@@ -53,6 +53,7 @@ type DetailsProbe<'a> = (&'a Rc<RefCell<Probes>>, usize);
 #[derive(Clone, Default, PartialEq)]
 struct Probe {
     pane: Option<Pixels>,
+    content: Option<Pixels>,
     header: Option<Pixels>,
     width: Option<Pixels>,
     rows: Vec<Option<(RowKind, Pixels)>>,
@@ -108,11 +109,7 @@ fn probe(
 /// it: a tall open row (a journey's checks) is not brought to the plan's top after each act on it.
 /// The details' height comes from this frame's probe, which the row wrote before this box, its
 /// later sibling, is laid out.
-fn reveal_head(
-    probes: &Rc<RefCell<Probes>>,
-    at: usize,
-    align: kit::reveal::Align,
-) -> impl IntoElement {
+fn reveal_head(probes: &Rc<RefCell<Probes>>, at: usize, opening: bool) -> impl IntoElement {
     let probes = probes.clone();
     kit::on_prepaint(move |bounds, window, cx| {
         let details = probes
@@ -122,14 +119,21 @@ fn reveal_head(
             .get(at)
             .copied()
             .unwrap_or_default();
+        // When opening an event, show its first field with its title.
+        // Leave the Add strip in place when both are already visible.
+        let preview = if opening {
+            details.min(Density::Scan.control() * 2.)
+        } else {
+            px(0.)
+        };
         let head = gpui::Bounds::new(
             bounds.origin,
             gpui::size(
                 bounds.size.width,
-                (bounds.size.height - details).max(px(0.0)),
+                (bounds.size.height - details + preview).max(px(0.0)),
             ),
         );
-        kit::reveal::ask(head, align, window, cx);
+        kit::reveal::ask(head, kit::reveal::Align::Least, window, cx);
     })
 }
 
@@ -207,40 +211,21 @@ fn on(
     })
 }
 
-/// The plan pane. `page_footer`: the plan is all the pane shows (the narrow Plan tab), so its
-/// footer holds the page's messages too.
+/// The expanded scenes and events section above the draft.
 pub(super) fn render(
     root: &mut SplatRoot,
-    page_footer: bool,
     carry: bool,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> Div {
     let index = root.app.lookup.index();
     let editing_group = root
         .app
         .sessions
         .gv_editing_group_here(root.app.encounters.group_open_in_plan());
     if editing_group {
-        // The group being assembled takes the pane: the group editor, and on
-        // the narrow Plan tab the page's messages keep their footer under it.
-        let lines = if page_footer {
-            with_plan(root, |sessions, settings, book, plan| {
-                sessions.gv_session_footer(settings, book, plan)
-            })
-            .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        let footer = footer::lines(
-            "plan-footer",
-            &plan_scope(),
-            lines,
-            super::session::on_session_press(),
-            cx,
-        );
         let editor = crate::gui::pages::encounters::render_group_in_plan(root, window, cx);
-        return pane(editor, footer, None);
+        return div().child(pane(editor, Vec::new(), None));
     }
     // The last frame's measures feed this frame's fold.
     let probes = root.pages.sessions.plan.probes.clone();
@@ -261,7 +246,7 @@ pub(super) fn render(
     let Some(mut view) = with_plan(root, |sessions, _, book, plan| {
         sessions.gv_plan(book, plan, index.as_deref())
     }) else {
-        return div().into_any_element();
+        return div();
     };
     // Each moving row's menu button keyboard, by the row: kept from frame to frame, so a row
     // that moved keeps it at its new place; the row a move or its Undo moved takes it now.
@@ -293,8 +278,8 @@ pub(super) fn render(
     }
     let mut lines = rest_lines(root);
     lines.extend(
-        with_plan(root, |sessions, settings, book, plan| {
-            sessions.gv_plan_footer(settings, book, plan, index.as_deref(), page_footer)
+        with_plan(root, |sessions, _, book, plan| {
+            sessions.gv_plan_footer(book, plan, index.as_deref())
         })
         .unwrap_or_default(),
     );
@@ -338,6 +323,14 @@ pub(super) fn render(
         ),
         add_menu(root, AddMenu::GROUP, &view, None, icons, window, cx),
     ];
+    // A short list only takes the space it needs. Give a changed list,
+    // a folded list or a form the whole viewport to lay out and reveal rows.
+    let compact = footer.is_empty()
+        && !view.folded
+        && !last.folded
+        && view.rows.len() == last.rows.len()
+        && view.scene_field.is_none()
+        && !root.app.sessions.gv_event_open();
     let body = body(
         view,
         (orders, focus),
@@ -356,7 +349,11 @@ pub(super) fn render(
         window,
         cx,
     );
-    pane(body, footer, Some(&probes))
+    let mut section = div().child(pane(body, footer, Some(&probes)));
+    if compact && let Some(height) = last.content {
+        section = section.max_h(height + S);
+    }
+    section
 }
 
 /// The Undo scope of the plan's pane (`kit::undo_key`).
@@ -420,7 +417,7 @@ fn body(
     let mut rows: Vec<AnyElement> = Vec::new();
     let any = !view.rows.is_empty();
     // The reveal after an add or an act: the row after its target, or the target when it is
-    // the last (`Reveal`); and an event row just opened, at the plan's top.
+    // the last (`Reveal`); and the start of an event just opened.
     let count = view.rows.len();
     let target = view.reveal.as_ref().and_then(|target| {
         view.rows
@@ -429,7 +426,7 @@ fn body(
             .map(|at| (at + 1).min(count - 1))
     });
     for (at, row) in view.rows.into_iter().enumerate() {
-        let (kind, top) = match &row {
+        let (kind, opening) = match &row {
             PlanRow::Scene(_) => (RowKind::Scene, false),
             PlanRow::Fight(fight) if fight.position == 0 => (RowKind::NextFight, false),
             PlanRow::Event(event) => (
@@ -482,19 +479,15 @@ fn body(
                 *row = Some((kind, bounds.size.height));
             }
         });
-        let align = if top {
-            Some(kit::reveal::Align::Top)
-        } else {
-            (target == Some(at)).then_some(kit::reveal::Align::Least)
-        };
-        rows.push(match align {
-            Some(align) => div()
+        rows.push(if opening || target == Some(at) {
+            div()
                 .relative()
                 .w_full()
                 .child(element)
-                .child(reveal_head(probes, at, align))
-                .into_any_element(),
-            None => element,
+                .child(reveal_head(probes, at, opening))
+                .into_any_element()
+        } else {
+            element
         });
     }
     let empty = (!any).then(|| {
@@ -531,7 +524,11 @@ fn body(
             .child(header)
             .child(rows)
             .children(empty)
-            .children(scene),
+            .children(scene)
+            .relative()
+            .child(probe(probes, |probe, bounds| {
+                probe.content = Some(bounds.size.height)
+            })),
     )
     .into_any_element()
 }

@@ -5,7 +5,7 @@ use crate::gui::{SplatRoot, icons, kit, theme::S};
 use crate::sessions::page::gpui_facade::{Comparison, Titles};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
-    Styled, div, prelude::FluentBuilder,
+    Styled, div,
 };
 use std::{collections::HashMap, ops::Range};
 use uuid::Uuid;
@@ -121,7 +121,7 @@ impl kit::PickerSource<SplatRoot> for Choices {
                     });
                 Some(kit::PickerRow {
                     key: note.id,
-                    words: note.label().into(),
+                    words: super::header::label(note).into(),
                     detail,
                 })
             })
@@ -172,6 +172,10 @@ fn page(root: &mut SplatRoot) -> Option<Page> {
     })
 }
 
+pub(super) fn showing(root: &mut SplatRoot, id: Uuid) -> bool {
+    page(root).is_some_and(|page| root.app.sessions.gv_notes()[page.place].id == id)
+}
+
 pub(super) fn step(root: &mut SplatRoot, older: bool) {
     if let Some(page) = page(root)
         && let Some(id) = if older { page.older } else { page.newer }
@@ -180,11 +184,7 @@ pub(super) fn step(root: &mut SplatRoot, older: bool) {
     }
 }
 
-pub(super) fn render(
-    root: &mut SplatRoot,
-    beside: bool,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let Some(Page {
         owner,
         place,
@@ -198,7 +198,7 @@ pub(super) fn render(
     let sessions = &root.app.sessions;
     let note = &sessions.gv_notes()[place];
     let title = kit::Picker::new("comparison-session", "Comparison session", source, cx)
-        .chosen(note.label(), Some(note.id))
+        .chosen(super::header::label(note), Some(note.id))
         .search_name("Find a session to compare")
         .on_pick(move |root, pick, _, _| {
             if let kit::Pick::Row(id) = pick {
@@ -206,9 +206,9 @@ pub(super) fn render(
             }
             kit::Answer::Took
         });
-    let header = kit::h_flex()
+    let navigation = kit::h_flex()
         .gap(S)
-        .child(div().flex_1().min_w_0().child(title))
+        .flex_none()
         .child(kit::secondary_text("Read only").flex_none())
         .child(
             kit::IconButton::new("comparison-older", icons::PREVIOUS, "Older session")
@@ -219,11 +219,11 @@ pub(super) fn render(
             kit::IconButton::new("comparison-newer", icons::NEXT, "Newer session")
                 .disabled(newer.is_none())
                 .on_click(kit::clicked(cx, |root| step(root, false))),
-        )
-        .child(
-            kit::IconButton::new("last-close", icons::CLOSE, "Close previous session")
-                .on_click(kit::clicked(cx, super::session::close_previous)),
         );
+    let header = kit::wrapping_row()
+        .gap_x(S)
+        .child(div().flex_1().min_w(super::LIST_MIN - S).child(title))
+        .child(navigation);
     let state = &mut root.pages.sessions.comparison;
     let scroll = state.scrolls.entry((owner.0, note.id)).or_default().clone();
     let body = match sessions.gv_compare(note, &mut state.body) {
@@ -237,7 +237,7 @@ pub(super) fn render(
                 text,
             )
             .read_note()
-            .when(beside, kit::markdown::Markdown::full_width)
+            .full_width()
             .document(file)
             .jump_in(&scroll)
             .on_note(kit::on_edit(cx, |root, to| {

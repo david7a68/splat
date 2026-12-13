@@ -80,6 +80,11 @@ struct Line {
 }
 
 impl KeyList {
+    /// A full set of rows needs room for the list's focus ring on both edges.
+    pub fn height_for_rows(height: Pixels, rows: usize) -> Pixels {
+        height * rows as f32 + FOCUS_WIDTH * 2.0
+    }
+
     /// Give long runs of related objects two equal columns. Rebuild the mapping only
     /// when the caller's index changes or the list crosses the width threshold.
     pub fn two_columns(
@@ -302,7 +307,7 @@ impl KeyList {
             .capture_key_down(handler)
             .child(uniform_column(id, &self.scroll, count, rows));
         let list = match page {
-            Some((height, rows)) => list.h(height * count.min(rows) as f32 + FOCUS_WIDTH * 2.0),
+            Some((height, rows)) => list.h(Self::height_for_rows(height, count.min(rows))),
             None => list.size_full(),
         };
         let ring = if show_ring {

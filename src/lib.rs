@@ -565,7 +565,7 @@ impl Splat {
             .cloned()
             .unwrap_or_default();
         self.sessions.party_bar = saved.party_bar;
-        self.sessions.list_open = saved.session_list_open;
+        self.sessions.restore_list(saved.session_list_open);
         self.screen_kept = saved.dm_screen.clone();
         // With no page kept (a first launch), the app opens on Encounters, which with no
         // campaign is the no-campaign state and its Add campaign.
@@ -596,7 +596,7 @@ impl Splat {
             column_widths,
             touchpad_speed: self.touchpad_speed,
             party_bar: self.sessions.party_bar,
-            session_list_open: self.sessions.list_open,
+            session_list_open: self.sessions.list_open(),
             dm_screen: self.screen_kept.clone(),
             // Each window's place is its root's (`SplatRoot::follow_window`).
             windows: Default::default(),

@@ -20,8 +20,8 @@ fn row_height() -> Pixels {
 }
 
 /// The list's keys (`kit::Keys`): a row opens its session as a press does, except while the
-/// open note's unsaved words wait for a choice. A session has no row command (its delete is in
-/// Session details), so a row opens no menu.
+/// open note's unsaved words wait for a choice. A session has no row command (Delete is in
+/// the header menu), so a row opens no menu.
 fn keys(
     root: &mut SplatRoot,
     model: &std::rc::Rc<crate::sessions::page::gpui_facade::ListModel>,
@@ -47,11 +47,8 @@ fn keys(
         10,
         |root: &mut SplatRoot| &mut root.pages.sessions.list_keys,
         move |root: &mut SplatRoot, row, _, cx| {
-            if root.app.sessions.gv_locked() {
-                return;
-            }
             if let Some(id) = root.app.sessions.gv_list_id(&acted, row) {
-                root.app.sessions.gv_choose(id);
+                super::choose_draft(root, id);
             }
             cx.notify();
         },
@@ -118,6 +115,7 @@ fn search(
 /// One row of the list.
 fn row(
     row: crate::sessions::page::gpui_facade::ListRow,
+    title: String,
     (keys, at): (&kit::Keys<SplatRoot>, usize),
     locked: bool,
     playing: bool,
@@ -173,7 +171,7 @@ fn row(
         .flex_1()
         .min_w_0()
         .py(M / 2.0)
-        .child(kit::text::one_line(title_ty, c.text, row.title.clone()))
+        .child(kit::text::one_line(title_ty, c.text, title))
         .child(detail);
     let mut item = kit::Row::new(
         ElementId::Name(SharedString::from(format!("session-row-{id}"))),
@@ -250,7 +248,9 @@ pub(super) fn render(
                             } else {
                                 root.app.sessions.gv_list_row(&rows_model, at, current)
                             }?;
-                            Some(row(shown, (&row_keys, at), locked, playing, cx))
+                            let title =
+                                super::header::label(root.app.sessions.gv_note_of(shown.id)?);
+                            Some(row(shown, title, (&row_keys, at), locked, playing, cx))
                         })
                         .collect::<Vec<_>>()
                 },

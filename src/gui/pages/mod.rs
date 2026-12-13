@@ -62,7 +62,7 @@ pub(crate) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     lookup::init(root, window, cx);
     reader::init(root, window, cx);
     run::init(root, window, cx);
-    sessions::init(root, window, cx);
+    sessions::init(root, cx);
     world::init(root, window, cx);
 }
 
@@ -74,7 +74,7 @@ pub(crate) fn poll(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
     party::poll(root, window, cx);
     run::poll(root, window, cx);
     screen::poll(root, window, cx);
-    sessions::poll(root, window, cx);
+    sessions::poll(root);
     settings::poll(root, window, cx);
     timeline::poll(root, window, cx);
     root.follow_creation_undo();

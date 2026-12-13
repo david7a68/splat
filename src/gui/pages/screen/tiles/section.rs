@@ -25,11 +25,10 @@
 //! - **Keys.** Enter on the tile acts on its state (`Add the heading`, `Write here`); Ctrl+J
 //!   gives the keyboard to the first section tile on this session's note (`take_keyboard`);
 //!   Ctrl+S saves the note of the tile that has the keyboard (`save_key`).
-//! - **This session's note is one more view of it** (`NoteView::Tile`): its edits and steps go
-//!   through the Sessions note's own (`sessions::note_edited`), so the note's `/` menu opens in
-//!   the tile and acts on the one draft. A note of the campaign has no `/` menu (World has none).
+//! - A session tile shares the draft's edits and history. Its `/` menu acts on the same
+//!   draft as the Session page. World notes have no `/` menu.
 use super::super::tile::{Body, Room, Stamped, View};
-use crate::gui::pages::sessions::{NoteView, planner};
+use crate::gui::pages::sessions::planner;
 use crate::gui::theme::Type;
 use crate::gui::{SplatRoot, kit, theme};
 use crate::screen::{Section, TabKey, Target, Tile, TileKey};
@@ -67,27 +66,18 @@ impl NoteDraft {
         self.words(root).map(|(snapshot, _)| snapshot)
     }
 
-    /// The DM's edit in tile `key`, from words of revision `base`, and the draft after it. This
+    /// The DM's edit in this tile, from words of revision `base`, and the draft after it. This
     /// session's note takes it as the Sessions note takes every view's edit, `/` menu and all.
     fn edited(
         self,
         root: &mut SplatRoot,
-        key: &TabKey,
         base: BodyRevision,
         edit: Edit,
         cx: &mut Context<SplatRoot>,
     ) -> Option<kit::EditAnswer> {
         match self {
             Self::Session(session) => (root.app.sessions.gv_selected() == Some(session))
-                .then(|| {
-                    crate::gui::pages::sessions::note_edited(
-                        root,
-                        &NoteView::Tile(key.clone()),
-                        edit,
-                        base,
-                        cx,
-                    )
-                })
+                .then(|| crate::gui::pages::sessions::note_edited(root, edit, base, cx))
                 .flatten(),
             Self::World { campaign, id } => {
                 let applied = world_texts(root).edit(
@@ -283,31 +273,6 @@ pub(in crate::gui::pages::screen) fn composing_in(
         .tab_if(key)
         .and_then(|state| state.kind.section.editor.as_ref())
         .is_some_and(|editor| editor.parts().1.composing(window, cx))
-}
-
-/// Tile `key`'s editor of this session's note, while the tile shows it: the note's view
-/// `NoteView::Tile` (tests).
-#[cfg(test)]
-pub(crate) fn session_editor(root: &SplatRoot, key: &TabKey) -> Option<kit::NoteHandle> {
-    let crate::screen::Kind::Section(section) = root.app.screen.tab(key)?.kind() else {
-        return None;
-    };
-    if section.target != Target::ThisSession {
-        return None;
-    }
-    let now = (
-        NoteDraft::Session(root.app.sessions.gv_selected()?),
-        section.heading.clone(),
-    );
-    root.pages
-        .screen
-        .tab_if(key)?
-        .kind
-        .section
-        .editor
-        .as_ref()?
-        .get(&now)
-        .cloned()
 }
 
 /// Tile `key`'s editor of its section's note as it is now, if it has one (tests).
@@ -1247,7 +1212,7 @@ fn editing(
                     .as_ref()
                     .is_some_and(|held| held.key == edits && held.draft == draft);
                 (live || composed_here)
-                    .then(|| draft.edited(root, &edits, base, edit, cx))
+                    .then(|| draft.edited(root, base, edit, cx))
                     .flatten()
             })
             .ok()
