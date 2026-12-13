@@ -2739,6 +2739,11 @@ fn pinned_prose_layout() {
         Seed::World,
         |shell| {
             playing(shell);
+            fs::write(
+                shell.campaign().path.join("Court hours.md"),
+                "# Court hours\n\nThe court opens at dawn.\n",
+            )
+            .unwrap();
             let extra: String = (1..=90)
                 .map(|i| format!("- [ ] Check court record {i}.\n"))
                 .collect();
@@ -2759,7 +2764,8 @@ fn pinned_prose_layout() {
                      - [ ] Find the clerk in [[Verori]].\n- [ ] Get the seal.\n- [ ] Return the writ.\n\n\
                      ## Waiting for\n\nThe court has two weeks to answer. The party needs a way into \
                      the city archive before the next hearing at dawn.\n\n## Reminders\n\n\
-                     - [[Verori]]: Ask the clerk who else has a key to the archive.\n{extra}"
+                     - [[Verori]]: Ask the clerk who else has a key to the archive.\n\n\
+                     ---\n\n![[Court hours]]\n\n{extra}"
                 );
                 fs::write(shell.campaign().path.join(path), words).unwrap();
             }
@@ -2793,6 +2799,11 @@ fn pinned_prose_layout() {
                 let second = at("Get the seal.");
                 let third = at("Return the writ.");
                 let waiting = at("Waiting for");
+                assert_eq!(
+                    at("The court opens at dawn.").size.height,
+                    line,
+                    "{name} keeps the tile’s line height inside an embedded note"
+                );
                 assert_eq!(
                     [
                         intro.top() - rule,

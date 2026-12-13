@@ -3023,7 +3023,11 @@ impl Draw {
                     div()
                         .w_full()
                         .when_some(self.prose_measure, |rule, measure| rule.max_w(measure))
-                        .pb(self.spacing)
+                        .pb(if self.mode == Mode::Tile && !heading {
+                            S
+                        } else {
+                            self.spacing
+                        })
                         .child(self.source_block(
                             at,
                             block,
