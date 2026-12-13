@@ -1988,7 +1988,12 @@ fn shared_inventory_layout() {
             },
             |shell| {
                 let first = if adding {
-                    shell.expect_unclipped("Back to inventory");
+                    let back = shell.expect_unclipped("Back to inventory");
+                    let splitter = shell.expect_unclipped("Resize party members column");
+                    assert!(
+                        back.left() >= splitter.right(),
+                        "Back to inventory must clear the roster splitter"
+                    );
                     shell.expect_unclipped("Search D&D Beyond items");
                     "id:inventory-row-definition-2-1"
                 } else {

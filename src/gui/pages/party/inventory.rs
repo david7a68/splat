@@ -96,10 +96,10 @@ pub(super) fn pane(
     let heading = kit::heading(kit::Heading::Name(title), true);
     let header = if adding {
         kit::v_flex()
+            .items_start()
             .child(
                 Button::quiet("inventory-back", "Back to inventory")
                     .icon(icons::HISTORY_BACK)
-                    .line_start()
                     .on_click(kit::clicked(cx, open)),
             )
             .child(heading)
