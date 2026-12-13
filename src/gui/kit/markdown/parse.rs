@@ -684,11 +684,13 @@ pub struct Sections {
 /// The look of a section's heading, as its readers draw one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SectionLook {
-    /// A plain note's (World, Lookup, a DM screen tile): the title (`kit::heading`), with the
+    /// A plain note's (World, Lookup): the title (`kit::heading`), with the
     /// note's gap `S` above and below it.
     Note,
     /// An entry's: the title over a rule (`kit::ruled_heading`).
     Entry,
+    /// A note pinned to the DM screen. The tile supplies the title and its rule.
+    Pinned,
 }
 
 /// What the words waiting to become a paragraph link to.
@@ -1588,6 +1590,9 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     PREPARES.with(|prepares| prepares.set(prepares.get() + 1));
     let c = colors();
     let dense = inputs.mode == Mode::Dense;
+    let pinned = inputs
+        .sections
+        .is_some_and(|s| s.look == SectionLook::Pinned);
     let row = match inputs.mode {
         Mode::Row { muted } => Some(muted),
         _ => None,
@@ -2137,6 +2142,12 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 let alone = blocks.prepared.blocks.is_empty();
                 let first = at_top && alone;
                 let note = look == SectionLook::Note;
+                // In a tile the heading itself supplies the whole blank line above it.
+                if pinned
+                    && let Some(Block::Paragraph(previous)) = blocks.prepared.blocks.last_mut()
+                {
+                    previous.after = Pixels::ZERO;
+                }
                 // A typed jump lands at the row's top: the gap above the heading is in its view.
                 blocks.push_at(Block::Heading(title.clone()), Some(range.clone()));
                 if note && !alone {
@@ -2353,12 +2364,14 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 lists.pop();
                 target.depth = depth(lists.len());
                 if lists.is_empty() && !dense {
-                    gap_after_listed(&mut blocks.prepared.blocks, M);
+                    gap_after_listed(&mut blocks.prepared.blocks, if pinned { S } else { M });
                 }
             }
             Event::Start(Tag::Item) => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
-                if lists.len() > 1 {
+                if pinned {
+                    gap_after_listed(&mut blocks.prepared.blocks, Pixels::ZERO);
+                } else if lists.len() > 1 {
                     gap_after_listed(&mut blocks.prepared.blocks, XS);
                 }
                 target.span = Some(range.start..range.start);

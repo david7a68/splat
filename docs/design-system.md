@@ -5709,7 +5709,12 @@ each tile fits the other's space. The swap menu explains when a tile needs more 
   A blocked choice keeps the search text, focus and selection. Enter again leaves the same reason
   in view. Move with the arrows or edit the search to choose a different entry. Arrange closes the search.
 - The body is the Reader, read only, with its live parts: dice, roll tables, links. A plain note reads as
-  World reads it, every section with its roll tables. A plain press on a link opens it in Lookup, at
+  World reads it, every section with its roll tables. Pinned plain notes and World entries, including
+  storylines, use `SectionLook::Pinned`. Match editable Section notes with `Prose` at every width and
+  no extra space between list items. Keep the reader measure and start at the tile's own inset.
+  Leave `S` between paragraphs. A `Section` heading takes one blank line (`XL`) above it unless it
+  starts the note, and `XS` below it. The tile title has the only heading rule.
+  A plain press on a link opens it in Lookup, at
   the link's heading when it names one. Ctrl with the press pins it as a new tab here. `Edit in Lookup` in the title line opens the shown entry in Lookup.
 - With no tabs the tile says `No tabs` and offers `Add tab`.
 

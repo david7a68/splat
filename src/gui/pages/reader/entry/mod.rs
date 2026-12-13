@@ -174,6 +174,7 @@ pub struct EntryView {
 enum Layout {
     Reader,
     WideTables,
+    PinnedNote,
     Library,
 }
 
@@ -260,6 +261,12 @@ impl EntryView {
     /// the reader's measure.
     pub fn wide_tables(mut self) -> Self {
         self.layout = Layout::WideTables;
+        self
+    }
+
+    /// The tile starts the note directly below its tabs, with no value rows above it.
+    pub fn pinned_note(mut self) -> Self {
+        self.layout = Layout::PinnedNote;
         self
     }
 
@@ -542,6 +549,11 @@ impl Out<'_> {
     /// (`kit::markdown::push_section`): one placement and one Tab order for all of them.
     pub fn sections(&mut self, text: &SharedString) {
         let at_top = self.items.is_empty();
+        let look = if self.layout == Layout::PinnedNote {
+            kit::markdown::SectionLook::Pinned
+        } else {
+            kit::markdown::SectionLook::Entry
+        };
         let id = self.next_id("sections");
         let markdown = self.document_of(
             kit::Markdown::new(id, text.clone())
@@ -552,7 +564,7 @@ impl Out<'_> {
                         .is_some_and(|entry| entry.kind == "world"),
                     |reader| reader.spelling(Default::default()),
                 )
-                .sections(kit::markdown::SectionLook::Entry, at_top),
+                .sections(look, at_top),
         );
         self.push_prose(markdown);
     }
@@ -766,8 +778,8 @@ impl EntryView {
         };
         // The gap before the prose separates it from what is above. Line warnings need it; an
         // empty value block does not.
-        let lead_gap =
-            !self.empty_value_block || entry.is_some_and(|entry| !entry.flags.is_empty());
+        let lead_gap = (!self.empty_value_block && self.layout != Layout::PinnedNote)
+            || entry.is_some_and(|entry| !entry.flags.is_empty());
         if let Some(entry) = entry
             && !entry.flags.is_empty()
         {

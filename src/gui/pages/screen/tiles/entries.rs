@@ -754,7 +754,7 @@ fn reader(
         .in_tile()
         .into_any_element()
     } else {
-        EntryView::of_item(
+        let view = EntryView::of_item(
             ElementId::Name(format!("screen-{}-entry-{}", tile.element_name(), id).into()),
             index.clone(),
             at,
@@ -763,8 +763,12 @@ fn reader(
         .on_open(move |link, window, cx| open(link, window, cx))
         .on_note(move |note, window, cx| follow(note, window, cx))
         .on_named(move |words, window, cx| bold(words, window, cx))
-        .jump_in(scroll)
-        .wide_tables()
+        .jump_in(scroll);
+        if item.entry.kind == "world" {
+            view.pinned_note()
+        } else {
+            view.wide_tables()
+        }
         .into_any_element()
     };
     div()

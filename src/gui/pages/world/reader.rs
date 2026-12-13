@@ -2053,8 +2053,7 @@ pub(crate) struct NoteSections {
     at: usize,
     scroll: gpui::ScrollHandle,
     links: Links,
-    /// Drawn in a DM screen tile (`in_tile`).
-    tile: bool,
+    look: kit::markdown::SectionLook,
 }
 
 impl NoteSections {
@@ -2072,14 +2071,13 @@ impl NoteSections {
             at,
             scroll: scroll.clone(),
             links,
-            tile: false,
+            look: kit::markdown::SectionLook::Note,
         }
     }
 
-    /// In a DM screen tile: its tables run to the text width, and its headings draw no rule, as
-    /// the tile's title rule is the only rule across it (`Markdown::unruled_headings`).
+    /// Use the same layout as a pinned world entry.
     pub(crate) fn in_tile(mut self) -> Self {
-        self.tile = true;
+        self.look = kit::markdown::SectionLook::Pinned;
         self
     }
 }
@@ -2157,7 +2155,7 @@ impl RenderOnce for NoteSections {
                     find,
                     at_top,
                 },
-            tile,
+            look,
         } = self;
         let Some(item) = index.items.get(at) else {
             return div().into_any_element();
@@ -2182,7 +2180,7 @@ impl RenderOnce for NoteSections {
         let mut markdown = kit::markdown::Markdown::new(id, words)
             .entry(item.entry.name.clone())
             .spelling(Default::default())
-            .sections(kit::markdown::SectionLook::Note, at_top)
+            .sections(look, at_top)
             .heading_folds(folds)
             .document(crate::lookup::NoteFile::of(&item.entry))
             .jump_in(&scroll)
@@ -2191,9 +2189,6 @@ impl RenderOnce for NoteSections {
             })
             .when_some(find.as_ref(), |markdown, find| markdown.find(find))
             .on_note(move |note, window, cx| on_note(note, window, cx));
-        if tile {
-            markdown = markdown.wide_tables().unruled_headings();
-        }
         if let Some(on_named) = on_named {
             markdown = markdown.on_named(move |words, window, cx| on_named(words, window, cx));
         }

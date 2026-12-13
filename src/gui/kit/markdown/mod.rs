@@ -154,7 +154,7 @@ pub struct Markdown {
     id: ElementId,
     source: SharedString,
     mode: Mode,
-    /// The prose type was chosen by the caller (`compact`), not by the width.
+    /// The caller chose the prose type independently of the width.
     chosen: bool,
     /// A Skills row: each link ends an entry and its target covers that entry.
     entries: bool,
@@ -694,6 +694,11 @@ impl Markdown {
     /// above it.
     pub fn sections(mut self, look: SectionLook, at_top: bool) -> Self {
         self.sections = Some(parse::Sections { look, at_top });
+        if look == SectionLook::Pinned {
+            // Match an editable Section even when the tile is narrow.
+            self.chosen = true;
+            self = self.wide_tables().unruled_headings();
+        }
         self
     }
 
@@ -2079,6 +2084,7 @@ impl RenderOnce for Markdown {
             spacing: match mode {
                 Mode::Dense => px(3.0),
                 Mode::Row { .. } => px(0.0),
+                _ if self.sections.is_some_and(|s| s.look == SectionLook::Pinned) => px(0.0),
                 _ => LINE_GAP,
             },
             prose_measure: if self.wide_tables { self.measure } else { None },
@@ -3086,7 +3092,7 @@ impl Draw {
                     fold,
                 } if !hidden => {
                     let heading = match look {
-                        SectionLook::Note => crate::gui::kit::heading(
+                        SectionLook::Note | SectionLook::Pinned => crate::gui::kit::heading(
                             crate::gui::kit::Heading::Section(title),
                             *first || fold.is_some(),
                         ),
