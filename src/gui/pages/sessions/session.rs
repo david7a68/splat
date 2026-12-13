@@ -13,6 +13,10 @@ use gpui::{
 use std::rc::Rc;
 use theme::{Density, L, LIST_MEASURE, READER_MEASURE, S, Type, XS, colors};
 
+/// Keep lines of the previous note easy to scan even on a full 4K screen.
+const COMPARISON_DEFAULT_MAX: Pixels = px(640.);
+const COMPARISON_COLUMN: &str = "session_comparison";
+
 /// What the pane shows, worked out before anything draws.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Shown {
@@ -28,6 +32,40 @@ pub(super) fn on_session_press() -> footer::OnPress {
             sessions.gv_session_press(press, book, plan);
         });
     })
+}
+
+/// The comparison, leading margin and room for the draft. The margin yields to
+/// both columns and stays fixed as the reader is dragged.
+fn comparison_columns(
+    full: Pixels,
+    limit: Pixels,
+    centre: Pixels,
+    draft: Pixels,
+    cx: &gpui::App,
+) -> (Option<kit::EdgeColumn>, Pixels, Pixels) {
+    let target = (full / 3.)
+        .round()
+        .clamp(READER_MEASURE, COMPARISON_DEFAULT_MAX);
+    let preferred = (limit - draft - L).clamp(theme::PANEL_MIN_WIDTH, target);
+    let reader = kit::EdgeColumn::new(
+        COMPARISON_COLUMN,
+        kit::edge::Side::Left,
+        preferred,
+        theme::PANEL_MIN_WIDTH..=theme::PANEL_DRAG_MAX_WIDTH,
+    )
+    .page_keeps(theme::PANEL_MIN_WIDTH + L)
+    .name("comparison");
+    let pad = (centre - preferred - L)
+        .min(limit - theme::PANEL_DRAG_MAX_WIDTH - L - draft)
+        .max(px(0.))
+        .round();
+    // A draft drag can shrink an automatic reader and use the margin.
+    let room = if kit::edge::column_width(COMPARISON_COLUMN, cx).is_some() {
+        limit - reader.width(limit - pad, cx) - L
+    } else {
+        limit - theme::PANEL_MIN_WIDTH - L
+    };
+    (Some(reader), pad, room)
 }
 
 pub(super) fn render(
@@ -93,6 +131,7 @@ pub(super) fn render(
             _ => false,
         };
     let stacked = previous && width < minimum;
+    let pair = previous && !stacked;
     let outline_beside = expanded && width >= super::LIST_WIDTH + L + PLAN_WIDTH;
     let column = super::note::column();
     let left = if plan_visible {
@@ -103,27 +142,24 @@ pub(super) fn render(
         }
     } else if outline_beside {
         (width * 0.28).clamp(super::LIST_WIDTH, PLAN_WIDTH)
-    } else if previous && !stacked {
-        // Give the draft its saved width before widening the reference.
-        (limit - column.width(limit, cx) - L).clamp(theme::PANEL_MIN_WIDTH, READER_MEASURE)
     } else {
         px(0.)
     };
     let offset = if left > px(0.) { left + L } else { px(0.) };
-    let room = width - offset;
-    let frame = column.width(room, cx);
-    let pad = if notebook && !expanded {
-        let centre = (if triple { full } else { width } - natural) / 2.0;
-        (centre - offset)
-            .clamp(px(0.), (limit - offset - frame).max(px(0.)))
-            .round()
+    let centre = (if triple { full } else { width } - natural) / 2.;
+    let (reader, pad, room) = if pair {
+        comparison_columns(full, limit, centre, column.width(limit, cx), cx)
+    } else if notebook && !expanded {
+        let pad = centre
+            .min(limit - column.width(limit, cx))
+            .max(px(0.))
+            .round();
+        (None, pad, width - pad)
     } else {
-        px(0.)
+        (None, px(0.), width - offset)
     };
-    let pair = previous && !stacked;
-    let edge = if pair {
-        frame - gutter
-    } else if notebook || plan_visible {
+    let frame = column.width(room, cx);
+    let edge = if notebook || plan_visible {
         offset + frame - gutter
     } else {
         width
@@ -276,7 +312,6 @@ pub(super) fn render(
 
     // The body, and the footer that holds the page's messages.
     let plan_footer = shown == Shown::Plan && !beside && !conflict;
-    let mut comparison = previous.then(|| comparison::render(root, cx));
     let body = if conflict {
         super::note::render(root, false, window, cx)
     } else if shown == Shown::Recordings {
@@ -285,7 +320,7 @@ pub(super) fn render(
         super::plan::render(root, true, carry, window, cx)
     } else {
         let reference = if stacked {
-            comparison.take()
+            Some(comparison::render(root, false, cx))
         } else if expanded {
             Some(super::planner::outline(root, cx))
         } else if plan_visible {
@@ -294,12 +329,7 @@ pub(super) fn render(
             None
         };
         let note = super::note::render(root, plan_visible, window, cx);
-        let draft = column.render(
-            room - pad,
-            div().size_full().pr(gutter).child(note),
-            window,
-            cx,
-        );
+        let draft = column.render(room, div().size_full().pr(gutter).child(note), window, cx);
         if let Some(reference) = reference {
             if left > px(0.) {
                 kit::flex_row()
@@ -366,7 +396,17 @@ pub(super) fn render(
         .capture_key_down(cx.listener(navigate))
         .pl(pad)
         .gap(L)
-        .children(comparison.map(|reader| div().w(left).flex_none().h_full().child(reader)))
+        .children(reader.map(|column| {
+            column.render(
+                limit - pad,
+                div()
+                    .size_full()
+                    .pr(gutter)
+                    .child(comparison::render(root, true, cx)),
+                window,
+                cx,
+            )
+        }))
         .child(draft);
     scope.column().size_full().child(page).into_any_element()
 }

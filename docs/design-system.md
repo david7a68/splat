@@ -96,7 +96,8 @@ checks every role's font in its order; the design lint finds a font made by hand
 The encounter and group editors fill their panes and keep row actions beside the facts.
 `READER_MEASURE` is 488 px at `Prose`, about 62 characters on average and at most 75 (T6.1). Prose never fills
 a wide window. Every reader starts at the pane’s left edge, including Library; its text keeps
-`READER_MEASURE`. A Markdown table in the Library or World reader is not prose: it takes its natural width,
+`READER_MEASURE`. The [previous session beside a draft](#preparing-a-session) uses its resizable
+column for text. A Markdown table in the Library or World reader is not prose: it takes its natural width,
 past the measure, up to the pane's visible right edge, as a table in a narrow pane already does
 (`markdown_view::with_wide_tables`). Lookup and
 other side readers keep their tables at their own width.
@@ -4103,6 +4104,15 @@ fit, reserve Lookup’s width, including its saved drag, so opening a link keeps
 the draft in place. At intermediate widths the comparison gives way to Lookup.
 On a small page start with the draft alone. The book button opens the comparison
 on request. Stack it above the draft if two readable columns cannot fit.
+
+Beside the draft, the comparison starts at a third of the page width before Lookup
+opens. Keep at least `READER_MEASURE` when space permits. Stop at 640 px so the
+eye can follow a line back to the next one. Give the draft its chosen width first.
+The comparison text wraps to its column. Drag `Resize comparison column` between
+`PANEL_MIN_WIDTH` and `PANEL_DRAG_MAX_WIDTH`, leaving the draft at least
+`PANEL_MIN_WIDTH`. Keep the comparison width separately from the draft width.
+Home or a double-click restores automatic sizing. Above the draft, the comparison
+keeps the usual reading measure and has no vertical splitter.
 
 **Scene outline** uses the reference column or a scroll above the note. **Plan**
 replaces the reference with the plan, or takes the whole body at narrow widths.

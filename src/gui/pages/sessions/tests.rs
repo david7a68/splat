@@ -9860,12 +9860,20 @@ fn storylines_from_a_session_task_and_at_the_table() {
 
 #[test]
 fn notebook_layout() {
+    const CROSSING: &str = "Before dawn, the ferryman found a second set of tracks on the bank. \
+        They led from the water to the locked gate at the foot of the tower. \
+        The watch captain had the only key, but the guards heard a bell inside. \
+        When the party reached the gate, the tracks had vanished and the river had risen \
+        to the first step.";
     let views = crate::gui::harness::layout(
         "session-notebook",
         Seed::Campaign,
         |shell| {
             new_session_on_page(shell, "Watch at the ford");
-            set_note(shell, &long_note("## What happened\n"));
+            set_note(
+                shell,
+                &long_note(&format!("{CROSSING}\n\n## What happened\n")),
+            );
             new_session(shell, "A door in the river");
             set_note(
                 shell,
@@ -9875,21 +9883,53 @@ fn notebook_layout() {
             shell.expect_no_target("Search the sessions", "the list opens on demand");
             shell.expect_no_target("id:plan-add-fight-button", "start in the draft");
             shell.expect_no_target("Session outline", "no fixed outline");
+            let size = shell.size();
+            shell.capture(&format!(
+                "session-notebook__pair__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
             shell.press("ctrl-k");
         },
         |shell| {
             shell.expect_unclipped("Draft session");
             shell.expect_unclipped("Keep Lookup open");
             let draft = shell.expect_unclipped("Note text");
-            if shell.has_target("Comparison session") {
+            let reference = shell.has_target("Comparison session").then(|| {
                 let previous = shell.expect_unclipped("Comparison session");
                 assert!(previous.right() < draft.left());
-            }
-            (draft.size, shell.has_target("Comparison session"))
+                let paragraph = |shell: &mut Shell| {
+                    shell
+                        .text_bounds(|line| line == CROSSING)
+                        .expect("the crossing")
+                        .size
+                };
+                let text = paragraph(shell);
+                let edge = shell.expect_unclipped("Resize comparison column");
+                shell.drag(
+                    edge.center(),
+                    gpui::point(
+                        previous.left() + crate::gui::theme::READER_MEASURE,
+                        edge.center().y,
+                    ),
+                );
+                assert!(
+                    text.height < paragraph(shell).height,
+                    "the wider default saves a line"
+                );
+                (previous.size.width, text.width)
+            });
+            (draft.size, reference)
         },
     );
-    assert!(!views.minimum.1 && !views.narrow.1 && !views.compact.1);
-    assert!(views.desktop.1 && views.tall.1 && views.full_4k.1);
+    assert!(views.minimum.1.is_none() && views.narrow.1.is_none() && views.compact.1.is_none());
+    let desktop = views.desktop.1.expect("comparison at desktop width");
+    let wide = views.full_4k.1.expect("comparison at full width");
+    assert_eq!(views.tall.1, Some(desktop));
+    assert!(
+        wide.0 > desktop.0 && wide.1 > desktop.1,
+        "the title and the paragraph use the extra width: {desktop:?} to {wide:?}"
+    );
     assert_eq!(
         (
             views.desktop.0.width > views.narrow.0.width,
@@ -9899,6 +9939,72 @@ fn notebook_layout() {
         "extra width and height each give the draft more room"
     );
     assert!(views.full_4k.0.height >= views.tall.0.height);
+}
+
+fn resize_notebook(shell: &mut Shell, width: f32) {
+    fn check_lookup(shell: &mut Shell) {
+        let before = shell.expect_unclipped("Note text");
+        shell.press("ctrl-k");
+        shell.expect_unclipped("Comparison session");
+        let after = shell.expect_unclipped("Note text");
+        assert_eq!(
+            (before.left(), before.size.width),
+            (after.left(), after.size.width),
+            "Lookup keeps the draft in place"
+        );
+        shell.press("escape");
+    }
+
+    let splitter = "Resize comparison column";
+    let edge = shell.expect_unclipped(splitter);
+    let start = shell.expect_unclipped("Comparison session");
+    let by = if width == 1920. { px(96.) } else { -px(96.) };
+    let to = gpui::point(edge.center().x + by, edge.center().y);
+    shell.drag(edge.center(), to);
+    let moved = shell.expect_unclipped(splitter);
+    assert_eq!(moved.center().x, to.x);
+    let reader = shell.expect_unclipped("Comparison session");
+    assert_eq!(reader.left(), start.left());
+    assert_eq!(reader.size.width, start.size.width + by);
+    assert!(shell.expect_unclipped("Close previous session").right() <= moved.left());
+    assert!(moved.right() <= shell.expect_unclipped("Draft session").left());
+    check_lookup(shell);
+    shell.click_at(moved.center());
+    shell.press("right");
+    assert_eq!(
+        shell.expect_unclipped(splitter).center().x,
+        to.x + crate::gui::theme::L
+    );
+    shell.press("home");
+    assert_eq!(shell.expect_unclipped(splitter), edge);
+
+    let note = shell.expect_unclipped("Note text");
+    let handle = shell.expect_unclipped("Resize note column").center();
+    shell.drag(handle, gpui::point(handle.x + px(100.), handle.y));
+    let growth = shell.expect_unclipped("Note text").size.width - note.size.width;
+    assert!(
+        (growth - px(100.)).abs() <= px(2.),
+        "a 100 px drag grew the draft by {growth:?}"
+    );
+    shell.update(|_, _, cx| {
+        crate::gui::kit::edge::set_column_width("session_note_frame", Some(700.), cx);
+    });
+    shell.settle();
+    check_lookup(shell);
+    if width == 2560. {
+        // Both saved columns fit once the empty margin gives way.
+        shell.update(|_, _, cx| {
+            crate::gui::kit::edge::set_column_width("session_comparison", Some(720.), cx);
+            crate::gui::kit::edge::set_column_width("session_note_frame", Some(960.), cx);
+        });
+        shell.settle();
+        let editor = shell.expect_unclipped("Note text");
+        assert!(
+            editor.size.width > px(940.),
+            "both saved widths fit: {editor:?}"
+        );
+        check_lookup(shell);
+    }
 }
 
 #[test]
@@ -9920,20 +10026,7 @@ fn notebook_navigation() {
         assert_eq!(shell.has_target("Comparison session"), width >= 1440.);
         shell.capture(&format!("session-notebook__draft__{width}x1080"));
         if width >= 1920. {
-            shell.update(|_, _, cx| {
-                crate::gui::kit::edge::set_column_width("session_note_frame", Some(700.), cx);
-            });
-            shell.settle();
-            let before = shell.expect_unclipped("Note text");
-            shell.press("ctrl-k");
-            shell.expect_unclipped("Comparison session");
-            let after = shell.expect_unclipped("Note text");
-            assert_eq!(
-                (before.left(), before.size.width),
-                (after.left(), after.size.width),
-                "Lookup keeps the dragged draft in place"
-            );
-            shell.press("escape");
+            resize_notebook(&mut shell, width);
         }
         shell.click("Note text");
         shell.press("ctrl-shift-p");
