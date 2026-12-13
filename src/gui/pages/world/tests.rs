@@ -5460,7 +5460,9 @@ fn world_continuity() {
         let buttons =
             |shell: &mut Shell| ["Back", "Forward"].map(|name| shell.expect_unclipped(name));
         let start = buttons(&mut shell);
-        let search = shell.expect_unclipped("Search the world");
+        let search = shell
+            .expect_unclipped("Search the world")
+            .dilate(crate::gui::theme::HAIRLINE_WIDTH);
         assert_eq!(start[0].left(), search.left(), "history starts the header");
         assert!(
             start.iter().all(|b| b.size.width == b.size.height),
