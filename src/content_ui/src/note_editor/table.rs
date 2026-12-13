@@ -580,6 +580,12 @@ mod tests {
         let table = note.table_at(8).unwrap();
         let post = table.cell(1, 1);
         assert!(note.open_cell(post, original.find("AB").unwrap() + 1));
+        assert!(!note.widen_by_mark(), "Home must stay in the cell");
+        assert!(
+            !note.widen(Toward::Start),
+            "keep the row before the cell out"
+        );
+        assert!(!note.widen(Toward::End), "keep the rest of the row out");
         assert_eq!(note.view().unwrap().text, "AB");
         let Taken::Edited(pipe) = note.take_view("A|B", ViewSelection::of(2..2, false), Some(1..1))
         else {

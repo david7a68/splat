@@ -718,6 +718,10 @@ fn widened(
     toward: Toward,
     window: (usize, usize),
 ) -> Option<Seat> {
+    // Cell input escapes pipes. Its seat must never include a table separator.
+    if seat.cell.is_some() {
+        return None;
+    }
     match toward {
         Toward::Start => {
             let first = owner(segments, seat.start.0);
@@ -1702,7 +1706,7 @@ impl NoteModel {
             head: clip(selection.head),
         };
         let old = &self.source[seat.range()];
-        let text = if seat.cell.is_some() {
+        let text = if seat.cell.is_some() && old != text {
             table::cell_text(old, text, &mut selection, replaced.as_ref())
         } else {
             text
@@ -2270,7 +2274,11 @@ impl NoteModel {
             return false;
         };
         let segment = &self.segments[owner(&self.segments, seat.start.0)];
-        segment.text.start < seat.start.0 && self.widen(Toward::Start)
+        segment
+            .mark
+            .as_ref()
+            .is_some_and(|mark| mark.end == seat.start.0)
+            && self.widen(Toward::Start)
     }
 
     /// Widen the seat by the next segment toward `toward`. False when none lies there (or

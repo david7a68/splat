@@ -11393,6 +11393,14 @@ fn table_cells_in_a_note_with_the_mouse() {
             "a second cell on the same row"
         );
         assert_eq!(pair.note_words.borrow().as_str(), words);
+        shell.press("home right shift-home");
+        assert_eq!(
+            pair.note_text(&mut shell),
+            words,
+            "Home keeps the table intact"
+        );
+        assert_eq!(active(&mut shell), Some((1, 1)));
+        assert_eq!(&words[pair.note_selection(&mut shell)], "N");
         shell.press("end shift-left shift-left shift-left shift-left ctrl-b");
         let bold = words.replace("North gate", "North **gate**");
         assert_eq!(
