@@ -5,7 +5,7 @@ use crate::gui::{SplatRoot, icons, kit, theme::S};
 use crate::sessions::page::gpui_facade::{Comparison, Titles};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, ScrollHandle,
-    Styled, div,
+    Styled, div, prelude::FluentBuilder,
 };
 use std::{collections::HashMap, ops::Range};
 use uuid::Uuid;
@@ -180,7 +180,11 @@ pub(super) fn step(root: &mut SplatRoot, older: bool) {
     }
 }
 
-pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+pub(super) fn render(
+    root: &mut SplatRoot,
+    beside: bool,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let Some(Page {
         owner,
         place,
@@ -233,6 +237,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
                 text,
             )
             .read_note()
+            .when(beside, kit::markdown::Markdown::full_width)
             .document(file)
             .jump_in(&scroll)
             .on_note(kit::on_edit(cx, |root, to| {
