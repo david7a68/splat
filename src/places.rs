@@ -135,14 +135,58 @@ impl Places {
             .find(|place| live.has(place) && !self.is_here(place))
     }
 
-    /// The World buttons stop at the edge of World. Checking them never asks other
-    /// pages to look up their items during a draw.
-    pub(crate) fn can_step_in_world(&self, step: Step, app: &Splat) -> bool {
+    /// Consecutive World visits, nearest first. Count before skipping missing notes
+    /// so a sync cannot give another visit the same position in an open menu.
+    pub(crate) fn world_visits<'a>(
+        &'a self,
+        step: Step,
+        app: &Splat,
+    ) -> impl Iterator<Item = (usize, &'a crate::world::page::Place)> {
         let live = Live::new(app);
+        let mut previous = self.here.as_ref();
         self.trail
             .ahead(step)
-            .take_while(|place| place.page == Page::World)
-            .any(|place| live.has(place) && !self.is_here(place))
+            .take_while(move |p| p.page == Page::World && p.campaign == app.campaigns.active_id())
+            .enumerate()
+            .filter_map(move |(offset, p)| {
+                let Item::World(visit) = &p.item else {
+                    return None;
+                };
+                if !live.has(p) || previous.is_some_and(|last| last.holds(p)) {
+                    return None;
+                }
+                previous = Some(p);
+                Some((offset, visit.as_ref()))
+            })
+    }
+
+    /// A click takes the nearest visit. A menu choice must still be at its original
+    /// position. Move past the intervening entries without opening their notes.
+    pub(crate) fn go_in_world(
+        &mut self,
+        step: Step,
+        choice: Option<&(usize, crate::world::page::Place)>,
+        app: &mut Splat,
+    ) {
+        let Some(campaign) = app.campaigns.active_id() else {
+            return;
+        };
+        if app.page != Page::World || !app.settled() {
+            return;
+        }
+        let Some((offset, visit)) = self
+            .world_visits(step, app)
+            .find(|(i, visit)| choice.is_none_or(|(at, expected)| i == at && *visit == expected))
+        else {
+            return;
+        };
+        app.world_page.open_place(campaign, visit);
+        for _ in 0..=offset {
+            self.here = self
+                .trail
+                .go(step, self.here.take(), |_| Some(()))
+                .map(|(place, ())| place);
+        }
     }
 
     /// Whether the window shows `place` now, so a step passes it: what is shown holds it.

@@ -339,6 +339,15 @@ pub struct Place {
 }
 
 impl Place {
+    /// The visit's title in World history. A checks view can still have a note selected.
+    pub fn title(&self, index: &ContentIndex) -> Option<String> {
+        match self.view {
+            View::Questions | View::Answer => Some("Open questions".into()),
+            View::Problems => Some(PROBLEMS_TITLE.into()),
+            View::Reader => Some(index.shown_name(index.position(self.note?)?)),
+        }
+    }
+
     pub fn is(&self, other: &Self) -> bool {
         self.note == other.note && self.view == other.view && self.list_visit == other.list_visit
     }

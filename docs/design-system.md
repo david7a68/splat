@@ -2441,7 +2441,11 @@ holds each line. Open threads belongs to the played session. A tick or addition 
 that session, available on each linked entry until the session note changes.
 
 Start the World header with two arrow buttons before the title. Keep **Back** on the left and
-**Forward** on the right. Give each its accessible name and show the shortcut on hover.
+**Forward** on the right. Put the two 28 px square targets side by side with no gap on one
+subtle background. Give each its accessible name. Show its shortcut and right-click option on hover.
+Right-click an arrow or press Shift+F10 or the Menu key on it to see visits in that direction,
+nearest first. Choosing a visit keeps the skipped visits available in the other direction.
+Escape closes the menu without moving.
 Dim an unavailable arrow in place and explain why on hover. The arrows step through consecutive
 World visits in the window’s history. They restore the note or list of questions with its search
 and filters.

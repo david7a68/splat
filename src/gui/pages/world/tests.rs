@@ -4217,8 +4217,14 @@ fn world_note_deleted() {
         Some(npc),
         "Back twice returns to the NPC"
     );
+    let menu_open = |shell: &mut Shell| {
+        shell.update(|_, window, cx| crate::gui::kit::menu::any_open(window, cx))
+    };
+    shell.right_click("Forward");
+    assert!(menu_open(&mut shell), "Watch House is still available");
     std::fs::remove_file(shell.campaign().path.join("Locations/Watch House.md")).unwrap();
     shell.reload_index(None);
+    assert!(!menu_open(&mut shell), "the last choice went away");
     shell.capture("world-note-deleted__02-npc-place-deleted-in-world__1200x800");
     shell.click("Forward");
     assert_eq!(
@@ -5463,6 +5469,7 @@ fn world_continuity() {
         let search = shell
             .expect_unclipped("Search the world")
             .dilate(crate::gui::theme::HAIRLINE_WIDTH);
+        assert_eq!(start[0].right(), start[1].left(), "history arrows touch");
         assert_eq!(start[0].left(), search.left(), "history starts the header");
         assert!(
             start.iter().all(|b| b.size.width == b.size.height),
@@ -5476,6 +5483,61 @@ fn world_continuity() {
         shell.click_starting("Bellhaven · ");
         assert_eq!(shell.selected_world_note(), Some(town));
         capture(&mut shell, "08-bellhaven");
+        shell.right_click("Back");
+        assert_eq!(shell.selected_world_note(), Some(town));
+        let nearest = shell.expect_unclipped("Esen");
+        let oldest = shell.expect_unclipped("Beacon Hall");
+        assert!(nearest.top() < oldest.top(), "nearest visit first");
+        capture(&mut shell, "12-back-menu");
+        shell.click_at(oldest.center());
+        assert_eq!(
+            shell.selected_world_note(),
+            Some(hall),
+            "jump back two visits"
+        );
+        capture(&mut shell, "13-jump-back");
+        shell.right_click("Forward");
+        let nearest = shell.expect_unclipped("Esen");
+        let last = shell.expect_unclipped("Bellhaven");
+        assert!(nearest.top() < last.top(), "skipped visit stays first");
+        capture(&mut shell, "14-forward-menu");
+        shell.click_at(last.center());
+        assert_eq!(
+            shell.selected_world_note(),
+            Some(town),
+            "jump forward two visits"
+        );
+        capture(&mut shell, "15-jump-forward");
+        shell.right_click("Back");
+        shell.press("end enter");
+        assert_eq!(shell.selected_world_note(), Some(hall));
+        shell.right_click("Forward");
+        shell.press("escape");
+        assert_eq!(shell.selected_world_note(), Some(hall));
+        let menu_open = |shell: &mut Shell| {
+            shell.update(|_, window, cx| crate::gui::kit::menu::any_open(window, cx))
+        };
+        assert!(!menu_open(&mut shell), "Escape closes history");
+        shell.click("Search the world");
+        let on_forward = || {
+            crate::gui::kit::probe::focused()
+                .is_some_and(|(bounds, _)| bounds.center() == start[1].center())
+        };
+        for _ in 0..16 {
+            shell.press("shift-tab");
+            if on_forward() {
+                break;
+            }
+        }
+        assert!(on_forward(), "Tab reaches Forward");
+        shell.press("shift-f10");
+        assert!(menu_open(&mut shell), "Shift+F10 opens Forward");
+        shell.press("end enter");
+        assert_eq!(
+            shell.selected_world_note(),
+            Some(town),
+            "End and Enter choose the last visit"
+        );
         shell.click("Back");
         assert_eq!(shell.selected_world_note(), Some(pilot), "Back opens Esen");
         assert_eq!(buttons(&mut shell), start, "the history buttons stay put");
@@ -5497,6 +5559,20 @@ fn world_continuity() {
             "a new visit clears Forward"
         );
         capture(&mut shell, "11-new-path");
+        shell.right_click("Forward");
+        assert!(!menu_open(&mut shell), "no menu on a disabled arrow");
+        // Beacon Hall, Esen, Ira, Esen, Bellhaven. Both visits to Esen are choices.
+        show(&mut shell, pilot);
+        show(&mut shell, town);
+        shell.right_click("Back");
+        shell.press("down down enter");
+        assert_eq!(shell.selected_world_note(), Some(pilot));
+        shell.click("Forward");
+        assert_eq!(
+            shell.selected_world_note(),
+            Some(keeper),
+            "the older Esen leads to Ira"
+        );
         shell.click_through(&["Back", "Back"]);
         assert_eq!(shell.selected_world_note(), Some(hall));
         shell.expect_bounds("By place 4", "the branch counts people and places");
