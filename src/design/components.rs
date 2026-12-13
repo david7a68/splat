@@ -267,6 +267,14 @@ impl ResultOrder {
     }
 }
 
+/// Whether the DM keeps the draft. The owner decides how to keep it
+/// (save, recreate, retry a read) and what discarding it entails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DraftChoice {
+    Keep,
+    Discard,
+}
+
 /// The same safe-first choice for a draft whose file changed on disk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiskConflictChoice {

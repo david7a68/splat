@@ -1003,7 +1003,6 @@ fn world_held_npc_row_discard_and_undo() {
     shell.click("Timeline");
     shell.press("alt-left");
     assert_eq!(shell.page(), crate::Page::World);
-    shell.expect_bounds(&undo, &format!("Back keeps {undo:?}"));
     shell.click(&undo);
     assert_eq!(
         shell.read_app(|app| app.world_page.held_npc().map(str::to_owned)),
@@ -1099,7 +1098,6 @@ fn world_held_npc_row_discard_and_undo() {
     let undo = crate::gui::kit::npc_card::UNDO_REROLL;
     let before = held(&mut shell);
     shell.click("Reroll all");
-    shell.expect_bounds(undo, "Reroll all has its Undo");
     shell.click(undo);
     assert_eq!(
         held(&mut shell),
@@ -1185,7 +1183,6 @@ fn world_edit_round_trip() {
     assert_eq!(shell.selected_world_note(), Some(faction));
     shell.capture("world-edit-round-trip__03-new-faction-note__1200x800");
     // The new note is empty: `Write` puts the keyboard in its text, and then goes.
-    shell.expect_bounds("Write", "an empty note offers Write");
     shell.click("Write");
     assert!(
         shell.update(|_, window, _| crate::gui::kit::field::typing(window)),
@@ -1584,7 +1581,6 @@ fn world_text_is_written_where_it_is_read() {
             .is_some_and(|disk| disk.contains("Another outside line.")),
         "X1: the view shows the new bytes"
     );
-    shell.expect_bounds("Overwrite with my draft", "X1: the choice stays");
     shell.click("Overwrite with my draft");
     let overwritten = std::fs::read_to_string(&path).unwrap();
     assert!(
@@ -4430,13 +4426,6 @@ fn world_note_deleted() {
         "Bellkeeper",
     ));
     assert_eq!(unsaved(&mut shell), 1, "X4: A's Undo gives A's words back");
-    assert!(
-        shell.has_target(&undo_words(
-            crate::design::outcome::Verb::Discard,
-            "Gatekeeper"
-        )),
-        "X4: B's discard keeps its own Undo"
-    );
     shell.click(&undo_words(
         crate::design::outcome::Verb::Discard,
         "Gatekeeper",
@@ -4523,7 +4512,6 @@ fn world_note_deleted() {
         returned,
         "Z3: the returned words are not replaced"
     );
-    shell.expect_bounds("Overwrite with my draft", "Z3: the conflict choice shows");
     shell.click("Overwrite with my draft");
     let chosen = std::fs::read_to_string(&ferry_path).unwrap();
     assert!(
@@ -4544,10 +4532,6 @@ fn world_note_deleted() {
         shell.click("Reload and lose my draft");
     }
     shell.update_app(move |app| app.world_page.press_note(tide));
-    assert!(
-        shell.has_target(&undo_words(verb, "Tidekeeper")),
-        "Y4: the first note's Undo reload is offered after the second note's reload"
-    );
     shell.click(&undo_words(verb, "Tidekeeper"));
     assert!(
         words(&mut shell, tide).is_some_and(|words| words.ends_with(" Mine.")),

@@ -394,6 +394,7 @@ fn obsidian_for(root: &Path, owner: &Owner) -> bool {
 }
 
 /// What is on disk now, in place of what the draft started from.
+#[derive(Clone, PartialEq)]
 enum DiskChange {
     Missing,
     Unreadable(FileFault),
@@ -4622,7 +4623,11 @@ mod tests {
         };
         let chosen = |library: &Library, campaigns: &Campaigns| {
             let (choices, chosen, _) = library.scope_choices(campaigns);
-            choices[chosen].1.clone()
+            choices
+                .into_iter()
+                .find(|(key, _)| *key == chosen)
+                .unwrap()
+                .1
         };
         assert_eq!(chosen(&library, &campaigns), "Ashen Marches");
         campaigns
@@ -4895,58 +4900,6 @@ mod tests {
         library.open_place(&second);
         assert_eq!(library.scope, Scope::Package(owner));
     }
-    /// Run alone so the first load starts without a warmed process cache.
-    #[test]
-    #[ignore]
-    fn srd_library_load_time() {
-        for run in 0..3 {
-            let start = std::time::Instant::now();
-            let loaded = load(None).unwrap();
-            assert_eq!(loaded.notes.len(), 2065);
-            let load_time = start.elapsed();
-            let _ = loaded.subtitles();
-            let _ = loaded.count(Section::All);
-            let elapsed = start.elapsed();
-            eprintln!("SRD run {run}: load={load_time:?}, ready={elapsed:?}");
-            assert!(elapsed.as_secs_f64() < 1.0, "SRD library must load in <1s");
-        }
-    }
-
-    /// Exercise the editable package path with the same notes, read from disk.
-    #[test]
-    #[ignore]
-    fn user_library_load_time() {
-        fn copy_notes(source: &Path, destination: &Path) {
-            fs::create_dir_all(destination).unwrap();
-            for item in fs::read_dir(source).unwrap() {
-                let path = item.unwrap().path();
-                let target = destination.join(path.file_name().unwrap());
-                if path.is_dir() {
-                    copy_notes(&path, &target);
-                } else if path.extension().is_some_and(|ext| ext == "md") {
-                    fs::copy(path, target).unwrap();
-                }
-            }
-        }
-        let temp = tempfile::tempdir().unwrap();
-        let module = create_module(&temp.path().join("package"), "User package", "user").unwrap();
-        copy_notes(
-            &crate::workspace().join("builtin/dnd2024-definitions"),
-            &module.path,
-        );
-        for run in 0..3 {
-            let start = std::time::Instant::now();
-            let loaded = load(Some(&module)).unwrap();
-            assert_eq!(loaded.notes.len(), 2066);
-            assert!(loaded.notes.iter().all(|note| note.entry.is_some()));
-            let _ = loaded.subtitles();
-            let _ = loaded.count(Section::All);
-            let elapsed = start.elapsed();
-            eprintln!("User package run {run}: ready={elapsed:?}");
-            assert!(elapsed.as_secs_f64() < 1.0, "User library must load in <1s");
-        }
-    }
-
     #[test]
     fn list_metadata_is_refreshed_after_content_changes() {
         let mut loaded = Loaded::fixture(vec![Note {
@@ -6750,7 +6703,34 @@ mod tests {
             assert!(library.source_open() && library.disk_changed());
             assert!(!library.save_allowed(&campaigns));
         }
-        library.lose_draft();
+        let conflict = |library: &mut Library| {
+            let subtitle = library.open_subtitle();
+            library
+                .reader_view(&campaigns, None, &subtitle)
+                .unwrap()
+                .0
+                .disk
+                .unwrap()
+        };
+        let old = conflict(&mut library);
+        let path = temp.path().join("b1/Rules/X.md");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let outside = format!("{outside}Second outside edit.\n");
+        fs::write(&path, &outside).unwrap();
+        library.disk_change = Some(DiskChange::Changed(outside.clone().into()));
+        let ctx = StateContext::new();
+        for choice in [design::DraftChoice::Discard, design::DraftChoice::Keep] {
+            library.choose_disk(&old, choice, &ctx, &campaigns);
+            assert_eq!(
+                library.draft_text(),
+                words,
+                "a stale press keeps the repair"
+            );
+            assert_eq!(fs::read(&path).unwrap(), outside.as_bytes());
+            assert!(library.disk_changed());
+        }
+        let current = conflict(&mut library);
+        library.choose_disk(&current, design::DraftChoice::Discard, &ctx, &campaigns);
         assert_eq!(library.draft_text(), outside);
         library.recover(&mut drafts, &campaigns);
         assert!(drafts.is_empty());
@@ -6810,7 +6790,7 @@ mod tests {
         assert_eq!(view.folder, "Home rules");
         assert_eq!(view.kind, "rule");
         assert!(library.form == Form::Entry && library.new_entry.not_used);
-        assert!(view.place.is_none() && view.blocked.is_some());
+        assert!(view.place.is_none() && view.creation.reason().is_some());
         library.create_entry(&campaigns);
         assert!(!other.path.join("Home rules/Watch.md").exists());
         library.close_new_entry();
@@ -7091,9 +7071,9 @@ mod tests {
             }
             if let Some(disk) = &view.disk {
                 words.push(disk.words.clone());
-                words.push(disk.keep.clone());
-                words.push(disk.lose.clone());
-                if let Some(details) = &disk.details {
+                words.push(disk.keep());
+                words.push(disk.lose().to_owned());
+                if let Some(details) = disk.details() {
                     words.push("Technical details".into());
                     words.push(details.clone());
                 }

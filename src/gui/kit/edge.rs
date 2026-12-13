@@ -32,7 +32,12 @@ pub struct ColumnWidths(pub BTreeMap<String, f32>);
 impl Global for ColumnWidths {}
 
 /// Restore the widths this computer remembers (the root, once at the start).
-pub fn restore_column_widths(widths: BTreeMap<String, f32>, cx: &mut App) {
+pub fn restore_column_widths(mut widths: BTreeMap<String, f32>, cx: &mut App) {
+    // All left-panel views now share the list splitter. Keep a previous
+    // comparison width if the DM never resized the list.
+    if let Some(width) = widths.remove("session_comparison") {
+        widths.entry(SESSIONS.key().to_owned()).or_insert(width);
+    }
     cx.set_global(ColumnWidths(widths));
 }
 
@@ -63,27 +68,41 @@ pub fn set_column_width(key: &str, width: Option<f32>, cx: &mut App) {
     }
 }
 
-/// A column's words in its splitter's accessible name (`Resize Library entries column`), by
-/// the column's id.
-pub fn column_words(key: &str) -> &'static str {
-    match key {
-        "navigation" => "navigation",
-        "library_sections" => "Library categories",
-        "library_entries" => "Library entries",
-        "world_list_panel" => "World notes",
-        "session_list_panel" => "sessions",
-        "template_list_panel" => "templates",
-        "campaign_modules" => "campaign packages",
-        "party_members" => "party members",
-        "session_notes" => "session notes",
-        "session_note_frame" => "note",
-        "lookup" => "Lookup",
-        "timeline_detail_panel" => "timeline details",
-        "run_panel" | "run_setup_panel" | "run_ended_log" => "fight panel",
-        "encounter_add" => "creature search",
-        _ => "side panel",
+/// The stable key in ui_state and the words in the splitter's name travel
+/// together. Only a column registered here can persist a width.
+#[derive(Clone, Copy)]
+pub struct ColumnId {
+    pub(super) key: &'static str,
+    pub(super) words: &'static str,
+}
+
+impl ColumnId {
+    const fn new(key: &'static str, words: &'static str) -> Self {
+        Self { key, words }
+    }
+
+    pub const fn key(self) -> &'static str {
+        self.key
     }
 }
+
+pub const NAVIGATION: ColumnId = ColumnId::new("navigation", "navigation");
+pub const CATEGORIES: ColumnId = ColumnId::new("library_sections", "Library categories");
+pub const ENTRIES: ColumnId = ColumnId::new("library_entries", "Library entries");
+pub const WORLD: ColumnId = ColumnId::new("world_list_panel", "World notes");
+pub const SESSIONS: ColumnId = ColumnId::new("session_list_panel", "sessions");
+pub const TEMPLATES: ColumnId = ColumnId::new("template_list_panel", "templates");
+pub const PACKAGES: ColumnId = ColumnId::new("campaign_modules", "campaign packages");
+pub const MEMBERS: ColumnId = ColumnId::new("party_members", "party members");
+pub const NOTES: ColumnId = ColumnId::new("session_notes", "session notes");
+pub const NOTE: ColumnId = ColumnId::new("session_note_frame", "note");
+pub const LOOKUP: ColumnId = ColumnId::new("lookup", "Lookup");
+pub const TIMELINE: ColumnId = ColumnId::new("timeline_detail_panel", "timeline details");
+pub const RUN: ColumnId = ColumnId::new("run_panel", "fight panel");
+pub const SETUP: ColumnId = ColumnId::new("run_setup_panel", "fight panel");
+pub const LOG: ColumnId = ColumnId::new("run_ended_log", "fight panel");
+pub const ADD: ColumnId = ColumnId::new("encounter_add", "creature search");
+pub const ENCOUNTERS: ColumnId = ColumnId::new("encounters_list_panel", "encounters");
 
 /// Which edge of the window or page the column stands at.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -95,7 +114,12 @@ pub enum Side {
 }
 
 /// The drag of one column's splitter.
-struct EdgeDrag(&'static str);
+struct EdgeDrag {
+    key: &'static str,
+    // The neighbouring column can shrink as this one grows. Measure the entire
+    // drag from the same edge so that movement is not counted a second time.
+    start: std::cell::OnceCell<gpui::Bounds<Pixels>>,
+}
 
 /// What a drag shows under the pointer: nothing (the column itself follows it).
 struct NoGhost;
@@ -109,9 +133,8 @@ impl gpui::Render for NoGhost {
 /// A side column with a splitter on its inner edge.
 ///
 /// ```ignore
-/// let column = kit::EdgeColumn::new("lookup", Side::Right, natural, PANEL_MIN_WIDTH..=PANEL_DRAG_MAX_WIDTH)
-///     .page_keeps(PANEL_LEAVES_PAGE)
-///     .name("Lookup");
+/// let column = kit::EdgeColumn::new(kit::edge::LOOKUP, Side::Right, natural, PANEL_MIN_WIDTH..=PANEL_DRAG_MAX_WIDTH)
+///     .page_keeps(PANEL_LEAVES_PAGE);
 /// let width = column.width(room, cx);
 /// column.render(room, panel, window, cx)
 /// ```
@@ -129,30 +152,24 @@ impl EdgeColumn {
     /// The column `key` (the id that `ui_state` keeps), its natural width and the range a drag
     /// keeps it in.
     pub fn new(
-        key: &'static str,
+        column: ColumnId,
         side: Side,
         natural: Pixels,
         range: RangeInclusive<Pixels>,
     ) -> Self {
         Self {
-            key,
+            key: column.key,
             side,
             natural,
             range,
             page_keeps: PAGE_KEEPS,
-            name: SharedString::new_static(key),
+            name: SharedString::new_static(column.words),
         }
     }
 
     /// For a page that needs more than the usual room beside this column.
     pub fn page_keeps(mut self, width: Pixels) -> Self {
         self.page_keeps = width;
-        self
-    }
-
-    /// The column's name in its splitter's accessible name (`Resize Lookup column`).
-    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
-        self.name = name.into();
         self
     }
 
@@ -207,13 +224,15 @@ impl EdgeColumn {
             .h_full()
             .w(width)
             .on_drag_move::<EdgeDrag>(move |event, window, cx| {
-                if event.drag(cx).0 != column.key {
+                let drag = event.drag(cx);
+                if drag.key != column.key {
                     return;
                 }
+                let start = drag.start.get_or_init(|| event.bounds);
                 let pointer = event.event.position.x;
                 let wanted = match column.side {
-                    Side::Left => pointer - event.bounds.left(),
-                    Side::Right => event.bounds.right() - pointer,
+                    Side::Left => pointer - start.left(),
+                    Side::Right => start.right() - pointer,
                 };
                 let (min, max) = column.bounds(room);
                 let width = wanted.clamp(min, max.max(min)).min(room).round();
@@ -285,7 +304,13 @@ fn splitter(
         .role(Role::Splitter)
         .aria_label(SharedString::from(format!("Resize {} column", column.name)))
         .aria_description(super::panes::KEY_HELP)
-        .on_drag(EdgeDrag(key), |_, _, _, cx| cx.new(|_| NoGhost))
+        .on_drag(
+            EdgeDrag {
+                key,
+                start: Default::default(),
+            },
+            |_, _, _, cx| cx.new(|_| NoGhost),
+        )
         .on_key_down(move |event, window, cx| {
             let pressed = event.keystroke.key.as_str();
             if event.keystroke.modifiers.modified() {

@@ -22,10 +22,7 @@ mod recordings;
 mod session;
 pub(crate) use session::navigate;
 mod templates;
-/// Each page editor, the Notes panel and each DM screen tile have their own view.
-pub(crate) type NoteView = crate::sessions::NoteView<crate::screen::TabKey>;
-// A DM screen section tile on this session's note is one more view of it (`NoteView::Tile`):
-// its edits and steps go through the note's own.
+pub(crate) use crate::sessions::NoteView;
 pub(crate) use note::{edited as note_edited, stepped as note_stepped};
 #[cfg(test)]
 pub(crate) mod tests;
@@ -338,7 +335,8 @@ pub(crate) fn render(
     } else {
         notes_view(root, width, window, cx)
     };
-    let dialog = recordings::delete_dialog(root, cx).or_else(|| form::delete_dialog(root, cx));
+    let dialog = recordings::delete_dialog(root, window, cx)
+        .or_else(|| form::delete_dialog(root, window, cx));
     kit::v_flex()
         .size_full()
         .child(header)

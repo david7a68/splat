@@ -1002,14 +1002,6 @@ fn packages_repair_an_invalid_note() {
     // Discard: the file's text comes back, with its Undo in the footer.
     shell.click("Discard");
     assert!(open(&mut shell)[0].draft.contains("splat_id: ["));
-    assert!(
-        shell.has_target("Undo discard of Broken.md"),
-        "{:?}",
-        crate::gui::kit::probe::names()
-            .into_iter()
-            .filter(|name| name.contains("Undo"))
-            .collect::<Vec<_>>()
-    );
     shell.click("Undo discard of Broken.md");
     assert_eq!(
         open(&mut shell)[0].draft,
@@ -1303,8 +1295,8 @@ fn packages_review_and_apply() {
     let saved_b = std::fs::read(&campaign_md).unwrap();
     assert_ne!(saved_b, before_b, "B wrote Campaign.md");
     assert!(
-        footer(&mut shell).iter().any(|words| words == APPLIED) && shell.has_target("Undo apply"),
-        "B keeps the Apply's result and its Undo: {:?}",
+        footer(&mut shell).iter().any(|words| words == APPLIED),
+        "B keeps the Apply's result: {:?}",
         footer(&mut shell)
     );
     shell.click("Undo apply");

@@ -460,6 +460,7 @@ fn encounter_list() {
             );
             shell.press("escape");
             shell.click("Close Lookup");
+            shell.expect_unclipped("Resize encounters column");
             let column = shell.expect_unclipped("column encounters_list_panel");
             shell.drag(
                 point(column.right(), column.center().y),

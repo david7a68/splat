@@ -160,19 +160,14 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
         let date = input(&key, FormField::Date, "Date", form.date, cx);
         let templates = root.app.sessions.gv_templates();
         let template = (form.editing.is_none() && !templates.is_empty()).then(|| {
-            let names: Vec<String> = templates.iter().map(|t| t.name.clone()).collect();
-            let chosen = names.iter().position(|name| *name == form.template);
-            kit::Dropdown::new(
+            kit::Dropdown::keyed(
                 "session-template",
                 "Session template",
-                names.clone(),
-                chosen,
+                templates.iter().map(|t| (t.name.clone(), t.name.clone())),
+                Some(form.template),
             )
-            .on_select(cx.listener(move |root, at: &usize, _, cx| {
-                if let Some(name) = names.get(*at) {
-                    root.app.sessions.gv_form_set(FormField::Template, name);
-                    cx.notify();
-                }
+            .on_select(kit::on_edit(cx, |root, name: &String| {
+                root.app.sessions.gv_form_set(FormField::Template, name);
             }))
         });
         column = column
@@ -200,6 +195,7 @@ pub(super) fn fields(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
 /// stays (its events, fights and recordings, which keep the session's id).
 pub(super) fn delete_dialog(
     root: &mut SplatRoot,
+    window: &gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let ask = root.app.sessions.delete_ask()?;
@@ -249,6 +245,6 @@ pub(super) fn delete_dialog(
                     cx.notify();
                 });
             })
-            .into_any_element(),
+            .present(window, cx),
     )
 }

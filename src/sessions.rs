@@ -19,16 +19,12 @@ pub mod folder_read;
 #[path = "sessions/page.rs"]
 pub mod page;
 
-/// A view of the open session's note, each with its own editor and caret: the main draft,
-/// the left editor, the Notes panel, or a DM screen section tile (by the tile's key,
-/// `K`, which only the GUI knows). The words and their one typing history are the draft's,
-/// whichever view the DM writes in.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum NoteView<K> {
+/// Each session editor keeps its own caret in the shared draft.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NoteView {
     Page,
     Left,
     Panel,
-    Tile(K),
 }
 
 use crate::{

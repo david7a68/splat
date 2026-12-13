@@ -22,6 +22,17 @@ use gpui::{
 use gpui_component::{ResizableState, h_resizable, resizable_panel};
 use std::ops::Range;
 
+/// A nested editor or list owns its own scroll. A kit column either keeps
+/// its own offset or follows the page's handle (for jumps and reveals).
+#[derive(Default)]
+enum BodyScroll {
+    Fixed,
+    #[default]
+    Column,
+    Tracked(ScrollHandle),
+    Ruled(ScrollHandle),
+}
+
 /// One pane: a header, a scrolling body and a footer.
 #[derive(IntoElement)]
 pub struct Pane {
@@ -29,10 +40,8 @@ pub struct Pane {
     header: Option<AnyElement>,
     body: Vec<AnyElement>,
     footer: Vec<AnyElement>,
-    scrolls: bool,
+    scroll: BodyScroll,
     padded: bool,
-    handle: Option<ScrollHandle>,
-    ruled: bool,
     /// The find in the pane's text: its bar above the scroll (`find`).
     find: Option<(super::FindHandle, SharedString)>,
     /// The Undo scope it is the surface of (`scope`).
@@ -46,10 +55,8 @@ impl Pane {
             header: None,
             body: Vec::new(),
             footer: Vec::new(),
-            scrolls: true,
+            scroll: BodyScroll::default(),
             padded: true,
-            handle: None,
-            ruled: false,
             find: None,
             scope: None,
         }
@@ -66,15 +73,14 @@ impl Pane {
     /// The body scrolls by a handle the page keeps: a reader's typed jump to a heading
     /// (`kit::Markdown::jump_in`) moves it.
     pub fn scroll(mut self, handle: &ScrollHandle) -> Self {
-        self.handle = Some(handle.clone());
+        self.scroll = BodyScroll::Tracked(handle.clone());
         self
     }
 
     /// The body scrolls by `handle`, with a hairline at its foot while it can scroll further
     /// (`kit::scroll::foot_rule`): a tile's body, and Lookup's entry in its tile.
     pub fn scroll_ruled(mut self, handle: &ScrollHandle) -> Self {
-        self.handle = Some(handle.clone());
-        self.ruled = true;
+        self.scroll = BodyScroll::Ruled(handle.clone());
         self
     }
 
@@ -100,7 +106,7 @@ impl Pane {
 
     /// A body that does not scroll (it fills the pane and scrolls inside itself).
     pub fn fixed(mut self) -> Self {
-        self.scrolls = false;
+        self.scroll = BodyScroll::Fixed;
         self
     }
 
@@ -126,25 +132,23 @@ impl RenderOnce for Pane {
         );
         // The room a menu in the body keeps inside: the body above the footer, clear of the
         // scroll bar's lane (`kit::layer`).
-        let lane = if self.scrolls {
-            crate::gui::theme::SCROLL_BAR_WIDTH
-        } else {
+        let lane = if matches!(self.scroll, BodyScroll::Fixed) {
             gpui::px(0.0)
-        };
-        // A footer has its own hairline at the body's foot.
-        let rule = (self.scrolls && self.ruled && self.footer.is_empty())
-            .then(|| self.handle.clone())
-            .flatten()
-            .map(|handle| super::scroll::foot_rule(&handle));
-        let body: AnyElement = if self.scrolls {
-            match &self.handle {
-                Some(handle) => {
-                    super::scroll::scroll_column_with(body_id, handle, body).into_any_element()
-                }
-                None => super::scroll::scroll_column(body_id, body).into_any_element(),
-            }
         } else {
-            body.size_full().into_any_element()
+            crate::gui::theme::SCROLL_BAR_WIDTH
+        };
+        let rule = match &self.scroll {
+            BodyScroll::Ruled(handle) if self.footer.is_empty() => {
+                Some(super::scroll::foot_rule(handle))
+            }
+            _ => None,
+        };
+        let body = match self.scroll {
+            BodyScroll::Fixed => body.size_full().into_any_element(),
+            BodyScroll::Column => super::scroll::scroll_column(body_id, body).into_any_element(),
+            BodyScroll::Tracked(handle) | BodyScroll::Ruled(handle) => {
+                super::scroll::scroll_column_with(body_id, &handle, body).into_any_element()
+            }
         };
         let find = self.find.map(|(find, placeholder)| {
             let id = ElementId::NamedChild(
@@ -202,7 +206,7 @@ impl RenderOnce for Pane {
 
 /// One column of `Columns`.
 struct Column {
-    key: Option<&'static str>,
+    key: Option<super::edge::ColumnId>,
     width: Option<Pixels>,
     range: Option<Range<Pixels>>,
     content: AnyElement,
@@ -247,7 +251,7 @@ impl Columns {
 
     /// Keep the last column's width, as the DM drags it, under `key` (the column id:
     /// `library_sections`, `world_list_panel`, …), here and after a restart.
-    pub fn saved(mut self, key: &'static str) -> Self {
+    pub fn saved(mut self, key: super::edge::ColumnId) -> Self {
         if let Some(column) = self.columns.last_mut() {
             column.key = Some(key);
         }
@@ -281,7 +285,7 @@ impl RenderOnce for Columns {
         let keys: Vec<Option<(&'static str, Option<Pixels>)>> = self
             .columns
             .iter()
-            .map(|c| c.key.map(|key| (key, c.width)))
+            .map(|c| c.key.map(|key| (key.key, c.width)))
             .collect();
         let save: SaveWidths = std::rc::Rc::new(move |state, cx| {
             let sizes = state.read(cx).sizes().clone();
@@ -318,13 +322,13 @@ impl RenderOnce for Columns {
                 };
                 Some(Splitter {
                     column,
-                    key: fixed.key,
+                    key: fixed.key.map(|column| column.key),
                     sign,
                     default: fixed.width?,
                     range: fixed.range.clone()?,
                     name: format!(
                         "Resize {} column",
-                        super::edge::column_words(fixed.key.unwrap_or(""))
+                        fixed.key.map_or("side panel", |column| column.words)
                     )
                     .into(),
                 })
@@ -338,7 +342,7 @@ impl RenderOnce for Columns {
             let content = match column.key {
                 Some(key) => super::target(
                     div().size_full().child(column.content),
-                    format!("column {key}"),
+                    format!("column {}", key.key),
                 )
                 .into_any_element(),
                 None => column.content,
@@ -374,7 +378,7 @@ impl RenderOnce for Columns {
             let mut panel = resizable_panel().child(content);
             let saved = column
                 .key
-                .and_then(|key| super::edge::column_width(key, cx))
+                .and_then(|key| super::edge::column_width(key.key, cx))
                 .map(gpui::px);
             if let Some(width) = saved.or(column.width) {
                 let width = match &column.range {

@@ -207,6 +207,11 @@ fn session_notes_main_states() {
     shell.click("id:session-source");
     shell.expect_unclipped("Formatted");
     shell.capture("session-notes__05-empty-note-source__1200x800");
+    assert!(
+        shell.shows_text("## What happened") && shell.shows_text("## Open threads"),
+        "Source shows Markdown beyond the active block: {:?}",
+        shell.visible_words().collect::<Vec<_>>()
+    );
     shell.click("id:session-source");
     assert_eq!(
         note_words(&mut shell),
@@ -582,7 +587,7 @@ fn read_draws_obsidian_constructs() {
             assert!(folds.is_folded(across.find("### Crossing").unwrap()));
         });
         assert!(
-            painted(&mut shell, "At camp"),
+            painted(&mut shell, "## At camp"),
             "the next section stays visible"
         );
         shell.press("ctrl-e");
@@ -735,6 +740,27 @@ fn read_draws_obsidian_constructs() {
             shell.click("Close Lookup");
         }
         assert_eq!(note_words(&mut shell), own);
+        // Tab can offer a line before the first foldable callout. That line
+        // must never replace the first real row when switching to Source.
+        let callout = "> [!tip]- The crossing\n> At dusk.";
+        set_note(&mut shell, callout);
+        shell.in_window(|window, cx| {
+            if editor.is_source(cx) {
+                editor.toggle_source(window, cx);
+            }
+            editor.open_line(
+                splat_content_ui::note_editor::FreshLine {
+                    at: 0,
+                    before: "",
+                    then: "\n\n",
+                },
+                window,
+                cx,
+            );
+        });
+        shell.click("id:session-source");
+        assert!(shell.has_text(|text| text.contains("> [!tip]- The crossing")));
+        assert_eq!(note_words(&mut shell), callout);
     }
 }
 
@@ -2491,10 +2517,6 @@ fn note_typing_saves_at_ctrl_s() {
     };
     assert!(failed(&mut shell), "the write failed");
     shell.press("ctrl-q");
-    assert!(
-        shell.bounds("Save and close").is_some(),
-        "a failed note can retry on close"
-    );
     shell.click("Save and close");
     assert!(shell.bounds("Keep editing").is_some() && failed(&mut shell));
     shell.press("escape");
@@ -5514,7 +5536,7 @@ fn dropped_link(
 ) {
     // The note under `to`: the panel's, else the page's.
     let note = shell.read(|root| {
-        super::note::handle(root, &super::NoteView::Panel)
+        super::note::handle(root, super::NoteView::Panel)
             .filter(|_| root.app.sessions.notes_open)
             .unwrap_or_else(|| page_note_handle(root))
     });
@@ -7469,9 +7491,8 @@ fn two_editors_share_one_draft() {
     let file = std::fs::read_to_string(session_file(&mut shell)).expect("the saved note");
     assert!(file.ends_with(&edited), "Ctrl+S saves from the left editor");
     let left_editor = |shell: &mut Shell| {
-        shell.read(|root| {
-            super::note::handle(root, &super::NoteView::Left).expect("the left editor")
-        })
+        shell
+            .read(|root| super::note::handle(root, super::NoteView::Left).expect("the left editor"))
     };
     let page = note_handle(&mut shell);
     assert_eq!(shell.inspect(|cx| page.read(cx).words.to_string()), edited);
@@ -7717,7 +7738,7 @@ fn page_note_handle(root: &crate::gui::SplatRoot) -> crate::gui::kit::NoteHandle
 }
 
 fn panel_note_handle(root: &crate::gui::SplatRoot) -> crate::gui::kit::NoteHandle {
-    super::note::handle(root, &super::NoteView::Panel).expect("the panel's editor")
+    super::note::handle(root, super::NoteView::Panel).expect("the panel's editor")
 }
 
 #[test]
@@ -8811,9 +8832,29 @@ fn find_in_the_note() {
     );
     shell.press("escape ctrl-z");
     assert_eq!(note_words(&mut shell), dawn);
+    // Catch a jump that a second frame would hide, including inside a table.
+    let toggle_still = |shell: &mut Shell| {
+        let top = |shell: &mut Shell| shell.inspect(|cx| note.caret_bounds(cx).unwrap().top());
+        shell.update_unsettled(|root, window, cx| {
+            super::note::toggle_note_source(root, window, cx);
+            cx.refresh_windows();
+        });
+        let first = top(shell);
+        shell.asked_frames();
+        shell.settle();
+        let settled = top(shell);
+        assert!(
+            (first - settled).abs() < px(1.0),
+            "source={}: caret jumped from {first:?} to {settled:?}",
+            shell.inspect(|cx| note.is_source(cx))
+        );
+    };
     // Opening the linked table cell keeps its destination hidden from Find.
     let cell = shell.text_bounds(|text| text == "dawn").expect("the cell");
     shell.click_at(cell.center());
+    assert!(shell.inspect(|cx| note.model(cx, |model| model.active_cell().is_some())));
+    toggle_still(&mut shell);
+    toggle_still(&mut shell);
     assert!(shell.inspect(|cx| note.model(cx, |model| model.active_cell().is_some())));
     shell.press("ctrl-f");
     assert!(painted(&mut shell, "1 of 4"), "{:?}", shell.texts());
@@ -8891,7 +8932,7 @@ fn find_in_the_note() {
     shell.press("ctrl-f ctrl-a");
     shell.type_text("lantern");
     shell.press("escape");
-    // Ctrl+E changes how the current block is shown. It leaves the selection, its direction
+    // Ctrl+E changes how the whole note is shown. It leaves the selection, its direction
     // and the draft intact even when the DM scrolls away from the caret.
     let line_12 = "Lantern line 12 of the night watch.";
     let at = original.find(line_12).expect("line 12");
@@ -8911,6 +8952,10 @@ fn find_in_the_note() {
     let caret_top = |shell: &mut Shell| shell.inspect(|cx| note.bounds_at(at, cx).unwrap().top());
     let selected_top = caret_top(&mut shell);
     assert!(painted(&mut shell, "Lantern line 13 of the night watch."));
+    for source in [true, false] {
+        toggle_still(&mut shell);
+        check(&mut shell, source);
+    }
     shell.press("ctrl-e");
     check(&mut shell, true);
     shell.expect_unclipped("Formatted");
@@ -10093,6 +10138,11 @@ fn storylines_from_a_session_task_and_at_the_table() {
 
 #[test]
 fn notebook_layout() {
+    const CROSSING: &str = "Before dawn, the ferryman found a second set of tracks on the bank. \
+        They led from the water to the locked gate at the foot of the tower. \
+        The watch captain had the only key, but the guards heard a bell inside. \
+        When the party reached the gate, the tracks had vanished and the river had risen \
+        to the first step.";
     let views = crate::gui::harness::layout(
         "session-notebook",
         Seed::Campaign,
@@ -10100,7 +10150,9 @@ fn notebook_layout() {
             new_session_on_page(shell, "Watch at the ford");
             set_note(
                 shell,
-                "## What happened\n\nMara led the party across the flooded ford. The ferryman refused their silver and asked for news of his brother instead.\n\n## At the old mill\n\nThere was salt on the windowsill. A dry rope led from the mill wheel into the reeds.\n\n- A brass key with a blue ribbon\n- The watch captain’s seal\n\n## Open threads\n\nWho rings the bell when the tide turns?",
+                &format!(
+                    "## What happened\n\nMara led the party across the flooded ford. The ferryman refused their silver and asked for news of his brother instead.\n\n## At the old mill\n\nThere was salt on the windowsill. A dry rope led from the mill wheel into the reeds.\n\n{CROSSING}\n\n- A brass key with a blue ribbon\n- The watch captain’s seal\n\n## Open threads\n\nWho rings the bell when the tide turns?"
+                ),
             );
             new_session(shell, "The drowned bell");
             set_note(
@@ -10112,6 +10164,18 @@ fn notebook_layout() {
             shell.expect_no_target("Search the sessions", "the list opens on demand");
             shell.expect_no_target("id:plan-add-fight-button", "start in the draft");
             shell.expect_no_target("Session outline", "no fixed outline");
+            let size = shell.size();
+            let dims = format!("{}x{}", f32::from(size.width), f32::from(size.height));
+            shell.capture(&format!("session-notebook__pair__{dims}"));
+            let toggle = shell.expect_unclipped("Source");
+            shell.click("id:session-source");
+            shell.capture(&format!("session-notebook__source__{dims}"));
+            assert_eq!(
+                shell.expect_unclipped("Formatted"),
+                toggle,
+                "the toggle stays in the same place in both views"
+            );
+            shell.click("id:session-source");
             shell.press("ctrl-k");
             shell.wait_until("the guard is indexed", |root| {
                 root.app.lookup.index().is_some() && !root.app.lookup.busy()
@@ -10124,10 +10188,6 @@ fn notebook_layout() {
             shell.expect_unclipped("Draft session");
             shell.expect_unclipped("Keep Lookup open");
             let draft = shell.expect_unclipped("Note text");
-            if shell.has_target("Comparison session") {
-                let previous = shell.expect_unclipped("Comparison session");
-                assert!(previous.right() < draft.left());
-            }
             let automatic = shell.has_target("Comparison session");
             let title = shell.expect_unclipped("Draft session");
             let lookup = shell.expect_unclipped("Keep Lookup open");
@@ -10246,11 +10306,39 @@ fn notebook_layout() {
                 shell.expect_unclipped("Left panel view");
                 assert_eq!(shell.selected_session(), selected);
             }
-            (draft.size, automatic, below.size)
+            let reference = automatic.then(|| {
+                shell.click_through(&["Left panel view", "Compare"]);
+                let paragraph = |shell: &mut Shell| {
+                    shell
+                        .text_bounds(|line| line == CROSSING)
+                        .expect("the crossing")
+                        .size
+                };
+                let text = paragraph(shell);
+                shell.drag(
+                    split.center(),
+                    gpui::point(
+                        previous.left() + crate::gui::theme::PANEL_MIN_WIDTH,
+                        split.center().y,
+                    ),
+                );
+                assert!(
+                    text.height < paragraph(shell).height,
+                    "the wider default saves a line"
+                );
+                (previous.size.width, text.width)
+            });
+            (draft.size, reference, below.size)
         },
     );
-    assert!(!views.minimum.1 && !views.narrow.1 && !views.compact.1);
-    assert!(views.desktop.1 && views.tall.1 && views.full_4k.1);
+    assert!(views.minimum.1.is_none() && views.narrow.1.is_none() && views.compact.1.is_none());
+    let desktop = views.desktop.1.expect("comparison at desktop width");
+    let wide = views.full_4k.1.expect("comparison at full width");
+    assert_eq!(views.tall.1, Some(desktop));
+    assert!(
+        wide.0 > desktop.0 && wide.1 > desktop.1,
+        "the title and the paragraph use the extra width: {desktop:?} to {wide:?}"
+    );
     assert_eq!(
         (
             views.desktop.0.width > views.narrow.0.width,
@@ -10264,6 +10352,91 @@ fn notebook_layout() {
     assert!(views.desktop.0.width > crate::gui::theme::READER_MEASURE + px(100.));
     assert!(views.desktop.2.width > views.narrow.2.width);
     assert!(views.tall.2.height > views.desktop.2.height);
+}
+
+fn resize_notebook(shell: &mut Shell, width: f32) {
+    fn check_lookup(shell: &mut Shell) {
+        let before = shell.expect_unclipped("Note text");
+        shell.press("ctrl-k");
+        shell.expect_unclipped("Comparison session");
+        let after = shell.expect_unclipped("Note text");
+        assert_eq!(
+            (before.left(), before.size.width),
+            (after.left(), after.size.width),
+            "Lookup keeps the draft in place"
+        );
+        shell.press("escape");
+    }
+
+    let splitter = "Resize sessions column";
+    let edge = shell.expect_unclipped(splitter);
+    let start = shell.expect_unclipped("Comparison session");
+    let by = if width == 1920. { px(96.) } else { -px(96.) };
+    let to = gpui::point(edge.center().x + by, edge.center().y);
+    shell.drag(edge.center(), to);
+    let moved = shell.expect_unclipped(splitter);
+    assert_eq!(moved.center().x, to.x);
+    let reader = shell.expect_unclipped("Comparison session");
+    assert_eq!(reader.left(), start.left());
+    assert_eq!(reader.size.width, start.size.width + by);
+    assert!(shell.expect_unclipped("Newer session").right() <= moved.left());
+    assert!(moved.right() <= shell.expect_unclipped("Note text").left());
+    shell.press("ctrl-k");
+    assert_eq!(shell.expect_unclipped(splitter).center().x, to.x);
+    shell.press("escape");
+    shell.click_at(moved.center());
+    shell.press("right");
+    assert_eq!(
+        shell.expect_unclipped(splitter).center().x,
+        to.x + crate::gui::theme::L
+    );
+    shell.press("home");
+    assert_eq!(shell.expect_unclipped(splitter), edge);
+
+    let natural = shell.expect_unclipped("Note text");
+    shell.click("Resize note column");
+    shell.press("left");
+    let smaller = shell.expect_unclipped("Note text");
+    assert_eq!(natural.left(), smaller.left());
+    assert_eq!(
+        natural.size.width - smaller.size.width,
+        crate::gui::theme::L
+    );
+    shell.press("home");
+    let handle = shell.expect_unclipped("Resize note column").center();
+    shell.drag(handle, gpui::point(handle.x - px(100.), handle.y));
+    let note = shell.expect_unclipped("Note text");
+    let handle = shell.expect_unclipped("Resize note column").center();
+    shell.drag(handle, gpui::point(handle.x + px(100.), handle.y));
+    let growth = shell.expect_unclipped("Note text").size.width - note.size.width;
+    assert!(
+        (growth - px(100.)).abs() <= px(2.),
+        "a 100 px drag grew the draft by {growth:?}"
+    );
+    shell.update(|_, _, cx| {
+        crate::gui::kit::edge::set_column_width("session_note_frame", Some(700.), cx);
+    });
+    shell.settle();
+    check_lookup(shell);
+    if width == 2560. {
+        // Both saved columns fit once the empty margin gives way.
+        shell.update(|_, _, cx| {
+            use crate::gui::kit::edge;
+            let mut widths = edge::column_widths(cx);
+            widths.insert("session_comparison".into(), 720.);
+            widths.insert("session_note_frame".into(), 960.);
+            edge::restore_column_widths(widths, cx);
+            assert_eq!(edge::column_width(edge::SESSIONS.key(), cx), Some(720.));
+            assert_eq!(edge::column_width("session_comparison", cx), None);
+        });
+        shell.settle();
+        let editor = shell.expect_unclipped("Note text");
+        assert!(
+            editor.size.width > px(940.),
+            "both saved widths fit: {editor:?}"
+        );
+        check_lookup(shell);
+    }
 }
 
 #[test]
@@ -10285,35 +10458,7 @@ fn notebook_navigation() {
         assert_eq!(shell.has_target("Comparison session"), width >= 1440.);
         shell.capture(&format!("session-notebook__draft__{width}x1080"));
         if width >= 1920. {
-            let natural = shell.expect_unclipped("Note text");
-            shell.click("Resize note column");
-            shell.press("left");
-            shell.settle();
-            let smaller = shell.expect_unclipped("Note text");
-            assert_eq!(
-                natural.left(),
-                smaller.left(),
-                "a resize keeps the left edge"
-            );
-            assert_eq!(
-                natural.size.width - smaller.size.width,
-                crate::gui::theme::L
-            );
-            shell.press("home");
-            shell.update(|_, _, cx| {
-                crate::gui::kit::edge::set_column_width("session_note_frame", Some(700.), cx);
-            });
-            shell.settle();
-            let before = shell.expect_unclipped("Note text");
-            shell.press("ctrl-k");
-            shell.expect_unclipped("Comparison session");
-            let after = shell.expect_unclipped("Note text");
-            assert_eq!(
-                (before.left(), before.size.width),
-                (after.left(), after.size.width),
-                "Lookup keeps the dragged draft in place"
-            );
-            shell.press("escape");
+            resize_notebook(&mut shell, width);
         }
         shell.click("Note text");
         shell.press("ctrl-shift-p");

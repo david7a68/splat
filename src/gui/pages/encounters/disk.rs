@@ -1,46 +1,39 @@
 //! A draft whose file changed on disk: in the editor's place, its
 //! facts as warnings, the choices after the last one (`Overwrite with my draft`, then the red
 //! one), what differs part by part, then the draft beside the file.
-use crate::gui::theme::{Density, S, Type, XXL, colors};
+use crate::gui::theme::{S, Type, XXL, colors};
 use crate::gui::{SplatRoot, kit};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, div};
 use splat_encounters_ui::encounters::model::DiskView;
 
-/// The conflict. `choose` takes the DM's choice: `true` keeps the draft.
+/// The owning editor decides how to keep or discard this draft.
 pub(super) fn view(
     id: &'static str,
     disk: &DiskView,
-    choose: impl Fn(&mut SplatRoot, bool) + Clone + 'static,
+    choose: impl Fn(&mut SplatRoot, crate::design::DraftChoice) + 'static,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let (keep, lose) = (choose.clone(), choose);
+    let choose = cx.listener(move |root, choice: &crate::design::DraftChoice, _, cx| {
+        choose(root, *choice);
+        cx.notify();
+    });
     let mut block = kit::v_flex().size_full().min_h_0().gap(S);
     for fact in &disk.facts {
         block = block.child(kit::Message::new(kit::Tone::Warning, fact.clone()));
     }
     block = block.child(
-        kit::Message::new(kit::Tone::Warning, disk.last.clone())
-            .action(
-                kit::Button::secondary(
-                    ElementId::Name(format!("{id}-keep").into()),
-                    disk.keep.clone(),
-                )
-                .density(Density::Read)
-                .on_click(kit::clicked(cx, move |root| {
-                    keep(root, true);
-                })),
-            )
-            .destructive(
-                kit::Button::destructive(
-                    ElementId::Name(format!("{id}-lose").into()),
-                    disk.lose.clone(),
-                )
-                .density(Density::Read)
-                .on_click(kit::clicked(cx, move |root| {
-                    lose(root, false);
-                })),
+        kit::Message::new(kit::Tone::Warning, disk.last.clone()).draft_choices(
+            (
+                ElementId::Name(format!("{id}-keep").into()),
+                disk.keep.clone(),
             ),
+            (
+                ElementId::Name(format!("{id}-lose").into()),
+                disk.lose.clone(),
+            ),
+            choose,
+        ),
     );
     if !disk.differences.is_empty() {
         let mut parts = kit::v_flex().pt(S);

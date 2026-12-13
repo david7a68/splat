@@ -390,22 +390,27 @@ fn reading(
         .iter()
         .position(|(index, _)| *index == made)
         .unwrap_or(0);
-    let (indices, labels): (Vec<_>, Vec<_>) = views.into_iter().unzip();
-    let choose = move |root: &mut SplatRoot, at: &usize| {
+    let indices: Vec<_> = views.iter().map(|&(index, _)| index).collect();
+    let tabs = kit::Segmented::new(
+        "reading-views",
+        views.iter().map(|&(_, label)| label),
+        chosen,
+    )
+    .on_select(kit::on_edit(cx, move |root, at: &usize| {
         if let Some(made) = indices.get(*at) {
             root.app.sessions.gv_read_made(*made);
         }
-    };
-    let tabs = kit::Segmented::new("reading-views", labels.iter().copied(), chosen)
-        .on_select(kit::on_edit(cx, choose.clone()));
+    }));
     let tabs = if tabs.width(window) <= width {
         tabs.into_any_element()
     } else {
         // Keep Ctrl+Tab in the reader even when only its current choice fits.
         tabs.in_menu(window, cx);
-        kit::Dropdown::new("reading-choice", "Recording view", labels, Some(chosen))
+        kit::Dropdown::keyed("reading-choice", "Recording view", views, Some(made))
             .small()
-            .on_select(kit::on_edit(cx, choose))
+            .on_select(kit::on_edit(cx, |root, made: &u8| {
+                root.app.sessions.gv_read_made(*made)
+            }))
             .into_any_element()
     };
     let short = short_of.map(|(done, parts)| {
@@ -435,11 +440,16 @@ fn reading(
             )
             .child(kit::secondary_text(format!("Part {} of {count}", part + 1)))
             .child(
-                kit::Dropdown::new("reading-part", "Go to a time", times.clone(), Some(part))
-                    .width(theme::L * 7.5)
-                    .on_select(kit::on_edit(cx, |root, at: &usize| {
-                        root.app.sessions.gv_read_part(*at);
-                    })),
+                kit::Dropdown::keyed(
+                    "reading-part",
+                    "Go to a time",
+                    times.into_iter().enumerate(),
+                    Some(part),
+                )
+                .width(theme::L * 7.5)
+                .on_select(kit::on_edit(cx, |root, at: &usize| {
+                    root.app.sessions.gv_read_part(*at);
+                })),
             )
             .child(
                 kit::Button::quiet("reading-later", "Later")
@@ -558,6 +568,7 @@ fn reading_text(
 /// `Delete this recording?`, while one waits for the DM's choice.
 pub(super) fn delete_dialog(
     root: &mut SplatRoot,
+    window: &gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let title = root.app.sessions.gv_confirm_delete()?;
@@ -601,7 +612,7 @@ pub(super) fn delete_dialog(
                     cx.notify();
                 });
             })
-            .into_any_element(),
+            .present(window, cx),
     )
 }
 

@@ -35,7 +35,7 @@ use std::sync::Arc;
 pub(super) const FILTER: Slot<splat_content::content::creature_filter::Filter> =
     Slot::new("creature_search_filter");
 /// Add participants' column, by the id its dragged width is saved under (`ADD_PANE`).
-pub(super) const ADD_PANE: &str = "encounter_add";
+pub(super) const ADD_PANE: &str = kit::edge::ADD.key();
 /// The widest Add participants takes by itself (`ADD_PANE_MAX_WIDTH`).
 pub(super) const ADD_PANE_MAX_WIDTH: Pixels = px(640.0);
 /// Below this the roster and Add participants take turns under tabs.
@@ -126,13 +126,12 @@ pub(super) fn render(
 
     let (content, natural) = widths(root, window, cx);
     let search = kit::EdgeColumn::new(
-        ADD_PANE,
+        kit::edge::ADD,
         kit::edge::Side::Right,
         natural,
         PANEL_MIN_WIDTH..=ADD_PANE_MAX_WIDTH,
     )
-    .page_keeps(PANEL_MIN_WIDTH)
-    .name(kit::edge::column_words(ADD_PANE));
+    .page_keeps(PANEL_MIN_WIDTH);
     let add_width = search.width(content, cx);
     let layout = Layout::new(content, add_width, window);
     let narrow = matches!(layout, Layout::Tabs(_));

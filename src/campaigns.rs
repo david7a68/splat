@@ -172,6 +172,31 @@ pub struct Campaigns {
     pub wants_encounters: bool,
 }
 
+/// Distinguish equal names by the shortest unique folder suffix. Put the
+/// suffix first so it stays visible in the rail and narrow menus.
+fn folder_labels<'a>(
+    folders: impl Iterator<Item = (&'a str, &'a std::path::Path)> + Clone + 'a,
+) -> impl Iterator<Item = String> + 'a {
+    let candidates = folders.clone().map(|(name, path)| {
+        path.ancestors()
+            .map(move |prefix| (name, path.strip_prefix(prefix).unwrap()))
+    });
+    let mut counts = HashMap::new();
+    for key in candidates.clone().flatten() {
+        *counts.entry(key).or_insert(0) += 1;
+    }
+    folders
+        .zip(candidates)
+        .map(
+            move |((name, _), mut choices)| match choices.find(|key| counts[key] == 1) {
+                Some((_, suffix)) if !suffix.as_os_str().is_empty() => {
+                    format!("{} · {name}", suffix.display())
+                }
+                _ => name.to_owned(),
+            },
+        )
+}
+
 fn index_modules(modules: &[crate::persistence::Module]) -> Revised<HashMap<Uuid, usize>> {
     Revised::new(
         modules
@@ -200,6 +225,22 @@ impl Default for Campaigns {
 }
 
 impl Campaigns {
+    pub fn labeled_packages(&self) -> impl Iterator<Item = (&crate::persistence::Module, String)> {
+        let packages = self.modules();
+        packages.iter().zip(folder_labels(
+            packages.iter().map(|m| (m.name.as_str(), m.path.as_path())),
+        ))
+    }
+
+    pub fn labeled_campaigns(&self) -> impl Iterator<Item = (&Campaign, String)> {
+        let campaigns = self.all();
+        campaigns.iter().zip(folder_labels(
+            campaigns
+                .iter()
+                .map(|c| (c.name.as_str(), c.path.as_path())),
+        ))
+    }
+
     fn from_data(store: Option<Store>, data: UserData, writable: bool) -> Self {
         Self {
             store,

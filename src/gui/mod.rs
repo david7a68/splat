@@ -178,19 +178,6 @@ pub fn init(cx: &mut App) {
         .detach();
 }
 
-/// What the rail says about the D&D Beyond account (`crate::Connection`).
-fn connection(app: &Splat, session: bool) -> crate::Connection {
-    if app.settings.connecting() {
-        crate::Connection::Connecting
-    } else if app.settings.refresh_failing() {
-        crate::Connection::Failing
-    } else if session {
-        crate::Connection::Connected
-    } else {
-        crate::Connection::Offline
-    }
-}
-
 /// The root view: the app's state, its state context, and every page's GPUI state.
 pub struct SplatRoot {
     /// The app's state (`crate::Splat`).
@@ -597,22 +584,21 @@ impl SplatRoot {
     /// the Session page, which has the note itself). Lookup shares space with creature search
     /// beside an encounter or group. A dragged width takes precedence over either default.
     fn side_column(&self, window: &Window, room: gpui::Pixels) -> Option<kit::EdgeColumn> {
-        let (key, name) = if self.app.lookup.place() == crate::lookup::Place::Panel {
-            ("lookup", "Lookup")
+        let key = if self.app.lookup.place() == crate::lookup::Place::Panel {
+            kit::edge::LOOKUP
         } else if self.app.sessions.notes_open && self.app.page != Page::Sessions {
-            ("session_notes", "session notes")
+            kit::edge::NOTES
         } else {
             return None;
         };
-        Some(self.panel_column(window, room, key, name))
+        Some(self.panel_column(window, room, key))
     }
 
     fn panel_column(
         &self,
         window: &Window,
         room: gpui::Pixels,
-        key: &'static str,
-        name: &'static str,
+        key: kit::edge::ColumnId,
     ) -> kit::EdgeColumn {
         let natural = pages::encounters::lookup_width(self, room).unwrap_or_else(|| {
             px(crate::design::side_panel_width(f32::from(
@@ -626,13 +612,12 @@ impl SplatRoot {
             theme::PANEL_MIN_WIDTH..=theme::PANEL_DRAG_MAX_WIDTH,
         )
         .page_keeps(theme::PANEL_LEAVES_PAGE)
-        .name(name)
     }
 
     /// Include the saved drag even while Lookup is closed.
     fn lookup_width(&self, window: &Window, cx: &App) -> gpui::Pixels {
         let room = window.viewport_size().width - self.rail_width(window, cx);
-        self.panel_column(window, room, "lookup", "Lookup")
+        self.panel_column(window, room, kit::edge::LOOKUP)
             .width(room, cx)
     }
 
@@ -658,12 +643,6 @@ impl SplatRoot {
             - self.rail_width(window, cx)
             - self.side_width(window, cx).unwrap_or_default()
             - M * 2.0
-    }
-
-    /// The account's connection now.
-    fn connection(&self) -> crate::Connection {
-        let (_, session) = self.app.settings.campaign_session();
-        connection(&self.app, session.is_some())
     }
 
     // The global keys (`update`'s shortcuts), each refused while a modal is open.
@@ -885,7 +864,7 @@ impl SplatRoot {
             cx.notify();
             return true;
         }
-        false
+        app.page == Page::Party && !view_takes_escape && pages::party::escape(self, window, cx)
     }
 
     /// The page area: the shell's one focusable wrapper around the page shown. It holds the
@@ -1217,9 +1196,9 @@ impl Render for SplatRoot {
                 .children(pages::sessions::render_banner(self, window, cx));
         // After the page drew: its list answered its search, so the place is what was shown.
         places::observe(self);
-        let rail = rail::render(self, self.connection(), window, cx);
+        let rail = rail::render(self, window, cx);
         let dialogs = [
-            pages::screen::placement::dialog(self, cx),
+            pages::screen::placement::dialog(self, window, cx),
             self.app
                 .copy_dialog
                 .is_some()

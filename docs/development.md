@@ -17,7 +17,8 @@ under `.devenv/`. The [GPUI patch](../nix/gpui.patch) lets a highlight set a fon
 exposes the headless platform callbacks below. The [GPUI Kit patch](../nix/gpui-base.patch)
 uses those same families when it measures line breaks. It also exposes Kit's word, line, drag
 and caret functions so the note editor can use them across blocks. It keeps clicks and drags in a
-text area on whole character boundaries. The patch also resolves the icon directory
+text area on whole character boundaries. It passes a field’s warning to the accessible description
+of its input. The patch also resolves the icon directory
 to its Nix store path so a copied build can find it after the seed worktree is gone.
 Remove each change when a release includes it.
 
@@ -70,6 +71,37 @@ needs an order, sorts the map itself (`Value::sort_all_objects` or `Map::sort_ke
 change. These already sort: `content::contracts::fingerprint`, D&D Beyond snapshots on read
 (`character::Source`), D&D Beyond pins (`character::pin`), importer notes (`rules::written`), campaign
 package keys, coverage metadata, combat sync writes and `execution-proof` output.
+
+### Manual checks
+
+Run the load benchmark on its own. It times three loads each of the built-in
+Library and an editable copy. Each load must finish in under one second.
+To measure a campaign instead, set `SPLAT_BENCH_SETTINGS` to its settings file.
+[The benchmark](../benches/load.rs) lists the phases for `SPLAT_BENCH_PHASE`.
+
+```sh
+devenv shell -- cargo bench --locked -p splat --bench load --profile test
+```
+
+Run each live check on the machine with the service. For PipeWire, name a
+silent virtual source that already exists. The Codex check spends quota on
+two passes over an invented transcript. The [party check](design/character-cache.md)
+uses the desktop keyring and a temporary cache.
+
+```sh
+SPLAT_TEST_SOURCE=silent devenv shell -- cargo run --locked -p splat-sessions-ui --example live-recording
+devenv shell -- cargo run --locked -p splat-sessions-ui --example live-codex
+devenv shell -- cargo run --locked -p splat-party --example live-party
+```
+
+To export creature JSON without asking a model to review it, give the command
+a new output folder and optionally one or more package folders. For a model
+review, [check_creatures.py](../scripts/check_creatures.py) runs the exporter
+itself. Use `--no-dump` to resume a review.
+
+```sh
+devenv shell -- cargo run --locked -p splat-content-ui --bin dump-creatures -- artifacts/screenshots/creatures
+```
 
 ### Red runs
 
@@ -459,7 +491,7 @@ fn library_browse() {
   with keys held (a Ctrl+click). `drag(from, to)` drags (a splitter), and
   `drag_target(from, to)` drags between two targets by name. `scroll(at, ScrollDelta, Modifiers)`
   scrolls: `Pixels` is a touchpad, `Lines` a wheel.
-- `frame_cost(frames)` gives the mean time of a quiet frame (`gui::tests::frame_cost_report`).
+- `frame_cost(frames)` gives the mean time of a quiet frame.
 - A control's harness names are its words, its accessible name when `.name(..)` says more (`Button`,
   `Link`), and `id:<element id>`: `shell.click("Undo remove Ash")` or `shell.click("id:…")`. Use
   `kit::named_target(element, role, label)` for a custom control. `kit::target(element, test_name)`

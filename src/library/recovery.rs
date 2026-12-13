@@ -29,8 +29,7 @@ impl Library {
             self.package = package;
         }
         if self.new_entry.changed() && self.new_entry.destination.is_none() {
-            let places = Self::new_places(campaigns);
-            self.new_entry.destination = self.new_place_now(&places).map(|at| places[at].key());
+            self.new_entry.destination = self.new_place_now(campaigns).map(|owner| owner.key());
         }
         drafts.keep(
             "library-forms",

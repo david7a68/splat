@@ -346,8 +346,8 @@ fn empty_row(columns: usize) -> String {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Size {
-    pub rows: usize,
-    pub columns: usize,
+    rows: usize,
+    columns: usize,
 }
 
 impl Size {
@@ -360,6 +360,15 @@ impl Size {
         (rows > 0 && columns > 0 && rows.checked_mul(columns)? <= 10_000)
             .then_some(Self { rows, columns })
     }
+
+    pub fn rows(self) -> usize {
+        self.rows
+    }
+
+    pub fn columns(self) -> usize {
+        self.columns
+    }
+
     fn markdown(self) -> String {
         let row = empty_row(self.columns);
         format!(
@@ -512,7 +521,7 @@ impl NoteModel {
     }
 
     pub fn create_table(&mut self, range: Range<usize>, size: Size) -> Option<Edit> {
-        let table = Size::checked(size.rows, size.columns)?.markdown();
+        let table = size.markdown();
         self.source.get(range.clone())?.strip_prefix('/')?;
         let left = &self.source[..range.start];
         let right = &self.source[range.end..];
@@ -698,6 +707,8 @@ mod tests {
     #[test]
     fn sizes_count_the_header_and_keep_adjacent_prose() {
         assert!(Size::checked(0, 1).is_none());
+        assert!(Size::checked(100, 100).is_some());
+        assert!(Size::checked(1, 10_001).is_none());
         assert!(Size::checked(usize::MAX, 2).is_none());
         for (rows, columns) in [(1, 1), (1, 3), (3, 1), (4, 3)] {
             let mut note = NoteModel::new("Before\n/table\nAfter");

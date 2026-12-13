@@ -9,7 +9,7 @@ use crate::gui::theme::{
 };
 use crate::gui::{SplatRoot, icons};
 use crate::processing::settings::view::{KeyRemoval, Press, Prompt, Recorder, Setting};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 
 /// The tab's own GPUI state.
 #[derive(Default)]
@@ -95,7 +95,7 @@ pub(super) fn render(
     div()
         .size_full()
         .child(pane)
-        .children(dialog(root, cx))
+        .children(dialog(root, window, cx))
         .into_any_element()
 }
 
@@ -103,7 +103,11 @@ fn close_dialog(root: &mut SplatRoot) {
     root.pages.settings.recording.dialog = None;
 }
 
-fn dialog(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+fn dialog(
+    root: &SplatRoot,
+    window: &gpui::Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     let content = match root.pages.settings.recording.dialog.as_ref()? {
         Dialog::Remove(removal) => remove_dialog(removal.clone(), cx),
         Dialog::Compare {
@@ -143,7 +147,7 @@ fn dialog(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
                 close_dialog(root);
                 cx.notify();
             }))
-            .into_any_element(),
+            .present(window, cx),
     )
 }
 
@@ -192,20 +196,14 @@ fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElemen
         Recorder::Found { help, inputs } => {
             if let Some(inputs) = inputs {
                 let chosen = root.app.processing.chosen_input().map(str::to_owned);
-                let at = inputs.iter().position(|(name, _)| *name == chosen);
-                let names: Vec<String> = inputs.iter().map(|(_, words)| words.clone()).collect();
-                let values: Vec<Option<String>> =
-                    inputs.into_iter().map(|(name, _)| name).collect();
                 // `Choose input` on the session's recording asks for the keyboard here, once.
                 let focus = std::mem::take(&mut root.app.processing.focus_input);
-                let input = Dropdown::new("recording_input", "Recording input", names, at)
-                    .focus(focus)
-                    .on_select(cx.listener(move |root, index: &usize, _, cx| {
-                        if let Some(value) = values.get(*index) {
+                let input =
+                    Dropdown::keyed("recording_input", "Recording input", inputs, Some(chosen))
+                        .focus(focus)
+                        .on_select(kit::on_edit(cx, |root, value: &Option<String>| {
                             root.app.processing.set_input(value.clone());
-                            cx.notify();
-                        }
-                    }));
+                        }));
                 let line = pair(input, kit::help(help)).items_center();
                 column = column.child(kit::field("Input", None, None, line).pb_0());
             } else {
@@ -254,15 +252,8 @@ fn setting_field(root: &SplatRoot, setting: Setting, cx: &mut Context<SplatRoot>
         .on_change(crate::gui::kit::on_edit(cx, move |root, words: &str| {
             root.app.processing.set_setting(setting, words);
         }));
-    kit::v_flex()
-        .gap(XS)
-        .pb(L)
-        .child(kit::secondary_text(label))
-        .child(field)
-        .when(blocks, |block| {
-            block.child(Message::new(Tone::Warning, reason).small())
-        })
-        .when_some(help, |block, help| block.child(kit::help(help)))
+    field
+        .field(label, blocks.then(|| reason.into()), help.map(Into::into))
         .into_any_element()
 }
 
@@ -294,16 +285,10 @@ fn service_section(
     let (names, current) = processing.services(slot);
     let custom = (slot == KeySlot::Speech && current == names[names.len() - 1])
         .then_some("The custom service must support the OpenAI audio/transcriptions API.");
-    let at = names.iter().position(|name| *name == current);
-    let choices = names.clone();
-    let service = Dropdown::new(id, name, names, at).on_select(cx.listener(
-        move |root, index: &usize, _, cx| {
-            if let Some(name) = choices.get(*index) {
-                root.app.processing.choose_service(slot, name);
-                cx.notify();
-            }
-        },
-    ));
+    let service = Dropdown::new(id, name, names, Some(current))
+        .on_select(kit::on_edit(cx, move |root, name: &&str| {
+            root.app.processing.choose_service(slot, name)
+        }));
     let codex = slot == KeySlot::Llm && processing.uses_codex();
     let mut column = kit::v_flex()
         .child(kit::group_heading(heading, 0, false))

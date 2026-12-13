@@ -1598,12 +1598,10 @@ impl Sessions {
     /// from the note's start (a tile's window is its section's, read in the tile); the Notes
     /// panel's from where its part starts (`notes_part_start`: what it shows while its caret is
     /// in the part).
-    pub fn gv_note_words<K>(&self, view: &crate::sessions::NoteView<K>) -> Option<String> {
+    pub fn gv_note_words(&self, view: &crate::sessions::NoteView) -> Option<String> {
         let words = self.gv_note_snapshot()?.words;
         let start = match view {
-            crate::sessions::NoteView::Page
-            | crate::sessions::NoteView::Left
-            | crate::sessions::NoteView::Tile(_) => 0,
+            crate::sessions::NoteView::Page | crate::sessions::NoteView::Left => 0,
             crate::sessions::NoteView::Panel => crate::sessions::notes_part_start(&words),
         };
         Some(words[start..].to_owned())
@@ -1733,10 +1731,7 @@ impl Sessions {
     /// into view, focus or not, once: a byte of the whole note. `None` when nothing waits, in
     /// another view (left editor, Notes panel or DM screen tile), and when the note changed
     /// since the write (the place is the draft's, `Place`).
-    pub fn gv_take_caret_to_show<K>(
-        &mut self,
-        view: &crate::sessions::NoteView<K>,
-    ) -> Option<usize> {
+    pub fn gv_take_caret_to_show(&mut self, view: &crate::sessions::NoteView) -> Option<usize> {
         // The jump is the page's note editor's, beside the plan that wrote it. Another view
         // never takes it: the DM types there where they left off.
         if !matches!(view, crate::sessions::NoteView::Page) {
@@ -2908,15 +2903,12 @@ impl Sessions {
         Some((open, view))
     }
 
-    /// The plan pane's footer (`plan_footer_messages`): with the page's own messages when the
-    /// plan is all the pane shows (a narrow Plan panel).
+    /// Results and Undo actions for the expanded scenes and events.
     pub fn gv_plan_footer(
         &mut self,
-        settings: &ProcessingSettings,
         book: &mut Book,
         plan: &Plan<'_>,
         index: Option<&crate::lookup::ContentIndex>,
-        with_page: bool,
     ) -> Vec<FooterLine> {
         let session = self.selected;
         let projection = self.plan_projection(book, session, plan, index);
@@ -2932,19 +2924,9 @@ impl Sessions {
             ),
             fault: footer(self.scenes.fault.is_some()),
         };
-        let note = self.gv_selected_note().cloned();
-        let page = with_page
-            .then_some(())
-            .and(note.as_ref())
-            .map(|note| (settings, note));
         let frame = PaneFrame::new();
-        let messages = self.plan_footer_messages(
-            &frame,
-            book,
-            plan,
-            page,
-            (shown, &projection.planned_results),
-        );
+        let messages =
+            self.plan_footer_messages(&frame, book, plan, shown, &projection.planned_results);
         messages.into_plain()
     }
 

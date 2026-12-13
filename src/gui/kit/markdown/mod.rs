@@ -217,10 +217,11 @@ pub struct Markdown {
 
 /// Both editor views keep source positions. Only the formatted view can
 /// replace blocks with page previews.
-enum View {
+pub(super) enum View {
     Reader,
     Note,
     Source,
+    Literal,
     Formatted(Visual),
 }
 
@@ -704,17 +705,14 @@ impl Markdown {
 
     /// The note as it is written: each source line keeps its line.
     pub fn written(self) -> Self {
-        self.editor(None)
+        self.editor(View::Source)
     }
 
-    pub(super) fn editor(mut self, visual: Option<Visual>) -> Self {
-        self.view = match visual {
-            Some(mut visual) => {
-                self.on_note = visual.on_destination.take();
-                View::Formatted(visual)
-            }
-            None => View::Source,
-        };
+    pub(super) fn editor(mut self, mut view: View) -> Self {
+        if let View::Formatted(visual) = &mut view {
+            self.on_note = visual.on_destination.take();
+        }
+        self.view = view;
         self
     }
 
@@ -1420,6 +1418,7 @@ impl Markdown {
                 }),
             ),
             View::Source => (parse::Source::Written, None),
+            View::Literal => (parse::Source::Literal, None),
             View::Note => (parse::Source::Note, None),
             View::Reader if track_source => (parse::Source::Tracked, None),
             View::Reader => (parse::Source::Untracked, None),
@@ -1428,7 +1427,7 @@ impl Markdown {
         // notes shown around it. A source view and compact rows leave embeds as links.
         let embeds: Option<Rc<[uuid::Uuid]>> = self
             .note()
-            .filter(|_| prose && parsed_source != parse::Source::Written)
+            .filter(|_| prose && !parsed_source.source_view())
             .map(|document| self.embedded_in.iter().copied().chain([document]).collect());
         let fold_headings = self.heading_folds.is_some();
         let key = WordsKey {
@@ -1497,7 +1496,9 @@ impl Markdown {
                 found: held.1.contains(&key),
             });
             let all_folds = std::mem::take(&mut prepared.folds);
-            short_links(&mut prepared.blocks, self.entries, window);
+            if parsed_source != parse::Source::Literal {
+                short_links(&mut prepared.blocks, self.entries, window);
+            }
             let headings = headings(&prepared.rows, &prepared.blocks);
             kept.update(cx, |kept, _| {
                 kept.controls.carry(

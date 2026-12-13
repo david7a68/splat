@@ -237,6 +237,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
                 text,
             )
             .read_note()
+            .full_width()
             .document(file)
             .jump_in(&scroll)
             .on_note(kit::on_edit(cx, |root, to| {

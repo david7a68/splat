@@ -201,7 +201,7 @@ pub(super) fn messages(run: &Run, setup: bool, cx: &mut Context<SplatRoot>) -> V
 /// recover, and the choices, safe first.
 pub(super) fn close_dialog(
     root: &mut SplatRoot,
-    _: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let run = root.app.encounters.run()?;
@@ -310,11 +310,11 @@ pub(super) fn close_dialog(
             keep(root);
             cx.notify();
         }))
-        .children(words.into_iter().map(kit::body_text))
-        .when(any_recovery, |dialog| {
-            dialog.child(kit::gap(theme::S)).child(recovery)
-        })
-        .children(block.clone().map(kit::secondary_text));
+        .children(words.into_iter().map(kit::body_text));
+    if any_recovery {
+        dialog = dialog.child(kit::gap(theme::S)).child(recovery);
+    }
+    dialog = dialog.children(block.clone().map(kit::secondary_text));
     if cannot_save || loss.is_some() || loses_draft {
         dialog = dialog.destructive(
             kit::Button::destructive("run-close-lose", "Close and lose changes")
@@ -396,5 +396,5 @@ pub(super) fn close_dialog(
     if !cannot_save {
         dialog = dialog.action(keep_running());
     }
-    Some(dialog.into_any_element())
+    Some(dialog.present(window, cx))
 }

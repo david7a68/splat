@@ -3,7 +3,7 @@
 use super::{SplatRoot, icons, kit, theme};
 use crate::gui::kit::{WithTooltip as _, h_flex, v_flex};
 use crate::gui::theme::TypeFace;
-use crate::{CloseWork, Page, SettingsTab, draft_page, encounters, world};
+use crate::{CloseWork, Page, RailAction, SettingsTab, settings::Account};
 use gpui::{Context, Div, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use theme::{RAIL_ITEM_GAP, S, Type, XS, colors};
 
@@ -26,7 +26,7 @@ pub fn column(root: &SplatRoot, window: &Window) -> kit::EdgeColumn {
         theme::RAIL_DRAG_MAX_WIDTH
     };
     kit::EdgeColumn::new(
-        "navigation",
+        kit::edge::NAVIGATION,
         kit::edge::Side::Left,
         natural,
         theme::RAIL_WIDTH..=widest,
@@ -42,7 +42,6 @@ pub fn width(root: &SplatRoot, window: &Window, cx: &gpui::App) -> gpui::Pixels 
 /// Draw the rail.
 pub fn render(
     root: &mut SplatRoot,
-    connection: crate::Connection,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::Stateful<Div> {
@@ -107,11 +106,8 @@ pub fn render(
             .on_click(cx.listener(move |root, _, _, cx| root.show_page(item, cx))),
         );
     }
-    let mut statuses = root.app.statuses(connection).into_iter();
-    // The account line sits last, below Settings.
-    let account = statuses.next();
-    let slot = status_slot(root, statuses.collect(), window, cx);
-    let lower = lower_group(root, page, account, window, cx);
+    let slot = status_slot(root, window, cx);
+    let lower = lower_group(root, page, window, cx);
     div()
         .id("rail")
         .flex()
@@ -136,42 +132,23 @@ fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
     let lock = campaigns.switcher_lock(blocked).map(str::to_owned);
     let all = campaigns.all();
     let active = campaigns.active_id();
-    let chosen = all.iter().position(|campaign| Some(campaign.id) == active);
-    let ids: Vec<_> = all.iter().map(|campaign| campaign.id).collect();
-    // Put the distinguishing folder first, where it stays visible in a narrow rail.
-    let mut uses = std::collections::HashMap::new();
-    let labels = all.iter().map(|campaign| {
-        campaign
-            .path
-            .ancestors()
-            .map(move |prefix| (&campaign.name, campaign.path.strip_prefix(prefix).unwrap()))
-    });
-    for key in labels.clone().flatten() {
-        *uses.entry(key).or_insert(0) += 1;
-    }
-    let options: Vec<_> = all
-        .iter()
-        .zip(labels)
-        .map(|(campaign, mut choices)| {
-            let label = match choices.find(|key| uses[key] == 1) {
-                Some((name, suffix)) if !suffix.as_os_str().is_empty() => {
-                    format!("{} · {name}", suffix.display())
-                }
-                _ => campaign.name.clone(),
-            };
-            (campaign.id.to_string(), label)
-        })
-        .chain((!all.is_empty()).then(|| ("none".into(), "No campaign".to_owned())))
+    let options: Vec<_> = campaigns
+        .labeled_campaigns()
+        .map(|(campaign, label)| (Some(campaign.id), label))
+        .chain((!all.is_empty()).then(|| (None, "No campaign".to_owned())))
         .collect();
-    let label = chosen.map_or_else(
-        || campaigns.switcher_label().to_owned(),
-        |i| options[i].1.clone(),
-    );
+    let label = options
+        .iter()
+        .find(|(id, _)| id.is_some() && *id == active)
+        .map_or_else(
+            || campaigns.switcher_label().to_owned(),
+            |(_, label)| label.clone(),
+        );
     let mut dropdown = kit::Dropdown::keyed(
         "active-campaign",
         format!("Active campaign: {label}"),
         options,
-        chosen,
+        active.map(Some),
     )
     .group_at(all.len())
     .one_line()
@@ -179,20 +156,29 @@ fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
     .small()
     .blocked(lock)
     .lock_when_blocked()
-    .on_select(cx.listener(move |root, index: &usize, _, cx| {
-        let id = ids.get(*index).copied();
-        if id != root.app.campaigns.active_id()
-            && root
-                .app
-                .campaigns
-                .switcher_lock(root.app.blocked_switch())
-                .is_none()
-            && root.can_leave_campaign()
-        {
-            root.app.campaigns.choose(id);
-        }
-        cx.notify();
-    }));
+    .on_select(
+        cx.listener(move |root, chosen: &Option<uuid::Uuid>, _, cx| {
+            let id = *chosen;
+            if id != root.app.campaigns.active_id()
+                && id.is_none_or(|id| {
+                    root.app
+                        .campaigns
+                        .all()
+                        .iter()
+                        .any(|campaign| campaign.id == id)
+                })
+                && root
+                    .app
+                    .campaigns
+                    .switcher_lock(root.app.blocked_switch())
+                    .is_none()
+                && root.can_leave_campaign()
+            {
+                root.app.campaigns.choose(id);
+            }
+            cx.notify();
+        }),
+    );
     // The last item, with or without campaigns: it opens the add form.
     dropdown = dropdown.command(kit::MenuItem::new("Add campaign").on_click(cx.listener(
         |root, _, _, cx| {
@@ -209,12 +195,7 @@ fn switcher(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Div {
 
 /// The status slot above Lookup: a recording, the rail's statuses, the trackers' sign, and words
 /// that could not be saved, each leading to where the DM can act.
-fn status_slot(
-    root: &mut SplatRoot,
-    statuses: Vec<crate::design::Status<'static>>,
-    window: &Window,
-    cx: &mut Context<SplatRoot>,
-) -> Div {
+fn status_slot(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> Div {
     let app = &root.app;
     let mut slot = v_flex().gap(RAIL_ITEM_GAP);
     if let Some((_, roll)) = &app.number_preview {
@@ -306,8 +287,15 @@ fn status_slot(
     if app.any_unsaved_edits() {
         slot = slot.child(world_drafts(root, window, cx));
     }
-    for (index, state) in statuses.into_iter().enumerate() {
-        slot = slot.child(rail_status(root, ("rail-status", index), state, false, cx));
+    for (index, (state, action)) in root.app.statuses().into_iter().enumerate() {
+        slot = slot.child(rail_status(
+            root,
+            ("rail-status", index),
+            state,
+            action,
+            None,
+            cx,
+        ));
     }
     if let Some(trackers) = trackers_status(root, cx) {
         slot = slot.child(trackers);
@@ -445,42 +433,30 @@ fn rail_status(
     root: &mut SplatRoot,
     id: impl Into<gpui::ElementId>,
     state: crate::design::Status<'static>,
-    account: bool,
+    action: Option<RailAction>,
+    account: Option<Account>,
     cx: &mut Context<SplatRoot>,
 ) -> gpui::AnyElement {
     let app = &root.app;
-    let held = match app.world_page.held_npc() {
-        Some(name) => Some(format!(
-            "{}: {name}. Show its card on World.",
-            world::page::UNSAVED_NPC
-        )),
-        None => app
-            .lookup
-            .generated_name()
-            .map(|name| format!("{}: {name}. Show it in Lookup.", world::page::UNSAVED_NPC)),
-    };
+    use RailAction::{Encounter, Resume, SyncConflict, SyncStopped};
     let word = state.word;
-    let full = match word {
-        world::page::UNSAVED_NPC => held.unwrap_or_else(|| word.to_owned()),
-        "Signed out" => "Signed out of D&D Beyond".to_owned(),
-        crate::settings::RAIL_NOT_CONNECTED => {
-            "Not connected to D&D Beyond. Splat works without it; connect in Settings to read a party."
-                .to_owned()
-        }
-        "Sync stopped" => splat_party::party::SyncStopped::hover().to_owned(),
-        _ => word.to_owned(),
-    };
-    let updating = account && app.party.connected() && app.party.busy();
+    let full = match (action, account) {
+        (Some(Resume(CloseWork::WorldNpc)), _) => app.world_page.held_npc()
+            .map(|name| format!("{word}: {name}. Show its card on World.")),
+        (Some(Resume(CloseWork::LookupNpc)), _) => app.lookup.generated_name()
+            .map(|name| format!("{word}: {name}. Show it in Lookup.")),
+        (Some(SyncStopped), _) => Some(splat_party::party::SyncStopped::hover().to_owned()),
+        (_, Some(Account::Failed)) if app.settings.signed_out() => Some("Signed out of D&D Beyond".to_owned()),
+        (_, Some(Account::NotConnected)) => Some("Not connected to D&D Beyond. Splat works without it; connect in Settings to read a party.".to_owned()),
+        _ => None,
+    }.unwrap_or_else(|| word.to_owned());
+    let updating = account.is_some() && app.party.connected() && app.party.busy();
     let full = if updating {
         format!("{full} · Updating the party")
     } else {
         full
     };
-    let links = matches!(word, "Sync stopped" | "Party sync conflict")
-        || word == "Session folder not found"
-        || word == world::page::UNSAVED_NPC
-        || draft_page(word).is_some();
-    if word == "Connected · not remembered" {
+    if account == Some(Account::KeyringWarning) {
         // Two lines: the connection, then `Not remembered` under its word.
         let status = kit::Status::of(&crate::design::Status {
             word: "Connected",
@@ -502,7 +478,7 @@ fn rail_status(
             .into_any_element();
     }
     let status = kit::Status::of(&state);
-    if !links {
+    let Some(action) = action else {
         let line = h_flex()
             .gap(XS)
             .child(kit::status(&status))
@@ -513,7 +489,7 @@ fn rail_status(
                     colors().connection.busy,
                 ))
             });
-        return if account {
+        return if account.is_some() {
             div()
                 .id(id.into())
                 .role(gpui::Role::Label)
@@ -526,35 +502,26 @@ fn rail_status(
         } else {
             line.into_any_element()
         };
-    }
+    };
     kit::status_link(id, status)
         .hint(full)
         .on_click(kit::clicked(cx, move |root| {
             let app = &mut root.app;
-            if matches!(word, "Sync stopped" | "Party sync conflict") && app.party.unconfirmed() {
-                super::pages::party::review_changes(root);
-            } else if word == "Sync stopped" {
-                app.party.wants_combat_sync = true;
-                app.page = Page::Party;
-            } else if word == "Session folder not found" {
-                app.page = Page::Sessions;
-            } else if word == world::page::UNSAVED_NPC {
-                if app.world_page.has_generated() {
-                    app.world_page.open_held();
-                    app.page = Page::World;
-                } else {
-                    app.notes_give_way();
-                    app.lookup.show_generated();
-                }
-            } else if word == crate::LIBRARY_DRAFT {
-                super::close::resume(root, CloseWork::Library);
-            } else if let Some((page, tab)) = draft_page(word) {
-                if word == encounters::GROUP_DRAFT && app.encounters.group_open_in_plan() {
+            match action {
+                Resume(work) => super::close::resume(root, work),
+                Encounter if app.encounters.group_open_in_plan() => {
                     app.page = Page::Sessions;
                     app.sessions.show_group_plan();
-                } else {
-                    app.go_to(page, tab);
                 }
+                Encounter | RailAction::Creature => app.page = Page::Encounters,
+                SyncConflict | SyncStopped if app.party.unconfirmed() => {
+                    super::pages::party::review_changes(root)
+                }
+                SyncStopped => {
+                    app.party.wants_combat_sync = true;
+                    app.page = Page::Party;
+                }
+                SyncConflict => {}
             }
         }))
         .into_any_element()
@@ -564,7 +531,6 @@ fn rail_status(
 fn lower_group(
     root: &mut SplatRoot,
     page: Option<Page>,
-    account: Option<crate::design::Status<'static>>,
     window: &Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
@@ -642,12 +608,19 @@ fn lower_group(
                 ),
         );
     // The account slot holds two `Small` lines, so a status that wraps never moves the others.
-    let account = account.map(|account| rail_status(root, "rail-account", account, true, cx));
+    let account = rail_status(
+        root,
+        "rail-account",
+        root.app.settings.rail_status(),
+        None,
+        Some(root.app.settings.account()),
+        cx,
+    );
     lower = lower.child(
         div()
             .pt(XS)
             .min_h(theme::Type::Small.line_px() * 2.0)
-            .children(account),
+            .child(account),
     );
     lower
 }

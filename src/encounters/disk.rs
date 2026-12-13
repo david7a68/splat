@@ -466,14 +466,14 @@ impl super::Encounters {
         )
     }
 
-    /// The DM's choice in the encounter editor's disk conflict: `keep` overwrites with the
+    /// The DM's choice in the encounter editor's disk conflict: `Keep` overwrites with the
     /// draft, else the draft goes (with Undo) and the file's text comes back.
     pub fn encounter_disk_choice(
         &mut self,
         ctx: &StateContext,
         campaign: &crate::persistence::Campaign,
         modules: &[crate::persistence::Module],
-        keep: bool,
+        choice: crate::design::DraftChoice,
     ) {
         let Some(draft) = self.draft.as_mut() else {
             return;
@@ -486,7 +486,7 @@ impl super::Encounters {
             else {
                 return;
             };
-            if keep {
+            if choice == crate::design::DraftChoice::Keep {
                 if draft.groups[index].accept_disk_change() {
                     self.save_draft(ctx, campaign, modules);
                 }
@@ -514,7 +514,7 @@ impl super::Encounters {
             }
             return;
         }
-        if keep {
+        if choice == crate::design::DraftChoice::Keep {
             if let Some(change) = draft.recovery.accept() {
                 draft.path = change.path;
                 draft.baseline = change.text.clone();

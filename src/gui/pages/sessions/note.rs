@@ -270,17 +270,7 @@ pub(crate) fn page_text(root: &SplatRoot) -> Option<NoteText> {
     root.pages.sessions.note.page_text.clone()
 }
 
-/// The editor of the open note in this view, if it was drawn: a tile's is the tile's own, while
-/// it shows this session's note.
-#[cfg(test)]
-pub(super) fn handle(root: &SplatRoot, view: &NoteView) -> Option<kit::NoteHandle> {
-    match view {
-        NoteView::Tile(key) => crate::gui::pages::screen::session_editor(root, key),
-        _ => editor_handle(root, view.clone()),
-    }
-}
-
-fn editor_handle(root: &SplatRoot, view: NoteView) -> Option<kit::NoteHandle> {
+pub(super) fn handle(root: &SplatRoot, view: NoteView) -> Option<kit::NoteHandle> {
     let session = root.app.sessions.gv_selected();
     root.pages
         .sessions
@@ -292,7 +282,7 @@ fn editor_handle(root: &SplatRoot, view: NoteView) -> Option<kit::NoteHandle> {
 
 /// The page's editor of the open note, if it was drawn (the outline's caret, Ctrl+E).
 pub(super) fn page_editor(root: &SplatRoot) -> Option<kit::NoteHandle> {
-    editor_handle(root, NoteView::Page)
+    handle(root, NoteView::Page)
 }
 
 /// The note's keys (`init`'s interceptor): beside the Notes
@@ -345,18 +335,16 @@ pub(super) fn keys(
     cx.notify();
 }
 
-/// The DM's edit in the note's editor in `view`, in bytes of the whole note, from words of
+/// The DM's edit in the note, in bytes of the whole note, from words of
 /// revision `base`: the draft takes it (or refuses it, when it moved on) and answers in the same
 /// call. Every view of the note calls it. It never calls the editor's handle (the editor is
 /// updating).
 pub(crate) fn edited(
     root: &mut SplatRoot,
-    view: &NoteView,
     edit: splat_content_ui::note_editor::history::Edit,
     base: splat_content_ui::note_editor::history::BodyRevision,
     cx: &mut Context<SplatRoot>,
 ) -> Option<kit::EditAnswer> {
-    let _ = view;
     let applied = root.app.sessions.gv_note_edit(base, edit);
     let now = root.app.sessions.gv_note_snapshot()?;
     cx.notify();
@@ -385,8 +373,6 @@ pub(super) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
         }));
 }
 
-/// The right edge of the draft can be dragged.
-const NOTE_COLUMN: &str = "session_note_frame";
 /// The note frame's padding and hairline, on both sides.
 fn frame_edges() -> gpui::Pixels {
     (S + HAIRLINE_WIDTH) * 2.0
@@ -406,35 +392,37 @@ pub(super) fn splitter_gutter() -> gpui::Pixels {
 /// A saved width wins over the space the page offers the draft.
 pub(super) fn column(natural: gpui::Pixels) -> kit::EdgeColumn {
     kit::EdgeColumn::new(
-        NOTE_COLUMN,
+        kit::edge::NOTE,
         kit::edge::Side::Left,
         natural,
         theme::PANEL_MIN_WIDTH..=gpui::px(f32::MAX),
     )
     .page_keeps(gpui::px(0.0))
-    .name(kit::edge::column_words(NOTE_COLUMN))
 }
 
 /// Both searches stay with their own editor, but take up one row above
 /// the pair. A single editor keeps its bar inside its own column.
 #[derive(Default)]
 pub(super) struct SearchRow {
+    left_width: gpui::Pixels,
     left: Option<AnyElement>,
     main: Option<AnyElement>,
 }
 
 impl SearchRow {
-    pub(super) fn render(
-        self,
-        left: gpui::Pixels,
-        start: gpui::Pixels,
-        width: gpui::Pixels,
-    ) -> Option<gpui::Div> {
+    pub(super) fn new(left_width: gpui::Pixels) -> Self {
+        Self {
+            left_width,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn render(self, start: gpui::Pixels, width: gpui::Pixels) -> Option<gpui::Div> {
         (self.left.is_some() || self.main.is_some()).then(|| {
             kit::flex_row()
                 .flex_none()
-                .gap(start - left)
-                .child(div().w(left).children(self.left))
+                .gap(start - self.left_width)
+                .child(div().w(self.left_width).children(self.left))
                 .child(div().w(width).children(self.main))
         })
     }
@@ -442,30 +430,16 @@ impl SearchRow {
 
 pub(super) fn render(
     root: &mut SplatRoot,
+    view: NoteView,
     searches: Option<&mut SearchRow>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let (editor, note) = drawn_editor(root, Frame::Page, searches, window, cx);
-    root.pages.sessions.note.page_visible = note.is_some();
+    let (editor, note) = drawn_editor(root, view, searches, window, cx);
+    if view == NoteView::Page {
+        root.pages.sessions.note.page_visible = note.is_some();
+    }
     editor
-}
-
-pub(super) fn left_editor(
-    root: &mut SplatRoot,
-    width: gpui::Pixels,
-    searches: &mut SearchRow,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    drawn_editor(root, Frame::Left(width), Some(searches), window, cx).0
-}
-
-#[derive(Clone, Copy)]
-enum Frame {
-    Page,
-    Left(gpui::Pixels),
-    Panel,
 }
 
 /// The Notes panel's editor, with the `NoteText` of the note it drew: words typed or pasted
@@ -475,7 +449,7 @@ pub(super) fn panel_editor(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Option<NoteText>) {
-    let (editor, handle) = drawn_editor(root, Frame::Panel, None, window, cx);
+    let (editor, handle) = drawn_editor(root, NoteView::Panel, None, window, cx);
     (editor, handle.map(NoteText))
 }
 
@@ -494,7 +468,7 @@ pub(crate) fn document(
 /// The note's editor and its handle, or a message and none when the note cannot be opened.
 fn drawn_editor(
     root: &mut SplatRoot,
-    frame: Frame,
+    view: NoteView,
     searches: Option<&mut SearchRow>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -507,32 +481,22 @@ fn drawn_editor(
     let state = &mut root.pages.sessions.note;
     state.retain_editors(&mut root.app.sessions);
     // Keep each editor and its search tied to the same view.
-    let (view, slot, find_id, find) = match frame {
-        Frame::Page => (NoteView::Page, "page", "session-note-find", &mut state.find),
-        Frame::Left(_) => (
-            NoteView::Left,
-            "left",
-            "session-left-find",
-            &mut state.left_find,
-        ),
-        Frame::Panel => (
-            NoteView::Panel,
-            "panel",
-            "session-panel-find",
-            &mut state.panel_find,
-        ),
+    let (slot, find_id, find) = match view {
+        NoteView::Page => ("page", "session-note-find", &mut state.find),
+        NoteView::Left => ("left", "session-left-find", &mut state.left_find),
+        NoteView::Panel => ("panel", "session-panel-find", &mut state.panel_find),
     };
     let find = find.of(session);
-    let in_panel = matches!(frame, Frame::Panel);
+    let in_panel = view == NoteView::Panel;
     let handle = state
         .editors
-        .entry((session, view.clone()))
+        .entry((session, view))
         .or_insert_with(|| {
             // The Notes panel shows the note's part: from its `What happened` heading on, as the
             // words now give it (`notes_part_start`), or from the caret's block while that is
             // higher. Every byte the editor takes and gives stays a byte of the whole note.
-            match frame {
-                Frame::Panel => kit::NoteHandle::part(
+            match view {
+                NoteView::Panel => kit::NoteHandle::part(
                     "",
                     splat_content_ui::note_editor::PartRule::ToTheEnd(
                         crate::sessions::notes_part_start,
@@ -540,7 +504,7 @@ fn drawn_editor(
                     window,
                     cx,
                 ),
-                Frame::Page | Frame::Left(_) => kit::NoteHandle::new("", window, cx),
+                NoteView::Page | NoteView::Left => kit::NoteHandle::whole_source(window, cx),
             }
         })
         .clone();
@@ -599,17 +563,18 @@ fn drawn_editor(
         crate::gui::links::note_links(root, cx, crate::gui::links::Host::Session(session)),
     )
     .handle(&handle)
-    .name(match frame {
-        Frame::Left(_) => "Left note text",
-        Frame::Page | Frame::Panel => "Note text",
+    .name(match view {
+        NoteView::Left => "Left note text",
+        NoteView::Page | NoteView::Panel => "Note text",
     })
     .typed_here(typed_here)
+    .focus_line(!in_panel)
     .fill()
     .document(from.clone())
     .on_note_link(follow_link(from, cx))
     .on_edit(move |edit, base, _, cx| {
         on_edit
-            .update(cx, |root, cx| edited(root, &view, edit, base, cx))
+            .update(cx, |root, cx| edited(root, edit, base, cx))
             .ok()
             .flatten()
     })
@@ -660,13 +625,18 @@ fn drawn_editor(
     let mut bar = find.is_open().then(|| {
         kit::FindBar::new(find_id, &find)
             .placeholder("Find in note")
-            .stacked(matches!(frame, Frame::Left(width) if width < theme::PANEL_MIN_WIDTH))
+            .stacked(
+                view == NoteView::Left
+                    && searches
+                        .as_ref()
+                        .is_some_and(|row| row.left_width < theme::PANEL_MIN_WIDTH),
+            )
     });
     if let Some(searches) = searches
         && let Some(bar) = bar.take()
     {
         let search = host().w_full().child(bar).into_any_element();
-        if matches!(frame, Frame::Left(_)) {
+        if view == NoteView::Left {
             searches.left = Some(search);
         } else {
             searches.main = Some(search);

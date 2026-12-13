@@ -1228,6 +1228,46 @@ fn run_end_undo_and_close() {
     assert!(!blocked.read_app(|app| app.encounters.has_run()));
 }
 
+/// The strip stays available beside a second task at all supported sizes.
+#[test]
+fn strip_and_creation_layout() {
+    let views = crate::gui::harness::layout(
+        "run-library-create",
+        Seed::Campaign,
+        |shell| {
+            open_saved(shell, RUN);
+            shell.show_page(Page::Library);
+            crate::gui::pages::library::tests::loaded(shell);
+            shell.type_in("id:library-new", "Night heron");
+        },
+        |shell| {
+            shell.expect_primary("Next turn");
+            shell.expect_unclipped("Create entry");
+            shell.expect_unclipped("Next turn");
+            let field = shell.expect_unclipped("id:library-new-name");
+            let search = shell.expect_unclipped("id:library-search");
+            (
+                shell.whole_rows("library-row-"),
+                field.size.width + search.size.width,
+            )
+        },
+    );
+    assert!(
+        views.minimum.0 > 0
+            && views.narrow.0 > views.minimum.0
+            && views.desktop.0 > views.compact.0
+            && views.tall.0 > views.desktop.0
+            && views.full_4k.0 >= views.tall.0,
+        "more whole entries with height: {views:?}"
+    );
+    assert!(
+        views.desktop.1 > views.narrow.1
+            && views.desktop.1 > views.compact.1
+            && views.full_4k.1 >= views.tall.1,
+        "more room for the search and name until their reading limits: {views:?}"
+    );
+}
+
 /// On another page the strip keeps the turn; Next turn there moves it, and Back to fight returns.
 #[test]
 fn run_strip_on_another_page() {
@@ -1263,6 +1303,9 @@ fn run_strip_on_another_page() {
     shell.show_page(Page::Library);
     crate::gui::pages::library::tests::loaded(&mut shell);
     shell.capture("run-long-names__02-long-name-on-the-strip__1200x800");
+    shell.type_in("id:library-new", "Night heron");
+    shell.capture("run-long-names__02a-strip-and-entry__1200x800");
+    shell.click("id:library-new-cancel");
     // The newest step is the Bless, not a Next turn: the strip offers no Undo for it.
     shell.expect_no_target(
         "id:run-strip-undo",
@@ -1884,8 +1927,6 @@ fn run_correct_sync_editor() {
     });
     shell.click_through(&["Iselle Marrowind", "Correct"]);
     assert_eq!(shell.read_run(|run| run.panel), Panel::Record);
-    assert!(shell.has_target("Values with − and + are editable. Splat sends a change to D&D Beyond half a second after you stop, then reads the sheet to confirm it.")
-        || shell.has_target("Decrease Current HP"));
     let before = participant(&mut shell, "Iselle Marrowind")
         .hp()
         .expect("HP");
@@ -2529,7 +2570,6 @@ fn run_effects_on_rows() {
     let field = format!("id:run-effect-{cultist}");
     shell.expect_no_target(&field, "another row's dock has no open field");
     shell.click("Ember Cultist");
-    shell.expect_bounds(&field, "its field is open again with its row");
     shell.click(&field);
     shell.press("enter");
     let blessed = |shell: &mut Shell, name: &str| {

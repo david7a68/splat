@@ -1,9 +1,5 @@
-//! Manual load benchmark for real content. It is ignored, and it reads only the settings
-//! file named by `SPLAT_BENCH_SETTINGS`, so normal test runs stay hermetic.
-//!
-//! `SPLAT_BENCH_SETTINGS=~/.config/splat/settings.json SPLAT_BENCH_PHASE=app \
-//!  cargo test --locked --package splat --lib load_bench -- --ignored --nocapture`
-//!
+//! Run with `cargo bench -p splat --bench load`. Set `SPLAT_BENCH_SETTINGS` to a settings file
+//! and `SPLAT_BENCH_PHASE` to a phase to measure a campaign instead of the two fixtures.
 //! Phases:
 //! - `app` (default): every page loader at once, as opening a campaign starts them.
 //! - `builtin`: the embedded SRD and definitions.
@@ -14,10 +10,19 @@
 //!
 //! Add `+warm` to load built-in content first, as a running app already has. Add `+read`
 //! to read every folder first, as when a page loads again. To count work on a busy
-//! computer, run the test binary under `perf stat -e instructions:u` with
+//! computer, run the benchmark under `perf stat -e instructions:u` with
 //! `RAYON_NUM_THREADS=1`, so idle worker threads add nothing.
-use crate::persistence::UserData;
+use splat_campaign_packages::campaign_content;
+use splat_content_ui::{
+    campaigns, content_workspace, lookup,
+    persistence::{self, UserData},
+    requests,
+};
+use splat_design::state_context;
+use splat_encounters_ui::encounters;
+use splat_library_page::library::{self, presentation::Section};
 use std::time::Instant;
+use std::{fs, path::Path};
 
 fn time<T>(label: &str, run: impl FnOnce() -> T) -> T {
     let start = Instant::now();
@@ -26,10 +31,72 @@ fn time<T>(label: &str, run: impl FnOnce() -> T) -> T {
     value
 }
 
-#[test]
-#[ignore = "reads the settings and content named by SPLAT_BENCH_SETTINGS"]
-fn load_bench() {
-    let path = std::env::var("SPLAT_BENCH_SETTINGS").expect("Set SPLAT_BENCH_SETTINGS");
+fn main() {
+    // Cargo also starts custom benchmarks for test --all-targets.
+    if !std::env::args().any(|arg| arg == "--bench") {
+        return;
+    }
+    if let Some(path) = std::env::var_os("SPLAT_BENCH_SETTINGS") {
+        campaign(Path::new(&path));
+        return;
+    }
+    // Measure the cold load before making the editable copy.
+    library_load(None, 2065);
+    let temp = tempfile::tempdir().unwrap();
+    let module =
+        library::create_module(&temp.path().join("package"), "User package", "user").unwrap();
+    copy_notes(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("builtin/dnd2024-definitions")
+            .as_path(),
+        &module.path,
+    );
+    library_load(Some(&module), 2066);
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "copy the benchmark fixture into a new temporary folder"
+)]
+fn copy_notes(source: &Path, destination: &Path) {
+    fs::create_dir_all(destination).unwrap();
+    for item in fs::read_dir(source).unwrap() {
+        let path = item.unwrap().path();
+        let target = destination.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy_notes(&path, &target);
+        } else if path.extension().is_some_and(|ext| ext == "md") {
+            fs::copy(path, target).unwrap();
+        }
+    }
+}
+
+fn library_load(module: Option<&persistence::Module>, expected: usize) {
+    let label = if module.is_some() {
+        "User package"
+    } else {
+        "SRD"
+    };
+    for run in 0..3 {
+        let start = Instant::now();
+        let loaded = library::load(module).unwrap();
+        let load = start.elapsed();
+        assert_eq!(loaded.notes.len(), expected);
+        if module.is_some() {
+            assert!(loaded.notes.iter().all(|note| note.entry.is_some()));
+        }
+        let _ = loaded.subtitles();
+        let _ = loaded.count(Section::All);
+        let elapsed = start.elapsed();
+        eprintln!("{label} run {run}: load={load:?}, ready={elapsed:?}");
+        assert!(
+            elapsed.as_secs_f64() < 1.0,
+            "{label} library must load in <1s"
+        );
+    }
+}
+
+fn campaign(path: &Path) {
     let data: UserData = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let campaign = data
         .campaigns
@@ -68,29 +135,26 @@ fn load_bench() {
             }
         }
         "library" => {
-            time("library", || {
-                crate::library::load_all(modules, Some(campaign))
-            })
-            .unwrap();
+            time("library", || library::load_all(modules, Some(campaign))).unwrap();
         }
         "library-ui" => {
             // Accepting a renamed package can update its name in settings.
             let temp = tempfile::tempdir().unwrap();
             let settings = temp.path().join("settings.json");
-            let mut store = crate::persistence::Store::at(settings.clone());
+            let mut store = persistence::Store::at(settings.clone());
             store.load().unwrap();
             store.save(&data).unwrap();
-            let mut campaigns = crate::campaigns::Campaigns::at(settings);
-            let ctx = crate::state_context::StateContext::new();
+            let mut campaigns = campaigns::Campaigns::at(settings);
+            let ctx = state_context::StateContext::new();
             let index = std::sync::Arc::new(
                 time("lookup", || {
-                    crate::lookup::ContentIndex::load(modules, Some(campaign))
+                    lookup::ContentIndex::load(modules, Some(campaign))
                 })
                 .unwrap(),
             );
-            let mut library = crate::library::Library::default();
+            let mut library = library::Library::default();
             for late in [false, false, true] {
-                ctx.put(crate::requests::LINK_INDEX, (!late).then(|| index.clone()));
+                ctx.put(requests::LINK_INDEX, (!late).then(|| index.clone()));
                 time("start", || {
                     library.refresh_destination(&campaign.path, &ctx, &campaigns);
                     library.begin(&ctx, &mut campaigns);
@@ -99,7 +163,7 @@ fn load_bench() {
                 time("accept", || library.begin(&ctx, &mut campaigns));
                 if late {
                     time("before lookup", || library.header(&campaigns, None, true));
-                    ctx.set(crate::requests::LINK_INDEX, index.clone());
+                    ctx.set(requests::LINK_INDEX, index.clone());
                 }
                 time("header", || library.header(&campaigns, Some(&index), true));
                 let list = time("list", || {
@@ -120,7 +184,7 @@ fn load_bench() {
         }
         "packages" => {
             time("packages", || {
-                crate::campaign_content::load_snapshot(campaign, modules)
+                campaign_content::load_snapshot(campaign, modules)
             })
             .1
             .unwrap();
@@ -128,33 +192,30 @@ fn load_bench() {
         "app" => time("app", || {
             std::thread::scope(|scope| {
                 scope.spawn(|| {
-                    time("  library", || {
-                        crate::library::load_all(modules, Some(campaign))
-                    })
-                    .unwrap();
+                    time("  library", || library::load_all(modules, Some(campaign))).unwrap();
                 });
                 scope.spawn(|| {
                     time("  packages", || {
-                        crate::campaign_content::load_snapshot(campaign, modules)
+                        campaign_content::load_snapshot(campaign, modules)
                     })
                     .1
                     .unwrap();
                 });
                 scope.spawn(|| {
                     time("  lookup", || {
-                        crate::lookup::ContentIndex::load(modules, Some(campaign))
+                        lookup::ContentIndex::load(modules, Some(campaign))
                     })
                     .unwrap();
                 });
                 scope.spawn(|| {
                     time("  encounters", || {
-                        crate::encounters::load_for_bench(campaign, modules)
+                        encounters::load_for_bench(campaign, modules)
                     })
                     .unwrap();
                 });
                 scope.spawn(|| {
                     time("  package check", || {
-                        crate::content_workspace::destinations(&campaign.path, modules)
+                        content_workspace::destinations(&campaign.path, modules)
                     });
                 });
             });

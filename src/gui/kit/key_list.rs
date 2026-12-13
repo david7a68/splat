@@ -60,12 +60,105 @@ struct Objects {
     field: Option<FocusHandle>,
     /// A list of rows of their own heights (`Keys::measured`): its state, which a move scrolls.
     measured: Option<gpui::ListState>,
+    columns: Option<Rc<Columns>>,
+    /// The same object can move to another line when the columns reflow.
+    selected_line: usize,
+}
+
+/// A section reads down the first column, then down the second. A list still has one
+/// keyboard stop and menu per object. Only layout and scrolling use physical lines.
+struct Columns {
+    minimum: usize,
+    lines: Vec<Line>,
+    positions: Vec<usize>,
+}
+
+struct Line {
+    first: usize,
+    second: Option<usize>,
+    split: bool,
 }
 
 impl KeyList {
     /// A full set of rows needs room for the list's focus ring on both edges.
     pub fn height_for_rows(height: Pixels, rows: usize) -> Pixels {
         height * rows as f32 + FOCUS_WIDTH * 2.0
+    }
+
+    /// Give long runs of related objects two equal columns. Rebuild the mapping only
+    /// when the caller's index changes or the list crosses the width threshold.
+    pub fn two_columns(
+        &mut self,
+        count: usize,
+        changed: bool,
+        wide: bool,
+        minimum: usize,
+        item: impl Fn(usize) -> bool,
+    ) -> usize {
+        if !wide {
+            self.objects.columns = None;
+            return count;
+        }
+        if let Some(plan) = &self.objects.columns
+            && minimum == plan.minimum
+            && !changed
+        {
+            return plan.lines.len();
+        }
+        let mut positions = vec![0; count];
+        let mut lines = Vec::new();
+        let mut start = 0;
+        while start < count {
+            let end = (start..count)
+                .find(|&i| !item(i))
+                .unwrap_or(count)
+                .max(start + 1);
+            let split = end - start >= minimum;
+            let middle = if split {
+                start + (end - start).div_ceil(2)
+            } else {
+                end
+            };
+            for first in start..middle {
+                let second = middle + (first - start);
+                let second = (second < end).then_some(second);
+                positions[first] = lines.len();
+                if let Some(at) = second {
+                    positions[at] = lines.len();
+                }
+                lines.push(Line {
+                    first,
+                    second,
+                    split,
+                });
+            }
+            start = end;
+        }
+        let count = lines.len();
+        self.objects.columns = Some(Rc::new(Columns {
+            minimum,
+            lines,
+            positions,
+        }));
+        count
+    }
+
+    /// A short group gets a full-width hit target, with its values in column one.
+    pub fn full_line_in_columns(&self, row: usize) -> bool {
+        self.objects
+            .columns
+            .as_ref()
+            .and_then(|plan| plan.lines.get(self.line_for(row)))
+            .is_some_and(|line| !line.split)
+    }
+
+    pub fn line_for(&self, row: usize) -> usize {
+        self.objects
+            .columns
+            .as_ref()
+            .and_then(|plan| plan.positions.get(row))
+            .copied()
+            .unwrap_or(row)
     }
 
     /// The active row of a list of `count` rows, if a key chose one.
@@ -118,6 +211,8 @@ impl KeyList {
     /// Open a list on this row and bring it into view.
     pub fn select(&mut self, row: usize) {
         self.active = Some(row);
+        let row = self.line_for(row);
+        self.objects.selected_line = row;
         match &self.objects.measured {
             // A row the list has measured comes into view at the nearest edge. GPUI counts a row
             // it has not measured yet as no height, so its reveal stops short: such a row comes
@@ -483,6 +578,15 @@ impl KeptIndex {
         source: &std::sync::Arc<T>,
         ids: impl FnOnce(&T) -> Vec<Option<SharedString>>,
     ) -> Rc<RowIndex> {
+        self.of_changed(source, ids).0
+    }
+
+    /// As `of`, with a change flag for layout derived from exactly these rows.
+    pub fn of_changed<T: 'static>(
+        &mut self,
+        source: &std::sync::Arc<T>,
+        ids: impl FnOnce(&T) -> Vec<Option<SharedString>>,
+    ) -> (Rc<RowIndex>, bool) {
         let same = self.source.as_ref().is_some_and(|kept| {
             std::ptr::addr_eq(std::sync::Arc::as_ptr(kept), std::sync::Arc::as_ptr(source))
         });
@@ -490,7 +594,7 @@ impl KeptIndex {
             self.index = Rc::new(RowIndex::new(ids(source)));
             self.source = Some(source.clone());
         }
-        Rc::clone(&self.index)
+        (Rc::clone(&self.index), !same)
     }
 
     /// The index of rows that a page knows by `stamp` (what they were made from: a search's
@@ -700,7 +804,11 @@ impl<V: 'static> Keys<V> {
         let now = (rows.index)(view).row_of(&id);
         let list = (self.owner)(view);
         match now {
-            Some(row) if list.active != Some(row) => list.select(row),
+            Some(row)
+                if list.active != Some(row) || list.objects.selected_line != list.line_for(row) =>
+            {
+                list.select(row)
+            }
             Some(_) => {}
             None => list.reset(),
         }
@@ -1236,11 +1344,21 @@ impl<V: 'static> Keys<V> {
         let name = name.into();
         let list = (self.owner)(view);
         list.objects.measured = Some(state.clone());
+        let columns = list.objects.columns.clone();
         list.objects.id = Some(id.clone());
         self.follow(view);
         // Read before the list lays out: the active row at or under the top, else the top row.
         let top = state.logical_scroll_top().item_ix;
-        let holder = Holder::Top(self.active(view).filter(|&row| row >= top).unwrap_or(top));
+        let first = columns
+            .as_ref()
+            .and_then(|plan| plan.lines.get(top))
+            .map_or(top, |line| line.first);
+        let list = (self.owner)(view);
+        let holder = Holder::Top(
+            list.active(self.count)
+                .filter(|&row| list.line_for(row) >= top)
+                .unwrap_or(first),
+        );
         let rows = self.framed(
             &id,
             view,
@@ -1258,9 +1376,26 @@ impl<V: 'static> Keys<V> {
                     id,
                     state,
                     move |at, window, cx| {
-                        rows(at..at + 1, window, cx)
-                            .pop()
-                            .unwrap_or_else(|| div().into_any_element())
+                        let mut cell =
+                            |i| rows(i..i + 1, window, cx).pop().expect("one measured row");
+                        let Some(line) = columns.as_ref().and_then(|plan| plan.lines.get(at))
+                        else {
+                            return cell(at);
+                        };
+                        if !line.split {
+                            return cell(line.first);
+                        }
+                        let slot = || div().flex_1().min_w_0();
+                        super::flex_row()
+                            .w_full()
+                            .child(slot().child(cell(line.first)))
+                            .child(
+                                div()
+                                    .w(crate::gui::theme::HAIRLINE_WIDTH)
+                                    .bg(colors().hairline),
+                            )
+                            .child(slot().children(line.second.map(cell)))
+                            .into_any_element()
                     },
                 ));
         super::target(element, name).into_any_element()

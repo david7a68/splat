@@ -5,7 +5,6 @@ use super::footer;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
-    px,
 };
 use std::rc::Rc;
 use theme::{Density, L, S, Type, colors};
@@ -46,7 +45,7 @@ pub(super) fn render(
             super::LIST_MIN..super::LIST_MAX,
             div().size_full().pr(S).child(list),
         )
-        .saved("template_list_panel")
+        .saved(kit::edge::TEMPLATES)
         .rest(div().size_full().pl(S).child(editor))
         .into_any_element()
 }
@@ -343,6 +342,6 @@ fn new_template(
                 root.app.sessions.gv_cancel_new_template();
             })),
         ))
-        .children(blocked.map(|reason| kit::secondary_text(reason).pt(px(4.0))))
+        .children(blocked.map(|reason| kit::secondary_text(reason).pt(crate::gui::theme::XS)))
         .into_any_element()
 }

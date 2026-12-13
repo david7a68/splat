@@ -13,6 +13,15 @@ use crate::{Page, SettingsTab};
 use gpui::{Pixels, point, px, size};
 
 impl Shell {
+    pub(crate) fn expect_primary(&mut self, label: &str) {
+        self.settle();
+        let primaries: Vec<_> = super::kit::probe::names()
+            .into_iter()
+            .filter(|name| name.starts_with("primary:"))
+            .collect();
+        assert_eq!(primaries, [format!("primary:{label}")]);
+    }
+
     /// A folder at the draft file's path prevents the atomic write. Closing must
     /// still offer the DM a way to keep work when local recovery fails.
     pub(crate) fn block_draft_writes(&mut self, campaign: Option<uuid::Uuid>) {
@@ -1056,7 +1065,7 @@ fn the_kit_parts_work() {
     shell.type_in("Campaign name", "!");
     assert!(gallery(&mut shell, |g| g.name.clone()).contains("Reset"));
     shell.click_through(&["id:g-kind", "Spell"]);
-    assert_eq!(gallery(&mut shell, |g| format!("{:?}", g.kind)), "Some(1)");
+    assert_eq!(gallery(&mut shell, |g| g.kind.unwrap().to_owned()), "Spell");
     // A press outside an open menu closes it and does nothing else: on another menu's trigger it
     // opens nothing, and on a control it does not press it.
     shell.click("Packages");
@@ -1146,8 +1155,8 @@ fn the_kit_parts_work() {
     shell.click("id:g-kind");
     shell.press("down enter");
     assert_eq!(
-        gallery(&mut shell, |g| format!("{:?}", g.kind)),
-        "Some(2)",
+        gallery(&mut shell, |g| g.kind.unwrap().to_owned()),
+        "Item",
         "the drop-down opened on its chosen item"
     );
     shell.click("Remember my sign-in");
@@ -1192,6 +1201,7 @@ fn the_kit_parts_work() {
     );
     shell.click("Open dialog");
     shell.capture("gpui-kit__03-dialog__1200x800");
+    shell.expect_primary("Save and close");
     // The safe action has the keyboard when the dialog opens: Enter keeps editing.
     shell.press("enter");
     assert_eq!(
@@ -1224,6 +1234,7 @@ fn the_kit_parts_work() {
     assert_eq!(gallery(&mut shell, |g| g.pressed.join(",")), "rename");
     shell.press("escape");
     assert_eq!(gallery(&mut shell, |g| g.dialog.to_string()), "false");
+    shell.expect_primary("Start fight");
     shell.click("Start fight");
     assert_eq!(
         gallery(&mut shell, |g| g.pressed.join(",")),
@@ -2066,53 +2077,92 @@ fn ctrl_s_saves_only_the_page_shown() {
     );
 }
 
-/// Report only (run by hand with `--ignored --nocapture`): what a quiet frame costs on the
-/// heaviest pages, and whether it grows with the content. World with a few notes and with 2,000
-/// more; the Library browsing the SRD.
 #[test]
-#[ignore = "a timing report, not a check: run by hand"]
-fn frame_cost_report() {
-    let mut shell = Shell::new("gpui-frame-cost", Seed::Campaign);
-    let quiet = shell.frame_cost(20);
-    shell.click("World");
-    let world_few = shell.frame_cost(20);
-    let notes = shell.read_app(|app| {
-        app.lookup.index().map_or(0, |i| {
-            i.world_groups("").values().map(Vec::len).sum::<usize>()
-        })
+fn message_choices_keep_their_help_and_room() {
+    use super::kit;
+    use crate::design::outcome::{Choice, MessageChoice, Notice};
+    use gpui::{IntoElement, ParentElement, Styled};
+    use std::{cell::Cell, rc::Rc};
+
+    let mut shell = Shell::new("message-choices", Seed::Campaign);
+    let waiting = Rc::new(Cell::new(true));
+    let pressed = Rc::new(Cell::new(None));
+    let (lock, seen) = (waiting.clone(), pressed.clone());
+    shell.update(move |root, _, cx| {
+        root.pages.reader.preview = Some(Rc::new(move |_, _, _| {
+            let line = Notice::new(crate::sentence!("The file changed."))
+                .choice(
+                    Choice::new(MessageChoice::Choice("Compare"), 1)
+                        .help(crate::sentence!("Show both versions.")),
+                )
+                .choice(
+                    Choice::new(MessageChoice::Choice("Copy"), 2)
+                        .help(crate::sentence!("Keep a separate copy.")),
+                )
+                .choice(
+                    Choice::new(MessageChoice::Lose("Replace"), 3)
+                        .locked_when(lock.get(), crate::sentence!("Wait for the read.")),
+                )
+                .into_plain();
+            let seen = seen.clone();
+            kit::v_flex()
+                .w_full()
+                .child(kit::messages::message(
+                    "choice".into(),
+                    &kit::UndoScope::new("choice"),
+                    line,
+                    Rc::new(move |press, _, _| seen.set(Some(press.id))),
+                    false,
+                ))
+                .child(kit::Button::secondary("next", "Continue"))
+                .into_any_element()
+        }));
+        cx.notify();
     });
-    let folder = shell.campaign().path;
-    for at in 0..2000 {
-        let path = format!("World/Many/Note {at}.md");
-        let id = crate::character::stable_id(&path);
-        let file = folder.join(&path);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(
-            file,
-            crate::content::formats::fixture(
-                "World.md",
-                &format!(
-                    "splat_id: {id}\nsplat_kind: world\nsplat_name: Note {at}\nsplat_world:\n  type: npc\n"
-                ),
-                &format!("\n# Note {at}\n\nA note for tonight, with words to search through.\n"),
-            )
-            .unwrap(),
-        )
+    shell.screen_reader();
+    let compare = shell.expect_unclipped("Compare");
+    let copy = shell.expect_unclipped("Copy");
+    let replace = shell.expect_unclipped("Replace");
+    let below = shell.expect_unclipped("Continue");
+    let first_help = shell
+        .text_bounds(|words| words == "Show both versions.")
         .unwrap();
-    }
-    shell.reload_index(None);
-    let many = shell.read_app(|app| {
-        app.lookup.index().map_or(0, |i| {
-            i.world_groups("").values().map(Vec::len).sum::<usize>()
-        })
-    });
-    let world_many = shell.frame_cost(20);
-    shell.click("Library");
-    super::pages::library::tests::loaded(&mut shell);
-    let library = shell.frame_cost(20);
-    println!(
-        "frame cost: Encounters list {quiet:?}; World with {notes} notes {world_few:?}, with {many} notes {world_many:?}; Library browse {library:?}"
+    let second_help = shell
+        .text_bounds(|words| words == "Keep a separate copy.")
+        .unwrap();
+    // A button's probe fills the inside of its one-pixel border.
+    let edge = super::theme::HAIRLINE_WIDTH;
+    assert_eq!(first_help.top() - compare.bottom() - edge, super::theme::XS);
+    assert_eq!(copy.top() - first_help.bottom() - edge, super::theme::L);
+    assert_eq!(second_help.top() - copy.bottom() - edge, super::theme::XS);
+    assert_eq!(replace.top() - second_help.bottom() - edge, super::theme::M);
+    assert_eq!(
+        shell.accessible("Button", "Compare")["description"],
+        "Show both versions."
     );
+    assert_eq!(
+        shell.accessible("Button", "Replace")["description"],
+        "Wait for the read."
+    );
+    shell.capture("message-choices__01-waiting__1200x800");
+    assert!(
+        shell
+            .text_bounds(|text| text == "Wait for the read.")
+            .is_some()
+    );
+    shell.click("Replace");
+    assert_eq!(pressed.get(), None);
+    waiting.set(false);
+    shell.update(|_, _, cx| cx.notify());
+    shell.capture("message-choices__02-ready__1200x800");
+    assert!(
+        shell
+            .text_bounds(|text| text == "Wait for the read.")
+            .is_none()
+    );
+    assert_eq!(shell.expect_unclipped("Continue"), below);
+    shell.click("Replace");
+    assert_eq!(pressed.get(), Some(3));
 }
 
 /// A menu whose trigger is no longer drawn (its row went in a reload, its form closed) closes:
@@ -2156,15 +2206,15 @@ fn a_menu_closes_when_its_trigger_goes() {
                 .item(MenuItem::keyed("enc-b", "Move to Ambush").on_click(act("enc-b")));
             let list = listed.borrow().clone();
             let chose = acts.clone();
-            let session = Dropdown::keyed("sync-session", "Session", list.clone(), None).on_select(
-                move |at, _, _| {
-                    chose.borrow_mut().push(list[*at].0.to_owned());
+            let session = Dropdown::keyed("sync-session", "Session", list, None).on_select(
+                move |id, _, _| {
+                    chose.borrow_mut().push((*id).to_owned());
                 },
             );
-            let long = Dropdown::new(
+            let long = Dropdown::keyed(
                 "long-choice",
                 "Long",
-                (1..=80).map(|n| format!("Choice {n}")),
+                (1..=80).map(|n| (n, format!("Choice {n}"))),
                 None,
             );
             let mut page = flex_row()
@@ -2215,7 +2265,9 @@ fn a_menu_closes_when_its_trigger_goes() {
     // A sync changes the list while the keyboard is in it: the keyboard stays on its session.
     shell.click("id:sync-session");
     shell.press("down");
-    sessions.borrow_mut().remove(0);
+    sessions.borrow_mut().swap(0, 1);
+    sessions.borrow_mut()[0].1 = "Renamed session";
+    sessions.borrow_mut().remove(1);
     shell.update(|_, _, cx| cx.notify());
     shell.press("enter");
     assert_eq!(
@@ -2229,7 +2281,10 @@ fn a_menu_closes_when_its_trigger_goes() {
     shell.press("down");
     sessions.borrow_mut().remove(1);
     shell.update(|_, _, cx| cx.notify());
-    shell.expect_no_target("Session 2", "the menu closed when its focused choice went");
+    shell.expect_no_target(
+        "Renamed session",
+        "the menu closed when its focused choice went",
+    );
     shell.press("enter");
     assert!(
         !acted.borrow().iter().any(|id| id.starts_with('s')),
@@ -2406,7 +2461,6 @@ fn dialogs() {
         "the chevron {chevron:?} is inside the Folder field {field:?}"
     );
     shell.click("Suggestions for Folder");
-    shell.expect_bounds("Main folder", "the Folder's menu offers Main folder");
     shell.click("Main folder");
     assert_eq!(
         shell.read_app(|app| app.copy_dialog.as_ref().map(|d| d.folder().to_owned())),

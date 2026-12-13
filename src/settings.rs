@@ -162,12 +162,12 @@ impl Settings {
         self.account_epoch += 1;
     }
 
-    fn account(&self) -> Account {
+    pub fn account(&self) -> Account {
         #[cfg(test)]
         if let Some(account) = self.simulated {
             return account;
         }
-        if self.busy && !self.refreshing {
+        if self.connecting() {
             Account::Busy
         } else if self.session.is_some() && self.refresh_error.is_some() {
             Account::RefreshFailing
@@ -184,10 +184,6 @@ impl Settings {
 
     pub fn signed_out(&self) -> bool {
         self.error.as_deref() == Some(SESSION_ENDED)
-    }
-
-    pub fn refresh_failing(&self) -> bool {
-        self.account() == Account::RefreshFailing
     }
 
     pub fn connecting(&self) -> bool {

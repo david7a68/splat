@@ -953,16 +953,30 @@ pub struct Choice<A> {
     help: Option<Sentence>,
 }
 
-/// A control's lock: its reason, and whether it holds now. A control made with `locked_when`
-/// has its reason even while open, so the part keeps the reason's line for it and a lock that
-/// comes or goes moves nothing below; one made with `blocked(None)` has no lock and no line.
-type Lock = Option<(Sentence, bool)>;
+/// The presence of a reason controls layout. Only a held lock prevents a press.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Lock {
+    #[default]
+    None,
+    Reserved(Sentence),
+    Blocked(Sentence),
+}
 
-/// The reason to show now: a lock that holds.
-fn holding(lock: &Lock) -> Option<&str> {
-    lock.as_ref()
-        .filter(|(_, locked)| *locked)
-        .map(|(reason, _)| reason.as_str())
+impl Lock {
+    fn when(locked: bool, reason: Sentence) -> Self {
+        if locked {
+            Self::Blocked(reason)
+        } else {
+            Self::Reserved(reason)
+        }
+    }
+
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Blocked(reason) => Some(reason.as_str()),
+            Self::None | Self::Reserved(_) => None,
+        }
+    }
 }
 
 impl<A> Choice<A> {
@@ -971,7 +985,7 @@ impl<A> Choice<A> {
             what,
             named: None,
             id,
-            lock: None,
+            lock: Lock::None,
             hover: None,
             help: None,
         }
@@ -994,7 +1008,7 @@ impl<A> Choice<A> {
             },
             named: Some((kind, words)),
             id,
-            lock: None,
+            lock: Lock::None,
             hover: None,
             help: None,
         }
@@ -1017,14 +1031,14 @@ impl<A> Choice<A> {
     /// Locked for as long as it is drawn, for `reason`. A lock that comes and goes is
     /// `locked_when`.
     pub fn blocked(mut self, reason: Sentence) -> Self {
-        self.lock = Some((reason, true));
+        self.lock = Lock::Blocked(reason);
         self
     }
 
     /// Locked while `locked`, for `reason`. The reason's line is kept while it is open, so a
     /// lock that comes or goes moves no line below it.
     pub fn locked_when(mut self, locked: bool, reason: Sentence) -> Self {
-        self.lock = Some((reason, locked));
+        self.lock = Lock::when(locked, reason);
         self
     }
 }
@@ -1056,7 +1070,7 @@ impl UndoStep {
         Undo {
             step: self,
             id,
-            lock: None,
+            lock: Lock::None,
         }
     }
 }
@@ -1065,13 +1079,13 @@ impl<A> Undo<A> {
     /// Locked for as long as it is drawn, for `reason`; a lock that comes and goes is
     /// `locked_when`.
     pub fn blocked(mut self, reason: Sentence) -> Self {
-        self.lock = Some((reason, true));
+        self.lock = Lock::Blocked(reason);
         self
     }
 
     /// Locked while `locked`, for `reason`; the reason's line is kept while it is open.
     pub fn locked_when(mut self, locked: bool, reason: Sentence) -> Self {
-        self.lock = Some((reason, locked));
+        self.lock = Lock::when(locked, reason);
         self
     }
 }
@@ -1168,14 +1182,14 @@ impl<A> Done<A> {
 
     /// Its Undo is live, `Undo <verb> <object>`, and gives `id` back when pressed.
     pub fn undo(mut self, id: A) -> Self {
-        self.undo = Some((None, id, None));
+        self.undo = Some((None, id, Lock::None));
         self
     }
 
     /// Its Undo is locked for as long as it is drawn, for `reason`.
     pub fn undo_blocked(mut self, reason: Sentence) -> Self {
         if let Some(undo) = &mut self.undo {
-            undo.2 = Some((reason, true));
+            undo.2 = Lock::Blocked(reason);
         }
         self
     }
@@ -1699,7 +1713,7 @@ impl<A> Typed<A> {
     /// Whether its Undo's lock holds, for a test of a retained projection.
     #[cfg(test)]
     pub(in crate::design) fn undo_locked(&self) -> bool {
-        holding(&self.body.undo_lock).is_some()
+        self.body.undo_lock.reason().is_some()
     }
 }
 
@@ -1707,7 +1721,7 @@ impl<A> Typed<A> {
     fn new(tone: Tone, words: Sentence, undo: Option<Undo<A>>, choices: Vec<Choice<A>>) -> Self {
         let (undo, undo_lock, undo_id) = match undo {
             Some(undo) => (Some(undo.step), undo.lock, Some(undo.id)),
-            None => (None, None, None),
+            None => (None, Lock::None, None),
         };
         let mut ids = Vec::with_capacity(choices.len());
         let (mut whats, mut locks, mut hovers) = (Vec::new(), Vec::new(), Vec::new());

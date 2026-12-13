@@ -101,12 +101,12 @@ covers missed events. When the stream is down and Party is open, Splat
 polls every 15 seconds. Provider errors can delay these reads.
 
 The Rust tests use synthetic data for cache round trips and event routing.
-The ignored `live_parity_cache_and_stream` test checks normalization and cache
-round trips using live HTTP reads and a simulated stream notification. It uses
-the desktop keyring and the active campaign and writes the local character cache.
+The `live-party` example uses the desktop keyring to read the active campaign's
+party from D&D Beyond. It checks the supplied totals, writes and reads a
+temporary character cache, and opens the campaign event stream. It sends no edits.
 
 ```sh
-devenv shell -- cargo test --locked -p splat-party --lib live_parity_cache_and_stream -- --ignored --nocapture
+devenv shell -- cargo run --locked -p splat-party --example live-party
 ```
 
 [Party transport](../../src/party_sync.rs) · [Combat sync transport](../../src/combat_sync.rs)

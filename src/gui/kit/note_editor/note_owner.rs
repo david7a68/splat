@@ -24,13 +24,13 @@
 //!
 //! Each of the DM's edits the model hands over waits here ([`Note::take_edits`]) for the draft,
 //! which owns the words: `NoteState::flush` sends it, in order, before anything else reads them.
-use super::{Hit, NoteState};
+use super::{Hit, NoteState, Reveal};
 use crate::gui::theme::Type;
 use gpui::{AppContext as _, Context, Entity, EntityInputHandler as _, SharedString, Window};
 use gpui_component::input::{InputEdit, InputEditsEvent, Rope, TextareaState};
 use splat_content_ui::note_editor::history::{Edit, Joining};
 use splat_content_ui::note_editor::{
-    NoteByte, NoteModel, PartRule, Revision, Seat, Selection, Stamped, Taken, ViewSelection,
+    NoteByte, NoteModel, Revision, Seat, Selection, Stamped, Taken, ViewSelection,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -98,14 +98,6 @@ enum TypingStep<'a> {
     Take,
 }
 
-/// A moved caret needs to be in view. A visible caret stays on its line
-/// when the heights of the blocks above it change on a mode switch.
-#[derive(Clone, Copy)]
-pub(super) enum Reveal {
-    Nearest,
-    Keep(gpui::Pixels),
-}
-
 pub(super) struct Note {
     model: NoteModel,
     /// What the text area did that the model has not taken yet (`Typing`).
@@ -136,18 +128,13 @@ pub(super) struct Note {
 }
 
 impl Note {
-    /// `part`: the view shows the note's part, which this rule finds (`NoteModel::with_part`).
     pub(super) fn new(
         input: Entity<TextareaState>,
         placeholder: SharedString,
-        part: Option<PartRule>,
+        model: NoteModel,
     ) -> Self {
-        let model = NoteModel::new("");
         Self {
-            model: match part {
-                Some(rule) => model.with_part(rule),
-                None => model,
-            },
+            model,
             typing: Typing::Plain,
             input,
             placeholder,

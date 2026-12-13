@@ -484,7 +484,7 @@ fn ledger_body(
                 theme::PANEL_MIN_WIDTH..max,
                 div().size_full().pr(S).child(left),
             )
-            .saved("encounters_list_panel")
+            .saved(kit::edge::ENCOUNTERS)
             .rest(div().size_full().pl(L).child(details))
             .into_any_element()
     };

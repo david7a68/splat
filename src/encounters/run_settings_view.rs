@@ -12,19 +12,23 @@ use super::{
 use crate::campaigns::Campaigns;
 use crate::design;
 use crate::design::outcome::plain::PlainLine;
-use crate::encounter_settings::{CombatFolder, Grouping, GroupingWords as _};
+use crate::encounter_settings::{CombatFolder, Grouping};
 use crate::persistence::Campaign;
 use crate::state_context::StateContext;
 use uuid::Uuid;
 
+pub struct InspirationChoices {
+    pub rules: Vec<(Uuid, String)>,
+    pub chosen: Option<Uuid>,
+}
+
 /// The rules form's values as the tab shows them.
 pub struct RunForm {
     /// `Roll NPC initiative`'s choices, and the chosen one.
-    pub groupings: Vec<&'static str>,
-    pub grouping: usize,
+    pub grouping: Grouping,
     pub roster_ties: bool,
     /// Each inspiration rule's line, and the chosen one (only with more than one rule).
-    pub inspiration: Option<(Vec<String>, Option<usize>)>,
+    pub inspiration: Option<InspirationChoices>,
     /// No rule chosen yet among several.
     pub inspiration_unset: bool,
     /// The house rule notes, each with whether it is in play.
@@ -56,22 +60,15 @@ impl Encounters {
             .rules
             .over(&self.snapshot.as_ref()?.saved_options.rules);
         let rules = &options.inspiration_rules;
-        let inspiration = (rules.len() > 1).then(|| {
-            let lines = rules
+        let inspiration = (rules.len() > 1).then(|| InspirationChoices {
+            rules: rules
                 .iter()
-                .map(|rule| format!("{}: {}", rule.name, rule.effect.effect()))
-                .collect();
-            let chosen = options
-                .inspiration_choice
-                .and_then(|id| rules.iter().position(|rule| rule.id == id));
-            (lines, chosen)
+                .map(|rule| (rule.id, format!("{}: {}", rule.name, rule.effect.effect())))
+                .collect(),
+            chosen: options.inspiration_choice,
         });
         Some(RunForm {
-            groupings: Grouping::ALL.iter().map(|mode| mode.label()).collect(),
-            grouping: Grouping::ALL
-                .iter()
-                .position(|mode| *mode == options.initiative.grouping)
-                .unwrap_or(0),
+            grouping: options.initiative.grouping,
             roster_ties: options.initiative.roster_ties,
             inspiration_unset: rules.len() > 1 && options.inspiration().is_none(),
             inspiration,
@@ -130,20 +127,18 @@ impl Encounters {
         }
     }
 
-    pub fn set_grouping(&mut self, at: usize) {
-        if let Some(mode) = Grouping::ALL.get(at) {
-            self.edit_rules(|draft, file| draft.set_grouping(file, *mode));
-        }
+    pub fn set_grouping(&mut self, mode: Grouping) {
+        self.edit_rules(|draft, file| draft.set_grouping(file, mode));
     }
 
     pub fn set_roster_ties(&mut self, on: bool) {
         self.edit_rules(|draft, file| draft.set_roster_ties(file, on));
     }
 
-    pub fn set_inspiration(&mut self, at: usize) {
+    pub fn set_inspiration(&mut self, id: Uuid) {
         self.edit_rules(|draft, file| {
-            if let Some(rule) = file.inspiration_rules.get(at) {
-                draft.set_inspiration(file, Some(rule.id));
+            if file.inspiration_rules.iter().any(|rule| rule.id == id) {
+                draft.set_inspiration(file, Some(id));
             }
         });
     }

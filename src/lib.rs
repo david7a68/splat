@@ -26,8 +26,6 @@ static TEST_ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc
 
 use splat_content_ui::art;
 pub mod auth {
-    #[cfg(test)]
-    pub use splat_content_ui::auth::connect_live;
     pub use splat_content_ui::auth::{Session, connect};
 }
 use splat_campaign_packages::campaign_content;
@@ -81,15 +79,6 @@ pub mod ownership {
 use splat_content_ui::dndbeyond;
 use splat_content_ui::hermetic;
 use splat_content_ui::history;
-pub use splat_design::state_context;
-use splat_encounters_ui::encounter_run;
-#[cfg(test)]
-use splat_encounters_ui::encounter_settings;
-use splat_encounters_ui::encounter_settings::CombatFolder;
-use splat_encounters_ui::encounters;
-use splat_library_page::library;
-#[cfg(test)]
-mod load_bench;
 use splat_content_ui::lookup;
 use splat_content_ui::markdown_view;
 use splat_content_ui::matching;
@@ -97,6 +86,13 @@ use splat_content_ui::persistence;
 use splat_content_ui::requests;
 use splat_content_ui::roll_table;
 use splat_content_ui::rolls;
+pub use splat_design::state_context;
+use splat_encounters_ui::encounter_run;
+#[cfg(test)]
+use splat_encounters_ui::encounter_settings;
+use splat_encounters_ui::encounter_settings::CombatFolder;
+use splat_encounters_ui::encounters;
+use splat_library_page::library;
 use splat_party::party;
 use splat_sessions_ui::processing;
 #[cfg(test)]
@@ -256,16 +252,6 @@ impl Default for Splat {
     }
 }
 
-/// What the rail says about the D&D Beyond account.
-#[derive(Clone, Copy)]
-enum Connection {
-    Connecting,
-    Connected,
-    /// The session still works, but renewing it fails. It ends soon.
-    Failing,
-    Offline,
-}
-
 /// The DM screen's fight tile when no fight is open.
 pub(crate) const NO_FIGHT_OPEN: &str = "No fight open";
 
@@ -309,7 +295,7 @@ enum CloseWork {
 
 type ReaderOwner = fn(uuid::Uuid) -> CloseWork;
 
-/// The tab of a page that holds a draft (`draft_page`).
+/// The tab of a page that holds a draft.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum DraftTab {
     Campaign(CampaignTab),
@@ -421,25 +407,17 @@ impl SettingsForm {
     }
 }
 
-/// FF2: the page (and its tab) that holds the draft a rail status names. The rail's draft
-/// list and this table share one constant for each draft, so a new draft names its page here.
-fn draft_page(word: &str) -> Option<(Page, Option<DraftTab>)> {
-    if let Some(form) = SettingsForm::ALL
-        .into_iter()
-        .find(|form| form.draft_word() == word)
-    {
-        let (page, tab) = form.place();
-        return Some((page, Some(tab)));
-    }
-    Some(match word {
-        LIBRARY_DRAFT => (Page::Library, None),
-        WORLD_REPAIR_DRAFT => (Page::World, None),
-        encounters::ENCOUNTER_DRAFT | encounters::GROUP_DRAFT | encounters::CREATURE_DRAFT => {
-            (Page::Encounters, None)
-        }
-        _ => return None,
-    })
+/// The action belongs to the owner that supplied a rail line. Its displayed
+/// words can change without redirecting a click to another draft.
+#[derive(Clone, Copy)]
+enum RailAction {
+    Resume(CloseWork),
+    Encounter,
+    Creature,
+    SyncStopped,
+    SyncConflict,
 }
+
 const LIBRARY_DRAFT: &str = "Library draft";
 const WORLD_DRAFT: &str = "World draft";
 const WORLD_REPAIR_DRAFT: &str = "World repair draft";
@@ -860,6 +838,8 @@ impl Splat {
             Some(
                 "Review your sheet changes in Party before changing campaigns. Splat cannot keep a local copy.",
             )
+        } else if self.party.reader.inventory.writing() {
+            Some("Wait for D&D Beyond to confirm the inventory change before changing campaigns.")
         } else if self.party.sheet_actions().next().is_some() {
             Some("Wait for D&D Beyond to confirm the sheet action before changing campaigns.")
         } else if self.rests.waiting() {
@@ -978,6 +958,9 @@ impl Splat {
                 "A character on the Party page has unsaved changes.".to_owned(),
                 CloseWork::Page(Page::Party),
             ));
+        }
+        if self.party.reader.inventory.writing() {
+            items.push(("D&D Beyond has not confirmed the party inventory change. If you close now, check the inventory before trying again.".to_owned(), CloseWork::Page(Page::Party)));
         }
         for name in self.party.sheet_actions() {
             items.push((
@@ -1435,72 +1418,81 @@ impl Splat {
     }
 
     /// What is unsure, always where the DM looks (principle 6).
-    fn statuses(&self, connection: Connection) -> Vec<Status<'static>> {
+    fn statuses(&self) -> Vec<(Status<'static>, Option<RailAction>)> {
+        use RailAction::{Encounter, Resume, SyncConflict, SyncStopped};
+
         let c = colors();
-        let _ = connection;
-        let mut statuses = vec![self.settings.rail_status()];
-        for (dirty, word) in [
-            (self.library.dirty(), LIBRARY_DRAFT),
-            (self.world_page.dirty(), WORLD_REPAIR_DRAFT),
-            // A held NPC locks the campaign switcher, so the rail names it like other drafts.
-            // Round 28 FJ6: the rail names an NPC that Lookup holds too, also when Lookup is closed.
-            (
-                self.world_page.has_generated() || self.lookup.generated_name().is_some(),
-                world::page::UNSAVED_NPC,
-            ),
-            (
-                self.encounters.encounter_dirty(),
-                self.encounters.draft_word(),
-            ),
-            (self.encounters.creature_dirty(), encounters::CREATURE_DRAFT),
-        ]
-        .into_iter()
-        .chain(
-            SettingsForm::ALL
-                .into_iter()
-                .map(|form| (form.unsaved(self), form.draft_word())),
-        ) {
-            if dirty {
-                statuses.push(Status {
+        let mut statuses = Vec::new();
+        let mut draft = |word, action| {
+            statuses.push((
+                Status {
                     icon: icons::DRAFT,
                     word,
                     color: c.document.unsaved,
-                });
+                },
+                Some(action),
+            ))
+        };
+        if self.library.dirty() {
+            draft(LIBRARY_DRAFT, Resume(CloseWork::Library));
+        }
+        if self.world_page.dirty() {
+            draft(WORLD_REPAIR_DRAFT, Resume(CloseWork::Page(Page::World)));
+        }
+        if self.world_page.has_generated() {
+            draft(world::page::UNSAVED_NPC, Resume(CloseWork::WorldNpc));
+        } else if self.lookup.generated_name().is_some() {
+            draft(world::page::UNSAVED_NPC, Resume(CloseWork::LookupNpc));
+        }
+        if self.encounters.encounter_dirty() {
+            draft(self.encounters.draft_word(), Encounter);
+        }
+        if self.encounters.creature_dirty() {
+            draft(encounters::CREATURE_DRAFT, RailAction::Creature);
+        }
+        for form in SettingsForm::ALL {
+            if form.unsaved(self) {
+                draft(form.draft_word(), Resume(CloseWork::Settings(form)));
             }
         }
         if self.sessions.folder_missing() {
-            statuses.push(Status {
-                icon: icons::WARN,
-                word: "Session folder not found",
-                color: c.result.warning,
-            });
+            statuses.push((
+                Status {
+                    icon: icons::WARN,
+                    word: "Session folder not found",
+                    color: c.result.warning,
+                },
+                Some(Resume(CloseWork::Page(Page::Sessions))),
+            ));
         } else if self.timeline.unreadable().is_some() {
-            statuses.push(Status {
-                icon: icons::ERROR,
-                word: "Timeline not readable",
-                color: c.document.invalid,
-            });
+            statuses.push((
+                Status {
+                    icon: icons::ERROR,
+                    word: "Timeline not readable",
+                    color: c.document.invalid,
+                },
+                None,
+            ));
         }
-        // A run files itself under this session, and the run's own page has no room to say so.
-        // A run that is over files nothing more.
         let filing = self
             .run_fact
             .as_ref()
             .is_some_and(|fact| !matches!(fact.state, timeline::RunState::Ended(_)));
         if filing && self.old_session {
-            // R41: the tone that the Session and Notes footers say it in.
-            statuses.push(sessions::page::NotTonight::rail());
+            statuses.push((sessions::page::NotTonight::rail(), None));
         }
         if self.party.sync_stopped {
-            // R41: the tone of the Party footer's notice.
-            statuses.push(party::SyncStopped::rail());
+            statuses.push((party::SyncStopped::rail(), Some(SyncStopped)));
         }
         if self.party.sync_conflict() {
-            statuses.push(Status {
-                icon: icons::WARN,
-                word: "Party sync conflict",
-                color: c.sync.conflict,
-            });
+            statuses.push((
+                Status {
+                    icon: icons::WARN,
+                    word: "Party sync conflict",
+                    color: c.sync.conflict,
+                },
+                Some(SyncConflict),
+            ));
         }
         statuses
     }

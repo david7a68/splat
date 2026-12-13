@@ -2003,7 +2003,11 @@ fn long_drags(shell: &mut Shell) {
         root.pages.reader.preview = Some(Rc::new(move |root, window, cx| {
             gpui::div()
                 .child(editor(root, window, cx))
-                .child(crate::gui::kit::Dialog::new("drag-modal", "A dialog").on_escape(|_, _| {}))
+                .child(
+                    crate::gui::kit::Dialog::new("drag-modal", "A dialog")
+                        .on_escape(|_, _| {})
+                        .present(window, cx),
+                )
                 .into_any_element()
         }));
         cx.notify();
@@ -8745,76 +8749,6 @@ fn scenes(count: usize) -> String {
         .collect()
 }
 
-/// C: the cost of one typed key, from the key to the settled frame, for the fixture and
-/// invented notes of about 100 KB and 300 KB, with its parts timed on their own: the segment split, the
-/// Reader's prepare of the whole note, and the seat's source styles. Layout and drawing are the
-/// rest. A report, not a check.
-#[test]
-#[ignore = "a timing report, not a check: run by hand"]
-fn typing_cost_report() {
-    use std::time::{Duration, Instant};
-    let mut shell = Shell::new("gpui-note-editor-cost", Seed::Campaign);
-    for (name, note) in [
-        ("fixture", NOTE.to_owned()),
-        ("100 KB", scenes(1000)),
-        ("300 KB", scenes(3000)),
-    ] {
-        let pair = show(&mut shell, &note);
-        let at = note.len() / 2;
-        let at = (at..note.len())
-            .find(|at| note.is_char_boundary(*at))
-            .unwrap();
-        pair.reset_note_at(&mut shell, &note, at);
-        let mut keys = Vec::new();
-        for _ in 0..10 {
-            let start = Instant::now();
-            shell.type_text("x");
-            keys.push(start.elapsed());
-        }
-        keys.sort();
-        let time = |work: &dyn Fn()| {
-            let start = Instant::now();
-            for _ in 0..10 {
-                work();
-            }
-            start.elapsed() / 10
-        };
-        let split = time(&|| {
-            let _ = segments(&note);
-        });
-        let prepare = {
-            let note = note.clone();
-            let mut best = Duration::MAX;
-            for _ in 0..5 {
-                let note = note.clone();
-                let took = shell.update(move |_, _, _| {
-                    let start = Instant::now();
-                    let _ = crate::gui::kit::markdown::written_starts(&note, None);
-                    start.elapsed()
-                });
-                best = best.min(took);
-            }
-            best
-        };
-        let styles = shell.inspect(|cx| {
-            pair.note.model(cx, |model| {
-                time(&|| {
-                    let (source, start) = model.style_source();
-                    let _ = crate::gui::kit::markdown_source::style_from(source, start);
-                })
-            })
-        });
-        let quiet = shell.frame_cost(10);
-        println!(
-            "typing cost, {name} ({} bytes): key to settled frame median {:?} (min {:?}, max {:?}); segments {split:?}; Reader prepare {prepare:?}; seat styles {styles:?}; one quiet frame {quiet:?}",
-            note.len(),
-            keys[keys.len() / 2],
-            keys[0],
-            keys[keys.len() - 1]
-        );
-    }
-}
-
 /// Issue 982, Tab from the open block: in a long note, Tab goes to the drawn link below the open
 /// block and Shift+Tab to the one above, both far outside the rows built for the view (the rows
 /// placed for the keyboard are drawn in row order, so GPUI's Tab order is the note's).
@@ -8874,37 +8808,6 @@ fn tab_from_the_open_block_reaches_the_links_beside_it() {
         shell.press(keys);
         assert_eq!(focused(), Some(format!("{FOCUSED}{stop}")), "after {keys}");
     }
-}
-
-/// Issue 982: what a quiet frame and one key cost with the whole of a 100 KB note selected
-/// (Ctrl+A): the open block is every row of the note. A report, not a check.
-#[test]
-#[ignore = "a timing report, not a check: run by hand"]
-fn select_all_cost_report() {
-    use std::time::Instant;
-    let mut shell = Shell::new("gpui-note-editor-select-all", Seed::Campaign);
-    let note: String = (0..1000)
-        .map(|n| {
-            format!(
-                "## Scene {n}\n\nThe party met **Mara {n}** at the [[Old Mill]] and spoke of the *river*.\n- [ ] Ask about toll {n}\n"
-            )
-        })
-        .collect();
-    let pair = show(&mut shell, &note);
-    pair.reset_note_at(&mut shell, &note, 0);
-    shell.press("ctrl-a");
-    let quiet = shell.frame_cost(10);
-    let start = Instant::now();
-    shell.press("shift-left");
-    let moved = start.elapsed();
-    let quiet_after = shell.frame_cost(10);
-    let start = Instant::now();
-    shell.type_text("x");
-    let typed = start.elapsed();
-    println!(
-        "select all, 100 KB ({} bytes): one quiet frame {quiet:?}; Shift+Left to settled frame {moved:?}, then a quiet frame {quiet_after:?}; a typed letter in place of the selection {typed:?}",
-        note.len()
-    );
 }
 
 /// A key typed before a far figure's image arrives keeps the document as tall as its rows.

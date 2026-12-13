@@ -8,13 +8,20 @@
 //! caller's taste: Error for a failure, Warning for a risk, Success for a done act, Info otherwise.
 use crate::gui::kit::{flex_row, v_flex, wrapping_row};
 use crate::gui::theme::TypeFace;
-use crate::gui::theme::{Density, L, LIST_MEASURE, MARK_WIDTH, S, Type, TypeExt, XS, colors};
+use crate::gui::theme::{Density, L, LIST_MEASURE, M, MARK_WIDTH, S, Type, TypeExt, XS, colors};
 use gpui::{
     AnyElement, App, Div, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
     div, prelude::*,
 };
 
 pub use crate::design::Tone;
+
+#[derive(Clone, Copy, PartialEq)]
+enum ActionLayout {
+    Inline,
+    Below,
+    WithHelp,
+}
 
 /// One message: its tone, words, and actions (usually `kit::Button`s; Undo first, quiet).
 ///
@@ -32,7 +39,7 @@ pub struct Message {
     after: Vec<AnyElement>,
     destructive: Option<AnyElement>,
     dismiss: Option<AnyElement>,
-    actions_under: bool,
+    layout: ActionLayout,
     whole: Option<(gpui::ElementId, SharedString)>,
     /// How far the first action hangs left of its place (`Button::hang`).
     hang: gpui::Pixels,
@@ -49,7 +56,7 @@ impl Message {
             after: Vec::new(),
             destructive: None,
             dismiss: None,
-            actions_under: false,
+            layout: ActionLayout::Inline,
             whole: None,
             hang: gpui::px(0.0),
         }
@@ -74,11 +81,21 @@ impl Message {
     }
 
     properties! {
-        /// The actions always on lines under the words (choices that each have a help line under
-        /// them, ruling M8), never beside them.
-        actions_under,
         /// `Small` words (a row's own fault).
         small,
+    }
+
+    /// Wrap the action row under the message, even when it fits beside it.
+    pub fn actions_under(mut self) -> Self {
+        self.layout = ActionLayout::Below;
+        self
+    }
+
+    /// Each choice occupies a line with its help. Other action rows can
+    /// still wrap together under a message without taking this spacing.
+    pub(super) fn helped(mut self) -> Self {
+        self.layout = ActionLayout::WithHelp;
+        self
     }
 
     /// A line under the words, before the actions (a help line, the file a message is about).
@@ -100,6 +117,29 @@ impl Message {
         self
     }
 
+    /// The two choices for a draft and a conflicting file. The owner supplies
+    /// the exact operations and keeps their IDs across a change of state.
+    pub fn draft_choices(
+        self,
+        keep: (impl Into<gpui::ElementId>, impl Into<SharedString>),
+        discard: (impl Into<gpui::ElementId>, impl Into<SharedString>),
+        choose: impl Fn(&crate::design::DraftChoice, &mut gpui::Window, &mut gpui::App) + 'static,
+    ) -> Self {
+        use crate::design::DraftChoice;
+        let choose = std::rc::Rc::new(choose);
+        let save = choose.clone();
+        self.action(
+            super::Button::secondary(keep.0, keep.1)
+                .density(Density::Read)
+                .on_click(move |_, window, cx| save(&DraftChoice::Keep, window, cx)),
+        )
+        .destructive(
+            super::Button::destructive(discard.0, discard.1)
+                .density(Density::Read)
+                .on_click(move |_, window, cx| choose(&DraftChoice::Discard, window, cx)),
+        )
+    }
+
     /// A line under the actions, at the words' edge (a blocked Undo's reason).
     pub fn after(mut self, line: impl IntoElement) -> Self {
         self.after.push(line.into_any_element());
@@ -108,6 +148,10 @@ impl Message {
 
     /// The action that loses data, after the others with exactly `L` before it.
     pub fn destructive(mut self, action: impl IntoElement) -> Self {
+        assert!(
+            self.destructive.is_none(),
+            "a message has one losing choice"
+        );
         self.destructive = Some(action.into_any_element());
         self
     }
@@ -144,9 +188,9 @@ impl RenderOnce for Message {
             .into_any_element(),
             None => super::target(words, self.words).into_any_element(),
         };
-        let band = actions_band(self.actions, self.destructive);
+        let band = actions_band(self.actions, self.destructive, self.layout);
         let words: Div = v_flex().flex_1().min_w_0();
-        let words = if self.details.is_empty() && !self.actions_under {
+        let words = if self.details.is_empty() && self.layout == ActionLayout::Inline {
             // FK3: the actions start `L` after the words' last letter when they fit on the words'
             // line, else on a line under the words, at their edge. A column gap lies only between
             // parts on one line, so a wrapped band starts at the edge. The band reaches as far
@@ -236,9 +280,23 @@ impl MessageAction for gpui::Stateful<Div> {}
 /// The actions in one band: the safe ones `S` apart, then the one that loses data `L` after them.
 /// The safe ones are one wrapping row, joined with the destructive one by a gap that lies only
 /// between parts on one line, so a destructive action that wraps starts at the text edge.
-fn actions_band(actions: Vec<AnyElement>, destructive: Option<AnyElement>) -> Option<Div> {
+fn actions_band(
+    actions: Vec<AnyElement>,
+    destructive: Option<AnyElement>,
+    layout: ActionLayout,
+) -> Option<Div> {
     if actions.is_empty() && destructive.is_none() {
         return None;
+    }
+    if layout == ActionLayout::WithHelp {
+        let safe = (!actions.is_empty()).then(|| v_flex().items_start().gap(L).children(actions));
+        return Some(
+            v_flex()
+                .items_start()
+                .gap(M)
+                .children(safe)
+                .children(destructive),
+        );
     }
     let safe = (!actions.is_empty()).then(|| wrapping_row().gap(S).children(actions));
     Some(

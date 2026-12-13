@@ -1,6 +1,6 @@
 //! The notebook. One panel can sit to the left of the draft. Lookup belongs
 //! to the window on the right.
-use super::{SessionKey, comparison, footer, with_plan};
+use super::{NoteView, SessionKey, comparison, footer, with_plan};
 use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::page::Panel;
 use crate::sessions::page::gpui_facade::{LastTimeView, RecordControl, RecordLine};
@@ -20,15 +20,14 @@ pub(super) fn on_session_press() -> footer::OnPress {
 /// Every view uses the same splitter and the same saved width. The list’s
 /// existing key also keeps widths chosen before the other views were resizable.
 fn left_column(width: Pixels, limit: Pixels) -> kit::EdgeColumn {
-    let natural = (limit * 0.37).clamp(super::LIST_MIN, READER_MEASURE);
+    let natural = (limit * 0.37).clamp(super::LIST_MIN, px(640.));
     kit::EdgeColumn::new(
-        "session_list_panel",
+        kit::edge::SESSIONS,
         kit::edge::Side::Left,
         natural,
         super::LIST_MIN..=theme::PANEL_DRAG_MAX_WIDTH,
     )
     .page_keeps((width - super::LIST_MIN).min(theme::PANEL_MIN_WIDTH + L))
-    .name("sessions")
 }
 
 pub(super) fn render(
@@ -146,7 +145,8 @@ pub(super) fn render(
     // The recap and note tools belong to the draft as a whole. Keep both
     // editors in one row between them, including when the agenda is open.
     let paired = shown && panel == Panel::Editor;
-    let mut searches = super::note::SearchRow::default();
+    let content_width = left_width - S;
+    let mut searches = paired.then(|| super::note::SearchRow::new(content_width));
     let inset = if shown { px(0.) } else { pad };
     let last = last.map(|last| {
         let comparing = panel == Panel::Compare && open && comparison::showing(root, last.id);
@@ -161,11 +161,10 @@ pub(super) fn render(
     });
     let mut body = kit::flex_row().flex_1().min_h_0().gap(L);
     if shown {
-        let content_width = left_width - S;
         let content = match panel {
             Panel::Compare => comparison::render(root, cx),
             Panel::Editor => {
-                super::note::left_editor(root, content_width, &mut searches, window, cx)
+                super::note::render(root, NoteView::Left, searches.as_mut(), window, cx)
             }
             Panel::Outline => super::planner::outline(root, cx),
             Panel::Recordings => super::recordings::render(root, content_width, window, cx),
@@ -188,7 +187,7 @@ pub(super) fn render(
     } else {
         None
     };
-    let note = super::note::render(root, paired.then_some(&mut searches), window, cx);
+    let note = super::note::render(root, NoteView::Page, searches.as_mut(), window, cx);
     let draft = kit::v_flex()
         .size_full()
         .pr(gutter)
@@ -211,13 +210,13 @@ pub(super) fn render(
         .size_full()
         .gap(XS)
         .children(last)
+        .children(searches.and_then(|row| row.render(start, edge)))
         .child(
             kit::v_flex()
                 .flex_1()
                 .min_h_0()
                 .gap(XS)
                 .children(shared_events)
-                .children(searches.render(left_width - S, start, edge))
                 .child(body),
         )
         .child(note_tools(root, window, cx).w(start + edge).pl(inset));
@@ -298,16 +297,21 @@ fn note_tools(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) ->
         } else {
             (
                 "Source",
-                "Show Markdown for the current block or selection and reveal hidden sections (Ctrl+E)",
+                "Show Markdown for the whole session note (Ctrl+E)",
             )
         };
-        kit::Button::quiet("session-source", label)
-            .hint(hint)
-            .density(Density::Read)
-            .on_click(cx.listener(|root, _, window, cx| {
-                super::note::toggle_note_source(root, window, cx);
-                cx.notify();
-            }))
+        let button =
+            |text: &'static str| kit::Button::quiet("session-source", text).density(Density::Read);
+        let width = button("Formatted").width(window);
+        div()
+            .flex_none()
+            .w(width)
+            .child(button(label).hint(hint).full_width().on_click(cx.listener(
+                |root, _, window, cx| {
+                    super::note::toggle_note_source(root, window, cx);
+                    cx.notify();
+                },
+            )))
     });
     kit::h_flex()
         .flex_none()
@@ -547,7 +551,7 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         .children(status);
     let record_line = record_line(root, cx);
     let has_draft = root.app.sessions.gv_has_draft();
-    let editor = has_draft.then(|| super::note::render(root, None, window, cx));
+    let editor = has_draft.then(|| super::note::render(root, NoteView::Page, None, window, cx));
     let lines = if has_draft {
         root.app.sessions.gv_draft_footer(false)
     } else {

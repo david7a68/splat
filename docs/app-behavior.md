@@ -70,9 +70,10 @@ This reference describes how Splat behaves across pages. The
 
 - Edit formatted words directly in a note. Splat keeps the Markdown, including
   line breaks and link destinations. The keyboard, mouse and Undo work across
-  the whole note. Ctrl+E shows the Markdown for the block at the caret or the
-  selected blocks. Press it again to return with the same selection. Typing
-  brings the caret back into view after a scroll.
+  the whole note. On the Session page, Ctrl+E shows Markdown for the whole
+  note. In other editors, it shows Markdown for the block at the caret or
+  the selected blocks. Press it again to return with the same selection.
+  Typing brings the caret back into view after a scroll.
 - Right-click selected words or press Shift+F10 to see Bold, Italic and Link.
   You can combine Bold and Italic, including on words selected in one table cell.
   With no selection in formatted text, Ctrl+B and Ctrl+I wait for you to type

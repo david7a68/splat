@@ -565,7 +565,7 @@ fn entry(
     let comparing = view
         .disk
         .as_ref()
-        .is_some_and(|disk| disk.disk_text.is_some());
+        .is_some_and(|disk| disk.disk_text().is_some());
     let choices = (!view.link_choices.is_empty()).then(|| {
         let mut line = kit::flex_row().flex_wrap().gap(S);
         for (at, words) in &view.link_choices {
@@ -608,13 +608,14 @@ fn entry(
     ))
     .flush()
     .scope(&footer::reader_scope())
-    .scroll(&root.pages.library.reader_scroll)
     .header(head)
     .children(choices)
     .child(body);
-    if editing || comparing {
-        pane = pane.fixed();
-    }
+    pane = if editing || comparing {
+        pane.fixed()
+    } else {
+        pane.scroll(&root.pages.library.reader_scroll)
+    };
     if !editing {
         // Read: Ctrl+F finds in the entry's prose. The Markdown editor has no find.
         pane = pane.find(&root.pages.library.find, "Find in entry");
@@ -814,36 +815,27 @@ fn disk_body(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let c = colors();
-    let unread = disk.unread;
-    let message = kit::Message::new(disk.tone, disk.words.clone())
-        .action(
-            kit::Button::secondary("library-disk-keep", disk.keep.clone())
-                .density(Density::Read)
-                .on_click(kit::clicked(cx, move |root| {
-                    if unread {
-                        let ctx = root.ctx.clone();
-                        root.app.library.read_again(&ctx, &root.app.campaigns);
-                    } else {
-                        root.app.library.overwrite_with_draft();
-                    }
-                })),
-        )
-        .destructive(
-            kit::Button::destructive("library-disk-lose", disk.lose.clone())
-                .density(Density::Read)
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.library.lose_draft();
-                })),
-        );
+    let shown = disk.clone();
+    let choose = cx.listener(move |root, choice: &crate::design::DraftChoice, _, cx| {
+        let app = &mut root.app;
+        app.library
+            .choose_disk(&shown, *choice, &root.ctx, &app.campaigns);
+        cx.notify();
+    });
+    let message = kit::Message::new(disk.tone, disk.words.clone()).draft_choices(
+        ("library-disk-keep", disk.keep()),
+        ("library-disk-lose", disk.lose()),
+        choose,
+    );
     let mut body = kit::v_flex()
         .w_full()
         .gap(S)
         .child(div().max_w(READER_MEASURE).child(message));
-    if let Some(details) = &disk.details {
+    if let Some(details) = disk.details() {
         body = body.child(technical_details(details.clone()));
         return body.into_any_element();
     }
-    match &disk.disk_text {
+    match disk.disk_text() {
         Some(text) => body
             .size_full()
             .child(

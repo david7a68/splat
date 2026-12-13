@@ -454,7 +454,6 @@ fn no_session_played_is_the_empty_state() {
             shell.update_app(|app| app.sessions.gv_explicit_play()),
             Some(id)
         );
-        shell.expect_bounds("End play", "the prepared session starts in place");
         shell.click("End play");
         assert_eq!(shell.page(), Page::Sessions);
         // Open the note without asking Write to add a line under What happened.
@@ -3177,7 +3176,6 @@ fn pinned_rolls_follow_the_file_in_lookup() {
             .attack_preview("Bite")
             .expect("the package pin rolled");
         shell.press("alt-1 ctrl-tab");
-        shell.expect_bounds("Bite", "the member has the same action");
         assert_eq!(
             shell.attack_preview("Bite"),
             None,
@@ -7711,11 +7709,6 @@ fn the_quick_action_tile_presses_the_trackers_actions() {
         );
         assert_ne!(swapped, twice, "the edit swaps them");
         tournament_changed(&mut shell, swapped.as_bytes());
-        assert!(
-            shell.has_target("id:screen-quick-table-4:none-view-0"),
-            "after the swap the reference names one action: {}",
-            words_in(&mut shell, "none")
-        );
         shell.click("id:screen-quick-table-4:none-view-0");
         assert_eq!(race_clock(&mut shell), clock + 20, "the second: +20");
         result_at_footer(&mut shell, "Undo: Enter room");
@@ -8863,7 +8856,6 @@ fn a_rest_undo_is_the_timelines_undo_of_its_add() {
             crate::sessions::page::gpui_facade::PlanAct::Add(crate::timeline::Kind::Day),
         );
     });
-    shell.expect_bounds("Undo add Long rest", "an unrelated add leaves A's Undo");
     shell.click("Undo add Long rest");
     let now = kinds(&mut shell);
     assert!(

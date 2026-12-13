@@ -228,7 +228,7 @@ impl Party<'_> {
                     done.into()
                 } else {
                     let reason = crate::sentence!("Another note now holds {}.", deleted.name);
-                    done.more(reason.clone()).undo_blocked(reason).into()
+                    done.undo_blocked(reason).into()
                 }
             }));
         }
@@ -579,14 +579,15 @@ mod tests {
         let mut page = PartyPage::default();
         const REPLACE: &str = "Replace with D&D Beyond sheet";
         fn replaces(lines: &[PlainLine<PartyPress>]) -> Vec<&PlainLine<PartyPress>> {
-            lines
+            let warnings: Vec<_> = lines
                 .iter()
                 .filter(|line| line.choices.iter().any(|choice| choice.words == REPLACE))
-                .collect()
+                .collect();
+            assert_eq!(warnings.len(), 2, "each local-edit notice has its Replace");
+            warnings
         }
         let lines = page.footer_lines(&mut party, true, true);
         let warnings = replaces(&lines);
-        assert_eq!(warnings.len(), 2, "each local-edit notice has its Replace");
         // Review of PR 330: safe first. Each warning has Show file, then Replace (the
         // destructive choice, which the kit puts `L` after it).
         for line in warnings.iter().copied() {
@@ -603,11 +604,11 @@ mod tests {
         );
         // While the forced read waits, Replace is locked with its reason: it takes no press.
         let lines = page.footer_lines(&mut party, true, true);
-        let warnings = replaces(&lines);
         assert!(
-            warnings
+            replaces(&lines)
                 .iter()
-                .all(|line| line.choices[1].locked.is_some() && line.press_choice(1).is_none()),
+                .all(|line| line.choices[1].lock.reason().is_some()
+                    && line.press_choice(1).is_none()),
             "a locked Replace takes no press"
         );
         party.reader.end_forced_read();
@@ -615,7 +616,7 @@ mod tests {
         assert!(
             replaces(&lines)
                 .iter()
-                .all(|line| line.choices[1].locked.is_none())
+                .all(|line| line.choices[1].lock.reason().is_none())
         );
         // Wave 2 d (C): two moved-aside sheets, A then B, each a kept result with its own close
         // icon. They are the page's, not the selected sheet's: they stay when the DM selects

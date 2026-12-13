@@ -278,8 +278,8 @@ pub(super) fn render(
     }
     let mut lines = rest_lines(root);
     lines.extend(
-        with_plan(root, |sessions, settings, book, plan| {
-            sessions.gv_plan_footer(settings, book, plan, index.as_deref(), false)
+        with_plan(root, |sessions, _, book, plan| {
+            sessions.gv_plan_footer(book, plan, index.as_deref())
         })
         .unwrap_or_default(),
     );
