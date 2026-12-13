@@ -663,6 +663,41 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     );
 }
 
+/// A new thought keeps its breaks with its first word. A pause is measured from
+/// the last key, even when the word took longer than that to type.
+#[test]
+fn a_pause_since_the_last_key_starts_an_undo_step() {
+    let mut versions = Versions::new();
+    let mut words = String::from("Quay");
+    let start = Instant::now();
+    for (ms, text, joining) in [
+        (0, "\n\nM", Joining::NewThought),
+        (900, "a", Joining::Continues),
+        (1_800, "ra", Joining::Continues),
+        (3_300, " waits", Joining::Continues),
+        (5_900, " here", Joining::Continues),
+    ] {
+        let at = words.len();
+        let edit = Edit::Replace {
+            range: at..at,
+            text: text.into(),
+            before: Selection::caret(at),
+            after: Selection::caret(at + text.len()),
+            joining,
+        };
+        let now = start + Duration::from_millis(ms);
+        versions.edit_as(&mut words, versions.revision(), edit, false, now);
+    }
+    assert_eq!(versions.steps(), (3, 0));
+    for expected in ["Quay\n\nMara waits", "Quay\n\nMara", "Quay"] {
+        let step = versions.undo(&mut words).unwrap();
+        assert_eq!(words, expected);
+        assert_eq!(step.selection, Some(Selection::caret(expected.len())));
+    }
+    assert!(versions.redo(&mut words).is_some());
+    assert_eq!(words, "Quay\n\nMara");
+}
+
 /// A paste with line endings that reached the draft's own write: the selection it states moves
 /// through the shorter text, so the next letter lands after the pasted words.
 #[test]

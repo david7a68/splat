@@ -236,6 +236,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
                 ElementId::Name(format!("comparison-{}", note.id).into()),
                 text,
             )
+            .read_note()
             .document(file)
             .jump_in(&scroll)
             .on_note(kit::on_edit(cx, |root, to| {

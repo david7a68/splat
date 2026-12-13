@@ -192,16 +192,24 @@ pub(super) struct Laid {
 }
 
 /// One run of `role` over all of `text`.
-fn run(text: &str, role: Type, family: &'static str) -> Vec<TextRun> {
-    let font = crate::gui::theme::font(family, role.weight(), gpui::FontStyle::Normal);
+fn run(text: &str, role: Type) -> Vec<TextRun> {
     vec![TextRun {
         len: text.len(),
-        font,
+        font: role.font(),
         color: colors().text,
         background_color: None,
         underline: None,
         strikethrough: None,
     }]
+}
+
+fn cell_runs(table: &Table, row: usize, position: usize, role: Type) -> Vec<TextRun> {
+    let looks = table.cell_looks(row, position);
+    if looks.is_empty() {
+        run(table.cell(row, position), role)
+    } else {
+        super::look_runs(looks)
+    }
 }
 
 /// The width `text` takes on one line in `role`.
@@ -214,7 +222,7 @@ fn line_width(text: &str, role: Type, window: &Window) -> Pixels {
         .shape_line(
             SharedString::from(text.to_owned()),
             role.size_px(),
-            &run(text, role, role.family_name()),
+            &run(text, role),
             None,
         )
         .width
@@ -222,7 +230,7 @@ fn line_width(text: &str, role: Type, window: &Window) -> Pixels {
 }
 
 /// How many lines `text` takes in `role`, wrapped at `width`.
-fn lines(text: &str, role: Type, width: Pixels, window: &Window) -> usize {
+fn lines(text: &str, role: Type, runs: &[TextRun], width: Pixels, window: &Window) -> usize {
     if text.is_empty() {
         return 1;
     }
@@ -231,7 +239,7 @@ fn lines(text: &str, role: Type, width: Pixels, window: &Window) -> usize {
         .shape_text(
             SharedString::from(text.to_owned()),
             role.size_px(),
-            &run(text, role, role.family_name()),
+            runs,
             Some(width.max(px(1.0))),
             None,
         )
@@ -369,6 +377,7 @@ pub(super) fn lay_out(
                     lines(
                         table.cell(row, position),
                         role,
+                        &cell_runs(table, row, position, role),
                         if edit {
                             width - buttons(row, position) - XS * 2.
                         } else {
@@ -448,7 +457,9 @@ pub(super) fn draw(
         } else {
             Type::Stat
         };
-        let words = table.cell(row, position).to_owned();
+        let words = SharedString::from(table.cell(row, position).to_owned());
+        let styled =
+            || StyledText::new(words.clone()).with_runs(cell_runs(table, row, position, role));
         if let Some((editor, grid, recorder)) = editing
             && let Some(content) = grid.words(grid.cell(row, position))
         {
@@ -507,8 +518,7 @@ pub(super) fn draw(
                         root.child(kit::reveal::reveal(kit::reveal::Align::Least))
                     });
             } else {
-                let words = SharedString::from(words);
-                let text = StyledText::new(words.clone());
+                let text = styled();
                 let layout = text.layout().clone();
                 let map = table
                     .sources
@@ -577,6 +587,7 @@ pub(super) fn draw(
                 .child(div().flex_1().min_w_0().ty(role).text_color(c.text).child({
                     let shown = div().child(super::select::cell(
                         words.clone(),
+                        styled(),
                         at,
                         row * table.columns.len() + position,
                         skip,
@@ -594,6 +605,7 @@ pub(super) fn draw(
             .child({
                 let shown = div().child(super::select::cell(
                     words.clone(),
+                    styled(),
                     at,
                     row * table.columns.len() + position,
                     skip,

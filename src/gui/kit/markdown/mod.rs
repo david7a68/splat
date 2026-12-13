@@ -219,8 +219,15 @@ pub struct Markdown {
 /// replace blocks with page previews.
 enum View {
     Reader,
+    Note,
     Source,
     Formatted(Visual),
+}
+
+impl View {
+    fn is_reader(&self) -> bool {
+        matches!(self, Self::Reader | Self::Note)
+    }
 }
 
 struct Hole {
@@ -686,6 +693,12 @@ impl Markdown {
     /// bytes and the geometry of the rows it builds.
     pub fn source_probe(mut self, probe: &SourceProbe) -> Self {
         self.probe = Some(probe.clone());
+        self
+    }
+
+    /// Read a note with the line breaks the DM typed and the Reader's paragraph spacing.
+    pub(crate) fn read_note(mut self) -> Self {
+        self.view = View::Note;
         self
     }
 
@@ -1371,7 +1384,7 @@ impl Markdown {
         // The prose type follows the column's width unless the caller chose it.
         let mode = match self.mode {
             Mode::Reader
-                if matches!(self.view, View::Reader)
+                if self.view.is_reader()
                     && width.is_some_and(|width| {
                         width.min(self.measure.unwrap_or(width)) < READER_MEASURE - px(60.0)
                     }) =>
@@ -1384,7 +1397,7 @@ impl Markdown {
         let on_press_source = self.on_press_source.clone().filter(|_| prose);
         // The find's words, while its bar is open: the document marks their matches.
         let find_words = self.find.as_ref().and_then(super::find::FindHandle::query);
-        let selectable = matches!(self.view, View::Reader) && !matches!(mode, Mode::Row { .. });
+        let selectable = self.view.is_reader() && !matches!(mode, Mode::Row { .. });
         let track_source = selectable || on_press_source.is_some()
             || !self.selection.is_empty()
             || find_words.is_some()
@@ -1407,6 +1420,7 @@ impl Markdown {
                 }),
             ),
             View::Source => (parse::Source::Written, None),
+            View::Note => (parse::Source::Note, None),
             View::Reader if track_source => (parse::Source::Tracked, None),
             View::Reader => (parse::Source::Untracked, None),
         };
@@ -1901,6 +1915,7 @@ fn embed_reader(
     });
     // A roll in it is named by the embedded note.
     let mut words = Markdown::new(element, words.clone())
+        .read_note()
         .document(file.clone())
         .entry(label.to_owned())
         .full_width();
@@ -2044,7 +2059,7 @@ impl RenderOnce for Markdown {
                 width.min(self.measure.unwrap_or(width))
             }
         });
-        let written = !matches!(self.view, View::Reader);
+        let written = !self.view.is_reader();
         let (on_embed, edit_embed) = match self.view {
             View::Formatted(visual) => (visual.on_embed, visual.edit_embed),
             _ => (None, None),
@@ -2743,8 +2758,11 @@ fn insert_space(paragraph: &mut Paragraph, at: usize, count: usize) {
 
 /// The text runs of styled words.
 pub(crate) fn runs(words: &Words) -> Vec<TextRun> {
-    words
-        .looks
+    look_runs(&words.looks)
+}
+
+fn look_runs(looks: &[(std::ops::Range<usize>, parse::Look)]) -> Vec<TextRun> {
+    looks
         .iter()
         .map(|(range, look)| {
             let font = crate::gui::theme::font(

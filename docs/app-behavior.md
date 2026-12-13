@@ -70,6 +70,7 @@ This reference describes how Splat behaves across pages. The
   selected blocks. Press it again to return with the same selection. Typing
   brings the caret back into view after a scroll.
 - Right-click selected words or press Shift+F10 to see Bold, Italic and Link.
+  You can combine Bold and Italic, including on words selected in one table cell.
   With no selection in formatted text, Ctrl+B and Ctrl+I wait for you to type
   before they add Markdown. In Source they add the marks immediately.
 - On Session, `Source` and `Formatted` do the same as Ctrl+E. The `Note` tab
@@ -93,9 +94,12 @@ This reference describes how Splat behaves across pages. The
   Ctrl+J opens a fresh line at the end of `What happened` or, without that
   heading, at the end of the note. Opening the line adds nothing to the file.
 - Ctrl+H in a session note opens the find bar with a `Replace with` row.
-  Enter replaces the current match. Ctrl+Alt+Enter or `Replace all` replaces
-  every match it can change. Each replace is one Ctrl+Z in the note. Replace
-  skips read-only previews and matches that cross formatting (`**bold** word`).
+  Tab goes from `Find` to `Replace with`. Shift+Tab goes back to `Find`.
+  In `Replace with`, Enter replaces the current match. Ctrl+Alt+Enter or
+  `Replace all` replaces every editable match. One Ctrl+Z in the note undoes
+  the replacement. Replace skips read-only previews and matches that cross
+  formatting (`**bold** word`). It also skips changes that would split a
+  table cell or redirect a link.
 - A scene is a plan task. Checking it saves the note. Scenes fold together
   when they would push the next fight out of view. A scene linked to a creature
   or NPC can start a fight when no run is open. A checked scene linked to a

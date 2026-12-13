@@ -92,7 +92,7 @@ pub(crate) fn style_from(text: &str, start: usize) -> SourceStyle {
         .filter_map(|(range, look)| {
             let face = match look.role {
                 Role::Prose => None,
-                Role::Strong | Role::MinorHeading => Some(Type::ProseStrong),
+                Role::Strong | Role::StrongItalic | Role::MinorHeading => Some(Type::ProseStrong),
                 Role::Italic => Some(Type::ProseItalic),
                 Role::InlineCode | Role::CodeBlock => Some(Type::Mono),
                 Role::Title => Some(Type::Title),
@@ -109,9 +109,8 @@ pub(crate) fn style_from(text: &str, start: usize) -> SourceStyle {
                 color,
                 font_family: (face == Some(Type::Mono)).then(|| Type::Mono.family_name()),
                 font_weight: face.map(|face| face.weight()),
-                font_style: face
-                    .filter(|face| *face == Type::ProseItalic)
-                    .map(|face| face.style()),
+                font_style: matches!(look.role, Role::Italic | Role::StrongItalic)
+                    .then(|| Type::ProseItalic.style()),
                 background_color: (look.role == Role::InlineCode && !look.markup)
                     .then_some(c.hover),
                 strikethrough: (look.struck && !look.markup).then(|| StrikethroughStyle {
@@ -154,7 +153,7 @@ mod tests {
     #[test]
     fn source_marks_markup_words_and_section_rules() {
         let c = colors();
-        let text = "# Rook\n\n## Tonight\n\nThe **bold** and *slanted* words, `code`, ~~gone~~ and [[Hobb]].\n";
+        let text = "# Rook\n\n## Tonight\n\nThe **bold** and *slanted* words, ***both***, `code`, ~~gone~~ and [[Hobb]].\n";
         let style = style(text);
         assert_eq!(
             look_at(&style, text, "## ").color,
@@ -171,6 +170,9 @@ mod tests {
             look_at(&style, text, "slanted").font_style,
             Some(Type::ProseItalic.style())
         );
+        let both = look_at(&style, text, "both");
+        assert_eq!(both.font_weight, Some(Type::ProseStrong.weight()));
+        assert_eq!(both.font_style, Some(Type::ProseItalic.style()));
         assert_eq!(
             look_at(&style, text, "code").background_color,
             Some(c.hover)

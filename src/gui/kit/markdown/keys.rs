@@ -7,7 +7,7 @@
 //! - every block that does not hold the edit is drawn the same (`Block::drawn_eq`), but for the
 //!   numbers of the next items of the list that the edit gives one item more or less;
 //! - the links of the blocks that hold it go to the same targets, and their figures, captions,
-//!   tables and headings are the same;
+//!   table structure and headings are the same;
 //! - their words are the same, with the same looks, but for what the rule declares, and what it
 //!   declares happens: a new item's mark (the next number, an empty task box), a quote's new
 //!   line, the item gone or one level out, the quote's end, the key's style on (or off) its
@@ -912,6 +912,32 @@ impl Token {
     }
 }
 
+/// A paragraph and a table cell use the same test for the characters the key styles.
+fn characters(
+    tokens: &mut Vec<(Token, Option<usize>)>,
+    text: &str,
+    looks: &[(Range<usize>, Look)],
+    map: Option<&super::source::Map>,
+) {
+    let mut looks = looks.iter().peekable();
+    for (at, c) in text.char_indices() {
+        let source = map
+            .and_then(|map| map.at(ShownByte(at), false))
+            .map(|SourceByte(at)| at);
+        let token = if c.is_whitespace() {
+            Token::Char(if c == '\n' { '\n' } else { ' ' }, None)
+        } else {
+            while looks.next_if(|(range, _)| range.end <= at).is_some() {}
+            let look = looks
+                .peek()
+                .filter(|(range, _)| range.contains(&at))
+                .map(|(_, look)| *look);
+            Token::Char(c, look)
+        };
+        tokens.push((token, source));
+    }
+}
+
 /// The stream of `blocks` (with their sources): each token with the source byte it starts at,
 /// and their links' words and targets, in order.
 #[allow(clippy::type_complexity)]
@@ -939,24 +965,12 @@ fn stream(
                     start,
                 ));
                 let words = &paragraph.words;
-                for (at, c) in words.text.char_indices() {
-                    let source = words
-                        .source
-                        .as_ref()
-                        .and_then(|map| map.at(ShownByte(at), false))
-                        .map(|SourceByte(at)| at);
-                    let token = if c.is_whitespace() {
-                        Token::Char(if c == '\n' { '\n' } else { ' ' }, None)
-                    } else {
-                        let look = words
-                            .looks
-                            .iter()
-                            .find(|(range, _)| range.contains(&at))
-                            .map(|(_, look)| *look);
-                        Token::Char(c, look)
-                    };
-                    tokens.push((token, source));
-                }
+                characters(
+                    &mut tokens,
+                    &words.text,
+                    &words.looks,
+                    words.source.as_deref(),
+                );
                 links.extend(paragraph.links.iter().map(|link| {
                     (
                         words
@@ -981,10 +995,26 @@ fn stream(
                     .map(|figure| &figure.path)
                     .collect::<Vec<_>>()
             )),
-            Block::Table(table) => Other::Drawn(format!(
-                "table {:?} {:?} {} {:?}",
-                table.rows, table.columns, table.compact, table.rolls
-            )),
+            Block::Table(table) => {
+                // Keep every cell's exact text and position, including hidden columns.
+                // The style comparison also needs the visible words with their source bytes.
+                let shape = Other::Drawn(format!(
+                    "table {:?} {:?} {} {:?} {}",
+                    table.rows, table.columns, table.compact, table.rolls, table.implied
+                ));
+                tokens.push((Token::Other(shape), start));
+                for row in 0..table.rows.len() {
+                    for (position, &column) in table.columns.iter().enumerate() {
+                        characters(
+                            &mut tokens,
+                            table.cell(row, position),
+                            table.cell_looks(row, position),
+                            table.sources.get(row).and_then(|maps| maps.get(column)),
+                        );
+                    }
+                }
+                continue;
+            }
             Block::Fields(rows) => Other::Drawn(format!("fields {rows:?}")),
             Block::Embed(embed) => Other::Drawn(format!("embed {:?}", embed.shown)),
         };

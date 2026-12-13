@@ -44,6 +44,7 @@ impl TileProse {
     ) -> AnyElement {
         Self::show(
             self.0
+                .read_note()
                 .start(body.start)
                 .end(body.end)
                 .jump_in(scroll)

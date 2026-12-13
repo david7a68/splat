@@ -53,9 +53,9 @@ for each weight and cut. `gui::theme::install` loads them, and the test harness 
 | Face | Use | Why |
 |---|---|---|
 | IBM Plex Sans (Regular, Medium, SemiBold, Bold) | UI | Tabular digits by default and a plain zero, so numbers read fast and hold their place with no special drawing. `1`, `l` and `I` differ. Holds up at 12 px and from a seated distance |
-| Source Serif 4 (Text, Italic, Semibold) | Prose | A sturdy text serif with lining tabular digits, so `65 (10d8 + 20)` lines up |
+| Source Serif 4 (Text, Italic, Semibold, Semibold Italic) | Prose | A sturdy text serif with lining tabular digits, so `65 (10d8 + 20)` lines up |
 | Source Serif 4 Subhead (Semibold) | Titles | The optical cut for 18 to 28 px |
-| Source Serif 4 SmText (Regular, Semibold) | Stat blocks | The optical cut for 13 to 14 px, for the compact table at 1x |
+| Source Serif 4 SmText (Regular, Italic, Semibold, Semibold Italic) | Stat blocks and tables | The optical cut for 13 to 14 px, for the compact table at 1x |
 | Hack (`splat_assets::MONO`) | Library editor, code in notes and templates | Source text only. `Type::Mono` |
 
 `design::number` right-aligns ordinary text. HP and initiative hold their place because the font's digits have
@@ -1076,12 +1076,16 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
 - Find and replace (Ctrl+H, `find::FindReplace`, taken by `FindHandle::on_replace` on the host): the find bar
   opens, and while a document drawn can replace its words (`Markdown::replace`) a
   second row shows under it: the `Replace with` field, then `Replace` and `Replace all` (quiet buttons).
-  Enter replaces the current match and moves to the next one. Ctrl+Alt+Enter replaces every editable
-  match. Find counts words in embedded notes. Replace skips them and reports the read-only count.
+  Tab goes from `Find` to `Replace with`. Shift+Tab goes straight back. Keep all buttons in the Tab order.
+  In `Replace with`, Enter replaces the current match and moves to the next one.
+  Ctrl+Alt+Enter replaces every editable match. Find counts words in embedded notes.
+  Replace skips them and reports the read-only count.
   One Undo restores the edits on both sides of a preview. Skip a match when replacing it
   would redirect a link that uses its label as the target or break a label with a bracket
   or backslash. Count these matches under formatting.
-  A replace changes only `found::Match::source`: the source bytes that hold the match exactly as it is
+  Deleting all the words of a styled span takes its surrounding marks too.
+  A replacement that would split a cell leaves that cell alone. Report how many matches were skipped.
+  A replace starts from `found::Match::source`, the source bytes that hold the match exactly as it is
   drawn, as the parser carried them (`source::Map`, a paragraph's words and each table cell's). A match that
   is not one exact run of the source (across a mark, beside a link's hidden target, a field or a title drawn
   in other words) has none, and is left. A replace is asked with the matches of one frame and carries the
@@ -1396,11 +1400,20 @@ muted label: `Name: your draft says “…”; the file says “…”.`, `Notes
 row that holds an id is the same row whatever form its link takes. The comparison stays below.
 
 Session conflicts call the item a note in the warning. Keep Record available because audio uses its own file.
-Show draft and disk text side by side in the note's prose face. Hide the plan and use the whole session
-body. On Session and in the Notes panel, put the warning and its choices above the comparison.
+Hide the plan. On Session and in the Notes panel, put the warning and its choices above the comparison.
+Show draft and disk text side by side in the note's prose face. Keep the editor open below them
+under `Local draft`. Close the comparison on the next edit to make room for writing.
+Use `Compare changes` to show the latest draft beside the file again.
+Wait for a choice before writing the file or opening another session.
 Show `Copy my draft` before Overwrite and Reload. Copy the whole draft's Markdown only if the
 revision still matches. Leave both versions intact and show a check mark on Copy for two seconds
 for that revision. If the comparison is out of view, keep the warning and choices in the bottom banner.
+For a session note or template, show `Replaced the file with your draft.` and
+`Undo overwrite <name>` in the footer. The offer belongs to that file across visits.
+An edit to the draft or a change to the file ends it. Check the file again on Undo.
+Restore the previous file byte for byte and keep the DM's words as the local draft.
+For session notes, templates and World text, `Undo reload` restores the draft against its original file.
+When that draft still conflicts with the file, show both versions again and keep autosave paused.
 
 Library uses its editor's monospace face and line height. Only a
 side-by-side draft and disk comparison takes the full pane width; when the file is deleted, the lone draft
@@ -1566,6 +1579,7 @@ still loading counts as complete: when the image comes, the heading moves down b
 | Call | Use |
 | --- | --- |
 | `Markdown::new(id, source)` | Reader prose at `READER_MEASURE`; `ProseCompact` below `READER_MEASURE - 60` |
+| `.read_note()` | The previous session, embedded passages, World notes and encounter prep. Keep single line breaks in paragraphs and quotes. Use the Reader's gap between paragraphs. In book prose a single line break still reads as a space. |
 | `.document(NoteFile::of(&entry))` | The file shown: its links resolve from it, and a followed note link says where it came from. A link to a heading of its own note (`[[#Ford]]`) stays in this file, also when a sync copy (another file) has its id: `ContentIndex::resolve_link` takes the file, never the id alone |
 | `.compact()` | `ProseCompact` at any width |
 | `.fields()` | `Stat` field rows; `Field`/`Value` tables become label/value rows |
@@ -4080,9 +4094,14 @@ on request. Stack it above the draft if two readable columns cannot fit.
 replaces the reference with the plan, or takes the whole body at narrow widths.
 Each heading comes from the draft's Markdown parse. Its linked notes sit
 under it. Ignore links in comments and code examples in the outline and live reminders.
+Start a new session note in the empty **Plan for tonight** section. If that section is
+missing or already filled, use the first empty section after the title, then the first
+line of prose, then the end of the note.
+
 The outline and **Headings** menu use the same jump. For an empty section, show its
-heading and put the caret on the first line below it. If the next heading follows immediately
-or the file ends here, make room only when the DM writes. For a section with content, put
+heading and put the caret below it. As in a new note and with Ctrl+J, reuse blank lines.
+Add any missing gap above the new text and before the next heading with the first words,
+in the same Undo step. For a section with content, put
 the caret at the start of the heading text. **Heading** inserts a sibling
 after the selected heading and its children. Without a selection it adds a heading at the end.
 The up and down buttons exchange whole sibling sections. After an insert or move, the editor
@@ -4195,7 +4214,8 @@ Use one `NoteEditor` for each view of a draft. Put the caret in the formatted te
 there. The Reader draws the document. A text input fits over the active block or blocks, from
 one end of the selection to the other. Keep the same text edge, width and type, without a second
 frame, fill or border. Headings, emphasis, inline code and link labels keep their styling as the
-DM types. Editing a label keeps its destination. For example, changing the label of `[[Gate]]`
+DM types. Bold and italic together use the semibold italic face in either order.
+Editing a label keeps its destination. For example, changing the label of `[[Gate]]`
 to “Door” gives `[[Gate|Door]]`.
 
 The Markdown is the document. Keep selections, link targets, spelling edits and Undo in its byte
@@ -4207,6 +4227,10 @@ clipboard metadata for use in Splat. Ctrl+X puts the Markdown on the clipboard a
 so moving a sentence keeps its formatting and link destinations. Leave hidden comments
 behind. If a selection contains a hidden comment, refuse an image or a link insertion
 before creating a file. An ordinary text edit keeps the comment.
+
+Start a new typing step after a pause of at least 1.5 seconds. During continuous typing,
+start a new step at the next space after 80 bytes of Markdown, or before joining edits
+would take the step past 128 bytes. Never split a single paste or input method commit.
 
 Ctrl+E switches between formatted text and Markdown in this editor. Keep the caret, both ends
 of the selection, its direction and the draft's history. Show source for the active blocks and
@@ -4236,6 +4260,8 @@ In an ordinary Markdown table, click a cell to edit its source in place. Keep th
 and body type, row rules and the other cells. Tab and Shift+Tab follow reading order.
 Up, Down and Enter move by row in the same column. Enter stays in the last row. Escape
 then Tab leaves the note. Keep the source spacing and escape a literal bar as `\|`.
+Allow Bold and Italic on selected words within one open cell. Keep the column separators,
+link destinations and other cells intact. Draw the styles when the cell closes.
 Selections across cells, transformed tables and **Edit table as source** open the whole table.
 
 Hover over the table for one strip on the right to add a column and one below to add a row.
@@ -5350,8 +5376,8 @@ and pasting with nothing focused still go to notes. Nothing focused is the same 
 area holds the keyboard (a press on the page's or the rail's blank room, Escape out of a field, a closed menu or
 panel), and no page has a focusable element of its own around its content, so a press on blank page room never
 takes the DM's next words away from the note. Typed keys, a paste and an input method's composition there all
-go into the note's editor, which then holds the keyboard. With no session, or a note that cannot save, those
-words go nowhere: they never land in a note made later. Mark automatically written words as a draft, make second-pass changes
+go into the note's editor, which then holds the keyboard. During a conflict they go to the local draft.
+With no open draft, never send them to a note made later. Mark automatically written words as a draft, make second-pass changes
 readable, and offer Add for transcript markers rather than placing them automatically.
 
 

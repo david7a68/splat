@@ -10,6 +10,7 @@ pub enum Role {
     Prose,
     Strong,
     Italic,
+    StrongItalic,
     /// Code among words, on its own fill. A block's rows would make an uneven patch.
     InlineCode,
     CodeBlock,
@@ -60,16 +61,19 @@ fn looks(text: &str) -> Runs {
                 });
             }
             Event::Start(Tag::Emphasis) => mark(&mut bytes, &|look| {
-                if look.role == Role::Prose {
-                    look.role = Role::Italic;
-                }
+                look.role = match look.role {
+                    Role::Prose => Role::Italic,
+                    Role::Strong => Role::StrongItalic,
+                    role => role,
+                };
                 look.markup = true;
             }),
-            // Bold wins over italic, as in the Reader.
             Event::Start(Tag::Strong) => mark(&mut bytes, &|look| {
-                if matches!(look.role, Role::Prose | Role::Italic) {
-                    look.role = Role::Strong;
-                }
+                look.role = match look.role {
+                    Role::Prose => Role::Strong,
+                    Role::Italic => Role::StrongItalic,
+                    role => role,
+                };
                 look.markup = true;
             }),
             Event::Start(Tag::Strikethrough) => mark(&mut bytes, &|look| {
@@ -309,7 +313,8 @@ mod tests {
         let text = "*Who is playing?* and **who** and ***both*** and ~~old~~";
         assert_eq!(look_of(text, "Who is playing?").role, Role::Italic);
         assert_eq!(look_of(text, "who").role, Role::Strong);
-        assert_eq!(look_of(text, "both").role, Role::Strong);
+        assert_eq!(look_of(text, "both").role, Role::StrongItalic);
+        assert_eq!(look_of("**a _word_**", "word").role, Role::StrongItalic);
         assert!(look_of(text, "old").struck);
         assert!(look_of(text, "**").markup);
     }

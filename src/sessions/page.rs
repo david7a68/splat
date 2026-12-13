@@ -294,7 +294,7 @@ pub enum SessionAct {
     UndoMarker,
     /// `Dismiss` of `Recording saved: …` (`RecordingSaved`).
     DismissSaved,
-    /// `Undo reload` or `Undo discard` of the draft's dropped words.
+    /// Undo the choice that dropped either the draft or the file's words.
     UndoDrop,
     /// `Undo delete` of a deleted template.
     UndoDeleteTemplate,
@@ -915,6 +915,13 @@ struct WaitingWords {
     words: String,
 }
 
+/// Ctrl+J follows the current note. Create places the caret only in the
+/// draft just created. A load or an edit ends that request.
+enum NoteLine {
+    Play,
+    Created(splat_content_ui::note_editor::history::BodyRevision),
+}
+
 /// A session note's link as a Log line names it, `[[Session 1]]`, from its link text.
 fn log_link(link: &str) -> String {
     format!("[[{link}]]")
@@ -1146,6 +1153,9 @@ pub struct Sessions {
     delete_ask: Option<DeleteAsk>,
     /// The words a draft's warning dropped, as their result (`Undo reload`, `Undo discard`).
     dropped: design::Results<kept::DraftFile, kept::Dropped>,
+    /// A saved overwrite stays with its file across switches to another note or template.
+    overwrites:
+        std::collections::HashMap<PathBuf, design::Results<kept::DraftFile, kept::Overwritten>>,
     recordings: Vec<Recording>,
     live: Option<Live>,
     confirm_record: bool,
@@ -1179,7 +1189,7 @@ pub struct Sessions {
     /// them: the only source of what a job may replace.
     confirm_again: Option<processing::Replace>,
     pub notes_open: bool,
-    focus_notes: bool,
+    focus_notes: Option<NoteLine>,
     /// Back to the note, with its caret where it was.
     refocus_note: bool,
     focus_form_title: bool,
@@ -1312,7 +1322,7 @@ impl Fault for PageFault {
 
 use splat_content_ui::session_notes::notice_sentence;
 
-/// The words a draft dropped (reloaded from disk, or discarded) and their Undo, in the footer
+/// The words a conflict or discard choice dropped and their Undo, in the footer
 /// of the pane that holds the draft: the result its store keeps (M0437), with the store's order,
 /// taken at the act, and its ticket. The Undo names the draft's note or template (`name`,
 /// M0438, M0440).
@@ -1321,12 +1331,25 @@ fn add_dropped<'f>(
     messages: &mut Messages<'f, SessionAct>,
     draft: &Draft,
     name: &str,
-    dropped: &design::Results<kept::DraftFile, kept::Dropped>,
+    sessions: &Sessions,
 ) {
     if draft.dropped.is_none() {
+        if let Some(shown) = sessions
+            .overwrites
+            .get(&draft.path)
+            .and_then(|results| results.newest_first(&draft.path).next())
+            .filter(|shown| shown.value().revision == draft.revision())
+        {
+            messages.kept(shown.outcome(frame, |_| {
+                KeptOutcome::Notice(
+                    Notice::new(crate::sentence!("Replaced the file with your draft.")),
+                    UndoStep::of(Verb::Overwrite, name).pressed_as(SessionAct::UndoDrop),
+                )
+            }));
+        }
         return;
     }
-    let Some(shown) = dropped.get(&kept::DraftFile {
+    let Some(shown) = sessions.dropped.get(&kept::DraftFile {
         path: draft.path.clone(),
     }) else {
         return;
@@ -1335,7 +1358,7 @@ fn add_dropped<'f>(
         if dropped.reloaded {
             KeptOutcome::Notice(
                 Notice::new(crate::sentence!(
-                    "Reloaded from disk. Your previous draft is kept until you edit or the file changes again."
+                    "Reloaded from disk. Undo before you edit, open another note or change the file."
                 )),
                 UndoStep::of(Verb::Reload, name).pressed_as(SessionAct::UndoDrop),
             )
@@ -1353,9 +1376,9 @@ fn add_dropped<'f>(
 fn keep_dropped(
     dropped: &mut design::Results<kept::DraftFile, kept::Dropped>,
     draft: &Draft,
-    act: Option<DraftAct>,
+    act: DraftAct,
 ) {
-    if matches!(act, Some(DraftAct::Reload | DraftAct::Discard))
+    if matches!(act, DraftAct::Reload | DraftAct::Discard)
         && let Some(words) = &draft.dropped
     {
         dropped.record(kept::Dropped {
@@ -1814,24 +1837,50 @@ pub enum DraftAct {
     Save,
 }
 
-/// What a press of the draft's warning does (both UIs).
-fn apply_draft_act(draft: &mut Draft, act: &DraftAct) {
-    match act {
-        // A file changed again since the banner showed it writes nothing: the banner stays,
-        // with the new words to compare.
-        // A failed Overwrite leaves the conflict with the bytes the file holds now.
-        DraftAct::Overwrite => {
-            draft.overwrite();
+impl Sessions {
+    /// The note and template share the conflict choices and their results.
+    fn apply_draft_act(&mut self, template: bool, revision: u64, act: DraftAct) {
+        let Some(draft) = (if template {
+            self.template_draft.as_mut()
+        } else {
+            self.draft.as_mut()
+        }) else {
+            return;
+        };
+        // A choice belongs to the draft the DM saw, even if a different one is open now.
+        if draft.revision() != revision {
+            return;
         }
-        DraftAct::Reload => {
-            if draft.reload_keeping_undo().is_err() {
-                draft.gone();
+        match act {
+            DraftAct::Overwrite => {
+                if draft.state.is_conflict()
+                    && draft.overwrite()
+                    && let Some(write) = draft.last_write().and_then(super::WriteUndo::of)
+                    && write.written() != write.replaced()
+                {
+                    self.overwrites
+                        .entry(draft.path.clone())
+                        .or_default()
+                        .record(kept::Overwritten {
+                            file: kept::DraftFile {
+                                path: draft.path.clone(),
+                            },
+                            write,
+                            revision: draft.revision(),
+                        });
+                }
             }
+            DraftAct::Reload => {
+                if draft.reload_keeping_undo().is_err() {
+                    draft.gone();
+                }
+            }
+            DraftAct::SaveAgain => draft.save_again(),
+            DraftAct::SaveMoved => draft.save_moved(),
+            DraftAct::Discard => draft.discard(),
+            DraftAct::Save => draft.save(),
         }
-        DraftAct::SaveAgain => draft.save_again(),
-        DraftAct::SaveMoved => draft.save_moved(),
-        DraftAct::Discard => draft.discard(),
-        DraftAct::Save => draft.save(),
+        keep_dropped(&mut self.dropped, draft, act);
     }
 }
 
@@ -1963,8 +2012,8 @@ impl Sessions {
         self.campaign.as_ref().map(|campaign| campaign.path.clone())
     }
 
-    /// Only the open note and template can still hold dropped words. Closing a draft
-    /// releases its result just as editing it or using its Undo does.
+    /// Closing a draft releases a Reload or Discard result. A saved overwrite remains
+    /// with the file. Check only the open files, once per revision.
     fn end_dropped(&mut self) {
         self.dropped.end_unreachable(|result| {
             [self.draft.as_ref(), self.template_draft.as_ref()]
@@ -1972,6 +2021,26 @@ impl Sessions {
                 .flatten()
                 .any(|draft| draft.path == result.file.path && draft.dropped.is_some())
         });
+        for draft in [self.draft.as_ref(), self.template_draft.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            let Some(results) = self.overwrites.get_mut(&draft.path) else {
+                continue;
+            };
+            results.disk_changed(|result| {
+                if result.revision == draft.revision() {
+                    return true;
+                }
+                // A fresh read can be the same note reopened. Check the bytes once per read.
+                result.revision = draft.revision();
+                draft.state == DraftState::Clean
+                    && draft.file_text() == Some(result.write.written())
+            });
+            if results.is_empty() {
+                self.overwrites.remove(&draft.path);
+            }
+        }
     }
 
     /// A removed event's result and Undo belong to the event's session. An edit of that
@@ -2489,6 +2558,7 @@ impl Sessions {
         self.draft = None;
         self.template_draft = None;
         self.end_dropped();
+        self.overwrites.clear();
         self.selected = None;
         self.template = None;
         self.gv_cancel_new_template();
@@ -4697,13 +4767,7 @@ impl Sessions {
             } else {
                 self.note_name()
             };
-            add_dropped(
-                frame,
-                &mut messages,
-                draft,
-                &name.unwrap_or_default(),
-                &self.dropped,
-            );
+            add_dropped(frame, &mut messages, draft, &name.unwrap_or_default(), self);
         }
         if template {
             for shown in self.deleted_templates.newest_first(&self.page().root) {
@@ -4727,31 +4791,59 @@ impl Sessions {
 
     /// A press in a draft's footer: the Undo of its dropped words, or of a template's delete.
     pub fn gv_draft_press(&mut self, press: Press<SessionAct>, template: bool) {
+        let Some(ticket) = press.ticket else {
+            return;
+        };
         match press.id {
-            SessionAct::UndoDrop => {
-                let draft = if template {
-                    self.template_draft.as_mut()
-                } else {
-                    self.draft.as_mut()
-                };
-                if let (Some(draft), Some(ticket)) = (draft, press.ticket) {
-                    self.dropped
-                        .undo_by(ticket, |result| {
-                            if draft.path != result.file.path {
-                                return Err(());
-                            }
-                            draft.undo_dropped();
-                            Ok(())
-                        })
-                        .ok();
-                }
-            }
-            SessionAct::UndoDeleteTemplate => {
-                if let Some(ticket) = press.ticket {
-                    self.undo_delete_template(ticket);
-                }
-            }
+            SessionAct::UndoDrop => self.undo_draft_choice(template, ticket),
+            SessionAct::UndoDeleteTemplate => self.undo_delete_template(ticket),
             _ => {}
+        }
+    }
+
+    fn undo_draft_choice(&mut self, template: bool, ticket: design::results::Ticket) {
+        let Some(draft) = (if template {
+            self.template_draft.as_mut()
+        } else {
+            self.draft.as_mut()
+        }) else {
+            return;
+        };
+        if draft.dropped.is_some() {
+            self.dropped
+                .undo_by(ticket, |result| {
+                    if draft.path != result.file.path {
+                        return Err(());
+                    }
+                    draft.undo_dropped();
+                    Ok(())
+                })
+                .ok();
+            return;
+        }
+        let Some(results) = self.overwrites.get_mut(&draft.path) else {
+            return;
+        };
+        let error = match results.undo_by(ticket, |result| {
+            draft
+                .undo_overwrite(&result.write)
+                .map_err(super::write_refusal)
+        }) {
+            Ok((_, wrote)) => {
+                self.overwrites.remove(&draft.path);
+                wrote.unsynced().map(str::to_owned)
+            }
+            Err(ByTicket::Failed(None)) => {
+                self.overwrites.remove(&draft.path);
+                Some(super::NOTE_CHANGED.to_owned())
+            }
+            Err(ByTicket::Failed(Some(error))) => Some(error),
+            Err(ByTicket::Gone) => return,
+        };
+        if template {
+            self.template_error = error;
+        } else if let Some(error) = error {
+            self.say(Tone::Error, error, self.selected);
         }
     }
 
@@ -4825,8 +4917,12 @@ impl Sessions {
                 }
                 self.write_in_note();
                 if form.editing.is_none() {
-                    // Focus the draft without inserting a heading into a custom template.
-                    self.refocus_note = true;
+                    if self.selected == Some(id) {
+                        self.focus_notes = self
+                            .draft
+                            .as_ref()
+                            .map(|draft| NoteLine::Created(draft.body.revision()));
+                    }
                     if let Some(campaign) = &self.campaign {
                         self.last_template
                             .insert(campaign.id, form.template.clone());
@@ -5025,7 +5121,7 @@ impl Sessions {
     }
 
     pub fn fresh_focus_in_panel(&mut self) {
-        self.focus_notes = self.notes_open;
+        self.focus_notes = self.notes_open.then_some(NoteLine::Play);
     }
 
     /// A button took the keyboard. It goes back to the panel, or to the page's editor if
@@ -5111,7 +5207,7 @@ impl Sessions {
                 self.wants_sessions_page = true;
                 return;
             }
-            self.focus_notes = true;
+            self.focus_notes = Some(NoteLine::Play);
             if on_this_page {
                 self.view = View::Notes;
                 self.write_in_note();
@@ -5141,7 +5237,7 @@ impl Sessions {
         let mut messages = Messages::new();
         if let Some(draft) = &self.draft {
             let name = self.note_name().unwrap_or_default();
-            add_dropped(frame, &mut messages, draft, &name, &self.dropped);
+            add_dropped(frame, &mut messages, draft, &name, self);
         }
         if let Some(words) = dated {
             messages.outcome(
@@ -5496,7 +5592,7 @@ impl Sessions {
         let dismiss = || Choice::new(MessageChoice::Dismiss(Lost::Nothing), SessionAct::Dismiss);
         if let Some(draft) = &self.draft {
             let name = self.note_name().unwrap_or_default();
-            add_dropped(frame, &mut messages, draft, &name, &self.dropped);
+            add_dropped(frame, &mut messages, draft, &name, self);
         }
         if let Some((tone, words)) = self
             .notice()
@@ -6936,7 +7032,7 @@ mod tests {
             draft.body.own(|body| body.push_str(" and edited"));
             draft.edited();
             draft.reload_keeping_undo().unwrap();
-            keep_dropped(&mut sessions.dropped, &draft, Some(DraftAct::Reload));
+            keep_dropped(&mut sessions.dropped, &draft, DraftAct::Reload);
             let shown = sessions.dropped.get(&kept::DraftFile { path }).unwrap();
             (
                 draft,
@@ -6968,10 +7064,94 @@ mod tests {
         );
         sessions.gv_draft_press(undo(ticket), true);
         assert_eq!(
-            sessions.template_draft.unwrap().body.as_str(),
+            sessions.template_draft.as_ref().unwrap().body.as_str(),
             "Saved and edited"
         );
         assert!(sessions.dropped.is_empty());
+
+        // Overwrite A. Writing in B and coming back must leave A's Undo available.
+        let a = dir.path().join("A.md");
+        let b = dir.path().join("B.md");
+        let outside = "Outside\r\n";
+        fs::write(&a, "First outside edit").unwrap();
+        sessions.flush();
+        let first = sessions.template_draft.as_ref().unwrap().revision();
+        fs::write(&a, outside).unwrap();
+        sessions.apply_draft_act(true, first, DraftAct::Overwrite);
+        sessions.apply_draft_act(true, first, DraftAct::Overwrite);
+        assert_eq!(
+            fs::read_to_string(&a).unwrap(),
+            outside,
+            "An old press cannot approve a new comparison"
+        );
+        let revision = sessions.template_draft.as_ref().unwrap().revision();
+        sessions.apply_draft_act(true, revision, DraftAct::Overwrite);
+        assert_eq!(fs::read_to_string(&a).unwrap(), "Saved and edited");
+        let ticket = |sessions: &Sessions| {
+            sessions.overwrites[&a]
+                .newest_first(&a)
+                .next()
+                .unwrap()
+                .ticket_for_caller_test()
+        };
+        let stale = ticket(&sessions);
+        let restore = ticket(&sessions);
+        sessions.template_draft = Some(Draft::without_id(&b).unwrap());
+        sessions.end_dropped();
+        let other = sessions.template_draft.as_mut().unwrap();
+        other.body.own(|body| body.push_str(" B"));
+        other.edited();
+        sessions.apply_draft_act(true, revision, DraftAct::Reload);
+        sessions.flush();
+        sessions.gv_draft_press(undo(stale), true);
+        assert_eq!(fs::read_to_string(&a).unwrap(), "Saved and edited");
+        sessions.template_draft = Some(Draft::without_id(&a).unwrap());
+        sessions.end_dropped();
+        sessions.gv_draft_press(undo(restore), true);
+        sessions.flush();
+        assert_eq!(
+            fs::read_to_string(&a).unwrap(),
+            outside,
+            "Undo overwrite restores the exact outside file"
+        );
+        assert_eq!(fs::read_to_string(&b).unwrap(), "Saved B");
+        let restored = sessions.template_draft.as_ref().unwrap();
+        assert_eq!(restored.body.as_str(), "Saved and edited");
+        assert_eq!(restored.disk(), Some(outside));
+        assert!(sessions.overwrites.is_empty());
+
+        // The rename succeeded, but the file system could not confirm the folder.
+        // The warning and the action's Undo are both needed.
+        let revision = restored.revision();
+        splat_campaign::file_batch::fail_folder_sync(true);
+        sessions.apply_draft_act(true, revision, DraftAct::Overwrite);
+        splat_campaign::file_batch::fail_folder_sync(false);
+        sessions.end_dropped();
+        assert!(matches!(
+            sessions.template_draft.as_ref().unwrap().state,
+            DraftState::Failed(_)
+        ));
+        assert_eq!(fs::read_to_string(&a).unwrap(), "Saved and edited");
+        assert!(
+            sessions.overwrites.contains_key(&a),
+            "A folder sync error keeps Undo overwrite"
+        );
+        let restore = ticket(&sessions);
+        sessions.gv_draft_press(undo(restore), true);
+        assert_eq!(fs::read_to_string(&a).unwrap(), outside);
+
+        // A sync between the footer and its press must keep the new file.
+        let revision = sessions.template_draft.as_ref().unwrap().revision();
+        sessions.apply_draft_act(true, revision, DraftAct::Overwrite);
+        let stale = ticket(&sessions);
+        fs::write(&a, "New outside edit").unwrap();
+        sessions.gv_draft_press(undo(stale), true);
+        assert_eq!(fs::read_to_string(&a).unwrap(), "New outside edit");
+        assert_eq!(
+            sessions.template_error.as_deref(),
+            Some(super::super::NOTE_CHANGED)
+        );
+        assert!(sessions.overwrites.is_empty());
     }
 
     #[test]
@@ -8273,10 +8453,11 @@ mod tests {
             made.contains("Changed outside"),
             "made from the folder's template: {made:?}"
         );
-        assert!(
-            sessions.gv_wants_focus() && !sessions.focus_notes,
-            "the draft gets focus without writing a line"
-        );
+        assert!(sessions.gv_wants_focus());
+        let line = sessions
+            .gv_take_focus()
+            .expect("the custom template's prose");
+        assert_eq!((line.at, line.before, line.then), (0, "", ""));
         assert_eq!(sessions.gv_tab(), 1, "a new session opens on the note");
         // The next New session starts at the template the last one used.
         sessions.gv_open_form();

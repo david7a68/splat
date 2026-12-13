@@ -1116,7 +1116,7 @@ pub(super) fn render(
 }
 
 /// The body at its place: the kind's content, or its empty or missing state at the top.
-fn body(body: Body) -> AnyElement {
+pub(super) fn body(body: Body) -> AnyElement {
     let c = colors();
     match body {
         Body::Content(content) | Body::Fills(content) => content,

@@ -11393,6 +11393,29 @@ fn table_cells_in_a_note_with_the_mouse() {
             "a second cell on the same row"
         );
         assert_eq!(pair.note_words.borrow().as_str(), words);
+        shell.press("end shift-left shift-left shift-left shift-left ctrl-b");
+        let bold = words.replace("North gate", "North **gate**");
+        assert_eq!(
+            pair.note_text(&mut shell),
+            bold,
+            "Bold styles only the selected word of this cell"
+        );
+        assert_eq!(active(&mut shell), Some((1, 1)));
+        shell.press("shift-f10");
+        shell.expect_unclipped("Bold (checked)");
+        shell.click("Italic");
+        let both = words.replace("North gate", "North ***gate***");
+        assert_eq!(pair.note_text(&mut shell), both, "the menu adds italic");
+        shell.press("ctrl-i ctrl-b");
+        assert_eq!(pair.note_text(&mut shell), words, "both keys toggle off");
+        shell.press("ctrl-z ctrl-z");
+        assert_eq!(pair.note_text(&mut shell), both, "Undo restores both marks");
+        shell.press("tab");
+        assert_eq!(active(&mut shell), Some((1, 2)));
+        shell.capture(&format!("note-table__06-styled__{width}x800"));
+        shell.press("ctrl-z ctrl-z");
+        assert_eq!(pair.note_text(&mut shell), words);
+        shell.click_at(gate);
         shell.press("shift-f10");
         shell.expect_bounds("Insert column left", "the cell menu");
         shell.capture(&format!("note-table__04-menu__{width}x800"));
@@ -11457,6 +11480,32 @@ fn table_cells_in_a_note_with_the_mouse() {
         assert_eq!(next.top(), west.top(), "both halves of the row line up");
         assert!(caret.bottom() <= next.top(), "link fits above the next row");
         assert_eq!(pair.note_words.borrow().as_str(), wide);
+
+        // The aliased link above the table triggers a second parse for
+        // ambiguous pipes. It must not block an unrelated cell's style keys.
+        let debts = "Ask [[Mara Vale|Mara]].\n\n## Debts\n\n| Name | Promise |\n| --- | --- |\n| Mara | Return the key |\n| Jon | Repair the sail |";
+        pair.reset_note_at(&mut shell, debts, 0);
+        let task = at(&mut shell, "Return the key");
+        shell.click_at(task);
+        let key = shell.inspect(|cx| {
+            pair.note
+                .input(cx)
+                .read(cx)
+                .range_to_bounds(&(12..12))
+                .expect("inside key")
+                .center()
+        });
+        shell.click_at_count(key, 1);
+        shell.click_at_count(key, 2);
+        assert_eq!(&debts[pair.note_selection(&mut shell)], "key");
+        shell.press("ctrl-b ctrl-i");
+        assert_eq!(
+            pair.note_text(&mut shell),
+            debts.replace("key", "***key***"),
+            "a wiki alias elsewhere leaves the cell editable"
+        );
+        shell.press("ctrl-z ctrl-z");
+        assert_eq!(pair.note_text(&mut shell), debts);
     }
 }
 

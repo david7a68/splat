@@ -278,7 +278,7 @@ pub(super) fn render(
     let plan_footer = shown == Shown::Plan && !beside && !conflict;
     let mut comparison = previous.then(|| comparison::render(root, cx));
     let body = if conflict {
-        super::note::conflict(root, cx)
+        super::note::render(root, false, window, cx)
     } else if shown == Shown::Recordings {
         super::recordings::render(root, window, cx)
     } else if plan_footer {

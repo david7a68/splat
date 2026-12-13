@@ -54,10 +54,6 @@ pub(super) fn render(
             "New events go to no session, so no note is open here. Choose a session on the Timeline page.",
         )
         .into_any_element(),
-        // Keep the choices and the comparison together while the draft cannot save.
-        PanelState::Note { .. } if root.app.sessions.gv_conflict() => {
-            super::note::conflict(root, cx)
-        }
         PanelState::Note { .. } => {
             let (editor, drawn) = super::note::panel_editor(root, window, cx);
             text = drawn;

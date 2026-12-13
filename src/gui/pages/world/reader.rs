@@ -2150,6 +2150,7 @@ impl RenderOnce for NoteSections {
             return div().into_any_element();
         }
         let markdown = kit::Markdown::new(id, words)
+            .read_note()
             .entry(item.entry.name.clone())
             .spelling(Default::default())
             .heading_folds(folds)

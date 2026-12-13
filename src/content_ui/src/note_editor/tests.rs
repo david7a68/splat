@@ -703,6 +703,7 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
             "Fox",
             |words, range| matches!(&words[range.clone()], "Road" | "Wolves"),
         )
+        .made
         .expect("two ranges are still matches");
     assert_eq!(count, 2);
     doc.hand(Taken::Edited(edit));
@@ -723,6 +724,7 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
     assert!(
         doc.model
             .replace_matches(std::slice::from_ref(&(0..4)), "Fox", |_, _| false)
+            .made
             .is_none(),
         "no match left: nothing changes"
     );
@@ -736,12 +738,14 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
         .collect();
     let (_, changed) = links
         .replace_matches(&matches, "Door", |_, _| true)
+        .made
         .unwrap();
     assert_eq!(changed, 2);
     let door = links.source().find("Door").unwrap();
     assert!(
         links
             .replace_matches(std::slice::from_ref(&(door..door + 4)), "A]", |_, _| true)
+            .made
             .is_none(),
         "Replace must not break a link label"
     );
@@ -749,6 +753,69 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
         links.source(),
         "[[Gate]] [Gate][] [Gate] [Door](path) Door\n\n[Gate]: keep.md"
     );
+    let source = "[[Ford|Mara]]\n\n| Name | Promise |\n| --- | --- |\n| Mara | [Mara](port.md) |";
+    let mut table = Doc::new(source);
+    let hits: Vec<_> = source
+        .match_indices("Mara")
+        .map(|(i, _)| i..i + 4)
+        .collect();
+    let result = table.model.replace_matches(&hits, "Mara|Mist", |_, _| true);
+    assert_eq!(result.kept_cells, 2, "protect cell boundaries");
+    let (edit, count) = result.made.expect("a pipe is safe in an ordinary alias");
+    assert_eq!(count, 1);
+    table.hand(Taken::Edited(edit));
+    assert_eq!(table.words, source.replacen("Mara", "Mara|Mist", 1));
+    assert!(table.undo());
+    assert_eq!(table.words, source);
+    for with in ["a\nb", "a\rb", "a|b"] {
+        let report = table.model.replace_matches(&hits[1..], with, |_, _| true);
+        assert!(report.made.is_none(), "{with:?} would split a cell");
+        assert_eq!(table.model.source(), source);
+    }
+    let plain = "Count|Promise\n---|---\nFive|Return the key\nTen|Sail";
+    let at = plain.find("Five").unwrap();
+    for with in ["", "Five\\", "> 5"] {
+        let mut table = NoteModel::new(plain);
+        let result = table.replace_matches(std::slice::from_ref(&(at..at + 4)), with, |_, _| true);
+        assert_eq!(result.kept_cells, 1, "preserve the row for {with:?}");
+        assert_eq!(table.source(), plain);
+    }
+    let mut styled = Doc::new("The **last boat** and ***last boat*** leave.");
+    let hits: Vec<_> = styled
+        .words
+        .match_indices("last boat")
+        .map(|(i, s)| i..i + s.len())
+        .collect();
+    for (range, with) in [(6..15, "*"), (6..15, " first"), (6..10, ""), (11..15, "")] {
+        let result = styled
+            .model
+            .replace_matches(std::slice::from_ref(&range), with, |_, _| true);
+        assert!(result.made.is_none(), "keep stars next to words");
+    }
+    let (edit, count) = styled
+        .model
+        .replace_matches(&hits, "", |_, _| true)
+        .made
+        .unwrap();
+    assert_eq!(count, 2);
+    styled.hand(Taken::Edited(edit));
+    assert_eq!(styled.words, "The  and  leave.", "remove whole spans");
+    assert!(styled.undo());
+    assert_eq!(styled.words, "The **last boat** and ***last boat*** leave.");
+    for (source, expected) in [
+        ("**MaraMara**", ""),
+        ("[Mara](Mara.md)", "[](.md)"),
+        ("[[Mara|Mara]]", "[[|]]"),
+    ] {
+        let mut note = NoteModel::new(source);
+        let hits: Vec<_> = source
+            .match_indices("Mara")
+            .map(|(i, s)| i..i + s.len())
+            .collect();
+        let (_, count) = note.replace_matches(&hits, "", |_, _| true).made.unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(note.source(), expected);
+    }
     // A program's own replace is one step that Undo takes back, the selection with it.
     let before = (doc.model.source().to_owned(), doc.model.selection());
     let words = format!("{}Ash.\n", doc.model.source());
@@ -763,6 +830,40 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
     assert_eq!(doc.steps(), (0, 0));
     assert!(!doc.undo());
     assert_eq!(doc.model.source(), "From disk.\n");
+
+    // Continuous typing breaks between words. Undo, then a correction, must
+    // leave the earlier words in their own step, including the replaced selection.
+    let mut doc = Doc::new("Old");
+    let selected = Selection::of(0..3, true);
+    doc.model.set_selection(selected);
+    let first = "Mara found the missing silver key in the flour sack by the old quay. Jon took the";
+    for letter in first.chars().chain(" ferry".chars()) {
+        type_at(&mut doc, &letter.to_string());
+    }
+    assert!(doc.undo());
+    assert_eq!(doc.words, first);
+    assert_eq!(doc.model.selection(), Some(Selection::caret(first.len())));
+    type_at(&mut doc, "!");
+    assert_eq!(doc.steps(), (2, 0));
+    assert!(doc.undo());
+    assert_eq!(doc.words, first);
+    assert!(doc.undo());
+    assert_eq!(doc.words, "Old");
+    assert_eq!(doc.model.selection(), Some(selected));
+
+    // No spaces: stop joining even in the middle of a run. Never split a single input.
+    let run = "é".repeat(63);
+    type_at(&mut doc, &run);
+    type_at(&mut doc, "雪");
+    assert!(doc.undo());
+    assert_eq!(doc.words, run);
+    let paste = "雪".repeat(100);
+    type_at(&mut doc, &paste);
+    assert_eq!(doc.words, format!("{run}{paste}"));
+    assert!(doc.undo());
+    assert_eq!(doc.words, run);
+    assert!(doc.redo());
+    assert_eq!(doc.words, format!("{run}{paste}"));
 }
 
 /// Widen and settle: the seat grows by one segment at a time (an item by its mark first) and

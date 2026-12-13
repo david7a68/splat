@@ -43,10 +43,13 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 
 - Open **Session** to write on the **Note** tab. Select the draft title or
   press **Ctrl+Shift+O** to find a session.
+- When you create a session with the **Standard session** template, you can
+  start typing under **Plan for tonight** straight away.
 - On a wide screen, the previous session opens to the left. Select its title
   or press **Ctrl+Shift+P** to compare another note. **Alt+Page Up** and
   **Alt+Page Down** step through older and newer notes. The reference is
-  read-only. Your draft and the session in play stay where you left them.
+  read-only. It keeps the line breaks you typed. Your draft and the session
+  in play stay where you left them.
 - Use the book button to show or hide the comparison. Open **Lookup** on the
   right with **Ctrl+K**. Use **Ctrl+\** for the full session list.
 - Select **Plan** for completed events and fights still to come.
@@ -112,12 +115,15 @@ selection and Undo history. Templates use the same keys.
 
 **Ctrl+C** copies the selected words. Splat can also paste their formatting
 when the clipboard keeps it. **Ctrl+Shift+V** pastes plain text. **Ctrl+X**
-cuts the Markdown so you can move a sentence with its links. Hidden comments
-stay in the note. To copy the Markdown as text, switch to **Source** first.
+cuts the Markdown so you can move a sentence with its links. To keep a
+link or a style, select the whole link label or all the styled words.
+Hidden comments stay in the note. To copy the Markdown as text, switch to
+**Source** first.
 
 Use **Headings** to check the word count or jump to a section. Choosing an
 empty section from **Headings** or **Scene outline** puts the caret below
-its heading. To rename a heading, click its words. Empty sections stay
+its heading. Splat adds any missing blank lines around your first words
+when you type. To rename a heading, click its words. Empty sections stay
 visible during prep. In play, Splat can hide unused sections. Choose one
 from **Headings** to write in it or use **Source** to see them all.
 
@@ -137,7 +143,18 @@ blocks, quotes and lists. The section ends at the next heading of the same
 level or higher.
 
 The arrow keys move through the whole note. **Ctrl+Z** undoes edits across
-it. Click a task box to tick it. Click a table cell to edit it in place.
+it. A pause of 1.5 seconds starts a new Undo step. Splat also breaks long
+stretches of typing into smaller steps. Press **Ctrl+Shift+Z** to redo a step.
+
+Press **Ctrl+H** to find and replace text. Type what you want to find, press
+**Tab** and type the replacement. In **Replace with**, press **Enter** to
+replace one match or **Ctrl+Alt+Enter** to replace all editable matches.
+Leave **Replace with** empty to delete the matched words. **Shift+Tab**
+takes you back to **Find**. One **Ctrl+Z** in the note undoes the replacement.
+Deleting a whole bold or italic phrase also removes its formatting marks.
+Splat skips a replacement that would split a table cell or break a link.
+
+Click a task box to tick it. Click a table cell to edit it in place.
 
 In a list, **Enter** starts the next item with a bullet, the next number
 or an empty task box. This also works after words in a later paragraph of
@@ -151,6 +168,8 @@ to keep just the bullet.
 
 Select words and right-click them or press **Shift+F10**. The menu shows
 **Bold** (**Ctrl+B**), **Italic** (**Ctrl+I**) and **Link** (**Ctrl+K**).
+You can combine bold and italic. Both also work on words selected in one
+table cell.
 Use **Link** with words on one line to search for a note. Press **F1** and
 look under **In a note** for these shortcuts.
 
@@ -259,12 +278,19 @@ When a note or Timeline file changes on disk during an edit, Splat compares
 your draft with the disk version. Use **Next difference** to move between
 groups of changed lines.
 
-- For a session note, the choices appear above the two versions. **Copy my
-  draft** copies the draft's Markdown to the clipboard and leaves both
-  versions intact. Use **Overwrite with my draft** to keep your edits or
-  **Reload and lose my draft** to use the disk version. **Undo reload**
-  brings your draft back. If the comparison is closed, look for the warning
-  at the bottom of the window. You can still record.
+- On **Session** and in the **Notes** panel, keep writing in **Local draft**
+  below the two versions. Splat keeps your edits there until you choose. You
+  can still record. Resolve the conflict before opening another session.
+  Typing closes the comparison to make room for your draft. Use **Compare changes**
+  to see the two versions again. If you close the panel, the warning stays at
+  the bottom of the window.
+  - **Copy my draft** copies the whole draft as Markdown to the clipboard.
+    Both versions stay intact.
+  - **Overwrite with my draft** saves your edits. **Undo overwrite** restores
+    the previous file if it has not changed again and keeps your local draft.
+  - **Reload and lose my draft** opens the disk version. **Undo reload**
+    brings your draft back before you edit or switch notes. If the versions still conflict, Splat asks you
+    to choose again before it saves.
 - For Timeline, use **Overwrite with my timeline** or **Reload and lose my
   timeline**. **Undo reload Timeline.md** brings back your draft and keeps
   unrelated changes on disk. If the edits still conflict, choose which to keep

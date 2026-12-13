@@ -14,6 +14,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 /// How many changes the log keeps: a view further behind takes the words whole.
@@ -537,8 +538,8 @@ struct Step {
 /// Which edit may still join a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Open {
-    /// Typing at its caret, including just inside a closing mark.
-    Typing,
+    /// Typing at its caret, including just inside a closing mark. Time of the last key.
+    Typing(Instant),
     /// A delete next to it: the next character back (Backspace) or forward (Delete).
     Deleting,
     /// Nothing: a newline, a write by the program, or a caret move after it.
@@ -581,10 +582,12 @@ impl History {
     fn record(&mut self, step: Step) {
         self.before_pick = None;
         self.undone.clear();
-        if let Some(last) = self.done.last_mut()
-            && join(last, &step)
-        {
-            return;
+        if let Some(last) = self.done.last_mut() {
+            if join(last, &step) {
+                return;
+            }
+            // Undo of the new step must not reopen the one before it.
+            last.open = Open::Closed;
         }
         self.done.push(step);
     }
@@ -598,17 +601,23 @@ impl History {
 }
 
 /// How an edit may be joined and joins: typing and deleting only, never a newline.
-fn open_of(old: &str, new: &str) -> Open {
+fn open_of(old: &str, new: &str, now: Instant) -> Open {
     if new.contains('\n') {
         Open::Closed
     } else if !new.is_empty() {
-        Open::Typing
+        Open::Typing(now)
     } else if !old.contains('\n') {
         Open::Deleting
     } else {
         Open::Closed
     }
 }
+
+/// Break at a pause or the next word after a short stretch of typing. Also bound
+/// runs without spaces. Only check between edits, so a paste or composition stays whole.
+const TYPING_PAUSE: Duration = Duration::from_millis(1_500);
+const WORD_BREAK_BYTES: usize = 80;
+const MAX_JOINED_BYTES: usize = 128;
 
 /// Continue typing at the caret, or delete the bytes right before or after the last step.
 /// A formatting command or a fresh line can put closing marks or a line break after the caret.
@@ -617,8 +626,12 @@ fn join(last: &mut Step, next: &Step) -> bool {
         return false;
     }
     match (last.open, next.open) {
-        (Open::Typing, Open::Typing)
+        (Open::Typing(previous), Open::Typing(now))
             if next.old.is_empty()
+                && now.duration_since(previous) < TYPING_PAUSE
+                && last.new.len() + next.new.len() <= MAX_JOINED_BYTES
+                && (last.new.len() < WORD_BREAK_BYTES
+                    || !next.new.starts_with(char::is_whitespace))
                 && next.at >= last.at
                 && last.new.is_char_boundary(next.at - last.at)
                 && (next.at == last.at + last.new.len()
@@ -636,6 +649,7 @@ fn join(last: &mut Step, next: &Step) -> bool {
         _ => return false,
     }
     last.after = next.after;
+    last.open = next.open;
     true
 }
 
@@ -768,7 +782,7 @@ impl Versions {
     /// the mapping a view's selection takes), or clipped into the words where the log does not
     /// reach back, and applied there as a step of its own (`carried`).
     pub fn edit(&mut self, words: &mut String, base: BodyRevision, edit: Edit) -> Applied {
-        self.edit_as(words, base, edit, false)
+        self.edit_as(words, base, edit, false, Instant::now())
     }
 
     /// `edit`, for an edit the draft changed before it records it (the page's paragraph break
@@ -776,7 +790,7 @@ impl Versions {
     /// write states the selection it leaves and is answered as carried, and the view takes the
     /// words from the snapshot.
     pub fn edit_stating(&mut self, words: &mut String, base: BodyRevision, edit: Edit) -> Applied {
-        self.edit_as(words, base, edit, true)
+        self.edit_as(words, base, edit, true, Instant::now())
     }
 
     fn edit_as(
@@ -785,6 +799,7 @@ impl Versions {
         base: BodyRevision,
         edit: Edit,
         restated: bool,
+        now: Instant,
     ) -> Applied {
         let from = self.revision;
         let carried = base != self.revision;
@@ -959,8 +974,8 @@ impl Versions {
                     table,
                     open: match joining {
                         Joining::Alone => Open::Closed,
-                        Joining::NewThought => Open::Typing,
-                        _ => open_of(&old, &new),
+                        Joining::NewThought => Open::Typing(now),
+                        _ => open_of(&old, &new, now),
                     },
                     at: range.start,
                     old,

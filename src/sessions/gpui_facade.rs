@@ -994,7 +994,11 @@ pub enum BannerAct {
     /// The exact Markdown shown on the draft side of the comparison.
     CopyDraft(BodyRevision),
     /// The note's warning's choices; `true` for the template's.
-    Draft(bool, super::DraftAct),
+    Draft {
+        template: bool,
+        revision: u64,
+        act: super::DraftAct,
+    },
 }
 
 /// One banner message: its tone, words, the recorder's own words on hover, and its choices.
@@ -1051,7 +1055,11 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
             choices: Vec::new(),
         });
     }
-    let act = |act| BannerAct::Draft(template, act);
+    let act = |act| BannerAct::Draft {
+        template,
+        revision: draft.revision(),
+        act,
+    };
     let message = match &draft.state {
         DraftState::Conflict { .. } => {
             let mut choices = Vec::new();
@@ -1076,13 +1084,15 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
             ]);
             Some((
                 Tone::Warning,
-                words(
-                    "This note changed on disk. Your draft is safe until you choose. Other sessions open after that.",
-                ),
+                words(if template {
+                    "This note changed on disk. Your draft is safe until you choose. Other sessions open after that."
+                } else {
+                    "This note changed on disk. Keep writing in your local draft. Choose before you open another session."
+                }),
                 choices,
             ))
         }
-        DraftState::Missing { .. } if matches!(draft.dropped, Some(Dropped::Discarded(_))) => {
+        DraftState::Missing { .. } if matches!(draft.dropped, Some(Dropped::Discarded { .. })) => {
             Some((
                 Tone::Warning,
                 words(super::DISCARDED_GONE),
@@ -1443,17 +1453,11 @@ impl Sessions {
                     .gv_note_snapshot()
                     .filter(|note| note.revision == revision);
             }
-            BannerAct::Draft(template, act) => {
-                let draft = if template {
-                    self.template_draft.as_mut()
-                } else {
-                    self.draft.as_mut()
-                };
-                if let Some(draft) = draft {
-                    super::apply_draft_act(draft, &act);
-                    super::keep_dropped(&mut self.dropped, draft, Some(act));
-                }
-            }
+            BannerAct::Draft {
+                template,
+                revision,
+                act,
+            } => self.apply_draft_act(template, revision, act),
         }
         if let Some(session) = record_again {
             self.gv_stop_recording(ctx);
@@ -1747,17 +1751,26 @@ impl Sessions {
         Some(draft.body.read(&place)?.start)
     }
 
-    /// Give the editor a fresh line under `What happened`. Focus changes no draft bytes.
+    /// Give the editor a line for prep or play. Focus changes no draft bytes.
     pub fn gv_take_focus(&mut self) -> Option<FreshLine> {
-        if !std::mem::take(&mut self.focus_notes) {
-            return None;
-        }
-        // The DM asked for the keyboard (Ctrl+J): this caret wins over a rewards jump.
+        let body = &self.draft.as_ref()?.body;
+        let line = match self.focus_notes.take()? {
+            super::NoteLine::Play => crate::sessions::fresh_line_in_note(body.as_str()),
+            super::NoteLine::Created(revision) => {
+                if body.revision() != revision {
+                    return None;
+                }
+                crate::sessions::new_note_line(
+                    body.as_str(),
+                    &body.headings(),
+                    self.gv_selected_note()?,
+                )
+            }
+        };
+        // The DM asked for the keyboard. This caret wins over a rewards jump.
         self.caret_to_show = None;
         self.break_before_words = None;
-        Some(crate::sessions::fresh_line_in_note(
-            self.draft.as_ref()?.body.as_str(),
-        ))
+        Some(line)
     }
 
     /// Words typed elsewhere that belong at the note's caret (`words_for_note`), put in at the
@@ -1822,7 +1835,7 @@ impl Sessions {
     }
 
     pub fn gv_wants_focus(&self) -> bool {
-        self.focus_notes || self.refocus_note
+        self.focus_notes.is_some() || self.refocus_note
     }
 
     /// Whether the note had the keyboard in the last frame (the Notes panel's Ctrl+S waits for it).
@@ -1868,11 +1881,13 @@ impl Sessions {
         }
     }
 
-    /// A conflict's two texts: the draft and the file's bytes the save met (`disk_words`).
-    pub fn gv_conflict_texts(&self) -> Option<(std::sync::Arc<str>, std::sync::Arc<str>)> {
+    /// The version that stopped the save, the local draft and the file's words.
+    pub fn gv_conflict_texts(&self) -> Option<(u64, Arc<str>, Arc<str>)> {
         let draft = self.draft.as_ref()?;
-        let disk = draft.disk_words()?;
-        Some((draft.body.shared(), disk))
+        let DraftState::Conflict { seen_at, words, .. } = &draft.state else {
+            return None;
+        };
+        Some((*seen_at, draft.body.shared(), words.clone()))
     }
 }
 
@@ -1887,12 +1902,9 @@ pub enum PanelState {
 }
 
 impl Sessions {
-    /// Whether the Notes panel shows a note that takes words now: the played session's draft,
-    /// with no change on disk waiting for the DM's choice (`gv_conflict`).
+    /// The open draft takes words even while a conflict blocks writes to the file.
     pub fn gv_panel_takes_words(&self) -> bool {
-        matches!(self.gv_panel(), PanelState::Note { .. })
-            && self.draft.is_some()
-            && !self.gv_conflict()
+        matches!(self.gv_panel(), PanelState::Note { .. }) && self.draft.is_some()
     }
 
     pub fn gv_panel(&self) -> PanelState {

@@ -10,10 +10,7 @@ use crate::sessions::{
     page::play::{Resume, Section},
 };
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
-use splat_content_ui::note_editor::{
-    FreshLine,
-    history::{BodyRevision, Snapshot},
-};
+use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 use uuid::Uuid;
 
@@ -338,8 +335,8 @@ fn change(
     cx.notify();
 }
 
-/// The outline and the Headings menu put the DM below an empty prompt. When
-/// two headings touch, wait for the first words to make room between them.
+/// The outline and the Headings menu give an empty prompt the same spacing
+/// as Ctrl+J. The first words add any missing line breaks.
 pub(super) fn jump_to_heading(
     root: &mut SplatRoot,
     base: BodyRevision,
@@ -350,7 +347,7 @@ pub(super) fn jump_to_heading(
     let Some((s, headings)) = root.app.sessions.gv_note_headings() else {
         return;
     };
-    if s.revision != base || root.app.sessions.gv_conflict() {
+    if s.revision != base {
         return;
     }
     let Some(editor) = super::note::page_editor(root) else {
@@ -362,17 +359,11 @@ pub(super) fn jump_to_heading(
     root.app.sessions.gv_cancel_note_jump();
     editor.follow(&s, window, cx);
     let heading = &headings.as_slice()[at];
-    let end = heading.lines.end;
     if let Some(empty) = sessions::empty_sections(&s.words, &headings)
         .into_iter()
         .find(|range| range.start == heading.lines.start)
     {
-        let terminated = s.words[..end].ends_with('\n');
-        if terminated && (end < empty.end || end == s.words.len()) {
-            editor.set_caret(end, window, cx);
-        } else {
-            editor.open_line(FreshLine::after(end - usize::from(terminated)), window, cx);
-        }
+        editor.open_line(sessions::fresh_line_at(&s.words, empty.end), window, cx);
     } else {
         editor.set_caret(heading.text.start, window, cx);
     }

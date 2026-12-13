@@ -409,6 +409,7 @@ pub enum Verb {
     Make,
     Mark,
     Move,
+    Overwrite,
     /// An entry pinned in an entry tile: `Pinned “Goblin”.`, `Undo pin “Goblin”`.
     Pin,
     Recover,
@@ -446,6 +447,7 @@ impl Verb {
             Self::Make => ("make", "Made", None),
             Self::Mark => ("mark", "Marked", None),
             Self::Move => ("move", "Moved", None),
+            Self::Overwrite => ("overwrite", "Overwrote", None),
             Self::Pin => ("pin", "Pinned", None),
             Self::Recover => ("recover", "Recovered", None),
             Self::Register => ("register", "Registered", None),

@@ -2385,15 +2385,20 @@ impl NoteState {
         }) else {
             return Replaced::Changed;
         };
-        let count = replaced.map_or(0, |(edit, count)| {
+        let (count, after) = replaced.made.map_or((0, None), |(edit, count)| {
+            let after = edit.after().map(|selection| selection.head.get());
             self.note.edited(edit);
-            count
+            (count, after)
         });
         // On words newer than the matches (`Exact::Replace`) the draft makes no change.
         let made = self.flush(window, cx);
         cx.notify();
         if made {
-            Replaced::Done(count)
+            Replaced::Done {
+                count,
+                after,
+                kept_cells: replaced.kept_cells,
+            }
         } else {
             Replaced::Changed
         }
@@ -3530,6 +3535,11 @@ impl NoteHandle {
     /// The caret, as a byte of the words shown (0 at rest).
     pub fn caret(&self, cx: &App) -> usize {
         self.read(cx).caret()
+    }
+
+    /// Keep the insertion point in sight when a new pane takes part of the editor's height.
+    pub(crate) fn reveal_caret(&self, cx: &mut App) {
+        self.0.update(cx, |state, cx| state.note.reveal_caret(cx));
     }
 
     /// Toggle Markdown for the active block in this view only.

@@ -21,7 +21,7 @@
 use super::{Button, IconButton, TextField, target};
 use crate::design::memo::Revised;
 use crate::gui::icons;
-use crate::gui::theme::{S, Type, XS, colors};
+use crate::gui::theme::{CONTROL_HEIGHT, Density, S, Type, XS, colors};
 use gpui::{
     Action, AnyWindowHandle, App, Bounds, ElementId, Entity, FocusHandle, Focusable as _,
     IntoElement, ParentElement, Pixels, Point, RenderOnce, SharedString, Styled, Window, div,
@@ -168,9 +168,11 @@ fn locate(held: &Held, drawing: &[Reported], starts: &HashMap<ElementId, usize>)
         .iter()
         .position(|found| *found == held.at)
         .or_else(|| {
-            found
-                .iter()
-                .position(|found| found.anchor >= held.at.anchor)
+            found.iter().position(|found| {
+                // Cells on the same row share their scroll anchor. Only the
+                // source place can distinguish the next match on that row.
+                found.source.as_ref().map_or(found.anchor, |r| r.start) >= held.at.anchor
+            })
         })
         .or_else(|| found.len().checked_sub(1))?;
     Some(start + at)
@@ -213,8 +215,13 @@ pub struct Replacer {
 /// What a document's replace did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Replaced {
-    /// It replaced this many.
-    Done(usize),
+    /// Matches replaced, and matches skipped to keep table cells apart.
+    Done {
+        count: usize,
+        kept_cells: usize,
+        /// The actual caret. A deletion can take the marks before the match.
+        after: Option<usize>,
+    },
     /// Its words changed since the matches were drawn: it replaced none.
     Changed,
 }
@@ -231,6 +238,8 @@ struct Reported {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Told {
     done: usize,
+    /// Matches skipped to protect the cell boundaries.
+    kept_cells: usize,
     /// Matches no replace reaches (across a mark, a field drawn in other words).
     left: usize,
     /// Matches in read-only previews embedded in the note.
@@ -589,19 +598,35 @@ impl FindHandle {
             .find(|reported| reported.id == held.id)
             .and_then(|reported| reported.replace.clone());
         let read_only = usize::from(replace.is_none());
-        let (done, after) = match (replace, held.at.source.clone()) {
-            (Some(replace), Some(range)) => (
-                (replace.apply)(&query, std::slice::from_ref(&range), &with, window, cx),
-                range.start + with.len(),
-            ),
-            _ => (Replaced::Done(0), held.at.anchor),
+        let result = match (replace, held.at.source.as_ref()) {
+            (Some(replace), Some(range)) => {
+                (replace.apply)(&query, std::slice::from_ref(range), &with, window, cx)
+            }
+            _ => Replaced::Done {
+                count: 0,
+                kept_cells: 0,
+                after: None,
+            },
         };
-        let done = match done {
-            Replaced::Done(done) => done,
+        let (done, kept_cells, after) = match result {
+            Replaced::Done {
+                count,
+                kept_cells,
+                after,
+            } => {
+                let next = after.unwrap_or_else(|| {
+                    held.at
+                        .source
+                        .as_ref()
+                        .map_or(held.at.anchor + 1, |r| r.end)
+                });
+                (count, kept_cells, next)
+            }
             // The words changed: the current match stays the one the next frame finds.
             Replaced::Changed => {
                 let told = Told {
                     done: 0,
+                    kept_cells: 0,
                     left: 1,
                     read_only: 0,
                     changed: true,
@@ -616,7 +641,8 @@ impl FindHandle {
         };
         let told = Told {
             done,
-            left: usize::from(done == 0 && read_only == 0),
+            kept_cells,
+            left: usize::from(done == 0 && read_only == 0 && kept_cells == 0),
             read_only,
             changed: false,
         };
@@ -627,7 +653,7 @@ impl FindHandle {
                     block: held.at.block,
                     // No match is this place: the first at or after it is current.
                     place: super::markdown::found::Place::Source(after..after),
-                    anchor: after + usize::from(done == 0),
+                    anchor: after,
                     source: None,
                 },
                 id: held.id,
@@ -649,6 +675,7 @@ impl FindHandle {
         let shown = self.0.borrow().shown.clone();
         let mut told = Told {
             done: 0,
+            kept_cells: 0,
             left: 0,
             read_only: 0,
             changed: false,
@@ -679,7 +706,13 @@ impl FindHandle {
                 0
             } else {
                 match (replace.apply)(&query, &ranges, &with, window, cx) {
-                    Replaced::Done(done) => done,
+                    Replaced::Done {
+                        count, kept_cells, ..
+                    } => {
+                        told.kept_cells += kept_cells;
+                        told.left -= kept_cells;
+                        count
+                    }
                     Replaced::Changed => {
                         told.changed = true;
                         0
@@ -719,6 +752,7 @@ impl FindHandle {
         }
         if let Some(Told {
             done,
+            kept_cells,
             left,
             read_only,
             changed,
@@ -728,6 +762,20 @@ impl FindHandle {
                 (0, _) if changed => "Not replaced: the note changed".into(),
                 (done, _) if changed => {
                     format!("Replaced {done}; the note changed, so the rest were not").into()
+                }
+                (0, 0) if kept_cells == 1 && read_only == 0 => {
+                    "Skipped to keep the table intact.".into()
+                }
+                _ if kept_cells > 0 => {
+                    let mut result =
+                        format!("Replaced {done}. Skipped {kept_cells} to keep the table intact.");
+                    if left > 0 {
+                        result.push_str(&format!(" Skipped {left} for formatting."));
+                    }
+                    if read_only > 0 {
+                        result.push_str(&format!(" {read_only} read only."));
+                    }
+                    result.into()
                 }
                 (0, 0) if read_only == 1 => "This match is read only.".into(),
                 (_, 0) if read_only > 0 => {
@@ -933,7 +981,13 @@ impl RenderOnce for FindBar {
             .focus_selected(take)
             .on_change(move |now, window, _| words.set_words(now, window));
         let count = handle.count().map(|count| {
-            let element = super::secondary_text(count).whitespace_nowrap();
+            let element = super::secondary_text(count);
+            let element = if open.told.is_some() {
+                // A long replacement result can wrap. Leave room for the query even in Notes.
+                element.max_w(gpui::relative(0.5))
+            } else {
+                element.whitespace_nowrap()
+            };
             target(element, "Find count")
         });
         let (previous, next, close) = (handle.clone(), handle.clone(), handle.clone());
@@ -972,24 +1026,20 @@ impl RenderOnce for FindBar {
             .gap(XS)
             .w_full()
             .pb(S)
-            .child(div().flex_1().min_w_0().child(field))
-            .children(count)
-            .child(
-                IconButton::new(child("previous"), icons::UP, "Previous match")
-                    .hint("Previous match (Shift+Enter)")
-                    .on_click(move |_, window, _| previous.go(false, window)),
-            )
-            .child(
-                IconButton::new(child("next"), icons::DOWN, "Next match")
-                    .hint("Next match (Enter)")
-                    .on_click(move |_, window, _| next.go(true, window)),
-            )
-            .child(
-                IconButton::new(child("close"), icons::CLOSE, "Close find")
-                    .hint("Close find (Escape)")
-                    .on_click(move |_, window, cx| close.close(window, cx)),
-            );
-        div()
+            .child(div().flex_1().min_w_0().self_start().child(field))
+            .children(count);
+        let navigation = [
+            IconButton::new(child("previous"), icons::UP, "Previous match")
+                .hint("Previous match (Shift+Enter)")
+                .on_click(move |_, window, _| previous.go(false, window)),
+            IconButton::new(child("next"), icons::DOWN, "Next match")
+                .hint("Next match (Enter)")
+                .on_click(move |_, window, _| next.go(true, window)),
+            IconButton::new(child("close"), icons::CLOSE, "Close find")
+                .hint("Close find (Escape)")
+                .on_click(move |_, window, cx| close.close(window, cx)),
+        ];
+        let bar = div()
             .key_context(BAR)
             .on_action(move |_: &NextMatch, window, _| on_next.go(true, window))
             .on_action(move |_: &PreviousMatch, window, _| on_previous.go(false, window))
@@ -998,9 +1048,25 @@ impl RenderOnce for FindBar {
             .on_action(move |_: &ReplaceAll, window, cx| on_all.replace_all(window, cx))
             .flex()
             .flex_col()
-            .w_full()
-            .child(row)
-            .children(replace)
+            .w_full();
+        let Some(replace) = replace else {
+            return bar.child(row.children(navigation)).into_any_element();
+        };
+        // Tab follows paint order. Keep the navigation buttons at the end of the first row,
+        // but draw them last so Tab and Shift+Tab go directly between the two fields.
+        let room = (Density::Read.control() + XS) * navigation.len() as f32;
+        bar.relative()
+            .child(row.pr(room))
+            .child(replace)
+            .child(
+                super::h_flex()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .h(CONTROL_HEIGHT)
+                    .gap(XS)
+                    .children(navigation),
+            )
             .into_any_element()
     }
 }

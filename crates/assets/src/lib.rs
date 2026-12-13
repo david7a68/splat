@@ -19,7 +19,7 @@ pub static SRD_CHECK_FILES: [(&str, &[u8]); 2] = [
     ),
 ];
 
-pub static FONTS: [(&str, &[u8]); 10] = [
+pub static FONTS: [(&str, &[u8]); 13] = [
     (
         "plex-regular",
         include_bytes!("../../../assets/fonts/IBMPlexSans-Regular.ttf"),
@@ -49,6 +49,10 @@ pub static FONTS: [(&str, &[u8]); 10] = [
         include_bytes!("../../../assets/fonts/SourceSerif4-Semibold.ttf"),
     ),
     (
+        "serif-semibold-italic",
+        include_bytes!("../../../assets/fonts/SourceSerif4-SemiboldIt.ttf"),
+    ),
+    (
         "serif-title",
         include_bytes!("../../../assets/fonts/SourceSerif4Subhead-Semibold.ttf"),
     ),
@@ -57,8 +61,16 @@ pub static FONTS: [(&str, &[u8]); 10] = [
         include_bytes!("../../../assets/fonts/SourceSerif4SmText-Regular.ttf"),
     ),
     (
+        "serif-small-italic",
+        include_bytes!("../../../assets/fonts/SourceSerif4SmText-It.ttf"),
+    ),
+    (
         "serif-small-strong",
         include_bytes!("../../../assets/fonts/SourceSerif4SmText-Semibold.ttf"),
+    ),
+    (
+        "serif-small-strong-italic",
+        include_bytes!("../../../assets/fonts/SourceSerif4SmText-SemiboldIt.ttf"),
     ),
 ];
 

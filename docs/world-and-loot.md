@@ -23,10 +23,12 @@
   you typed.
 - If the file changed on disk while you had unsaved words, compare your draft
   with the disk version. **Overwrite with my draft** saves your words and keeps
-  the values on disk; it offers Undo. If the file changed again while you
-  looked, Overwrite writes nothing and shows the new version. **Reload and lose my draft** uses the disk
-  version and offers **Undo reload**. The edit form compares only its values: it
-  waits for your choice only when a value changed on disk.
+  the values on disk. It offers Undo. If the file changed again while you
+  looked, Overwrite writes nothing and shows the new version.
+  **Reload and lose my draft** uses the disk version. **Undo reload** brings
+  back your draft. If its text still conflicts with the file, Splat asks you
+  to choose again before it saves. The edit form asks for your choice only
+  when a value changed on disk.
   If **Part of** is invalid, fix its group links in Obsidian. You can still save
   other fields.
 

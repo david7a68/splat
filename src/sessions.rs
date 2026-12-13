@@ -11,7 +11,8 @@ pub use splat_content_ui::note_draft::WriteUndo;
 /// A note's words and their three writes, shared with a world entry's text.
 pub use splat_content_ui::note_draft::body as note_body;
 use splat_content_ui::note_draft::{
-    ActWrite, FileDraft, NoteFile, Refusal, Refused, UndoRefused, not_saved, replace_owned_io,
+    ActWrite, FileDraft, NoteFile, Own, Refusal, Refused, ReloadUndo, UndoRefused, not_saved,
+    replace_owned_io,
 };
 #[path = "sessions/folder_read.rs"]
 pub mod folder_read;
@@ -812,12 +813,16 @@ fn write_note_over(path: &Path, expected: &str, text: &str) -> Result<(), Option
     use splat_content_ui::note_draft::write_guarded;
     write_guarded(None, path, Some(expected), text)
         .map(|_| ())
-        .map_err(|refusal| match refusal {
-            Refusal::Changed | Refusal::Exists => None,
-            Refusal::ReadOnly(reason) => Some(reason.to_owned()),
-            refusal @ (Refusal::Io(_) | Refusal::Unreadable(_)) => refusal.not_saved(),
-            Refusal::NotRestored(words) => Some(words),
-        })
+        .map_err(write_refusal)
+}
+
+fn write_refusal(refusal: Refusal) -> Option<String> {
+    match refusal {
+        Refusal::Changed | Refusal::Exists => None,
+        Refusal::ReadOnly(reason) => Some(reason.to_owned()),
+        refusal @ (Refusal::Io(_) | Refusal::Unreadable(_)) => refusal.not_saved(),
+        Refusal::NotRestored(words) => Some(words),
+    }
 }
 
 /// What a write says when the note changed on disk since Splat read it.
@@ -1372,22 +1377,20 @@ pub fn notes_part_start(body: &str) -> usize {
     section(body, WHAT_HAPPENED).map_or(0, |section| section.heading.start)
 }
 
-/// Where a note's `What happened` section ends, if it has one: before the line ending that ends
-/// its last line, when a heading follows.
-fn what_happened_end(body: &str) -> Option<usize> {
-    let words = section(body, WHAT_HAPPENED)?.words;
-    // A heading line starts after a line ending.
-    Some(if words.end < body.len() {
-        words.end - 1
-    } else {
-        words.end
-    })
+/// Before the next heading, or at the end of the note without a following heading.
+fn what_happened_end(body: &str) -> usize {
+    section(body, WHAT_HAPPENED).map_or(body.len(), |section| section.words.end)
+}
+
+/// Leave the next heading's line ending in place.
+fn line_end(body: &str, next: usize) -> usize {
+    next - usize::from(next < body.len())
 }
 
 /// Add words to a note where a DM would put them: at the end of its `What happened`
 /// section, or at the end of the note.
 pub fn insert_in_note(body: &mut String, words: &str) {
-    let end = what_happened_end(body).unwrap_or(body.len());
+    let end = line_end(body, what_happened_end(body));
     let kept = body[..end].trim_end().len();
     let rest = body[end..].to_owned();
     body.truncate(kept);
@@ -1399,10 +1402,15 @@ pub fn insert_in_note(body: &mut String, words: &str) {
     body.push_str(&rest);
 }
 
-/// Where to type during play. Use a blank line when one exists. Otherwise
-/// show a new row at the preceding line's end, before the next heading.
+/// Where to type during play.
 fn fresh_line_in_note(body: &str) -> FreshLine {
-    let end = what_happened_end(body).unwrap_or(body.len());
+    fresh_line_at(body, what_happened_end(body))
+}
+
+/// Write before the heading at `next` or at the end of the note. Reuse blank
+/// lines and add any missing breaks with the first words, so Undo removes both.
+pub fn fresh_line_at(body: &str, next: usize) -> FreshLine {
+    let end = line_end(body, next);
     let words = body[..end].trim_end().len();
     // Trailing spaces can mark a Markdown hard break. Leave them on their line.
     let kept = body[words..end].find('\n').map_or(end, |n| words + n);
@@ -1419,6 +1427,33 @@ fn fresh_line_in_note(body: &str) -> FreshLine {
             ""
         },
     }
+}
+
+/// Start prep under an empty plan prompt, then try the template's first empty
+/// prompt. A custom template may have only prose, or just the session title.
+fn new_note_line(body: &str, found: &Headings, note: &Note) -> FreshLine {
+    let start = body.len() - without_own_heading(body, note).len();
+    let plan = found
+        .section(body, PLAN)
+        .map(|section| section.heading.start);
+    if let Some(prompt) = empty_sections(body, found)
+        .into_iter()
+        .filter(|range| range.start >= start)
+        .min_by_key(|range| Some(range.start) != plan)
+    {
+        return fresh_line_at(body, prompt.end);
+    }
+    if let Some(line) = found
+        .blocks(body, start..body.len())
+        .find(|line| matches!(line.kind, Kind::Words(words) if !words.trim().is_empty()))
+    {
+        return FreshLine {
+            at: line.lines.start,
+            before: "",
+            then: "",
+        };
+    }
+    fresh_line_at(body, body.len())
 }
 
 /// A text's headings (`headings`), one level down, so that it sits inside a section of a note.
@@ -1972,9 +2007,6 @@ pub struct Draft {
     pub restored: Option<Uuid>,
     /// The words the DM chose to lose, and how, until the next edit.
     pub dropped: Option<Dropped>,
-    /// The file's text when the words were dropped. If the draft has followed the file since,
-    /// Undo meets the conflict choice instead of saving over the newer text.
-    dropped_baseline: Option<String>,
 }
 
 /// The core's fields and methods read through the session draft.
@@ -1995,9 +2027,13 @@ impl std::ops::DerefMut for Draft {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dropped {
     /// `Reload and lose my draft` after the file changed on disk.
-    Reloaded(String),
+    Reloaded(ReloadUndo),
     /// `Discard` after the file was moved or deleted.
-    Discarded(String),
+    Discarded {
+        words: String,
+        /// The original file, before the draft followed a move.
+        baseline: Option<Own>,
+    },
 }
 
 impl Draft {
@@ -2062,7 +2098,6 @@ impl Draft {
             core,
             restored: None,
             dropped: None,
-            dropped_baseline: None,
         }
     }
 
@@ -2220,6 +2255,7 @@ impl Draft {
     /// can write the old path; only the DM's explicit `Save as a new file` does.
     pub fn discard(&mut self) {
         let words = self.body.as_str().to_owned();
+        let baseline = self.based_on().cloned();
         // Only a file of this note: the moved file's draft is made for it.
         let note = self.core.owner();
         let followed = self.take_moved_to().and_then(|path| {
@@ -2237,8 +2273,7 @@ impl Draft {
                 self.core.gone();
             }
         }
-        self.dropped = Some(Dropped::Discarded(words));
-        self.dropped_baseline = self.file_text().map(str::to_owned);
+        self.dropped = Some(Dropped::Discarded { words, baseline });
     }
 
     /// The DM keeps this version over the one on disk (`FileDraft::overwrite`).
@@ -2249,26 +2284,18 @@ impl Draft {
 
     /// Back to the file, keeping the draft's words for one step of undo.
     pub fn reload_keeping_undo(&mut self) -> Result<(), String> {
-        let words = self.body.as_str().to_owned();
-        self.reload()?;
-        self.dropped = Some(Dropped::Reloaded(words));
-        self.dropped_baseline = self.file_text().map(str::to_owned);
+        self.dropped = Some(Dropped::Reloaded(self.core.reload_keeping_undo()?));
+        self.restored = None;
         Ok(())
     }
 
     /// Bring back what `reload_keeping_undo` or `discard` dropped.
     pub fn undo_dropped(&mut self) {
-        if let Some(Dropped::Reloaded(words) | Dropped::Discarded(words)) = self.dropped.take() {
-            // The drop's own Undo (its banner's): the words come back with no text history.
-            self.body.loaded(&words);
-            self.edited();
-            // The file changed since the words were dropped, and the draft followed it: the DM
-            // chooses between the two, as in any conflict. Its witness is the file the draft
-            // followed, not a read now, so a file mid-sync still gives the choice.
-            let dropped_baseline = self.dropped_baseline.take();
-            if self.file_text() != dropped_baseline.as_deref() && self.state == DraftState::Unsaved
-            {
-                self.core.conflict_with_followed();
+        match self.dropped.take() {
+            None => {}
+            Some(Dropped::Reloaded(undo)) => self.core.undo_reload(undo),
+            Some(Dropped::Discarded { words, baseline }) => {
+                self.core.undo_discard(words, baseline);
             }
         }
     }
@@ -2277,15 +2304,9 @@ impl Draft {
     /// file's words as a load (`NoteBody::loaded`): the typing history ends, and each view of
     /// the note follows the reload by its logged change.
     pub fn reload(&mut self) -> Result<(), String> {
-        // Only this note's bytes: another note at the path is not this note come back.
-        self.core
-            .read_own()
-            .ok_or("This note is gone from its file. Nothing was reloaded.")?;
-        let mut fresh = self.reopen()?;
-        let words = fresh.body.as_str().to_owned();
-        std::mem::swap(&mut fresh.body, &mut self.body);
-        *self = fresh;
-        self.body.loaded(&words);
+        self.core.reload()?;
+        self.dropped = None;
+        self.restored = None;
         Ok(())
     }
 
@@ -4491,6 +4512,22 @@ mod tests {
                 .is_some_and(|words| words.contains("Second edit")),
             "X1: the view shows the new bytes"
         );
+        // Sync can put back the original file between the comparison and the press.
+        let original = draft.file_text().unwrap().to_owned();
+        fs::write(&note.path, &original).unwrap();
+        assert!(!draft.overwrite());
+        assert_eq!(
+            draft.disk(),
+            Some(original.as_str()),
+            "Overwrite follows a return to the original file"
+        );
+        let revision = draft.revision();
+        draft.meet_file();
+        assert_eq!(
+            draft.revision(),
+            revision,
+            "the same comparison keeps its revision"
+        );
         assert!(draft.overwrite());
         assert_eq!(draft.state, DraftState::Saved);
         assert!(
@@ -4507,7 +4544,18 @@ mod tests {
         assert!(matches!(draft.dropped, Some(Dropped::Reloaded(_))));
         draft.undo_dropped();
         assert_eq!(draft.body.as_str(), "Kept for one step\n");
-        assert_eq!(draft.state, DraftState::Unsaved);
+        assert!(draft.unsaved());
+        draft.save();
+        assert_eq!(
+            draft.disk(),
+            Some(outside.as_str()),
+            "Undo reload restores the conflict"
+        );
+        let mut recovered =
+            FileDraft::recover(&note.path, SessionNote, Some(note.id), draft.backup()).unwrap();
+        recovered.save();
+        assert_eq!(recovered.disk(), Some(outside.as_str()));
+        assert_eq!(fs::read_to_string(&note.path).unwrap(), outside);
         draft.overwrite();
         fs::write(&note.path, &outside).unwrap();
         let _ = draft.body.own(|body| body.replace("Lost\n"));
@@ -4876,6 +4924,18 @@ mod tests {
         assert!(draft.needs_attention() && draft.unsaved());
         assert!(!note.path.exists());
 
+        // A move without an edit needs no conflict choice.
+        let original = draft.based_on().cloned();
+        let mut unchanged = draft.clone();
+        unchanged.discard();
+        unchanged.undo_dropped();
+        unchanged.save();
+        assert_eq!(unchanged.state, DraftState::Saved);
+        assert_eq!(unchanged.path, renamed);
+        assert!(fs::read_to_string(&renamed).unwrap().contains("My words"));
+        assert!(!note.path.exists());
+        fs::write(&renamed, original.as_ref().unwrap().as_str()).unwrap();
+
         let mut moved = draft.clone();
         moved.save_moved();
         assert_eq!(moved.state, DraftState::Saved);
@@ -4901,7 +4961,10 @@ mod tests {
         assert_eq!(fs::read_to_string(&renamed).unwrap(), moved_text);
         assert_eq!(
             discarded.dropped,
-            Some(Dropped::Discarded("My words\n".into()))
+            Some(Dropped::Discarded {
+                words: "My words\n".into(),
+                baseline: original.clone(),
+            })
         );
         assert_eq!(discarded.path, renamed);
         assert_eq!(discarded.state, DraftState::Clean);
@@ -4917,7 +4980,10 @@ mod tests {
         assert_eq!(followed.body.as_str(), "Edited in Obsidian\n");
         assert_eq!(
             followed.dropped,
-            Some(Dropped::Discarded("My words\n".into()))
+            Some(Dropped::Discarded {
+                words: "My words\n".into(),
+                baseline: original,
+            })
         );
         // Review A item 1: at Undo the file's properties cannot be read (a sync mid-way); then
         // the sync puts back the followed words and the DM selects another session (a flush,
@@ -4958,8 +5024,19 @@ mod tests {
         assert_eq!(discarded.dropped, None);
         assert!(!note.path.exists());
         assert_eq!(fs::read_to_string(&renamed).unwrap(), moved_text);
-        // Undo discard, then Save: the words go to the moved file, never the old path.
+        // The moved note changed before Discard. Neither Save nor recovery can replace it.
         discarded.save();
+        assert_eq!(
+            discarded.disk(),
+            Some(moved_text.as_str()),
+            "Undo discard protects an edited move"
+        );
+        let mut recovered =
+            FileDraft::recover(&renamed, SessionNote, Some(note.id), discarded.backup()).unwrap();
+        recovered.save();
+        assert_eq!(recovered.disk(), Some(moved_text.as_str()));
+        assert_eq!(fs::read_to_string(&renamed).unwrap(), moved_text);
+        assert!(discarded.overwrite());
         assert_eq!(discarded.state, DraftState::Saved);
         assert!(!note.path.exists());
         assert!(fs::read_to_string(&renamed).unwrap().contains("My words"));

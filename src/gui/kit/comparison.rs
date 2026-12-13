@@ -147,7 +147,8 @@ impl RenderOnce for DraftComparison {
                 kept.summary.clone(),
             )
         };
-        // Bring the change shown to the top's third: two rows of what comes before it stay.
+        // Keep two rows of context only when there is room for the change below them.
+        let ty = if self.source { Type::Mono } else { Type::Prose };
         let room = list.viewport_bounds().size;
         state.update(cx, |kept, _| {
             if kept.room != Some(room) {
@@ -155,7 +156,12 @@ impl RenderOnce for DraftComparison {
                 kept.scroll = true;
             }
             if std::mem::take(&mut kept.scroll) {
-                let item_ix = kept.current.map_or(0, |line| line.saturating_sub(2));
+                let context = if room.height < ty.line_px() * 5.0 {
+                    0
+                } else {
+                    2
+                };
+                let item_ix = kept.current.map_or(0, |line| line.saturating_sub(context));
                 kept.list.scroll_to(ListOffset {
                     item_ix,
                     offset_in_item: px(0.0),
@@ -200,7 +206,6 @@ impl RenderOnce for DraftComparison {
                     .min_w_0()
                     .child(label(self.headings[1].clone(), 0)),
             );
-        let ty = if self.source { Type::Mono } else { Type::Prose };
         let rows = aligned.clone();
         // The room after the rows: prose keeps three lines of the texts in view at the end;
         // source, one line.

@@ -241,6 +241,7 @@ fn preparation(preview: &Preview, scroll: &gpui::ScrollHandle, cx: &mut Context<
     if !preview.notes.is_empty() {
         body = body.child(kit::group_heading("DM notes", 0, false)).child(
             kit::Markdown::new("ledger-notes", preview.notes.clone())
+                .read_note()
                 .document(preview.file.clone())
                 .compact()
                 .jump_in(scroll),

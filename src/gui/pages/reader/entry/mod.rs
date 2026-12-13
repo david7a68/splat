@@ -585,7 +585,7 @@ impl Out<'_> {
                         .entry
                         .as_ref()
                         .is_some_and(|entry| entry.kind == "world"),
-                    |reader| reader.spelling(Default::default()),
+                    |reader| reader.read_note().spelling(Default::default()),
                 )
                 .sections(kit::markdown::SectionLook::Entry, at_top),
         );

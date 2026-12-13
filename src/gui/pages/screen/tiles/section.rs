@@ -20,9 +20,8 @@
 //!   another; the body's scroll place starts at the top for it.
 //! - **A wrong reference stops only this tile**: a note that is gone, a heading that is not
 //!   there (`Add the heading`, a text step of the note, only when the note's reading then finds
-//!   it), a section with no words yet (`Write here`), a note that changed on disk under unsaved
-//!   words (the choice is where the draft's comparison is). An old session's words are never
-//!   shown.
+//!   it), a section with no words yet (`Write here`), a World note that changed on disk under
+//!   unsaved words. A session conflict stops saving while its tiles keep the draft open.
 //! - **Keys.** Enter on the tile acts on its state (`Add the heading`, `Write here`); Ctrl+J
 //!   gives the keyboard to the first section tile on this session's note (`take_keyboard`);
 //!   Ctrl+S saves the note of the tile that has the keyboard (`save_key`).
@@ -395,21 +394,12 @@ enum Stop {
         label: String,
         path: std::path::PathBuf,
     },
-    /// The note's file changed on disk under unsaved words: the choice is where the draft's
-    /// comparison is.
-    Conflict { name: String, choice: Choice },
+    /// A World note awaits the DM's choice in Lookup.
+    WorldConflict(String),
     /// No note at the tile's path.
     NoFile(String),
     /// The note cannot be read.
     Unreadable(String),
-}
-
-/// Where a draft's comparison with the file is: the session note's beside Sessions' note (in
-/// the Notes panel too), a world note's in Lookup.
-#[derive(Clone, Copy)]
-enum Choice {
-    Sessions,
-    Lookup,
 }
 
 /// The one note source of `target` now, by file identity: the open draft of that file when
@@ -478,10 +468,7 @@ fn source(root: &mut SplatRoot, target: &Target) -> Source {
                     Err(error) => return Source::Stop(Stop::Unreadable(error)),
                 };
             if let crate::world::texts::TextState::Conflict { .. } = view.state {
-                return Source::Stop(Stop::Conflict {
-                    name,
-                    choice: Choice::Lookup,
-                });
+                return Source::Stop(Stop::WorldConflict(name));
             }
             let draft = NoteDraft::World {
                 campaign: campaign.id,
@@ -513,18 +500,6 @@ fn not_opened(root: &mut SplatRoot, session: Uuid) -> Stop {
 
 /// The Sessions draft of `session`'s note, open now.
 fn session_source(root: &mut SplatRoot, session: Uuid, name: Option<String>) -> Source {
-    if root.app.sessions.gv_conflict() {
-        // The session's one label, whichever way the tile names the note.
-        let name = root
-            .app
-            .sessions
-            .gv_note_of(session)
-            .map_or_else(String::new, crate::sessions::Note::label);
-        return Source::Stop(Stop::Conflict {
-            name,
-            choice: Choice::Sessions,
-        });
-    }
     let draft = NoteDraft::Session(session);
     match draft.words(root) {
         Some((snapshot, headings)) => Source::Draft {
@@ -728,17 +703,23 @@ fn read_text(
 /// What the tile's body shows now: one state, moved only by [`body_state`].
 enum BodyState {
     /// Two sections have the same name. Open the whole note through its owner.
-    Repeated { note: NoteId, name: Option<String> },
+    Repeated {
+        draft: Option<NoteDraft>,
+        name: Option<String>,
+    },
     /// No note to show.
     Stop(Stop),
     /// The note has no such heading: `Add the heading` on a draft, when Splat can add it.
     Missing {
-        draft: bool,
+        draft: Option<NoteDraft>,
         add: bool,
         name: Option<String>,
     },
     /// The heading has no words under it: `Write here` on a draft.
-    Empty { draft: bool, name: Option<String> },
+    Empty {
+        draft: Option<NoteDraft>,
+        name: Option<String>,
+    },
     /// The editor on the draft's words under the heading. While the DM writes in the tile it
     /// stays, whatever the words now give the heading (a heading typed on the section's first
     /// line ends the section there): its window keeps the caret's block until the caret leaves.
@@ -849,15 +830,18 @@ fn body_state(
             .is_some_and(|handle| handle.composing(window, cx));
     match found {
         Resolved::Repeated if !composing => BodyState::Repeated {
-            note: NoteId::Draft(draft),
+            draft: Some(draft),
             name,
         },
         Resolved::Missing { add } if !composing => BodyState::Missing {
-            draft: true,
+            draft: Some(draft),
             add,
             name,
         },
-        Resolved::Empty { .. } if !writing => BodyState::Empty { draft: true, name },
+        Resolved::Empty { .. } if !writing => BodyState::Empty {
+            draft: Some(draft),
+            name,
+        },
         _ => BodyState::Editing {
             draft,
             snapshot,
@@ -890,7 +874,7 @@ fn read_state(
     );
     match found {
         Resolved::Repeated => BodyState::Repeated {
-            note: NoteId::Read(id),
+            draft: None,
             name: Some(name),
         },
         Resolved::Words(range) => BodyState::Read {
@@ -900,12 +884,12 @@ fn read_state(
             range,
         },
         Resolved::Missing { .. } => BodyState::Missing {
-            draft: false,
+            draft: None,
             add: false,
             name: Some(name),
         },
         Resolved::Empty { .. } => BodyState::Empty {
-            draft: false,
+            draft: None,
             name: Some(name),
         },
     }
@@ -1015,25 +999,33 @@ pub(super) fn view(
     }
     let named = |name: Option<String>, window: &mut Window| named(name, room, window);
     let at = |what: &str| element(&room.key, what);
-    match state {
+    // The draft the tile actually shows, including one held by a composition.
+    let draft = match &state {
+        BodyState::Editing { draft, .. } => Some(*draft),
+        BodyState::Repeated { draft, .. }
+        | BodyState::Missing { draft, .. }
+        | BodyState::Empty { draft, .. } => *draft,
+        BodyState::Stop(_) | BodyState::Read { .. } => None,
+    };
+    let mut view = match state {
         BodyState::Stop(stop) => stopped(root, &room.key, stop, cx),
-        BodyState::Repeated { note, name } => View {
+        BodyState::Repeated { name, .. } => View {
             actions: named(name, window),
             warning: Some(REPEATED.into()),
             body: Body::Empty {
                 words: REPEATED.into(),
-                action: match note {
-                    NoteId::Draft(NoteDraft::Session(_)) => Some(open_session(root, &room.key, cx)),
+                action: match draft {
+                    Some(NoteDraft::Session(_)) => Some(open_session(root, &room.key, cx)),
                     _ => show_file(root, &room.key, &section.target),
                 },
             },
         },
-        BodyState::Missing { draft, add, name } => {
+        BodyState::Missing { add, name, .. } => {
             let place = match &name {
                 Some(name) => format!("“{name}”"),
                 None => "this session’s note".to_owned(),
             };
-            let action = match (draft, add) {
+            let action = match (draft.is_some(), add) {
                 (true, true) => {
                     let (id, heading) = (room.key.clone(), section.clone());
                     Some(
@@ -1072,8 +1064,8 @@ pub(super) fn view(
                 body: Body::Empty { words, action },
             }
         }
-        BodyState::Empty { draft, name } => {
-            let action = draft.then(|| {
+        BodyState::Empty { name, .. } => {
+            let action = draft.map(|_| {
                 let (id, heading) = (room.key.clone(), section.clone());
                 kit::Link::new(at("write-here"), "Write here")
                     .on_click(super::super::tile::on(
@@ -1122,7 +1114,50 @@ pub(super) fn view(
             name,
             heading,
         } => editing(root, room, (draft, snapshot, name, heading), window, cx),
+    };
+    if let Some(NoteDraft::Session(session)) = draft
+        && root.app.sessions.gv_conflict()
+        && let Some(note) = root.app.sessions.gv_note_of(session)
+    {
+        let words: SharedString = format!("“{}” changed on disk.", note.label()).into();
+        view.warning.get_or_insert_with(|| words.clone());
+        let panel = notes_panel_shown(root);
+        let label = if panel {
+            "Choose in Notes"
+        } else {
+            "Choose in Session"
+        };
+        let choose =
+            kit::Link::new(at("choose"), label)
+                .small()
+                .wrap()
+                .on_click(super::super::tile::on(
+                    root,
+                    &room.key,
+                    cx,
+                    move |root, _, _, cx| {
+                        if panel {
+                            root.app.lookup.open = false;
+                            root.app.sessions.notes_open = true;
+                            cx.notify();
+                        } else {
+                            root.show_page(crate::Page::Sessions, cx);
+                        }
+                    },
+                ));
+        // Let the warning scroll with the text in a short tile. The title keeps its mark.
+        let warning = kit::wrapping_row()
+            .gap_x(theme::S)
+            .child(kit::text(Type::Small, theme::colors().result.warning, words).min_w_0())
+            .child(choose);
+        view.body = Body::Content(
+            kit::v_flex()
+                .child(warning)
+                .child(super::super::tile::body(view.body))
+                .into_any_element(),
+        );
     }
+    view
 }
 
 /// The note's name at the title line's end, for a note by its path, while the line holds it.
@@ -1292,7 +1327,7 @@ fn keyboard_to_tile(
     cx: &mut Context<SplatRoot>,
 ) {
     let state = root.pages.screen.tab(id, cx);
-    // What had the keyboard inside the tile was the editor (no other control is drawn with it).
+    // A disappearing editor can take its picker or a conflict link with it.
     if state.kind.section.editor.take().is_some()
         && state.focus.contains_focused(window, cx)
         && !state.focus.is_focused(window)
@@ -1350,39 +1385,19 @@ fn stopped(root: &SplatRoot, id: &TabKey, stop: Stop, cx: &mut Context<SplatRoot
             words: UNSAVED_NOTE.into(),
             action: Some(open_session(root, id, cx)),
         },
-        Stop::Conflict { name, choice } => {
-            // The link names where the comparison is: the Notes panel beside this page, else
-            // Sessions; a world note's is in Lookup.
-            let action = match choice {
-                Choice::Sessions if notes_panel_shown(root) => {
-                    kit::Link::new(at("choose"), "Choose in Notes")
-                        .on_click(super::super::tile::on(root, id, cx, |root, _, _, cx| {
-                            root.app.lookup.open = false;
-                            root.app.sessions.notes_open = true;
-                            cx.notify();
-                        }))
-                        .into_any_element()
-                }
-                Choice::Sessions => kit::Link::new(at("choose"), "Choose in Session")
-                    .on_click(super::super::tile::on(root, id, cx, |root, _, _, cx| {
-                        root.show_page(crate::Page::Sessions, cx);
-                    }))
-                    .into_any_element(),
-                Choice::Lookup => {
-                    let target = name.clone();
-                    kit::Link::new(at("choose"), "Choose in Lookup")
-                        .on_click(super::super::tile::on(
-                            root,
-                            id,
-                            cx,
-                            move |root, _, _, cx| {
-                                root.app.lookup.open_note_link(&target, None, &root.ctx);
-                                cx.notify();
-                            },
-                        ))
-                        .into_any_element()
-                }
-            };
+        Stop::WorldConflict(name) => {
+            let target = name.clone();
+            let action = kit::Link::new(at("choose"), "Choose in Lookup")
+                .on_click(super::super::tile::on(
+                    root,
+                    id,
+                    cx,
+                    move |root, _, _, cx| {
+                        root.app.lookup.open_note_link(&target, None, &root.ctx);
+                        cx.notify();
+                    },
+                ))
+                .into_any_element();
             Body::Empty {
                 words: format!("“{name}” changed on disk.").into(),
                 action: Some(action),
@@ -1708,7 +1723,7 @@ fn offered(root: &mut SplatRoot, target: Target) -> NoteHeadings {
         }
         | Source::Read { name, .. } => format!("Finds “{name}”.").into(),
         Source::Draft { name: None, .. } => "This session’s note.".into(),
-        Source::Stop(Stop::Conflict { name, .. }) => format!("Finds “{name}”.").into(),
+        Source::Stop(Stop::WorldConflict(name)) => format!("Finds “{name}”.").into(),
         Source::Stop(Stop::NoFile(_)) => "No note at this path.".into(),
         Source::Stop(Stop::Unreadable(error)) => error.clone().into(),
         Source::Stop(Stop::NoNote) => NO_NOTE.into(),

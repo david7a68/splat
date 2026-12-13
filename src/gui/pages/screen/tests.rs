@@ -4809,6 +4809,8 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
     // choice is.
     shell.press("ctrl-y");
     assert!(session_words(&mut shell).contains("Ask Hobb."));
+    let mut continued = session_words(&mut shell);
+    continued.replace_range(section_read(&mut shell, "a").0, " Fog.");
     // The autosave meets the other bytes: the draft keeps both texts for the DM's choice. The
     // edit, its disk check and the save land in one update, with no draw between them and the
     // checks of the draft and the file.
@@ -4824,7 +4826,7 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
         fs::read_to_string(&path).unwrap().contains("Crows"),
         "the outside words stay in the file"
     );
-    // One draw shows the tile's stop.
+    // The conflict stops saves. The tile keeps its editor and the caret.
     shell.settle();
     let words = painted_in(&mut shell, "What happened");
     assert!(
@@ -4835,7 +4837,21 @@ fn section_tiles_are_views_of_the_notes_one_draft() {
         "Choose in Notes",
         "the choice is in the Notes panel beside the page",
     );
+    shell.type_text(" Fog.");
+    assert_eq!(
+        session_words(&mut shell),
+        continued,
+        "typing in the tile during a conflict stays in the shared draft"
+    );
+    assert!(open_in(&mut shell, "a").contains("Fog."));
+    shell.press("ctrl-s");
     shell.capture("screen-section-draft__02-changed-on-disk__1920x1080");
+    assert!(shell.read_app(|app| app.sessions.gv_conflict()));
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        saved.replace("Wolves", "Crows"),
+        "Ctrl+S and autosave both leave the outside file intact"
+    );
     shell.update_and_notify(|root| {
         root.app.sessions.notes_open = false;
     });

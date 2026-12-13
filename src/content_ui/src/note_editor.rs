@@ -320,23 +320,33 @@ pub struct FreshLine {
     pub then: &'static str,
 }
 
-impl FreshLine {
-    /// A heading ending at `at`, with no blank line before the next heading or EOF.
-    pub fn after(at: usize) -> Self {
-        Self {
-            at,
-            before: "\n",
-            then: "",
-        }
-    }
-}
-
 /// What a link would be part of where it is written (`NoteModel::link_context`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkContext {
     Prose,
     /// A table cell: a `|` in the link is written `\|`, or it would cut the cell.
     Table,
+}
+
+/// The edit and its match count, if any, plus matches skipped to keep the
+/// original table cells. A single Replace can leave the note unchanged.
+#[derive(Default)]
+pub struct MatchEdits {
+    pub made: Option<(Edit, usize)>,
+    pub kept_cells: usize,
+}
+
+/// Apply a sorted set of matches within a cell or within the whole edit.
+fn replaced_text(source: &str, span: Range<usize>, matches: &[Range<usize>], with: &str) -> String {
+    let mut text = String::with_capacity(span.len() + matches.len() * with.len());
+    let mut at = span.start;
+    for range in matches {
+        text.push_str(&source[at..range.start]);
+        text.push_str(with);
+        at = range.end;
+    }
+    text.push_str(&source[at..span.end]);
+    text
 }
 
 /// Which top-level blocks the caller manages: given a block quote's or an HTML block's source,
@@ -1733,7 +1743,7 @@ impl NoteModel {
             }
             (line.before, line.then)
         } else if let Some(cell) = seat.cell {
-            cell.padding(&self.source, seat, &text)
+            cell.padding(&self.source, seat.range(), &text)
         } else if needs_separator {
             (" ", "")
         } else {
@@ -1992,11 +2002,13 @@ impl NoteModel {
         if managed(selection.range().start) || managed(selection.range().end) {
             return None;
         }
-        let proposal = markdown_keys::markdown_key(
+        let proposal = markdown_keys::propose(
             key,
             &self.source,
-            selection.range(),
-            selection.reversed(),
+            selection,
+            self.seat()
+                .filter(|seat| seat.cell.is_some())
+                .map(Seat::range),
         )?;
         // An edit of several lines (a list item nested with what is in it) leaves a managed
         // block's bytes as they are, or is not made.
@@ -2072,60 +2084,56 @@ impl NoteModel {
     /// is still a match of the find's words there (`still`) becomes `with`, all as one edit that
     /// comes back for the draft as `Exact::Replace` (one Undo step; on newer words the draft
     /// makes no change), the caret after the last. A range that is out of order, not on
-    /// character boundaries, in an implicit link, in a managed block or no longer a match is left as it
-    /// is. `None`, and nothing changes, when none is left; else the edit and how many it
-    /// replaced.
+    /// character boundaries, in an implicit link, in a managed block or no longer a match is left
+    /// as it is. Check complete cells together, before changing any bytes.
     pub fn replace_matches(
         &mut self,
         ranges: &[Range<usize>],
         with: &str,
         still: impl Fn(&str, &Range<usize>) -> bool,
-    ) -> Option<(Edit, usize)> {
+    ) -> MatchEdits {
         let managed =
             |at: usize| self.segments[owner(&self.segments, at)].kind == BlockKind::Managed;
         let with = normalise_line_endings(with);
-        // An exact match can still be a destination: replacing the visible
-        // word in [[Gate]] or [Gate][] would redirect the link. Check once
-        // over the whole note, including links whose definition is elsewhere.
-        let breaks_label = with.contains(['[', ']', '\\']);
-        let targets: Vec<_> = parse(&self.source)
-            .filter_map(|(event, range)| match event {
-                Event::Start(Tag::Link { link_type, .. })
-                    if breaks_label || projection::implicit_target(link_type) =>
-                {
-                    Some(range)
-                }
-                _ => None,
-            })
-            .collect();
-        let mut kept: Vec<&Range<usize>> = Vec::new();
+        let mut kept: Vec<Range<usize>> = Vec::new();
         for range in ranges {
             let fits = range.start < range.end
                 && self.source.get(range.clone()).is_some()
                 && kept.last().is_none_or(|last| last.end <= range.start)
                 && !managed(range.start)
                 && !managed(range.end)
-                && targets
-                    .get(targets.partition_point(|target| target.end <= range.start))
-                    .is_none_or(|target| target.start >= range.end)
                 && still(&self.source, range);
             if fits {
-                kept.push(range);
+                kept.push(range.clone());
             }
         }
-        let span = kept.first()?.start..kept.last()?.end;
-        let mut text = String::with_capacity(span.len() + kept.len() * with.len());
-        let mut at = span.start;
-        for range in &kept {
-            text.push_str(&self.source[at..range.start]);
-            text.push_str(&with);
-            at = range.end;
+        projection::adjust_matches(&self.source, &mut kept, &with);
+        let mut safe = Vec::with_capacity(kept.len());
+        let block = |r: &Range<usize>| owner(&self.segments, r.start);
+        for group in kept.chunk_by(|a, b| block(a) == block(b)) {
+            let segment = &self.segments[block(&group[0])];
+            if segment.kind == BlockKind::Table {
+                if let Some(table) = self.table_at(segment.text.start) {
+                    table.keep_matches(&self.source, group, &with, &mut safe);
+                }
+            } else {
+                safe.extend_from_slice(group);
+            }
         }
+        let kept_cells = kept.len() - safe.len();
+        let (Some(first), Some(last)) = (safe.first(), safe.last()) else {
+            return MatchEdits {
+                made: None,
+                kept_cells,
+            };
+        };
+        let span = first.start..last.end;
+        let text = replaced_text(&self.source, span.clone(), &safe, &with);
         let caret = span.start + text.len();
         let before = self
             .selection()
             .unwrap_or_else(|| Selection::of(span.start..span.start, false));
-        let count = kept.len();
+        let count = safe.len();
         self.apply_replace(Replacement {
             range: span.clone(),
             text: text.clone(),
@@ -2137,7 +2145,10 @@ impl NoteModel {
             text,
             before,
         });
-        Some((edit, count))
+        MatchEdits {
+            made: Some((edit, count)),
+            kept_cells,
+        }
     }
 
     /// Check before removing a file that its link can be taken out of these words.

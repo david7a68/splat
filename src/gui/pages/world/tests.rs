@@ -1580,6 +1580,12 @@ fn world_text_is_written_where_it_is_read() {
     );
     shell.press("ctrl-s");
     shell.update_app(|app| app.world_page.reader.texts().save_pending());
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        again,
+        "4: Undo reload protects the outside edit until the DM chooses"
+    );
+    shell.click("Overwrite with my draft");
     assert!(
         std::fs::read_to_string(&path).unwrap().contains("Lost?"),
         "4: the words given back are saved"

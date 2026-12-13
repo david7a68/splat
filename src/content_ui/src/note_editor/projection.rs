@@ -61,6 +61,18 @@ struct Pair {
 }
 
 impl Pair {
+    /// A complete label takes both its marks. Children close before their
+    /// parents, so the next enclosing pair sees the expanded range.
+    fn include_marks(&self, range: &mut Range<usize>) -> bool {
+        if range.start <= self.inner.start && self.inner.end <= range.end {
+            range.start = range.start.min(self.outer.start);
+            range.end = range.end.max(self.outer.end);
+            true
+        } else {
+            false
+        }
+    }
+
     fn emphasis(&self, source: &str) -> bool {
         source[self.outer.start..].starts_with(['*', '_', '~'])
     }
@@ -106,7 +118,7 @@ impl Projection {
         let start = floor_boundary(context, seat.start).min(end);
         let source = &context[start..end];
         let inside = |r: &Range<usize>| r.start >= start && r.end <= end;
-        let parsed = Marks::read(context, &seat);
+        let parsed = Marks::read(context, Some(&seat));
         let local = |range: Range<usize>| {
             range.start.saturating_sub(start)..range.end.saturating_sub(start)
         };
@@ -262,10 +274,10 @@ impl Projection {
         // The parser closes children before parents, so selecting the whole
         // label in [**Gate**](path) takes both surrounds.
         for pair in &self.pairs {
-            if range.start <= pair.inner.start && pair.inner.end <= range.end {
-                range.start = range.start.min(pair.outer.start);
-                range.end = range.end.max(pair.outer.end);
-            } else if pair.outer.start < range.end && range.start < pair.outer.end {
+            if !pair.include_marks(&mut range)
+                && pair.outer.start < range.end
+                && range.start < pair.outer.end
+            {
                 omit.push(pair.outer.start..pair.inner.start);
                 omit.push(pair.inner.end..pair.outer.end);
             }
@@ -363,12 +375,12 @@ impl Projection {
             if range.end < inner.start || range.start > inner.end {
                 continue;
             }
-            let covers = range.start <= inner.start && inner.end <= range.end;
-            if covers && !range.is_empty() && (added.is_empty() || range != *inner) {
+            if !range.is_empty()
+                && (added.is_empty() || range != *inner)
+                && pair.include_marks(&mut range)
+            {
                 // Delete a whole span with its marks. Replacing only its
                 // label keeps the style or link around the new words.
-                range.start = range.start.min(pair.outer.start);
-                range.end = range.end.max(pair.outer.end);
                 continue;
             }
             let emphasis = pair.emphasis(source);
@@ -465,6 +477,77 @@ impl Projection {
     }
 }
 
+/// Check all exact matches against one reading of the note, including references
+/// defined in another block. A replacement must not redirect an implicit link
+/// or break the marks around a label. Deleting all the words works like Cut.
+pub(super) fn adjust_matches(source: &str, ranges: &mut Vec<Range<usize>>, with: &str) {
+    let marks = Marks::read(source, None);
+    let breaks_label = with.contains(['[', ']', '\\', '\n']);
+    let mut protected = Vec::new();
+    // Adjacent deletions can empty one span together. Grow only the ends of
+    // the run so each original hit still counts. In Source another match can
+    // be in the destination itself. Keep those literal edits disjoint.
+    let mut first = 0;
+    let mut runs = Vec::new();
+    for group in ranges.chunk_by(|a, b| a.end == b.start) {
+        let last = first + group.len() - 1;
+        runs.push((ranges[first].start..ranges[last].end, first, last));
+        first = last + 1;
+    }
+    let breaks_style = with.contains(['*', '_', '~', '\\', '\n']);
+    let breaks_code = with.contains(['`', '\n']);
+    for pair in marks.pairs {
+        let style = pair.emphasis(source);
+        let unsafe_text = match pair.link {
+            Some(kind) => implicit_target(kind) || breaks_label,
+            None if style => breaks_style,
+            None => breaks_code,
+        };
+        if unsafe_text {
+            protected.push(pair.outer);
+            continue;
+        }
+        let at = runs.partition_point(|(r, _, _)| r.start < pair.inner.start);
+        // Removing the first or last word must not leave an opening or
+        // closing star next to a space. Check both ends of the surviving text.
+        if style {
+            if let Some((r, _, _)) = runs.get(at)
+                && r.start == pair.inner.start
+                && (with.starts_with(char::is_whitespace)
+                    || (with.is_empty() && source[r.end..].starts_with(char::is_whitespace)))
+            {
+                protected.push(r.clone());
+            }
+            let last = runs.partition_point(|(r, _, _)| r.end < pair.inner.end);
+            if let Some((r, _, _)) = runs.get(last)
+                && r.end == pair.inner.end
+                && (with.ends_with(char::is_whitespace)
+                    || (with.is_empty() && source[..r.start].ends_with(char::is_whitespace)))
+            {
+                protected.push(r.clone());
+            }
+        }
+        if with.is_empty()
+            && (at == 0 || runs[at - 1].0.end <= pair.outer.start)
+            && runs
+                .get(at + 1)
+                .is_none_or(|next| next.0.start >= pair.outer.end)
+            && let Some((range, first, last)) = runs.get_mut(at)
+            && *range == pair.inner
+        {
+            pair.include_marks(range);
+            ranges[*first].start = range.start;
+            ranges[*last].end = range.end;
+        }
+    }
+    protected.sort_unstable_by_key(|span| span.start);
+    let mut blocked = protected.into_iter().peekable();
+    ranges.retain(|range| {
+        while blocked.next_if(|span| span.end <= range.start).is_some() {}
+        blocked.peek().is_none_or(|span| span.start >= range.end)
+    });
+}
+
 #[derive(Default)]
 struct Marks {
     pairs: Vec<Pair>,
@@ -474,7 +557,7 @@ struct Marks {
 }
 
 impl Marks {
-    fn read(words: &str, seat: &Range<usize>) -> Self {
+    fn read(words: &str, seat: Option<&Range<usize>>) -> Self {
         let mut marks = Self::default();
         let mut comments = comments::Marks::of(words);
         struct Open {
@@ -492,9 +575,9 @@ impl Marks {
             }
             match event {
                 // A whole table stays literal. An individual cell still needs
-                // its inline marks when parsing for definitions elsewhere.
+                // its inline marks. Replace (no seat) needs every cell's marks.
                 Event::Start(Tag::Table(_)) => {
-                    table = !(range.start < seat.start && seat.end <= range.end)
+                    table = seat.is_some_and(|s| !(range.start < s.start && s.end <= range.end))
                 }
                 Event::End(TagEnd::Table) => table = false,
                 _ => {}

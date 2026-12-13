@@ -7187,6 +7187,20 @@ mod tests {
                 .is_some_and(|words| words.ends_with("Kept."))
         );
         read_only(false);
+        // The file was replaced even when the folder sync failed. The draft shows
+        // the warning and the write still has an Undo.
+        texts.save_now(campaign.id, hob);
+        splat_campaign::file_batch::fail_folder_sync(true);
+        let saved = texts.overwrite(&campaign, hob);
+        splat_campaign::file_batch::fail_folder_sync(false);
+        let saved = saved.expect("World keeps Undo after a folder sync error");
+        assert!(matches!(
+            texts.view(&campaign, item, Place::World).unwrap().state,
+            TextState::Failed(_)
+        ));
+        assert!(fs::read_to_string(&path).unwrap().ends_with("Kept."));
+        saved.undo(&texts, &campaign).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), outside);
         // X5: separating a copy (World's repair and Encounters' alike call `new_identity` with
         // the app's one store) saves the note's unsaved words first, then writes the new identity.
         let reed = create_entry(&campaign, "Reed", &WorldType::NPC).unwrap();

@@ -223,9 +223,11 @@ impl NoteState {
     ) {
         let edit = self.dm(window, cx, |model, _, _| {
             model.read(&stamp)?;
-            model.replace_matches(std::slice::from_ref(&mark.range), with, |text, range| {
-                text.get(range.clone()) == Some(word)
-            })
+            model
+                .replace_matches(std::slice::from_ref(&mark.range), with, |text, range| {
+                    text.get(range.clone()) == Some(word)
+                })
+                .made
         });
         if let Some((edit, _)) = edit {
             self.note.edited(edit);

@@ -27,7 +27,7 @@ pub(crate) struct Look {
     pub struck: bool,
     /// The fill behind code among words.
     pub fill: Option<Hsla>,
-    /// Slanted: emphasis in the UI face, which has no italic of its own.
+    /// Italic in the chosen face and weight, including bold italic.
     pub slant: bool,
     /// Set in the icon font (a task's box, a missing link's warning).
     pub icon: bool,
@@ -54,11 +54,13 @@ impl Look {
     }
 }
 
+pub(super) type Looks = Vec<(Range<usize>, Look)>;
+
 /// Styled words: their text and the look of each stretch, in order and covering all of it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Words {
     pub text: String,
-    pub looks: Vec<(Range<usize>, Look)>,
+    pub looks: Looks,
     pub(super) source: Option<Rc<Map>>,
     /// The tallest line any stretch asked for.
     pub line: Pixels,
@@ -326,6 +328,8 @@ pub(crate) fn as_written(_: FoldKey) -> FoldState {
 #[derive(Clone, Debug)]
 pub(crate) struct Table {
     pub rows: Vec<Vec<String>>,
+    /// The inline marks of each cell, in the same row and column order as its text.
+    pub looks: Vec<Vec<Looks>>,
     /// Each cell's map from its words to the source, by row and column as `rows` holds them:
     /// the parser carries where a cell's words are, so a find's replace changes only bytes
     /// that hold the words drawn. Empty when the source is not tracked; a cell drawn in other
@@ -403,6 +407,18 @@ impl Table {
                 .map(String::as_str)
                 .unwrap_or_default(),
         )
+    }
+
+    /// Synthetic labels (a die or a compact inventory's Yes) have no inline marks.
+    pub(super) fn cell_looks(&self, row: usize, position: usize) -> &[(Range<usize>, Look)] {
+        let column = self.columns[position];
+        if self.rows[row]
+            .get(column)
+            .is_some_and(|text| self.display(text) == text)
+        {
+            return self.looks[row].get(column).map_or(&[], Vec::as_slice);
+        }
+        &[]
     }
 }
 
@@ -563,6 +579,7 @@ impl Block {
             (Block::Table(a), Block::Table(b)) => {
                 let Table {
                     rows,
+                    looks,
                     sources: _,
                     columns,
                     compact,
@@ -571,6 +588,7 @@ impl Block {
                     control: _,
                 } = &**a;
                 *rows == b.rows
+                    && *looks == b.looks
                     && *columns == b.columns
                     && *compact == b.compact
                     && *rolls == b.rolls
@@ -625,6 +643,8 @@ pub(crate) enum Source {
     Untracked,
     /// Each block's source range (a press reports its byte, a hole hides blocks).
     Tracked,
+    /// A read-only note keeps the ranges and single line breaks within paragraphs.
+    Note,
     /// The ranges, and every source line keeps its line (`Markdown::written`).
     Written,
     /// The editor's formatted view. Lines keep their source positions and
@@ -1725,6 +1745,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let mut head = 0;
     let mut row_starts = Vec::new();
     let mut cell_sources: Vec<Vec<Map>> = Vec::new();
+    let mut cell_looks: Vec<Vec<Looks>> = Vec::new();
     let mut figures: Vec<Figure> = Vec::new();
     let mut in_figure = false;
     // The size of the words of the paragraph being read: a heading's own, else the prose's.
@@ -2063,6 +2084,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             Event::Start(Tag::TableHead | Tag::TableRow) => {
                 if let Some(rows) = &mut table {
                     rows.push(Vec::new());
+                    cell_looks.push(Vec::new());
                     if let Some(offsets) = &blocks.offsets {
                         cell_sources.push(Vec::new());
                         let at = offsets
@@ -2075,6 +2097,10 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             Event::Start(Tag::TableCell) => {
                 if let Some(row) = table.as_mut().and_then(|rows| rows.last_mut()) {
                     row.push(String::new());
+                    cell_looks
+                        .last_mut()
+                        .expect("cell in a row")
+                        .push(Vec::new());
                     if let Some(row) = cell_sources.last_mut() {
                         row.push(Map::default());
                     }
@@ -2104,6 +2130,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             Event::End(TagEnd::Table) => {
                 if let Some(mut rows) = table.take() {
                     let mut sources = std::mem::take(&mut cell_sources);
+                    let looks = std::mem::take(&mut cell_looks);
                     if dense && rows.first().is_some_and(|row| row == &["Field", "Value"]) {
                         rows.remove(0);
                         blocks.push_at(Block::Fields(rows), Some(range));
@@ -2175,6 +2202,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     blocks.push_with_source(
                         Block::Table(Box::new(Table {
                             rows,
+                            looks,
                             sources,
                             columns,
                             compact,
@@ -2207,6 +2235,22 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         } else {
                             map.append_words(offsets, text, parsed, range.clone());
                         }
+                    }
+                    let header = cell_looks.len() == 1;
+                    let role = if header || strong {
+                        Type::StatLabel
+                    } else {
+                        Type::Stat
+                    };
+                    let look = Look {
+                        strong,
+                        emphasis,
+                        slant: emphasis,
+                        struck: strike_depth > 0,
+                        ..Look::plain(role, text_color)
+                    };
+                    if let Some(looks) = cell_looks.last_mut().and_then(|row| row.last_mut()) {
+                        looks.push((cell.len()..cell.len() + text.len(), look));
                     }
                     cell.push_str(text);
                 }
@@ -2540,7 +2584,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
             }
             Event::SoftBreak if table.is_none() => {
                 words.append_event(
-                    if code || inputs.source.written() {
+                    if code || inputs.source.written() || inputs.source == Source::Note {
                         "\n"
                     } else {
                         " "
@@ -2567,6 +2611,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 blocks.offsets.as_ref(),
             ),
             event @ (Event::Text(_) | Event::Code(_)) => {
+                let italic = emphasis || (quote_depth > 0 && !dense && row.is_none());
                 let role = if code {
                     Type::Mono
                 } else if let Some(level) = heading {
@@ -2579,7 +2624,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     } else {
                         Type::ProseStrong
                     }
-                } else if (emphasis || quote_depth > 0) && !dense && row.is_none() {
+                } else if italic && !dense && row.is_none() {
                     Type::ProseItalic
                 } else {
                     prose
@@ -2595,8 +2640,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 let look = Look {
                     underline: link.is_some() && !missing,
                     struck: strike_depth > 0,
-                    // The UI face has no italic of its own: a row's emphasis slants.
-                    slant: row.is_some() && emphasis,
+                    slant: italic && heading.is_none() && !code,
                     strong,
                     emphasis,
                     ..Look::plain(role, color)
@@ -2870,6 +2914,14 @@ mod tests {
 
     #[test]
     fn blocks_keep_headings_lists_quotes_tables_and_links() {
+        // A note keeps Enter within a quote. A book can wrap its source at any word.
+        for (source, expected) in [
+            (Source::Note, "Fog rose.\nMara left."),
+            (Source::Tracked, "Fog rose. Mara left."),
+        ] {
+            let quote = prepare("> Fog rose.\n> Mara left.", &Inputs::reader(source));
+            assert_eq!(kinds(&quote.blocks), ["quote", expected, "end quote"]);
+        }
         let source = "# Title\n\nSome **strong** and *soft* words with [a link](https://a.example).\n\n## Part\n\n- one\n- two\n  1. inner\n\n> quoted\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```\ncode\n```\n";
         let PreparedBlocks {
             blocks,
@@ -3475,6 +3527,27 @@ mod tests {
             )
         );
         assert_eq!(shown(abilities, 1), ["Strength", "17"]);
+
+        // Styling a cell keeps its words and its neighbours' marks separate.
+        let blocks = read(
+            "| Post | Signal |\n| --- | --- |\n| North ***gate*** | [Ring](bell.md) \\| wait |",
+            Mode::Reader,
+        );
+        let [Block::Table(table)] = &blocks[..] else {
+            panic!("one table: {blocks:?}");
+        };
+        assert_eq!(shown(table, 1), ["North gate", "Ring | wait"]);
+        let runs = super::super::look_runs(table.cell_looks(1, 0));
+        let gate = runs.last().expect("gate");
+        assert_eq!(gate.len, 4);
+        assert_eq!(gate.font.weight, Type::StatLabel.weight());
+        assert_eq!(
+            gate.font.style,
+            gpui::FontStyle::Italic,
+            "the table keeps italics"
+        );
+        let next = table.cell_looks(1, 1);
+        assert!(!next.is_empty() && next.iter().all(|(_, look)| !look.strong && !look.emphasis));
     }
 
     /// A paragraph that is only an embed of a note draws the note's words, or its heading's,
@@ -3958,6 +4031,15 @@ mod tests {
         let nested = plain("*One _two_ three* and ~~old ~~plan~~ gone~~.");
         assert_eq!(look_of(&nested, " three").role, Type::ProseItalic);
         assert!(look_of(&nested, " gone").struck);
+        // Resolving the weight must keep the italic face, in either nesting order.
+        for source in ["***dusk***", "**_dusk_**", "> **dusk**"] {
+            let blocks = plain(source);
+            let words = &paragraphs(&blocks).next().unwrap().words;
+            let runs = super::super::runs(words);
+            assert_eq!(runs.len(), 1, "{source}");
+            assert_eq!(runs[0].font.weight, Type::ProseStrong.weight(), "{source}");
+            assert_eq!(runs[0].font.style, Type::ProseItalic.style(), "{source}");
+        }
     }
 
     /// A note's `*caption* ([image](url))` shows the image in place, captioned, when the link

@@ -17,12 +17,12 @@ impl Cell {
     pub(super) fn padding(
         self,
         source: &str,
-        seat: Seat,
+        range: Range<usize>,
         text: &str,
     ) -> (&'static str, &'static str) {
         let blank = text.trim_matches([' ', '\t']).is_empty();
-        let left = &source[..seat.start.0];
-        let right = &source[seat.end.0..];
+        let left = &source[..range.start];
+        let right = &source[range.end..];
         let lead =
             if blank && self.column == 0 && !left.trim_end_matches([' ', '\t']).ends_with('|') {
                 "|"
@@ -116,6 +116,12 @@ pub struct Table {
     prefix: String,
 }
 
+fn separators(line: &str) -> impl Iterator<Item = usize> {
+    line.match_indices('|')
+        .map(|(at, _)| at)
+        .filter(move |&at| !line[..at].ends_with('\\'))
+}
+
 /// Source slots including padding. Like the Markdown parser, skip one optional outer
 /// pipe and treat a pipe immediately after a backslash as part of the cell.
 fn slots(row: &str, start: usize) -> Vec<Slot> {
@@ -139,7 +145,7 @@ fn slots(row: &str, start: usize) -> Vec<Slot> {
         }
     };
     let mut slots = Vec::new();
-    for bar in (from..bytes.len()).filter(|&i| bytes[i] == b'|' && bytes[i - 1] != b'\\') {
+    for bar in separators(line).skip_while(move |&at| at < from) {
         slots.push(slot(from, bar));
         from = bar + 1;
     }
@@ -230,6 +236,54 @@ impl Table {
         let column = row.slots.partition_point(|slot| slot.padded.end < at);
         let slot = row.slots.get(column)?;
         (slot.padded.start <= at).then(|| self.cell(line.saturating_sub(1), column))
+    }
+
+    /// Replace is an exact substitution. Skip a cell if it would need an
+    /// escape or extra padding to keep its boundaries. Check its hits together
+    /// because several deletions can empty one cell.
+    pub(super) fn keep_matches(
+        &self,
+        source: &str,
+        ranges: &[Range<usize>],
+        with: &str,
+        safe: &mut Vec<Range<usize>>,
+    ) {
+        if with.contains('\n') {
+            return;
+        }
+        let start = safe.len();
+        let mut check_rows = false;
+        for group in ranges.chunk_by(|a, b| self.at(a.start) == self.at(b.start)) {
+            let Some(cell) = self.at(group[0].start) else {
+                continue;
+            };
+            let words = self.words(cell).expect("the cell at this byte");
+            if group[0].start < words.start || group[group.len() - 1].end > words.end {
+                continue;
+            }
+            let next = super::replaced_text(source, words.clone(), group, with);
+            if separators(&next).next().is_none()
+                && cell.padding(source, words.clone(), &next) == ("", "")
+            {
+                check_rows |= cell.column == 0
+                    && !source[..words.start]
+                        .trim_end_matches([' ', '\t'])
+                        .ends_with('|');
+                safe.extend_from_slice(group);
+            }
+        }
+        // Without a leading pipe the first word could turn a row into a quote,
+        // list or heading. Check the resulting table once, never per match.
+        if check_rows {
+            use pulldown_cmark::{Event, Tag};
+            let text = super::replaced_text(source, self.range.clone(), &safe[start..], with);
+            let rows = super::parse(&text)
+                .filter(|(event, _)| matches!(event, Event::Start(Tag::TableHead | Tag::TableRow)))
+                .count();
+            if rows != self.rows() {
+                safe.truncate(start);
+            }
+        }
     }
 
     fn insert(&self, words: &str, cell: Cell, how: Insert) -> Option<(String, usize, usize)> {

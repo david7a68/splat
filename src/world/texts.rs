@@ -23,7 +23,7 @@
 //!   notes saved since the last reload wait until the DM leaves them (`Texts::poll`).
 use super::Change;
 use crate::lookup::Item;
-use crate::note_draft::{DraftState, FileDraft, NoteFile, Own, Refusal, WriteUndo};
+use crate::note_draft::{DraftState, FileDraft, NoteFile, Refusal, ReloadUndo, WriteUndo};
 use crate::persistence::Campaign;
 use std::cell::RefCell;
 use std::path::Path;
@@ -136,9 +136,8 @@ struct Text {
     id: Uuid,
     /// The file, relative to the campaign's folder. It follows the index (a move in Obsidian).
     relative: String,
-    /// The words `Reload and lose my draft` dropped, and the file's bytes then (the reload's),
-    /// for `Undo reload` until the next edit.
-    dropped: Option<(String, Option<Own>)>,
+    /// The draft and its original baseline, until the next edit.
+    dropped: Option<ReloadUndo>,
     /// The draw that last drew an editor of it (`Store::draw`): it is shown while that is the
     /// last completed draw, however many times the frame logic runs between two draws.
     drawn_in: u64,
@@ -669,38 +668,31 @@ impl Texts {
             .disk()
             .map(str::to_owned)
             .ok_or("Look at the file’s words first.")?;
-        text.draft.overwrite();
-        let saved = text.draft.state == DraftState::Saved;
-        if saved {
-            store.writes += 1;
+        if !text.draft.overwrite() {
+            return Err(match &text.draft.state {
+                DraftState::Failed(words) => words.clone(),
+                _ => CHANGED_AGAIN.to_owned(),
+            });
         }
-        let text = store
-            .find(campaign.id, id)
-            .ok_or("This text is no longer open.")?;
-        match &text.draft.state {
-            DraftState::Saved => {
-                text.stale = true;
-                // The Undo is what the writer did: the shown bytes it replaced, the bytes it wrote.
-                let undo = text
-                    .draft
-                    .last_write()
-                    .filter(|wrote| wrote.replaced() == Some(before.as_str()))
-                    .and_then(WriteUndo::of)
-                    .ok_or(CHANGED_AGAIN)?;
-                Ok(Change {
-                    campaign: campaign.id,
-                    path: text.relative.clone(),
-                    undo,
-                    word: super::edit::SAVED.into(),
-                    kind: super::ChangeKind::Edit,
-                    created: Vec::new(),
-                })
-            }
-            DraftState::Failed(words) => Err(words.clone()),
-            // The file changed again after the view was drawn: nothing was written, and the
-            // view now shows the new bytes.
-            _ => Err(CHANGED_AGAIN.to_owned()),
-        }
+        // Even if the folder sync failed, the file was replaced. The draft holds
+        // the warning and the guarded writer gives the result its Undo.
+        let undo = text
+            .draft
+            .last_write()
+            .filter(|wrote| wrote.replaced() == Some(before.as_str()))
+            .and_then(WriteUndo::of)
+            .ok_or(CHANGED_AGAIN)?;
+        text.stale = true;
+        let path = text.relative.clone();
+        store.writes += 1;
+        Ok(Change {
+            campaign: campaign.id,
+            path,
+            undo,
+            word: super::edit::SAVED.into(),
+            kind: super::ChangeKind::Edit,
+            created: Vec::new(),
+        })
     }
 
     /// `Reload and lose my draft`: the file's words; the draft's wait for `Undo reload` until the
@@ -710,9 +702,7 @@ impl Texts {
         let text = store
             .find(campaign, id)
             .ok_or("This text is no longer open.")?;
-        let words = text.draft.body.as_str().to_owned();
-        text.draft.reload()?;
-        text.dropped = Some((words, text.draft.based_on().cloned()));
+        text.dropped = Some(text.draft.reload_keeping_undo()?);
         Ok(())
     }
 
@@ -724,16 +714,14 @@ impl Texts {
             .is_some_and(|text| text.dropped.is_some())
     }
 
-    /// `Undo reload`: the dropped words come back as unsaved words over the bytes the reload
-    /// read (`FileDraft::take_back`). A file that changed again since meets the conflict choice,
-    /// and one that holds another note now is this note gone (`Missing`).
+    /// Undo restores the original draft and checks the file again before any save.
     pub fn undo_reload(&self, campaign: Uuid, id: Uuid) {
         let mut store = self.store.borrow_mut();
         let Some(text) = store.find(campaign, id) else {
             return;
         };
-        if let Some((words, baseline)) = text.dropped.take() {
-            text.draft.take_back(words, baseline);
+        if let Some(undo) = text.dropped.take() {
+            text.draft.undo_reload(undo);
         }
     }
 

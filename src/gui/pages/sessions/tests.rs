@@ -297,12 +297,44 @@ fn session_notes_main_states() {
     shell.click("Copy my draft");
     assert_eq!(shell.clipboard_text().as_deref(), Some(draft.as_str()));
     assert!(shell.read_app(|app| app.sessions.gv_conflict()));
+    let path = session_file(&mut shell);
+    let outside = std::fs::read(&path).unwrap();
+    shell.click("Note text");
+    shell.press("ctrl-end");
+    shell.type_text("Still writing.");
+    shell.press("ctrl-s");
+    shell.expect_no_target(
+        "Session note comparison",
+        "typing frees the comparison's room",
+    );
+    shell.click("Compare changes");
+    shell.expect_unclipped("Session note comparison");
+    shell.click("Hide comparison");
+    shell.expect_no_target("Session note comparison", "the draft has the whole pane");
+    let continued = note_words(&mut shell);
+    assert_eq!(continued, format!("{draft}Still writing."));
+    assert_eq!(std::fs::read(&path).unwrap(), outside);
     shell.click("Overwrite with my draft");
     assert!(!shell.read_app(|app| {
         app.sessions
             .gv_draft_state()
             .is_some_and(crate::sessions::DraftState::is_conflict)
     }));
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("Still writing.")
+    );
+    let undo = crate::design::outcome::UndoStep::of(
+        crate::design::outcome::Verb::Overwrite,
+        selected_label(&mut shell).unwrap(),
+    );
+    shell.click(&undo.label());
+    shell.press("ctrl-s");
+    assert_eq!(std::fs::read(&path).unwrap(), outside);
+    assert_eq!(note_words(&mut shell), continued);
+    assert!(shell.read_app(|app| app.sessions.gv_conflict()));
+    shell.click("Overwrite with my draft");
     // Templates: the built-in one, a customized copy, a new one, and a deleted one.
     shell.click("Templates");
     shell.capture("session-notes__29-templates-built-in__1200x800");
@@ -661,7 +693,13 @@ fn session_conflict_layout() {
                     shell.press("ctrl-j");
                 }
                 set_note(shell, &words.replace("ferryman", "boatman"));
-                shell.update_and_notify(|root| root.app.sessions.simulate_conflict());
+                shell.click("Note text");
+                shell.press("ctrl-end");
+                shell.type_text("Typed before the outside edit.");
+                shell.update_and_notify(|root| {
+                    root.app.sessions.simulate_disk_change();
+                    root.app.sessions.flush();
+                });
             },
             |shell| {
                 let comparison = shell.expect_unclipped("Session note comparison");
@@ -680,18 +718,47 @@ fn session_conflict_layout() {
                     );
                 }
                 assert!(shell.has_text(|words| words.contains("boatman")));
-                comparison.size
+                let change = shell
+                    .text_bounds(|words| words.contains("boatman"))
+                    .unwrap();
+                assert!(
+                    change.bottom() <= comparison.bottom(),
+                    "the first difference fits above the local draft: {change:?} in {comparison:?}"
+                );
+                let editor = shell.expect_unclipped("Note text");
+                let note = if panel {
+                    shell.read(panel_note_handle)
+                } else {
+                    note_handle(shell)
+                };
+                let caret = shell
+                    .inspect(|cx| note.caret_bounds(cx))
+                    .expect("the last line is drawn");
+                assert!(
+                    caret.top() >= editor.top() && caret.bottom() <= editor.bottom(),
+                    "the comparison must keep the caret in view: {caret:?} in {editor:?}"
+                );
+                shell.expect_unclipped("Hide comparison");
+                assert!(editor.top() > comparison.bottom());
+                assert!(
+                    editor.size.height >= px(120.),
+                    "{name}: room to write {editor:?}"
+                );
+                (comparison.size, editor.size)
             },
         );
         assert!(
-            views.desktop.width > views.narrow.width,
+            views.desktop.0.width > views.narrow.0.width,
             "{name}: wider columns"
         );
         assert!(
-            views.tall.height > views.desktop.height,
+            views.tall.0.height > views.desktop.0.height,
             "{name}: more lines"
         );
-        assert!(views.full_4k.height >= views.tall.height);
+        assert!(views.full_4k.0.height >= views.tall.0.height);
+        assert!(views.narrow.1.height > views.minimum.1.height);
+        assert!(views.desktop.1.height > views.compact.1.height);
+        assert!(views.full_4k.1.height > views.desktop.1.height);
     }
 }
 
@@ -1967,6 +2034,18 @@ fn form_creates_cancels_and_edits() {
         selected_label(&mut shell).as_deref(),
         Some("Session 1: Ash on the Road")
     );
+    let template = note_words(&mut shell);
+    shell.type_text("Find Mara");
+    assert_eq!(
+        note_words(&mut shell),
+        template.replace(
+            "## Plan for tonight\n\n",
+            "## Plan for tonight\n\nFind Mara\n\n"
+        ),
+        "the first words go into the plan and leave the title alone"
+    );
+    shell.press("ctrl-z");
+    assert_eq!(note_words(&mut shell), template);
     shell.click_through(&["Details", "Session title"]);
     shell.press("ctrl-a");
     shell.type_text("The Crossing");
@@ -4860,21 +4939,27 @@ fn notes_panel_beside_another_page() {
             && file.contains(rewards),
         "the typed word replaced the selection; the rest stays: {file:?}"
     );
-    // The file changes under the draft: the panel shows the comparison, not an editor.
+    // Keep editing the local draft while the comparison protects the outside words.
     shell.update_and_notify(|root| root.app.sessions.simulate_conflict());
-    shell.expect_no_target("Note text", "no editor while the draft cannot save");
+    let outside = std::fs::read_to_string(&path).unwrap();
+    shell.expect_unclipped("Note text");
+    shell.press("ctrl-end");
+    shell.type_text("The bell stopped.");
+    shell.press("ctrl-s");
+    assert!(note_words(&mut shell).ends_with("The bell stopped."));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
     shell.capture("session-notes-panel__02-conflict__1200x800");
     shell.click("Close notes");
     assert!(!shell.notes_open());
     shell.expect_no_target("Session note comparison", "the panel is closed");
-    assert!(shell.has_text(|words| words.contains("Your draft is safe until you choose")));
+    assert!(shell.has_text(|words| words.contains("Keep writing in your local draft")));
     shell.expect_unclipped("Copy my draft");
     shell.expect_unclipped("Overwrite with my draft");
     shell.expect_unclipped("Reload and lose my draft");
     shell.press("ctrl-j");
+    shell.click("Compare changes");
     shell.expect_unclipped("Session note comparison");
     let draft = note_words(&mut shell);
-    let outside = std::fs::read_to_string(&path).unwrap();
     let focused = |label| {
         use crate::gui::kit::probe;
         probe::focused().is_some_and(|(focus, _)| Some(focus) == probe::find(label))
@@ -4905,6 +4990,9 @@ fn notes_panel_beside_another_page() {
         draft,
         "Undo restored the copied draft"
     );
+    shell.press("ctrl-s");
+    assert!(shell.read_app(|app| app.sessions.gv_conflict()));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
     // A long note builds only the rows near the view, in both modes and in the panel.
     use crate::gui::kit::markdown::rows_built;
     let mut shell = Shell::new("session-notes-panel", Seed::Campaign);
@@ -8329,7 +8417,47 @@ fn find_in_the_note() {
     assert!(shell.inspect(|cx| note.model(cx, |model| model.active_cell().is_some())));
     shell.press("ctrl-f");
     assert!(painted(&mut shell, "1 of 4"), "{:?}", shell.texts());
-    shell.press("escape");
+    shell.press("escape ctrl-h");
+    shell.replace_in("Replace with", "dawn|mist");
+    shell.press("ctrl-alt-enter");
+    assert_eq!(
+        note_words(&mut shell),
+        dawn.replacen("**dawn** [dawn]", "**dawn|mist** [dawn|mist]", 1),
+        "protect cell boundaries"
+    );
+    assert!(painted(
+        &mut shell,
+        "Replaced 2. Skipped 1 to keep the table intact. 1 read only."
+    ));
+    shell.press("escape ctrl-z");
+    assert_eq!(note_words(&mut shell), dawn);
+    let repeated = original.replacen("**circle**", "**circle** circle and circle", 1);
+    set_note(&mut shell, &repeated);
+    shell.press("ctrl-h ctrl-a");
+    shell.type_text("circle");
+    shell.replace_in("Replace with", "*");
+    shell.press("enter");
+    assert_eq!(
+        note_words(&mut shell),
+        repeated,
+        "keep the bold marks intact"
+    );
+    shell.press("escape ctrl-h");
+    shell.click("Replace with");
+    shell.press("ctrl-a backspace enter");
+    assert_eq!(
+        note_words(&mut shell),
+        repeated.replacen("**circle**", "", 1),
+        "remove whole spans"
+    );
+    shell.press("enter");
+    assert_eq!(
+        note_words(&mut shell),
+        repeated.replacen("**circle** circle", " ", 1),
+        "continue at the actual deletion"
+    );
+    shell.press("escape ctrl-z ctrl-z");
+    assert_eq!(note_words(&mut shell), repeated);
     set_note(&mut shell, &original);
     shell.press("ctrl-f ctrl-a");
     shell.type_text("lantern");
@@ -8597,6 +8725,81 @@ fn find_in_the_note() {
         theirs,
         "another session's words stay as they are"
     );
+
+    // The same bar in the narrowest Notes panel. Tab in Find goes to Previous.
+    // In Replace it goes to the second field first, with every button still reachable.
+    shell.click("Timeline");
+    let minimum = crate::gui::theme::PANEL_MIN_WIDTH;
+    shell.update(move |_, _, cx| {
+        crate::gui::kit::edge::set_column_width("session_notes", Some(f32::from(minimum)), cx);
+        cx.notify();
+    });
+    shell.press("ctrl-j");
+    assert_eq!(
+        shell.update(|root, window, cx| root.side_width(window, cx)),
+        Some(minimum)
+    );
+    shell.insert_text("A copper pin and a copper **key** ring.");
+    let before = note_words(&mut shell);
+    assert_eq!(before.matches("copper").count(), 2);
+    let keyboard_on = |shell: &mut Shell, name: &str| {
+        let control = shell.expect_unclipped(name);
+        assert!(
+            crate::gui::kit::probe::focused()
+                .is_some_and(|(focus, _)| focus.contains(&control.center())),
+            "Tab should reach {name}"
+        );
+    };
+    shell.press("ctrl-f tab");
+    keyboard_on(&mut shell, "Previous match");
+    shell.press("escape ctrl-h");
+    shell.type_text("copper");
+    shell.press("tab");
+    keyboard_on(&mut shell, "Replace with");
+    shell.press("shift-tab");
+    keyboard_on(&mut shell, "Find");
+    let count = shell.expect_unclipped("Find count");
+    assert!(count.right() < shell.expect_unclipped("Previous match").left());
+    for name in [
+        "Replace with",
+        "Replace",
+        "Replace all",
+        "Previous match",
+        "Next match",
+        "Close find",
+    ] {
+        shell.press("tab");
+        keyboard_on(&mut shell, name);
+    }
+    shell.press("escape");
+    for replacement in ["silver", ""] {
+        shell.press("ctrl-h ctrl-a");
+        shell.type_text("copper");
+        shell.press("tab");
+        shell.type_text("silver");
+        if replacement.is_empty() {
+            shell.press("ctrl-a backspace");
+        }
+        shell.press("ctrl-alt-enter");
+        assert_eq!(
+            note_words(&mut shell),
+            before.replace("copper", replacement)
+        );
+        shell.press("escape ctrl-z");
+        assert_eq!(note_words(&mut shell), before);
+    }
+    // A longer result still leaves room for the next query and the navigation buttons.
+    shell.press("ctrl-h ctrl-a");
+    shell.type_text("key ring");
+    shell.press("tab");
+    shell.type_text("chain");
+    shell.press("enter");
+    assert!(painted(&mut shell, "Not replaced: it crosses formatting"));
+    let find = shell.expect_unclipped("Find");
+    let result = shell.expect_unclipped("Find count");
+    assert!(find.right() < result.left());
+    assert!(result.size.height > crate::gui::theme::Type::Small.line_px());
+    assert!(result.right() < shell.expect_unclipped("Previous match").left());
 }
 
 /// Add the optional reader through the same catalogue as any other tile.
@@ -8958,6 +9161,11 @@ fn planner_and_play_keep_different_places() {
         new_session_on_page(&mut shell, "The ferry");
         let prompts = note_words(&mut shell);
         shell.click_through(&["Headings", "Secrets and clues"]);
+        assert_eq!(
+            note_words(&mut shell),
+            prompts,
+            "opening a prompt is a move"
+        );
         let top = |shell: &mut Shell| {
             shell
                 .text_bounds(|line| line == "Secrets and clues")
@@ -8974,8 +9182,11 @@ fn planner_and_play_keep_different_places() {
         assert_eq!(
             note_words(&mut shell),
             prompts
-                .replace("## Secrets and clues\n\n", "## Secrets and clues\nX\n")
-                .replace("## People and places\n\n", "## People and places\nMara\n")
+                .replace("## Secrets and clues\n\n", "## Secrets and clues\n\nX\n\n")
+                .replace(
+                    "## People and places\n\n",
+                    "## People and places\n\nMara\n\n"
+                )
         );
         shell.capture(&format!("planner__prompts__{dims}"));
         if width == 960. {
@@ -8984,8 +9195,8 @@ fn planner_and_play_keep_different_places() {
             let adjacent = "## First\n## Last";
             set_note(&mut shell, adjacent);
             for (heading, expected) in [
-                ("First", "## First\nMara\n## Last"),
-                ("Last", "## First\n## Last\nMara"),
+                ("First", "## First\n\nMara\n\n## Last"),
+                ("Last", "## First\n## Last\n\nMara"),
             ] {
                 shell.click_through(&["Headings", heading]);
                 assert_eq!(note_words(&mut shell), adjacent);
@@ -9014,7 +9225,7 @@ fn planner_and_play_keep_different_places() {
         shell.click("What happened");
         let editor = note_handle(&mut shell);
         assert!(shell.update(|_, window, cx| editor.focused(window, cx)));
-        assert_eq!(shell.inspect(|cx| editor.caret(cx)), initial.len() - 1);
+        assert_eq!(shell.inspect(|cx| editor.caret(cx)), initial.len());
         assert_eq!(note_words(&mut shell), initial);
         assert!(
             shell.shows_text("What happened") && heading_in_note(&mut shell),
@@ -9022,7 +9233,7 @@ fn planner_and_play_keep_different_places() {
         );
         shell.capture(&format!("planner__00-empty-heading__{dims}"));
         shell.type_text("The ferryman left.");
-        assert!(note_words(&mut shell).contains("## What happened\nThe ferryman left."));
+        assert!(note_words(&mut shell).ends_with("## What happened\n\nThe ferryman left."));
         if width == 960. {
             set_note(
                 &mut shell,
@@ -9499,7 +9710,7 @@ fn notebook_navigation() {
     for width in [960., 1440., 1920., 2560.] {
         let mut shell = Shell::sized("notebook-navigation", Seed::Campaign, width, 1080.);
         new_session_on_page(&mut shell, "Reeds");
-        set_note(&mut shell, "An ivory ring.\n");
+        set_note(&mut shell, "An ivory ring.\n\nFog rose.\nMara left.\n");
         let first = shell.selected_session();
         new_session(&mut shell, "The crossing");
         set_note(&mut shell, &long_note("## What happened\n"));
@@ -9535,6 +9746,13 @@ fn notebook_navigation() {
         shell.type_text("ivory");
         shell.press("enter");
         assert!(shell.shows_text("An ivory ring."));
+        let lines = shell
+            .text_bounds(|words| words == "Fog rose.\nMara left.")
+            .expect("the previous session keeps Enter inside a paragraph");
+        assert!(
+            lines.size.height >= crate::gui::theme::Type::ProseCompact.line_px() * 2.,
+            "the previous session shows both lines"
+        );
         shell.click("Newer session");
         let start = shell
             .text_bounds(|line| line.contains("Lantern line 1 of"))

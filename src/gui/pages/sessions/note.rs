@@ -13,7 +13,7 @@ use gpui::{
     AnyElement, App, Context, ElementId, InputHandler as _, InteractiveElement, IntoElement,
     ParentElement, SharedString, Styled, Window, div,
 };
-use splat_content_ui::note_editor::history::Snapshot;
+use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
 use std::{collections::HashMap, sync::Arc};
 use theme::{HAIRLINE_WIDTH, READER_MEASURE, S};
 use uuid::Uuid;
@@ -32,6 +32,9 @@ pub(crate) struct State {
     /// The session note was drawn in the page. Ctrl+E outside an editor acts only here.
     pub(super) page_visible: bool,
     previews: Memo<Revision, PreviewRows>,
+    /// Open once for each outside version. Typing closes the comparison so we
+    /// never align and measure the whole note on each keystroke.
+    comparison: Option<Comparison>,
     /// The find bar on the page and the Notes panel, each owned by its session note.
     find: OwnedFind,
     panel_find: OwnedFind,
@@ -43,6 +46,11 @@ pub(crate) struct State {
     /// what the platform sends an input method's composition to (tests).
     #[cfg(test)]
     pub(crate) platform_text: Option<NoteText>,
+}
+
+struct Comparison {
+    seen_at: u64,
+    shown_at: Option<BodyRevision>,
 }
 
 /// A find bar and its owner: one session's note in one view (the page's, or the Notes
@@ -629,7 +637,10 @@ fn drawn_editor(
         )
         .child(div().flex_1().min_h_0().child(editor))
         .into_any_element();
-    (drawn, Some(handle))
+    (
+        with_comparison(root, drawn, &handle, revision, cx),
+        Some(handle),
+    )
 }
 
 /// A pressed note link, by the note it names (the Reader's typed routing, `on_note`): the one
@@ -703,12 +714,33 @@ fn previews(root: &mut SplatRoot, beside: bool) -> Option<&PreviewRows> {
     }))
 }
 
-/// Keep the warning and its choices with the two versions, on the page or in the Notes panel.
-pub(super) fn conflict(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let session = root.app.sessions.gv_selected();
-    let Some((draft, disk)) = root.app.sessions.gv_conflict_texts() else {
-        return div().into_any_element();
+/// A conflict stops disk writes. Keep this view's editor, caret and input target alive
+/// below the two versions while the DM continues writing in the local draft.
+fn with_comparison(
+    root: &mut SplatRoot,
+    editor: AnyElement,
+    handle: &kit::NoteHandle,
+    revision: BodyRevision,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let Some((seen_at, draft, disk)) = root.app.sessions.gv_conflict_texts() else {
+        return editor;
     };
+    let session = root.app.sessions.gv_selected();
+    let comparison = &mut root.pages.sessions.note.comparison;
+    if comparison
+        .as_ref()
+        .is_none_or(|view| view.seen_at != seen_at)
+    {
+        handle.reveal_caret(cx);
+        *comparison = Some(Comparison {
+            seen_at,
+            shown_at: Some(revision),
+        });
+    }
+    let shown = comparison
+        .as_ref()
+        .is_some_and(|view| view.shown_at == Some(revision));
     let id = ElementId::Name(SharedString::from(format!(
         "session-conflict-{}",
         session.map_or_else(String::new, |id| id.to_string())
@@ -717,12 +749,37 @@ pub(super) fn conflict(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Any
         .size_full()
         .gap(S)
         .children(super::banner::take_note_warning(root, cx))
-        .child(kit::target(
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(kit::DraftComparison::new(id, draft, disk)),
-            "Session note comparison",
-        ))
+        .children(shown.then(|| {
+            kit::target(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(kit::DraftComparison::new(id, draft, disk)),
+                "Session note comparison",
+            )
+        }))
+        .children(shown.then(kit::rule))
+        .child(
+            kit::flex_row()
+                .gap(S)
+                .items_center()
+                .child(kit::label("Local draft", 0))
+                .child(
+                    kit::Button::quiet(
+                        "session-draft-compare",
+                        if shown {
+                            "Hide comparison"
+                        } else {
+                            "Compare changes"
+                        },
+                    )
+                    .on_click(kit::clicked(cx, move |root| {
+                        if let Some(view) = &mut root.pages.sessions.note.comparison {
+                            view.shown_at = (!shown).then_some(revision);
+                        }
+                    })),
+                ),
+        )
+        .child(div().flex_1().min_h_0().child(editor))
         .into_any_element()
 }
