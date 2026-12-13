@@ -1,5 +1,5 @@
-//! Number visits in order, including the open place. A bit per visit records
-//! whether it should still be reachable, independent of the trail's storage.
+//! Seed the trail directly with numbered visits, leaving a gap for the open place.
+//! The model marks each reachable visit. Those below `split` are behind the reader.
 include!("../src/history.rs");
 
 #[kani::proof]
@@ -11,7 +11,11 @@ fn navigation_preserves_both_sides_of_the_open_place() {
     let mut steps = vec![0, 1, 2, 3, 4];
     steps.remove(open);
     steps.truncate(n);
-    let mut trail = if n == 0 { Trail::default() } else { Trail { steps, at: open } };
+    let mut trail = if n == 0 {
+        Trail::default()
+    } else {
+        Trail { steps, at: open }
+    };
     let mut split = open;
     let mut visible = [true; 5];
     visible[open] = false;
@@ -28,6 +32,7 @@ fn navigation_preserves_both_sides_of_the_open_place() {
             let mut limit: usize = kani::any();
             trail.retain(|p| keep[*p]);
             trail.keep_last(limit);
+            // Take the newest surviving visits first.
             for p in (0..=n).rev() {
                 visible[p] &= keep[p] && limit > 0;
                 limit -= usize::from(visible[p]);
@@ -41,6 +46,7 @@ fn navigation_preserves_both_sides_of_the_open_place() {
             };
             let found: bool = kani::any();
             if let Some(p) = target {
+                // The target leaves history whether it opens or has disappeared.
                 visible[p] = false;
                 split = p;
                 visible[open] = found && here.is_some();

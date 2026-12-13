@@ -1,12 +1,11 @@
-/// Back and Forward through what a reader opened. Library and Lookup each keep their own
-/// trail.
+/// A direction through the places a reader opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     Back,
     Forward,
 }
 
-/// One reader's history: the places Back and Forward go to, oldest first. The open entry
+/// Library and Lookup each keep their own trail, oldest place first. The open entry
 /// is not in it. It sits between `steps[at - 1]`, where Back goes, and `steps[at]`, where
 /// Forward goes. A step swaps the open entry with the one it goes to.
 #[derive(Debug)]
