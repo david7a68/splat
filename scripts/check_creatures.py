@@ -151,6 +151,7 @@ def check(
     with tempfile.TemporaryDirectory() as empty:
         for attempt in range(2):
             partial = verdict.with_suffix(".part")
+            partial.unlink(missing_ok=True)
             result = subprocess.run(
                 [
                     "codex",
@@ -177,8 +178,9 @@ def check(
                 check=False,
             )
             try:
+                result.check_returncode()
                 json.loads(partial.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            except (OSError, ValueError, subprocess.CalledProcessError):
                 if attempt == 0:
                     time.sleep(10)
                     continue
