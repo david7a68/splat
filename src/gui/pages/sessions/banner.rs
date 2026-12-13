@@ -1,26 +1,49 @@
 //! The session banner (`Sessions::banner`): what cannot wait, on every page. The shell places it
-//! above the page; it holds the recording alerts first, then another session's live recording,
-//! the notices that arrived by themselves, and the note's warning with its choices. At most a
-//! third of the window; it scrolls past that.
+//! below the page. The comparison, when visible, takes the note's warning and its choices.
+//! Recording alerts and other notices stay here. At most a third of the window, then it scrolls.
 use crate::design::outcome::plain::ChoiceForm as Kind;
-use crate::gui::{SplatRoot, kit, theme};
+use crate::gui::{SplatRoot, icons, kit, theme};
 use crate::sessions::page::gpui_facade::{BannerAct, BannerChoice, BannerMessage};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::*,
 };
+use splat_content_ui::note_editor::history::BodyRevision;
+use std::time::{Duration, Instant};
 use theme::{M, S, Type, XS, colors};
 
-pub(super) fn render(
+const COPIED_FOR: Duration = Duration::from_secs(2);
+
+/// Prepare once per frame. The note can draw in either pane, or neither.
+pub(crate) fn prepare(root: &mut SplatRoot) {
+    root.pages.sessions.banner = root
+        .app
+        .sessions
+        .gv_banner(&root.app.processing, root.app.encounters.has_run());
+}
+
+pub(super) fn take_note_warning(
+    root: &mut SplatRoot,
+    cx: &mut Context<SplatRoot>,
+) -> Vec<AnyElement> {
+    let Some(banner) = &mut root.pages.sessions.banner else {
+        return Vec::new();
+    };
+    banner
+        .messages
+        .drain(std::mem::take(&mut banner.note))
+        .enumerate()
+        .map(|(at, warning)| message(at, warning, root.pages.sessions.copied_draft, cx))
+        .collect()
+}
+
+/// The warnings left after the panes drew, below every page.
+pub(crate) fn render(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
-    let run_open = root.app.encounters.has_run();
-    let banner = root
-        .app
-        .sessions
-        .gv_banner(&root.app.processing, run_open)?;
+    let banner = root.pages.sessions.banner.take()?;
     let c = colors();
     let other = banner.other.map(|other| {
         kit::flex_row()
@@ -42,7 +65,7 @@ pub(super) fn render(
         .messages
         .into_iter()
         .enumerate()
-        .map(|(at, message)| self::message(at, message, cx))
+        .map(|(at, message)| self::message(at, message, root.pages.sessions.copied_draft, cx))
         .collect::<Vec<_>>();
     if other.is_none() && messages.is_empty() {
         return None;
@@ -70,7 +93,12 @@ pub(super) fn render(
     )
 }
 
-fn message(at: usize, message: BannerMessage, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn message(
+    at: usize,
+    message: BannerMessage,
+    copied: Option<(BodyRevision, Instant)>,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let BannerMessage {
         tone: words_tone,
         words,
@@ -94,15 +122,30 @@ fn message(at: usize, message: BannerMessage, cx: &mut Context<SplatRoot>) -> An
                 shown = shown.after(kit::help(why.clone()));
             }
         }
+        let copy_icon = match &act {
+            BannerAct::CopyDraft(revision) => {
+                let just_copied = copied
+                    .is_some_and(|(owner, at)| owner == *revision && at.elapsed() < COPIED_FOR);
+                Some(if just_copied { icons::OK } else { icons::COPY })
+            }
+            _ => None,
+        };
         let id = ElementId::Name(SharedString::from(format!("banner-{at}-{label}")));
         let click = cx.listener(move |root, _, _, cx| {
-            press(root, act.clone());
+            let app = &mut root.app;
+            if let Some(note) =
+                app.sessions
+                    .gv_banner_act(act.clone(), &root.ctx, &app.processing, &app.timeline)
+            {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(note.words.to_string()));
+                root.pages.sessions.copied_draft = Some((note.revision, Instant::now()));
+                root.ctx.request_repaint_after(COPIED_FOR);
+            }
             cx.notify();
         });
         match kind {
             Kind::Dismiss => {
-                dismiss =
-                    Some(kit::IconButton::new(id, crate::gui::icons::CLOSE, label).on_click(click));
+                dismiss = Some(kit::IconButton::new(id, icons::CLOSE, label).on_click(click));
             }
             Kind::Lose => {
                 shown = shown.destructive(
@@ -116,6 +159,7 @@ fn message(at: usize, message: BannerMessage, cx: &mut Context<SplatRoot>) -> An
                 let button = kit::Button::primary_when(kind == Kind::Primary, id, label);
                 shown = shown.action(
                     button
+                        .when_some(copy_icon, |button, icon| button.icon(icon))
                         .density(theme::Density::Read)
                         .blocked(blocked)
                         .on_click(click),
@@ -142,13 +186,6 @@ fn message(at: usize, message: BannerMessage, cx: &mut Context<SplatRoot>) -> An
         .child(words)
         .children(dismiss)
         .into_any_element()
-}
-
-fn press(root: &mut SplatRoot, act: BannerAct) {
-    let ctx = root.ctx.clone();
-    let app = &mut root.app;
-    app.sessions
-        .gv_banner_act(act, &ctx, &app.processing, &app.timeline);
 }
 
 use kit::WithTooltip as _;

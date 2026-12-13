@@ -254,8 +254,9 @@ fn merge_hits(entries: &[(usize, bool)], written: &[(usize, bool)]) -> Vec<Hit> 
 #[derive(Clone, Debug, PartialEq)]
 enum Source {
     Entry,
-    /// A plain note. It has no file identity of its own.
-    Note(Role),
+    /// A plain note. Session front matter names the session in other notes, so its hash
+    /// is part of the identity a single-file update must preserve.
+    Note(Role, Option<u64>),
     /// A heading in a plain note: the note, and the heading's words.
     Heading(Uuid, String),
 }
@@ -573,7 +574,7 @@ thread_local! {
     static PLACES_WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// A hash of a file's whole text, for comparing a file with the one the index read.
+/// A hash for comparing text with what the index read.
 pub(crate) fn text_hash(text: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -687,7 +688,7 @@ pub struct ContentIndex {
     world: Arc<Vec<usize>>,
     mentions: imbl::HashMap<Uuid, Vec<Mention>>,
     /// The targets' names and keys the mentions were found by, kept so that a changed note's
-    /// mentions are found again from its own text (`world_note_changed`).
+    /// mentions are found again from its own text (`replace_mentions`).
     mention_matcher: Arc<MentionMatcher>,
     /// What each world entry is part of: each group's name as written, and the group when
     /// found.
@@ -912,11 +913,11 @@ impl Item {
     /// Lookup's search finds it. What the DM wrote in a session has its own results, from the
     /// session page (`search_written`).
     fn searched(&self) -> bool {
-        !matches!(self.source, Source::Note(Role::Session | Role::Transcript))
+        !matches!(self.note_role(), Some(Role::Session | Role::Transcript))
     }
 
     pub fn is_note(&self) -> bool {
-        matches!(self.source, Source::Note(_))
+        matches!(self.source, Source::Note(..))
     }
 
     /// A heading of a note, which Lookup finds as its own item: not a file.
@@ -935,7 +936,7 @@ impl Item {
     }
 
     pub fn is_world_note(&self) -> bool {
-        self.source == Source::Note(Role::World)
+        self.note_role() == Some(Role::World)
     }
 
     pub fn is_private(&self) -> bool {
@@ -949,7 +950,7 @@ impl Item {
     /// What a plain note is for. Nothing, for an entry or a heading.
     pub fn note_role(&self) -> Option<Role> {
         match self.source {
-            Source::Note(role) => Some(role),
+            Source::Note(role, _) => Some(role),
             _ => None,
         }
     }
@@ -1218,7 +1219,7 @@ fn link_texts(item: &Item, add: &mut dyn FnMut(&str)) {
 /// What the index does with one changed campaign file (`ContentIndex::follow_step`).
 enum FollowStep {
     /// The file's note, made again by the load's own functions (`entry_item`, `note_items`),
-    /// and the errors the file now gives: every table follows it (`world_note_changed`).
+    /// and the errors the file now gives: every table follows it (`follow_files`).
     Patch {
         at: usize,
         item: Box<Item>,
@@ -1471,7 +1472,7 @@ fn note_items(
         entry,
         subtitle.to_owned(),
         lower_body.to_lowercase(),
-        Source::Note(note.role),
+        Source::Note(note.role, note.session_front),
     );
     main.lines = lines;
     main.properties = note.properties;
@@ -1513,6 +1514,13 @@ pub enum WikiLink {
     Link { destination: String, words: String },
 }
 
+impl WikiLink {
+    /// Read the same target before and after the campaign index arrives.
+    pub fn target(raw: &str) -> String {
+        raw.trim_end_matches('\\').trim().replace(['<', '>'], "")
+    }
+}
+
 /// Add `position` to a list of positions that are added in order, once: compares with the last
 /// one only, so a name that many notes share costs one compare per note, never a walk.
 fn push_once(positions: &mut Vec<usize>, position: usize) {
@@ -1533,6 +1541,22 @@ pub enum RelativeLink {
     Missing(String, String),
     /// No note at that path: the path is read as a name, as a `[[link]]` is.
     Name(String, String),
+}
+
+impl RelativeLink {
+    /// The note and heading to follow, or the path to mark as missing. An
+    /// explicit sibling that does not exist must never become a name search.
+    pub fn target(self, index: &ContentIndex) -> Result<String, String> {
+        match self {
+            Self::Note(at, section) => {
+                let path = index.items[at].entry.path.as_str();
+                let path = path.strip_suffix(".md").unwrap_or(path);
+                Ok(format!("{path}{section}"))
+            }
+            Self::Missing(path, section) => Err(format!("{path}{section}")),
+            Self::Name(path, section) => Ok(format!("{path}{section}")),
+        }
+    }
 }
 
 impl ContentIndex {
@@ -2020,10 +2044,10 @@ impl ContentIndex {
             let item = &items[at];
             if item.searched() {
                 note_words(item, add);
-            } else if matches!(item.source, Source::Note(Role::Session)) {
+            } else if item.note_role() == Some(Role::Session) {
                 // A session note by its name, for the link picker (`search_best`); Lookup's
-                // search leaves it out (`searched`) and finds past play its own way. A patch
-                // never reaches it: a note in the sessions folder is a full load (`follow_step`).
+                // search leaves it out (`searched`) and finds past play its own way.
+                // A session body edit keeps that name (`follow_step`).
                 add(&item.lower);
             }
         });
@@ -2157,13 +2181,18 @@ impl ContentIndex {
                     if item.in_world() {
                         next.world_note_changed(at, *item, errors);
                         changed.push(at);
+                    } else if item.note_role() == Some(Role::Session) {
+                        next.replace_mentions(at, *item);
                     } else {
                         Arc::make_mut(&mut next.bodies).change(at, Some(&item.entry));
                         next.items[at] = Arc::new(*item);
                     }
                     // Only the file read here gets a new stamp: another file that changed
                     // keeps its old one, so the next files check still follows it.
-                    next.files_seen.read(file, stamp);
+                    // External session folders have their own scan, outside `walk_stamps`.
+                    if std::path::Path::new(path).is_relative() {
+                        next.files_seen.read(file, stamp);
+                    }
                 }
                 reload => {
                     if let FollowStep::ReloadNote { at, item, .. } = reload
@@ -2341,7 +2370,31 @@ impl ContentIndex {
         let Some(root) = root else {
             return FullLoad("the owner changed");
         };
-        let Ok(file) = crate::library::note_path(root, path) else {
+        let Some(&at) = self.locations.get(&(owner, path.to_owned())) else {
+            return FullLoad("a file the index has no note for");
+        };
+        let old = &self.items[at];
+        let sessions = self
+            .timeline_folder
+            .clone()
+            .unwrap_or_else(|| root.join(crate::session_notes::DEFAULT_FOLDER));
+        // An external session is indexed by absolute path. Check each component relative
+        // to its registered folder, just as for notes inside the campaign.
+        let session = old.note_role() == Some(Role::Session);
+        let external = session && std::path::Path::new(path).is_absolute();
+        let (folder, relative) = if external {
+            let Some(relative) = std::path::Path::new(path)
+                .strip_prefix(&sessions)
+                .ok()
+                .and_then(|p| p.to_str())
+            else {
+                return FullLoad("the session folder changed");
+            };
+            (&sessions, relative)
+        } else {
+            (root, path)
+        };
+        let Ok(file) = crate::library::note_path(folder, relative) else {
             return FullLoad("the file is no longer inside its registered folder");
         };
         // A nested package or two registrations can put one file under two owners.
@@ -2350,25 +2403,18 @@ impl ContentIndex {
             .iter()
             .map(|c| &c.path)
             .chain(self.modules.iter().map(|m| &m.path))
+            .chain(external.then_some(&sessions))
             .filter(|folder| file.starts_with(folder))
             .nth(1)
             .is_some()
         {
             return FullLoad("the file belongs to more than one folder");
         }
-        let sessions = self
-            .timeline_folder
-            .clone()
-            .unwrap_or_else(|| root.join(crate::session_notes::DEFAULT_FOLDER));
-        if matches!(owner, OwnerKey::Campaign(_)) && file.starts_with(&sessions) {
-            return FullLoad("a note in the sessions folder");
+        if matches!(owner, OwnerKey::Campaign(_)) && file.starts_with(&sessions) && !session {
+            return FullLoad("another file in the sessions folder");
         }
-        let Some(&at) = self.locations.get(&(owner, path.to_owned())) else {
-            return FullLoad("a file the index has no note for");
-        };
-        let old = &self.items[at];
         if old.duplicate_identity
-            || (old.in_world()
+            || ((old.in_world() || session)
                 && (!self.duplicate_world.is_empty()
                     || !self.mention_matcher.shared_ids.is_empty()))
         {
@@ -2432,12 +2478,12 @@ impl ContentIndex {
                 }
                 (item, Vec::new())
             }
-            Source::Note(Role::World) if !splat_note => {
+            Source::Note(role @ (Role::World | Role::Session), _) if !splat_note => {
                 let Some(note) =
                     world::plain_note(root, &sessions, &file, Some(self), || Some(text))
-                        .filter(|note| note.role == Role::World && note.path == path)
+                        .filter(|note| note.role == role && note.path == path)
                 else {
-                    return FullLoad("the file is no longer a plain World note");
+                    return FullLoad("the plain note changed role or path");
                 };
                 let errors = note
                     .properties
@@ -2517,14 +2563,13 @@ impl ContentIndex {
     /// and their counts, its mentions and the histories they make, its link problems, its fault
     /// and its errors.
     fn world_note_changed(&mut self, at: usize, item: Item, errors: Vec<String>) {
-        let old = Arc::clone(&self.items[at]);
         #[allow(
             clippy::expect_used,
-            reason = "follow_step patches only a World note, which is in `world`"
+            reason = "follow_files calls this only for a World note, which is in `world`"
         )]
         let doc = self.world.binary_search(&at).expect("a World note");
         // The words a search and the World list find it by.
-        if old.searched() {
+        if self.items[at].searched() {
             self.words.replace(at, |add| note_words(&item, add));
         }
         self.world_words.replace(doc, |add| world_words(&item, add));
@@ -2546,43 +2591,10 @@ impl ContentIndex {
             self.world_choices = Arc::new(self.world_counts.choices());
             self.world_facets[doc] = facets;
         }
-        // Its mentions of other notes: what its old text made, out; what its new text makes, in.
-        let matcher = Arc::clone(&self.mention_matcher);
-        let before = matcher.of_source(at, &old, &mut HashMap::new());
-        let after = matcher.of_source(at, &item, &mut HashMap::new());
-        let outgoing: Vec<_> = after
-            .iter()
-            .map(|(target, _)| matcher.targets[*target])
-            .collect();
-        let targets: Vec<_> = before
-            .iter()
-            .map(|(target, _)| matcher.targets[*target])
-            .chain(outgoing.iter().copied())
-            .collect();
-        let id_of = |target: usize| self.items[matcher.targets[target]].entry.id;
-        let mut named: Vec<Uuid> = targets.iter().map(|&at| self.items[at].entry.id).collect();
-        named.sort_unstable();
-        named.dedup();
-        for id in &named {
-            if let Some(list) = self.mentions.get_mut(id) {
-                list.retain(|mention| mention.source != at);
-                if list.is_empty() {
-                    self.mentions.remove(id);
-                }
-            }
-        }
-        for (target, mentions) in after {
-            let list = self.mentions.entry(id_of(target)).or_default();
-            let place = list.partition_point(|mention| mention.source < at);
-            list.splice(place..place, mentions);
-        }
         // An event's date stays (`follow_step`), so the histories it is in are those of each
         // note it names or named.
         let event = world::when(&item.entry).is_some();
-        self.items[at] = Arc::new(item);
-        let mut checks = std::mem::take(&mut self.world_checks);
-        Arc::make_mut(&mut checks).changed(self, at, &targets, &outgoing);
-        self.world_checks = checks;
+        let named = self.replace_mentions(at, item);
         let mut stories = std::mem::take(&mut self.stories);
         stories.changed(self, at);
         self.stories = stories;
@@ -2622,6 +2634,45 @@ impl ContentIndex {
             faults.changed(at, self);
             let _ = self.note_faults.set(faults);
         }
+    }
+
+    /// Replace a World or session note together with its outgoing mentions. Even a change
+    /// to one word can move the lines or change the excerpt shown on another note.
+    fn replace_mentions(&mut self, at: usize, item: Item) -> Vec<Uuid> {
+        let matcher = Arc::clone(&self.mention_matcher);
+        let before = matcher.of_source(at, &self.items[at], &mut HashMap::new());
+        let after = matcher.of_source(at, &item, &mut HashMap::new());
+        let outgoing: Vec<_> = after
+            .iter()
+            .map(|(target, _)| matcher.targets[*target])
+            .collect();
+        let targets: Vec<_> = before
+            .iter()
+            .map(|(target, _)| matcher.targets[*target])
+            .chain(outgoing.iter().copied())
+            .collect();
+        let id_of = |target: usize| self.items[matcher.targets[target]].entry.id;
+        let mut named: Vec<Uuid> = targets.iter().map(|&at| self.items[at].entry.id).collect();
+        named.sort_unstable();
+        named.dedup();
+        for id in &named {
+            if let Some(list) = self.mentions.get_mut(id) {
+                list.retain(|mention| mention.source != at);
+                if list.is_empty() {
+                    self.mentions.remove(id);
+                }
+            }
+        }
+        for (target, mentions) in after {
+            let list = self.mentions.entry(id_of(target)).or_default();
+            let place = list.partition_point(|mention| mention.source < at);
+            list.splice(place..place, mentions);
+        }
+        self.items[at] = Arc::new(item);
+        let mut checks = std::mem::take(&mut self.world_checks);
+        Arc::make_mut(&mut checks).changed(self, at, &targets, &outgoing);
+        self.world_checks = checks;
+        named
     }
 
     /// Whether an item has the name `query` (trimmed, in lower case; `exact_names`).
@@ -3371,7 +3422,7 @@ impl ContentIndex {
                 found => WikiLink::Words(world::image_words(&found, target, str::to_owned)),
             };
         }
-        let target = target.replace(['<', '>'], "");
+        let target = WikiLink::target(target);
         let resolved = self.resolve_link(&target, from);
         let prefix = if matches!(resolved, Go::Missing(_)) {
             MISSING_LINK
@@ -3999,7 +4050,7 @@ impl ContentIndex {
     pub fn search_best(&self, query: &str, best: usize) -> (Vec<usize>, usize) {
         let typed = Typed::new(query);
         let mut found = self.rank(&typed, query, self.candidates(&typed), |item| {
-            item.searched() || matches!(item.source, Source::Note(Role::Session))
+            item.searched() || item.note_role() == Some(Role::Session)
         });
         let total = found.len();
         if found.len() > best {
@@ -4221,6 +4272,23 @@ pub enum Host {
     Arranged,
 }
 
+enum WaitingFor {
+    Id(Uuid),
+    Search,
+    Link(card::PendingLink, LinkVisit),
+}
+
+/// Back from a sibling Lookup tab belongs to the entry this press opened.
+/// When the press precedes the first read, the same visit gets its id later.
+#[derive(Clone, Default)]
+pub struct LinkVisit(Arc<std::sync::OnceLock<Uuid>>);
+
+impl LinkVisit {
+    pub fn id(&self) -> Option<Uuid> {
+        self.0.get().copied()
+    }
+}
+
 #[derive(Default)]
 pub struct Lookup {
     /// The side panel is open: the DM opened Lookup beside the page. While Lookup is drawn in a
@@ -4257,7 +4325,7 @@ pub struct Lookup {
     trail: Trail<Shown>,
     /// What is on screen is the best match of the words being typed (`show_typed`).
     typed_shown: bool,
-    waiting_for: Option<Uuid>,
+    waiting_for: Option<WaitingFor>,
     focus_search: SearchFocus,
     results_open: bool,
     /// `Show all` lists every match in place. New words return to five.
@@ -4418,6 +4486,11 @@ impl FilesSeen {
 }
 
 impl Lookup {
+    /// Until the next index lands, Recent play still shows the last snapshot.
+    pub fn updating_index(&self) -> bool {
+        self.pending.is_some() || self.next != Changed::Nothing
+    }
+
     /// Routing can request another read after this frame's poll. A test must also wait
     /// for that read and for the file check requested when the window gets focus.
     #[cfg(any(test, feature = "test-support"))]
@@ -4512,18 +4585,14 @@ impl Lookup {
                             self.current = identity.and_then(|id| index.position(id));
                             // A link's choice names places in the old index.
                             self.reader.drop_choice();
-                            // A read started before New or Save may finish just as the
-                            // new read is queued. Only the latter can open the new file.
-                            if !matches!(self.next, Changed::Everything)
-                                && let Some(id) = self.waiting_for.take()
-                            {
-                                self.current = index.position(id);
-                                self.generated_shown = false;
-                                self.transition(Transition::View);
-                            }
                             self.index = Some(Arc::new(index));
                             self.matches = None;
                             self.error = None;
+                            // A read started before New or Save may finish just as the
+                            // new read is queued. Only the latter can open the new file.
+                            if !matches!(self.next, Changed::Everything) {
+                                self.finish_waiting();
+                            }
                         }
                         Err(error) => self.error = Some(error),
                     }
@@ -4595,6 +4664,17 @@ impl Lookup {
     pub fn current_id(&self) -> Option<Uuid> {
         let index = self.index.as_ref()?;
         Some(index.items.get(self.current?)?.entry.id)
+    }
+
+    pub fn link_visit(&self) -> LinkVisit {
+        if let Some(WaitingFor::Link(_, visit)) = &self.waiting_for {
+            return visit.clone();
+        }
+        let visit = LinkVisit::default();
+        if let Some(id) = self.current_id() {
+            let _ = visit.0.set(id);
+        }
+        visit
     }
 
     /// Is the panel open with old words, or none? The shell then passes them in.
@@ -4682,6 +4762,7 @@ impl Lookup {
     }
 
     pub fn toggle(&mut self) {
+        self.cancel_pending_navigation();
         self.written_stale = true;
         self.open = !self.open;
         // Lookup opens on what it showed last, also on Trackers, whose keys are its own.
@@ -4731,6 +4812,7 @@ impl Lookup {
     /// Lookup's one transition out of a view or a campaign: it ends what the old one held for
     /// the card (`HeldNpc`): its Undos for another view, a Discard's Undo of another campaign.
     fn transition(&mut self, to: Transition) {
+        self.cancel_pending_navigation();
         self.tracker_focus = None;
         match to {
             Transition::View => self.held.card_closed(),
@@ -4761,6 +4843,7 @@ impl Lookup {
     }
 
     pub fn close(&mut self) {
+        self.cancel_pending_navigation();
         self.open = false;
     }
 
@@ -4857,28 +4940,73 @@ impl Lookup {
 
     /// Open one entry from a link somewhere else in the app.
     pub fn open_note_link(&mut self, target: &str, from: Option<&NoteFile>, ctx: &StateContext) {
-        if let Some(index) = &self.index {
-            let to = index.note_link(target, from);
-            self.open_destination(&to);
-        }
+        let to = card::Destination::from_note(self.index.as_deref(), target, from);
+        self.open_destination(&to);
         ctx.request_repaint();
+    }
+
+    fn cancel_pending_navigation(&mut self) {
+        if matches!(
+            self.waiting_for,
+            Some(WaitingFor::Link(..) | WaitingFor::Search)
+        ) {
+            self.waiting_for = None;
+        }
+    }
+
+    fn finish_waiting(&mut self) {
+        match self.waiting_for.take() {
+            Some(WaitingFor::Id(id)) => {
+                self.current = self.index.as_ref().and_then(|index| index.position(id));
+                self.generated_shown = false;
+                self.transition(Transition::View);
+            }
+            Some(WaitingFor::Search) if self.drawn() => self.show_query_matches(),
+            Some(WaitingFor::Link(link, visit)) if self.drawn() => {
+                self.follow_pending(&link, visit);
+            }
+            _ => {}
+        }
+    }
+
+    fn follow_pending(&mut self, link: &card::PendingLink, visit: LinkVisit) {
+        if let Some(index) = &self.index {
+            let to = link.resolve(index);
+            if let card::Destination::Nothing { words } = &to {
+                // Show suggestions without opening a loose match or moving
+                // the keyboard away from the note.
+                self.show_query_without_opening(words);
+                self.results_open = true;
+            } else if self.open_destination(&to)
+                && let Some(id) = to.object()
+            {
+                let _ = visit.0.set(id);
+            }
+        } else {
+            self.show();
+            self.leave_trackers();
+            self.query.clear();
+            self.results_open = false;
+            self.waiting_for = Some(WaitingFor::Link(link.clone(), visit));
+        }
     }
 
     /// Open where a link goes (`card::Destination`, the value its card shows): its object, the
     /// choice between several, or a Timeline event. Whether it went anywhere.
     pub fn open_destination(&mut self, to: &card::Destination) -> bool {
-        let Some(index) = self.index.clone() else {
-            return false;
-        };
         match to {
+            card::Destination::Pending(link) => self.follow_pending(link, LinkVisit::default()),
             card::Destination::Object { id, path, heading } => {
-                let Some(at) = index.place(*id, path) else {
+                let Some(at) = self.index.as_ref().and_then(|index| index.place(*id, path)) else {
                     return false;
                 };
                 self.reader.show_heading(heading.clone());
                 self.open_position(at);
             }
             card::Destination::Several { ids, words } => {
+                let Some(index) = &self.index else {
+                    return false;
+                };
                 let positions: Vec<usize> =
                     ids.iter().filter_map(|&id| index.position(id)).collect();
                 self.show();
@@ -4933,7 +5061,7 @@ impl Lookup {
         self.query.clear();
         match self.index.as_ref().and_then(|index| index.position(id)) {
             Some(position) => self.navigate(position),
-            None => self.waiting_for = Some(id),
+            None => self.waiting_for = Some(WaitingFor::Id(id)),
         }
     }
 
@@ -4946,7 +5074,7 @@ impl Lookup {
             .and_then(|index| index.position(id).map(|at| &index.items[at]))
         {
             let name = item.entry.name.clone();
-            self.name_entry_on_screen(&name);
+            self.show_query_without_opening(&name);
             self.results_open = false;
         }
     }
@@ -4978,7 +5106,7 @@ impl Lookup {
                     .as_ref()
                     .map_or(Changed::Everything, |index| index.changed_note(id));
                 self.files_written(changed);
-                self.waiting_for = Some(id);
+                self.waiting_for = Some(WaitingFor::Id(id));
             }
         }
     }
@@ -5107,6 +5235,7 @@ impl Lookup {
 
     /// Show `landing` in the reader, with no step on the trail.
     fn land(&mut self, landing: Landing) {
+        self.cancel_pending_navigation();
         // Back or another explicit choice wins over a pending search.
         if let Some(job) = &mut self.query.pending {
             job.open_best = false;
@@ -6305,7 +6434,17 @@ mod tests {
             Uuid::new_v4()
         );
         let harbour = |front: &str, body: &str| format!("---\n{front}---\n# Harbour\n\n{body}");
+        let session_id = Uuid::new_v4();
+        let session = |title: &str, words: &str| {
+            format!(
+                "---\nsession_id: {session_id}\nsession_title: {title}\nsession_date: 2026-01-01\nsession_number: 1\n---\n\n## What happened\n\n{words}\n"
+            )
+        };
         let (_dir, campaign) = campaign_with(&[
+            (
+                "Sessions/Session 1.md",
+                &session("Crossing", "[[Rook]] left at dusk."),
+            ),
             (
                 "Locations/Old Mill.md",
                 &mill_file("The smugglers hide crates. See [[Ferry]].\n"),
@@ -6430,6 +6569,30 @@ mod tests {
         let patch = true;
         let load = false;
         for (what, path, text, follows) in [
+            (
+                "a session's words",
+                "Sessions/Session 1.md",
+                session("Crossing", "[[Rook]] left at dawn."),
+                patch,
+            ),
+            (
+                "a session's mentions and tasks",
+                "Sessions/Session 1.md",
+                session("Crossing", "- [ ] Find [[Lost Pier]]."),
+                patch,
+            ),
+            (
+                "a session's restored words",
+                "Sessions/Session 1.md",
+                session("Crossing", "[[Rook]] left at dusk."),
+                patch,
+            ),
+            (
+                "a session's title",
+                "Sessions/Session 1.md",
+                session("Departure", "[[Rook]] left at dusk."),
+                load,
+            ),
             (
                 "body words",
                 "Locations/Old Mill.md",
@@ -6748,7 +6911,11 @@ mod tests {
         let mut campaigns = Campaigns::at(settings.path().join("settings.json"));
         campaigns.open_for_test(&campaign);
         let ctx = StateContext::new();
-        let mut lookup = Lookup::default();
+        let loading = || Lookup {
+            campaign: Some(campaign.clone()),
+            ..Lookup::default()
+        };
+        let mut lookup = loading();
         let settle = |lookup: &mut Lookup| {
             lookup.poll(&ctx, &campaigns);
             while lookup.wait_for_load() {
@@ -6756,7 +6923,68 @@ mod tests {
             }
             assert_eq!(lookup.next, Changed::Nothing, "nothing is left to take in");
         };
+        // Hold the first read until after the link press. Only the latest
+        // request should open, and a search or closing the panel cancels it.
+        let link = card::Destination::of_link(None, "Place 1");
+        assert_eq!(
+            card::Destination::of_link(None, "Timeline#^dawn|the oath"),
+            card::Destination::Timeline("dawn".into()),
+            "an event does not wait for the index"
+        );
+        assert!(
+            lookup.open_destination(&link),
+            "a link can open before the first read"
+        );
+        assert!(lookup.drawn());
+        let superseded = lookup.link_visit();
+        lookup.open_note_link("Place 2", None, &ctx);
+        let visit = lookup.link_visit();
         settle(&mut lookup);
+        assert_eq!(
+            lookup.current_id(),
+            Some(ids[2]),
+            "open the last requested link"
+        );
+        assert_eq!(visit.id(), Some(ids[2]), "Back follows the resolved link");
+        assert_eq!(superseded.id(), None);
+        let mut sibling = loading();
+        crate::markdown_view::send_relative_link(
+            &ctx,
+            "./Place%204.md".into(),
+            Some(NoteFile::new(ids[0], &path(0))),
+        );
+        sibling.open_destination(&crate::markdown_view::take_destination(&ctx).unwrap());
+        settle(&mut sibling);
+        assert_eq!(
+            sibling.current_id(),
+            Some(ids[4]),
+            "resolve a sibling after loading"
+        );
+        let mut missing = loading();
+        missing.open_note_link("Place", None, &ctx);
+        settle(&mut missing);
+        assert_eq!(
+            missing.take_focus_search(),
+            SearchFocus::Keep,
+            "keep typing in the note"
+        );
+        assert_eq!(missing.current_id(), None, "never open a loose match");
+        assert_eq!(missing.query(), "Place");
+        for close in [false, true] {
+            let mut other = loading();
+            other.open_destination(&link);
+            if close {
+                other.close();
+            } else {
+                other.set_query("Place 3");
+            }
+            settle(&mut other);
+            assert_ne!(other.current_id(), Some(ids[1]), "cancel the pending link");
+            assert_eq!(other.drawn(), !close);
+            if !close {
+                assert_eq!(other.current_id(), Some(ids[3]), "show the new search");
+            }
+        }
         // The read in flight has finished reading, and its result is held until the test lets
         // it land: a write after this is certain to be newer than what the read holds.
         let hold = |lookup: &mut Lookup| {
@@ -7959,7 +8187,7 @@ mod tests {
             section: presentation::Section::World,
             builtin: None,
             from_sheet: false,
-            source: Source::Note(Role::World),
+            source: Source::Note(Role::World, None),
             duplicate_identity: false,
             lower_body,
             lines: Vec::new(),
@@ -9436,7 +9664,7 @@ mod tests {
         for number in 0..4 {
             let name = format!("Session {number}");
             let mut session = note_item(&name, &body(&mut seed, 4));
-            session.source = Source::Note(Role::Session);
+            session.source = Source::Note(Role::Session, None);
             session.lines = world::lines::lines(&session.entry.body, &name, &HashMap::new());
             items.push(session);
         }
@@ -9462,7 +9690,7 @@ mod tests {
             .map(|at| world_item(&format!("Inn {at}/Inn.md"), "Inn", &[], "A room.\n"))
             .collect();
         let mut session = note_item("Session 1", &"Inn [[Inn]] ".repeat(100));
-        session.source = Source::Note(Role::Session);
+        session.source = Source::Note(Role::Session, None);
         session.lines = world::lines::lines(&session.entry.body, "Session 1", &HashMap::new());
         items.push(session);
         let index = index_of(items);

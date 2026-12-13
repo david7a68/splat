@@ -294,7 +294,7 @@ pub enum SessionAct {
     UndoMarker,
     /// `Dismiss` of `Recording saved: …` (`RecordingSaved`).
     DismissSaved,
-    /// `Undo reload` or `Undo discard` of the draft's dropped words.
+    /// Undo the choice that dropped either the draft or the file's words.
     UndoDrop,
     /// `Undo delete` of a deleted template.
     UndoDeleteTemplate,
@@ -915,6 +915,13 @@ struct WaitingWords {
     words: String,
 }
 
+/// Ctrl+J follows the current note. Create places the caret only in the
+/// draft just created. A load or an edit ends that request.
+enum NoteLine {
+    Play,
+    Created(splat_content_ui::note_editor::history::BodyRevision),
+}
+
 /// A session note's link as a Log line names it, `[[Session 1]]`, from its link text.
 fn log_link(link: &str) -> String {
     format!("[[{link}]]")
@@ -1019,8 +1026,6 @@ pub struct Sessions {
     tab: Tab,
     /// The list of sessions stands beside this one, and it already gives the date.
     list_beside: bool,
-    /// The note shows as a reader. A new or current session opens for writing.
-    reading_note: bool,
     /// The event open in place in the plan.
     open_event: Option<String>,
     reveal_event: bool,
@@ -1148,6 +1153,9 @@ pub struct Sessions {
     delete_ask: Option<DeleteAsk>,
     /// The words a draft's warning dropped, as their result (`Undo reload`, `Undo discard`).
     dropped: design::Results<kept::DraftFile, kept::Dropped>,
+    /// A saved overwrite stays with its file across switches to another note or template.
+    overwrites:
+        std::collections::HashMap<PathBuf, design::Results<kept::DraftFile, kept::Overwritten>>,
     recordings: Vec<Recording>,
     live: Option<Live>,
     confirm_record: bool,
@@ -1181,7 +1189,7 @@ pub struct Sessions {
     /// them: the only source of what a job may replace.
     confirm_again: Option<processing::Replace>,
     pub notes_open: bool,
-    focus_notes: bool,
+    focus_notes: Option<NoteLine>,
     /// Back to the note, with its caret where it was.
     refocus_note: bool,
     focus_form_title: bool,
@@ -1214,10 +1222,9 @@ pub struct Sessions {
     note_had_focus: bool,
     /// A place the plan wrote to (a rewards block's last line, in characters) for the note's
     /// editor to show once: the session it was written in and the draft's revision after the
-    /// write. Any later change of the note (typing, an Undo, a fresh line) or an explicit request
+    /// write. Any later change of the note (typing, an Undo) or an explicit request
     /// for the keyboard ends it, so it never moves the DM's typing (`gv_take_caret_to_show`).
     caret_to_show: Option<(Uuid, splat_content_ui::note_editor::history::Place)>,
-    note_scroll_to_top: bool,
     /// The last look at the disk (`CHECK_DISK_EVERY`).
     last_check: Option<DiskLook>,
     /// When the folder was last scanned (`SCAN_EVERY`), on the frame clock.
@@ -1280,7 +1287,7 @@ pub struct Sessions {
     pub wants_continue: Option<PathBuf>,
     /// An entry to open in Lookup by its id: a planned fight's encounter.
     pub wants_lookup_id: Option<Uuid>,
-    /// Where a note link in Read goes, as the reader of its words found it: opens in Lookup.
+    /// Where a link in an embedded note goes when opened in Lookup.
     pub wants_destination: Option<crate::lookup::card::Destination>,
     /// A scene's NPC or creature, by its ID, to start a fight that nobody planned with.
     pub wants_start_fight: Option<crate::world::StartFight>,
@@ -1315,7 +1322,7 @@ impl Fault for PageFault {
 
 use splat_content_ui::session_notes::notice_sentence;
 
-/// The words a draft dropped (reloaded from disk, or discarded) and their Undo, in the footer
+/// The words a conflict or discard choice dropped and their Undo, in the footer
 /// of the pane that holds the draft: the result its store keeps (M0437), with the store's order,
 /// taken at the act, and its ticket. The Undo names the draft's note or template (`name`,
 /// M0438, M0440).
@@ -1324,12 +1331,25 @@ fn add_dropped<'f>(
     messages: &mut Messages<'f, SessionAct>,
     draft: &Draft,
     name: &str,
-    dropped: &design::Results<kept::DraftFile, kept::Dropped>,
+    sessions: &Sessions,
 ) {
     if draft.dropped.is_none() {
+        if let Some(shown) = sessions
+            .overwrites
+            .get(&draft.path)
+            .and_then(|results| results.newest_first(&draft.path).next())
+            .filter(|shown| shown.value().revision == draft.revision())
+        {
+            messages.kept(shown.outcome(frame, |_| {
+                KeptOutcome::Notice(
+                    Notice::new(crate::sentence!("Replaced the file with your draft.")),
+                    UndoStep::of(Verb::Overwrite, name).pressed_as(SessionAct::UndoDrop),
+                )
+            }));
+        }
         return;
     }
-    let Some(shown) = dropped.get(&kept::DraftFile {
+    let Some(shown) = sessions.dropped.get(&kept::DraftFile {
         path: draft.path.clone(),
     }) else {
         return;
@@ -1338,7 +1358,7 @@ fn add_dropped<'f>(
         if dropped.reloaded {
             KeptOutcome::Notice(
                 Notice::new(crate::sentence!(
-                    "Reloaded from disk. Your previous draft is kept until you edit or the file changes again."
+                    "Reloaded from disk. Undo before you edit, open another note or change the file."
                 )),
                 UndoStep::of(Verb::Reload, name).pressed_as(SessionAct::UndoDrop),
             )
@@ -1356,9 +1376,9 @@ fn add_dropped<'f>(
 fn keep_dropped(
     dropped: &mut design::Results<kept::DraftFile, kept::Dropped>,
     draft: &Draft,
-    act: Option<DraftAct>,
+    act: DraftAct,
 ) {
-    if matches!(act, Some(DraftAct::Reload | DraftAct::Discard))
+    if matches!(act, DraftAct::Reload | DraftAct::Discard)
         && let Some(words) = &draft.dropped
     {
         dropped.record(kept::Dropped {
@@ -1472,16 +1492,8 @@ impl RecordingStatus {
     }
 }
 
-fn words_to_read(body: &str, book: &Book) -> String {
-    words_to_read_spliced(body, book).0
-}
-
-/// `words_to_read`, with what its two steps replaced, in order (`spliced::Splices`).
-fn words_to_read_spliced(body: &str, book: &Book) -> (String, [super::spliced::Splices; 2]) {
-    let _ = book;
-    let (linked, links) = crate::world::with_links_recorded(body, &Default::default());
-    let (read, sections) = super::without_empty_sections_spliced(&linked);
-    (read, [super::spliced::Splices::of(links), sections])
+fn words_to_read(body: &str) -> String {
+    super::without_empty_sections(&crate::world::with_links(body, &Default::default()))
 }
 
 #[cfg(test)]
@@ -1560,12 +1572,6 @@ fn written_prose(body: &str, found: &super::Headings) -> Option<String> {
     prose(words_in(body, found, section.words))
 }
 
-/// What the Last time line reads of the last session: the prose under its `What happened`,
-/// then its processed recap, the one source that carry-over reads too. When neither holds
-/// words, the note's first written line, so the line still shows last week's words: also a
-/// line before any section. `body` comes without the note's own title and date
-/// (`without_own_heading`); the line is never a heading, a line in a code block, the recap of
-/// the session before, or the plan: no section under either heading, however many there are.
 /// The recap's list of what the DM already recorded in `session`: each event in it, a fight
 /// that went on in it too, one per line.
 fn recorded_events(book: &Book, session: Uuid) -> Vec<String> {
@@ -1589,7 +1595,30 @@ fn recording_context(label: &str, body: &str, events: &[String]) -> String {
     )
 }
 
+/// Only the Last time excerpt drops inline Markdown. Carry over still gets the original prose.
 fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {
+    use pulldown_cmark::{Event, TagEnd};
+
+    let words = recap_prose(body, processed)?;
+    let mut shown = String::new();
+    for (event, _) in splat::content::note_events(&words) {
+        match event {
+            Event::Text(text) | Event::Code(text) => shown.push_str(&text),
+            Event::SoftBreak | Event::HardBreak | Event::End(TagEnd::Paragraph | TagEnd::Item)
+                if !shown.ends_with('\n') =>
+            {
+                shown.push('\n')
+            }
+            _ => {}
+        }
+    }
+    let shown = shown.trim();
+    (!shown.is_empty()).then(|| shown.to_owned())
+}
+
+/// Prefer What happened, then the processed recap, then the first line of prose
+/// outside the previous recap and the plan. The caller removes the title and date.
+fn recap_prose(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {
     // Only words that may be shown to players: never the DM's secrets.
     let shared = super::shareable_words(body);
     let body = shared.as_ref();
@@ -1624,11 +1653,11 @@ fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Opti
                 return None;
             };
             let line = super::task_parts(line.trim()).map_or(line, |(_, words)| words);
-            prose([line.trim_start_matches(['-', '*', '+', ' '])])
+            prose([line])
         })
 }
 
-/// Keep plan links in the file, but do not repeat fights, groups and scenes in Read. `scenes`
+/// Keep plan links in the file, but show the plan only once beside the note. `scenes`
 /// are the scenes' whole lines, as the plan model found them.
 #[cfg(test)]
 pub(super) fn compact_plan_for_reading(
@@ -1638,29 +1667,29 @@ pub(super) fn compact_plan_for_reading(
     scenes: &[&str],
     beside: bool,
 ) -> String {
-    compact_plan(body, &plan::targets(fights, groups), scenes, beside).0
+    let mut text = body.to_owned();
+    if let Some((range, summary)) = compact_plan(
+        body,
+        &super::headings(body),
+        &plan::targets(fights, groups),
+        scenes,
+        beside,
+    ) {
+        text.replace_range(range, summary.as_deref().unwrap_or_default());
+    }
+    text
 }
 
-/// The same, with the range of the summary it put in place of the plan's words (none beside
-/// the plan, or when the plan stays as it is): Read takes the summary from there. And the part
-/// of `body` it replaced, with the length it became (`spliced::Splices`).
-pub(super) fn compact_plan(
+/// The exact source range replaced by the plan summary in the note. When
+/// the plan sits beside the note, omit the heading and rows together.
+fn compact_plan(
     body: &str,
+    headings: &super::Headings,
     targets: &plan::Targets,
     scenes: &[&str],
     beside: bool,
-) -> (
-    String,
-    Option<std::ops::Range<usize>>,
-    super::spliced::Splices,
-) {
-    // The plan's heading and words, from one call: what is cut or replaced below is what was
-    // read here.
-    let headings = super::headings(body);
-    let Some(found) = headings.section(body, super::PLAN) else {
-        return (body.to_owned(), None, Default::default());
-    };
-    let plan = body[found.words.clone()].trim();
+) -> Option<(std::ops::Range<usize>, Option<String>)> {
+    let found = headings.section(body, super::PLAN)?;
     // The plan's blocks (`Headings::blocks`): a heading or a code block in it is the DM's own,
     // so the plan stays as it is.
     let mut own = false;
@@ -1679,10 +1708,11 @@ pub(super) fn compact_plan(
         .collect();
     let mut fight_count = 0;
     let mut group_rows = std::collections::HashSet::new();
+    let scene_lines: std::collections::HashSet<_> = scenes.iter().copied().collect();
     let only_planned_links = !own
         && !lines.is_empty()
         && lines.iter().all(|line| {
-            if scenes.contains(&line.trim_end()) {
+            if scene_lines.contains(line.trim_end()) {
                 return true;
             }
             let Some(link) = line
@@ -1709,7 +1739,7 @@ pub(super) fn compact_plan(
             true
         });
     if !only_planned_links {
-        return (body.to_owned(), None, Default::default());
+        return None;
     }
     let group_count = group_rows.len();
     let counts = [
@@ -1722,35 +1752,24 @@ pub(super) fn compact_plan(
     .map(|(count, one, many)| design::count(count, one, many))
     .collect::<Vec<_>>();
     let words = format!("{}, in the plan", splat_campaign::and_list(&counts));
-    // The plan's words without the blanks around them.
-    let under = &body[found.words.clone()];
-    let start = found.words.start + under.len() - under.trim_start().len();
-    let end = start + plan.len();
-    let mut reading = body.to_owned();
-    if beside {
-        reading.replace_range(found.heading.start..end, "");
-        let cut = super::spliced::Splices::of([(found.heading.start..end, 0)]);
-        return (reading, None, cut);
-    }
-    reading.replace_range(start..end, &words);
-    let cut = super::spliced::Splices::of([(start..end, words.len())]);
-    (reading, Some(start..start + words.len()), cut)
+    Some(if beside {
+        (found.heading.start..found.words.end, None)
+    } else {
+        (found.words, Some(words))
+    })
 }
 
 /// Whether `body` has written words (`Headings::blocks`): a code block, or a line of words that
 /// is not blank and not a lone list mark or rule. A heading is not.
-fn has_written_text(body: &str) -> bool {
-    let found = super::headings(body);
-    found
-        .blocks(body, 0..body.len())
-        .any(|block| match block.kind {
-            super::Kind::Words(line) => {
-                let line = line.trim();
-                !line.is_empty() && !matches!(line, "-" | "*" | "---")
-            }
-            super::Kind::Code { .. } => true,
-            super::Kind::Heading => false,
-        })
+fn has_written_text(body: &str, found: &super::Headings, range: std::ops::Range<usize>) -> bool {
+    found.blocks(body, range).any(|block| match block.kind {
+        super::Kind::Words(line) => {
+            let line = line.trim();
+            !line.is_empty() && !matches!(line, "-" | "*" | "---")
+        }
+        super::Kind::Code { .. } => true,
+        super::Kind::Heading => false,
+    })
 }
 
 /// A session that is not tonight's: the session being played is dated before today, or the open
@@ -1818,24 +1837,50 @@ pub enum DraftAct {
     Save,
 }
 
-/// What a press of the draft's warning does (both UIs).
-fn apply_draft_act(draft: &mut Draft, act: &DraftAct) {
-    match act {
-        // A file changed again since the banner showed it writes nothing: the banner stays,
-        // with the new words to compare.
-        // A failed Overwrite leaves the conflict with the bytes the file holds now.
-        DraftAct::Overwrite => {
-            draft.overwrite();
+impl Sessions {
+    /// The note and template share the conflict choices and their results.
+    fn apply_draft_act(&mut self, template: bool, revision: u64, act: DraftAct) {
+        let Some(draft) = (if template {
+            self.template_draft.as_mut()
+        } else {
+            self.draft.as_mut()
+        }) else {
+            return;
+        };
+        // A choice belongs to the draft the DM saw, even if a different one is open now.
+        if draft.revision() != revision {
+            return;
         }
-        DraftAct::Reload => {
-            if draft.reload_keeping_undo().is_err() {
-                draft.gone();
+        match act {
+            DraftAct::Overwrite => {
+                if draft.state.is_conflict()
+                    && draft.overwrite()
+                    && let Some(write) = draft.last_write().and_then(super::WriteUndo::of)
+                    && write.written() != write.replaced()
+                {
+                    self.overwrites
+                        .entry(draft.path.clone())
+                        .or_default()
+                        .record(kept::Overwritten {
+                            file: kept::DraftFile {
+                                path: draft.path.clone(),
+                            },
+                            write,
+                            revision: draft.revision(),
+                        });
+                }
             }
+            DraftAct::Reload => {
+                if draft.reload_keeping_undo().is_err() {
+                    draft.gone();
+                }
+            }
+            DraftAct::SaveAgain => draft.save_again(),
+            DraftAct::SaveMoved => draft.save_moved(),
+            DraftAct::Discard => draft.discard(),
+            DraftAct::Save => draft.save(),
         }
-        DraftAct::SaveAgain => draft.save_again(),
-        DraftAct::SaveMoved => draft.save_moved(),
-        DraftAct::Discard => draft.discard(),
-        DraftAct::Save => draft.save(),
+        keep_dropped(&mut self.dropped, draft, act);
     }
 }
 
@@ -1967,8 +2012,8 @@ impl Sessions {
         self.campaign.as_ref().map(|campaign| campaign.path.clone())
     }
 
-    /// Only the open note and template can still hold dropped words. Closing a draft
-    /// releases its result just as editing it or using its Undo does.
+    /// Closing a draft releases a Reload or Discard result. A saved overwrite remains
+    /// with the file. Check only the open files, once per revision.
     fn end_dropped(&mut self) {
         self.dropped.end_unreachable(|result| {
             [self.draft.as_ref(), self.template_draft.as_ref()]
@@ -1976,6 +2021,26 @@ impl Sessions {
                 .flatten()
                 .any(|draft| draft.path == result.file.path && draft.dropped.is_some())
         });
+        for draft in [self.draft.as_ref(), self.template_draft.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            let Some(results) = self.overwrites.get_mut(&draft.path) else {
+                continue;
+            };
+            results.disk_changed(|result| {
+                if result.revision == draft.revision() {
+                    return true;
+                }
+                // A fresh read can be the same note reopened. Check the bytes once per read.
+                result.revision = draft.revision();
+                draft.state == DraftState::Clean
+                    && draft.file_text() == Some(result.write.written())
+            });
+            if results.is_empty() {
+                self.overwrites.remove(&draft.path);
+            }
+        }
     }
 
     /// A removed event's result and Undo belong to the event's session. An edit of that
@@ -2493,6 +2558,7 @@ impl Sessions {
         self.draft = None;
         self.template_draft = None;
         self.end_dropped();
+        self.overwrites.clear();
         self.selected = None;
         self.template = None;
         self.gv_cancel_new_template();
@@ -2635,7 +2701,7 @@ impl Sessions {
         if self.folder_read.scan(&folder, std::time::SystemTime::now()) {
             self.take_folder_read();
         }
-        // Read's prepared words and the Last time recap follow the folder at every scan: a
+        // The note previews and the Last time recap follow the folder at every scan: a
         // note's words can change outside Splat with its row the same.
         self.last_time = None;
         self.carries.scanned();
@@ -2660,7 +2726,7 @@ impl Sessions {
         self.timeline_links = None;
         let notes = self.folder_read.notes().to_vec();
         // A new, renamed or removed note: the campaign's content holds session notes too,
-        // so Lookup and Read's links find it. A new number or title too: Lookup and World
+        // so Lookup and the note's links find it. A new number or title too: Lookup and World
         // name a session by its label (round 28 FC8).
         let place = |notes: &[Note]| -> Vec<(Uuid, PathBuf, String)> {
             notes
@@ -2694,6 +2760,24 @@ impl Sessions {
                 EventTarget::Latest
             });
         }
+    }
+
+    /// A changed list can change link targets across the campaign. Otherwise only the files
+    /// with new bytes need to update Lookup's mentions and Recent play.
+    pub fn take_index_change(&mut self) -> crate::lookup::Changed {
+        use crate::lookup::Changed;
+        let files = self.folder_read.take_changed_notes();
+        if std::mem::take(&mut self.wants_index_refresh) {
+            return Changed::Everything;
+        }
+        let mut changed = Changed::Nothing;
+        if let Some(campaign) = &self.campaign {
+            for file in files {
+                let path = crate::world::indexed_path(&campaign.path, &file);
+                changed.add(Changed::note(campaign.id, &path));
+            }
+        }
+        changed
     }
 
     /// Splat's own save of the open note, by whichever act or timer made it: the folder's read
@@ -2870,7 +2954,6 @@ impl Sessions {
         }
         self.selected = session;
         self.caret_to_show = None;
-        self.note_scroll_to_top = true;
         self.draft = session
             .and_then(|id| self.notes.iter().find(|note| note.id == id))
             .and_then(|note| self.rewards.open(note).ok())
@@ -2878,7 +2961,6 @@ impl Sessions {
         self.reading = None;
         self.open_event = None;
         self.fight = None;
-        self.reading_note = session != self.current();
         if self.notice().is_some_and(|notice| notice.session.is_none()) {
             self.end_notice();
         }
@@ -4685,13 +4767,7 @@ impl Sessions {
             } else {
                 self.note_name()
             };
-            add_dropped(
-                frame,
-                &mut messages,
-                draft,
-                &name.unwrap_or_default(),
-                &self.dropped,
-            );
+            add_dropped(frame, &mut messages, draft, &name.unwrap_or_default(), self);
         }
         if template {
             for shown in self.deleted_templates.newest_first(&self.page().root) {
@@ -4715,31 +4791,59 @@ impl Sessions {
 
     /// A press in a draft's footer: the Undo of its dropped words, or of a template's delete.
     pub fn gv_draft_press(&mut self, press: Press<SessionAct>, template: bool) {
+        let Some(ticket) = press.ticket else {
+            return;
+        };
         match press.id {
-            SessionAct::UndoDrop => {
-                let draft = if template {
-                    self.template_draft.as_mut()
-                } else {
-                    self.draft.as_mut()
-                };
-                if let (Some(draft), Some(ticket)) = (draft, press.ticket) {
-                    self.dropped
-                        .undo_by(ticket, |result| {
-                            if draft.path != result.file.path {
-                                return Err(());
-                            }
-                            draft.undo_dropped();
-                            Ok(())
-                        })
-                        .ok();
-                }
-            }
-            SessionAct::UndoDeleteTemplate => {
-                if let Some(ticket) = press.ticket {
-                    self.undo_delete_template(ticket);
-                }
-            }
+            SessionAct::UndoDrop => self.undo_draft_choice(template, ticket),
+            SessionAct::UndoDeleteTemplate => self.undo_delete_template(ticket),
             _ => {}
+        }
+    }
+
+    fn undo_draft_choice(&mut self, template: bool, ticket: design::results::Ticket) {
+        let Some(draft) = (if template {
+            self.template_draft.as_mut()
+        } else {
+            self.draft.as_mut()
+        }) else {
+            return;
+        };
+        if draft.dropped.is_some() {
+            self.dropped
+                .undo_by(ticket, |result| {
+                    if draft.path != result.file.path {
+                        return Err(());
+                    }
+                    draft.undo_dropped();
+                    Ok(())
+                })
+                .ok();
+            return;
+        }
+        let Some(results) = self.overwrites.get_mut(&draft.path) else {
+            return;
+        };
+        let error = match results.undo_by(ticket, |result| {
+            draft
+                .undo_overwrite(&result.write)
+                .map_err(super::write_refusal)
+        }) {
+            Ok((_, wrote)) => {
+                self.overwrites.remove(&draft.path);
+                wrote.unsynced().map(str::to_owned)
+            }
+            Err(ByTicket::Failed(None)) => {
+                self.overwrites.remove(&draft.path);
+                Some(super::NOTE_CHANGED.to_owned())
+            }
+            Err(ByTicket::Failed(Some(error))) => Some(error),
+            Err(ByTicket::Gone) => return,
+        };
+        if template {
+            self.template_error = error;
+        } else if let Some(error) = error {
+            self.say(Tone::Error, error, self.selected);
         }
     }
 
@@ -4813,8 +4917,12 @@ impl Sessions {
                 }
                 self.write_in_note();
                 if form.editing.is_none() {
-                    // Focus the draft without inserting a heading into a custom template.
-                    self.refocus_note = true;
+                    if self.selected == Some(id) {
+                        self.focus_notes = self
+                            .draft
+                            .as_ref()
+                            .map(|draft| NoteLine::Created(draft.body.revision()));
+                    }
                     if let Some(campaign) = &self.campaign {
                         self.last_template
                             .insert(campaign.id, form.template.clone());
@@ -5013,7 +5121,7 @@ impl Sessions {
     }
 
     pub fn fresh_focus_in_panel(&mut self) {
-        self.focus_notes = self.notes_open;
+        self.focus_notes = self.notes_open.then_some(NoteLine::Play);
     }
 
     /// A button took the keyboard. It goes back to the panel, or to the page's editor if
@@ -5071,10 +5179,7 @@ impl Sessions {
     }
 
     pub fn return_focus_to_note(&mut self) {
-        let in_page_editor = self.on_page
-            && !self.reading_note
-            && self.tab != Tab::Recordings
-            && self.note_had_focus;
+        let in_page_editor = self.on_page && self.tab != Tab::Recordings && self.note_had_focus;
         self.refocus_note = self.notes_open || in_page_editor;
     }
 
@@ -5102,7 +5207,7 @@ impl Sessions {
                 self.wants_sessions_page = true;
                 return;
             }
-            self.focus_notes = true;
+            self.focus_notes = Some(NoteLine::Play);
             if on_this_page {
                 self.view = View::Notes;
                 self.write_in_note();
@@ -5132,7 +5237,7 @@ impl Sessions {
         let mut messages = Messages::new();
         if let Some(draft) = &self.draft {
             let name = self.note_name().unwrap_or_default();
-            add_dropped(frame, &mut messages, draft, &name, &self.dropped);
+            add_dropped(frame, &mut messages, draft, &name, self);
         }
         if let Some(words) = dated {
             messages.outcome(
@@ -5161,25 +5266,10 @@ impl Sessions {
         }
     }
 
-    fn note_body(&self) -> String {
-        let Some(draft) = &self.draft else {
-            return String::new();
-        };
-        let note = self
-            .selected
-            .and_then(|id| self.notes.iter().find(|note| note.id == id));
-        note.map_or_else(
-            || draft.body.as_str().to_owned(),
-            |note| without_own_heading(&draft.body, note),
-        )
-    }
-
     /// Show the note, ready for words.
     fn write_in_note(&mut self) {
         self.tab = Tab::Note;
-        self.reading_note = false;
         self.caret_to_show = None;
-        self.note_scroll_to_top = true;
     }
 
     /// A run closed, so what was read of any fight may be out of date.
@@ -5339,8 +5429,7 @@ impl Sessions {
                     title: note.label(),
                     detail: format!("Session note · {}", note.date),
                     // Search shows found lines as they read: a travel check's mark is no word.
-                    text: words_to_read(&crate::timeline::checks::without_marks(&body), book)
-                        .into(),
+                    text: words_to_read(&crate::timeline::checks::without_marks(body)).into(),
                     place: WrittenIn::Session(note.id),
                 })
             })
@@ -5397,7 +5486,7 @@ impl Sessions {
                 };
                 let source = self.carry_source(note, plan, book);
                 let what_happened =
-                    recap_preview(&without_own_heading(body, note), || match &source {
+                    recap_preview(without_own_heading(body, note), || match &source {
                         Some(Ok(source)) if source.id == note.id => {
                             source.processed().map(str::to_owned)
                         }
@@ -5503,7 +5592,7 @@ impl Sessions {
         let dismiss = || Choice::new(MessageChoice::Dismiss(Lost::Nothing), SessionAct::Dismiss);
         if let Some(draft) = &self.draft {
             let name = self.note_name().unwrap_or_default();
-            add_dropped(frame, &mut messages, draft, &name, &self.dropped);
+            add_dropped(frame, &mut messages, draft, &name, self);
         }
         if let Some((tone, words)) = self
             .notice()
@@ -5555,7 +5644,7 @@ impl Sessions {
         }
         self.kept_lines(frame, book, &mut messages);
         let today = self.today();
-        let writing = self.tab != Tab::Recordings && !self.reading_note;
+        let writing = self.tab != Tab::Recordings;
         if writing
             && !self.confirm_record
             && self.gv_list_playing() == self.selected
@@ -6943,7 +7032,7 @@ mod tests {
             draft.body.own(|body| body.push_str(" and edited"));
             draft.edited();
             draft.reload_keeping_undo().unwrap();
-            keep_dropped(&mut sessions.dropped, &draft, Some(DraftAct::Reload));
+            keep_dropped(&mut sessions.dropped, &draft, DraftAct::Reload);
             let shown = sessions.dropped.get(&kept::DraftFile { path }).unwrap();
             (
                 draft,
@@ -6975,10 +7064,94 @@ mod tests {
         );
         sessions.gv_draft_press(undo(ticket), true);
         assert_eq!(
-            sessions.template_draft.unwrap().body.as_str(),
+            sessions.template_draft.as_ref().unwrap().body.as_str(),
             "Saved and edited"
         );
         assert!(sessions.dropped.is_empty());
+
+        // Overwrite A. Writing in B and coming back must leave A's Undo available.
+        let a = dir.path().join("A.md");
+        let b = dir.path().join("B.md");
+        let outside = "Outside\r\n";
+        fs::write(&a, "First outside edit").unwrap();
+        sessions.flush();
+        let first = sessions.template_draft.as_ref().unwrap().revision();
+        fs::write(&a, outside).unwrap();
+        sessions.apply_draft_act(true, first, DraftAct::Overwrite);
+        sessions.apply_draft_act(true, first, DraftAct::Overwrite);
+        assert_eq!(
+            fs::read_to_string(&a).unwrap(),
+            outside,
+            "An old press cannot approve a new comparison"
+        );
+        let revision = sessions.template_draft.as_ref().unwrap().revision();
+        sessions.apply_draft_act(true, revision, DraftAct::Overwrite);
+        assert_eq!(fs::read_to_string(&a).unwrap(), "Saved and edited");
+        let ticket = |sessions: &Sessions| {
+            sessions.overwrites[&a]
+                .newest_first(&a)
+                .next()
+                .unwrap()
+                .ticket_for_caller_test()
+        };
+        let stale = ticket(&sessions);
+        let restore = ticket(&sessions);
+        sessions.template_draft = Some(Draft::without_id(&b).unwrap());
+        sessions.end_dropped();
+        let other = sessions.template_draft.as_mut().unwrap();
+        other.body.own(|body| body.push_str(" B"));
+        other.edited();
+        sessions.apply_draft_act(true, revision, DraftAct::Reload);
+        sessions.flush();
+        sessions.gv_draft_press(undo(stale), true);
+        assert_eq!(fs::read_to_string(&a).unwrap(), "Saved and edited");
+        sessions.template_draft = Some(Draft::without_id(&a).unwrap());
+        sessions.end_dropped();
+        sessions.gv_draft_press(undo(restore), true);
+        sessions.flush();
+        assert_eq!(
+            fs::read_to_string(&a).unwrap(),
+            outside,
+            "Undo overwrite restores the exact outside file"
+        );
+        assert_eq!(fs::read_to_string(&b).unwrap(), "Saved B");
+        let restored = sessions.template_draft.as_ref().unwrap();
+        assert_eq!(restored.body.as_str(), "Saved and edited");
+        assert_eq!(restored.disk(), Some(outside));
+        assert!(sessions.overwrites.is_empty());
+
+        // The rename succeeded, but the file system could not confirm the folder.
+        // The warning and the action's Undo are both needed.
+        let revision = restored.revision();
+        splat_campaign::file_batch::fail_folder_sync(true);
+        sessions.apply_draft_act(true, revision, DraftAct::Overwrite);
+        splat_campaign::file_batch::fail_folder_sync(false);
+        sessions.end_dropped();
+        assert!(matches!(
+            sessions.template_draft.as_ref().unwrap().state,
+            DraftState::Failed(_)
+        ));
+        assert_eq!(fs::read_to_string(&a).unwrap(), "Saved and edited");
+        assert!(
+            sessions.overwrites.contains_key(&a),
+            "A folder sync error keeps Undo overwrite"
+        );
+        let restore = ticket(&sessions);
+        sessions.gv_draft_press(undo(restore), true);
+        assert_eq!(fs::read_to_string(&a).unwrap(), outside);
+
+        // A sync between the footer and its press must keep the new file.
+        let revision = sessions.template_draft.as_ref().unwrap().revision();
+        sessions.apply_draft_act(true, revision, DraftAct::Overwrite);
+        let stale = ticket(&sessions);
+        fs::write(&a, "New outside edit").unwrap();
+        sessions.gv_draft_press(undo(stale), true);
+        assert_eq!(fs::read_to_string(&a).unwrap(), "New outside edit");
+        assert_eq!(
+            sessions.template_error.as_deref(),
+            Some(super::super::NOTE_CHANGED)
+        );
+        assert!(sessions.overwrites.is_empty());
     }
 
     #[test]
@@ -7644,6 +7817,19 @@ mod tests {
             recap_preview("## What happened\n- [[Bridge]]\n", none),
             None
         );
+        let marked = "**The last boat** left [port](gate.md) with [[Mara Vale|Mara]] and a *key*.";
+        let expected = Some("The last boat left port with Mara and a key.");
+        assert_eq!(recap_preview(marked, none).as_deref(), expected);
+        assert_eq!(
+            recap_preview("", || Some(marked.to_owned())).as_deref(),
+            expected
+        );
+        let notes = format!("## What happened\n{marked}");
+        assert_eq!(recap_preview(&notes, none).as_deref(), expected);
+        assert_eq!(
+            written_prose(&notes, &crate::sessions::headings(&notes)),
+            Some(plain_links(marked))
+        );
         // A secret is the DM's: not the next session's `Last time`, not the outside service's.
         let secret = "## Secrets and clues\n\nThe miller hid the key.\n\n## What happened\n\n";
         assert_eq!(recap_preview(secret, none), None, "a secret is no recap");
@@ -7722,7 +7908,7 @@ mod tests {
         let template = "# Session 1: The Road\n\n2026-01-01, Emberfall\n\n## Recap of last time\n\nWe won.\n\n\
                         ## Plan for tonight\n\n- [ ] Meet [[Hobb]]\n\n## What happened\n\n## Open threads\n\n\
                         - [ ] The miller Hobb told the party about the toll.\n";
-        // The Last time line reads the note without its own title and date, as Read does.
+        // The Last time line reads the note without its own title and date, as the editor does.
         let note = Note {
             id: uuid::Uuid::nil(),
             number: 1,
@@ -7731,7 +7917,7 @@ mod tests {
             path: PathBuf::from("Session 1.md"),
             also: Vec::new(),
         };
-        let preview = |text: &str| recap_preview(&without_own_heading(text, &note), none);
+        let preview = |text: &str| recap_preview(without_own_heading(text, &note), none);
         assert_eq!(
             preview(template).as_deref(),
             Some("The miller Hobb told the party about the toll.")
@@ -7773,7 +7959,12 @@ mod tests {
         assert!(tab.contains("2 fights, in the plan"));
         assert!(!tab.contains("at left"));
         let empty = source.replace("We crossed the bridge.", "");
-        assert!(!has_written_text(&read_plan(&empty, &fights, &[], true)));
+        let read = read_plan(&empty, &fights, &[], true);
+        assert!(!has_written_text(
+            &read,
+            &super::super::headings(&read),
+            0..read.len()
+        ));
         let repeated = format!(
             "## Recap of last time\n\n- [[Bridge Ambush]]\n- [[Bridge Ambush]]\n\n{source}"
         );
@@ -7843,7 +8034,7 @@ mod tests {
         let id = book.add(Kind::LongRest, None);
         book.events_mut()[0].title = "Rest at the mill".into();
         let source = format!("A [[Bridge Ambush]] before [[Timeline#^{id}|Old name]].");
-        let rendered = words_to_read(&source, &book);
+        let rendered = words_to_read(&source);
         assert!(rendered.contains("[Bridge Ambush](<splat-note:Bridge Ambush>)"));
         assert!(rendered.contains(&format!("[Old name](<splat-note:Timeline#^{id}>)")));
     }
@@ -8262,10 +8453,11 @@ mod tests {
             made.contains("Changed outside"),
             "made from the folder's template: {made:?}"
         );
-        assert!(
-            sessions.gv_wants_focus() && !sessions.focus_notes,
-            "the draft gets focus without writing a line"
-        );
+        assert!(sessions.gv_wants_focus());
+        let line = sessions
+            .gv_take_focus()
+            .expect("the custom template's prose");
+        assert_eq!((line.at, line.before, line.then), (0, "", ""));
         assert_eq!(sessions.gv_tab(), 1, "a new session opens on the note");
         // The next New session starts at the template the last one used.
         sessions.gv_open_form();

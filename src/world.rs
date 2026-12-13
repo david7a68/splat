@@ -93,6 +93,8 @@ pub struct PlainNote {
     pub name: String,
     pub role: Role,
     pub body: String,
+    /// A change to a session's front matter can change the labels used by links in other notes.
+    pub(crate) session_front: Option<u64>,
     /// A World note's front matter, as Splat read it (`properties`). Other roles keep none.
     pub(crate) properties: Option<Arc<properties::Cached>>,
 }
@@ -394,6 +396,9 @@ pub(crate) fn plain_note(
         name,
         role,
         body: body.to_owned(),
+        session_front: front
+            .filter(|_| role == Role::Session)
+            .map(crate::lookup::text_hash),
         properties,
     })
 }
@@ -766,14 +771,6 @@ pub fn rename_links_with(
 /// Obsidian's links, written as links the Markdown reader understands.
 pub fn with_links(body: &str, images: &Images) -> String {
     with_named_links(body, images, &HashMap::new())
-}
-
-/// `with_links`, with the parts of `body` it replaced and the length each became.
-pub fn with_links_recorded(
-    body: &str,
-    images: &Images,
-) -> (String, Vec<(std::ops::Range<usize>, usize)>) {
-    with_named_links_recorded(body, images, &HashMap::new(), |_| NOTE_LINK)
 }
 
 /// The words a link with no words of its own shows: a session note's name as the Sessions page
@@ -7190,6 +7187,20 @@ mod tests {
                 .is_some_and(|words| words.ends_with("Kept."))
         );
         read_only(false);
+        // The file was replaced even when the folder sync failed. The draft shows
+        // the warning and the write still has an Undo.
+        texts.save_now(campaign.id, hob);
+        splat_campaign::file_batch::fail_folder_sync(true);
+        let saved = texts.overwrite(&campaign, hob);
+        splat_campaign::file_batch::fail_folder_sync(false);
+        let saved = saved.expect("World keeps Undo after a folder sync error");
+        assert!(matches!(
+            texts.view(&campaign, item, Place::World).unwrap().state,
+            TextState::Failed(_)
+        ));
+        assert!(fs::read_to_string(&path).unwrap().ends_with("Kept."));
+        saved.undo(&texts, &campaign).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), outside);
         // X5: separating a copy (World's repair and Encounters' alike call `new_identity` with
         // the app's one store) saves the note's unsaved words first, then writes the new identity.
         let reed = create_entry(&campaign, "Reed", &WorldType::NPC).unwrap();

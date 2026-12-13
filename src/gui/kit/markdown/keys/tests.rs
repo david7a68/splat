@@ -661,7 +661,7 @@ fn tab_nests_a_list_item_and_shift_tab_moves_it_out() {
         let revision = versions.snapshot(&words).revision;
         let closed = words.find("closed").unwrap();
         let proposal = guarded(Nest, &words, 6..6, false).expect("b nests");
-        versions.edit(&mut words, revision, proposal.edit.into_edit());
+        versions.edit(&mut words, revision, proposal.edit.into_edit(false));
         let snapshot = versions.snapshot(&words);
         let path = path(&snapshot, revision, None).expect("a path");
         let kept = path.iter().fold(closed..closed + 6, |held, (change, _)| {
@@ -832,6 +832,32 @@ fn strong_and_emphasis_toggle_around_the_words() {
         })
         .collect();
     assert!(faults.is_empty(), "{faults:#?}");
+
+    // Only an open cell gives the key permission to style these words.
+    // The last link gets its destination from outside the table.
+    let source = "| Post | Signal |\n| :--- | ---: |\n| café \\| [ford](gate.md) | [ferry] |\n\n[ferry]: ship.md";
+    let mut note = splat_content_ui::note_editor::NoteModel::new(source);
+    let table = note.table_at(0).unwrap();
+    let start = source.find("café").unwrap();
+    let check = |words: &str, proposal: &Proposal| accepts(words, proposal, None, None, &art, None);
+    assert!(note.open_cell(table.cell(1, 0), start));
+    note.set_selection(note.select(start..start + "café".len(), true));
+    note.markdown_key(Strong, check)
+        .expect("style the cell without changing its pipes or links");
+    assert_eq!(note.source(), source.replace("café", "**café**"));
+    assert_eq!(note.active_cell(), Some(table.cell(1, 0)));
+    note.markdown_key(Strong, check).expect("toggle off");
+    assert_eq!(note.source(), source);
+    for (column, protected) in [(0, "gate.md"), (1, "ferry"), (0, "ford](gate.md) | [ferry")] {
+        let at = source.find(protected).unwrap();
+        assert!(note.open_cell(table.cell(1, column), at));
+        note.set_selection(note.select(at..at + protected.len(), false));
+        assert!(
+            note.markdown_key(Emphasis, check).is_none(),
+            "{protected:?}"
+        );
+        assert_eq!(note.source(), source);
+    }
 }
 
 /// The key's guarded proposal on `words` and `selection`, applied: the words after, and the

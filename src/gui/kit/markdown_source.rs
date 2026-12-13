@@ -31,36 +31,51 @@ pub(crate) struct SourceStyle {
     pub(crate) rules: Vec<usize>,
 }
 
-/// Where each link that can be followed is in a text, markup included, and where it goes.
-pub(crate) fn links(text: &str) -> Vec<(Range<usize>, LinkTarget)> {
-    source_events(text)
-        .filter_map(|(event, range)| {
-            let Event::Start(Tag::Link {
-                link_type,
-                dest_url,
-                ..
-            }) = event
-            else {
-                return None;
-            };
-            let target = if matches!(link_type, LinkType::WikiLink { .. }) {
-                // What the link names, read as the Reader reads it.
-                let (_, _, note, _) = crate::world::each_link(&text[range.clone()]).pop()?;
-                LinkTarget::Note(note)
-            } else {
-                LinkTarget::from_destination(&dest_url)?
-            };
-            Some((range, target))
-        })
-        .collect()
+/// Keep relative paths as written until the press. The index may have
+/// arrived or the note may have moved since the input was styled.
+fn links(text: &str) -> impl Iterator<Item = (Range<usize>, LinkTarget)> {
+    source_events(text).filter_map(move |(event, range)| {
+        let Event::Start(Tag::Link {
+            link_type,
+            dest_url,
+            ..
+        }) = event
+        else {
+            return None;
+        };
+        let target = if matches!(link_type, LinkType::WikiLink { .. }) {
+            // What the link names, read as the Reader reads it.
+            let (_, _, note, _) = crate::world::each_link(&text[range.clone()]).pop()?;
+            LinkTarget::Note(note)
+        } else {
+            LinkTarget::from_destination(&dest_url).or_else(|| LinkTarget::relative(&dest_url))?
+        };
+        Some((range, target))
+    })
 }
 
-/// The link whose characters hold byte `at` of `text`.
-pub(crate) fn link_at(text: &str, at: usize) -> Option<LinkTarget> {
+/// A source input never rolls dice.
+pub(crate) fn link_ranges(text: &str) -> impl Iterator<Item = Range<usize>> {
     links(text)
-        .into_iter()
-        .find(|(range, _)| range.contains(&at))
-        .map(|(_, target)| target)
+        .filter_map(|(range, target)| (!matches!(target, LinkTarget::Roll(_))).then_some(range))
+}
+
+/// Resolve the pressed link as the Reader does, against its enclosing note.
+pub(crate) fn link_at(
+    text: &str,
+    at: usize,
+    from: Option<&crate::lookup::NoteFile>,
+    cx: &gpui::App,
+) -> Option<LinkTarget> {
+    let (_, link) = links(text).find(|(range, _)| range.contains(&at))?;
+    if let LinkTarget::Relative(path) = &link
+        && let Some(index) = super::markdown::link_index_of(cx)
+    {
+        let destination = super::markdown::relative_note(path, &index, from)?;
+        LinkTarget::from_destination(&destination)
+    } else {
+        Some(link)
+    }
 }
 
 /// The decorations of `text`: one for each stretch with a look of its own.
@@ -92,7 +107,7 @@ pub(crate) fn style_from(text: &str, start: usize) -> SourceStyle {
         .filter_map(|(range, look)| {
             let face = match look.role {
                 Role::Prose => None,
-                Role::Strong | Role::MinorHeading => Some(Type::ProseStrong),
+                Role::Strong | Role::StrongItalic | Role::MinorHeading => Some(Type::ProseStrong),
                 Role::Italic => Some(Type::ProseItalic),
                 Role::InlineCode | Role::CodeBlock => Some(Type::Mono),
                 Role::Title => Some(Type::Title),
@@ -109,9 +124,8 @@ pub(crate) fn style_from(text: &str, start: usize) -> SourceStyle {
                 color,
                 font_family: (face == Some(Type::Mono)).then(|| Type::Mono.family_name()),
                 font_weight: face.map(|face| face.weight()),
-                font_style: face
-                    .filter(|face| *face == Type::ProseItalic)
-                    .map(|face| face.style()),
+                font_style: matches!(look.role, Role::Italic | Role::StrongItalic)
+                    .then(|| Type::ProseItalic.style()),
                 background_color: (look.role == Role::InlineCode && !look.markup)
                     .then_some(c.hover),
                 strikethrough: (look.struck && !look.markup).then(|| StrikethroughStyle {
@@ -154,7 +168,7 @@ mod tests {
     #[test]
     fn source_marks_markup_words_and_section_rules() {
         let c = colors();
-        let text = "# Rook\n\n## Tonight\n\nThe **bold** and *slanted* words, `code`, ~~gone~~ and [[Hobb]].\n";
+        let text = "# Rook\n\n## Tonight\n\nThe **bold** and *slanted* words, ***both***, `code`, ~~gone~~ and [[Hobb]].\n";
         let style = style(text);
         assert_eq!(
             look_at(&style, text, "## ").color,
@@ -171,6 +185,9 @@ mod tests {
             look_at(&style, text, "slanted").font_style,
             Some(Type::ProseItalic.style())
         );
+        let both = look_at(&style, text, "both");
+        assert_eq!(both.font_weight, Some(Type::ProseStrong.weight()));
+        assert_eq!(both.font_style, Some(Type::ProseItalic.style()));
         assert_eq!(
             look_at(&style, text, "code").background_color,
             Some(c.hover)

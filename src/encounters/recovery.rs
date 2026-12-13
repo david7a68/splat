@@ -17,6 +17,10 @@ pub(super) fn words<S: Serializer>(text: &str, serializer: S) -> Result<S::Ok, S
     serializer.serialize_str(text)
 }
 
+pub(super) fn note<'de, D: Deserializer<'de>>(de: D) -> Result<NoteBody, D::Error> {
+    String::deserialize(de).map(|words| NoteBody::new(&words))
+}
+
 pub(super) fn document<'de, D: Deserializer<'de>>(de: D) -> Result<TextDraft, D::Error> {
     String::deserialize(de).map(TextDraft::new)
 }

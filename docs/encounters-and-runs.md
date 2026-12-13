@@ -26,6 +26,10 @@ opens a saved fight at its current turn. **Edit** opens the prepared encounter.
 5. Select **Save encounter**. This writes a Markdown template in the
    [encounter folder](#combat-folders), which defaults to `Encounters/`.
 
+**Read-aloud and notes** and **Group notes** use the [note editor](sessions-and-timeline.md#edit-notes-and-templates).
+Use **Ctrl+B** for bold, **Ctrl+I** for italics and `[[` to link a note.
+Each field has its own Undo history. Save the encounter or group to write the changes to its file.
+
 Use a roster row's **⋯** menu to move, duplicate or remove it. **Make it yours** copies a package creature into the campaign so you can change it; for a creature the campaign already owns, the menu says **Edit creature** and opens it in place.
 Open **Edit** to set a display name, stats, starting HP, temporary HP,
 conditions or a note for that participant. These changes stay with the roster

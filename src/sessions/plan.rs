@@ -7344,13 +7344,14 @@ mod tests {
             "a later write of the note ends the jump"
         );
         // An explicit request for the keyboard (Ctrl+J, Write) owns the caret: it ends a jump.
-        // (The note has its fresh line under What happened first, so the second request
-        // changes no words: only the request itself can end the jump.)
-        page.focus_notes = true;
+        // Neither request changes the note. The request itself ends the jump.
+        let revision = page.draft.as_ref().map(Draft::revision);
+        page.focus_notes = Some(super::super::NoteLine::Play);
         let _ = page.gv_take_focus();
+        assert_eq!(page.draft.as_ref().map(Draft::revision), revision);
         add_rewards(&mut page, &mut book, &a, bridge.id);
         let revision = page.draft.as_ref().map(Draft::revision);
-        page.focus_notes = true;
+        page.focus_notes = Some(super::super::NoteLine::Play);
         let _ = page.gv_take_focus();
         assert_eq!(
             page.draft.as_ref().map(Draft::revision),
@@ -7363,7 +7364,7 @@ mod tests {
             "the DM's request for the keyboard ends the jump"
         );
         // The jump is the page's note editor's: the Notes panel never takes it, and the panel
-        // coming back, the DM opening the notes, or Read and Write each end it.
+        // coming back, the DM opening the notes, or a source toggle each end it.
         let pending = |page: &mut Sessions| {
             page.caret_to_show = page
                 .draft
@@ -7391,7 +7392,7 @@ mod tests {
                 |page: &mut Sessions| page.toggle_notes(false),
                 "opening the Notes panel",
             ),
-            (Sessions::gv_toggle_reading, "Read or Write"),
+            (Sessions::gv_cancel_note_jump, "the source toggle"),
         ] {
             pending(&mut page);
             end(&mut page);

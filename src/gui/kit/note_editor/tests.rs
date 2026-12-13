@@ -136,7 +136,7 @@ impl TestLinks {
 }
 
 impl super::LinkSource for TestLinks {
-    fn check_host(&self, _: super::BodyRevision, _: &gpui::App) -> Result<(), String> {
+    fn check_host(&self, _: super::BodyRevision, _: &str, _: &gpui::App) -> Result<(), String> {
         Ok(())
     }
 
@@ -149,11 +149,16 @@ impl super::LinkSource for TestLinks {
     }
 
     fn find(&self, words: &str, best: usize) -> (Vec<usize>, usize) {
+        let typed = splat_content::matching::Typed::new(words);
         let found: Vec<usize> = (0..self.notes.len())
-            .filter(|&at| self.notes[at].1.to_lowercase().contains(words))
+            .filter(|&at| typed.name(&self.notes[at].1.to_lowercase()).is_some())
             .collect();
         let all = found.len();
         (found.into_iter().take(best).collect(), all)
+    }
+
+    fn lower_name(&self, at: usize) -> Option<String> {
+        Some(self.notes.get(at)?.1.to_lowercase())
     }
 
     fn row(&self, at: usize) -> Option<crate::gui::kit::PickerRow<super::NoteKey>> {
@@ -470,6 +475,14 @@ fn editor_shell(name: &str) -> Shell {
 
 fn show(shell: &mut Shell, words: &str) -> Pair {
     show_with_plain_type(shell, words, Type::Prose)
+}
+
+/// Compare the keys that move through the Markdown itself with a plain text area.
+fn show_source(shell: &mut Shell, words: &str) -> Pair {
+    let pair = show(shell, words);
+    shell.update(|_, window, cx| pair.note.toggle_source(window, cx));
+    assert!(shell.inspect(|cx| pair.note.is_source(cx)));
+    pair
 }
 
 /// A note-only walk or layout check never moves the keyboard into the plain editor.
@@ -842,7 +855,7 @@ impl Pair {
         );
     }
 
-    /// The open block's source, as the note editor's text area shows it.
+    /// The open block's source, including any marks the text area hides.
     fn open_text(&self, shell: &mut Shell) -> String {
         shell.inspect(|cx| {
             self.note
@@ -910,12 +923,213 @@ fn move_then_type(
     });
 }
 
-/// K1: with the caret in a block, that block's source is in the text area and every other
-/// block is drawn by the Reader; at rest nothing is open.
+/// Opening a paragraph leaves its words in place. The same selection can be edited
+/// in either view, and the draft always receives Markdown.
 #[test]
-fn the_block_with_the_caret_shows_its_source() {
+fn formatted_words_stay_in_place_while_editing() {
     let mut shell = Shell::new("gpui-note-editor-seat", Seed::Campaign);
-    let pair = show(&mut shell, NOTE);
+    let original = "See **Mara** and glow at [ford](gate.md).\n\nAfter.";
+    let pair = show(&mut shell, original);
+    let shown =
+        |shell: &mut Shell| shell.inspect(|cx| pair.note.input(cx).read(cx).value().to_string());
+    let middle = original.find("Mara").unwrap() + 2;
+    let start = shell.inspect(|cx| pair.note.drawn_point(middle, cx).unwrap());
+    let below = drawn(&mut shell, "After.").top();
+    let row = drawn(&mut shell, "See ");
+    shell.click_at(gpui::point(start.x + px(0.5), row.center().y));
+    assert_eq!(
+        shown(&mut shell),
+        "See Mara and glow at ford.",
+        "the active paragraph keeps its formatting"
+    );
+    assert_eq!(pair.note_selection(&mut shell), middle..middle);
+    let caret = shell.inspect(|cx| pair.note.caret_bounds(cx).unwrap());
+    assert!(
+        (caret.left() - start.x).abs() <= px(1.),
+        "the clicked word moved"
+    );
+    assert_eq!(drawn(&mut shell, "After.").top(), below);
+    assert_eq!(pair.changes.get(), 0);
+    shell.inspect(|cx| {
+        let input = pair.note.input(cx);
+        let styles = input.read(cx).decorations();
+        assert!(
+            styles
+                .iter()
+                .any(|d| d.range == (4..8)
+                    && d.style.font_weight == Some(Type::ProseStrong.weight())),
+            "Mara stays bold"
+        );
+    });
+    shell.press("shift-right");
+    assert_eq!(pair.note_selection(&mut shell), middle..middle + 1);
+    shell.type_text("y");
+    let typed = original.replace("Mara", "Maya");
+    assert_eq!(*pair.note_words.borrow(), typed);
+    assert_eq!(shown(&mut shell), "See Maya and glow at ford.");
+    shell.press("ctrl-z");
+    assert_eq!(pair.note_text(&mut shell), original);
+    shell.press("ctrl-shift-z");
+    assert_eq!(pair.note_text(&mut shell), typed);
+
+    let label = typed.find("ford").unwrap();
+    shell.update(|_, window, cx| {
+        pair.note
+            .select_with_direction(label..label + 4, true, window, cx);
+    });
+    let before = (typed.clone(), label..label + 4, true);
+    let changes = pair.changes.get();
+    shell.press("ctrl-e");
+    assert_eq!(shown(&mut shell), typed.lines().next().unwrap());
+    assert_eq!(pair.state(&mut shell, Which::Note), before);
+    shell.press("ctrl-e");
+    assert_eq!(shown(&mut shell), "See Maya and glow at ford.");
+    assert_eq!(pair.state(&mut shell, Which::Note), before);
+    assert_eq!(pair.changes.get(), changes, "changing view is not an edit");
+    shell.update(|_, window, cx| pair.note.compose("わ", window, cx));
+    assert_eq!(
+        *pair.note_words.borrow(),
+        typed,
+        "the composition is still open"
+    );
+    shell.update(|_, window, cx| pair.note.commit("渡", window, cx));
+    assert_eq!(*pair.note_words.borrow(), typed.replace("ford", "渡"));
+    assert_eq!(shown(&mut shell), "See Maya and glow at 渡.");
+    shell.press("ctrl-z");
+    assert_eq!(pair.state(&mut shell, Which::Note), before);
+
+    // Replace part of the bold word, the space after it and plain text as one edit.
+    pair.note.set_caret_now(&mut shell, middle);
+    for _ in "ya and g".chars() {
+        shell.press("shift-right");
+    }
+    shell.press("ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("ya and g"));
+    shell.type_text("y");
+    assert_eq!(
+        *pair.note_words.borrow(),
+        "See **Ma**ylow at [ford](gate.md).\n\nAfter."
+    );
+    assert_eq!(shown(&mut shell), "See Maylow at ford.");
+    shell.press("ctrl-z");
+    assert_eq!(pair.note_text(&mut shell), typed);
+
+    // Selecting every visible letter does not authorize deletion of hidden words.
+    let secret = "M%%secret%%ara";
+    pair.reset_note_at(&mut shell, secret, 0);
+    shell.press("shift-end");
+    shell.type_text("X");
+    assert_eq!(shown(&mut shell), "X");
+    assert_eq!(*pair.note_words.borrow(), "%%secret%%X");
+    shell.press("ctrl-z");
+    assert_eq!(pair.note_text(&mut shell), secret);
+
+    let list = "- M%%secret%%ara";
+    pair.reset_note_at(&mut shell, list, 2);
+    shell.press("shift-end enter");
+    let changed = pair.note_text(&mut shell);
+    assert!(
+        changed.contains("%%secret%%"),
+        "Enter lost a hidden comment: {changed:?}"
+    );
+    assert!(!changed.contains("ara") && changed.contains('\n'));
+    shell.press("ctrl-z");
+    assert_eq!(pair.note_text(&mut shell), list);
+
+    let marked = "See [Gate](gate.md) and **Mara**";
+    pair.reset_note_at(&mut shell, marked, 0);
+    shell.press("ctrl-a ctrl-c");
+    assert_eq!(shell.clipboard_text().as_deref(), Some("See Gate and Mara"));
+    shell.press("ctrl-v");
+    assert_eq!(
+        pair.note_text(&mut shell),
+        marked,
+        "pasting the same words keeps the link"
+    );
+
+    let at = marked.find("Gate").unwrap();
+    pair.reset(&mut shell, Which::Note, marked, at..at + 4, false);
+    shell.type_text("East");
+    shell.press("space");
+    shell.type_text("Gate");
+    assert_eq!(
+        pair.note_text(&mut shell),
+        "See [East Gate](gate.md) and **Mara**"
+    );
+
+    let moved = "Meet [[Hobb]] at the [ford](gate.md), **armed**";
+    let note = format!("{moved}\n\nLater: ");
+    pair.reset(&mut shell, Which::Note, &note, 0..moved.len(), false);
+    shell.press("ctrl-x");
+    assert_eq!(
+        shell.clipboard_text().as_deref(),
+        Some(moved),
+        "Cut carries the Markdown"
+    );
+    assert_eq!(pair.note_text(&mut shell), "\n\nLater: ");
+    shell.press("ctrl-end ctrl-v");
+    assert_eq!(pair.note_text(&mut shell), format!("\n\nLater: {moved}"));
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(pair.note_text(&mut shell), note);
+    pair.reset(&mut shell, Which::Note, &note, 0..moved.len(), false);
+    shell.press("ctrl-c ctrl-end ctrl-v");
+    assert_eq!(
+        pair.note_text(&mut shell),
+        format!("{note}{moved}"),
+        "Copy keeps link targets in a note"
+    );
+
+    // The very next input after a closing mark uses the new caret position.
+    pair.reset_note_at(&mut shell, "At ", 3);
+    shell.type_then_press_unsettled("**dawn**!", "left");
+    assert_eq!(shown(&mut shell), "At dawn!");
+    assert_eq!(*pair.note_words.borrow(), "At **dawn**!");
+    shell.type_text(" again");
+    assert_eq!(*pair.note_words.borrow(), "At **dawn** again!");
+
+    // A style at a caret is local to this editor. No typing means no edit for the draft.
+    pair.reset_note_at(&mut shell, "", 0);
+    let changes = pair.changes.get();
+    shell.press("ctrl-b");
+    assert_eq!(pair.note_text(&mut shell), "");
+    shell.update(|_, window, cx| pair.plain.focus(window, cx));
+    shell.update(|_, window, cx| pair.note.focus(window, cx));
+    assert_eq!(pair.changes.get(), changes);
+    shell.type_text("Plain");
+    assert_eq!(pair.note_text(&mut shell), "Plain");
+    for cancel in ["ctrl-b", "left right", "escape", "ctrl-z", "ctrl-e ctrl-e"] {
+        pair.reset_note_at(&mut shell, "At ", 3);
+        shell.press("ctrl-b");
+        shell.press(cancel);
+        shell.type_text("X");
+        assert_eq!(pair.note_text(&mut shell), "At X", "{cancel}");
+    }
+    pair.reset_note_at(&mut shell, "", 0);
+    shell.press("ctrl-b");
+    shell.type_text("M");
+    shell.type_text("ara");
+    assert_eq!(shown(&mut shell), "Mara");
+    assert_eq!(pair.note_text(&mut shell), "**Mara**");
+    shell.press("ctrl-z");
+    assert_eq!(pair.note_text(&mut shell), "");
+    shell.update(|_, _, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(" Ferry ".into()));
+    });
+    shell.press("ctrl-b ctrl-i ctrl-v");
+    assert_eq!(pair.note_text(&mut shell), " ***Ferry*** ");
+    shell.press("ctrl-z");
+    assert_eq!(pair.note_text(&mut shell), "");
+    shell.press("ctrl-i");
+    shell.update(|_, window, cx| pair.note.compose("わ", window, cx));
+    assert_eq!(*pair.note_words.borrow(), "");
+    shell.update(|_, window, cx| pair.note.commit("渡", window, cx));
+    assert_eq!(*pair.note_words.borrow(), "*渡*");
+    shell.press("ctrl-z");
+    assert_eq!(pair.note_text(&mut shell), "");
+
+    // In explicit source mode the open block shows all its marks. Other blocks
+    // stay drawn by the Reader, and nothing opens until the first selection.
+    let pair = show_source(&mut shell, NOTE);
     assert!(
         shell.inspect(|cx| pair.note.model(cx, |model| model.view().is_none())),
         "a new note is at rest"
@@ -960,7 +1174,7 @@ fn the_block_with_the_caret_shows_its_source() {
     );
     // In a quote and a callout, the caret at each line's start and end opens exactly that
     // line's block: a blank `>` line is a blank run of its own, a list item is its own lines.
-    let pair = show(&mut shell, QUOTE_NOTE);
+    let pair = show_source(&mut shell, QUOTE_NOTE);
     let blocks = [
         "> The ferry waits.",
         ">",
@@ -2564,15 +2778,16 @@ fn drags(shell: &mut Shell) {
         "at the release the blocks the selection touches open: {:?}",
         seat(shell)
     );
-    // D7: the selection is one as Shift and the arrows make. Ctrl+C copies its source; a letter
-    // replaces it in one Undo step.
-    shell.press("ctrl-c");
+    // D7: Ctrl+C in source mode copies the complete Markdown of the selection.
+    // Back in the formatted view, a letter replaces it in one Undo step.
+    shell.press("ctrl-e ctrl-c");
     let copied = shell.clipboard_text();
     assert_eq!(
         copied.as_deref(),
         Some(&DRAG_NOTE[anchor..]),
         "D7: the source is copied"
     );
+    shell.press("ctrl-e");
     shell.type_text("Z");
     assert_eq!(
         pair.note_text(shell),
@@ -3152,7 +3367,7 @@ fn moves_between_blocks_keep_the_row_before_the_next_frame() {
         let fallback = words.replace("ford.", "ford.Q");
         assert!(
             rapid == settled || rapid == fallback,
-            "the unpainted block keeps the adjacent row"
+            "the unpainted block keeps the adjacent row: rapid {rapid:?}, settled {settled:?}"
         );
     }
     empty_list_items_open_at_their_words(&mut shell);
@@ -3370,7 +3585,7 @@ fn a_move_uses_a_hard_line_added_before_the_next_frame() {
 fn the_same_keys_give_the_same_result_as_the_plain_editor() {
     use Step::{Insert, Keys, Type};
     let mut shell = editor_shell("gpui-note-editor-keys");
-    let pair = show(&mut shell, NOTE);
+    let pair = show_source(&mut shell, NOTE);
     // Across every block edge, on both forms of the fixture (no last newline too): Left and Right, Backspace at a start and Delete at an end, the Shift and word forms.
     for form in forms() {
         let form = form.as_str();
@@ -5333,7 +5548,7 @@ fn walk_drag_seeds(shell: &mut Shell, forms: &[String; 2], seeds: std::ops::Rang
         let words = &forms[(seed % 2) as usize];
         let steps = walk_drag_steps(seed, WALK_DRAG_LENGTH, false);
         // Each seed on a pair of its own: no scroll or record of a seed before it.
-        let pair = show(shell, words);
+        let pair = show_source(shell, words);
         match random_walk(&pair, shell, words, seed, &steps) {
             Ok(walked) => counts += walked,
             Err(fault) => failed.push(fault),
@@ -6431,7 +6646,7 @@ fn gestures_in_the_open_block_agree_with_the_plain_editor() {
 #[test]
 fn a_random_walk_on_markup_agrees_with_the_plain_editor() {
     let mut shell = editor_shell("gpui-note-editor-walk-markup");
-    let pair = show(&mut shell, NOTE);
+    let pair = show_source(&mut shell, NOTE);
     let forms = forms();
     walk_seeds(&pair, &mut shell, &forms, WALK_SEEDS, false);
 }
@@ -6449,7 +6664,7 @@ fn a_random_walk_on_a_long_note_agrees_with_the_plain_editor() {
             )
         })
         .collect();
-    let pair = show(&mut shell, &long);
+    let pair = show_source(&mut shell, &long);
     pair.reset_note_at(&mut shell, &long, 0);
     pair.match_plain_wrap(&mut shell);
     LONG_WALK.set(true);
@@ -6533,6 +6748,26 @@ fn a_random_walk_on_a_long_note_agrees_with_the_plain_editor() {
 #[test]
 fn walking_the_note_changes_no_byte() {
     let mut shell = editor_shell("gpui-note-editor-walk");
+    // A single arrow crosses a displayed letter even beside one or more hidden
+    // marks. Check both directions in the actual field, independently of the map.
+    let source = "A **bold** [link](gate.md) and *slant*.";
+    let visible = "A bold link and slant.";
+    let pair = show_note(&mut shell, source);
+    pair.reset_note_at(&mut shell, source, 0);
+    for (step, key) in (1..=visible.len())
+        .map(|i| (i, "right"))
+        .chain((0..visible.len()).rev().map(|i| (i, "left")))
+    {
+        shell.press(key);
+        shell.inspect(|cx| {
+            let input = pair.note.input(cx);
+            assert_eq!(input.read(cx).value().as_ref(), visible);
+            assert_eq!(input.read(cx).selected_range(), step..step, "after {key}");
+        });
+    }
+    assert_eq!(pair.note_text(&mut shell), source);
+    assert_eq!(pair.note_selection(&mut shell), 0..0);
+    assert_eq!(pair.changes.get(), 0);
     // One vertical key from the caret where it is, checked by rule V against the drawn document
     // before and after it (a run carried from the step before when `run` holds one).
     let step =
@@ -6568,7 +6803,8 @@ fn walking_the_note_changes_no_byte() {
             assert_eq!(now, words, "{key} changed no byte");
             (head, selection, checked)
         };
-    let pair = show_note(&mut shell, "Alder");
+    let pair = show_source(&mut shell, "Alder");
+    pair.only.set(Some(Which::Note));
     let mut wrong = Vec::new();
     // Every block kind as the neighbour, both ways, with and without Shift: the move ends in
     // the block, by rule V.
@@ -6695,7 +6931,8 @@ fn walking_the_note_changes_no_byte() {
         .chain(forms_of(QUOTE_NOTE))
         .chain(QUOTE_CASES.map(str::to_owned))
     {
-        let pair = show_note(&mut shell, &form);
+        let pair = show_source(&mut shell, &form);
+        pair.only.set(Some(Which::Note));
         pair.reset_note_at(&mut shell, &form, 0);
         let changes = pair.changes.get();
         let caret = |shell: &mut Shell| pair.note_selection(shell).end;
@@ -6788,7 +7025,14 @@ fn undo_goes_back_across_blocks() {
     assert_eq!(selection, a..a, "the caret is back in A");
     let open = pair.open_text(&mut shell);
     assert_eq!(open, "## Tonight", "A is open");
+    assert_eq!(
+        shell.inspect(|cx| pair.note.input(cx).read(cx).value().to_string()),
+        "Tonight",
+        "Undo shows the heading without its marks"
+    );
+    shell.press("ctrl-e");
     pair.consistent(&mut shell, "after Undo");
+    shell.press("ctrl-e");
     assert_eq!(*pair.note_words.borrow(), NOTE, "Undo told the caller");
     shell.press("ctrl-y ctrl-y");
     assert_eq!(pair.note_text(&mut shell), typed, "Redo went forward");
@@ -7546,6 +7790,39 @@ fn the_caret_comes_into_view() {
         caret,
         "PageDown moved no caret"
     );
+
+    for source in [false, true] {
+        pair.reset_note_at(&mut shell, "First", 5);
+        if source {
+            shell.press("ctrl-e");
+        }
+        let mut words = String::from("First");
+        for n in 1..=50 {
+            shell.press("enter");
+            assert!(
+                in_view(&mut shell),
+                "Enter before line {n}, source {source}"
+            );
+            let line = format!("Bell {n}");
+            shell.insert_text(&line);
+            assert!(in_view(&mut shell), "Typing line {n}, source {source}");
+            words.push('\n');
+            words.push_str(&line);
+        }
+        let wrapped = " on the water".repeat(200);
+        shell.insert_text(&wrapped);
+        assert!(in_view(&mut shell), "Wrapped prose, source {source}");
+        words.push_str(&wrapped);
+        assert_eq!(pair.note_text(&mut shell), words);
+        shell.scroll(
+            middle,
+            gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(600.0))),
+            gpui::Modifiers::default(),
+        );
+        assert!(!in_view(&mut shell), "the wheel can still scroll away");
+        shell.press("ctrl-end");
+        assert!(in_view(&mut shell), "Ctrl+End at the end, source {source}");
+    }
 }
 
 /// K8: a quiet frame splits nothing, prepares nothing and sets no words.
@@ -8090,12 +8367,20 @@ fn a_heading_seat_takes_the_heading_type() {
     // before a paragraph's words gives it a section rule; `**x**` typed is styled at once.
     pair.reset_note_at(&mut shell, "Raven", 0);
     shell.type_text("## ");
+    assert_eq!(*pair.note_words.borrow(), "## Raven");
+    assert_eq!(
+        shell.inspect(|cx| pair.note.rules(cx)),
+        vec!["Raven".len()],
+        "the rule follows the visible heading"
+    );
+    shell.press("ctrl-e");
     let rules = shell.inspect(|cx| pair.note.rules(cx));
     assert_eq!(
         rules,
         vec!["## Raven".len()],
         "the typed heading has its rule"
     );
+    shell.press("ctrl-e");
     shell.press("end");
     shell.type_text(" **x**");
     let (styled, shown) = shell.inspect(|cx| {
@@ -8105,6 +8390,15 @@ fn a_heading_seat_takes_the_heading_type() {
         )
     });
     assert_eq!(styled, shown, "the styles are made from the words shown");
+    assert_eq!(shown, "Raven x");
+    assert_eq!(*pair.note_words.borrow(), "## Raven **x**");
+    shell.press("ctrl-home");
+    shell.type_text("Old ");
+    assert_eq!(
+        *pair.note_words.borrow(),
+        "## Old Raven **x**",
+        "typing at the first visible letter keeps the heading"
+    );
     let pair = show(&mut shell, NOTE);
     // F2: an open section heading keeps its rule on the row where the drawn heading has it.
     let heading = NOTE.find("## Tonight").unwrap();
@@ -10511,6 +10805,8 @@ fn the_link_picker() {
         ("Bran", "NPCs/Bran.md"),
         ("Bran", "Places/Bran.md"),
         ("Cinder Wolf", "Creatures/Cinder Wolf.md"),
+        ("Dust Mephit", "Creatures/Dust Mephit.md"),
+        ("Dust", "Places/Dust.md"),
     ]));
     LINKS.with(|kept| *kept.borrow_mut() = links.clone());
     let pair = show(&mut shell, "");
@@ -10747,6 +11043,16 @@ fn the_link_picker() {
         });
     };
     links.created.borrow_mut().clear();
+    let hidden = "M%%secret%%ara";
+    pair.reset(&mut shell, Which::Note, hidden, 0..hidden.len(), false);
+    clip(&mut shell, gpui::ImageFormat::Png);
+    shell.press("ctrl-v");
+    assert_eq!(
+        words(&pair),
+        hidden,
+        "image paste must keep hidden comments"
+    );
+    assert!(links.created.borrow().is_empty(), "no image was saved");
     pair.reset(&mut shell, Which::Note, "Map: here", 5..9, false);
     clip(&mut shell, gpui::ImageFormat::Png);
     shell.press("ctrl-shift-v");
@@ -10920,6 +11226,21 @@ fn the_link_picker() {
     assert_eq!(rows(&mut shell, &pair), Some(2), "Cinder Wolf and Create");
     shell.press("enter");
     assert_eq!(words(&pair), "We saw the [[Creatures/Cinder Wolf|wolf]] .");
+    // The two sources can return a partial match before the exact name.
+    pair.reset(&mut shell, Which::Note, "", 0..0, false);
+    shell.type_text("[[dust");
+    shell.press("enter");
+    assert_eq!(words(&pair), "[[Places/Dust|Dust]]", "an exact name wins");
+    pair.reset(&mut shell, Which::Note, "At dusk", 3..7, false);
+    shell.press("ctrl-k enter");
+    assert_eq!(words(&pair), "At dusk", "a loose suggestion needs a choice");
+    assert_eq!(
+        rows(&mut shell, &pair),
+        Some(3),
+        "Create and both suggestions"
+    );
+    shell.press("down down enter");
+    assert_eq!(words(&pair), "At [[Creatures/Dust Mephit|dusk]]");
     // The search words and the shown words are two values: the DM searches `bran` for `the
     // smith`; the words shown keep every letter.
     pair.reset(&mut shell, Which::Note, "Paid a [b]|c today.", 5..12, false);
@@ -10942,6 +11263,21 @@ fn the_link_picker() {
     shell.type_text("bran");
     shell.press("enter");
     assert_eq!(words(&pair), "See [[NPCs/Bran|wolf]] now");
+    // A partial label also takes a Markdown link whole. Opening and
+    // dismissing the picker keeps the original URL and selection.
+    let web = "See [wolf](https://example.org/wolf) now";
+    pair.reset(&mut shell, Which::Note, web, 6..8, false);
+    shell.press("shift-f10");
+    shell.click("Link");
+    shell.expect_unclipped("Find a note");
+    assert_eq!(words(&pair), web);
+    shell.press("escape");
+    assert_eq!(words(&pair), web);
+    assert_eq!(pair.note_selection(&mut shell), 6..8);
+    shell.press("ctrl-k enter");
+    assert_eq!(words(&pair), "See [[Creatures/Cinder Wolf|wolf]] now");
+    shell.press("ctrl-z");
+    assert_eq!(words(&pair), web);
     // A long selection on one line opens the picker too, not Lookup.
     let long = "The harbour master owes the guild a great deal of silver this winter.";
     pair.reset(&mut shell, Which::Note, long, 0..long.len(), false);
@@ -11079,6 +11415,37 @@ fn table_cells_in_a_note_with_the_mouse() {
             "a second cell on the same row"
         );
         assert_eq!(pair.note_words.borrow().as_str(), words);
+        shell.press("home right shift-home");
+        assert_eq!(
+            pair.note_text(&mut shell),
+            words,
+            "Home keeps the table intact"
+        );
+        assert_eq!(active(&mut shell), Some((1, 1)));
+        assert_eq!(&words[pair.note_selection(&mut shell)], "N");
+        shell.press("end shift-left shift-left shift-left shift-left ctrl-b");
+        let bold = words.replace("North gate", "North **gate**");
+        assert_eq!(
+            pair.note_text(&mut shell),
+            bold,
+            "Bold styles only the selected word of this cell"
+        );
+        assert_eq!(active(&mut shell), Some((1, 1)));
+        shell.press("shift-f10");
+        shell.expect_unclipped("Bold (checked)");
+        shell.click("Italic");
+        let both = words.replace("North gate", "North ***gate***");
+        assert_eq!(pair.note_text(&mut shell), both, "the menu adds italic");
+        shell.press("ctrl-i ctrl-b");
+        assert_eq!(pair.note_text(&mut shell), words, "both keys toggle off");
+        shell.press("ctrl-z ctrl-z");
+        assert_eq!(pair.note_text(&mut shell), both, "Undo restores both marks");
+        shell.press("tab");
+        assert_eq!(active(&mut shell), Some((1, 2)));
+        shell.capture(&format!("note-table__06-styled__{width}x800"));
+        shell.press("ctrl-z ctrl-z");
+        assert_eq!(pair.note_text(&mut shell), words);
+        shell.click_at(gate);
         shell.press("shift-f10");
         shell.expect_bounds("Insert column left", "the cell menu");
         shell.capture(&format!("note-table__04-menu__{width}x800"));
@@ -11109,6 +11476,22 @@ fn table_cells_in_a_note_with_the_mouse() {
         shell.click("Edit table as source");
         assert_eq!(active(&mut shell), None);
 
+        // A table in Source has no projection. Edit label must open the cell
+        // before typing, so the link keeps its destination and the pipe is escaped.
+        let table = "| Country |\n| --- |\n| [[Verori]] |";
+        pair.reset_note_at(&mut shell, table, table.find("Verori").unwrap() + 2);
+        assert_eq!(active(&mut shell), None);
+        shell.press("shift-f10");
+        shell.click("Edit label");
+        assert_eq!(active(&mut shell), Some((1, 0)));
+        shell.type_text("Home");
+        assert_eq!(
+            pair.note_text(&mut shell),
+            table.replace("Verori", r"Verori\|Home")
+        );
+        shell.press("ctrl-z");
+        assert_eq!(pair.note_text(&mut shell), table);
+
         // The fixed column and the scrolling columns must grow together when the
         // Markdown behind a short link wraps to several lines in the text area.
         let wide = format!(
@@ -11127,6 +11510,198 @@ fn table_cells_in_a_note_with_the_mouse() {
         assert_eq!(next.top(), west.top(), "both halves of the row line up");
         assert!(caret.bottom() <= next.top(), "link fits above the next row");
         assert_eq!(pair.note_words.borrow().as_str(), wide);
+
+        // The aliased link above the table triggers a second parse for
+        // ambiguous pipes. It must not block an unrelated cell's style keys.
+        let debts = "Ask [[Mara Vale|Mara]].\n\n## Debts\n\n| Name | Promise |\n| --- | --- |\n| Mara | Return the key |\n| Jon | Repair the sail |";
+        pair.reset_note_at(&mut shell, debts, 0);
+        let task = at(&mut shell, "Return the key");
+        shell.click_at(task);
+        let key = shell.inspect(|cx| {
+            pair.note
+                .input(cx)
+                .read(cx)
+                .range_to_bounds(&(12..12))
+                .expect("inside key")
+                .center()
+        });
+        shell.click_at_count(key, 1);
+        shell.click_at_count(key, 2);
+        assert_eq!(&debts[pair.note_selection(&mut shell)], "key");
+        shell.press("ctrl-b ctrl-i");
+        assert_eq!(
+            pair.note_text(&mut shell),
+            debts.replace("key", "***key***"),
+            "a wiki alias elsewhere leaves the cell editable"
+        );
+        shell.press("ctrl-z ctrl-z");
+        assert_eq!(pair.note_text(&mut shell), debts);
+        shell.press("ctrl-home ctrl-end");
+        assert_eq!(
+            active(&mut shell),
+            Some((2, 1)),
+            "Ctrl+End enters the last cell"
+        );
+        shell.type_text("!");
+        shell.press("ctrl-home ctrl-z");
+        assert_eq!(
+            active(&mut shell),
+            Some((2, 1)),
+            "Undo returns to the edited cell"
+        );
+        assert_eq!(pair.note_text(&mut shell), debts);
+        let first = "| Name | Promise |\n| --- | --- |\n| Jon | Repair |\n\nAt dawn";
+        pair.reset_note_at(&mut shell, first, first.len());
+        shell.press("ctrl-home");
+        assert_eq!(
+            active(&mut shell),
+            Some((0, 0)),
+            "Ctrl+Home enters the first cell"
+        );
+        shell.press("ctrl-a");
+        assert_eq!(pair.note_selection(&mut shell), 0..first.len());
+    }
+}
+
+/// A link on its own line needs no adjacent word to enter the editor.
+/// The same command on a selection is available with the mouse and keyboard.
+#[test]
+fn note_link_and_selection_menus() {
+    for width in [960, 1920] {
+        let mut shell = Shell::sized(
+            &format!("note-actions-{width}"),
+            Seed::World,
+            width as f32,
+            1080.,
+        );
+        shell.expect_index();
+        let words = "[[Verori]]\n\nAt dusk";
+        let pair = show(&mut shell, words);
+        let right = |shell: &mut Shell, at| {
+            shell.pointer_batch(pointer::click(at, Right, Default::default(), 1).into());
+        };
+        let hover = |shell: &mut Shell, at| {
+            shell.pointer_batch(vec![pointer::hover(at)]);
+            shell.wait(std::time::Duration::from_millis(800));
+        };
+        // The entire paragraph and its only link have the same accessible
+        // name. Aim at the first word, away from the empty end of the line.
+        let row = shell.expect_unclipped("Verori");
+        let open = gpui::point(row.left() + px(6.), row.center().y);
+        hover(&mut shell, open);
+        shell.capture(&format!("note-actions__01-preview__{width}x1080"));
+        assert!(
+            shell.shows_text("Right-click for Edit label"),
+            "{:?}",
+            shell.texts()
+        );
+        right(&mut shell, open);
+        assert!(shell.expect_unclipped("Edit label").top() >= row.bottom());
+        shell.expect_unclipped("Follow link");
+        // A fresh hover while the menu is open must not start another preview.
+        // This can also happen when the index first resolves a resting link.
+        let builds = || crate::gui::kit::link_card::BUILDS.with(Cell::get);
+        let before = builds();
+        shell.pointer_batch(vec![pointer::hover(gpui::point(px(2.), px(2.)))]);
+        hover(&mut shell, open);
+        shell.expect_no_target("Link card", "the menu owns the space below the link");
+        assert_eq!(builds(), before, "no preview behind a menu");
+        shell.capture(&format!("note-actions__02-label__{width}x1080"));
+        shell.click("Edit label");
+        assert!(!shell.lookup_open());
+        assert_eq!(pair.note_selection(&mut shell), 2..8);
+        shell.type_text("Home");
+        assert_eq!(pair.note_text(&mut shell), "[[Verori|Home]]\n\nAt dusk");
+        let line =
+            |shell: &mut Shell, byte| shell.inspect(|cx| pair.note.bounds_at(byte, cx).unwrap());
+        let home_line = line(&mut shell, 11);
+        let home = home_line.center();
+        hover(&mut shell, home);
+        shell.capture(&format!("note-actions__03-active__{width}x1080"));
+        let hint = shell
+            .text_bounds(|text| text == "Click to edit. Ctrl+click or Ctrl+Enter to open.")
+            .expect("the active link's hover hint");
+        assert!(
+            hint.top() >= home_line.bottom(),
+            "the hint clears the link text"
+        );
+        assert!(
+            hint.bottom() <= home_line.bottom() + home_line.size.height,
+            "the hint fits in the blank line before the next paragraph"
+        );
+        right(&mut shell, home);
+        hover(&mut shell, home);
+        assert!(shell.expect_unclipped("Edit label").top() >= home_line.bottom());
+        shell.expect_unclipped("Follow link");
+        assert!(
+            !shell.shows_text("Click to edit. Ctrl+click or Ctrl+Enter to open."),
+            "the link hint must not cover the context menu"
+        );
+        shell.press("escape");
+        shell.click_at(home);
+        assert!(!shell.lookup_open());
+        let caret = pair.note_selection(&mut shell);
+        shell.press("ctrl-enter");
+        assert!(shell.lookup_open());
+        shell.press("escape");
+        assert_eq!(pair.note_selection(&mut shell), caret);
+        shell.press("shift-f10");
+        assert!(shell.expect_unclipped("Edit label").top() >= home_line.bottom());
+        shell.click("Edit label");
+        assert_eq!(pair.note_selection(&mut shell), 9..13);
+
+        let dusk = words.find("dusk").unwrap();
+        pair.reset(&mut shell, Which::Note, words, dusk..dusk + 4, false);
+        let middle = line(&mut shell, dusk + 2);
+        right(&mut shell, middle.center());
+        assert!(shell.expect_unclipped("Bold").top() >= middle.bottom());
+        assert!(
+            shell.in_window(|window, cx| pair
+                .note
+                .input(cx)
+                .read(cx)
+                .has_selection_focus(window, cx)),
+            "the selected word stays highlighted while the menu has the keyboard"
+        );
+        for action in [
+            "Bold",
+            "Italic",
+            "Link",
+            "Cut",
+            "Copy",
+            "Paste",
+            "Select All",
+        ] {
+            shell.expect_unclipped(action);
+        }
+        shell.capture(&format!("note-actions__04-selection__{width}x1080"));
+        shell.click("Bold");
+        assert_eq!(
+            pair.note_text(&mut shell),
+            words.replace("dusk", "**dusk**")
+        );
+        assert_eq!(pair.note_selection(&mut shell), dusk + 2..dusk + 6);
+        shell.press("shift-f10");
+        shell.expect_unclipped("Bold (checked)");
+        shell.capture(&format!("note-actions__05-bold__{width}x1080"));
+        shell.press("escape ctrl-z");
+        assert_eq!(pair.note_text(&mut shell), words);
+        assert_eq!(pair.note_selection(&mut shell), dusk..dusk + 4);
+        shell.press("shift-f10 down enter");
+        assert_eq!(pair.note_text(&mut shell), words.replace("dusk", "*dusk*"));
+        shell.press("ctrl-z shift-f10");
+        shell.click("Link");
+        assert!(shell.in_window(|_, cx| pair.note.link_rows(cx).is_some()));
+        shell.press("escape f1 end");
+        for command in [
+            "Toggle bold",
+            "Toggle italic",
+            "Link the selected words to a note",
+            "Follow the link at the caret",
+        ] {
+            assert!(shell.shows_text(command), "{command} is in F1");
+        }
+        shell.capture(&format!("note-actions__06-keys__{width}x1080"));
     }
 }
 

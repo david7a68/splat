@@ -302,7 +302,7 @@ impl Layout {
                 .min(columns - READER_MEASURE)
                 .min(FORM_WIDTH);
             // Keep roughly a quarter of the window available for notes on tall screens.
-            let rows = (window.viewport_size().height / Type::Body.line_px() / 4.0) as usize;
+            let rows = (window.viewport_size().height / Type::Prose.line_px() / 4.0) as usize;
             Self::Beside(Writing {
                 width: writing,
                 rows: rows.max(14),
@@ -398,7 +398,7 @@ impl Writing {
 
 pub(super) fn notes_field(
     label: &'static str,
-    editor: kit::TextEditor,
+    editor: kit::NoteEditor,
     writing: Option<Writing>,
 ) -> Div {
     if let Some(writing) = writing {
@@ -667,19 +667,15 @@ fn roster_column(
     for fault in &roster.faults_after {
         column = column.child(kit::Message::new(kit::Tone::Warning, fault.clone()).small());
     }
-    let notes = kit::TextEditor::new(
-        ElementId::Name(format!("encounter-notes:{}", view.draft).into()),
-        roster.notes.clone(),
-    )
-    .name("Read-aloud and notes")
-    .follow_links(None)
-    .placeholder(
+    let notes = super::common::notes(
+        root,
+        &roster.notes,
+        "Read-aloud and notes",
         "What you read to the table, then your tactics. The run shows this before the first turn.",
+        window,
+        cx,
     )
-    .rows(3)
-    .on_change(kit::on_edit(cx, |root, words: &str| {
-        root.app.encounters.edit_draft(|draft| draft.notes(words));
-    }));
+    .rows(3);
     let notes = notes_field("Read-aloud and notes", notes, layout.writing());
     let mut options = kit::v_flex();
     if let Some(sync) = &roster.sync {
@@ -725,7 +721,7 @@ fn roster_column(
         .child(kit::help(
             "Keep this encounter ready for another fight. History still keeps each run.",
         ));
-    let groups = owned.map(|owned| owned_groups(root, owned, cx));
+    let groups = owned.map(|owned| owned_groups(root, owned, window, cx));
     super::common::reveal_drawn(root);
     match layout {
         Layout::Beside(writing) => writing.columns(
@@ -775,8 +771,9 @@ fn loot_block(
 /// `Add here` and its `⋯` (Move to another encounter…, Make available to any encounter, Delete group), and its
 /// fields; then `New group for this encounter`.
 fn owned_groups(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     owned: splat_encounters_ui::encounters::model::OwnedGroups,
+    window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let c = colors();
@@ -856,7 +853,7 @@ fn owned_groups(
                 &card.name,
                 items,
             ));
-        let fields = super::group::fields(root, at, &card.fields, None, cx);
+        let fields = super::group::fields(root, at, &card.fields, None, window, cx);
         block = block
             .child(
                 kit::v_flex()

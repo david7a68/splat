@@ -21,7 +21,7 @@
 use super::{Button, IconButton, TextField, target};
 use crate::design::memo::Revised;
 use crate::gui::icons;
-use crate::gui::theme::{S, Type, XS, colors};
+use crate::gui::theme::{CONTROL_HEIGHT, Density, S, Type, XS, colors};
 use gpui::{
     Action, AnyWindowHandle, App, Bounds, ElementId, Entity, FocusHandle, Focusable as _,
     IntoElement, ParentElement, Pixels, Point, RenderOnce, SharedString, Styled, Window, div,
@@ -39,7 +39,7 @@ pub use gpui_component::input::Search as Find;
 
 /// Find and replace (Ctrl+H), bound as Ctrl+F is: gpui-base binds it in a text field and passes
 /// it on from a field that does not replace itself. A host whose text can be replaced (the note
-/// editor in Write) takes it (`FindHandle::on_replace`); elsewhere it does nothing.
+/// editor) takes it (`FindHandle::on_replace`); elsewhere it does nothing.
 pub use gpui_component::input::Replace as FindReplace;
 
 gpui::actions!(
@@ -89,7 +89,7 @@ pub const KEYS: &[super::KeyRow<BarKey>] = &[
     super::KeyRow {
         action: BarKey::ReplaceAll,
         chords: &[super::Chord::CtrlAlt("enter")],
-        words: "Replace every match (Write)",
+        words: "Replace every editable match",
     },
 ];
 
@@ -168,9 +168,11 @@ fn locate(held: &Held, drawing: &[Reported], starts: &HashMap<ElementId, usize>)
         .iter()
         .position(|found| *found == held.at)
         .or_else(|| {
-            found
-                .iter()
-                .position(|found| found.anchor >= held.at.anchor)
+            found.iter().position(|found| {
+                // Cells on the same row share their scroll anchor. Only the
+                // source place can distinguish the next match on that row.
+                found.source.as_ref().map_or(found.anchor, |r| r.start) >= held.at.anchor
+            })
         })
         .or_else(|| found.len().checked_sub(1))?;
     Some(start + at)
@@ -188,7 +190,7 @@ thread_local! {
 pub(super) type Found = Rc<Revised<Vec<super::markdown::Match>>>;
 
 /// The current match, by what it is: its document and the match itself (`markdown::Match`).
-/// When the matches are found again (an open block in Write, an edit), the current match is
+/// When the matches are found again (an open block in the editor, an edit), the current match is
 /// this one, or the first of its document at or after its place: not the one at its number.
 #[derive(Clone, Debug, PartialEq)]
 struct Held {
@@ -202,13 +204,25 @@ struct Held {
 /// frame, a key typed), it refuses the whole request before any edit (`Replaced::Changed`).
 /// Else the document keeps only the ranges that are still a match of the query there, makes
 /// them one edit through its own edit path (one Undo step), and says how many it replaced.
-pub type Replacer = Rc<dyn Fn(&Needle, &[Range<usize>], &str, &mut Window, &mut App) -> Replaced>;
+pub type Replace = Rc<dyn Fn(&Needle, &[Range<usize>], &str, &mut Window, &mut App) -> Replaced>;
+
+#[derive(Clone)]
+pub struct Replacer {
+    pub editor: gpui::EntityId,
+    pub apply: Replace,
+}
 
 /// What a document's replace did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Replaced {
-    /// It replaced this many.
-    Done(usize),
+    /// Matches replaced, and matches skipped to protect cells and link targets.
+    Done {
+        count: usize,
+        kept_cells: usize,
+        kept_links: usize,
+        /// The actual caret. A deletion can take the marks before the match.
+        after: Option<usize>,
+    },
     /// Its words changed since the matches were drawn: it replaced none.
     Changed,
 }
@@ -222,13 +236,44 @@ struct Reported {
 }
 
 /// What the last replace did, said in the count's place until the next move.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Told {
     done: usize,
+    /// Matches skipped to protect the cell boundaries.
+    kept_cells: usize,
+    /// Matches that would change a link destination.
+    kept_links: usize,
     /// Matches no replace reaches (across a mark, a field drawn in other words).
     left: usize,
+    /// Matches in read-only previews embedded in the note.
+    read_only: usize,
     /// A document's words changed after its matches were drawn: it replaced none of them.
     changed: bool,
+}
+
+impl Told {
+    /// Start with every editable document's matches in `left`. What remains
+    /// after the editor reports its result was skipped for formatting.
+    fn record(&mut self, result: Replaced) -> Option<usize> {
+        match result {
+            Replaced::Done {
+                count,
+                kept_cells,
+                kept_links,
+                after,
+            } => {
+                self.done += count;
+                self.kept_cells += kept_cells;
+                self.kept_links += kept_links;
+                self.left -= count + kept_cells + kept_links;
+                after
+            }
+            Replaced::Changed => {
+                self.changed = true;
+                None
+            }
+        }
+    }
 }
 
 /// Where the DM is in the matches, while the bar is open.
@@ -366,7 +411,10 @@ impl Bar {
                 told: None,
                 ..open
             }),
-            (Bar::Open(open), Move::Step { forward, total }) if total > 0 => {
+            (Bar::Open(open), Move::Step { total: 0, .. }) => {
+                Bar::Open(Open { told: None, ..open })
+            }
+            (Bar::Open(open), Move::Step { forward, total }) => {
                 let at = match (open.current, forward) {
                     (Some(at), true) => (at + 1) % total,
                     (Some(at), false) => (at + total - 1) % total,
@@ -526,7 +574,7 @@ impl FindHandle {
     }
 
     /// The host's handler of Ctrl+H (`.on_action(handle.on_replace())`), on a host whose text
-    /// its documents can replace (the note editor in Write): the bar opens with its replace row.
+    /// its documents can replace (the note editor): the bar opens with its replace row.
     pub fn on_replace(&self) -> impl Fn(&FindReplace, &mut Window, &mut App) + 'static {
         let handle = self.clone();
         move |_, window, cx| {
@@ -563,14 +611,22 @@ impl FindHandle {
             .any(|reported| reported.replace.is_some())
     }
 
+    /// A further Replace after the last match shows the current count again.
+    fn replacement(&self, window: &mut Window) -> Option<(Query, String)> {
+        let query = self.query()?;
+        let with = self.open_state()?.with?;
+        if self.total() == 0 {
+            self.go(true, window);
+            return None;
+        }
+        Some((query, with))
+    }
+
     /// Replace (Enter in the replace row): the current match becomes the replace row's words
     /// through its document's edit path, and the next match is current. A match no replace
     /// reaches stays, and the bar says so.
     pub fn replace_one(&self, window: &mut Window, cx: &mut App) {
-        let (Some(open), Some(query)) = (self.open_state(), self.query()) else {
-            return;
-        };
-        let (Some(with), Some(held)) = (open.with, self.held()) else {
+        let (Some((query, with)), Some(held)) = (self.replacement(window), self.held()) else {
             return;
         };
         let replace = self
@@ -580,47 +636,46 @@ impl FindHandle {
             .iter()
             .find(|reported| reported.id == held.id)
             .and_then(|reported| reported.replace.clone());
-        let (done, after) = match (replace, held.at.source.clone()) {
-            (Some(replace), Some(range)) => (
-                replace(&query, std::slice::from_ref(&range), &with, window, cx),
-                range.start + with.len(),
-            ),
-            _ => (Replaced::Done(0), held.at.anchor),
+        let mut told = Told {
+            left: usize::from(replace.is_some()),
+            read_only: usize::from(replace.is_none()),
+            ..Told::default()
         };
-        let done = match done {
-            Replaced::Done(done) => done,
-            // The words changed: the current match stays the one the next frame finds.
-            Replaced::Changed => {
-                let told = Told {
-                    done: 0,
-                    left: 1,
-                    changed: true,
-                };
-                self.step(Move::Replaced {
-                    told,
-                    after: Some(held),
-                });
-                window.refresh();
-                return;
-            }
-        };
-        let told = Told {
-            done,
-            left: usize::from(done == 0),
-            changed: false,
-        };
-        self.step(Move::Replaced {
-            told,
-            after: Some(Held {
+        let caret = replace
+            .zip(held.at.source.as_ref())
+            .and_then(|(replace, range)| {
+                told.record((replace.apply)(
+                    &query,
+                    std::slice::from_ref(range),
+                    &with,
+                    window,
+                    cx,
+                ))
+            });
+        let next = if told.changed {
+            // Keep the current match until the next frame finds it again.
+            held
+        } else {
+            let after = caret.unwrap_or_else(|| {
+                held.at
+                    .source
+                    .as_ref()
+                    .map_or(held.at.anchor + 1, |r| r.end)
+            });
+            Held {
                 at: super::markdown::Match {
                     block: held.at.block,
                     // No match is this place: the first at or after it is current.
                     place: super::markdown::found::Place::Source(after..after),
-                    anchor: after + usize::from(done == 0),
+                    anchor: after,
                     source: None,
                 },
                 id: held.id,
-            }),
+            }
+        };
+        self.step(Move::Replaced {
+            told,
+            after: Some(next),
         });
         window.refresh();
     }
@@ -629,40 +684,36 @@ impl FindHandle {
     /// words, each document's as one edit (one Undo step); the bar says how many, and how many
     /// it could not reach.
     pub fn replace_all(&self, window: &mut Window, cx: &mut App) {
-        let (Some(open), Some(query)) = (self.open_state(), self.query()) else {
-            return;
-        };
-        let Some(with) = open.with else {
+        let Some((query, with)) = self.replacement(window) else {
             return;
         };
         let shown = self.0.borrow().shown.clone();
-        let mut told = Told {
-            done: 0,
-            left: 0,
-            changed: false,
-        };
+        let mut told = Told::default();
+        // An embed separates two parts of the same note. All of its own parts share
+        // one callback with one revision and must go to it together, in source order.
+        let mut drafts: Vec<(Replacer, Vec<Range<usize>>)> = Vec::new();
         for reported in shown {
             let Some(replace) = reported.replace else {
+                told.read_only += reported.found.len();
                 continue;
             };
-            let ranges: Vec<Range<usize>> = reported
+            told.left += reported.found.len();
+            let ranges = reported
                 .found
                 .iter()
-                .filter_map(|found| found.source.clone())
-                .collect();
-            let done = if ranges.is_empty() {
-                0
+                .filter_map(|found| found.source.clone());
+            if let Some((last, batch)) = drafts.last_mut()
+                && last.editor == replace.editor
+            {
+                batch.extend(ranges);
             } else {
-                match replace(&query, &ranges, &with, window, cx) {
-                    Replaced::Done(done) => done,
-                    Replaced::Changed => {
-                        told.changed = true;
-                        0
-                    }
-                }
-            };
-            told.done += done;
-            told.left += reported.found.len() - done;
+                drafts.push((replace, ranges.collect()));
+            }
+        }
+        for (replace, ranges) in drafts {
+            if !ranges.is_empty() {
+                told.record((replace.apply)(&query, &ranges, &with, window, cx));
+            }
         }
         self.step(Move::Replaced { told, after: None });
         window.refresh();
@@ -694,7 +745,10 @@ impl FindHandle {
         }
         if let Some(Told {
             done,
+            kept_cells,
+            kept_links,
             left,
+            read_only,
             changed,
         }) = open.told
         {
@@ -703,6 +757,43 @@ impl FindHandle {
                 (done, _) if changed => {
                     format!("Replaced {done}; the note changed, so the rest were not").into()
                 }
+                (0, 0) if kept_cells == 1 && kept_links == 0 && read_only == 0 => {
+                    "Skipped to keep the table intact.".into()
+                }
+                (0, 0) if kept_links == 1 && kept_cells == 0 && read_only == 0 => {
+                    "Link target skipped. Edit it in Source.".into()
+                }
+                _ if kept_cells > 0 || kept_links > 0 => {
+                    let mut result = format!("Replaced {done}.");
+                    if kept_links > 0 {
+                        let targets = if kept_links == 1 {
+                            "link target"
+                        } else {
+                            "link targets"
+                        };
+                        result
+                            .push_str(&format!(" Skipped {kept_links} {targets}. Edit in Source."));
+                    }
+                    if kept_cells > 0 {
+                        result
+                            .push_str(&format!(" Skipped {kept_cells} to keep the table intact."));
+                    }
+                    if left > 0 {
+                        result.push_str(&format!(" Skipped {left} for formatting."));
+                    }
+                    if read_only > 0 {
+                        result.push_str(&format!(" {read_only} read only."));
+                    }
+                    result.into()
+                }
+                (0, 0) if read_only == 1 => "This match is read only.".into(),
+                (_, 0) if read_only > 0 => {
+                    format!("Replaced {done}. {read_only} read only.").into()
+                }
+                (_, _) if read_only > 0 => format!(
+                    "Replaced {done}. Skipped {left} for formatting. {read_only} read only."
+                )
+                .into(),
                 (_, 0) => format!("Replaced {done}").into(),
                 (0, 1) => "Not replaced: it crosses formatting".into(),
                 (done, left) => format!("Replaced {done}; {left} left (formatting)").into(),
@@ -899,14 +990,20 @@ impl RenderOnce for FindBar {
             .focus_selected(take)
             .on_change(move |now, window, _| words.set_words(now, window));
         let count = handle.count().map(|count| {
-            let element = super::secondary_text(count).whitespace_nowrap();
+            let element = super::secondary_text(count);
+            let element = if open.told.is_some() {
+                // A long replacement result can wrap. Leave room for the query even in Notes.
+                element.max_w(gpui::relative(0.5))
+            } else {
+                element.whitespace_nowrap()
+            };
             target(element, "Find count")
         });
         let (previous, next, close) = (handle.clone(), handle.clone(), handle.clone());
         let (on_next, on_previous, on_close) = (handle.clone(), handle.clone(), handle.clone());
         let (on_one, on_all) = (handle.clone(), handle.clone());
         // The replace row: only while it is asked for (Ctrl+H) and a document drawn can
-        // replace its words (the note editor in Write).
+        // replace its words (the note editor).
         let replace = open
             .with
             .clone()
@@ -930,7 +1027,7 @@ impl RenderOnce for FindBar {
                     )
                     .child(
                         Button::quiet(child("replace-all"), "Replace all")
-                            .hint("Replace every match (Ctrl+Alt+Enter)")
+                            .hint("Replace every editable match (Ctrl+Alt+Enter)")
                             .on_click(move |_, window, cx| all.replace_all(window, cx)),
                     )
             });
@@ -938,24 +1035,20 @@ impl RenderOnce for FindBar {
             .gap(XS)
             .w_full()
             .pb(S)
-            .child(div().flex_1().min_w_0().child(field))
-            .children(count)
-            .child(
-                IconButton::new(child("previous"), icons::UP, "Previous match")
-                    .hint("Previous match (Shift+Enter)")
-                    .on_click(move |_, window, _| previous.go(false, window)),
-            )
-            .child(
-                IconButton::new(child("next"), icons::DOWN, "Next match")
-                    .hint("Next match (Enter)")
-                    .on_click(move |_, window, _| next.go(true, window)),
-            )
-            .child(
-                IconButton::new(child("close"), icons::CLOSE, "Close find")
-                    .hint("Close find (Escape)")
-                    .on_click(move |_, window, cx| close.close(window, cx)),
-            );
-        div()
+            .child(div().flex_1().min_w_0().self_start().child(field))
+            .children(count);
+        let navigation = [
+            IconButton::new(child("previous"), icons::UP, "Previous match")
+                .hint("Previous match (Shift+Enter)")
+                .on_click(move |_, window, _| previous.go(false, window)),
+            IconButton::new(child("next"), icons::DOWN, "Next match")
+                .hint("Next match (Enter)")
+                .on_click(move |_, window, _| next.go(true, window)),
+            IconButton::new(child("close"), icons::CLOSE, "Close find")
+                .hint("Close find (Escape)")
+                .on_click(move |_, window, cx| close.close(window, cx)),
+        ];
+        let bar = div()
             .key_context(BAR)
             .on_action(move |_: &NextMatch, window, _| on_next.go(true, window))
             .on_action(move |_: &PreviousMatch, window, _| on_previous.go(false, window))
@@ -964,9 +1057,25 @@ impl RenderOnce for FindBar {
             .on_action(move |_: &ReplaceAll, window, cx| on_all.replace_all(window, cx))
             .flex()
             .flex_col()
-            .w_full()
-            .child(row)
-            .children(replace)
+            .w_full();
+        let Some(replace) = replace else {
+            return bar.child(row.children(navigation)).into_any_element();
+        };
+        // Tab follows paint order. Keep the navigation buttons at the end of the first row,
+        // but draw them last so Tab and Shift+Tab go directly between the two fields.
+        let room = (Density::Read.control() + XS) * navigation.len() as f32;
+        bar.relative()
+            .child(row.pr(room))
+            .child(replace)
+            .child(
+                super::h_flex()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .h(CONTROL_HEIGHT)
+                    .gap(XS)
+                    .children(navigation),
+            )
             .into_any_element()
     }
 }
@@ -1241,7 +1350,7 @@ mod tests {
         assert!(handle.query().is_none(), "a closed bar has no query");
     }
 
-    /// The current match is kept by what it is: when the open block of Write adds a match
+    /// The current match is kept by what it is: when opening a block adds a match
     /// before it, it is the same match at a new number; when it is gone, the next one of its
     /// document.
     #[test]

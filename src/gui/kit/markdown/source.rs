@@ -349,6 +349,9 @@ pub(super) enum Pressed {
 #[derive(Default)]
 pub(super) struct Presses {
     hits: RefCell<Vec<Hit>>,
+    /// A drawn link can map to a single source position. Keep its exact hit box
+    /// so a context click on either half opens the same label.
+    links: RefCell<Vec<(Bounds<Pixels>, SourceByte, gpui::FocusHandle)>>,
     /// The table cells drawn, by block, row and shown column: a find's match in a cell is marked
     /// on it (`tint_found`).
     cells: RefCell<Vec<CellHit>>,
@@ -380,6 +383,21 @@ pub(super) struct Editable {
 }
 
 impl Presses {
+    pub fn link(&self, bounds: Bounds<Pixels>, at: SourceByte, focus: gpui::FocusHandle) {
+        self.links.borrow_mut().push((bounds, at, focus));
+    }
+
+    pub fn context_link(
+        &self,
+        point: Option<Point<Pixels>>,
+        window: &gpui::Window,
+    ) -> Option<(usize, Bounds<Pixels>)> {
+        self.links.borrow().iter().find_map(|(bounds, at, focus)| {
+            let hit = point.map_or_else(|| focus.is_focused(window), |p| bounds.contains(&p));
+            hit.then_some((at.0, *bounds))
+        })
+    }
+
     pub fn cell_at(
         &self,
         position: Point<Pixels>,
@@ -959,17 +977,27 @@ impl Presses {
         tint(&self.hits.borrow(), source, &range, space)
     }
 
-    /// The boxes of each of a find's `found` matches (in draw order, by block) on the rows built,
+    /// The boxes of each of a find's `found` matches (in draw order, by block) on the visible rows,
     /// as `each(index, box)`, from where each is drawn (`found::Place`): a paragraph's words by
     /// their shown bytes, a cell by its bounds, a block drawn whole by its rows. One pass over the
     /// frame's hits and cells, each finding its block's matches by a binary search: O(hits × log
     /// matches + boxes), so the matches off the built rows are never visited.
-    pub fn tint_found(&self, found: &[Match], mut each: impl FnMut(usize, Bounds<Pixels>)) {
+    pub fn tint_found(
+        &self,
+        found: &[Match],
+        clip: Bounds<Pixels>,
+        mut each: impl FnMut(usize, Bounds<Pixels>),
+    ) {
         let of_block = |block: usize| {
             found.partition_point(|found| found.block < block)
                 ..found.partition_point(|found| found.block <= block)
         };
         for hit in self.hits.borrow().iter() {
+            // Placement also builds a screenful on either side for scrolling,
+            // and rows for Tab. None of those need highlight geometry.
+            if !hit.bounds.intersects(&clip) {
+                continue;
+            }
             for at in of_block(hit.block) {
                 #[cfg(test)]
                 super::placed::VISITED.with(|visited| visited.set(visited.get() + 1));

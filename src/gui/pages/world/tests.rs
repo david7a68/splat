@@ -1580,6 +1580,12 @@ fn world_text_is_written_where_it_is_read() {
     );
     shell.press("ctrl-s");
     shell.update_app(|app| app.world_page.reader.texts().save_pending());
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        again,
+        "4: Undo reload protects the outside edit until the DM chooses"
+    );
+    shell.click("Overwrite with my draft");
     assert!(
         std::fs::read_to_string(&path).unwrap().contains("Lost?"),
         "4: the words given back are saved"
@@ -1748,6 +1754,26 @@ fn world_text_is_written_where_it_is_read() {
     shell.capture("world-text__03-sections-written__1200x800");
     shell.click_starting("Ferry notes");
     shell.capture("world-text__04-sections-in-a-plain-note__1200x800");
+    // Dragging in an embedded note selects its own words inside the editor.
+    let host = flat_entry(
+        &mut shell,
+        "NPCs/Pilot.md",
+        "Pilot",
+        "splat_type: npc",
+        "The crossing.\n\n![[Ferry notes#History]]\n",
+    );
+    shell.reload_index(Some(host));
+    open(&mut shell, host);
+    let line = "Came upriver ten years ago.";
+    let embedded = shell
+        .text_bounds(|text| text == line)
+        .expect("embedded history");
+    shell.drag(
+        gpui::point(embedded.left() + px(0.5), embedded.center().y),
+        gpui::point(embedded.right(), embedded.center().y),
+    );
+    assert_eq!(super::super::reader::tests::copy(&mut shell), line);
+    assert!(!writing(&mut shell) && !unsaved(&mut shell));
     // Issue 982: a long text builds only the rows near the view, in World and in Lookup.
     use crate::gui::kit::markdown::rows_built;
     let body = "Words on the road.\n\n".repeat(300);
@@ -5858,6 +5884,66 @@ fn world_continuity() {
                 .ends_with("- [ ] Who owns the light?\n"),
             "Undo restores the original question"
         );
+        // Keep the second page of Lookup open through a save, a one-word edit and its reversal.
+        // At the narrowest width the session lives outside the campaign folder.
+        let sailor = |shell: &mut Shell, at, fields| {
+            flat_entry(
+                shell,
+                &format!("Crew/Sailor {at}.md"),
+                &format!("Sailor {at}"),
+                fields,
+                "Keeps watch.\n",
+            )
+        };
+        for at in 1..=25 {
+            sailor(
+                &mut shell,
+                at,
+                "splat_type: npc\nsplat_part_of: ['[[Ira]]']",
+            );
+        }
+        shell.reload_index(Some(keeper));
+        shell.update_app(|app| app.lookup.open_id(keeper));
+        shell.click("id:lookup-world-connections-page-1");
+        let (_, body) = crate::sessions::split_note(&saved).unwrap();
+        for when in ["dusk", "dawn", "dusk"] {
+            let note = body.replace(
+                "A gull stole the key.",
+                &format!("[[Ira]] sailed at {when}."),
+            );
+            shell.update_app(|app| {
+                app.sessions.gv_note_set(&note);
+                app.sessions.gv_save_note();
+            });
+            shell.settle();
+            assert!(std::fs::read_to_string(&fourth).unwrap().contains(&note));
+            assert_eq!(shell.lookup_entry_name().as_deref(), Some("Ira"));
+            shell.expect_bounds("id:lookup-world-connections-page-0", "Lookup kept page two");
+            shell.read_app(|app| {
+                let index = app.lookup.index().unwrap();
+                let ira = &index.items[index.position(keeper).unwrap()];
+                let recent = crate::world::related::recent_play(ira, &index);
+                assert!(
+                    recent
+                        .iter()
+                        .any(|line| line.words.contains(&format!("sailed at {when}"))),
+                    "Recent play follows saved words without a window focus change"
+                );
+            });
+        }
+        // Losing the last member on page two brings the first page back into view.
+        sailor(&mut shell, 25, "splat_type: npc");
+        shell.reload_index(Some(keeper));
+        let first_member = shell.read_app(|app| app.lookup.index().unwrap().members(keeper)[0]);
+        shell.expect_bounds(
+            &format!("id:lookup-world-member-{first_member}"),
+            "the last remaining page is visible",
+        );
+        shell.update_app(|app| {
+            app.lookup.close();
+            app.sessions.gv_note_set(body);
+            app.sessions.gv_save_note();
+        });
         // Two visits to Esen with different searches. Jump from another page to the older one.
         show(&mut shell, pilot);
         shell.replace_in("Search the world", "es");

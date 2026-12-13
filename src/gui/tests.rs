@@ -392,6 +392,8 @@ fn the_global_keys_open_and_close_panels() {
     let keys_open = |shell: &mut Shell| shell.update(|_, window, cx| super::keys::open(window, cx));
     shell.press("f1");
     assert!(keys_open(&mut shell), "F1 opens the Keys panel");
+    // The editor's shortcuts now fill the first view. The app keys come last.
+    shell.press("end");
     assert!(
         shell
             .texts()

@@ -22,12 +22,14 @@
 //! link (else the step is taken back). One Ctrl+Z takes a written link back. While an input
 //! method composes, keys are the composition's.
 use super::super::link_source::{BEST, Made, MadeFile, NewImage, NoteKey, NoteLink, NoteLinks};
-use super::{Key, NoteState};
+use super::{Key, NoteState, field};
 use crate::gui::kit::picker::{Detail, Hosted, Pick, PickerRow, PickerSource};
+use crate::gui::kit::tooltip;
 use crate::gui::theme::{self, S, Type, XS, colors};
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::FocusTrapElement as _;
 use splat_content_ui::note_editor::history::LinkEdit;
@@ -73,11 +75,7 @@ fn chosen(model: &NoteModel) -> Option<Chosen> {
         return None;
     }
     let (range, shown) = match model.link_around(start..end) {
-        Some(link) => {
-            let inner = slice(words, link.start + 2..link.end - 2);
-            let shown = inner.split_once('|').map_or(inner, |(_, shown)| shown);
-            (link, shown.trim_end_matches('\\').to_owned())
-        }
+        Some((link, label)) => (link, slice(words, label).to_owned()),
         None => (start..end, slice(words, start..end).to_owned()),
     };
     if shown.contains("[[") || shown.contains("]]") {
@@ -88,6 +86,11 @@ fn chosen(model: &NoteModel) -> Option<Chosen> {
         shown,
         selected,
     })
+}
+
+/// Use the same selection and context checks as Ctrl+K for the menu.
+pub(super) fn can_link(model: &NoteModel) -> bool {
+    chosen(model).is_some_and(|words| model.link_context_for(&words.range).is_some())
 }
 
 /// A `/` command.
@@ -255,7 +258,16 @@ impl PickerSource<LinkView> for Rows {
             Mode::Commands(block) => Found::Commands(commands(words, block)),
             Mode::Notes => {
                 let (found, all) = match &view.links {
-                    Some(links) if !words.trim().is_empty() => links.find(words, BEST),
+                    Some(links) if !words.is_empty() => {
+                        let (mut hits, total) = links.find(words, BEST);
+                        // Notes and events come from separate indexes. Keep their order
+                        // within each tier, but put exact names before loose suggestions.
+                        hits.sort_by_cached_key(|&at| {
+                            let name = links.lower_name(at).unwrap_or_default();
+                            (name != words, !name.contains(words))
+                        });
+                        (hits, total)
+                    }
                     _ => (Vec::new(), 0),
                 };
                 view.found.set((found.len(), all));
@@ -269,6 +281,17 @@ impl PickerSource<LinkView> for Rows {
             Found::Notes(found) => found.len(),
             Found::Commands(found) => found.len(),
         }
+    }
+
+    fn preselect_on_open(&self, view: &LinkView, found: &Found, words: &str) -> bool {
+        // Ctrl+K starts with the label. A typo or a hit in the body of a note
+        // is a suggestion, not a destination the user has chosen.
+        let Found::Notes(hits) = found else {
+            return true;
+        };
+        hits.first()
+            .and_then(|&at| view.links.as_ref()?.lower_name(at))
+            .is_some_and(|name| name.contains(words))
     }
 
     fn rows(&self, view: &LinkView, found: &Found, range: Range<usize>) -> Vec<PickerRow<LinkKey>> {
@@ -414,6 +437,49 @@ impl Links {
 }
 
 impl NoteState {
+    /// Tooltip hit boxes only. The text area and the note keep their normal
+    /// pointer gestures. A wrapped link has one box per visible line.
+    pub(in crate::gui::kit::note_editor) fn link_hints(&self, cx: &App) -> Vec<AnyElement> {
+        let mut hints = Vec::new();
+        let links = &self.note.links;
+        if links.is_empty() {
+            return hints;
+        }
+        let Some(view) = self.note.read().display() else {
+            return hints;
+        };
+        let input = self.note.input().read(cx);
+        let Some(lines) = field::AreaLines::visible(input, self.scroll.bounds(), view.text.len())
+        else {
+            return hints;
+        };
+        let first = links.partition_point(|range| range.end <= lines.shown.start);
+        for range in &links[first..] {
+            if range.start >= lines.shown.end {
+                break;
+            }
+            let visible = range.start.max(lines.shown.start)..range.end.min(lines.shown.end);
+            lines.each(input, &visible, |bounds| {
+                let at = bounds.origin - self.place.origin;
+                hints.push(
+                    div()
+                        .id(("note-link-hint", hints.len()))
+                        .absolute()
+                        .left(at.x)
+                        .top(at.y)
+                        .w(bounds.size.width)
+                        .h(bounds.size.height)
+                        .tooltip(tooltip::line_tip(
+                            "Click to edit. Ctrl+click or Ctrl+Enter to open.".into(),
+                            bounds,
+                        ))
+                        .into_any_element(),
+                );
+            });
+        }
+        hints
+    }
+
     /// The host's link source for this frame (`NoteEditor::new`), then the check.
     pub(super) fn links_given(&mut self, links: NoteLinks, cx: &mut Context<Self>) {
         match &self.links_state.view {
@@ -507,7 +573,7 @@ impl NoteState {
         else {
             return false;
         };
-        let Some(context) = model.link_context(range.start) else {
+        let Some(context) = model.link_context_for(&range) else {
             return false;
         };
         let range = model.stamp(model.byte(range.start)..model.byte(range.end));
@@ -956,7 +1022,7 @@ impl NoteState {
                 (place.range, None, (place.before, place.then))
             }
         };
-        let context = model.link_context(range.start).ok_or_else(|| {
+        let context = model.link_context_for(&range).ok_or_else(|| {
             "No link can go here: it is code, a comment or the front matter.".to_owned()
         })?;
         let link = write(&links, shown.as_deref(), context)?;
@@ -1059,7 +1125,7 @@ impl NoteState {
             .zip(self.links_source(cx))
             .ok_or_else(|| kind.words_changed(&name))
             .and_then(|((range, base), links)| {
-                links.check_host(base, cx)?;
+                links.check_host(base, &line.link, cx)?;
                 (line.made.check)(cx)?;
                 Ok(range)
             });
@@ -1124,7 +1190,7 @@ impl NoteState {
             .clone()
             .ok_or_else(|| "Images go into a note’s file, and this text has none.".to_owned())?;
         let model = self.note.read();
-        model.link_context(place.range.start).ok_or_else(|| {
+        model.link_context_for(&place.range).ok_or_else(|| {
             "No image can go here: it is code, a comment or the front matter.".to_owned()
         })?;
         let joiner = model.joiner(place.range.start);
@@ -1497,12 +1563,12 @@ pub(super) fn layer(
         let model = state_ref.note.read();
         let start = model.read(&open.range).map(|range| range.start);
         let anchor = start.and_then(|start| {
-            let seat = model.seat()?.seat(start)?;
+            let seat = model.shown(model.seat()?.seat(start)?);
             state_ref
                 .note
                 .input()
                 .read(cx)
-                .range_to_bounds(&(seat.get()..seat.get()))
+                .range_to_bounds(&(seat..seat))
         });
         let loading = state_ref
             .links_state

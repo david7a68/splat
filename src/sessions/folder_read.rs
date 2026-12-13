@@ -125,6 +125,9 @@ pub struct SessionFolder {
     /// change: no folder's list outlives a change of folder.
     folder: Option<PathBuf>,
     files: HashMap<PathBuf, Kept>,
+    /// Existing session files with new bytes since Lookup last took the changes. A save and
+    /// a scan of the same bytes count once, even if the note's label and links stayed put.
+    changed_notes: HashSet<PathBuf>,
     /// Scans so far: a file this scan did not list has an older `Kept::seen`.
     scans: u64,
     known: Known,
@@ -318,6 +321,9 @@ impl SessionFolder {
         let (found, text) = found_in(&path, bytes, last);
         match (&found, text) {
             (Found::Note { note, .. }, Some(body)) => {
+                if before.is_some() {
+                    self.changed_notes.insert(path.clone());
+                }
                 self.words
                     .set(&path, &format!("{}\n{}\n{body}", note.label(), note.date));
             }
@@ -347,6 +353,10 @@ impl SessionFolder {
             },
         );
         changed
+    }
+
+    pub fn take_changed_notes(&mut self) -> HashSet<PathBuf> {
+        std::mem::take(&mut self.changed_notes)
     }
 
     /// The print of the file at `path` as the read that listed it as a session note found it

@@ -149,7 +149,7 @@ pub(super) fn pane(
         }
     };
     if let Some(preview) = preview {
-        body = body.child(preparation(preview, cx).pr(XS));
+        body = body.child(preparation(preview, scroll, cx).pr(XS));
     }
     pane.child(body.child(kit::gap(L)))
 }
@@ -169,7 +169,7 @@ fn more(path: &str, name: &str, items: Vec<RowItem>, cx: &mut Context<SplatRoot>
 }
 
 /// Each side has its own heading. Adjacent copies with the same statistics share a line.
-fn preparation(preview: &Preview, cx: &mut Context<SplatRoot>) -> Div {
+fn preparation(preview: &Preview, scroll: &gpui::ScrollHandle, cx: &mut Context<SplatRoot>) -> Div {
     use splat_content::content::loot::{Loot, parts};
     let mut next = 0;
     let mut reward = |line: &str| {
@@ -238,14 +238,14 @@ fn preparation(preview: &Preview, cx: &mut Context<SplatRoot>) -> Div {
             }
         }
     }
-    if !preview.notes.trim().is_empty() {
-        body = body
-            .child(kit::group_heading("DM notes", 0, false))
-            .child(kit::text(
-                Type::ProseCompact,
-                c.text,
-                preview.notes.trim().to_owned(),
-            ));
+    if !preview.notes.is_empty() {
+        body = body.child(kit::group_heading("DM notes", 0, false)).child(
+            kit::Markdown::new("ledger-notes", preview.notes.clone())
+                .read_note()
+                .document(preview.file.clone())
+                .compact()
+                .jump_in(scroll),
+        );
     }
     if !preview.loot.is_empty() {
         body = body

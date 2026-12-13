@@ -2777,4 +2777,30 @@ fn run_keys_after_lookup_and_notes() {
     let before = current_name(&mut shell);
     shell.press("n");
     assert_ne!(before, current_name(&mut shell), "N works after Notes");
+
+    // A letter in Amount takes the preceding characters to the note's caret.
+    // An unbarred last cell ends at the same byte as the line.
+    shell.press("ctrl-j");
+    let table = "## What happened\n\nSignal | Post\n--- | ---\nHorn | North";
+    shell.update_and_notify(|root| root.app.sessions.gv_note_set(table));
+    shell.press("ctrl-home ctrl-end");
+    assert!(
+        shell.shows_text("Horn"),
+        "the last cell is open in the grid"
+    );
+    shell.replace_in("Amount", "3|");
+    shell.type_text("n");
+    let written = format!("{table}3\\|n");
+    let note = crate::gui::pages::sessions::tests::note_words;
+    assert_eq!(
+        note(&mut shell),
+        written,
+        "Amount keeps the word and its pipe in the last cell"
+    );
+    assert!(shell.shows_text("Horn"), "the table stays formatted");
+    shell.press("ctrl-z");
+    assert_eq!(note(&mut shell), table, "one step takes back the handoff");
+    shell.press("ctrl-shift-z");
+    assert_eq!(note(&mut shell), written);
+    assert!(shell.shows_text("Horn"), "Redo keeps the table formatted");
 }

@@ -1738,6 +1738,7 @@ pub(super) fn prep(
     } else {
         column = column.child(kit::label(view::READ_ALOUD, 0)).child(
             kit::markdown::Markdown::new("run-prep", prep.to_owned())
+                .read_note()
                 .entry("Prep")
                 .compact()
                 .when_some(scroll, |markdown, scroll| markdown.jump_in(scroll)),

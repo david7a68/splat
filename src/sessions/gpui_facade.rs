@@ -12,7 +12,8 @@ use crate::state_context::StateContext;
 use crate::timeline::Book;
 use crate::timeline::EventDisplay as _;
 use splat_campaign::file_batch::Print;
-use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
+use splat_content_ui::note_editor::FreshLine;
+use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Joining, Snapshot};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -217,7 +218,7 @@ impl Sessions {
     }
 
     /// Where each note's id is in the notes, made once per change of them.
-    fn note_places(&mut self) -> &Arc<std::collections::HashMap<Uuid, usize>> {
+    pub(super) fn note_places(&mut self) -> &Arc<std::collections::HashMap<Uuid, usize>> {
         let notes = &self.notes;
         self.ids.get_or(notes.revision(), || {
             #[cfg(any(test, feature = "test-support"))]
@@ -573,20 +574,14 @@ impl Sessions {
         self.recordings.len()
     }
 
-    /// The note's outline: its headings and how many words it shows, each read once per
-    /// revision of its words (`NoteBody::headings`, `NoteBody::word_count`).
-    pub fn gv_note_outline(&self) -> Option<(std::sync::Arc<crate::sessions::Headings>, usize)> {
+    /// The menu reads the snapshot's headings only when it opens.
+    pub fn gv_note_outline(&self) -> Option<(Snapshot, usize)> {
         let body = &self.draft.as_ref()?.body;
-        Some((body.headings(), body.word_count()))
+        Some((body.snapshot(), body.word_count()))
     }
 
-    pub fn gv_reading_note(&self) -> bool {
-        self.reading_note
-    }
-
-    /// Write, with the caret at byte `at` of the whole note, shown once by the page's editor
-    /// (`gv_take_caret_to_show`): the place the DM read last.
-    pub fn gv_show_in_write(&mut self, at: usize) {
+    /// Jump to a heading in the draft, once, in the editor on this page.
+    pub fn gv_show_in_note(&mut self, at: usize) {
         let Some(session) = self.selected else {
             return;
         };
@@ -595,11 +590,13 @@ impl Sessions {
             .as_ref()
             .and_then(|draft| draft.body.place_now(at..at))
             .map(|place| (session, place));
+        if self.caret_to_show.is_some() {
+            self.refocus_note = true;
+        }
     }
 
-    pub fn gv_toggle_reading(&mut self) {
-        self.reading_note = !self.reading_note;
-        // Read or Write is the DM's choice of where to be: a rewards jump gives way.
+    /// The DM has chosen a place in the note. A pending rewards jump gives way.
+    pub fn gv_cancel_note_jump(&mut self) {
         self.caret_to_show = None;
     }
 
@@ -946,21 +943,6 @@ impl Sessions {
         }
     }
 
-    /// The Read view of the open note is worth offering: it holds written words, or the DM is
-    /// writing.
-    pub fn gv_offers_read(
-        &mut self,
-        plan: &Plan<'_>,
-        index: Option<&crate::lookup::ContentIndex>,
-        beside: bool,
-    ) -> bool {
-        if !self.reading_note {
-            return true;
-        }
-        let model = self.plan_model(index, plan);
-        self.offers_read(index, &model, plan, beside)
-    }
-
     /// A group is being assembled in this session's plan: it takes the plan's place.
     pub fn gv_editing_group_here(&self, group_open: bool) -> bool {
         group_open
@@ -1009,8 +991,14 @@ pub enum BannerAct {
     NoticeDismiss,
     /// `Make <file> a separate session`.
     Separate(PathBuf),
+    /// The exact Markdown shown on the draft side of the comparison.
+    CopyDraft(BodyRevision),
     /// The note's warning's choices; `true` for the template's.
-    Draft(bool, super::DraftAct),
+    Draft {
+        template: bool,
+        revision: u64,
+        act: super::DraftAct,
+    },
 }
 
 /// One banner message: its tone, words, the recorder's own words on hover, and its choices.
@@ -1039,6 +1027,8 @@ pub struct OtherRecording {
 pub struct Banner {
     pub other: Option<OtherRecording>,
     pub messages: Vec<BannerMessage>,
+    /// The comparison takes this warning when it draws. Otherwise the banner keeps it.
+    pub note: std::ops::Range<usize>,
 }
 
 fn choice(words: &str, kind: plain::ChoiceForm, act: BannerAct) -> BannerChoice {
@@ -1065,14 +1055,22 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
             choices: Vec::new(),
         });
     }
-    let act = |act| BannerAct::Draft(template, act);
+    let act = |act| BannerAct::Draft {
+        template,
+        revision: draft.revision(),
+        act,
+    };
     let message = match &draft.state {
-        DraftState::Conflict { .. } => Some((
-            Tone::Warning,
-            words(
-                "This note changed on disk. Your draft is safe until you choose. Other sessions open after that.",
-            ),
-            vec![
+        DraftState::Conflict { .. } => {
+            let mut choices = Vec::new();
+            if !template {
+                choices.push(choice(
+                    "Copy my draft",
+                    Kind::Choice,
+                    BannerAct::CopyDraft(draft.body.revision()),
+                ));
+            }
+            choices.extend([
                 choice(
                     "Overwrite with my draft",
                     Kind::Choice,
@@ -1083,9 +1081,18 @@ fn draft_warning(draft: &super::Draft, name: Option<&str>, template: bool) -> Ve
                     Kind::Lose,
                     act(DraftAct::Reload),
                 ),
-            ],
-        )),
-        DraftState::Missing { .. } if matches!(draft.dropped, Some(Dropped::Discarded(_))) => {
+            ]);
+            Some((
+                Tone::Warning,
+                words(if template {
+                    "This note changed on disk. Your draft is safe until you choose. Other sessions open after that."
+                } else {
+                    "This note changed on disk. Keep writing in your local draft. Choose before you open another session."
+                }),
+                choices,
+            ))
+        }
+        DraftState::Missing { .. } if matches!(draft.dropped, Some(Dropped::Discarded { .. })) => {
             Some((
                 Tone::Warning,
                 words(super::DISCARDED_GONE),
@@ -1363,10 +1370,11 @@ impl Sessions {
                 choices: Vec::new(),
             });
         }
-        let name = self.note_name();
+        let start = messages.len();
         if let Some(draft) = self.draft.as_ref().filter(|draft| draft.needs_attention()) {
-            messages.extend(draft_warning(draft, name.as_deref(), false));
+            messages.extend(draft_warning(draft, self.note_name().as_deref(), false));
         }
+        let note = start..messages.len();
         if self.on_page
             && self.view == View::Templates
             && let Some(draft) = self
@@ -1376,17 +1384,21 @@ impl Sessions {
         {
             messages.extend(draft_warning(draft, None, true));
         }
-        Some(Banner { other, messages })
+        Some(Banner {
+            other,
+            messages,
+            note,
+        })
     }
 
-    /// A press in the banner (`draft_warning`'s choices among them).
+    /// A press on a warning or notice. Only Copy returns words for the clipboard.
     pub fn gv_banner_act(
         &mut self,
         act: BannerAct,
         ctx: &StateContext,
         settings: &ProcessingSettings,
         book: &Book,
-    ) {
+    ) -> Option<Snapshot> {
         let mut record_again = None;
         let mut open = None;
         match act {
@@ -1436,17 +1448,16 @@ impl Sessions {
                 }
                 Err(error) => self.say(crate::design::Tone::Error, error, None),
             },
-            BannerAct::Draft(template, act) => {
-                let draft = if template {
-                    self.template_draft.as_mut()
-                } else {
-                    self.draft.as_mut()
-                };
-                if let Some(draft) = draft {
-                    super::apply_draft_act(draft, &act);
-                    super::keep_dropped(&mut self.dropped, draft, Some(act));
-                }
+            BannerAct::CopyDraft(revision) => {
+                return self
+                    .gv_note_snapshot()
+                    .filter(|note| note.revision == revision);
             }
+            BannerAct::Draft {
+                template,
+                revision,
+                act,
+            } => self.apply_draft_act(template, revision, act),
         }
         if let Some(session) = record_again {
             self.gv_stop_recording(ctx);
@@ -1472,28 +1483,34 @@ impl Sessions {
                 self.select(Some(session));
             }
         }
+        None
     }
 }
 
-/// One part of the note's Read view.
-pub enum ReadPart {
-    /// Markdown to read, with its lines that are lines of the note (`LineAt`), in order.
-    Words {
-        words: String,
-        lines: std::sync::Arc<[LineAt]>,
-    },
-    /// An embedded note, or a note's heading, under `From <note>`.
+/// The preview revision follows the draft, the plan and the files shown in embeds.
+pub type NotePreviews = crate::design::memo::Revised<std::sync::Arc<[NotePreview]>>;
+
+/// A replacement drawn over part of the session note. Ranges are in the original
+/// draft. The editor can reveal that range, but never writes the preview to it.
+#[derive(Clone, Debug)]
+pub struct NotePreview {
+    pub range: std::ops::Range<usize>,
+    pub content: PreviewContent,
+}
+
+#[derive(Clone, Debug)]
+pub enum PreviewContent {
+    Hidden,
+    /// Hide the heading until the DM edits it or the blanks below it.
+    EmptySection,
+    Summary(String),
+    Warning(String),
     Embed {
-        /// Start of the embed line in the draft.
-        note: usize,
         from: EmbedFrom,
-        /// The file the words are from: their links resolve from it (a sync copy has its id).
         file: crate::lookup::NoteFile,
         label: String,
         words: String,
     },
-    /// An embed whose source is gone: what Read says in its place.
-    Gone(usize, String),
 }
 
 /// Where an embed's `From` link goes.
@@ -1506,69 +1523,6 @@ pub enum EmbedFrom {
     Note(Uuid),
 }
 
-/// A line of Read's words that is a line of the note: its start in the part's words (`read`)
-/// and in the note (`note`). Read's place and the note's byte go both ways through these
-/// (`ReadView::note_byte`, `ReadView::read_place`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LineAt {
-    pub read: usize,
-    pub note: usize,
-}
-
-/// A place in Read: a part (counted over `before`, then `after`) and a byte of its words.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ReadPlace {
-    pub part: usize,
-    pub at: usize,
-}
-
-/// The note's Read view.
-pub struct ReadView {
-    pub revision: crate::design::memo::Revision,
-    pub snapshot: Snapshot,
-    pub written: bool,
-    pub before: Vec<ReadPart>,
-    /// The plan’s count line in the tab layout and its byte in the draft.
-    pub summary: Option<(usize, String)>,
-    pub after: Vec<ReadPart>,
-}
-
-impl ReadView {
-    /// Each part, `before` then `after`, with its lines that are lines of the note.
-    fn lined(&self) -> impl Iterator<Item = (usize, &[LineAt])> {
-        self.before
-            .iter()
-            .chain(&self.after)
-            .enumerate()
-            .map(|(part, words)| match words {
-                ReadPart::Words { lines, .. } => (part, &lines[..]),
-                ReadPart::Embed { .. } | ReadPart::Gone(..) => (part, &[][..]),
-            })
-    }
-
-    /// The note's byte at Read's place `place`: the line of the note that the part's line at or
-    /// before it is (a line Read did not take from the note stands at the line before it). `None`
-    /// before the first such line of the part.
-    pub fn note_byte(&self, place: ReadPlace) -> Option<usize> {
-        let (_, lines) = self.lined().nth(place.part)?;
-        let line = lines[..lines.partition_point(|line| line.read <= place.at)].last()?;
-        Some(line.note)
-    }
-
-    /// Read's place of the note's byte `at`: the start of the last line of Read's words that is
-    /// a line of the note at or before `at`. `None` when Read shows none before it.
-    pub fn read_place(&self, at: usize) -> Option<ReadPlace> {
-        self.lined()
-            .flat_map(|(part, lines)| lines.iter().map(move |line| (part, line)))
-            .take_while(|(_, line)| line.note <= at)
-            .last()
-            .map(|(part, line)| ReadPlace {
-                part,
-                at: line.read,
-            })
-    }
-}
-
 /// The rule of the first key after a step of the run: after a step of the run, the DM's next
 /// words in that note start a paragraph of their own. When the first key typed is at the end of
 /// a line that has words, the page puts a blank line before it. That break is part of the DM's
@@ -1577,12 +1531,14 @@ impl ReadView {
 /// (`markdown_keys`) starts with its line break too, so the list goes on with no break before it.
 /// `None`: the edit is recorded as typed.
 fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
+    // The last cell of a row can end at the newline. Keep typing in it.
     let Edit::Replace {
+        cell: false,
         range,
         text,
         before,
         after,
-        joining: _,
+        joining,
     } = edit
     else {
         return None;
@@ -1598,11 +1554,16 @@ fn new_thought(words: &str, edit: &Edit) -> Option<Edit> {
     // The break goes in at `at`, before the typed words: the caret after them moves with it.
     let brk = splat_content_ui::note_editor::history::Change { at, old: 0, new: 2 };
     ends_words.then(|| Edit::Replace {
+        cell: false,
         range: range.clone(),
         text: format!("\n\n{text}"),
         before: *before,
         after: brk.kept(*after),
-        joining: splat_content_ui::note_editor::history::Joining::NewThought,
+        joining: if *joining == Joining::Alone || text.contains('\n') {
+            Joining::Alone
+        } else {
+            Joining::NewThought
+        },
     })
 }
 
@@ -1793,74 +1754,57 @@ impl Sessions {
         Some(draft.body.read(&place)?.start)
     }
 
-    /// The note asked for the keyboard (a new session, `Write`, the Notes panel): a fresh line at
-    /// the end of `What happened`, and the caret there, as a byte of the whole note (the app's
-    /// own write states it, so the view follows with it).
-    pub fn gv_take_focus(&mut self) -> Option<usize> {
-        if !std::mem::take(&mut self.focus_notes) {
-            return None;
-        }
-        // The DM asked for the keyboard (Ctrl+J, Write): this caret wins over a rewards jump.
+    /// Give the editor a line for prep or play. Focus changes no draft bytes.
+    pub fn gv_take_focus(&mut self) -> Option<FreshLine> {
+        let body = &self.draft.as_ref()?.body;
+        let line = match self.focus_notes.take()? {
+            super::NoteLine::Play => crate::sessions::fresh_line_in_note(body.as_str()),
+            super::NoteLine::Created(revision) => {
+                if body.revision() != revision {
+                    return None;
+                }
+                crate::sessions::new_note_line(
+                    body.as_str(),
+                    &body.headings(),
+                    self.gv_selected_note()?,
+                )
+            }
+        };
+        // The DM asked for the keyboard. This caret wins over a rewards jump.
         self.caret_to_show = None;
-        let draft = self.draft.as_mut()?;
         self.break_before_words = None;
-        let mut words = draft.body.as_str().to_owned();
-        let (caret, _) = crate::sessions::fresh_line_in_note(&mut words);
-        let byte = words
-            .char_indices()
-            .nth(caret)
-            .map_or(words.len(), |(byte, _)| byte);
-        if draft.body.own_words(words, Some((byte..byte, false))) {
-            draft.edited();
-        }
-        Some(byte)
+        Some(line)
     }
 
-    /// Words typed elsewhere that belong at the note's caret (`words_for_note`), put in at the
-    /// caret a view read at revision `at` (a byte of the whole note): the app's own write, with
-    /// the caret after them. `None` when nothing waits; `Some(false)` when the read is not of the
-    /// draft's words now (nothing changes, and the words wait for the next frame); `Some(true)`
-    /// when the request was taken. Words that wait for another draft end unread.
-    pub fn gv_take_words(&mut self, at: Option<(BodyRevision, usize)>) -> Option<bool> {
+    /// The editor inserts words from Amount only on the draft revision it shows.
+    /// A pending edit waits one frame. Words for another draft end unread.
+    pub fn gv_take_words(
+        &mut self,
+        insert: impl FnOnce(BodyRevision, &str) -> Option<Edit>,
+    ) -> Option<bool> {
         if !self.refocus_note {
             return None;
         }
-        let Some(owner) = self.waiting_words.as_ref().map(|waiting| waiting.owner) else {
+        let Some(waiting) = self.waiting_words.as_ref() else {
             self.refocus_note = false;
             return Some(true);
         };
-        if !self.notes_open || Some(owner) != self.draft_owner() {
+        if !self.notes_open || Some(waiting.owner) != self.draft_owner() {
             self.waiting_words = None;
             self.refocus_note = false;
             return Some(true);
         }
-        let draft = self.draft.as_ref()?;
-        let Some(caret) = at.and_then(|(revision, caret)| draft.body.place(revision, caret..caret))
-        else {
+        let revision = self.draft.as_ref()?.body.revision();
+        let Some(edit) = insert(revision, &waiting.words) else {
             return Some(false);
         };
-        let at = draft.body.read(&caret)?.start;
         self.refocus_note = false;
-        let added = self.take_waiting_words()?;
+        self.take_waiting_words()?;
         self.break_before_words = None;
         let draft = self.draft.as_mut()?;
-        let words = draft.body.as_str();
-        let before = &words[..at];
-        // Words from the run's Amount are a new thought after the run's step.
-        let ends_words = !before.is_empty()
-            && !before.ends_with('\n')
-            && words[at..].chars().next().is_none_or(|c| c == '\n');
-        let added = if ends_words {
-            format!("\n\n{added}")
-        } else {
-            added
-        };
-        let mut text = words.to_owned();
-        text.insert_str(at, &added);
-        let caret = at + added.len();
-        if draft.body.own_words(text, Some((caret..caret, false))) {
-            draft.edited();
-        }
+        let edit = new_thought(draft.body.as_str(), &edit).unwrap_or(edit);
+        draft.body.edit_stating(revision, edit);
+        draft.edited();
         Some(true)
     }
 
@@ -1876,7 +1820,7 @@ impl Sessions {
     }
 
     pub fn gv_wants_focus(&self) -> bool {
-        self.focus_notes || self.refocus_note
+        self.focus_notes.is_some() || self.refocus_note
     }
 
     /// Whether the note had the keyboard in the last frame (the Notes panel's Ctrl+S waits for it).
@@ -1888,33 +1832,15 @@ impl Sessions {
         self.note_had_focus = focused;
     }
 
-    /// The note's Read view, prepared once per change of the note.
-    pub fn gv_read(
+    /// Reuse previews until the source, plan, play state or an embed changes.
+    pub fn gv_note_previews(
         &mut self,
         index: Option<&crate::lookup::ContentIndex>,
         plan: &Plan<'_>,
         beside: bool,
-        book: &Book,
-    ) -> Option<ReadView> {
-        self.draft.as_ref()?;
+    ) -> Option<NotePreviews> {
         let model = self.plan_model(index, plan);
-        let prepared = self.prepared_read(index, &model, plan, beside, book)?;
-        Some(ReadView {
-            revision: prepared.version.revision(),
-            snapshot: self.gv_note_snapshot()?,
-            written: prepared.written,
-            before: Self::read_parts(&prepared, false),
-            summary: prepared.summary.clone(),
-            after: Self::read_parts(&prepared, true),
-        })
-    }
-
-    /// Read's `Write`: the note, ready for words.
-    pub fn gv_write(&mut self) {
-        // Inline Write also appears beside an open plan. Keep that plan in view.
-        self.reading_note = false;
-        self.caret_to_show = None;
-        self.focus_notes = true;
+        self.note_previews(index, &model, plan, beside)
     }
 
     /// An embed's `From` link to a note: that note opens in Lookup, by its id.
@@ -1922,14 +1848,19 @@ impl Sessions {
         self.wants_lookup_id = Some(id);
     }
 
-    /// A link pressed in the note's editor or a template, by its whole target: it goes where
-    /// the one link rule says (`Destination::of_link`, then `gv_open_destination`), as a link
-    /// in Read or the plan does.
-    pub fn gv_open_link(&mut self, index: Option<&crate::lookup::ContentIndex>, target: &str) {
-        self.gv_open_destination(&crate::lookup::card::Destination::of_link(index, target));
+    /// The editor supplies its file. Plans and templates have no enclosing note.
+    pub fn gv_open_link(
+        &mut self,
+        index: Option<&crate::lookup::ContentIndex>,
+        target: &str,
+        from: Option<&crate::lookup::NoteFile>,
+    ) {
+        self.gv_open_destination(&crate::lookup::card::Destination::from_note(
+            index, target, from,
+        ));
     }
 
-    /// A note link pressed in Read, by where it goes (`Destination`), as the reader of its
+    /// A note link pressed in an embed, by where it goes (`Destination`), as the reader of its
     /// words found it: an event opens in the Timeline, a link that names nothing says so, and
     /// anything else opens in Lookup.
     pub fn gv_open_destination(&mut self, to: &crate::lookup::card::Destination) {
@@ -1941,11 +1872,13 @@ impl Sessions {
         }
     }
 
-    /// A conflict's two texts: the draft and the file's bytes the save met (`disk_words`).
-    pub fn gv_conflict_texts(&self) -> Option<(std::sync::Arc<str>, std::sync::Arc<str>)> {
+    /// The version that stopped the save, the local draft and the file's words.
+    pub fn gv_conflict_texts(&self) -> Option<(u64, Arc<str>, Arc<str>)> {
         let draft = self.draft.as_ref()?;
-        let disk = draft.disk_words()?;
-        Some((draft.body.shared(), disk))
+        let DraftState::Conflict { seen_at, words, .. } = &draft.state else {
+            return None;
+        };
+        Some((*seen_at, draft.body.shared(), words.clone()))
     }
 }
 
@@ -1960,12 +1893,9 @@ pub enum PanelState {
 }
 
 impl Sessions {
-    /// Whether the Notes panel shows a note that takes words now: the played session's draft,
-    /// with no change on disk waiting for the DM's choice (`gv_conflict`).
+    /// The open draft takes words even while a conflict blocks writes to the file.
     pub fn gv_panel_takes_words(&self) -> bool {
-        matches!(self.gv_panel(), PanelState::Note { .. })
-            && self.draft.is_some()
-            && !self.gv_conflict()
+        matches!(self.gv_panel(), PanelState::Note { .. }) && self.draft.is_some()
     }
 
     pub fn gv_panel(&self) -> PanelState {

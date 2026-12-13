@@ -916,7 +916,8 @@ impl RenderOnce for TextEditor {
             frame = frame.h_full();
         }
         if let Some(links) = self.links.clone() {
-            frame = follow_links_in(frame, &input, &state.read(cx).press, links, None);
+            let whole = field_link_at(&input, links.from.clone());
+            frame = follow_links_in(frame, &input, &state.read(cx).press, links, whole);
         }
         frame = tab_keys(
             frame,
@@ -1044,7 +1045,7 @@ pub(super) fn follow_links_in(
     input: &Entity<TextareaState>,
     press: &Entity<LinkPress>,
     links: Links,
-    whole: Option<WholeText>,
+    whole: LinkAt,
 ) -> Div {
     let (down, up) = (press.clone(), press.clone());
     let down_input = input.clone();
@@ -1052,7 +1053,7 @@ pub(super) fn follow_links_in(
         .relative()
         .child(press_watch(press.clone()))
         .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
-            let link = link_press(&down_input, whole.as_ref(), event, window, cx);
+            let link = link_press(&down_input, &whole, event, window, cx);
             down.update(cx, |press, _| {
                 press.0 = link.map(|target| (event.position, target));
             });
@@ -1072,7 +1073,7 @@ pub(super) fn follow_links_in(
 /// add a caret, or a block selection): they never follow a link.
 pub(super) fn link_press(
     input: &Entity<TextareaState>,
-    whole: Option<&WholeText>,
+    whole: &LinkAt,
     event: &gpui::MouseDownEvent,
     window: &mut Window,
     cx: &mut App,
@@ -1116,18 +1117,36 @@ fn press_watch(state: Entity<LinkPress>) -> impl IntoElement {
     })
 }
 
-/// The whole text a field's words are part of, and where they start in it: a link resolves
-/// against it (a reference link defined in another block of a note).
-pub(super) type WholeText = Rc<dyn Fn(&App) -> (String, usize)>;
+/// Resolve a displayed byte in the enclosing note.
+pub(super) type LinkAt = Rc<dyn Fn(usize, &App) -> Option<super::markdown::LinkTarget>>;
+
+/// In a plain field the input already holds the whole document.
+fn field_link_at(input: &Entity<TextareaState>, from: Option<crate::lookup::NoteFile>) -> LinkAt {
+    let input = input.clone();
+    Rc::new(move |byte, cx| {
+        super::markdown_source::link_at(&input.read(cx).value(), byte, from.as_ref(), cx)
+    })
+}
 
 /// The link whose characters are under the pointer at `position`, if any.
 fn link_at_point(
     input: &Entity<TextareaState>,
-    whole: Option<&WholeText>,
+    whole: &LinkAt,
     position: gpui::Point<gpui::Pixels>,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<super::markdown::LinkTarget> {
+    let byte = character_at_point(input, position, window, cx)?;
+    whole(byte, cx)
+}
+
+/// The displayed byte under the pointer, for Ctrl+click and a link's context menu.
+pub(super) fn character_at_point(
+    input: &Entity<TextareaState>,
+    position: gpui::Point<gpui::Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<usize> {
     use gpui::EntityInputHandler as _;
     let at = input.update(cx, |input, cx| {
         input.character_index_for_point(position, window, cx)
@@ -1145,13 +1164,7 @@ fn link_at_point(
     if position.x < input.read(cx).range_to_bounds(&(byte..byte))?.left() {
         return None;
     }
-    match whole {
-        Some(whole) => {
-            let (text, start) = whole(cx);
-            super::markdown_source::link_at(&text, start + byte)
-        }
-        None => super::markdown_source::link_at(&words, byte),
-    }
+    Some(byte)
 }
 
 /// Follow a link clicked in the words: a note link opens (the caller's way, else in Lookup), a web
@@ -1166,6 +1179,12 @@ pub(super) fn follow_link(
     use super::markdown::LinkTarget;
     match target {
         LinkTarget::Url(url) => cx.open_url(&url),
+        LinkTarget::Relative(path) => {
+            if let Some(host) = cx.try_global::<super::markdown::Host>() {
+                crate::markdown_view::send_relative_link(&host.0, path, links.from.clone());
+                window.refresh();
+            }
+        }
         LinkTarget::Note(note) => {
             let ctx = cx
                 .try_global::<super::markdown::Host>()
@@ -1192,6 +1211,65 @@ pub(super) fn follow_link(
             window.refresh();
         }
         LinkTarget::Missing(_) | LinkTarget::Lookup(_) | LinkTarget::Roll(_) => {}
+    }
+}
+
+/// Visible rows of a text area. Find and spelling mark the same wrapped lines.
+pub(super) struct AreaLines {
+    pub shown: Range<usize>,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    line: gpui::Pixels,
+}
+
+impl AreaLines {
+    pub fn visible(
+        input: &TextareaState,
+        clip: gpui::Bounds<gpui::Pixels>,
+        len: usize,
+    ) -> Option<Self> {
+        let bounds = input.input_bounds();
+        let visible = bounds.intersect(&clip);
+        if visible.is_empty() || input.is_composing() {
+            return None;
+        }
+        let line = input.line_height()?;
+        let map = input.display_map();
+        let start = |y: gpui::Pixels| {
+            let row = ((y - bounds.top()) / line).max(0.) as usize;
+            if row >= map.display_row_count() {
+                len
+            } else {
+                map.display_row_column_to_offset(row, 0).min(len)
+            }
+        };
+        Some(Self {
+            shown: start(visible.top())..start(visible.bottom() + line),
+            bounds,
+            line,
+        })
+    }
+
+    /// The input puts a wrap's byte at the start of the next row. Each
+    /// piece of a wrapped mark belongs to the same range.
+    pub fn each(
+        &self,
+        input: &TextareaState,
+        range: &Range<usize>,
+        mut mark: impl FnMut(gpui::Bounds<gpui::Pixels>),
+    ) {
+        let Some(mut part) = input.range_to_bounds(range) else {
+            return;
+        };
+        let end = part.bottom_right();
+        while part.size.height > self.line + gpui::px(0.5) {
+            part.size.height = self.line;
+            part.size.width = self.bounds.right() - part.left();
+            mark(part);
+            part = gpui::Bounds::from_corners(gpui::point(self.bounds.left(), part.bottom()), end);
+        }
+        if !part.is_empty() {
+            mark(part);
+        }
     }
 }
 
@@ -1731,7 +1809,8 @@ mod tests {
         let input = editor.handle.input();
         assert!(
             shell.update(move |_, window, cx| {
-                super::link_at_point(&input, None, first, window, cx).is_some()
+                let whole = super::field_link_at(&input, None);
+                super::link_at_point(&input, &whole, first, window, cx).is_some()
             }),
             "the first letter after the indent still links"
         );

@@ -23,6 +23,8 @@ const FIRST_LINE: usize = 160;
 /// Where a link goes, found once by its host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Destination {
+    /// The campaign is still loading. Keep the file for relative links.
+    Pending(PendingLink),
     /// One object: its id, its file, and the heading a note link names.
     Object {
         id: Uuid,
@@ -37,17 +39,61 @@ pub enum Destination {
     Timeline(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PendingLink {
+    Note {
+        target: String,
+        from: Option<super::NoteFile>,
+    },
+    Relative {
+        path: String,
+        from: Option<super::NoteFile>,
+    },
+}
+
+impl PendingLink {
+    pub(crate) fn resolve(&self, index: &ContentIndex) -> Destination {
+        match self {
+            Self::Note { target, from } => index.note_link(target, from.as_ref()),
+            Self::Relative { path, from } => {
+                let from = from.as_ref();
+                match index
+                    .relative_link(path, from)
+                    .map(|link| link.target(index))
+                {
+                    Some(Ok(note)) => index.note_link(&note, from),
+                    Some(Err(words)) => Destination::Nothing { words },
+                    None => Destination::Nothing {
+                        words: path.clone(),
+                    },
+                }
+            }
+        }
+    }
+}
+
 impl Destination {
-    /// Where a note link (`[[target]]`) goes, by the one link rule (`ContentIndex::note_link`),
-    /// with its whole target (a heading, a Timeline event's id). With no index yet it names
-    /// nothing, and its words say so.
+    /// Keep the whole target, including any heading or Timeline event, until
+    /// the campaign can resolve it by the usual note link rule.
     pub fn of_link(index: Option<&ContentIndex>, target: &str) -> Self {
-        index.map_or_else(
-            || Self::Nothing {
-                words: target.to_owned(),
-            },
-            |index| index.note_link(target, None),
-        )
+        Self::from_note(index, target, None)
+    }
+
+    pub fn from_note(
+        index: Option<&ContentIndex>,
+        target: &str,
+        from: Option<&super::NoteFile>,
+    ) -> Self {
+        match index {
+            Some(index) => index.note_link(target, from),
+            None if let Some(event) = splat::content::links::LinkText::of(target).event() => {
+                Self::Timeline(event.to_owned())
+            }
+            None => Self::Pending(PendingLink::Note {
+                target: target.to_owned(),
+                from: from.cloned(),
+            }),
+        }
     }
 
     /// The one object, by its id.
@@ -182,7 +228,7 @@ impl ContentIndex {
             }
             Destination::Several { .. } => Some(Card::Many),
             Destination::Nothing { .. } => Some(Card::Missing),
-            Destination::Timeline(_) => None,
+            Destination::Timeline(_) | Destination::Pending(_) => None,
         }
     }
 

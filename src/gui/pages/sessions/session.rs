@@ -45,7 +45,6 @@ pub(super) fn render(
     else {
         return gone(root, window, cx);
     };
-    let index = root.app.lookup.index();
     let conflict = root.app.sessions.gv_conflict();
     let editing_group_here = root
         .app
@@ -142,7 +141,7 @@ pub(super) fn render(
         };
         record_control(control, cx)
     };
-    let title_details = (!title_on_own_line || conflict).then(|| details(root, cx));
+    let title_details = (!title_on_own_line || conflict).then(|| details(root, window, cx));
     let title = if root.app.sessions.gv_locked() {
         kit::text(Type::Title, colors().text, note.label())
             .max_w_full()
@@ -218,7 +217,7 @@ pub(super) fn render(
         Some(last) => (Some(last_time(last, edge, compare, window, cx)), None),
         None => (None, compare),
     };
-
+    // The tabs, the source button and (narrow) Details.
     let count = root.app.sessions.gv_recording_count();
     let recordings = if count == 0 {
         "Recordings".to_owned()
@@ -238,27 +237,25 @@ pub(super) fn render(
     } else {
         tabs
     };
-    let offers_read = (shown == Shown::Note || (shown == Shown::Plan && beside))
-        && with_plan(root, |sessions, _, _, plan| {
-            sessions.gv_offers_read(plan, index.as_deref(), plan_visible)
-        })
-        .unwrap_or(false);
-    let read = offers_read.then(|| {
-        let (word, icon) = if root.app.sessions.gv_reading_note() {
-            ("Write", icons::EDIT)
+    let source = (notebook || plan_visible).then(|| {
+        let raw = super::note::page_editor(root).is_some_and(|editor| editor.is_source(cx));
+        let (label, hint) = if raw {
+            ("Formatted", "Show formatted text (Ctrl+E)")
         } else {
-            ("Read", icons::DOCUMENT)
+            (
+                "Source",
+                "Show Markdown for the current block or selection and reveal hidden sections (Ctrl+E)",
+            )
         };
-        kit::Button::quiet("session-read-toggle", word)
-            .icon(icon)
+        kit::Button::quiet("session-source", label)
+            .hint(hint)
             .density(Density::Read)
-            .on_click(cx.listener(|root, _, _, cx| {
-                super::note::toggle_reading(root, cx);
+            .on_click(cx.listener(|root, _, window, cx| {
+                super::note::toggle_note_source(root, window, cx);
                 cx.notify();
             }))
     });
-    root.pages.sessions.note.read_toggle = offers_read.then_some(plan_visible);
-    let narrow_details = title_on_own_line.then(|| details(root, cx));
+    let narrow_details = title_on_own_line.then(|| details(root, window, cx));
     let tab_row = (!conflict).then(|| {
         kit::wrapping_row()
             .gap(S)
@@ -273,7 +270,7 @@ pub(super) fn render(
                         root.app.sessions.gv_set_tab(1);
                     })),
             )
-            .children(read)
+            .children(source)
             .children(narrow_details)
     });
 
@@ -281,7 +278,7 @@ pub(super) fn render(
     let plan_footer = shown == Shown::Plan && !beside && !conflict;
     let mut comparison = previous.then(|| comparison::render(root, cx));
     let body = if conflict {
-        super::note::conflict(root, window, cx)
+        super::note::render(root, false, window, cx)
     } else if shown == Shown::Recordings {
         super::recordings::render(root, window, cx)
     } else if plan_footer {
@@ -375,49 +372,61 @@ pub(super) fn render(
 }
 
 /// `Details`, with the note's outline (its word count and headings) and its state before it.
-fn details(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let status = root
+fn details(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let status = root.app.sessions.gv_note_status().map(|status| {
+        // Keep the outline and Source still through an autosave. Warnings can grow.
+        use crate::design::save_row::SaveWord;
+        let room = [SaveWord::Saving, SaveWord::Saved].map(|word| {
+            let state = word.status();
+            kit::measure::icon_width(window, Type::Small, state.icon)
+                + XS
+                + kit::measure::width(window, Type::Small, state.word)
+        });
+        kit::target(
+            kit::status(&kit::Status::of(&status)).min_w(room[0].max(room[1])),
+            "Note state",
+        )
+    });
+    // The note's outline: how many words it shows (read once per revision of its words), and
+    // its headings, a choice putting the caret on one. One icon wide, so the tab row
+    // keeps its room.
+    let entity = cx.weak_entity();
+    let menu = root
         .app
         .sessions
-        .gv_note_status()
-        .map(|status| kit::target(kit::status(&kit::Status::of(&status)), "Note state"));
-    // The note's outline: how many words it shows (read once per revision of its words), and
-    // its headings, a choice putting the caret on one in Write. One icon wide, so the tab row
-    // keeps its room.
-    let editor = super::note::page_editor(root).filter(|_| !root.app.sessions.gv_reading_note());
-    let menu =
-        root.app
-            .sessions
-            .gv_note_outline()
-            .zip(editor)
-            .map(|((headings, words), editor)| {
-                let noun = if words == 1 { "word" } else { "words" };
-                let menu = kit::MenuButton::icon(
-                    "session-outline",
-                    kit::IconButton::new("session-outline-button", icons::OUTLINE, "Headings")
-                        .hint("Headings and word count"),
-                )
-                .heading(format!(
-                    "{} {noun}",
-                    crate::design::components::grouped_number(words)
-                ));
-                // The headings' items are made only while the menu is open.
-                menu.items_when_open(move || {
-                    let order = super::planner::HeadingOrder::new(&headings);
-                    headings
-                        .iter()
-                        .enumerate()
-                        .map(|(at, heading)| {
-                            let (editor, start) = (editor.clone(), heading.text.start);
-                            kit::MenuItem::keyed(format!("heading-{at}"), order.label(at, heading))
-                                .on_click(move |_, window, cx| {
-                                    editor.set_caret(start, window, cx);
-                                    editor.focus(window, cx);
-                                })
-                        })
-                        .collect()
-                })
-            });
+        .gv_note_outline()
+        .filter(|_| super::note::page_editor(root).is_some())
+        .map(|(snapshot, words)| {
+            let noun = if words == 1 { "word" } else { "words" };
+            let menu = kit::MenuButton::icon(
+                "session-outline",
+                kit::IconButton::new("session-outline-button", icons::OUTLINE, "Headings")
+                    .hint("Headings and word count"),
+            )
+            .heading(format!(
+                "{} {noun}",
+                crate::design::components::grouped_number(words)
+            ));
+            // The headings' items are made only while the menu is open.
+            menu.items_when_open(move || {
+                let headings = snapshot.headings();
+                let base = snapshot.revision;
+                let order = super::planner::HeadingOrder::new(&headings);
+                headings
+                    .iter()
+                    .enumerate()
+                    .map(|(at, heading)| {
+                        let entity = entity.clone();
+                        kit::MenuItem::keyed(format!("heading-{at}"), order.label(at, heading))
+                            .on_click(move |_, window, cx| {
+                                let _ = entity.update(cx, |root, cx| {
+                                    super::planner::jump_to_heading(root, base, at, window, cx);
+                                });
+                            })
+                    })
+                    .collect()
+            })
+        });
     kit::h_flex()
         .gap(S)
         .children(menu)

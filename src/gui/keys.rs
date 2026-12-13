@@ -46,7 +46,8 @@ kit::key_table::actions! {
         Lookup [Chord::Ctrl("k")] =>
             "Open or focus Lookup. Press again to close the panel. The Lookup tile stays open. \
              In a note, link the selected words",
-        Notes [Chord::Ctrl("j")] => "Open or close this session\u{2019}s notes beside the page",
+        Notes [Chord::Ctrl("j")] =>
+            "Write under What happened. On other pages, open or close the Notes panel",
         Trackers [Chord::Ctrl("t")] => "Open or close Trackers",
         Find [Chord::Ctrl("f")] =>
             "Find in the note or the reader, or go to the page\u{2019}s search",

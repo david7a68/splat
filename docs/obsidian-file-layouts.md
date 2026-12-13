@@ -10,15 +10,16 @@ Splat keeps no version history for a note. To find an earlier version, check
 ## Plain notes
 
 A plain note is a note Splat did not write. Splat never changes its
-properties. Read shows them in a closed **Properties** section. Its `aliases`
+properties. The reader shows them in a closed **Properties** section. Its `aliases`
 (or `alias`), as one name or a list, are names that links and the search
 find. Its `tags` (or `tag`) are words the search finds. If the properties do
-not parse, the note still opens, and Read names the line.
+not parse, the note still opens, and the reader names the line.
 
-Read opens and closes a folded callout (`> [!secret]- Title`) by the caret
-before its title, with the mouse or by Tab and Enter or Space. This changes
-nothing in the file. A line that is only an embed of a note (`![[Note]]` or
+To open or close a folded callout (`> [!secret]- Title`), click the arrow
+before the title or use Tab and Enter or Space. The file stays unchanged.
+A line that contains only an embed of a note (`![[Note]]` or
 `![[Note#Heading]]`) shows that note's words under **From** and a link to it.
+**Read only** and a vertical line identify the embedded text.
 Embeds inside the shown words show too, three levels deep. An embed that finds
 no note, finds two notes with one name, or comes back to a note already shown
 says so in its place.

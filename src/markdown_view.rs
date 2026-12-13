@@ -47,6 +47,8 @@ pub enum LinkTarget {
     /// A link to a name the campaign does not know: the name (`lookup::MISSING_LINK`).
     Missing(String),
     Note(String),
+    /// Keep the path as written until the first campaign index is ready.
+    Relative(String),
     Lookup(String),
     Url(String),
     /// A dice link in a stat block or a sheet. The run or the preview stream rolls it.
@@ -54,6 +56,15 @@ pub enum LinkTarget {
 }
 
 impl LinkTarget {
+    pub fn editable(&self) -> bool {
+        matches!(self, Self::Note(_) | Self::Relative(_) | Self::Url(_))
+    }
+
+    pub fn relative(path: &str) -> Option<Self> {
+        splat::content::links::RelativePath::of(path)?;
+        Some(Self::Relative(path.to_owned()))
+    }
+
     /// Where a Markdown link's destination goes, if it can be followed.
     pub fn from_destination(destination: &str) -> Option<Self> {
         if let Some(note) = destination.strip_prefix(NOTE_LINK) {
@@ -68,6 +79,16 @@ impl LinkTarget {
             None
         }
     }
+}
+
+/// A press while the campaign opens. Resolve against the file that held the
+/// link at the time of the press, even if the editor has since moved.
+pub fn send_relative_link(ctx: &StateContext, path: String, from: Option<crate::lookup::NoteFile>) {
+    use crate::lookup::card::{Destination, PendingLink};
+    send_destination(
+        ctx,
+        Destination::Pending(PendingLink::Relative { path, from }),
+    );
 }
 
 /// Give a pressed note link to whichever page takes it next. `from` is the file it is in.

@@ -194,7 +194,7 @@ impl RenderOnce for Row {
         let mut row = super::drag::source(row, self.drag);
         if let Some((to, drawn)) = card {
             row = super::link_card::hook(row, self.id.clone(), self.id.clone(), to, &drawn)
-                .children(super::link_card::layer(&drawn, None));
+                .children(super::link_card::layer(&drawn, None, false));
         }
         let row = target(row, self.name.clone());
         target(row, element_name(&self.id))

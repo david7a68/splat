@@ -1,11 +1,11 @@
 //! What a find searches in a document: the words it shows, each match kept where it is drawn.
 //!
-//! One function (`matches`) serves Read and the note editor's Write. A drawn block is searched
+//! One function (`matches`) serves the Reader and the note editor. A drawn block is searched
 //! in its shown words (a paragraph's text, a table's cells, a section's title), so a match may
 //! cross a mark that is not drawn (`**bold** word`, a link's label next to other words), and
 //! words that are not drawn (a link's target, a hidden comment, a URL) are not found. The note
-//! editor's open block shows its Markdown source in the text area: there the source itself is
-//! searched.
+//! editor supplies the same projection it uses for text input. In source mode the active
+//! block shows every byte, so its source is searched.
 //!
 //! Each match (`Match`) keeps its block and its place in what the block draws (bytes of a
 //! paragraph's shown words, a table's cell, a block drawn whole), from which its mark is drawn,
@@ -14,16 +14,92 @@
 //! callout's title, drawn for its mark) is marked where it is drawn all the same.
 use super::parse::Block;
 use super::source::{BlockSource, ShownByte, SourceByte};
-use crate::gui::kit::find::Needle;
+use crate::gui::kit::{field::AreaLines, find::Needle};
+use gpui::{App, Bounds, Entity, Pixels};
+use gpui_component::input::TextareaState;
+use splat_content_ui::note_editor::projection::Projection;
 use std::ops::Range;
+use std::sync::Arc;
 
 /// A document as it is drawn: its prepared blocks, each with its source when the blocks keep it,
-/// the whole source, and the part of it the note editor's open block shows as source.
+/// the whole source, and the part of it the note editor has open.
 pub(super) struct Shown<'a> {
     pub blocks: &'a [Block],
     pub sources: Option<&'a [Option<BlockSource>]>,
     pub source: &'a str,
     pub hole: Option<Range<usize>>,
+    pub input: Option<&'a Input>,
+}
+
+/// The open block's text and layout. A cell leaves the table drawn, so Find uses
+/// its ordinary cell matches and marks there.
+pub(crate) struct Input {
+    pub range: Range<usize>,
+    pub cell: Option<splat_content_ui::note_editor::table::Cell>,
+    pub projection: Option<Arc<Projection>>,
+    pub editor: Entity<TextareaState>,
+}
+
+impl Input {
+    fn local(&self, source: usize) -> usize {
+        let at = source.saturating_sub(self.range.start);
+        self.projection.as_ref().map_or(at, |map| map.shown(at))
+    }
+
+    pub(super) fn top(&self, at: usize, cx: &App) -> Option<Pixels> {
+        if self.cell.is_some() || !self.range.contains(&at) {
+            return None;
+        }
+        let here = self.local(at);
+        self.editor
+            .read(cx)
+            .range_to_bounds(&(here..here))
+            .map(|bounds| bounds.top())
+    }
+
+    /// As for the Reader's matches, visit only the rows on screen. Each match's
+    /// source range can include markup between its words.
+    pub(super) fn tint(
+        &self,
+        found: &[Match],
+        clip: Bounds<Pixels>,
+        cx: &App,
+        mut each: impl FnMut(usize, Bounds<Pixels>),
+    ) {
+        if self.cell.is_some() {
+            return;
+        }
+        let input = self.editor.read(cx);
+        let len = self
+            .projection
+            .as_ref()
+            .map_or(self.range.len(), |map| map.text().len());
+        let Some(lines) = AreaLines::visible(input, clip, len) else {
+            return;
+        };
+        let start = |at| {
+            self.range.start
+                + self
+                    .projection
+                    .as_ref()
+                    .map_or(at, |map| map.source(at, true))
+        };
+        let visible = start(lines.shown.start)..start(lines.shown.end);
+        // A match can start above the clip and wrap into view.
+        let first = found
+            .partition_point(|m| m.anchor < visible.start)
+            .saturating_sub(1);
+        for (at, m) in found.iter().enumerate().skip(first) {
+            if m.anchor >= visible.end {
+                break;
+            }
+            let Place::Source(range) = &m.place else {
+                continue;
+            };
+            let shown = self.local(range.start)..self.local(range.end);
+            lines.each(input, &shown, |part| each(at, part));
+        }
+    }
 }
 
 /// One match of a find in a document: the block it is in, where in what the block draws, and a
@@ -51,7 +127,7 @@ pub(crate) enum Place {
     Cell { row: usize, position: usize },
     /// A block drawn whole (a section's title, a field row): its rows are marked.
     Whole,
-    /// Source bytes of the note editor's open block, which draws its own words (no mark).
+    /// The extent in the open block's source. Can span hidden markup.
     Source(Range<usize>),
 }
 
@@ -113,15 +189,46 @@ pub(super) fn exact_source(
     (source.get(start..end)? == words.get(shown)?).then_some(start..end)
 }
 
+impl Shown<'_> {
+    /// Both an open paragraph and an open table cell use the input's display
+    /// map. Only source bytes that hold the entire displayed match can change.
+    fn input_matches(
+        &self,
+        range: &Range<usize>,
+        within: &Range<usize>,
+        query: &Needle,
+        mut report: impl FnMut(Range<usize>, Option<Range<usize>>),
+    ) {
+        let part = range.start.max(within.start)..range.end.min(within.end);
+        let Some(map) = self.input.and_then(|input| input.projection.as_deref()) else {
+            for source in query.matches(self.source, part) {
+                report(source.clone(), Some(source));
+            }
+            return;
+        };
+        let text = map.text();
+        for visible in query.matches(text, 0..text.len()) {
+            let start = range.start + map.source(visible.start, false);
+            let end = range.start + map.source(visible.end, true);
+            if start >= part.start && end <= part.end {
+                let exact =
+                    (self.source.get(start..end) == Some(&text[visible])).then_some(start..end);
+                report(start..end, exact);
+            }
+        }
+    }
+}
+
 /// The matches of `query` in the words `shown` draws within source bytes `within`, in draw
 /// order (by block). It costs O(length of the words + matches), once for each change of the
 /// words, the query or the open block: never on a frame that changes nothing.
 pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -> Vec<Match> {
     let mut found = Vec::new();
+    let cell = shown.input.and_then(|input| input.cell);
     let hole = shown
         .hole
         .clone()
-        .filter(|hole| hole.start < within.end && within.start < hole.end);
+        .filter(|hole| cell.is_none() && hole.start < within.end && within.start < hole.end);
     let inside = |at: usize| within.start <= at && at < within.end.max(within.start + 1);
     let in_hole = |range: &Range<usize>| {
         hole.as_ref().is_some_and(|hole| {
@@ -132,18 +239,14 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
     let mut hole_pending = hole.clone();
     let mut hole_matches = |found: &mut Vec<Match>, block: usize| {
         if let Some(hole) = hole_pending.take() {
-            let part = hole.start.max(within.start)..hole.end.min(within.end);
-            found.extend(
-                query
-                    .matches(shown.source, part)
-                    .into_iter()
-                    .map(|range| Match {
-                        block,
-                        anchor: range.start,
-                        source: Some(range.clone()),
-                        place: Place::Source(range),
-                    }),
-            );
+            shown.input_matches(&hole, &within, query, |range, source| {
+                found.push(Match {
+                    block,
+                    anchor: range.start,
+                    source,
+                    place: Place::Source(range),
+                });
+            });
         }
     };
     for (at, block) in shown.blocks.iter().enumerate() {
@@ -196,6 +299,23 @@ pub(super) fn matches(shown: &Shown<'_>, within: Range<usize>, query: &Needle) -
                         continue;
                     }
                     for position in 0..table.columns.len() {
+                        if let Some(input) = shown.input
+                            && cell.is_some_and(|cell| {
+                                cell.table == range.start
+                                    && cell.row == row
+                                    && cell.column == position
+                            })
+                        {
+                            shown.input_matches(&input.range, &within, query, |_, source| {
+                                found.push(Match {
+                                    block: at,
+                                    place: Place::Cell { row, position },
+                                    anchor: start.0,
+                                    source,
+                                });
+                            });
+                            continue;
+                        }
                         let cell = table.cell(row, position);
                         // The cell's own map, only while it draws its own words.
                         let map = table
@@ -264,7 +384,7 @@ mod tests {
     use super::*;
     use crate::gui::kit::v_flex;
 
-    /// Each match of `query` in `markdown`, as Read (or Write, `written`) draws it, with the
+    /// Each match of `query` in `markdown`, as the reader or editor draws it, with the
     /// open block at `hole`: the drawn words it marks (a cell as `row,column=words`), else its
     /// source.
     fn found(
@@ -279,7 +399,7 @@ mod tests {
             .collect()
     }
 
-    /// The source bytes a replace of each match changes (`Match::source`), in Write.
+    /// The source bytes a replace of each match changes (`Match::source`).
     fn replaced(markdown: &str, query: &str) -> Vec<Option<String>> {
         found_with_source(markdown, true, None, query)
             .into_iter()
@@ -306,6 +426,7 @@ mod tests {
             sources: prepared.source.as_deref(),
             source: markdown,
             hole,
+            input: None,
         };
         matches(&shown, 0..markdown.len(), &Needle::new(query))
             .into_iter()
@@ -331,6 +452,27 @@ mod tests {
 
     #[test]
     fn a_find_searches_the_words_shown() {
+        // The first frame of a note can precede the campaign index. Only
+        // the two labels are replaceable, even when they repeat the target.
+        let links =
+            "[[Jon Reed|Jon Reed]]\n\n| Name | Job |\n| --- | --- |\n| [[Jon Reed\\|Jon]] | Sail |";
+        for view in [Source::Visual, Source::Written, Source::Note] {
+            let prepared = prepare(links, &Inputs::reader(view));
+            let shown = Shown {
+                blocks: &prepared.blocks,
+                sources: prepared.source.as_deref(),
+                source: links,
+                hole: None,
+                input: None,
+            };
+            let hits = matches(&shown, 0..links.len(), &Needle::new("Jon"));
+            let labels = links.match_indices("|Jon").map(|(i, _)| Some(i + 1..i + 4));
+            assert_eq!(
+                hits.into_iter().map(|hit| hit.source).collect::<Vec<_>>(),
+                labels.collect::<Vec<_>>(),
+                "only the two labels before the index loads"
+            );
+        }
         let note = "Café 🐉 東京: the **bold** word and [the gate](gate-notes) here.\n\n\
                     A [label](https://gate.example) and %% the gate is a trap %% done.\n\n\
                     | Who | Where | See |\n| --- | --- | --- |\n\

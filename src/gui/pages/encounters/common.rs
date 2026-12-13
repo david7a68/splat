@@ -2,7 +2,7 @@
 //! footer lines, a row's `⋯` menu and a row's second line.
 use crate::campaigns::Campaigns;
 use crate::gui::theme::{self, HAIRLINE_WIDTH, L, S, Type, TypeExt, XS, colors};
-use crate::gui::{SplatRoot, icons, kit};
+use crate::gui::{SplatRoot, icons, kit, links};
 use crate::persistence::Campaign;
 use crate::state_context::StateContext;
 use gpui::prelude::FluentBuilder as _;
@@ -11,7 +11,68 @@ use gpui::{
     SharedString, Styled, Window, div, px,
 };
 use splat_encounters_ui::encounters::Encounters;
-use splat_encounters_ui::encounters::model::{ChangesOf, GroupAt, Line, NarrowPane, SaveTarget};
+use splat_encounters_ui::encounters::model::{
+    ChangesOf, GroupAt, Line, NarrowPane, NoteField, SaveTarget,
+};
+
+/// An encounter and each of its groups have their own note and typing history.
+pub(super) fn notes(
+    root: &mut SplatRoot,
+    field: &NoteField,
+    label: &'static str,
+    placeholder: &'static str,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> kit::NoteEditor {
+    let owner = field.owner;
+    let links = links::note_links(root, cx, links::Host::Encounter(field.file.id()));
+    let (_, handle) = root.pages.encounters.notes.entry(owner).or_insert_with(|| {
+        (
+            field.watch.clone(),
+            kit::NoteHandle::new(placeholder, window, cx),
+        )
+    });
+    let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
+    kit::NoteEditor::new(
+        ElementId::Name(format!("encounter-notes:{owner}").into()),
+        field.snapshot.clone(),
+        links,
+    )
+    .handle(handle)
+    .name(label)
+    .document(field.file.clone())
+    .file(std::path::Path::new(field.file.path()))
+    .on_note_link(crate::gui::pages::sessions::note::follow_link(
+        Some(field.file.clone()),
+        cx,
+    ))
+    .on_edit(move |edit, base, _, cx| {
+        on_edit
+            .update(cx, |root, cx| {
+                cx.notify();
+                root.app.encounters.edit_notes(owner, |body| {
+                    Some(kit::EditAnswer {
+                        applied: Some(body.edit(base, edit)),
+                        now: body.snapshot(),
+                    })
+                })
+            })
+            .ok()
+            .flatten()
+    })
+    .on_step(move |back, _, cx| {
+        on_step
+            .update(cx, |root, cx| {
+                cx.notify();
+                root.app.encounters.edit_notes(owner, |body| {
+                    body.step(back)?;
+                    Some(body.snapshot())
+                })
+            })
+            .ok()
+            .flatten()
+    })
+}
 
 pub(super) fn save_button(page: &Encounters, target: SaveTarget, primary: bool) -> kit::Button {
     let (id, label) = match target {

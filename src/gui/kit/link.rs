@@ -217,7 +217,7 @@ impl RenderOnce for Link {
             // The link is its own box: the card opens from it.
             Some((to, drawn)) => {
                 link = super::link_card::hook(link, self.id.clone(), self.id.clone(), to, &drawn)
-                    .children(super::link_card::layer(&drawn, None));
+                    .children(super::link_card::layer(&drawn, None, false));
             }
             None => {
                 if let Some(hint) = self.hint {

@@ -324,30 +324,67 @@ fn change(
     state.outline.reset();
     state.error = None;
     let range = h.as_slice()[at].text.clone();
-    if sessions.gv_reading_note() {
-        sessions.gv_toggle_reading();
-    }
     sessions.gv_set_tab(1);
     if let Some(editor) = super::note::page_editor(root) {
         editor.follow(&s, window, cx);
         editor.select(range, window, cx);
         editor.focus(window, cx);
     } else {
-        root.app.sessions.gv_show_in_write(range.start);
+        root.app.sessions.gv_show_in_note(range.start);
     }
     cx.notify();
 }
 
-fn choose(root: &mut SplatRoot, model: &Outline, at: usize, cx: &mut Context<SplatRoot>) {
+/// The outline and the Headings menu give an empty prompt the same spacing
+/// as Ctrl+J. The first words add any missing line breaks.
+pub(super) fn jump_to_heading(
+    root: &mut SplatRoot,
+    base: BodyRevision,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    let Some((s, headings)) = root.app.sessions.gv_note_headings() else {
+        return;
+    };
+    if s.revision != base {
+        return;
+    }
+    let Some(editor) = super::note::page_editor(root) else {
+        return;
+    };
+    if !root.pages.sessions.note.page_visible {
+        root.app.sessions.gv_set_tab(1);
+    }
+    root.app.sessions.gv_cancel_note_jump();
+    editor.follow(&s, window, cx);
+    let heading = &headings.as_slice()[at];
+    if let Some(empty) = sessions::empty_sections(&s.words, &headings)
+        .into_iter()
+        .find(|range| range.start == heading.lines.start)
+    {
+        editor.open_line(sessions::fresh_line_at(&s.words, empty.end), window, cx);
+    } else {
+        editor.set_caret(heading.text.start, window, cx);
+    }
+    editor.focus(window, cx);
+    cx.notify();
+}
+
+fn choose(
+    root: &mut SplatRoot,
+    model: &Outline,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
     let state = &mut root.pages.sessions.planner;
     state.chosen = Some(model.scene(at));
     state.error = None;
     if !root.pages.lookup.keep_open {
         root.app.lookup.close();
     }
-    root.app.sessions.gv_set_tab(1);
-    super::note::jump(root, model.headings.as_slice()[at].text.start);
-    cx.notify();
+    jump_to_heading(root, model.revision, at, window, cx);
 }
 
 /// The empty DM screen names a prepared session. Never follow a later change of destination.
@@ -458,48 +495,46 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         }
     }
     let mut bottom = kit::wrapping_row().pl(L).gap(S);
-    if !root.app.sessions.gv_reading_note() {
-        bottom = bottom.child(
-            kit::Button::quiet("outline-link", "Link")
-                .name("Link a note at the caret")
-                .hint("Link a note at the caret or over selected words")
-                .icon(icons::LINK)
-                .line_start()
-                .density(Density::Read)
-                .on_click(cx.listener(move |root, _, window, cx| {
-                    if root
-                        .app
-                        .sessions
-                        .gv_note_snapshot()
-                        .is_some_and(|s| s.revision == base)
-                        && let Some(note) = super::note::page_editor(root)
-                    {
-                        let opened = note.pick_link(window, cx);
-                        root.pages.sessions.planner.error = (!opened)
-                            .then(|| "Choose a place for the link in the note.".to_owned());
-                        cx.notify();
-                    }
-                })),
-        );
-        bottom = bottom.child(
-            kit::Button::quiet("outline-story", "Make storyline…")
-                .density(Density::Read)
-                .hint("Turn the unchecked task at the cursor into a linked World note")
-                .on_click(cx.listener(move |root, _, window, cx| {
-                    let opened = super::note::page_editor(root).is_some_and(|note| {
-                        let Some((s, h)) = root.app.sessions.gv_note_headings() else {
-                            return false;
-                        };
-                        s.revision == base
-                            && sessions::thread_at(&s.words, &h, note.caret(cx))
-                                .is_some_and(|range| note.story_title(&s.words, range, window, cx))
-                    });
+    bottom = bottom.child(
+        kit::Button::quiet("outline-link", "Link")
+            .name("Link a note at the caret")
+            .hint("Link a note at the caret or over selected words")
+            .icon(icons::LINK)
+            .line_start()
+            .density(Density::Read)
+            .on_click(cx.listener(move |root, _, window, cx| {
+                if root
+                    .app
+                    .sessions
+                    .gv_note_snapshot()
+                    .is_some_and(|s| s.revision == base)
+                    && let Some(note) = super::note::page_editor(root)
+                {
+                    let opened = note.pick_link(window, cx);
                     root.pages.sessions.planner.error =
-                        (!opened).then(|| "Put the cursor on an unchecked task first.".to_owned());
+                        (!opened).then(|| "Choose a place for the link in the note.".to_owned());
                     cx.notify();
-                })),
-        );
-    }
+                }
+            })),
+    );
+    bottom = bottom.child(
+        kit::Button::quiet("outline-story", "Make storyline…")
+            .density(Density::Read)
+            .hint("Turn the unchecked task at the cursor into a linked World note")
+            .on_click(cx.listener(move |root, _, window, cx| {
+                let opened = super::note::page_editor(root).is_some_and(|note| {
+                    let Some((s, h)) = root.app.sessions.gv_note_headings() else {
+                        return false;
+                    };
+                    s.revision == base
+                        && sessions::thread_at(&s.words, &h, note.caret(cx))
+                            .is_some_and(|range| note.story_title(&s.words, range, window, cx))
+                });
+                root.pages.sessions.planner.error =
+                    (!opened).then(|| "Put the cursor on an unchecked task first.".to_owned());
+                cx.notify();
+            })),
+    );
     let error = state.error.clone();
     if let Some(at) = at {
         let name = h.as_slice()[at].words.clone();
@@ -544,7 +579,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         model.rows.len(),
         8,
         |root: &mut SplatRoot| &mut root.pages.sessions.planner.outline,
-        move |root, row, _, cx| {
+        move |root, row, window, cx| {
             if root
                 .app
                 .sessions
@@ -554,10 +589,10 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                 return;
             }
             match &acted.rows[row] {
-                Line::Heading(j) => choose(root, &acted, *j, cx),
+                Line::Heading(j) => choose(root, &acted, *j, window, cx),
                 Line::Link(name) => {
                     let index = root.app.lookup.index();
-                    root.app.sessions.gv_open_link(index.as_deref(), name);
+                    root.app.sessions.gv_open_link(index.as_deref(), name, None);
                     cx.notify();
                 }
             }

@@ -2687,7 +2687,9 @@ impl Library {
                 }
                 false
             }
-            Destination::Nothing { .. } | Destination::Timeline(_) => false,
+            Destination::Nothing { .. } | Destination::Timeline(_) | Destination::Pending(_) => {
+                false
+            }
         }
     }
 

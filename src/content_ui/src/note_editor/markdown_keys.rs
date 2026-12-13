@@ -4,7 +4,7 @@
 //! Each is one pure function of the words and the selection ([`markdown_key`]), which gives the
 //! key's one edit or nothing (the key then does what it does without these rules). The note editor
 //! (`NoteModel::markdown_key`) and the plain Markdown source field call the same function, so the
-//! two editors cannot disagree.
+//! two editors use the same rules. Only an open table cell lets the keys style its words.
 //!
 //! The parse decides, never a text pattern (`Reading`, from the one parse of a note's words,
 //! `note_editor::parse`): which list item or quote holds the caret, its parent item, and whether
@@ -98,7 +98,7 @@ pub enum Declared {
 /// use splat_content_ui::note_editor::markdown_keys::{MarkdownKey, markdown_key};
 /// let proposal = markdown_key(MarkdownKey::Strong, "ash", 0..3, false).expect("Ctrl+B acts");
 /// assert!(matches!(
-///     proposal.edit.into_edit(),
+///     proposal.edit.into_edit(false),
 ///     Edit::Replace { joining: Joining::Alone, .. }
 /// ));
 /// ```
@@ -120,20 +120,43 @@ pub fn markdown_key(
 ) -> Option<Proposal> {
     let end = floor_boundary(words, selection.end.max(selection.start));
     let selection = floor_boundary(words, selection.start.min(selection.end)).min(end)..end;
+    propose(key, words, Selection::of(selection, reversed), None)
+}
+
+/// Only an open cell permits a style inside a table. Keep the whole note in the
+/// parse so that reference links and escaped pipes still mean what they did.
+pub(super) fn propose(
+    key: MarkdownKey,
+    words: &str,
+    before: Selection,
+    cell: Option<Range<usize>>,
+) -> Option<Proposal> {
+    let selection = before.range();
+    if let Some(cell) = &cell
+        && (!matches!(key, MarkdownKey::Strong | MarkdownKey::Emphasis)
+            || selection.is_empty()
+            || selection.start < cell.start
+            || selection.end > cell.end)
+    {
+        return None;
+    }
     let reading = Reading::of(words);
     let ((range, text, after), declared) = match key {
         MarkdownKey::Enter => enter(&reading, selection.clone())?,
-        MarkdownKey::Strong => toggle(&reading, selection.clone(), 2)?,
-        MarkdownKey::Emphasis => toggle(&reading, selection.clone(), 1)?,
+        MarkdownKey::Strong => toggle(&reading, selection, 2, cell.is_some())?,
+        MarkdownKey::Emphasis => toggle(&reading, selection, 1, cell.is_some())?,
         MarkdownKey::Nest => nest(&reading, &selection, false)?,
         MarkdownKey::Unnest => nest(&reading, &selection, true)?,
     };
+    if cell.is_some_and(|cell| range.start < cell.start || range.end > cell.end) {
+        return None;
+    }
     Some(Proposal {
         edit: Replacement {
             range,
             text,
-            before: Selection::of(selection, reversed),
-            after: Selection::of(after.clone(), reversed && !after.is_empty()),
+            before,
+            after: Selection::of(after, before.reversed()),
         },
         declared,
     })
@@ -247,12 +270,10 @@ impl Kind {
         matches!(self, Self::Tag(TagEnd::Item | TagEnd::BlockQuote(_)))
     }
 
-    /// Source no rule may change: code, an HTML block, a table.
-    const fn verbatim(self) -> bool {
-        matches!(
-            self,
-            Self::Tag(TagEnd::CodeBlock | TagEnd::HtmlBlock | TagEnd::Table)
-        )
+    /// The only rule that can act in a table styles a selection in one open cell.
+    const fn verbatim(self, cell: bool) -> bool {
+        matches!(self, Self::Tag(TagEnd::CodeBlock | TagEnd::HtmlBlock))
+            || (!cell && matches!(self, Self::Tag(TagEnd::Table)))
     }
 }
 
@@ -302,8 +323,7 @@ struct Reading<'a> {
     /// span): its bytes, and the bytes between its two marks (`select_drawn`).
     pairs: Vec<(Range<usize>, Range<usize>)>,
     /// The tables the words would hold with each link's `|` escaped (`\|`, as Obsidian needs it
-    /// in a table row), from their first byte to their last that is not blank: no rule changes
-    /// one, as none changes a table (`escaped_tables`).
+    /// in a table row). These include ordinary tables when a link elsewhere has an alias.
     escaped_tables: Vec<Range<usize>>,
 }
 
@@ -481,15 +501,22 @@ impl<'a> Reading<'a> {
     /// HTML block or a table where a letter typed there would be: from its first byte to the end
     /// of its last line (a fence not closed yet runs to the end of the words, so its last line is
     /// the one the DM is typing); and inside inline HTML or a comment.
-    fn verbatim(&self, range: &Range<usize>) -> bool {
+    fn verbatim(&self, range: &Range<usize>, cell: bool) -> bool {
         let words = self.words;
         let mut inline = self.nodes.iter().filter(|n| n.kind == Kind::Html);
+        // The extra parse protects table-like paragraphs, not a cell the
+        // original parse already placed in a real table.
+        let escaped = if cell {
+            &[][..]
+        } else {
+            self.escaped_tables.as_slice()
+        };
         let mut blocks = self
             .nodes
             .iter()
-            .filter(|n| n.kind.verbatim())
+            .filter(|n| n.kind.verbatim(cell))
             .map(|n| n.start..n.end)
-            .chain(self.escaped_tables.iter().cloned());
+            .chain(escaped.iter().cloned());
         if !range.is_empty() {
             let overlaps = |n: Range<usize>| n.start < range.end && range.start < n.end;
             return inline.any(|n| overlaps(n.start..n.end)) || blocks.any(overlaps);
@@ -800,7 +827,7 @@ fn enter(reading: &Reading, selection: Range<usize>) -> Option<(Rewrite, Declare
     let words = reading.words;
     let start = line_start(words, selection.start);
     let end = line_end(words, selection.start);
-    if selection.end > end || reading.verbatim(&selection) {
+    if selection.end > end || reading.verbatim(&selection, false) {
         return None;
     }
     let first_marks = |i: usize| {
@@ -1266,13 +1293,18 @@ fn indent_unit(reading: &Reading, above: usize, items: &str) -> String {
 /// Ctrl+B (`mark` 2) or Ctrl+I (1) on the selection (`toggle_marks`). The key acts only where
 /// pressing it again gives back the words (`toggle_marks` on its result), so twice is always
 /// the words before.
-fn toggle(reading: &Reading, selection: Range<usize>, mark: usize) -> Option<(Rewrite, Declared)> {
+fn toggle(
+    reading: &Reading,
+    selection: Range<usize>,
+    mark: usize,
+    cell: bool,
+) -> Option<(Rewrite, Declared)> {
     let words = reading.words;
-    let ((range, text, after), declared) = toggle_marks(reading, selection, mark)?;
+    let ((range, text, after), declared) = toggle_marks(reading, selection, mark, cell)?;
     let mut new = words.to_owned();
     new.replace_range(range.clone(), &text);
     let reading_after = Reading::of(&new);
-    let ((back_range, back_text, _), _) = toggle_marks(&reading_after, after.clone(), mark)?;
+    let ((back_range, back_text, _), _) = toggle_marks(&reading_after, after.clone(), mark, cell)?;
     let mut back = new.clone();
     back.replace_range(back_range, &back_text);
     if back != words {
@@ -1292,9 +1324,10 @@ fn toggle_marks(
     reading: &Reading,
     selection: Range<usize>,
     mark: usize,
+    cell: bool,
 ) -> Option<(Rewrite, Declared)> {
     let words = reading.words;
-    if reading.verbatim(&selection) {
+    if reading.verbatim(&selection, cell) {
         return None;
     }
     if selection.is_empty() {
@@ -1496,7 +1529,7 @@ pub fn link_over(
             .chars()
             .any(|c| c.is_whitespace() || c.is_control() || c == '<' || c == '>')
         || selected.contains(['\n', '\r'])
-        || Reading::of(words).verbatim(&range)
+        || Reading::of(words).verbatim(&range, false)
         || in_comment()
     {
         return None;

@@ -34,9 +34,10 @@ This reference describes how Splat behaves across pages. The
   on Encounters. With no campaign, each page that needs one says what it is
   for and offers **Add campaign** (or **Choose a campaign**) and **Open the
   Library**.
-- **Lookup** (Ctrl+K) opens beside any page. While it is open and the keyboard
-  is outside it, Ctrl+K gives it the keyboard with its search selected; from
-  inside it, Ctrl+K closes it. It keeps up to five results above
+- **Lookup** (Ctrl+K) opens beside any page. With words selected on one line
+  in a note, Ctrl+K opens the link picker for those words. When Lookup is
+  open, Ctrl+K from another pane selects the search text. From inside
+  Lookup, Ctrl+K closes it. It keeps up to five results above
   the reader and marks the open one. **Show all** opens the full list in place.
   Each result marks the search's words, and under its name shows the words
   around them in its text. With no words, Lookup lists the entries you opened
@@ -63,38 +64,52 @@ This reference describes how Splat behaves across pages. The
 
 ## Notes, readers and search
 
-- Read and Write share a left-aligned text measure of at most 75 characters.
-  Read hides empty headings and links already shown in the plan. Stored line
-  breaks and the visible words of links stay intact.
-- The session note's Write draws the note as Read does, line for line, and
-  shows the block with the caret as Markdown in its place. The keys and the
-  mouse move through the whole note; Undo covers the whole note.
-- Ctrl+F finds where the keyboard is. In a note (Write or Read) or a Library or
-  Lookup entry, a find bar opens above the text: it marks every match of the
-  words the page shows (not a link's target or a hidden comment), ignoring
-  case, and says `3 of 12`. Enter and Shift+Enter go to the next and previous
-  match and bring it into view; Escape closes the bar and gives the keyboard
-  back. After a press in a note or an entry, Ctrl+F finds in it. Elsewhere,
+- Edit formatted words directly in a note. Splat keeps the Markdown, including
+  line breaks and link destinations. The keyboard, mouse and Undo work across
+  the whole note. Ctrl+E shows the Markdown for the block at the caret or the
+  selected blocks. Press it again to return with the same selection. Typing
+  brings the caret back into view after a scroll.
+- Right-click selected words or press Shift+F10 to see Bold, Italic and Link.
+  You can combine Bold and Italic, including on words selected in one table cell.
+  With no selection in formatted text, Ctrl+B and Ctrl+I wait for you to type
+  before they add Markdown. In Source they add the marks immediately.
+- On Session, `Source` and `Formatted` do the same as Ctrl+E. The `Note` tab
+  opens with the draft and, when space permits, a read-only reference on the
+  left. Empty headings stay visible during prep. In play, Splat can hide
+  unused sections while you work elsewhere in the note. When the entire
+  plan section repeats the plan beside the note, the editor hides that
+  section. If the plan is out of view, it shows a count. Use `Source` to see
+  the original lines in place of previews.
+- Ctrl+F finds where the keyboard is. In a session note or a Library or
+  Lookup entry, a find bar opens above the text. It marks matches in the words
+  shown, including the block being edited. It ignores case and says `3 of 12`.
+  Enter and Shift+Enter bring the next and previous match into view.
+  Escape closes the bar and gives the keyboard back. After a press in a note
+  or an entry, Ctrl+F finds in it. Elsewhere,
   Ctrl+F puts the keyboard in the page's search field (or Lookup's, while
   Lookup has the keyboard), its words selected. While a dialog or a menu is
   open, Ctrl+F finds only in it, and does nothing to the page under it.
-- In Write, the `Outline` button beside the note's state shows the note's
-  word count and lists its headings; a choice puts the caret on that heading.
-- Ctrl+H in a note in Write opens the find bar with a `Replace with` row.
-  Enter there replaces the current match, Ctrl+Alt+Enter (or `Replace all`)
-  every match. Each replace is one Ctrl+Z in the note. A match that crosses
-  formatting (`**bold** word`) is not replaced, and the bar says so.
-- Ctrl+E on the Session page switches the note between Read and Write, as the
-  tab row's `Read` and `Write` button does. The other view opens at the same
-  place: Read puts the line the caret was on at its top; Write keeps the caret
-  while Read still shows its line, else puts it on the line at Read's top.
+- On Session, `Headings` shows the word count and lists all headings. Both
+  `Headings` and the scene outline put the caret below an empty heading.
+  Ctrl+J opens a fresh line at the end of `What happened` or, without that
+  heading, at the end of the note. Opening the line adds nothing to the file.
+- Ctrl+H in a session note opens the find bar with a `Replace with` row.
+  Tab goes from `Find` to `Replace with`. Shift+Tab goes back to `Find`.
+  In `Replace with`, Enter replaces the current match. Ctrl+Alt+Enter or
+  `Replace all` replaces every editable match. One Ctrl+Z in the note undoes
+  the replacement. Replace skips read-only previews and matches that cross
+  formatting (`**bold** word`). It also skips changes that would split a
+  table cell or redirect a link.
 - A scene is a plan task. Checking it saves the note. Scenes fold together
   when they would push the next fight out of view. A scene linked to a creature
   or NPC can start a fight when no run is open. A checked scene linked to a
   World entry can add a line to its Log, with Undo.
-- A bold phrase opens Lookup when it resolves to an entry. Markdown and wiki
-  links keep their destinations. Tab reaches each link. Enter or Space opens it.
-  Each link has its own target, at least 24 px square.
+- In the reader, a bold phrase opens Lookup when it resolves to an entry.
+  Tab reaches each link. Enter or Space opens it. Inside the block you are
+  editing, Ctrl+click or Ctrl+Enter follows a Markdown or wiki link.
+  Use `Edit label` on the link's menu to change its words. For embedded
+  text marked `Read only`, `Edit link` in the draft selects the reference
+  in Source. Each link has its own target, at least 24 px square.
 - In Library, **Create entry**, **Copy to…**, **Choose for this campaign** and
   **Delete entry** (on an entry the campaign owns) each leave a result with
   Undo. Undo refuses, with its reason, when a file or the campaign's choices
@@ -183,13 +198,12 @@ This reference describes how Splat behaves across pages. The
   **Replace…** offers a creature search with CR, HP and AC. **Replace all** starts
   on for rows that use the same missing entry. Replacement keeps row names and
   starting values and offers Undo.
-- A typed World entry's text is written where it is read, in World and in
-  Lookup, as the session note's Write is: line for line, the block with the
-  caret as Markdown. Splat saves it 2 seconds after the DM stops, at Ctrl+S, on
-  `Edit in Obsidian` and when the DM leaves the note. Every World change to the
-  note's file (a value, a Log line, a tick, a rename, the edit form's Save, an
-  Undo) saves the unsaved words first, then writes the change. The edit form edits the
-  values only.
+- A typed World entry uses the same note editor in World and Lookup. Both
+  share one draft and Undo history. Splat saves it 2 seconds after the DM
+  stops, at Ctrl+S, on `Edit in Obsidian` and when the DM leaves the note.
+  World saves unsaved words before each change to the file, including a
+  value, a Log line, a tick, a rename, the edit form's Save or an Undo.
+  The edit form changes the values only.
 - Typed World notes keep their identity when moved. Links by name also work
   after a plain note moves. If several files match, choose one or select
   **Always use this one** to remember it.

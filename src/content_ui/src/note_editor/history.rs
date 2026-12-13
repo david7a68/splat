@@ -14,6 +14,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 /// How many changes the log keeps: a view further behind takes the words whole.
@@ -283,7 +284,7 @@ pub struct Logged {
     pub from_load: LoadId,
     pub to: BodyRevision,
     pub changes: Arc<[Change]>,
-    pub selection: Option<Selection>,
+    pub selection: Option<Placement>,
     kind: WriteKind,
 }
 
@@ -291,7 +292,13 @@ pub struct Logged {
 enum WriteKind {
     Edit,
     Step,
-    RedoTable,
+}
+
+/// A selection restored by the draft, in the editing surface of that step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub selection: Selection,
+    pub cell: bool,
 }
 
 /// The note as a view follows it: its words, their revision and the log that leads to them.
@@ -310,13 +317,6 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    /// Only the editor that requested Redo should open the inserted cell.
-    pub fn redid_table(&self) -> bool {
-        self.log
-            .last()
-            .is_some_and(|entry| entry.to == self.revision && entry.kind == WriteKind::RedoTable)
-    }
-
     /// The headings of these words (`note_draft::headings::headings`): read once for this
     /// revision, the first time a feature or a view asks, and shared by every holder of it.
     pub fn headings(&self) -> Arc<crate::note_draft::headings::Headings> {
@@ -349,7 +349,7 @@ pub fn path(
     snapshot: &Snapshot,
     at: BodyRevision,
     asked: Option<BodyRevision>,
-) -> Option<Vec<(Change, Option<Selection>)>> {
+) -> Option<Vec<(Change, Option<Placement>)>> {
     Some(
         snapshot
             .since(at)?
@@ -378,9 +378,8 @@ pub enum Joining {
     AfterMove,
     /// A task box pressed: one byte, a step of its own, and the selection stays.
     Task,
-    /// The first key after a step of the run, with the paragraph break the page put before it
-    /// (`sessions` `new_thought`): a typing group of its own, as after a move, that the next
-    /// letters join, as if the DM had typed that key alone.
+    /// The first letters on a fresh line, including the breaks the editor supplied.
+    /// Start a typing group that the next letters can join.
     NewThought,
     /// A key that rewrites the Markdown around the caret (`markdown_keys`: Enter in a list,
     /// Ctrl+B, Ctrl+I): a step of its own, and no edit joins it.
@@ -398,6 +397,8 @@ pub enum Edit {
         before: Selection,
         after: Selection,
         joining: Joining,
+        /// The view edited one cell. A later caret move cannot tell Undo this.
+        cell: bool,
     },
     /// An act on a thing the DM saw drawn on the view's words: on other words it means nothing.
     Exact(Exact),
@@ -418,13 +419,17 @@ pub enum LinkEdit {
 /// change, and the view takes the words from its base: the next frame shows the thing as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Exact {
-    /// A structural table edit, with the caret inside the new cells.
+    /// A structural table edit or a replacement entering or leaving a cell.
     Table(Replacement),
     /// The task box whose `[` is at `at` becomes checked (`done`) or not, as the DM pressed it;
     /// when it already is, or no box is there, nothing changes. The selection stays.
     SetTask { at: usize, done: bool },
     /// A link or embed written or taken back at the exact bytes the picker saw.
-    Pick(LinkEdit, Replacement),
+    Pick {
+        action: LinkEdit,
+        edit: Replacement,
+        cell: bool,
+    },
     /// The bytes `range` become `text`, a step of its own with the caret after it: the find's
     /// matches the DM saw drawn on these words, replaced (Ctrl+H, `NoteModel::replace_matches`).
     Replace {
@@ -438,6 +443,13 @@ impl Edit {
     /// The words typed when the edit put words in and took none out.
     pub fn typed(&self) -> Option<&str> {
         match self {
+            // A slash on a new line still opens the command picker.
+            Self::Replace {
+                range,
+                text,
+                joining: Joining::NewThought,
+                ..
+            } if range.is_empty() => Some(text.trim_matches('\n')),
             Self::Replace { range, text, .. } if range.is_empty() && !text.is_empty() => Some(text),
             Self::Replace { .. } | Self::Exact(_) => None,
         }
@@ -448,7 +460,10 @@ impl Edit {
         match self {
             Self::Replace { after, .. }
             | Self::Exact(Exact::Table(Replacement { after, .. }))
-            | Self::Exact(Exact::Pick(_, Replacement { after, .. })) => Some(*after),
+            | Self::Exact(Exact::Pick {
+                edit: Replacement { after, .. },
+                ..
+            }) => Some(*after),
             Self::Exact(Exact::Replace { range, text, .. }) => {
                 let end = range.start + text.len();
                 Some(Selection::of(end..end, false))
@@ -472,7 +487,7 @@ pub struct Replacement {
 
 impl Replacement {
     /// The history's edit: `Edit::Replace`, a step of its own (`Joining::Alone`).
-    pub fn into_edit(self) -> Edit {
+    pub fn into_edit(self, cell: bool) -> Edit {
         let Self {
             range,
             text,
@@ -485,6 +500,7 @@ impl Replacement {
             before,
             after,
             joining: Joining::Alone,
+            cell,
         }
     }
 }
@@ -518,12 +534,11 @@ pub struct Stepped {
 /// selection where it is (a task box pressed, a write with no caret).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Step {
-    table: bool,
     at: usize,
     old: String,
     new: String,
-    before: Option<Selection>,
-    after: Option<Selection>,
+    before: Option<Placement>,
+    after: Option<Placement>,
     /// What the next edit may join.
     open: Open,
 }
@@ -531,8 +546,8 @@ struct Step {
 /// Which edit may still join a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Open {
-    /// Typing that goes on at its end.
-    Typing,
+    /// Typing at its caret, including just inside a closing mark. Time of the last key.
+    Typing(Instant),
     /// A delete next to it: the next character back (Backspace) or forward (Delete).
     Deleting,
     /// Nothing: a newline, a write by the program, or a caret move after it.
@@ -575,11 +590,12 @@ impl History {
     fn record(&mut self, step: Step) {
         self.before_pick = None;
         self.undone.clear();
-        if let Some(last) = self.done.last_mut()
-            && let Some(joined) = join(last, &step)
-        {
-            *last = joined;
-            return;
+        if let Some(last) = self.done.last_mut() {
+            if join(last, &step) {
+                return;
+            }
+            // Undo of the new step must not reopen the one before it.
+            last.open = Open::Closed;
         }
         self.done.push(step);
     }
@@ -593,11 +609,11 @@ impl History {
 }
 
 /// How an edit may be joined and joins: typing and deleting only, never a newline.
-fn open_of(old: &str, new: &str) -> Open {
+fn open_of(old: &str, new: &str, now: Instant) -> Open {
     if new.contains('\n') {
         Open::Closed
     } else if !new.is_empty() {
-        Open::Typing
+        Open::Typing(now)
     } else if !old.contains('\n') {
         Open::Deleting
     } else {
@@ -605,35 +621,44 @@ fn open_of(old: &str, new: &str) -> Open {
     }
 }
 
-/// `last` and `next` as one step, when `next` goes on from `last`: typing at its end, or a
-/// delete of the bytes right before or after it.
-fn join(last: &Step, next: &Step) -> Option<Step> {
+/// Break at a pause or the next word after a short stretch of typing. Also bound
+/// runs without spaces. Only check between edits, so a paste or composition stays whole.
+const TYPING_PAUSE: Duration = Duration::from_millis(1_500);
+const WORD_BREAK_BYTES: usize = 80;
+const MAX_JOINED_BYTES: usize = 128;
+
+/// Continue typing at the caret, or delete the bytes right before or after the last step.
+/// A formatting command or a fresh line can put closing marks or a line break after the caret.
+fn join(last: &mut Step, next: &Step) -> bool {
     if last.after != next.before {
-        return None;
+        return false;
     }
     match (last.open, next.open) {
-        (Open::Typing, Open::Typing)
-            if next.old.is_empty() && next.at == last.at + last.new.len() =>
+        (Open::Typing(previous), Open::Typing(now))
+            if next.old.is_empty()
+                && now.duration_since(previous) < TYPING_PAUSE
+                && last.new.len() + next.new.len() <= MAX_JOINED_BYTES
+                && (last.new.len() < WORD_BREAK_BYTES
+                    || !next.new.starts_with(char::is_whitespace))
+                && next.at >= last.at
+                && last.new.is_char_boundary(next.at - last.at)
+                && (next.at == last.at + last.new.len()
+                    || last
+                        .after
+                        .is_some_and(|at| at.selection.range() == (next.at..next.at))) =>
         {
-            Some(Step {
-                new: format!("{}{}", last.new, next.new),
-                after: next.after,
-                ..last.clone()
-            })
+            last.new.insert_str(next.at - last.at, &next.new);
         }
-        (Open::Deleting, Open::Deleting) if next.at + next.old.len() == last.at => Some(Step {
-            at: next.at,
-            old: format!("{}{}", next.old, last.old),
-            after: next.after,
-            ..last.clone()
-        }),
-        (Open::Deleting, Open::Deleting) if next.at == last.at => Some(Step {
-            old: format!("{}{}", last.old, next.old),
-            after: next.after,
-            ..last.clone()
-        }),
-        _ => None,
+        (Open::Deleting, Open::Deleting) if next.at + next.old.len() == last.at => {
+            last.at = next.at;
+            last.old.insert_str(0, &next.old);
+        }
+        (Open::Deleting, Open::Deleting) if next.at == last.at => last.old.push_str(&next.old),
+        _ => return false,
     }
+    last.after = next.after;
+    last.open = next.open;
+    true
 }
 
 /// Whether `words` holds `text` at `at`.
@@ -739,7 +764,7 @@ impl Versions {
     fn logged(
         &mut self,
         changes: Vec<Change>,
-        selection: Option<Selection>,
+        selection: Option<Placement>,
         kind: WriteKind,
     ) -> BodyRevision {
         let to = BodyRevision::fresh();
@@ -765,7 +790,7 @@ impl Versions {
     /// the mapping a view's selection takes), or clipped into the words where the log does not
     /// reach back, and applied there as a step of its own (`carried`).
     pub fn edit(&mut self, words: &mut String, base: BodyRevision, edit: Edit) -> Applied {
-        self.edit_as(words, base, edit, false)
+        self.edit_as(words, base, edit, false, Instant::now())
     }
 
     /// `edit`, for an edit the draft changed before it records it (the page's paragraph break
@@ -773,7 +798,7 @@ impl Versions {
     /// write states the selection it leaves and is answered as carried, and the view takes the
     /// words from the snapshot.
     pub fn edit_stating(&mut self, words: &mut String, base: BodyRevision, edit: Edit) -> Applied {
-        self.edit_as(words, base, edit, true)
+        self.edit_as(words, base, edit, true, Instant::now())
     }
 
     fn edit_as(
@@ -782,6 +807,7 @@ impl Versions {
         base: BodyRevision,
         edit: Edit,
         restated: bool,
+        now: Instant,
     ) -> Applied {
         let from = self.revision;
         let carried = base != self.revision;
@@ -806,11 +832,13 @@ impl Versions {
             let range = carry(selection.range());
             Selection::of(range, selection.reversed())
         };
-        let table = matches!(edit, Edit::Exact(Exact::Table(_)));
-        let link = match &edit {
-            Edit::Exact(Exact::Pick(action, _)) => Some(*action),
-            _ => None,
+        let (cell, link) = match &edit {
+            Edit::Replace { cell, .. } => (*cell, None),
+            Edit::Exact(Exact::Pick { action, cell, .. }) => (*cell, Some(*action)),
+            Edit::Exact(Exact::Table(_)) => (true, None),
+            Edit::Exact(Exact::Replace { .. } | Exact::SetTask { .. }) => (false, None),
         };
+        let place = |selection| Placement { selection, cell };
         let (range, text, before, after, joining) = match edit {
             Edit::Replace {
                 range,
@@ -818,6 +846,7 @@ impl Versions {
                 before,
                 after,
                 joining,
+                ..
             } => {
                 let range = carry(range);
                 if carried {
@@ -846,7 +875,7 @@ impl Versions {
                     made: false,
                 };
             }
-            Edit::Exact(Exact::Table(replace) | Exact::Pick(_, replace)) => (
+            Edit::Exact(Exact::Table(replace) | Exact::Pick { edit: replace, .. }) => (
                 replace.range,
                 replace.text,
                 replace.before,
@@ -936,7 +965,6 @@ impl Versions {
             Joining::Task => {
                 self.history.close();
                 Step {
-                    table,
                     at: range.start,
                     old,
                     new,
@@ -952,24 +980,17 @@ impl Versions {
                 ) {
                     self.history.close();
                 }
-                // The break the page put before a new thought is no line the DM typed: the
-                // group stays open for the letters after it.
-                let typed = match joining {
-                    Joining::NewThought => new.strip_prefix("\n\n").unwrap_or(&new),
-                    _ => &new,
-                };
                 Step {
-                    table,
-                    open: if joining == Joining::Alone {
-                        Open::Closed
-                    } else {
-                        open_of(&old, typed)
+                    open: match joining {
+                        Joining::Alone => Open::Closed,
+                        Joining::NewThought => Open::Typing(now),
+                        _ => open_of(&old, &new, now),
                     },
                     at: range.start,
                     old,
                     new,
-                    before: Some(before),
-                    after: Some(after),
+                    before: Some(place(before)),
+                    after: Some(place(after)),
                 }
             }
         };
@@ -977,7 +998,7 @@ impl Versions {
             Some(action) => self.history.pick(step, action),
             None => self.history.record(step),
         }
-        let stated = ((carried || restated) && joining != Joining::Task).then_some(after);
+        let stated = ((carried || restated) && joining != Joining::Task).then_some(place(after));
         let revision = self.logged(vec![change], stated, WriteKind::Edit);
         Applied {
             revision,
@@ -1014,10 +1035,12 @@ impl Versions {
         let old = words[start..words.len() - tail].to_owned();
         let new_part = new[start..new.len() - tail].to_owned();
         *words = new.into_owned();
-        let after = after.map(|after| clip(words, after));
+        let after = after.map(|after| Placement {
+            selection: clip(words, after),
+            cell: false,
+        });
         self.history.close();
         self.history.record(Step {
-            table: false,
             at: start,
             old,
             new: new_part,
@@ -1087,19 +1110,17 @@ impl Versions {
             new: restored.len(),
         };
         words.replace_range(step.at..step.at + current.len(), restored);
-        let selection = selection.map(|selection| clip(words, selection));
+        let placement = selection.map(|mut place| {
+            place.selection = clip(words, place.selection);
+            place
+        });
         step.open = Open::Closed;
-        let kind = if step.table && !back {
-            WriteKind::RedoTable
-        } else {
-            WriteKind::Step
-        };
         to.push(step);
-        let revision = self.logged(vec![change], selection, kind);
+        let revision = self.logged(vec![change], placement, WriteKind::Step);
         Some(Stepped {
             revision,
             change,
-            selection,
+            selection: placement.map(|p| p.selection),
         })
     }
 

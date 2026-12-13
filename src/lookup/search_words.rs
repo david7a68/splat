@@ -51,11 +51,19 @@ impl Lookup {
         if self.query.as_str() == words {
             return;
         }
+        self.cancel_pending_navigation();
         self.query.pending = None;
         self.query.text = words.to_owned();
         if self.query.trim().is_empty() {
             self.typed_shown = false;
+        } else if self.index.is_none() {
+            self.waiting_for = Some(super::super::WaitingFor::Search);
+            return;
         }
+        self.show_query_matches();
+    }
+
+    pub(in crate::lookup) fn show_query_matches(&mut self) {
         let query = self.refresh_matches();
         if let Some(job) = &mut self.query.pending {
             job.open_best = true;
@@ -86,9 +94,9 @@ impl Lookup {
         }
     }
 
-    /// An entry opened from another page's own result list: the field names it, as the DM
-    /// would have typed it, with no search of its own (the entry is already chosen).
-    pub(in crate::lookup) fn name_entry_on_screen(&mut self, name: &str) {
+    /// Display an explicit name without opening a search hit. The caller
+    /// already chose the entry or the exact link could not be resolved.
+    pub(in crate::lookup) fn show_query_without_opening(&mut self, name: &str) {
         self.query.pending = None;
         name.clone_into(&mut self.query.text);
     }

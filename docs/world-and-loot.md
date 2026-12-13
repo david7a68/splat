@@ -6,9 +6,15 @@
   Follow Markdown and Obsidian links in the reader. If several files match a
   link, choose one. If none match, Splat offers to create a note.
 - Write a typed entry's text where you read it, in World or in Lookup. Click a
-  line or press Tab to write; the line with the caret shows its Markdown. Splat
-  saves the text 2 seconds after you stop, when you press Ctrl+S, and when you
-  leave the note. Ctrl+Z undoes your typing.
+  line or press Tab to edit the formatted words. Press Ctrl+E to edit the
+  Markdown for the current block or selection and Ctrl+E again to return.
+  See how to [edit link labels and format text](sessions-and-timeline.md#edit-notes-and-templates).
+  Splat saves the text
+  2 seconds after you stop, when you press Ctrl+S and when you leave the note.
+  Ctrl+Z undoes your typing.
+- **Recent play** shows excerpts from saved notes. When you edit a session,
+  you can leave the entry open. The excerpts refresh after each save.
+  **Updating…** means Splat is still checking the index.
 - Use **Edit in Obsidian** to edit a file. Splat saves your text first, and it
   reads the changes when you return.
 - A read-only note is never changed: Splat keeps your words and says why.
@@ -17,10 +23,12 @@
   you typed.
 - If the file changed on disk while you had unsaved words, compare your draft
   with the disk version. **Overwrite with my draft** saves your words and keeps
-  the values on disk; it offers Undo. If the file changed again while you
-  looked, Overwrite writes nothing and shows the new version. **Reload and lose my draft** uses the disk
-  version and offers **Undo reload**. The edit form compares only its values: it
-  waits for your choice only when a value changed on disk.
+  the values on disk. It offers Undo. If the file changed again while you
+  looked, Overwrite writes nothing and shows the new version.
+  **Reload and lose my draft** uses the disk version. **Undo reload** brings
+  back your draft. If its text still conflicts with the file, Splat asks you
+  to choose again before it saves. The edit form asks for your choice only
+  when a value changed on disk.
   If **Part of** is invalid, fix its group links in Obsidian. You can still save
   other fields.
 

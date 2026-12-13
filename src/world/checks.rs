@@ -340,6 +340,26 @@ impl Checks {
         targets: &[usize],
         outgoing: &[usize],
     ) {
+        // Sessions contribute connections to World pages, but their tasks and questions
+        // belong to Sessions. A load reads words from World pages alone (`run`).
+        if index.items[at].note_role() != Some(super::Role::Session) {
+            self.words_changed(index, at);
+        }
+        if outgoing
+            .iter()
+            .any(|&target| entry(index, &index.items[target]))
+        {
+            self.mentions_entry.insert(at);
+        } else {
+            self.mentions_entry.remove(&at);
+        }
+        self.check_alone(index, at);
+        for &target in targets {
+            self.check_alone(index, target);
+        }
+    }
+
+    fn words_changed(&mut self, index: &ContentIndex, at: usize) {
         let old = self.sources.remove(&at).unwrap_or_default();
         let new = self.read(index, at);
         let keys: BTreeSet<_> = old.requests.keys().chain(new.requests.keys()).collect();
@@ -375,18 +395,6 @@ impl Checks {
             } else {
                 self.repeated.remove(sentence);
             }
-        }
-        if outgoing
-            .iter()
-            .any(|&target| entry(index, &index.items[target]))
-        {
-            self.mentions_entry.insert(at);
-        } else {
-            self.mentions_entry.remove(&at);
-        }
-        self.check_alone(index, at);
-        for &target in targets {
-            self.check_alone(index, target);
         }
     }
 }

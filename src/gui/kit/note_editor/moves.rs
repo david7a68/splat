@@ -27,10 +27,12 @@ use splat_content_ui::note_editor::history::{self, BodyRevision, Snapshot};
 use splat_content_ui::note_editor::markdown_keys::MarkdownKey;
 use splat_content_ui::note_editor::table::{Cell as TableCell, Insert, Move as CellMove};
 use splat_content_ui::note_editor::{
-    BlockKind, Follow, NoteByte, NoteModel, PartRule, Seat, SeatByte, Selection, Stamped, Toward,
-    Window as NoteWindow, floor_boundary, slice,
+    BlockKind, Follow, FreshLine, NoteByte, NoteModel, PartRule, Seat, SeatByte, Selection,
+    Stamped, Toward, Window as NoteWindow, floor_boundary, slice,
 };
 use std::ops::Range;
+
+const NOTE_CLIPBOARD: &str = "splat:markdown\n";
 
 #[path = "note_owner.rs"]
 mod note;
@@ -43,7 +45,7 @@ pub(crate) use links::ROWS_ASKED;
 
 mod folds;
 mod spelling;
-pub(super) use spelling::{spell_layer, spell_result};
+pub(super) use spelling::{context_layer, spell_result};
 
 /// The mouse on the note: the one state of every press and drag (`NoteState::pointer` is its
 /// one function of moves, and it names every pair of state and step). The editor owns every
@@ -258,8 +260,13 @@ struct Grip {
 /// break the newline is outside the block. Keep a drag back into it in word mode.
 fn unit_range(unit: SelectionUnit, model: &NoteModel, at: NoteByte) -> Option<Range<usize>> {
     let block = model.press_text(at);
-    let text = &model.source()[block.clone()];
-    let offset = at.get() - block.start;
+    let projected = model
+        .seat()
+        .filter(|seat| seat.range() == block)
+        .and_then(|_| model.projection());
+    let text = projected.map_or(&model.source()[block.clone()], |map| map.text());
+    let source = at.get() - block.start;
+    let offset = projected.map_or(source, |map| map.shown(source));
     let found = match unit {
         SelectionUnit::Word if offset == text.len() && at.get() < model.source().len() => {
             offset..offset
@@ -267,7 +274,12 @@ fn unit_range(unit: SelectionUnit, model: &NoteModel, at: NoteByte) -> Option<Ra
         SelectionUnit::Word => word_range_at(text, offset)?,
         SelectionUnit::Line => line_range_at(text, offset),
     };
-    Some(found.start + block.start..found.end + block.start)
+    let range = match projected {
+        Some(_) if found.is_empty() => source..source,
+        Some(map) => map.source(found.start, false)..map.source(found.end, true),
+        None => found,
+    };
+    Some(range.start + block.start..range.end + block.start)
 }
 
 /// What one paint of the editor showed (`NoteState::painted_frame`), with the words' revision
@@ -526,6 +538,10 @@ pub(super) enum Input<'a> {
     /// A drawn task box was pressed and released (or Enter or Space on it), and is still the
     /// same item in the state the DM saw (`TaskAct`).
     Task(TaskAct),
+    /// Edit the reference behind a preview in the note that contains it.
+    EditEmbed(Stamped<Range<usize>>),
+    /// Edit a link’s displayed words without changing its destination.
+    EditLabel(Stamped<Range<usize>>),
     /// The pointer moved anywhere in the window; `true`: with the left button held.
     PointerMoved(Point<Pixels>, bool),
     /// The left button came up here, anywhere in the window.
@@ -554,6 +570,8 @@ pub(super) struct Frame {
     pub line: Pixels,
     /// The bytes of the note the hole in the drawn blocks takes.
     pub hole: Option<Range<usize>>,
+    /// A new paragraph whose surrounding blank lines are not in the draft yet.
+    pub fresh_line: Option<FreshLine>,
     /// The selected bytes the Reader shows on its rows (`NoteModel::drawn_selection`).
     pub selection: Vec<Range<usize>>,
     /// The whole note's words, and the window's start and end: the Reader draws the blocks
@@ -627,7 +645,7 @@ pub struct NoteState {
     /// The link picker (`links`): `[[`, `/` and Ctrl+K.
     links_state: links::Links,
     marks: crate::gui::kit::spelling::Marks,
-    spelling: Option<spelling::Popup>,
+    menu: Option<spelling::Popup>,
     /// What this view keeps of the note's heading folds between frames (`folds::Kept`).
     folded: folds::Kept,
     /// Whether the window's last keystroke was the editor's own Escape (`escapes`).
@@ -642,6 +660,34 @@ pub struct NoteState {
 }
 
 impl NoteState {
+    pub(super) fn is_source(&self) -> bool {
+        self.note.read().is_source()
+    }
+
+    fn toggle_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pointer(Step::Key, window, cx);
+        // Opening or hiding previews can change the height above the caret.
+        // Keep its place only if the DM has not scrolled it out of view.
+        let column = self.scroll.bounds();
+        if let Some(caret) = self.caret_line(cx)
+            && caret.bottom() > column.top()
+            && caret.top() < column.bottom()
+        {
+            self.note.keep_at(caret.top() - column.top());
+        }
+        self.note.program(window, cx, NoteModel::toggle_source);
+        self.source_changed(window, cx);
+    }
+
+    fn source_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.painted = None;
+        self.shown = None;
+        self.goal = None;
+        self.press.update(cx, LinkPress::drop);
+        self.defer_flush(window, cx);
+        cx.notify();
+    }
+
     pub(super) fn new(
         placeholder: SharedString,
         part: Option<PartRule>,
@@ -719,7 +765,7 @@ impl NoteState {
             held_drop: None,
             links_state: links::Links::default(),
             marks: Default::default(),
-            spelling: None,
+            menu: None,
             folded: folds::Kept::default(),
             escape_armed: false,
             after_escape: false,
@@ -802,6 +848,31 @@ impl NoteState {
                 }
                 true
             }
+            Input::EditEmbed(ref target) | Input::EditLabel(ref target) => {
+                let source = matches!(input, Input::EditEmbed(_));
+                self.pointer(Step::Key, window, cx);
+                let opened = self.dm(window, cx, |model, _, _| {
+                    let range = model.read(target)?.clone();
+                    if source && model.is_source() {
+                        return None;
+                    }
+                    if model.is_source() != source {
+                        model.toggle_source();
+                    }
+                    model.set_selection(model.select(range, false));
+                    if !source {
+                        // A whole table is literal. Only its individual cells
+                        // can turn a bare wiki link into a link with an alias.
+                        model.resume_cell();
+                    }
+                    Some(())
+                });
+                if opened.is_some() {
+                    self.source_changed(window, cx);
+                    self.focus_after_press(window, cx);
+                }
+                true
+            }
             Input::PointerMoved(position, held) => {
                 self.pointer(Step::Moved(position, held), window, cx)
             }
@@ -816,18 +887,17 @@ impl NoteState {
                 self.note.take(window, cx);
                 false
             }
-            Input::Blur => {
+            Input::Blur | Input::Leave => {
                 // The keyboard went elsewhere (Tab, a press on another control): a composition
                 // ends where it is, in the note's words.
-                self.dm(window, cx, |_, _, _| ());
+                self.dm(window, cx, |model, _, _| model.cancel_style());
                 self.press.update(cx, LinkPress::drop);
-                self.pointer(Step::Blur, window, cx);
-                false
-            }
-            Input::Leave => {
-                self.dm(window, cx, |_, _, _| ());
-                self.press.update(cx, LinkPress::drop);
-                self.pointer(Step::Leave, window, cx);
+                let step = if matches!(input, Input::Leave) {
+                    Step::Leave
+                } else {
+                    Step::Blur
+                };
+                self.pointer(step, window, cx);
                 false
             }
             Input::Focus => {
@@ -931,8 +1001,16 @@ impl NoteState {
         // The bytes the hole in the drawn blocks takes: the seat's, and the empty line after its
         // last line ending, which the text area shows as its last row (an empty blank run at the
         // seat's end).
+        let fresh_line = model.fresh_line().filter(|_| !model.is_source());
         let hole = model.seat().map(|seat| {
             let range = model.active_table().unwrap_or_else(|| seat.range());
+            // Two blank lines are one drawn row. If the insertion uses the
+            // second line, the input and its padding replace that whole row.
+            if fresh_line.is_some_and(|line| line.before.is_empty())
+                && model.source()[..range.start].ends_with("\n\n")
+            {
+                return range.start - 1..range.end;
+            }
             if !range.is_empty() && model.source()[..range.end].ends_with('\n') {
                 range.start..range.end + 1
             } else {
@@ -961,6 +1039,7 @@ impl NoteState {
             ty,
             line,
             hole,
+            fresh_line,
             selection,
             words: self.note.words(),
             start,
@@ -970,7 +1049,7 @@ impl NoteState {
             scroll: self.scroll.clone(),
             focus: self.focus.clone(),
             probe: self.probe.clone(),
-            reveal: self.note.reveal(),
+            reveal: self.note.reveal().is_some(),
             drawn: model.stamp(()),
             tables: {
                 let state = cx.entity();
@@ -983,7 +1062,7 @@ impl NoteState {
                     } else {
                         px(0.)
                     },
-                    reveal: self.note.reveal(),
+                    reveal: self.note.reveal().is_some(),
                     act: std::rc::Rc::new(move |cell, action, window, cx| {
                         state.update(cx, |state, cx| {
                             state.table_action(stamp, cell, action, window, cx);
@@ -999,6 +1078,16 @@ impl NoteState {
             },
             headings,
         }
+    }
+
+    pub(super) fn find_input(&self) -> Option<super::super::markdown::found::Input> {
+        let model = self.note.read();
+        Some(super::super::markdown::found::Input {
+            range: model.seat()?.range(),
+            cell: model.active_cell(),
+            projection: model.projection().cloned(),
+            editor: self.note.input().clone(),
+        })
     }
 
     /// The caller's read: the whole note's words and the selection, with the draft's revision
@@ -1118,12 +1207,30 @@ impl NoteState {
         self.press.update(cx, LinkPress::drop);
     }
 
-    /// The whole note and where the open block's words start in it (a link resolves against
-    /// it).
-    pub(super) fn whole_text(&self) -> (String, usize) {
+    fn source_byte(&self, byte: usize) -> Option<usize> {
         let model = self.note.read();
-        let start = model.seat().map_or(0, |seat| seat.start().get());
-        (model.source().to_owned(), start)
+        let local = model
+            .projection()
+            .map_or(byte, |map| map.source(byte, false));
+        Some(model.seat()?.start().get() + local)
+    }
+
+    /// Resolve the displayed character against the whole note, including link definitions.
+    pub(super) fn link_at(
+        &self,
+        byte: usize,
+        cx: &App,
+    ) -> Option<super::super::markdown::LinkTarget> {
+        self.source_link(self.source_byte(byte)?, cx)
+    }
+
+    fn source_link(&self, at: usize, cx: &App) -> Option<super::super::markdown::LinkTarget> {
+        super::super::markdown_source::link_at(
+            self.note.read().source(),
+            at,
+            self.links.from.as_ref(),
+            cx,
+        )
     }
 
     /// After a paint: the caret's line comes into view. No move of the model happens here
@@ -1634,11 +1741,20 @@ impl NoteState {
             Press::At | Press::End => {}
         }
         let hit = self.probe.cell(held.origin);
+        let in_input = self
+            .note
+            .input()
+            .read(cx)
+            .input_bounds()
+            .contains(&held.origin);
         let pointer = (clicks <= 1).then_some(pressed);
         let placed = self.dm_at(pointer, window, cx, |model, _, _| {
             let selection = model.read(&grip)?.selection;
             let at = model.carry(&pressed.at)?;
             if !shift && clicks <= 1 && selection.range().is_empty() {
+                if in_input && model.fresh_line().is_some() {
+                    return Some(model.stamp(at));
+                }
                 if let Some((cell, offset)) = hit
                     && model.open_cell(cell, offset)
                 {
@@ -1954,7 +2070,11 @@ impl NoteState {
         if let Some(edit) = edit {
             self.note.edited(edit);
         }
-        // After the box's own press, which focuses it.
+        self.focus_after_press(window, cx);
+    }
+
+    /// Return to typing after the pressed control takes the keyboard.
+    fn focus_after_press(&self, window: &mut Window, cx: &mut Context<Self>) {
         let state = cx.entity();
         window.defer(cx, move |window, cx| {
             state.update(cx, |state, cx| state.keyboard_to_note(window, cx));
@@ -2009,7 +2129,7 @@ impl NoteState {
     fn key(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match key {
             Key::Menu => {
-                self.spelling_menu(None, window, cx) || self.key(Key::Table(None), window, cx)
+                self.context_menu(None, window, cx) || self.key(Key::Table(None), window, cx)
             }
             Key::Table(how) => {
                 let model = self.note.read();
@@ -2037,16 +2157,32 @@ impl NoteState {
                 true
             }
             Key::Native => {
-                self.dm(window, cx, |_, _, _| ());
+                // Escape, End or a line break ends an untyped style.
+                self.dm(window, cx, |model, _, _| model.cancel_style());
                 false
             }
             Key::Edge(edge) => {
                 self.dm(window, cx, |model, _, _| {
                     if model.active_cell().is_some() {
-                        return;
+                        return false;
+                    }
+                    if let Some(line) = model.fresh_line() {
+                        // Leaving a proposed row (including with Backspace)
+                        // never deletes a neighbour's words.
+                        let at = match edge.toward {
+                            Toward::Start => {
+                                line.at - usize::from(model.source()[..line.at].ends_with('\n'))
+                            }
+                            Toward::End if model.source()[line.at..].starts_with('\n') => {
+                                line.at + 1
+                            }
+                            Toward::End => return true,
+                        };
+                        model.set_selection(model.caret(at));
+                        return true;
                     }
                     if edge.reach == Reach::Line && model.widen_by_mark() {
-                        return;
+                        return false;
                     }
                     if at_edge(model, edge) {
                         match edge.reach {
@@ -2054,8 +2190,8 @@ impl NoteState {
                             Reach::Segment | Reach::Line => model.widen(edge.toward),
                         };
                     }
-                });
-                false
+                    false
+                })
             }
             Key::LineStart => {
                 self.dm(window, cx, |model, _, _| model.widen_by_mark());
@@ -2069,15 +2205,12 @@ impl NoteState {
             Key::Vertical(toward, shift) => self.vertical(toward, shift, window, cx),
             Key::Step(back) => {
                 // The text area's change first, then the draft's one typing history.
-                self.dm(window, cx, |_, _, _| ());
+                self.dm(window, cx, |model, _, _| model.cancel_style());
                 let now = self.on_step.clone().and_then(|step| step(back, window, cx));
                 if let Some(now) = now {
                     // This view asked: it shows the step's selection (`history::path`).
                     self.asked = Some(now.revision);
                     self.follow(&now, window, cx);
-                    if now.redid_table() && self.note.read().active_cell().is_none() {
-                        self.dm(window, cx, |model, _, _| model.resume_cell());
-                    }
                 }
                 true
             }
@@ -2095,13 +2228,15 @@ impl NoteState {
                                 .selection()
                                 .is_some_and(|selection| selection.reversed()),
                         ),
-                        Whole::Start => model.caret(0),
-                        Whole::End => model.caret(len),
+                        Whole::Start => return model.move_to_edge(Toward::Start),
+                        Whole::End => return model.move_to_edge(Toward::End),
                         Whole::SelectToStart => model.select(0..anchor, true),
                         Whole::SelectToEnd => model.select(anchor..len, false),
                     };
                     model.set_selection(selection);
                 });
+                // Even at the same byte the DM may have scrolled away.
+                self.note.reveal_caret(cx);
                 true
             }
             Key::Page(toward) => {
@@ -2110,6 +2245,24 @@ impl NoteState {
                 true
             }
             Key::Swallow => true,
+            Key::Copy { cut } => {
+                self.dm(window, cx, |_, _, _| ());
+                let Some((text, markdown)) = self.note.read().copied() else {
+                    return false;
+                };
+                if cut {
+                    // The transferable text must survive clipboard managers
+                    // that keep only the plain string.
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(markdown));
+                    self.note.paste("", window, cx)
+                } else {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string_with_metadata(
+                        text.to_owned(),
+                        format!("{NOTE_CLIPBOARD}{markdown}"),
+                    ));
+                    true
+                }
+            }
             Key::Paste { plain } => self.paste(&mut cx.read_from_clipboard(), plain, window, cx),
             // Enter where no rule applies is the text area's line break; Ctrl+B, Ctrl+I,
             // Ctrl+] and Ctrl+[ do nothing there.
@@ -2152,6 +2305,19 @@ impl NoteState {
     ) -> bool {
         let text = clipboard.as_ref().and_then(|item| item.text());
         if !plain {
+            if let Some(words) = clipboard
+                .as_ref()
+                .and_then(|item| item.metadata())
+                .and_then(|data| data.strip_prefix(NOTE_CLIPBOARD))
+            {
+                self.dm(window, cx, |_, _, _| ());
+                let words = match (text.as_deref(), self.note.read().copied()) {
+                    (Some(text), Some((old, _))) if old == text => text,
+                    _ => words,
+                };
+                return self.offer_table_source(words, window, cx)
+                    || self.note.paste(words, window, cx);
+            }
             if let Some(images) = rich_paste::images(clipboard, text.as_deref()) {
                 self.attach(images, window, cx);
                 return true;
@@ -2229,33 +2395,44 @@ impl NoteState {
         cx: &mut Context<Self>,
     ) -> crate::gui::kit::find::Replaced {
         use crate::gui::kit::find::Replaced;
-        if self.note.read().read(drawn).is_none() {
-            return Replaced::Changed;
-        }
         self.inputs += 1;
-        let replaced = self.dm(window, cx, |model, _, _| {
-            model.replace_matches(ranges, with, |words, range| {
+        let Some(replaced) = self.dm(window, cx, |model, _, _| {
+            // Settling the input can commit a composition. Check the revision
+            // here, on the same words that would take the replacement.
+            model.read(drawn)?;
+            Some(model.replace_matches(ranges, with, |words, range| {
                 query.matches(words, range.clone()).first() == Some(range)
-            })
-        });
-        let count = replaced.map_or(0, |(edit, count)| {
+            }))
+        }) else {
+            return Replaced::Changed;
+        };
+        let (count, after) = replaced.made.map_or((0, None), |(edit, count)| {
+            let after = edit.after().map(|selection| selection.head.get());
             self.note.edited(edit);
-            count
+            (count, after)
         });
-        // On words newer than the matches (`Exact::Replace`) the draft makes no change.
+        // A replacement is exact. The draft refuses it if the words have changed.
         let made = self.flush(window, cx);
         cx.notify();
-        Replaced::Done(if made { count } else { 0 })
+        if made {
+            Replaced::Done {
+                count,
+                after,
+                kept_cells: replaced.kept_cells,
+                kept_links: replaced.kept_links,
+            }
+        } else {
+            Replaced::Changed
+        }
     }
 
     /// Ctrl+Enter: with the caret inside a link's source, follow it (as Ctrl+click does); else
     /// nothing, and no line is added. The link resolves against the whole note.
     fn follow_link_at_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let target = self.dm(window, cx, |model, _, _| {
-            let head = model.selection()?.head.get();
-            super::super::markdown_source::link_at(model.source(), head)
+        let at = self.dm(window, cx, |model, _, _| {
+            model.selection().map(|s| s.head.get())
         });
-        if let Some(target) = target {
+        if let Some(target) = at.and_then(|at| self.source_link(at, cx)) {
             let links = self.links.clone();
             field::follow_link(target, &links, window, cx);
         }
@@ -2282,7 +2459,7 @@ impl NoteState {
             (self.probe.clone(), self.painted, self.goal, self.inputs);
         let moved = self.dm(window, cx, |model, _, cx| {
             let (Some(selection), Some(seat), Some(view)) =
-                (model.selection(), model.seat(), model.view())
+                (model.selection(), model.seat(), model.display())
             else {
                 return Vertical::AtRest;
             };
@@ -2315,7 +2492,7 @@ impl NoteState {
             let landed_row = kept
                 .and_then(|run| run.landed)
                 .filter(|(head, at, _)| {
-                    *at == seat && seat.seat(*head).map(SeatByte::get) == Some(from)
+                    *at == seat && seat.seat(*head).map(|byte| model.shown(byte)) == Some(from)
                 })
                 .map(|(_, _, row)| row);
             let map = input.display_map();
@@ -2386,10 +2563,12 @@ impl NoteState {
             let mut clamped = true;
             let (target, landed) = match next {
                 Some(next) => {
-                    let back = back.and_then(|back| seat.seat(back)).map(SeatByte::get);
+                    let back = back
+                        .and_then(|back| seat.seat(back))
+                        .map(|byte| model.shown(byte));
                     let (at, _, edge) = closest_on_row(input, map, &text, next, x, back);
                     clamped = edge;
-                    (seat.note(SeatByte::new(at)), Some(next))
+                    (seat.note(model.input_caret(at)), Some(next))
                 }
                 None => match model.neighbour(toward).cloned() {
                     Some(beside) => {
@@ -2482,30 +2661,37 @@ impl NoteState {
         }
     }
 
-    /// Scroll the column so the caret's line, with a line above and below, is in view.
+    fn caret_line(&self, cx: &App) -> Option<gpui::Bounds<Pixels>> {
+        let head = self.note.read().display()?.selection.head.get();
+        self.note.input().read(cx).range_to_bounds(&(head..head))
+    }
+
+    /// Keep a visible line in place on a mode switch. After a move leave
+    /// one line above and below the caret.
     fn bring_caret_into_view(&mut self, line: gpui::Pixels, cx: &App) -> bool {
         // During a hold the head is under the pointer: the edge scroll moves the column.
         if self.note.read().holding() {
             return false;
         }
-        let Some(view) = self.note.read().view() else {
-            return false;
-        };
-        let head = view.selection.head.get();
-        let Some(caret) = self.note.input().read(cx).range_to_bounds(&(head..head)) else {
+        let Some(caret) = self.caret_line(cx) else {
             return false;
         };
         let column = self.scroll.bounds();
         let offset = self.scroll.offset();
         let (top, bottom) = (caret.top() - line, caret.bottom() + line);
-        let y = if top < column.top() {
-            offset.y + (column.top() - top)
-        } else if bottom > column.bottom() {
-            offset.y - (bottom - column.bottom())
-        } else {
-            return false;
+        let y = match self.note.reveal() {
+            Some(note::Reveal::Keep(at)) => offset.y + (column.top() + at - caret.top()),
+            Some(note::Reveal::Nearest) if top < column.top() => offset.y + (column.top() - top),
+            Some(note::Reveal::Nearest) if bottom > column.bottom() => {
+                offset.y - (bottom - column.bottom())
+            }
+            _ => return false,
         };
-        self.scroll.set_offset(point(offset.x, y.min(px(0.0))));
+        let y = y.clamp(-self.scroll.max_offset().y, px(0.0));
+        if y == offset.y {
+            return false;
+        }
+        self.scroll.set_offset(point(offset.x, y));
         true
     }
 
@@ -2569,7 +2755,16 @@ fn hard_line(model: &mut NoteModel, toward: Toward, shift: bool) -> Vertical {
     let source = model.source();
     let head = floor_boundary(source, selection.head.get());
     let start = source[..head].rfind('\n').map_or(0, |newline| newline + 1);
-    let column = source[start..head].chars().count();
+    // Hidden heading and inline marks do not occupy columns. With no
+    // painted row, count the characters the input actually shows.
+    let column = match (model.seat(), model.projection()) {
+        (Some(seat), Some(map)) if start >= seat.start().get() => {
+            let from = map.shown(start - seat.start().get());
+            let to = map.shown(head - seat.start().get());
+            map.text()[from..to].chars().count()
+        }
+        _ => source[start..head].chars().count(),
+    };
     // The window's first line is the first line there is (the window starts at a line start).
     let line = match toward {
         Toward::Start => (start > model.window().start().get()).then(|| {
@@ -2743,7 +2938,7 @@ fn byte_at(
         && (model.active_cell().is_none() || bounds.contains(&position))
     {
         let (offset, line_end) = input.index_for_mouse_position(position);
-        let at = model.byte(seat.note(SeatByte::new(offset)).get());
+        let at = model.byte(seat.note(model.input_caret(offset)).get());
         return Some(Hit {
             at: model.stamp(at),
             line_end,
@@ -2760,7 +2955,7 @@ fn byte_at(
 
 /// Whether the selection is at the seat's edge for this key (the model's view of it).
 fn at_edge(model: &NoteModel, edge: Edge) -> bool {
-    let Some(view) = model.view() else {
+    let Some(view) = model.display() else {
         return false;
     };
     let range = view.selection.range();
@@ -2992,6 +3187,9 @@ pub(super) enum Key {
     /// Enter, Ctrl+B or Ctrl+I: the rule's one edit (`NoteModel::markdown_key`); where no rule
     /// applies, Enter is the text area's line break.
     Markdown(MarkdownKey),
+    Copy {
+        cut: bool,
+    },
     /// Ctrl+V: a URL over selected words makes them a link (`NoteModel::paste_link`), one Undo
     /// step; else the text area pastes. Ctrl+Shift+V (`plain`): the text goes in as typed.
     Paste {
@@ -3035,7 +3233,10 @@ const fn edge(toward: Toward, test: Test, reach: Reach) -> Key {
 fn take<A: Action>(frame: Div, state: &Entity<NoteState>, key: Key) -> Div {
     let state = state.clone();
     frame.capture_action(move |_: &A, window, cx| {
-        if !state.read(cx).owns_keys(window, cx) {
+        if !state.read(cx).owns_keys(window, cx)
+            && !(matches!(key, Key::Menu)
+                && state.read(cx).probe.context_link(None, window).is_some())
+        {
             return;
         }
         // The link picker's keys first, while it is open (`links::key`).
@@ -3134,6 +3335,13 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     use Test::{Caret, Head};
     use Toward::{End, Start};
     use gpui_base::actions as base;
+    let toggle = state.clone();
+    let frame = frame.capture_action(move |_: &crate::gui::ToggleNoteSource, window, cx| {
+        if toggle.read(cx).owns_keys(window, cx) {
+            toggle.update(cx, |state, cx| state.toggle_source(window, cx));
+            cx.stop_propagation();
+        }
+    });
     let table = state.clone();
     let frame = frame.capture_key_down(move |event, window, cx| {
         let key = &event.keystroke;
@@ -3182,8 +3390,8 @@ pub(super) fn keys(frame: Div, state: &Entity<NoteState>) -> Div {
     let frame = take::<library::MoveToEndOfLine>(frame, state, Key::Native);
     let frame = take::<library::SelectToStartOfLine>(frame, state, Key::LineStart);
     let frame = take::<library::SelectToEndOfLine>(frame, state, Key::Native);
-    let frame = take::<library::Copy>(frame, state, Key::Native);
-    let frame = take::<library::Cut>(frame, state, Key::Native);
+    let frame = take::<library::Copy>(frame, state, Key::Copy { cut: false });
+    let frame = take::<library::Cut>(frame, state, Key::Copy { cut: true });
     // Escape closes the link picker and leaves the words; else the text area's.
     let escapes = state.clone();
     let frame = frame.capture_action(move |_: &library::Escape, window, cx| {
@@ -3350,9 +3558,58 @@ impl NoteHandle {
         self.read(cx).caret()
     }
 
+    /// Keep the insertion point in sight when a new pane takes part of the editor's height.
+    pub(crate) fn reveal_caret(&self, cx: &mut App) {
+        self.0.update(cx, |state, cx| state.note.reveal_caret(cx));
+    }
+
+    /// Toggle Markdown for the active block in this view only.
+    pub fn toggle_source(&self, window: &mut Window, cx: &mut App) {
+        self.0
+            .update(cx, |state, cx| state.toggle_source(window, cx));
+    }
+
+    pub fn is_source(&self, cx: &App) -> bool {
+        self.0.read(cx).is_source()
+    }
+
     /// Put the caret at byte `at` of the words shown (clipped), opening the note.
     pub fn set_caret(&self, at: usize, window: &mut Window, cx: &mut App) {
         self.select_with_direction(at..at, false, window, cx);
+    }
+
+    /// Show a line for the first insertion without editing the note.
+    pub fn open_line(&self, line: FreshLine, window: &mut Window, cx: &mut App) {
+        self.0.update(cx, |state, cx| {
+            state
+                .note
+                .program(window, cx, |model| model.open_line(line));
+            state.note.reveal_caret(cx);
+            state.defer_flush(window, cx);
+        });
+    }
+
+    /// Insert words typed elsewhere at the caret end of a selection. The caller
+    /// takes the edit directly, only while the editor shows its current draft.
+    pub fn at_caret(
+        &self,
+        revision: BodyRevision,
+        words: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<history::Edit> {
+        self.0.update(cx, |state, cx| {
+            if state.read().revision? != revision {
+                return None;
+            }
+            state.note.program(window, cx, |model| {
+                let selection = model.selection()?;
+                if !selection.range().is_empty() {
+                    model.set_selection(model.caret(selection.head.get()));
+                }
+                Note::insert(model, words)
+            })
+        })
     }
 
     /// Select the bytes `range` of the words shown (clipped), opening the note.
@@ -3391,12 +3648,8 @@ impl NoteHandle {
         if !model.window().holds(at) {
             return None;
         }
-        let at = model.seat()?.seat(model.byte(at))?;
-        state
-            .note
-            .input()
-            .read(cx)
-            .range_to_bounds(&(at.get()..at.get()))
+        let at = model.shown(model.seat()?.seat(model.byte(at))?);
+        state.note.input().read(cx).range_to_bounds(&(at..at))
     }
 
     /// Where the caret was last drawn, in window coordinates.
@@ -3553,7 +3806,7 @@ impl NoteHandle {
         let input = state.note.input().read(cx);
         let seat = model.seat();
         let text = model
-            .view()
+            .display()
             .map(|view| view.text.to_owned())
             .unwrap_or_default();
         let map = input.display_map();
@@ -3563,11 +3816,17 @@ impl NoteHandle {
         for at in seat_bytes.filter(|at| source.is_char_boundary(*at)) {
             let Some(seat) = seat else { break };
             let block = block_of(at);
-            let local = at - seat.start().get();
+            let local = model.shown(SeatByte::new(at - seat.start().get()));
+            if let Some(map) = model.projection()
+                && ![map.source(local, true), map.source(local, false)]
+                    .contains(&(at - seat.start().get()))
+            {
+                continue;
+            }
             let first = display_row(
                 map,
                 &text,
-                block.max(seat.start().get()) - seat.start().get(),
+                model.shown(SeatByte::new(block.saturating_sub(seat.start().get()))),
             );
             if let Some(caret) = input.range_to_bounds(&(local..local)) {
                 let row = display_row(map, &text, local) - first

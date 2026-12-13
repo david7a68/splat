@@ -437,7 +437,7 @@ fn note_changes(mine: &[String], theirs: &[String]) -> Vec<String> {
     changes
 }
 
-fn read(root: &Path, path: &str) -> Result<Option<String>, String> {
+pub(super) fn read(root: &Path, path: &str) -> Result<Option<String>, String> {
     match fs::read_to_string(note_path(root, path)?) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),

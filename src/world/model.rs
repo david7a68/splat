@@ -752,6 +752,7 @@ impl Reader {
     ) -> Option<Nav> {
         use crate::lookup::card::Destination;
         let go = match to {
+            Destination::Pending(link) => return self.follow_to(index, &link.resolve(index)),
             Destination::Object { id, path, heading } => {
                 Go::Item(index.place(*id, path)?, heading.clone())
             }

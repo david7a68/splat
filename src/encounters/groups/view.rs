@@ -3,6 +3,7 @@
 //! (ranges, which rows show, how a change is written) and the words.
 #![warn(deprecated)]
 use super::*;
+use crate::encounters::model::NoteField;
 use crate::encounters::{Template, Templates};
 use crate::state_context::StateContext;
 use std::ops::RangeInclusive;
@@ -345,7 +346,7 @@ pub struct GroupFields {
     /// Keep each member's name separate from the parser's sentence.
     pub unread: Vec<crate::encounters::RosterFault>,
     pub unread_source: Option<(std::path::PathBuf, String)>,
-    pub notes: String,
+    pub notes: NoteField,
 }
 
 /// One member of a group.
@@ -760,8 +761,66 @@ impl Encounters {
                     }
                 })
                 .collect(),
-            notes: draft.notes.to_string(),
+            notes: NoteField::new(&draft.results_key, draft.id, &draft.path, &draft.notes),
         })
+    }
+
+    /// Route edits by the draft that drew the note. A group's place in the list
+    /// can change before the input arrives.
+    pub fn edit_notes<T>(
+        &mut self,
+        owner: Uuid,
+        edit: impl FnOnce(&mut NoteBody) -> Option<T>,
+    ) -> Option<T> {
+        if let Some(draft) = &mut self.draft
+            && draft.results_key.id() == owner
+        {
+            return edit(&mut draft.body);
+        }
+        let group = self
+            .group_draft
+            .iter_mut()
+            .chain(self.draft.iter_mut().flat_map(|draft| &mut draft.groups))
+            .find(|group| group.results_key() == owner)?;
+        let answer = edit(&mut group.notes)?;
+        group.touch();
+        Some(answer)
+    }
+
+    /// Removing a file made from the picker also takes back its link in the draft.
+    /// After an explicit Save the link would stay on disk if the DM discarded that edit.
+    pub fn check_note_link(
+        &self,
+        id: Uuid,
+        base: splat_content_ui::note_editor::history::BodyRevision,
+        link: &str,
+    ) -> Result<(), String> {
+        let current = self
+            .draft
+            .as_ref()
+            .filter(|draft| draft.id == id && draft.body.revision() == base)
+            .map(|draft| (&draft.path, &draft.baseline, &draft.recovery))
+            .or_else(|| {
+                self.group_draft
+                    .iter()
+                    .chain(self.draft.iter().flat_map(|draft| &draft.groups))
+                    .find(|group| group.id == id && group.notes.revision() == base)
+                    .map(|group| (&group.path, &group.baseline, &group.recovery))
+            });
+        let Some(((path, baseline, recovery), active)) = current.zip(self.active.as_ref()) else {
+            return Err("The draft changed. The linked file stays.".into());
+        };
+        if recovery.change.is_some()
+            || crate::encounters::disk::read(&active.path, path)?.as_ref() != baseline.as_ref()
+        {
+            return Err(format!("{path} changed on disk. The linked file stays."));
+        }
+        if baseline.as_ref().is_some_and(|text| text.contains(link)) {
+            return Err(format!(
+                "The link is saved in {path}. The linked file stays."
+            ));
+        }
+        Ok(())
     }
 
     /// Change a group draft: the group editor's, or one of the open encounter's own.
@@ -1296,7 +1355,7 @@ impl Encounters {
                 number += 1;
                 group.name = format!("{} {number}", source.name);
             }
-            group.notes = source.notes.clone().into();
+            group.notes.loaded(&source.notes);
             group.setup.side.clone_from(&source.side);
             group.setup.sides.clone_from(&source.sides);
             group.setup.members = source

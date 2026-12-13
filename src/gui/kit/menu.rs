@@ -248,8 +248,9 @@ pub fn open_for_reading(id: ElementId, window: &mut Window, cx: &mut App) {
     give_keyboard(&frame, window, cx);
 }
 
-/// Keep the opener for Escape and return the new layer's frame.
-fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
+/// Keep the opener for Escape and return the new layer's frame. A text
+/// input can keep its selection highlighted while the menu has focus.
+pub(super) fn open_layer(id: ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
     let opener = window.focused(cx);
     let frame_focus = cx.focus_handle();
     let popup = state(window, cx);
@@ -647,6 +648,7 @@ pub fn layer_for(
 #[derive(IntoElement)]
 pub struct LayerMenu {
     id: ElementId,
+    trigger_height: Pixels,
     top: Option<AnyElement>,
     items: Vec<MenuItem>,
 }
@@ -655,9 +657,16 @@ impl LayerMenu {
     pub fn new(id: ElementId) -> Self {
         Self {
             id,
+            trigger_height: px(0.),
             top: None,
             items: Vec::new(),
         }
+    }
+
+    /// Keep the whole line clear whether the menu fits below it or opens above.
+    pub(super) fn on_line(mut self, height: Pixels) -> Self {
+        self.trigger_height = height;
+        self
     }
 
     /// Words above the items, such as the question its choices answer.
@@ -677,7 +686,8 @@ impl RenderOnce for LayerMenu {
         let column = v_flex()
             .children(self.top)
             .child(items(&self.id, self.items, window, cx));
-        layer_for(&self.id, column, window, cx).into_any_element()
+        let trigger = div().w_full().h(self.trigger_height);
+        open_from(trigger, &self.id, false, column, window, cx)
     }
 }
 

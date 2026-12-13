@@ -638,25 +638,44 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
     type_at(&mut doc, "h");
     assert_eq!(doc.steps().1, 0, "a new edit ends Redo");
     assert!(!doc.redo());
-    // A Markdown key (`markdown_keys`) is a step of its own: it joins no typing before it, no
-    // edit after it joins it, and its Undo gives back the words and the selection. The second
-    // Ctrl+B takes the empty pair away, a delete that a Backspace next to it could join.
     let before_key = (doc.model.source().to_owned(), doc.model.selection());
     let steps = doc.steps().0;
     let strong = |doc: &mut Doc| {
-        let edit = doc
-            .model
+        doc.model
             .markdown_key(markdown_keys::MarkdownKey::Strong, |_, _| true)
-            .expect("the key acts at the caret");
-        doc.hand(Taken::Edited(edit));
     };
-    strong(&mut doc);
+    // No marks or steps until typing starts. Then the marks and letters are one step,
+    // separate from the word typed just before Ctrl+B.
+    let revision = doc.model.revision();
+    assert!(strong(&mut doc).is_none());
+    assert_eq!(doc.model.revision(), revision);
+    assert_eq!(doc.model.source(), before_key.0);
+    for letter in ["F", "é", "e"] {
+        type_at(&mut doc, letter);
+    }
+    let marked = before_key.0.replace("h.", "h**Fée**.");
+    assert_eq!(doc.model.source(), marked);
+    assert_eq!(doc.steps().0, steps + 1);
+    assert!(doc.undo());
+    assert_eq!(
+        (doc.model.source().to_owned(), doc.model.selection()),
+        before_key
+    );
+    assert!(doc.redo());
+    assert_eq!(doc.model.source(), marked);
+    assert!(doc.undo());
+    // In literal Source each Markdown command has its own step. The second Ctrl+B
+    // removes the empty pair, a delete that a Backspace next to it could join.
+    doc.model.toggle_source();
+    let edit = strong(&mut doc).expect("the key acts at the caret");
+    doc.hand(Taken::Edited(edit));
     assert_eq!(
         doc.steps().0,
         steps + 1,
         "a Markdown key after typing is a step of its own"
     );
-    strong(&mut doc);
+    let edit = strong(&mut doc).expect("the key removes the pair");
+    doc.hand(Taken::Edited(edit));
     assert_eq!(doc.model.source(), before_key.0, "the empty pair went");
     backspace(&mut doc);
     assert_eq!(
@@ -665,6 +684,7 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
         "a delete after a Markdown key is a step of its own"
     );
     assert!(doc.undo() && doc.undo() && doc.undo());
+    doc.model.toggle_source();
     assert_eq!(
         (doc.model.source().to_owned(), doc.model.selection()),
         before_key,
@@ -683,6 +703,7 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
             "Fox",
             |words, range| matches!(&words[range.clone()], "Road" | "Wolves"),
         )
+        .made
         .expect("two ranges are still matches");
     assert_eq!(count, 2);
     doc.hand(Taken::Edited(edit));
@@ -703,10 +724,241 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
     assert!(
         doc.model
             .replace_matches(std::slice::from_ref(&(0..4)), "Fox", |_, _| false)
+            .made
             .is_none(),
         "no match left: nothing changes"
     );
     assert_eq!(doc.model.source(), before.0);
+    let mut links = NoteModel::new("[[Gate]] [Gate][] [Gate] [Gate](path) Gate\n\n[Gate]: keep.md");
+    let matches: Vec<_> = links
+        .source()
+        .match_indices("Gate")
+        .take(5)
+        .map(|(at, _)| at..at + 4)
+        .collect();
+    let (_, changed) = links
+        .replace_matches(&matches, "Door", |_, _| true)
+        .made
+        .unwrap();
+    assert_eq!(changed, 2);
+    let door = links.source().find("Door").unwrap();
+    assert!(
+        links
+            .replace_matches(std::slice::from_ref(&(door..door + 4)), "A]", |_, _| true)
+            .made
+            .is_none(),
+        "Replace must not break a link label"
+    );
+    assert_eq!(
+        links.source(),
+        "[[Gate]] [Gate][] [Gate] [Door](path) Door\n\n[Gate]: keep.md"
+    );
+    let mut embed = NoteModel::new("![[Gate]] and ![[Gate|Gate]]");
+    let hits: Vec<_> = embed
+        .source()
+        .match_indices("Gate")
+        .map(|(i, _)| i..i + 4)
+        .collect();
+    embed.open();
+    embed.replace_matches(&hits, "Door", |_, _| true);
+    assert_eq!(
+        embed.source(),
+        "![[Gate]] and ![[Gate|Door]]",
+        "keep the embed targets"
+    );
+    // A multi-block selection shows the table's punctuation. Only explicit
+    // Source permits Replace to edit a destination along with a label.
+    let grid =
+        "Meet Jon\n\n| Who | Where |\n| --- | --- |\n| [[Jon Reed\\|Jack]] | [Jon](Jon.md) |";
+    let mut all = NoteModel::new(grid);
+    all.set_selection(all.select(0..grid.len(), false));
+    let names: Vec<_> = grid
+        .match_indices("Jon")
+        .map(|(at, _)| at..at + 3)
+        .collect();
+    all.replace_matches(&names, "Sam", |_, _| true);
+    assert_eq!(
+        all.source(),
+        grid.replace("Meet Jon", "Meet Sam")
+            .replace("[Jon]", "[Sam]"),
+        "Select all must protect both destinations"
+    );
+    all.replace_matches(&names[2..3], "", |_, _| true);
+    assert!(
+        !all.source().contains("Jon.md"),
+        "deleting a whole label removes its link"
+    );
+    let targets = "[](/Jon) ![](Jon.png) [Jack][name] <https://Jon.example> <Jon@example.org>\n\n[name]: Jon.md";
+    let mut hidden = NoteModel::new(targets);
+    hidden.set_selection(hidden.select(0..targets.len(), false));
+    let hits: Vec<_> = targets
+        .match_indices("Jon")
+        .map(|(i, _)| i..i + 3)
+        .collect();
+    hidden.replace_matches(&hits, "Sam", |_, _| true);
+    assert_eq!(hidden.source(), targets, "protect unlabelled destinations");
+    hidden.toggle_source();
+    hidden.replace_matches(&hits, "Sam", |_, _| true);
+    assert_eq!(
+        hidden.source(),
+        targets.replace("Jon", "Sam"),
+        "Source can change destinations"
+    );
+    let source = "[[Ford|Mara]]\n\n| Name | Promise |\n| --- | --- |\n| Mara | [Mara](port.md) |";
+    let mut table = Doc::new(source);
+    let hits: Vec<_> = source
+        .match_indices("Mara")
+        .map(|(i, _)| i..i + 4)
+        .collect();
+    let result = table.model.replace_matches(&hits, "Mara|Mist", |_, _| true);
+    assert_eq!(result.kept_cells, 2, "protect cell boundaries");
+    let (edit, count) = result.made.expect("a pipe is safe in an ordinary alias");
+    assert_eq!(count, 1);
+    table.hand(Taken::Edited(edit));
+    assert_eq!(table.words, source.replacen("Mara", "Mara|Mist", 1));
+    assert!(table.undo());
+    assert_eq!(table.words, source);
+    for with in ["a\nb", "a\rb", "a|b"] {
+        let report = table.model.replace_matches(&hits[1..], with, |_, _| true);
+        assert!(report.made.is_none(), "{with:?} would split a cell");
+        assert_eq!(table.model.source(), source);
+    }
+    let cell = table.model.table_at(hits[1].start).unwrap().cell(1, 0);
+    // A click outside the table before each step must not turn a cell into
+    // a source editor. Find would then see the neighbouring link's target.
+    let mut typed = Doc::new(source);
+    assert!(typed.model.open_cell(cell, hits[1].end));
+    type_at(&mut typed, "!");
+    typed.model.set_selection(Selection::caret(0));
+    assert!(typed.undo());
+    assert_eq!(typed.words, source);
+    assert_eq!(
+        typed.model.active_cell(),
+        Some(cell),
+        "Undo cell typing after leaving the table"
+    );
+    typed.model.set_selection(Selection::caret(0));
+    assert!(typed.redo());
+    assert_eq!(
+        typed.model.view().unwrap().text,
+        "Mara!",
+        "Redo cell typing after leaving the table"
+    );
+    typed.take("Mara!", ViewSelection::of(0..4, false));
+    let bold = typed
+        .model
+        .markdown_key(markdown_keys::MarkdownKey::Strong, |_, _| true)
+        .unwrap();
+    typed.hand(Taken::Edited(bold));
+    typed.model.set_selection(Selection::caret(0));
+    assert!(typed.undo());
+    assert_eq!(
+        typed.model.active_cell(),
+        Some(cell),
+        "Undo a style in a cell"
+    );
+    let pick = typed
+        .model
+        .pick(hits[1].clone(), "[Mara](ford.md)", LinkEdit::Insert)
+        .unwrap();
+    typed.hand(Taken::Edited(pick));
+    typed.model.set_selection(Selection::caret(0));
+    assert!(typed.undo());
+    assert_eq!(
+        typed.model.active_cell(),
+        Some(cell),
+        "Undo a link in a cell"
+    );
+    // Replacing a word above the table moves it. Undo from the paragraph
+    // returns to the cell where the search started.
+    assert!(table.model.open_cell(cell, hits[1].start));
+    let (edit, _) = table
+        .model
+        .replace_matches(&hits[..1], "Rowan", |_, _| true)
+        .made
+        .unwrap();
+    table.hand(Taken::Edited(edit));
+    assert!(table.undo());
+    assert_eq!(
+        table.model.active_cell(),
+        Some(cell),
+        "Undo returns to the original cell"
+    );
+    table.model.table_source();
+    let (edit, _) = table
+        .model
+        .replace_matches(&hits[1..], "Rowan", |_, _| true)
+        .made
+        .unwrap();
+    table.hand(Taken::Edited(edit));
+    assert_eq!(
+        table.model.active_cell(),
+        None,
+        "keep the whole table open as source"
+    );
+    assert!(table.undo());
+    assert_eq!(table.model.active_cell(), None);
+    assert!(table.redo());
+    assert_eq!(table.model.active_cell(), None);
+    let mut resting = Doc::new(source);
+    let (edit, _) = resting
+        .model
+        .replace_matches(&hits, "Rowan", |_, _| true)
+        .made
+        .unwrap();
+    resting.hand(Taken::Edited(edit));
+    assert!(resting.undo() && resting.redo());
+    assert_eq!(
+        resting.model.view().unwrap().text,
+        "[Rowan](port.md)",
+        "Redo after Replace before the first click reopens one cell"
+    );
+    let plain = "Count|Promise\n---|---\nFive|Return the key\nTen|Sail";
+    let at = plain.find("Five").unwrap();
+    for with in ["", "Five\\", "> 5"] {
+        let mut table = NoteModel::new(plain);
+        let result = table.replace_matches(std::slice::from_ref(&(at..at + 4)), with, |_, _| true);
+        assert_eq!(result.kept_cells, 1, "preserve the row for {with:?}");
+        assert_eq!(table.source(), plain);
+    }
+    let mut styled = Doc::new("The **last boat** and ***last boat*** leave.");
+    let hits: Vec<_> = styled
+        .words
+        .match_indices("last boat")
+        .map(|(i, s)| i..i + s.len())
+        .collect();
+    for (range, with) in [(6..15, "*"), (6..15, " first"), (6..10, ""), (11..15, "")] {
+        let result = styled
+            .model
+            .replace_matches(std::slice::from_ref(&range), with, |_, _| true);
+        assert!(result.made.is_none(), "keep stars next to words");
+    }
+    let (edit, count) = styled
+        .model
+        .replace_matches(&hits, "", |_, _| true)
+        .made
+        .unwrap();
+    assert_eq!(count, 2);
+    styled.hand(Taken::Edited(edit));
+    assert_eq!(styled.words, "The  and  leave.", "remove whole spans");
+    assert!(styled.undo());
+    assert_eq!(styled.words, "The **last boat** and ***last boat*** leave.");
+    for (source, expected) in [
+        ("**MaraMara**", ""),
+        ("[Mara](Mara.md)", "[](.md)"),
+        ("[[Mara|Mara]]", "[[|]]"),
+    ] {
+        let mut note = NoteModel::new(source);
+        note.open();
+        note.toggle_source();
+        let hits: Vec<_> = source
+            .match_indices("Mara")
+            .map(|(i, s)| i..i + s.len())
+            .collect();
+        let (_, count) = note.replace_matches(&hits, "", |_, _| true).made.unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(note.source(), expected);
+    }
     // A program's own replace is one step that Undo takes back, the selection with it.
     let before = (doc.model.source().to_owned(), doc.model.selection());
     let words = format!("{}Ash.\n", doc.model.source());
@@ -721,6 +973,40 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
     assert_eq!(doc.steps(), (0, 0));
     assert!(!doc.undo());
     assert_eq!(doc.model.source(), "From disk.\n");
+
+    // Continuous typing breaks between words. Undo, then a correction, must
+    // leave the earlier words in their own step, including the replaced selection.
+    let mut doc = Doc::new("Old");
+    let selected = Selection::of(0..3, true);
+    doc.model.set_selection(selected);
+    let first = "Mara found the missing silver key in the flour sack by the old quay. Jon took the";
+    for letter in first.chars().chain(" ferry".chars()) {
+        type_at(&mut doc, &letter.to_string());
+    }
+    assert!(doc.undo());
+    assert_eq!(doc.words, first);
+    assert_eq!(doc.model.selection(), Some(Selection::caret(first.len())));
+    type_at(&mut doc, "!");
+    assert_eq!(doc.steps(), (2, 0));
+    assert!(doc.undo());
+    assert_eq!(doc.words, first);
+    assert!(doc.undo());
+    assert_eq!(doc.words, "Old");
+    assert_eq!(doc.model.selection(), Some(selected));
+
+    // No spaces: stop joining even in the middle of a run. Never split a single input.
+    let run = "é".repeat(63);
+    type_at(&mut doc, &run);
+    type_at(&mut doc, "雪");
+    assert!(doc.undo());
+    assert_eq!(doc.words, run);
+    let paste = "雪".repeat(100);
+    type_at(&mut doc, &paste);
+    assert_eq!(doc.words, format!("{run}{paste}"));
+    assert!(doc.undo());
+    assert_eq!(doc.words, run);
+    assert!(doc.redo());
+    assert_eq!(doc.words, format!("{run}{paste}"));
 }
 
 /// Widen and settle: the seat grows by one segment at a time (an item by its mark first) and
@@ -797,6 +1083,16 @@ fn a_new_note_is_at_rest_until_it_opens() {
     assert_eq!(model.selection(), Some(Selection::caret(0)));
     assert_eq!(model.view().unwrap().text, "# Road");
     assert_eq!(model.seat_kind(), Some(BlockKind::Heading(1)));
+    let mut composed = NoteModel::new("[ford](gate.md) x");
+    composed.set_selection(Selection::caret(composed.source().len()));
+    let shown = "ford xy";
+    let caret = ViewSelection::of(shown.len()..shown.len(), false);
+    composed.take_display(shown, caret, Some(0.."ford x".len()));
+    assert_eq!(
+        composed.source(),
+        "[ford](gate.md) xy",
+        "a whole-input report preserves the link"
+    );
     model.set_selection(Selection::caret(9));
     model.open();
     assert_eq!(

@@ -70,6 +70,12 @@ pub trait PickerSource<V>: 'static {
 
     fn count(&self, matches: &Self::Matches) -> usize;
 
+    /// A host can open with words the user did not type into the search field.
+    /// Should Enter accept the first match before the user moves or types?
+    fn preselect_on_open(&self, _: &V, _: &Self::Matches, _: &str) -> bool {
+        true
+    }
+
     /// Rows `range` of `matches` (the rows in view, or the one a key made active).
     fn rows(
         &self,
@@ -379,15 +385,17 @@ impl<K: Clone + PartialEq, M, R: Clone + PartialEq> PickerState<K, M, R> {
         // As it opens, the chosen row is active (and in view); when the rows change under the
         // words, the active object keeps the keyboard where it now is; gone, no row is active.
         let keep = if opened { start } else { self.active.as_ref() };
-        // New words make their first match active (else `Create`); so do words a host opens
-        // the list with (`Hosted`: Ctrl+K on selected words).
+        // Typed words make their first match active. A host can leave suggestions
+        // for a prefilled search unselected. Create stays active with no matches.
         let first = || {
             if words.is_empty() {
                 None
-            } else if layout.matches > 0 {
+            } else if layout.matches == 0 {
+                layout.row(Slot::Create)
+            } else if !opened || source.preselect_on_open(view, &matches, &words) {
                 layout.row(Slot::Match(0))
             } else {
-                layout.row(Slot::Create)
+                None
             }
         };
         let row = if same_words || opened {

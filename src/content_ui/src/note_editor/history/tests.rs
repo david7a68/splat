@@ -179,6 +179,7 @@ fn a_view_behind_catches_up_by_changes() {
     // (`Change::covering`): the page's typing changed the bytes it replaced ("Ash" lies inside
     // that change), so they stay, and its new text goes in at the change's end, once.
     let edit = Edit::Replace {
+        cell: false,
         range: 0..3,
         text: "Elm".into(),
         before: selection,
@@ -227,6 +228,7 @@ fn a_view_behind_catches_up_by_changes() {
         &mut suffix.words,
         base,
         Edit::Replace {
+            cell: false,
             range: 4..8,
             text: "fir".into(),
             before: selection,
@@ -248,6 +250,7 @@ fn a_view_behind_catches_up_by_changes() {
         &mut middle.words,
         base,
         Edit::Replace {
+            cell: false,
             range: selection.range(),
             text: "楓".into(),
             before: selection,
@@ -663,6 +666,42 @@ fn a_window_follows_the_words_and_holds_the_caret() {
     );
 }
 
+/// A new thought keeps its breaks with its first word. A pause is measured from
+/// the last key, even when the word took longer than that to type.
+#[test]
+fn a_pause_since_the_last_key_starts_an_undo_step() {
+    let mut versions = Versions::new();
+    let mut words = String::from("Quay");
+    let start = Instant::now();
+    for (ms, text, joining) in [
+        (0, "\n\nM", Joining::NewThought),
+        (900, "a", Joining::Continues),
+        (1_800, "ra", Joining::Continues),
+        (3_300, " waits", Joining::Continues),
+        (5_900, " here", Joining::Continues),
+    ] {
+        let at = words.len();
+        let edit = Edit::Replace {
+            cell: false,
+            range: at..at,
+            text: text.into(),
+            before: Selection::caret(at),
+            after: Selection::caret(at + text.len()),
+            joining,
+        };
+        let now = start + Duration::from_millis(ms);
+        versions.edit_as(&mut words, versions.revision(), edit, false, now);
+    }
+    assert_eq!(versions.steps(), (3, 0));
+    for expected in ["Quay\n\nMara waits", "Quay\n\nMara", "Quay"] {
+        let step = versions.undo(&mut words).unwrap();
+        assert_eq!(words, expected);
+        assert_eq!(step.selection, Some(Selection::caret(expected.len())));
+    }
+    assert!(versions.redo(&mut words).is_some());
+    assert_eq!(words, "Quay\n\nMara");
+}
+
 /// A paste with line endings that reached the draft's own write: the selection it states moves
 /// through the shorter text, so the next letter lands after the pasted words.
 #[test]
@@ -714,6 +753,7 @@ proptest! {
         let cut = pick(&start.words, changed);
         let changed_words = format!("{}{put}{}", &start.words[..cut.start], &start.words[cut.end..]);
         let replace = |range: Range<usize>| Edit::Replace {
+            cell: false,
             range: range.clone(),
             text: text.clone(),
             before: Selection::of(range.clone(), false),
@@ -788,6 +828,7 @@ proptest! {
         let (a, b) = (a.min(b), a.max(b));
         let caret = Selection::of(a..a, false);
         let late = Edit::Replace {
+            cell: false,
             range: a..b,
             text: MARK.to_owned(),
             before: caret,
@@ -883,7 +924,8 @@ proptest! {
         let len = doc.words.len();
         let selection = Selection::of(stated.0 % (len + 1)..stated.1 % (len + 1), false);
         let same = doc.words.clone();
-        doc.model.follow(&same, Follow::Changes(&[(Change { at: 0, old: 0, new: 0 }, Some(selection))]));
+        let placed = Placement { selection, cell: false };
+        doc.model.follow(&same, Follow::Changes(&[(Change { at: 0, old: 0, new: 0 }, Some(placed))]));
         holds(&doc.model)?;
         let caret = doc.model.selection().unwrap().head.get();
         let seat = doc.model.seat().unwrap().start().get();

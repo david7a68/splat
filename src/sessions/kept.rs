@@ -116,6 +116,22 @@ impl Kept for Dropped {
     }
 }
 
+/// An overwrite belongs to the file even after its editor closes. Opening it again
+/// checks the saved bytes once. Each later edit or disk change ends this Undo.
+pub(super) struct Overwritten {
+    pub file: DraftFile,
+    pub write: crate::sessions::WriteUndo,
+    pub revision: u64,
+}
+
+impl Kept for Overwritten {
+    type Owner = DraftFile;
+    const ENDS: Ends = Ends::UNDO_WHILE_FILES_MATCH;
+    fn owner(&self) -> DraftFile {
+        self.file.clone()
+    }
+}
+
 /// `<file> is now a separate session.` and its Undo. The copy's file holds the new identity
 /// until the Undo writes the old one back.
 pub(super) struct Separate {

@@ -3,7 +3,7 @@
 #![allow(deprecated)] // Old message functions; Wave 2 moves this file to `design::outcome`.
 use super::{ActFault, Creature, EditorPane, Encounters, FreshRead, Snapshot, recovery};
 use crate::design::memo::Revised;
-use crate::design::text_draft::{KeptCompare, TextDraft};
+use crate::design::text_draft::KeptCompare;
 use crate::state_context::StateContext;
 use crate::{
     content_workspace::{CampaignDocument, Catalogue, EntryRef},
@@ -22,6 +22,7 @@ use splat::content::{
     overrides::{Base, Change, MAX_NAME, Overrides, Resolved, same_condition},
     sides::{self, Role, Sides},
 };
+use splat_content_ui::note_draft::NoteBody;
 use std::{fs, sync::Arc};
 use uuid::Uuid;
 
@@ -159,12 +160,12 @@ pub(super) struct GroupDraft {
     name: String,
     #[serde(with = "with_member_ids")]
     setup: GroupSetup,
-    /// The group's notes, a document of its own (layout PR 9b).
+    /// The note and its typing history travel with the group.
     #[serde(
         serialize_with = "recovery::words",
-        deserialize_with = "recovery::document"
+        deserialize_with = "recovery::note"
     )]
-    notes: TextDraft,
+    notes: NoteBody,
     saved_name: String,
     saved_setup: GroupSetup,
     /// The saved notes, with their revision (layout PR 9b-C): `dirty` compares two revisions on
@@ -565,7 +566,7 @@ impl GroupDraft {
             saved_name: name,
             setup: setup.clone(),
             saved_setup: setup,
-            notes: TextDraft::default(),
+            notes: NoteBody::new(""),
             saved_notes: Revised::default(),
             same_notes: KeptCompare::default(),
             flags: Vec::new(),
@@ -638,7 +639,7 @@ impl GroupDraft {
             setup,
             saved_notes: Revised::new(notes.clone()),
             same_notes: KeptCompare::default(),
-            notes: TextDraft::new(notes),
+            notes: NoteBody::new(&notes),
         })
     }
     pub(super) fn name(&self) -> String {
@@ -1188,7 +1189,7 @@ impl GroupDraft {
         self.saved_setup = self.setup.clone();
         let trimmed = self.notes.trim().to_owned();
         if !self.notes.same_words(&trimmed) {
-            let _ = self.notes.replace(trimmed);
+            self.notes.loaded(&trimmed);
         }
         self.saved_notes = Revised::new(self.notes.as_str().to_owned());
     }
@@ -2161,7 +2162,7 @@ impl GroupEdit<'_> {
         }
     }
     pub fn notes(&mut self, words: &str) {
-        self.0.notes = words.to_owned().into();
+        self.0.notes.loaded(words);
         self.0.touch();
     }
 }
@@ -2467,7 +2468,7 @@ mod tests {
                 let snapshot = Snapshot::load(&campaign, &[]).unwrap();
                 assert!(snapshot.templates.iter().any(|t| t.path == path));
                 assert!(snapshot.groups.iter().any(|g| g.path == group.path));
-                group.notes.replace("New words.");
+                group.notes.loaded("New words.");
                 group.save(&campaign, &[]).unwrap();
                 let mut reopened = Draft::open(root, &path).unwrap();
                 reopened.name = "A different name".into();
@@ -2795,7 +2796,7 @@ mod tests {
         draft.name = "Ash Pack".into();
         draft.add(scout);
         let key = member_key(&draft.setup.members[0]);
-        draft.notes = "They join at dawn.".into();
+        draft.notes.loaded("They join at dawn.");
         encounters.active = Some(campaign.clone());
         encounters.snapshot = Some(Snapshot::load(&campaign, &[]).unwrap());
         let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
@@ -2927,7 +2928,7 @@ mod tests {
         assert!(error.contains("Another group"), "{error}");
         assert!(!dir.path().join(&second.path).exists());
         // A group keeps its own name through an edit.
-        first.notes.replace("New words.");
+        first.notes.loaded("New words.");
         first.save(&campaign, &[]).unwrap();
         encounter(dir.path(), "Ford");
         second.name = "ford".into();
@@ -3304,7 +3305,7 @@ mod tests {
         let mut draft = GroupDraft::new();
         draft.name = "Rival team".into();
         draft.setup.side = "rivals".into();
-        draft.notes.replace("They hold the east gate.");
+        draft.notes.loaded("They hold the east gate.");
         draft.add(scout);
         draft.add(scout);
         draft.add(guard);
@@ -3404,7 +3405,7 @@ mod tests {
     fn an_edit_keeps_what_the_editor_does_not_change() {
         let (dir, campaign, scout) = with_scout();
         let mut draft = GroupDraft::new();
-        draft.notes.replace("First words.");
+        draft.notes.loaded("First words.");
         draft.add(scout);
         draft.save(&campaign, &[]).unwrap();
         let path = dir.path().join(&draft.path);
@@ -3416,7 +3417,7 @@ mod tests {
         draft.save(&campaign, &[]).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains("## Kept\nBy hand."), "{text}");
-        draft.notes.replace("Other words.");
+        draft.notes.loaded("Other words.");
         draft.save(&campaign, &[]).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert!(
@@ -4152,7 +4153,7 @@ mod tests {
         draft.save(&campaign, &[]).unwrap();
         let file = dir.path().join(draft.groups[0].path());
         let original = fs::read(&file).unwrap();
-        draft.groups[0].notes.replace("Arrive at night.");
+        draft.groups[0].notes.loaded("Arrive at night.");
         let mut page = Encounters {
             active: Some(campaign.clone()),
             snapshot: Some(Snapshot::load(&campaign, &[]).unwrap()),
@@ -4213,14 +4214,14 @@ mod tests {
         let old = dir.path().join(draft.groups[0].path());
         let moved = dir.path().join("Moved.md");
         fs::rename(&old, &moved).unwrap();
-        draft.groups[0].notes.replace("First edit");
+        draft.groups[0].notes.loaded("First edit");
         let before = folders_walked();
         draft.save(&campaign, &[]).unwrap();
         let one = folders_walked() - before;
         assert!(!old.exists());
         assert!(fs::read_to_string(&moved).unwrap().contains("First edit"));
         for group in &mut draft.groups {
-            group.notes.replace("Second edit");
+            group.notes.loaded("Second edit");
         }
         let before = folders_walked();
         draft.save(&campaign, &[]).unwrap();
@@ -4231,8 +4232,8 @@ mod tests {
             draft.groups[1].id
         );
         fs::write(&copy, &copied).unwrap();
-        draft.groups[0].notes.replace("Unsent");
-        draft.groups[1].notes.replace("Keep me");
+        draft.groups[0].notes.loaded("Unsent");
+        draft.groups[1].notes.loaded("Keep me");
         assert!(draft.save(&campaign, &[]).is_err());
         assert_eq!(
             draft.groups[1].recovery.change.as_ref().unwrap().copies,
@@ -4407,6 +4408,32 @@ mod tests {
         let reopened =
             GroupDraft::open(dir.path(), draft.groups[0].path(), Some(&snapshot)).unwrap();
         assert_eq!(reopened.setup.members[0].count, 2);
+
+        // The picker can remove a file while its link lives only in this group's
+        // draft. A later discard must never leave a saved link to a removed file.
+        let group = &draft.groups[0];
+        let (owner, id) = (group.results_key(), group.id);
+        let mut page = Encounters {
+            active: Some(campaign.clone()),
+            draft: Some(draft),
+            ..Default::default()
+        };
+        let link = "[[East gate]]";
+        let base = page
+            .edit_notes(owner, |body| {
+                body.own_words(link, None);
+                Some(body.revision())
+            })
+            .unwrap();
+        page.check_note_link(id, base, link).unwrap();
+        page.draft.as_mut().unwrap().save(&campaign, &[]).unwrap();
+        assert!(
+            page.check_note_link(id, base, link)
+                .unwrap_err()
+                .contains("saved"),
+            "Undo keeps a file linked in a saved group"
+        );
+        assert_eq!(fs::read_to_string(&note).unwrap(), by_hand);
     }
 
     #[test]
@@ -4625,7 +4652,7 @@ mod tests {
         let copy = dir.path().join("Copied group.md");
         fs::copy(dir.path().join(group.path()), &copy).unwrap();
         let bytes = fs::read(&copy).unwrap();
-        group.notes.replace("My plan");
+        group.notes.loaded("My plan");
         assert!(group.save(&campaign, &[]).is_err());
         assert!(
             group
@@ -4662,7 +4689,7 @@ mod tests {
                 .contains("My plan")
         );
         // Reload must still read a group before it replaces the open draft.
-        group.notes.replace("A later plan");
+        group.notes.loaded("A later plan");
         assert!(group.save(&campaign, &[]).is_err());
         let path = group.path.clone();
         fs::write(dir.path().join(&path), "A plain note").unwrap();

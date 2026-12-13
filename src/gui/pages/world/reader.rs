@@ -656,8 +656,8 @@ fn text_editor(
         TextState::Failed(words) => (Some(words), false),
         TextState::Writing => (None, false),
     };
-    // Write's links are the note's own (Write draws every embed as a link), and resolve from
-    // the file it shows.
+    // Links in the editable words resolve from this file. Each embedded note
+    // resolves its own links.
     let file = crate::lookup::NoteFile::of(&item.entry);
     let from = file.clone();
     let follow = kit::on_edit(cx, move |root, note: &str| {
@@ -2115,7 +2115,7 @@ impl ReadNote {
             self.hidden = Some((revision, hidden.clone()));
             hidden
         });
-        kit::markdown::ReadSections::new(self.snapshot.clone()).part(hidden, false, |byte| byte)
+        kit::markdown::HeadingFolds::reader(self.snapshot.clone(), hidden)
     }
 }
 
@@ -2150,6 +2150,7 @@ impl RenderOnce for NoteSections {
             return div().into_any_element();
         }
         let markdown = kit::Markdown::new(id, words)
+            .read_note()
             .entry(item.entry.name.clone())
             .spelling(Default::default())
             .heading_folds(folds)
@@ -2210,7 +2211,7 @@ struct Connections {
 impl Connections {
     const SIZE: usize = 24;
 
-    fn new(item: &Item, index: &ContentIndex) -> Self {
+    fn new(item: &Item, index: &ContentIndex, page: usize) -> Self {
         let all = crate::world::related::related_facts(item, index);
         let count = [
             all.linked.len(),
@@ -2233,7 +2234,7 @@ impl Connections {
             page: 0,
             count,
         };
-        view.show(0);
+        view.show(page.min(count.saturating_sub(1)));
         view
     }
 
@@ -2304,7 +2305,14 @@ fn related(
     let cache = &mut host.jump(root).connections;
     let view = match cache {
         Some(view) if view.id == id && view.generation == index.generation() => view,
-        _ => cache.insert(Connections::new(item, index)),
+        _ => {
+            // A session save updates the excerpts while this reader stays on the same note.
+            let page = cache
+                .as_ref()
+                .filter(|view| view.id == id)
+                .map_or(0, |view| view.page);
+            cache.insert(Connections::new(item, index, page))
+        }
     };
     let facts = view.visible.clone();
     let mut empty = view.count == 0 && facts.recent.is_empty();
@@ -2420,7 +2428,12 @@ fn related(
             .into_any_element();
     }
     if !facts.recent.is_empty() {
-        column = column.child(kit::heading(kit::Heading::Section("Recent play"), false));
+        let heading = if root.app.lookup.updating_index() {
+            "Recent play · Updating…"
+        } else {
+            "Recent play"
+        };
+        column = column.child(kit::heading(kit::Heading::Section(heading), false));
         for (at, line) in facts.recent.into_iter().enumerate() {
             let to = index.items[line.source].entry.id;
             column = column

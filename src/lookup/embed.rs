@@ -4,6 +4,7 @@
 //! Sessions' Read and the reader of World and Lookup (`kit::markdown`) both draw by it.
 use super::ContentIndex;
 use crate::world::Go;
+use std::ops::Range;
 use uuid::Uuid;
 
 /// How many embeds deep a reader shows a note's words: a note's own embeds (one), their embeds
@@ -24,8 +25,7 @@ pub fn target(line: &str) -> Option<(&str, Option<&str>)> {
     if *range != (0..line.len()) {
         return None;
     }
-    let inner = line.strip_prefix("![[")?.strip_suffix("]]")?;
-    let inner = inner.split('|').next()?;
+    let inner = &line[reference(line, 0..line.len())?];
     let (name, heading) = match inner.split_once('#') {
         Some((name, heading)) => (name.trim(), Some(heading.trim())),
         None => (inner.trim(), None),
@@ -37,6 +37,24 @@ pub fn target(line: &str) -> Option<(&str, Option<&str>)> {
         && !name.contains(['[', ']'])
         && heading.is_none_or(|heading| !heading.is_empty() && !heading.starts_with('^')))
     .then_some((name, heading))
+}
+
+/// The editable part of an embed: its path and optional heading. Keep the
+/// surrounding marks and any alias in the file when the DM replaces it.
+pub fn reference(source: &str, line: Range<usize>) -> Option<Range<usize>> {
+    let rest = source
+        .get(line.clone())?
+        .trim_start()
+        .strip_prefix("![[")?
+        .trim_start();
+    let start = line.end - rest.len();
+    let path = rest
+        .trim_end()
+        .strip_suffix("]]")?
+        .split('|')
+        .next()?
+        .trim_end();
+    (!path.is_empty()).then_some(start..start + path.len())
 }
 
 /// The words of a note's `body` that a reader shows (`note_editor::comments::without_comments`),

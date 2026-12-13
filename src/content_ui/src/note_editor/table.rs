@@ -17,12 +17,12 @@ impl Cell {
     pub(super) fn padding(
         self,
         source: &str,
-        seat: Seat,
+        range: Range<usize>,
         text: &str,
     ) -> (&'static str, &'static str) {
         let blank = text.trim_matches([' ', '\t']).is_empty();
-        let left = &source[..seat.start.0];
-        let right = &source[seat.end.0..];
+        let left = &source[..range.start];
+        let right = &source[range.end..];
         let lead =
             if blank && self.column == 0 && !left.trim_end_matches([' ', '\t']).ends_with('|') {
                 "|"
@@ -116,6 +116,12 @@ pub struct Table {
     prefix: String,
 }
 
+fn separators(line: &str) -> impl Iterator<Item = usize> {
+    line.match_indices('|')
+        .map(|(at, _)| at)
+        .filter(move |&at| !line[..at].ends_with('\\'))
+}
+
 /// Source slots including padding. Like the Markdown parser, skip one optional outer
 /// pipe and treat a pipe immediately after a backslash as part of the cell.
 fn slots(row: &str, start: usize) -> Vec<Slot> {
@@ -139,7 +145,7 @@ fn slots(row: &str, start: usize) -> Vec<Slot> {
         }
     };
     let mut slots = Vec::new();
-    for bar in (from..bytes.len()).filter(|&i| bytes[i] == b'|' && bytes[i - 1] != b'\\') {
+    for bar in separators(line).skip_while(move |&at| at < from) {
         slots.push(slot(from, bar));
         from = bar + 1;
     }
@@ -221,7 +227,7 @@ impl Table {
         }
         Some(self.row(cell.row)?.slots.get(cell.column)?.words.clone())
     }
-    fn at(&self, at: usize) -> Option<Cell> {
+    pub(super) fn at(&self, at: usize) -> Option<Cell> {
         let line = self.lines.partition_point(|row| row.line.end < at);
         if line == 1 {
             return None;
@@ -230,6 +236,54 @@ impl Table {
         let column = row.slots.partition_point(|slot| slot.padded.end < at);
         let slot = row.slots.get(column)?;
         (slot.padded.start <= at).then(|| self.cell(line.saturating_sub(1), column))
+    }
+
+    /// Replace is an exact substitution. Skip a cell if it would need an
+    /// escape or extra padding to keep its boundaries. Check its hits together
+    /// because several deletions can empty one cell.
+    pub(super) fn keep_matches(
+        &self,
+        source: &str,
+        ranges: &[Range<usize>],
+        with: &str,
+        safe: &mut Vec<Range<usize>>,
+    ) {
+        if with.contains('\n') {
+            return;
+        }
+        let start = safe.len();
+        let mut check_rows = false;
+        for group in ranges.chunk_by(|a, b| self.at(a.start) == self.at(b.start)) {
+            let Some(cell) = self.at(group[0].start) else {
+                continue;
+            };
+            let words = self.words(cell).expect("the cell at this byte");
+            if group[0].start < words.start || group[group.len() - 1].end > words.end {
+                continue;
+            }
+            let next = super::replaced_text(source, words.clone(), group, with);
+            if separators(&next).next().is_none()
+                && cell.padding(source, words.clone(), &next) == ("", "")
+            {
+                check_rows |= cell.column == 0
+                    && !source[..words.start]
+                        .trim_end_matches([' ', '\t'])
+                        .ends_with('|');
+                safe.extend_from_slice(group);
+            }
+        }
+        // Without a leading pipe the first word could turn a row into a quote,
+        // list or heading. Check the resulting table once, never per match.
+        if check_rows {
+            use pulldown_cmark::{Event, Tag};
+            let text = super::replaced_text(source, self.range.clone(), &safe[start..], with);
+            let rows = super::parse(&text)
+                .filter(|(event, _)| matches!(event, Event::Start(Tag::TableHead | Tag::TableRow)))
+                .count();
+            if rows != self.rows() {
+                safe.truncate(start);
+            }
+        }
     }
 
     fn insert(&self, words: &str, cell: Cell, how: Insert) -> Option<(String, usize, usize)> {
@@ -350,6 +404,29 @@ impl NoteModel {
     fn open_in(&mut self, table: &Table, at: usize) {
         self.since = super::Since::Move;
         self.go_in(ModeMove::Open(self.caret(at)), Some(table));
+    }
+
+    /// Ctrl+Home and Ctrl+End go to the first or last editable word. The
+    /// outer pipes of a formatted table are outside every cell.
+    pub fn move_to_edge(&mut self, toward: Toward) {
+        let edge = match toward {
+            Toward::Start => self.window().start.0,
+            Toward::End => self.window().end.0,
+        };
+        if !self.is_source()
+            && let Some(table) = self.table_at(edge)
+            && table.rectangular()
+        {
+            let cell = match toward {
+                Toward::Start => table.cell(0, 0),
+                Toward::End => table.cell(table.rows() - 1, table.columns() - 1),
+            };
+            if let Some(words) = table.words(cell) {
+                self.open_in(&table, edge.clamp(words.start, words.end));
+                return;
+            }
+        }
+        self.set_selection(self.caret(edge));
     }
 
     pub fn table_source(&mut self) {
@@ -486,7 +563,7 @@ impl NoteModel {
         if let Some(selection) = self.selection()
             && let Some(table) = self.table_at(selection.head.0)
         {
-            self.fit_cell(&table);
+            self.go_in(ModeMove::Settle, Some(&table));
         }
     }
 }
@@ -503,6 +580,12 @@ mod tests {
         let table = note.table_at(8).unwrap();
         let post = table.cell(1, 1);
         assert!(note.open_cell(post, original.find("AB").unwrap() + 1));
+        assert!(!note.widen_by_mark(), "Home must stay in the cell");
+        assert!(
+            !note.widen(Toward::Start),
+            "keep the row before the cell out"
+        );
+        assert!(!note.widen(Toward::End), "keep the rest of the row out");
         assert_eq!(note.view().unwrap().text, "AB");
         let Taken::Edited(pipe) = note.take_view("A|B", ViewSelection::of(2..2, false), Some(1..1))
         else {
@@ -542,6 +625,32 @@ mod tests {
         assert_eq!(note.view().unwrap().text, "Post");
         assert!(note.move_cell(Move::Tab(false)));
         assert_eq!(note.active_cell(), Some(table.cell(0, 2)));
+
+        let mut bare =
+            NoteModel::new("[Jack](jon.md) | Promise\n--- | ---\nOrr | Wait\n\n[ref]: keep.md");
+        let first = bare.table_at(0).unwrap().cell(0, 0);
+        assert!(bare.open_cell(first, 0));
+        assert_eq!(
+            bare.display().unwrap().text,
+            "Jack",
+            "format the first header without a leading pipe"
+        );
+        let grid = "| Name | Promise |\n| --- | --- |\n| Jack | Return |";
+        let mut only = NoteModel::new(grid);
+        only.set_selection(only.select(0..grid.len(), false));
+        only.move_to_edge(Toward::End);
+        assert_eq!(
+            only.view().unwrap().text,
+            "Return",
+            "leave Select all in a table-only note"
+        );
+        only.toggle_source();
+        only.move_to_edge(Toward::Start);
+        assert_eq!(
+            only.view().unwrap().text,
+            grid,
+            "Source reaches the outer pipe"
+        );
     }
 
     #[test]

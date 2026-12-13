@@ -958,7 +958,7 @@ fn written(
         kit::markdown::Markdown::new(("lookup-written-text", at), text)
             .when(
                 matches!(note.place, crate::lookup::WrittenIn::Session(_)),
-                |reader| reader.spelling(Default::default()),
+                |reader| reader.read_note().spelling(Default::default()),
             )
             .compact(),
     );

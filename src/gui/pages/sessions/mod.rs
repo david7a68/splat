@@ -5,6 +5,7 @@
 //! it through `Sessions::gv_*` (`src/sessions/gpui_facade.rs`) and acts through its methods; this
 //! folder keeps only GPUI state.
 mod banner;
+pub(crate) use banner::{prepare as prepare_banner, render as render_banner};
 mod comparison;
 mod footer;
 mod form;
@@ -52,6 +53,13 @@ const PLAN_MAX_WIDTH: Pixels = px(480.0);
 pub struct State {
     pub(crate) planner: planner::State,
     comparison: comparison::State,
+    /// Prepared before the panes draw and consumed by the footer in the same frame.
+    banner: Option<crate::sessions::page::gpui_facade::Banner>,
+    /// Brief confirmation on the Copy button, only for the words actually copied.
+    copied_draft: Option<(
+        splat_content_ui::note_editor::history::BodyRevision,
+        std::time::Instant,
+    )>,
     /// The note editor's last words as the editor sent them, by session, so a change the
     /// program made (a load, an act) replaces the editor's words and the DM's typing never does.
     pub(super) note: note::State,
@@ -119,7 +127,7 @@ thread_local! {
     pub(super) static SAVED_RUNS_COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub(crate) use note::toggle_reading;
+pub(crate) use note::toggle_note_source;
 
 /// Once, when the root is built.
 pub(crate) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
@@ -130,7 +138,7 @@ pub(crate) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SessionKey {
     List,
-    ReadWrite,
+    Source,
     Draft,
     Compare,
     Older,
@@ -165,9 +173,9 @@ const KEYS: &[kit::KeyRow<SessionKey>] = &[
         "Compare a newer session",
     ),
     kit::KeyRow {
-        action: SessionKey::ReadWrite,
+        action: SessionKey::Source,
         chords: &[kit::Chord::Ctrl("e")],
-        words: "Read or write the note, at the same place",
+        words: "Show or hide the session note’s Markdown source",
     },
 ];
 
@@ -185,8 +193,8 @@ pub(crate) fn bindings(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
                 Box::new(crate::gui::ToggleSessionList) as Box<dyn gpui::Action>,
                 None,
             )],
-            SessionKey::ReadWrite => vec![(
-                Box::new(crate::gui::ToggleReading) as Box<dyn gpui::Action>,
+            SessionKey::Source => vec![(
+                Box::new(crate::gui::ToggleNoteSource) as Box<dyn gpui::Action>,
                 None,
             )],
         },
@@ -307,6 +315,7 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
+    root.pages.sessions.note.page_visible = false;
     root.app.sessions.gv_follow_context();
     // Only an editor drawn in this frame can own Ctrl+S.
     root.app.sessions.gv_note_has_focus(false);
@@ -622,14 +631,4 @@ pub(crate) fn render_notes_panel(
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Option<note::NoteText>) {
     panel::render(root, window, cx)
-}
-
-/// The session banner above every page (`Sessions::banner`: recording and processing notices),
-/// or `None` when it has nothing to say.
-pub(crate) fn render_banner(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
-    banner::render(root, window, cx)
 }

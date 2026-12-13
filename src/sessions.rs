@@ -11,14 +11,13 @@ pub use splat_content_ui::note_draft::WriteUndo;
 /// A note's words and their three writes, shared with a world entry's text.
 pub use splat_content_ui::note_draft::body as note_body;
 use splat_content_ui::note_draft::{
-    ActWrite, FileDraft, NoteFile, Refusal, Refused, UndoRefused, not_saved, replace_owned_io,
+    ActWrite, FileDraft, NoteFile, Own, Refusal, Refused, ReloadUndo, UndoRefused, not_saved,
+    replace_owned_io,
 };
 #[path = "sessions/folder_read.rs"]
 pub mod folder_read;
 #[path = "sessions/page.rs"]
 pub mod page;
-#[path = "sessions/spliced.rs"]
-pub mod spliced;
 
 /// A view of the open session's note, each with its own editor and caret: the Sessions page's,
 /// the Notes panel's, or a DM screen section tile's on this session's note (by the tile's key,
@@ -38,7 +37,7 @@ use crate::{
 };
 use serde_yaml_ng::Value;
 use splat::content::{Entry, links};
-use splat_content_ui::note_editor::normalise_line_endings;
+use splat_content_ui::note_editor::{FreshLine, normalise_line_endings};
 // A note's headings are read next to its words (`note_draft::headings`), which keep them per
 // revision (`NoteBody::headings`).
 pub use splat_content_ui::note_draft::headings::{
@@ -814,12 +813,16 @@ fn write_note_over(path: &Path, expected: &str, text: &str) -> Result<(), Option
     use splat_content_ui::note_draft::write_guarded;
     write_guarded(None, path, Some(expected), text)
         .map(|_| ())
-        .map_err(|refusal| match refusal {
-            Refusal::Changed | Refusal::Exists => None,
-            Refusal::ReadOnly(reason) => Some(reason.to_owned()),
-            refusal @ (Refusal::Io(_) | Refusal::Unreadable(_)) => refusal.not_saved(),
-            Refusal::NotRestored(words) => Some(words),
-        })
+        .map_err(write_refusal)
+}
+
+fn write_refusal(refusal: Refusal) -> Option<String> {
+    match refusal {
+        Refusal::Changed | Refusal::Exists => None,
+        Refusal::ReadOnly(reason) => Some(reason.to_owned()),
+        refusal @ (Refusal::Io(_) | Refusal::Unreadable(_)) => refusal.not_saved(),
+        Refusal::NotRestored(words) => Some(words),
+    }
 }
 
 /// What a write says when the note changed on disk since Splat read it.
@@ -1374,22 +1377,20 @@ pub fn notes_part_start(body: &str) -> usize {
     section(body, WHAT_HAPPENED).map_or(0, |section| section.heading.start)
 }
 
-/// Where a note's `What happened` section ends, if it has one: before the line ending that ends
-/// its last line, when a heading follows.
-fn what_happened_end(body: &str) -> Option<usize> {
-    let words = section(body, WHAT_HAPPENED)?.words;
-    // A heading line starts after a line ending.
-    Some(if words.end < body.len() {
-        words.end - 1
-    } else {
-        words.end
-    })
+/// Before the next heading, or at the end of the note without a following heading.
+fn what_happened_end(body: &str) -> usize {
+    section(body, WHAT_HAPPENED).map_or(body.len(), |section| section.words.end)
+}
+
+/// Leave the next heading's line ending in place.
+fn line_end(body: &str, next: usize) -> usize {
+    next - usize::from(next < body.len())
 }
 
 /// Add words to a note where a DM would put them: at the end of its `What happened`
 /// section, or at the end of the note.
 pub fn insert_in_note(body: &mut String, words: &str) {
-    let end = what_happened_end(body).unwrap_or(body.len());
+    let end = line_end(body, what_happened_end(body));
     let kept = body[..end].trim_end().len();
     let rest = body[end..].to_owned();
     body.truncate(kept);
@@ -1401,20 +1402,58 @@ pub fn insert_in_note(body: &mut String, words: &str) {
     body.push_str(&rest);
 }
 
-/// Open a fresh line at the same place, for typing during play. Returns the caret, in
-/// characters, and whether the text had to change to make the line.
-pub fn fresh_line_in_note(body: &mut String) -> (usize, bool) {
-    let end = what_happened_end(body).unwrap_or(body.len());
-    let kept = body[..end].trim_end().len();
-    let blank = body[kept..].chars().take_while(|c| *c == '\n').count();
-    let before = if kept == 0 { 0 } else { 2 };
-    // What follows stays a line of its own, or the DM's words would join a heading.
-    let after = if body[kept..].trim().is_empty() { 0 } else { 2 };
-    let changed = blank < before + after;
-    if changed {
-        body.insert_str(kept, &"\n".repeat(before + after - blank));
+/// Where to type during play.
+fn fresh_line_in_note(body: &str) -> FreshLine {
+    fresh_line_at(body, what_happened_end(body))
+}
+
+/// Write before the heading at `next` or at the end of the note. Reuse blank
+/// lines and add any missing breaks with the first words, so Undo removes both.
+pub fn fresh_line_at(body: &str, next: usize) -> FreshLine {
+    let end = line_end(body, next);
+    let words = body[..end].trim_end().len();
+    // Trailing spaces can mark a Markdown hard break. Leave them on their line.
+    let kept = body[words..end].find('\n').map_or(end, |n| words + n);
+    let before = if words == 0 { "" } else { "\n\n" };
+    // The next heading's own line ending is outside the section. Keep it.
+    let blank = body[kept..end].bytes().take_while(|&b| b == b'\n').count();
+    let used = before.len().min(blank);
+    FreshLine {
+        at: kept + used,
+        before: &before[used..],
+        then: if end < body.len() && blank == used {
+            "\n"
+        } else {
+            ""
+        },
     }
-    (body[..kept + before].chars().count(), changed)
+}
+
+/// Start prep under an empty plan prompt, then try the template's first empty
+/// prompt. A custom template may have only prose, or just the session title.
+fn new_note_line(body: &str, found: &Headings, note: &Note) -> FreshLine {
+    let start = body.len() - without_own_heading(body, note).len();
+    let plan = found
+        .section(body, PLAN)
+        .map(|section| section.heading.start);
+    if let Some(prompt) = empty_sections(body, found)
+        .into_iter()
+        .filter(|range| range.start >= start)
+        .min_by_key(|range| Some(range.start) != plan)
+    {
+        return fresh_line_at(body, prompt.end);
+    }
+    if let Some(line) = found
+        .blocks(body, start..body.len())
+        .find(|line| matches!(line.kind, Kind::Words(words) if !words.trim().is_empty()))
+    {
+        return FreshLine {
+            at: line.lines.start,
+            before: "",
+            then: "",
+        };
+    }
+    fresh_line_at(body, body.len())
 }
 
 /// A text's headings (`headings`), one level down, so that it sits inside a section of a note.
@@ -1430,103 +1469,84 @@ pub fn nested_in_note(text: &str) -> String {
 }
 
 /// A note for the Reader, without the heading and date the page already shows above it.
-pub fn without_own_heading(body: &str, note: &Note) -> String {
+pub fn without_own_heading<'a>(body: &'a str, note: &Note) -> &'a str {
     let heading = format!("# {}", note.label());
     let mut lines = body.split_inclusive('\n').peekable();
-    while lines.peek().is_some_and(|line| line.trim().is_empty()) {
-        lines.next();
+    let mut at = 0;
+    while let Some(blank) = lines.next_if(|line| line.trim().is_empty()) {
+        at += blank.len();
     }
-    if lines.peek().map(|line| line.trim_end()) != Some(heading.as_str()) {
-        return body.to_owned();
-    }
-    lines.next();
-    while lines.peek().is_some_and(|line| line.trim().is_empty()) {
-        lines.next();
+    let Some(title) = lines.next_if(|line| line.trim_end() == heading) else {
+        return body;
+    };
+    at += title.len();
+    while let Some(blank) = lines.next_if(|line| line.trim().is_empty()) {
+        at += blank.len();
     }
     if !note.date.is_empty()
-        && lines
-            .peek()
-            .is_some_and(|line| line.starts_with(&note.date))
+        && let Some(date) = lines.next_if(|line| line.starts_with(&note.date))
     {
-        lines.next();
+        at += date.len();
     }
-    // Leading spaces on the first nonblank line are Markdown. Keep the
-    // line's start so Read and Write use the same byte for its heading.
-    lines.skip_while(|line| line.trim().is_empty()).collect()
+    // Keep the first line's indentation. It can be part of the Markdown.
+    at += lines
+        .take_while(|line| line.trim().is_empty())
+        .map(str::len)
+        .sum::<usize>();
+    &body[at..]
+}
+
+/// Each empty heading and its following blank lines, in source order.
+pub fn empty_sections(text: &str, found: &Headings) -> Vec<Range<usize>> {
+    let list = found.as_slice();
+    // From the last heading up: a heading is empty when only blanks lie between it and the
+    // next heading, and the next heading kept is of its level or higher, or there is none. A
+    // heading whose only subheading was empty is empty too.
+    let mut removed = Vec::new();
+    let mut kept_level: Option<u8> = None;
+    for at in (0..list.len()).rev() {
+        let heading = &list[at];
+        let next = list.get(at + 1).map_or(text.len(), |next| next.lines.start);
+        let blank = text[heading.lines.end..next].trim().is_empty();
+        if blank && kept_level.is_none_or(|level| level <= heading.level) {
+            removed.push(heading.lines.start..next);
+        } else {
+            kept_level = Some(heading.level);
+        }
+    }
+    removed.reverse();
+    removed
 }
 
 /// A note's headings with something under them, for reading. A template leaves headings the
 /// DM never filled, and a page of empty headings hides the few words there are.
 pub fn without_empty_sections(text: &str) -> String {
-    without_empty_sections_spliced(text).0
-}
-
-/// `without_empty_sections`, with what it took out (`spliced::Splices`): Read's lines keep the
-/// note's bytes they came from.
-pub fn without_empty_sections_spliced(text: &str) -> (String, spliced::Splices) {
     let found = headings(text);
-    let list: Vec<&Heading> = found.iter().collect();
-    // From the last heading up: a heading is empty when only blanks lie between it and the
-    // next heading, and the next heading kept is of its level or higher, or there is none. A
-    // heading whose only subheading was empty is empty too.
-    let mut removed = vec![false; list.len()];
-    let mut kept_level: Option<u8> = None;
-    for at in (0..list.len()).rev() {
-        let heading = list[at];
-        let next = list.get(at + 1).map_or(text.len(), |next| next.lines.start);
-        let blank = text[heading.lines.end..next].trim().is_empty();
-        if blank && kept_level.is_none_or(|level| level <= heading.level) {
-            removed[at] = true;
-        } else {
-            kept_level = Some(heading.level);
-        }
-    }
-    let mut cut = list
-        .iter()
-        .zip(&removed)
-        .filter(|(_, removed)| **removed)
-        .map(|(heading, _)| heading.lines.clone())
-        .peekable();
-    // Each line kept, by its words' bytes (without its line end): a removed section's lines
-    // go, and a blank line after a blank line (or at the start) goes.
-    let mut next = 0;
+    let mut cut = empty_sections(text, &found).into_iter().peekable();
+    let mut shown = String::with_capacity(text.len());
+    let mut at = 0;
     let mut blank = true;
-    let mut kept: Vec<Range<usize>> = Vec::new();
     for line in text.split_inclusive('\n') {
-        let at = next;
-        next += line.len();
-        while cut.peek().is_some_and(|range| range.end <= at) {
+        let start = at;
+        at += line.len();
+        while cut.peek().is_some_and(|range| range.end <= start) {
             cut.next();
         }
-        if cut.peek().is_some_and(|range| range.contains(&at)) {
+        let line = line.trim_end_matches(['\n', '\r']);
+        let is_blank = line.trim().is_empty();
+        // Keep one blank line between the sections on either side of a cut.
+        if !is_blank && cut.peek().is_some_and(|range| range.contains(&start)) {
             continue;
         }
-        let words = at..at + line.trim_end_matches(['\n', '\r']).len();
-        let is_blank = text[words.clone()].trim().is_empty();
-        if !(is_blank && blank) {
-            kept.push(words);
+        if !(blank && is_blank) {
+            shown.push_str(line);
+            shown.push('\n');
         }
         blank = is_blank;
     }
-    // No blank line at the end, and no blanks after the last words.
-    while kept
-        .last()
-        .is_some_and(|words| text[words.clone()].trim().is_empty())
-    {
-        kept.pop();
-    }
-    if let Some(last) = kept.last_mut() {
-        last.end = last.start + text[last.clone()].trim_end().len();
-    }
-    // One line end after each line kept, in place of what lay between them.
-    let mut made = spliced::Splicer::new(text);
-    let mut end = 0;
-    for (at, words) in kept.iter().enumerate() {
-        made.replace(end..words.start, if at == 0 { "" } else { "\n" });
-        end = words.end;
-    }
-    made.replace(end..text.len(), "\n");
-    made.finish()
+    shown.truncate(shown.trim_end().len());
+    shown.push('\n');
+    shown
 }
 
 /// The words under the heading `heading` (`section`), when it has any.
@@ -1987,9 +2007,6 @@ pub struct Draft {
     pub restored: Option<Uuid>,
     /// The words the DM chose to lose, and how, until the next edit.
     pub dropped: Option<Dropped>,
-    /// The file's text when the words were dropped. If the draft has followed the file since,
-    /// Undo meets the conflict choice instead of saving over the newer text.
-    dropped_baseline: Option<String>,
 }
 
 /// The core's fields and methods read through the session draft.
@@ -2010,9 +2027,13 @@ impl std::ops::DerefMut for Draft {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dropped {
     /// `Reload and lose my draft` after the file changed on disk.
-    Reloaded(String),
+    Reloaded(ReloadUndo),
     /// `Discard` after the file was moved or deleted.
-    Discarded(String),
+    Discarded {
+        words: String,
+        /// The original file, before the draft followed a move.
+        baseline: Option<Own>,
+    },
 }
 
 impl Draft {
@@ -2077,7 +2098,6 @@ impl Draft {
             core,
             restored: None,
             dropped: None,
-            dropped_baseline: None,
         }
     }
 
@@ -2235,6 +2255,7 @@ impl Draft {
     /// can write the old path; only the DM's explicit `Save as a new file` does.
     pub fn discard(&mut self) {
         let words = self.body.as_str().to_owned();
+        let baseline = self.based_on().cloned();
         // Only a file of this note: the moved file's draft is made for it.
         let note = self.core.owner();
         let followed = self.take_moved_to().and_then(|path| {
@@ -2252,8 +2273,7 @@ impl Draft {
                 self.core.gone();
             }
         }
-        self.dropped = Some(Dropped::Discarded(words));
-        self.dropped_baseline = self.file_text().map(str::to_owned);
+        self.dropped = Some(Dropped::Discarded { words, baseline });
     }
 
     /// The DM keeps this version over the one on disk (`FileDraft::overwrite`).
@@ -2264,26 +2284,18 @@ impl Draft {
 
     /// Back to the file, keeping the draft's words for one step of undo.
     pub fn reload_keeping_undo(&mut self) -> Result<(), String> {
-        let words = self.body.as_str().to_owned();
-        self.reload()?;
-        self.dropped = Some(Dropped::Reloaded(words));
-        self.dropped_baseline = self.file_text().map(str::to_owned);
+        self.dropped = Some(Dropped::Reloaded(self.core.reload_keeping_undo()?));
+        self.restored = None;
         Ok(())
     }
 
     /// Bring back what `reload_keeping_undo` or `discard` dropped.
     pub fn undo_dropped(&mut self) {
-        if let Some(Dropped::Reloaded(words) | Dropped::Discarded(words)) = self.dropped.take() {
-            // The drop's own Undo (its banner's): the words come back with no text history.
-            self.body.loaded(&words);
-            self.edited();
-            // The file changed since the words were dropped, and the draft followed it: the DM
-            // chooses between the two, as in any conflict. Its witness is the file the draft
-            // followed, not a read now, so a file mid-sync still gives the choice.
-            let dropped_baseline = self.dropped_baseline.take();
-            if self.file_text() != dropped_baseline.as_deref() && self.state == DraftState::Unsaved
-            {
-                self.core.conflict_with_followed();
+        match self.dropped.take() {
+            None => {}
+            Some(Dropped::Reloaded(undo)) => self.core.undo_reload(undo),
+            Some(Dropped::Discarded { words, baseline }) => {
+                self.core.undo_discard(words, baseline);
             }
         }
     }
@@ -2292,15 +2304,9 @@ impl Draft {
     /// file's words as a load (`NoteBody::loaded`): the typing history ends, and each view of
     /// the note follows the reload by its logged change.
     pub fn reload(&mut self) -> Result<(), String> {
-        // Only this note's bytes: another note at the path is not this note come back.
-        self.core
-            .read_own()
-            .ok_or("This note is gone from its file. Nothing was reloaded.")?;
-        let mut fresh = self.reopen()?;
-        let words = fresh.body.as_str().to_owned();
-        std::mem::swap(&mut fresh.body, &mut self.body);
-        *self = fresh;
-        self.body.loaded(&words);
+        self.core.reload()?;
+        self.dropped = None;
+        self.restored = None;
         Ok(())
     }
 
@@ -4506,6 +4512,22 @@ mod tests {
                 .is_some_and(|words| words.contains("Second edit")),
             "X1: the view shows the new bytes"
         );
+        // Sync can put back the original file between the comparison and the press.
+        let original = draft.file_text().unwrap().to_owned();
+        fs::write(&note.path, &original).unwrap();
+        assert!(!draft.overwrite());
+        assert_eq!(
+            draft.disk(),
+            Some(original.as_str()),
+            "Overwrite follows a return to the original file"
+        );
+        let revision = draft.revision();
+        draft.meet_file();
+        assert_eq!(
+            draft.revision(),
+            revision,
+            "the same comparison keeps its revision"
+        );
         assert!(draft.overwrite());
         assert_eq!(draft.state, DraftState::Saved);
         assert!(
@@ -4522,7 +4544,18 @@ mod tests {
         assert!(matches!(draft.dropped, Some(Dropped::Reloaded(_))));
         draft.undo_dropped();
         assert_eq!(draft.body.as_str(), "Kept for one step\n");
-        assert_eq!(draft.state, DraftState::Unsaved);
+        assert!(draft.unsaved());
+        draft.save();
+        assert_eq!(
+            draft.disk(),
+            Some(outside.as_str()),
+            "Undo reload restores the conflict"
+        );
+        let mut recovered =
+            FileDraft::recover(&note.path, SessionNote, Some(note.id), draft.backup()).unwrap();
+        recovered.save();
+        assert_eq!(recovered.disk(), Some(outside.as_str()));
+        assert_eq!(fs::read_to_string(&note.path).unwrap(), outside);
         draft.overwrite();
         fs::write(&note.path, &outside).unwrap();
         let _ = draft.body.own(|body| body.replace("Lost\n"));
@@ -4891,6 +4924,18 @@ mod tests {
         assert!(draft.needs_attention() && draft.unsaved());
         assert!(!note.path.exists());
 
+        // A move without an edit needs no conflict choice.
+        let original = draft.based_on().cloned();
+        let mut unchanged = draft.clone();
+        unchanged.discard();
+        unchanged.undo_dropped();
+        unchanged.save();
+        assert_eq!(unchanged.state, DraftState::Saved);
+        assert_eq!(unchanged.path, renamed);
+        assert!(fs::read_to_string(&renamed).unwrap().contains("My words"));
+        assert!(!note.path.exists());
+        fs::write(&renamed, original.as_ref().unwrap().as_str()).unwrap();
+
         let mut moved = draft.clone();
         moved.save_moved();
         assert_eq!(moved.state, DraftState::Saved);
@@ -4916,7 +4961,10 @@ mod tests {
         assert_eq!(fs::read_to_string(&renamed).unwrap(), moved_text);
         assert_eq!(
             discarded.dropped,
-            Some(Dropped::Discarded("My words\n".into()))
+            Some(Dropped::Discarded {
+                words: "My words\n".into(),
+                baseline: original.clone(),
+            })
         );
         assert_eq!(discarded.path, renamed);
         assert_eq!(discarded.state, DraftState::Clean);
@@ -4932,7 +4980,10 @@ mod tests {
         assert_eq!(followed.body.as_str(), "Edited in Obsidian\n");
         assert_eq!(
             followed.dropped,
-            Some(Dropped::Discarded("My words\n".into()))
+            Some(Dropped::Discarded {
+                words: "My words\n".into(),
+                baseline: original,
+            })
         );
         // Review A item 1: at Undo the file's properties cannot be read (a sync mid-way); then
         // the sync puts back the followed words and the DM selects another session (a flush,
@@ -4973,8 +5024,19 @@ mod tests {
         assert_eq!(discarded.dropped, None);
         assert!(!note.path.exists());
         assert_eq!(fs::read_to_string(&renamed).unwrap(), moved_text);
-        // Undo discard, then Save: the words go to the moved file, never the old path.
+        // The moved note changed before Discard. Neither Save nor recovery can replace it.
         discarded.save();
+        assert_eq!(
+            discarded.disk(),
+            Some(moved_text.as_str()),
+            "Undo discard protects an edited move"
+        );
+        let mut recovered =
+            FileDraft::recover(&renamed, SessionNote, Some(note.id), discarded.backup()).unwrap();
+        recovered.save();
+        assert_eq!(recovered.disk(), Some(moved_text.as_str()));
+        assert_eq!(fs::read_to_string(&renamed).unwrap(), moved_text);
+        assert!(discarded.overwrite());
         assert_eq!(discarded.state, DraftState::Saved);
         assert!(!note.path.exists());
         assert!(fs::read_to_string(&renamed).unwrap().contains("My words"));
@@ -5068,51 +5130,53 @@ mod tests {
 
     #[test]
     fn a_table_note_starts_on_a_fresh_line_under_what_happened() {
+        use splat_content_ui::note_editor::{NoteModel, Taken, ViewSelection};
+
+        let write = |body: &str, words: &str| {
+            let mut note = NoteModel::new(body);
+            let revision = note.revision();
+            note.open_line(fresh_line_in_note(body));
+            note.settle();
+            assert_eq!(note.source(), body);
+            assert_eq!(note.revision(), revision);
+            let view = note.display().unwrap();
+            let range = view.selection.range();
+            let after = range.start + words.len();
+            let mut text = view.text.to_owned();
+            text.replace_range(range.clone(), words);
+            assert!(matches!(
+                note.take_display(&text, ViewSelection::of(after..after, false), Some(range)),
+                Taken::Edited(_)
+            ));
+            let caret = note.selection().unwrap().head.get();
+            assert!(note.source()[..caret].ends_with(words));
+            note.source().to_owned()
+        };
         let example = "## What happened\n\nA puzzle read:\n\n```python\n# Read the dial\nturn = 2\n```\n\nThe dial broke.\n\n## Open threads\n";
-        let mut journal = example.to_owned();
-        let (caret, _) = fresh_line_in_note(&mut journal);
-        journal.insert_str(caret, "A kite rose.");
+        let journal = write(example, "A kite rose.");
         assert!(
             journal.contains("The dial broke.\n\nA kite rose."),
             "the fresh line opens after the code block: {journal}"
         );
         let template = "# Title\n\n## What happened\n\n\n\n## Open threads\n\n";
-        let mut body = template.to_owned();
-        let (caret, changed) = fresh_line_in_note(&mut body);
-        assert!(!changed);
-        assert_eq!(body, template);
-        assert_eq!(
-            body.chars().take(caret).collect::<String>(),
-            "# Title\n\n## What happened\n\n"
-        );
+        let line = fresh_line_in_note(template);
+        assert_eq!((line.before, line.then), ("", ""));
+        assert_eq!(&template[..line.at], "# Title\n\n## What happened\n\n");
 
-        let mut tight = "## What happened\n## Next\n".to_owned();
-        let (caret, changed) = fresh_line_in_note(&mut tight);
-        assert!(changed);
-        assert_eq!(tight, "## What happened\n\n\n\n## Next\n");
-        assert_eq!(
-            tight.chars().take(caret).collect::<String>(),
-            "## What happened\n\n"
-        );
-
-        // Accented text counts in characters, which is what the caret counts.
-        let mut plain = "Été".to_owned();
-        let (caret, _) = fresh_line_in_note(&mut plain);
-        assert_eq!(caret, 5);
-        assert_eq!(plain, "Été\n\n");
-
-        let mut empty = String::new();
-        assert_eq!(fresh_line_in_note(&mut empty), (0, false));
+        for blanks in ["\n", "\n\n", "\n\n\n", "\n\n\n\n"] {
+            let tight = format!("## What happened{blanks}## Next\n");
+            assert_eq!(write(&tight, "Été"), "## What happened\n\nÉté\n\n## Next\n");
+        }
+        for plain in ["Été", "Été\n", "Été\n\n"] {
+            assert_eq!(write(plain, "水"), "Été\n\n水");
+        }
+        assert_eq!(write("Été  \n", "A"), "Été  \n\nA");
+        assert_eq!(write("", "A"), "A");
 
         // A second note, and a third, never join the heading that follows.
         let mut note = template.to_owned();
         for words in ["First note.", "Second note.", "Third note."] {
-            let (caret, _) = fresh_line_in_note(&mut note);
-            let at = note
-                .char_indices()
-                .nth(caret)
-                .map_or(note.len(), |(at, _)| at);
-            note.insert_str(at, words);
+            note = write(&note, words);
         }
         assert_eq!(
             note,
@@ -5132,8 +5196,8 @@ mod tests {
             "## What happened\n\nWe met.\n\n> A draft.\n\n### Recap\n\nA rest.\n\n## Open threads\n\n"
         );
         // A later note still finds the end of the section, after the nested heading.
-        let (caret, _) = fresh_line_in_note(&mut note);
-        let before: String = note.chars().take(caret).collect();
+        let line = fresh_line_in_note(&note);
+        let before = format!("{}{}", &note[..line.at], line.before);
         assert!(before.ends_with("A rest.\n\n"), "{before}");
     }
 
@@ -5347,8 +5411,7 @@ mod tests {
             if insert_in_plan(&mut inserted, "- [ ] A scene").is_err() {
                 proptest::prop_assert_eq!(&inserted, &body);
             }
-            let mut fresh = body.clone();
-            let _ = fresh_line_in_note(&mut fresh);
+            let _ = fresh_line_in_note(&body);
             // Read's plan summary: every plan line counts as planned, so it cuts and replaces
             // the plan's ranges without a panic (`compact_plan_for_reading`).
             let planned = section_text(&body, PLAN).unwrap_or_default();

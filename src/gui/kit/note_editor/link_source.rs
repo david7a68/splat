@@ -159,8 +159,11 @@ pub trait LinkSource: 'static {
 
     /// The `best` rows that `words` find (a note by name, heading or words in it; an event by
     /// its name), best first, and how many it found: places in the source's own indexes, read
-    /// only through `row` and `place`. It reads an index, never every note or event.
+    /// only through `lower_name`, `row` and `place`. It reads an index, never every note or event.
     fn find(&self, words: &str, best: usize) -> (Vec<usize>, usize);
+
+    /// The lower-case display name of one of the best hits, without resolving its link.
+    fn lower_name(&self, at: usize) -> Option<String>;
 
     /// The row at place `at` of `find`'s answer: the note's file, its name, and what tells it
     /// from another of the same name (its path), with `Splat only` when its link works only in
@@ -199,9 +202,9 @@ pub trait LinkSource: 'static {
     fn make(&self, new: &NewNote, cx: &mut App) -> Result<MadeFile, String>;
 
     /// Before removing a file made by this editor, check the note that contains its link or
-    /// embed. The editor checked the range at `base`. A host with its own store must still
-    /// be able to accept that edit.
-    fn check_host(&self, base: BodyRevision, cx: &App) -> Result<(), String>;
+    /// embed. The editor checked `link` at `base`. A host with its own store must still
+    /// be able to take the link back.
+    fn check_host(&self, base: BodyRevision, link: &str, cx: &App) -> Result<(), String>;
 
     /// `image` for the note whose file is `note` (its path in the campaign, or a whole path):
     /// saved, whole and under a free name, where

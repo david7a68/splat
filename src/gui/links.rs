@@ -31,6 +31,8 @@ use uuid::Uuid;
 pub(crate) enum Host {
     Session(Option<Uuid>),
     Event(String),
+    /// An encounter or a group, including a group edited in its encounter.
+    Encounter(Uuid),
     World(Uuid),
     Template(Rc<std::path::Path>),
 }
@@ -526,10 +528,13 @@ impl CampaignLinks {
 }
 
 impl kit::LinkSource for CampaignLinks {
-    fn check_host(&self, base: BodyRevision, cx: &App) -> Result<(), String> {
+    fn check_host(&self, base: BodyRevision, link: &str, cx: &App) -> Result<(), String> {
         let entity = self.root.upgrade().ok_or("The campaign closed.")?;
         let root = entity.read(cx);
         let current = match &self.owner {
+            Some((Host::Encounter(id), _)) => {
+                return root.app.encounters.check_note_link(*id, base, link);
+            }
             Some((Host::Event(id), _)) => {
                 return crate::gui::pages::timeline::notes::check_host(root, id, base);
             }
@@ -587,6 +592,13 @@ impl kit::LinkSource for CampaignLinks {
             .map(Place::encode)
             .collect();
         (found, all_notes + all_events)
+    }
+
+    fn lower_name(&self, at: usize) -> Option<String> {
+        match Place::decode(at) {
+            Place::Note(at) => Some(self.index()?.items.get(at)?.entry.name.to_lowercase()),
+            Place::Event(at) => Some(self.events()?.event(at)?.name.to_lowercase()),
+        }
     }
 
     fn row(&self, at: usize) -> Option<kit::PickerRow<NoteKey>> {

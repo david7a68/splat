@@ -224,7 +224,7 @@ fn editor(
             .name("Template text")
             .file(path.clone())
             .fill()
-            .on_note_link(super::note::follow_link(cx))
+            .on_note_link(super::note::follow_link(None, cx))
             .on_edit(move |edit, base, _, cx| {
                 on_edit
                     .update(cx, |root, cx| {

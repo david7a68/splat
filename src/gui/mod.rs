@@ -70,8 +70,8 @@ actions!(
         ToggleTrackers,
         /// Ctrl+\: the Session page's list.
         ToggleSessionList,
-        /// Ctrl+E: the session note's Read or Write.
-        ToggleReading,
+        /// Ctrl+E: show or hide the Markdown source of a note.
+        ToggleNoteSource,
         /// Escape: close the open layer, then the notes panel or Lookup.
         Dismiss,
         /// Ctrl+S: save the draft the DM is working on (`SplatRoot::save`).
@@ -759,12 +759,17 @@ impl SplatRoot {
         }
     }
 
-    /// Ctrl+E on the Session page, while it offers Read or Write (`sessions::note::toggle_reading`).
-    fn toggle_reading(&mut self, _: &ToggleReading, window: &mut Window, cx: &mut Context<Self>) {
+    /// Outside a focused editor, Ctrl+E acts on the session note on screen.
+    fn toggle_note_source(
+        &mut self,
+        _: &ToggleNoteSource,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.modal_open(window, cx) || self.app.page != Page::Sessions {
             return;
         }
-        pages::sessions::toggle_reading(self, cx);
+        pages::sessions::toggle_note_source(self, window, cx);
         cx.notify();
     }
 
@@ -1139,7 +1144,7 @@ impl Render for SplatRoot {
         let strip = (self.app.encounters.has_run() && self.app.page != Page::Run)
             .then(|| pages::run::render_strip(self, window, cx));
         let party_bar = pages::party::render_bar(self, window, cx);
-        let banner = pages::sessions::render_banner(self, window, cx);
+        pages::sessions::prepare_banner(self);
         // One panel beside the page at a time: Lookup, or the session's notes.
         let side_room = window.viewport_size().width - self.rail_width(window, cx);
         let side_column = self.side_column(window, side_room);
@@ -1186,7 +1191,7 @@ impl Render for SplatRoot {
                 // pointer parked on it (`Sessions::banner`).
                 .children(pages::screen::pin_footer(self, window, cx))
                 .children(self.file_notice(cx))
-                .children(banner);
+                .children(pages::sessions::render_banner(self, window, cx));
         // After the page drew: its list answered its search, so the place is what was shown.
         places::observe(self);
         let rail = rail::render(self, self.connection(), window, cx);
@@ -1253,7 +1258,7 @@ impl Render for SplatRoot {
             .on_action(cx.listener(Self::toggle_notes))
             .on_action(cx.listener(Self::toggle_trackers))
             .on_action(cx.listener(Self::toggle_session_list))
-            .on_action(cx.listener(Self::toggle_reading))
+            .on_action(cx.listener(Self::toggle_note_source))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(keys::toggle_keys))
