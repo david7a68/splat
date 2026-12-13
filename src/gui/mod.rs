@@ -593,9 +593,9 @@ impl SplatRoot {
     }
 
     /// The side panel beside the page, when one is open: Lookup, or the session's notes (not on
-    /// the Session page, which has the note itself). Its natural width is the window's share
-    /// (`design::side_panel_width`); the DM can drag it (`Column::panel`).
-    fn side_column(&self, window: &Window) -> Option<kit::EdgeColumn> {
+    /// the Session page, which has the note itself). Lookup shares space with creature search
+    /// beside an encounter or group. A dragged width takes precedence over either default.
+    fn side_column(&self, window: &Window, room: gpui::Pixels) -> Option<kit::EdgeColumn> {
         let (key, name) = if self.app.lookup.place() == crate::lookup::Place::Panel {
             ("lookup", "Lookup")
         } else if self.app.sessions.notes_open && self.app.page != Page::Sessions {
@@ -603,13 +603,13 @@ impl SplatRoot {
         } else {
             return None;
         };
-        Some(Self::panel_column(window, key, name))
+        Some(self.panel_column(window, room, key, name))
     }
 
-    fn panel_column(window: &Window, key: &'static str, name: &'static str) -> kit::EdgeColumn {
-        let natural = px(crate::design::side_panel_width(f32::from(
-            window.viewport_size().width,
-        )));
+    fn panel_column(&self, window: &Window, room: gpui::Pixels, key: &'static str, name: &'static str) -> kit::EdgeColumn {
+        let natural = pages::encounters::lookup_width(self, room).unwrap_or_else(|| {
+            px(crate::design::side_panel_width(f32::from(window.viewport_size().width)))
+        });
         kit::EdgeColumn::new(
             key,
             kit::edge::Side::Right,
@@ -622,10 +622,8 @@ impl SplatRoot {
 
     /// Include the saved drag even while Lookup is closed.
     fn lookup_width(&self, window: &Window, cx: &App) -> gpui::Pixels {
-        Self::panel_column(window, "lookup", "Lookup").width(
-            window.viewport_size().width - self.rail_width(window, cx),
-            cx,
-        )
+        let room = window.viewport_size().width - self.rail_width(window, cx);
+        self.panel_column(window, room, "lookup", "Lookup").width(room, cx)
     }
 
     /// The rail's width now: worked out from the page shown and the DM's dragged widths at each
@@ -639,7 +637,7 @@ impl SplatRoot {
     /// Lookup reads the panel open, before any frame draws it.
     pub fn side_width(&self, window: &Window, cx: &App) -> Option<gpui::Pixels> {
         let room = window.viewport_size().width - self.rail_width(window, cx);
-        self.side_column(window)
+        self.side_column(window, room)
             .map(|column| column.width(room, cx))
     }
 
@@ -1135,7 +1133,8 @@ impl Render for SplatRoot {
         let party_bar = pages::party::render_bar(self, window, cx);
         let banner = pages::sessions::render_banner(self, window, cx);
         // One panel beside the page at a time: Lookup, or the session's notes.
-        let side_column = self.side_column(window);
+        let side_room = window.viewport_size().width - self.rail_width(window, cx);
+        let side_column = self.side_column(window, side_room);
         let (side, note_text) = if self.app.lookup.place() == crate::lookup::Place::Panel {
             (Some(pages::lookup::render_panel(self, window, cx)), None)
         } else if self.app.sessions.notes_open && self.app.page != Page::Sessions {
@@ -1147,7 +1146,6 @@ impl Render for SplatRoot {
         // Once a frame, before the page area reads it: words typed while the keyboard is with
         // the page go to the note the Notes panel drew now, or nowhere.
         pages::sessions::note::set_page_text(self, note_text);
-        let side_room = window.viewport_size().width - self.rail_width(window, cx);
         // The keyboard on no element (a part that let it go): it comes back to the page area, so
         // the page's keys and the Notes panel's typed words work again.
         if window.focused(cx).is_none() {

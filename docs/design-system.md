@@ -93,6 +93,7 @@ checks every role's font in its order; the design lint finds a font made by hand
 | `Mono` | Monospace 13 | Markdown source |
 
 **Measure.** Lists of rows with actions use `LIST_MEASURE` (880 px), so actions stay near the names.
+The encounter and group editors fill their panes and keep row actions beside the facts.
 `READER_MEASURE` is 488 px at `Prose`, about 62 characters on average and at most 75 (T6.1). Prose never fills
 a wide window. Every reader starts at the pane’s left edge, including Library; its text keeps
 `READER_MEASURE`. A Markdown table in the Library or World reader is not prose: it takes its natural width,
@@ -484,9 +485,9 @@ window's state does not go in one.
   starts a line holds its word at the text edge, then a return arrow `XS` after the word, with an
   optional muted context after it (`Back to recordings  2026-01-01 19:00`, `All events`). The word is
   always shown and is the accessible name. The arrow never hangs left of the word.
-- An Encounters editor's back (R38) is a line of its own above the editor's name row: one 28 px row in
-  every state, with the destination's word (Encounters, Plan, Session; also the accessible name) at the
-  text edge and the arrow after it. While a draft holds the editor, that draft's reason follows the link
+- The back link starts the Encounters editor's toolbar (R38). The arrow precedes the destination's
+  name (Encounters, Plan or Session), which is also the accessible name.
+  While a draft holds the editor, that draft's reason follows the link
   in muted `Small` words (R35): its long form when it fits, else its whole short form, never wrapped or
   cut. Both forms fit from the narrowest pane (316 px, `PANEL_MIN_WIDTH - 2·M`) up. The drafts that hold
   it are a fixed recipe for each editor: the group, or the encounter, then a creature open beside it.
@@ -780,6 +781,7 @@ copy in Manage packages.
   help. A column keeps the page's room (`page_keeps`, `RUN_LIST_KEEPS`). Content next to it
   reaches the column's edge, with its text measured inside it.
 - Lookup, Notes and the run's panels share one width rule, with separate participant and fight tabs.
+  The Encounters editors give Lookup a smaller default when it shares the page with creature search.
 - A pane that can hold an action at its text edge keeps a gutter at least `L` wide, so the target never
   reaches a column splitter. The World page's centre has an `L` left gutter for this.
 
@@ -1112,8 +1114,9 @@ The GPUI app does not yet meet these rules:
 ### General rules
 
 All form labels use sentence-case muted `Small`. Use `Label` capitals for group and column headings. A
-heading over one input is a field label, including `Group notes` and `Read-aloud and notes`. These two notes
-fields come from one builder: an `S` inner margin, and the frame ends at the column's right edge. An empty
+heading over one input is a field label. When `Group notes` or `Read-aloud and notes` starts a separate
+column, its label becomes the section heading. Both notes fields use the same builder and end at the
+column's right edge. An empty
 section inside a list page has one muted line below its heading, with no zero count or full empty state.
 Tabs and page headers omit zero counts. Roster, Members and Recordings use an underlined tab with a muted,
 nonzero count. Overflow tabs use a quiet caret menu without a button border; it names and underlines the
@@ -3032,8 +3035,7 @@ Count Enemies and custom sides hostile to Party for difficulty and XP, including
 A neutral creature keeps its row and turn. The group’s own XP still describes all its creatures.
 If there is a third side,
 use Other participants for the total outside the party. Each creature keeps its own row, count and
-changes even when two rows have the same name. Put read-aloud text and notes together below the rows,
-then sync and repeat options, loot and the encounter’s groups.
+changes even when two rows have the same name. Keep read-aloud text and notes in one field.
 
 The Add participants pane has three tabs. Creatures keeps the search, filters (including Habitat),
 sorting and the repair actions. Groups searches saved groups available to any encounter.
@@ -3147,11 +3149,27 @@ the stats: no item spacing is added around it.
 
 An unread roster row stays visible by participant name and line, with its file line (path, Edit in Obsidian and Show file). The roster also shows that row in its place among the rows that read: its name with no number (the run will not add it) and `⚠ Line 20 not read` in the warning tone, so two rows of one name stay apart. The warning is a reason in the editor's footer, so a fault that comes or goes moves no roster row, field, Save encounter or Start fight. The last warning ends with what to do, and its file line starts at its words. Start fight is blocked until the DM repairs or explicitly removes that row. Plan starts use the same check. A resumed setup keeps the warning and blocks Begin combat while its source has unread rows. Saved run participants stay intact.
 
-The encounter editor keeps roster rows, loot and notes within `LIST_MEASURE`, including the scroll content
-and row actions. Add participants sits directly beside that column; extra space stays at the far right.
+The encounter and group editors fill the page. The toolbar and the search pane end at the right margin.
+Search follows the usual side panel width up to `READER_MEASURE` (488 px). The DM can drag the
+encounter's search from 340 to 640 px. Below 760 px of page width, search and roster take turns under tabs.
+
+When the Encounters page can fit the roster, creature search and Lookup together, give Lookup 30%
+of the width after the rail, up to 440 px. Leave at least 760 px for the editor. Give creature search
+30% of the remaining editor width, up to 488 px. Both start at 340 px or wider. A saved width takes
+priority. Keep the usual Lookup width when the page needs tabs even at the narrowest Lookup width.
+Closing Lookup restores the editor's usual layout.
+
+When the space left after search and the scroll lane fits a 488 px roster, a 32 px gutter and a 340 px
+writing column, put notes on the left and the roster directly beside search. Notes take 45% of the
+space for both columns, up to `FORM_WIDTH` (560 px), and show 14 lines. Fight options follow the notes.
+The roster takes the rest, with groups and loot below it so they stay close to their pickers.
+Both columns scroll together. An open group uses the same layout
+for its members and notes. Inside an encounter, a group's notes stay with its members.
+
+With less space, show notes under the roster, followed by sync and repeat options, loot and groups.
 The Party tab says where party members come from in the DM's words: `Party members come from the sheets Splat
 saved last.`
-Notes retain their own width cap. Resizing keeps unsent notes, focus and scroll. Beside the roster, `This campaign’s
+Resizing keeps unsent notes, focus and scroll. Beside the roster, `This campaign’s
 creature` ends its Name field where Save creature ends. Its save row follows the save row rule (`save_row`): the
 word and Discard (which also closes the pane) at the left, Save creature at the right, secondary, since the encounter
 beside it owns the primary; `Done` sits at the right of its heading line while nothing is changed, and that line keeps
@@ -3167,7 +3185,8 @@ offers `Keep my changes` (Discard takes the file's).
 Both builders start with a back arrow and the destination name. Put Save and the encounter’s Start or
 Resume together at the right of that toolbar. Show Ctrl+S only on the Save it activates. A changed
 creature takes priority even with its pane hidden, followed by the open group or encounter.
-The editable name uses Title on the next line. Keep the
+The editable name uses Title. When notes have their own column, the name shares the toolbar and
+stops at `READER_MEASURE`. Otherwise it starts the next line and ends at the roster's edge. Keep the
 save state and Discard beside it where they fit. Wrap at narrow widths. While Save would refuse a
 changed draft (a roster row with no creature, or the refusal of the last Save while it still holds), the save row
 says `Invalid` and Save and Ctrl+S are blocked with the cause; otherwise a changed draft says `Unsaved`. A draft whose
@@ -3180,11 +3199,10 @@ open run (the same file and run id), Resume is `Go to the run`, or `Save and go 
 which it saves first. Blocked Start fight says `Pause or close the open fight first.` beside it. Only a fight that goes on
 blocks it (`Encounters::open_fight`): an open fight that has ended, with nothing to ask before it closes, does not,
 and Start fight (or Resume of another run) closes it first, History keeps it, and its hint says so. The actions are measured as they are drawn, in their widest
-weight, and the place is planned from the widths only, so nothing moves while the DM types. The roster and Add
-participants are one composite (`PaneColumns`: the roster has the rest of the room, Add participants trails at the
-right at its own or dragged width); the head resolves their edges before it paints, so the name ends at the
-roster's edge (its rows' and rules' end, less the scroll bar's lane) in the same pass as the roster, a drag
-included, never at an edge from an earlier frame. The save row's reasons follow the draft head plan and ruling M24:
+weight, and the place is planned from the widths only, so nothing moves while the DM types. Add participants
+uses an `EdgeColumn` at the right. It keeps its natural or chosen width and leaves at least one minimum pane
+width for the roster. The header and the roster use the same layout decision during a drag.
+The save row's reasons follow the draft head plan and ruling M24:
 the campaign-switch reason, then the row's other reason (the creature's open changes, a read in progress, no
 participants), each on the row in full where it fits beside the widest state word and Discard (and the paused run's
 state), else in its short form in every state (`Save or discard to switch.`, `Save or discard the creature first.`,
@@ -3200,8 +3218,7 @@ says so below Belongs to as a warning `small_message`, not as muted field help.
 
 ### Groups and changes
 
-Member rows and Group notes end at the members column's right edge (at most `LIST_MEASURE`), inside the scroll
-content and anchored left. The column keeps the scroll bar's lane whether or not the bar shows, so no field or
+The members column keeps the scroll bar's lane whether or not the bar shows, so no field or
 action moves when a long list starts to scroll. The group editor shares the encounter toolbar, editable title and save state.
 The toolbar ends with Save group. The save state, Discard and reasons use one plan for every reachable state at that width: each reason is measured beside the
 widest state word and Discard, whether or not they show, so a reason takes the row or its reserved line below in
@@ -3319,7 +3336,7 @@ one is part of the words (`2× A pearl`) or the visible name of a wiki link. The
 
 The selected encounter and group show prepared loot in the detail pane. Item names open the same source
 in Lookup as they do in the editor and the fight. A pending roll shows the table and count.
-In a two-column editor, the encounter’s item and table pickers take the place of Add participants.
+When search has its own pane, the encounter’s item and table pickers take the place of Add participants.
 The list and Undo stay beside the picker. Participants restores the search. If the panes stack or the
 creature editor occupies the second column, the picker opens below the list. A creature’s own loot
 stays in Changes.
