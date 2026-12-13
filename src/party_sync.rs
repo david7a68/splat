@@ -96,7 +96,7 @@ fn response(response: Response) -> Result<Vec<u8>, Failure> {
     }
     Ok(bytes)
 }
-pub(crate) fn client() -> Result<Client, Failure> {
+pub fn client() -> Result<Client, Failure> {
     Client::builder()
         .timeout(Duration::from_secs(20))
         .redirect(Policy::none())
@@ -240,6 +240,19 @@ fn computed(bytes: &[u8], id: &str) -> Result<Value, Failure> {
     }
     Err("D&D Beyond did not return this computed character. Check access and refresh.".into())
 }
+pub fn fetch_roster(
+    client: &Client,
+    session: &Session,
+    campaign: &str,
+) -> Result<Vec<Member>, Failure> {
+    roster(&get(
+        client,
+        session,
+        &format!("https://www.dndbeyond.com/api/campaign/characters/{campaign}"),
+        true,
+    )?)
+}
+
 pub fn fetch(
     client: &Client,
     session: &Session,
@@ -768,15 +781,7 @@ impl Reader {
             let run = || -> Result<(), Failure> {
                 let client = client()?;
                 let members = if full {
-                    let members = roster(&get(
-                        &client,
-                        &session,
-                        &format!(
-                            "https://www.dndbeyond.com/api/campaign/characters/{}",
-                            scope.remote
-                        ),
-                        true,
-                    )?)?;
+                    let members = fetch_roster(&client, &session, &scope.remote)?;
                     if tx.send(Event::Roster(Ok(members.clone()))).is_err() {
                         return Ok(());
                     }
@@ -1386,99 +1391,5 @@ mod tests {
         assert!(reader.wants_refresh(now + SAFETY_READ));
         reader.on_page = true;
         assert!(reader.wants_refresh(now + INTERVAL));
-    }
-    #[test]
-    #[ignore = "Uses the desktop keyring and active campaign, and writes authorized local character cache"]
-    fn live_parity_cache_and_stream() {
-        let dirs = directories::ProjectDirs::from("", "", "splat").unwrap();
-        let config: Value = serde_json::from_slice(
-            &std::fs::read(dirs.config_dir().join("settings.json")).unwrap(),
-        )
-        .unwrap();
-        let campaign = config["campaigns"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|v| v["id"] == config["active_campaign_id"])
-            .unwrap();
-        let remote = campaign["dndbeyond_campaign_id"].as_str().unwrap();
-        let local = Uuid::parse_str(campaign["id"].as_str().unwrap()).unwrap();
-        let session = crate::auth::connect_live(zeroize::Zeroizing::new(
-            keyring::Entry::new("splat", "dndbeyond-session")
-                .unwrap()
-                .get_password()
-                .unwrap(),
-        ))
-        .unwrap();
-        let client = client().unwrap();
-        let members = roster(
-            &get(
-                &client,
-                &session,
-                &format!("https://www.dndbeyond.com/api/campaign/characters/{remote}"),
-                true,
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        assert!(!members.is_empty());
-        let cache = splat::character::Cache::user().unwrap();
-        for m in &members {
-            let record = fetch(&client, &session, &m.id, remote).unwrap();
-            assert_eq!(
-                record.stat("armor_class"),
-                record.source.computed["armorClass"].as_i64()
-            );
-            assert_eq!(
-                record.initial.hp,
-                record.source.computed["hitPointInfo"]["current"]
-                    .as_i64()
-                    .unwrap()
-            );
-            for a in &record.character.skills {
-                assert_eq!(
-                    record.stat(&a.stat),
-                    record.source.computed["skills"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .find(|v| v["name"] == a.name)
-                        .unwrap()["modifier"]
-                        .as_i64()
-                );
-            }
-            assert_eq!(
-                record.character.attacks,
-                record.source.computed["attacks"]
-                    .as_array()
-                    .unwrap()
-                    .clone()
-            );
-            assert!(record.entry().is_ok());
-            for (page, _) in crate::party::SHEET_PAGES {
-                let _ = crate::party::sheet_entries(&record, page);
-            }
-            cache.save(local, &record).unwrap();
-        }
-        cache
-            .save_roster(
-                local,
-                remote,
-                &members.iter().map(|m| m.id.clone()).collect::<Vec<_>>(),
-            )
-            .unwrap();
-        assert_eq!(cache.load_all(local, remote).unwrap().len(), members.len());
-        println!(
-            "Verified supplied totals, attacks, schema entries and persistent cache for {} party members.",
-            members.len()
-        );
-        let ctx = StateContext::new();
-        let stream = crate::party_stream::Stream::start(session, remote.into(), &ctx);
-        match stream.rx.recv_timeout(Duration::from_secs(20)) {
-            Ok(crate::party_stream::Event::Open) => println!(
-                "Official campaign WebSocket handshake succeeded. No character edit was sent."
-            ),
-            _ => panic!("The event stream did not connect."),
-        }
     }
 }

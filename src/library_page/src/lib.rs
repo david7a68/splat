@@ -14,11 +14,3 @@ use splat_content_ui::test_support;
 
 #[path = "../../library.rs"]
 pub mod library;
-
-#[cfg(test)]
-fn workspace() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("workspace folder")
-}

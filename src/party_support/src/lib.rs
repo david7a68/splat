@@ -21,6 +21,6 @@ pub mod party;
 #[path = "../../party_bar.rs"]
 pub mod party_bar;
 #[path = "../../party_stream.rs"]
-mod party_stream;
+pub mod party_stream;
 #[path = "../../party_sync.rs"]
 pub mod party_sync;
