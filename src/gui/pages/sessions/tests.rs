@@ -1710,9 +1710,9 @@ fn session_carry_over_offered() {
         "the words stay"
     );
     assert!(
-        shell.read(|root| root
+        shell.update(|root, _, _| root
             .places
-            .destination(crate::history::Step::Forward, &root.app)
+            .destination(crate::history::Step::Forward, &mut root.app)
             .is_some()),
         "the refused Forward kept The Crossing ahead"
     );

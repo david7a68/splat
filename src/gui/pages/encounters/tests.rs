@@ -1454,6 +1454,28 @@ fn the_roster_menu_ctrl_s_and_discard_with_undo() {
         None,
         "after the save, Forward goes where it would have: the list"
     );
+    shell.press("alt-right");
+    assert_eq!(open(&mut shell), Some(second));
+    shell.click_starting("id:roster-menu:");
+    shell.click("Remove");
+    assert!(shell.encounter_dirty());
+    shell.click_through(&["Timeline", "Party", "id:nav-back"]);
+    assert_eq!(shell.page(), crate::Page::Timeline);
+    shell.right_click("id:nav-back");
+    shell.press("down down enter");
+    assert_eq!(shell.page(), crate::Page::Encounters);
+    assert_eq!(
+        open(&mut shell),
+        Some(second),
+        "the draft blocks the jump to the first encounter"
+    );
+    assert!(shell.encounter_dirty());
+    shell.click_through(&["id:nav-forward", "id:nav-forward"]);
+    assert_eq!(
+        shell.page(),
+        crate::Page::Party,
+        "the blocked jump preserves Forward"
+    );
 }
 
 /// A saved group (Rival Team) opens from the list with its member's changes in one summary; a

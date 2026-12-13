@@ -1138,7 +1138,6 @@ impl Render for SplatRoot {
         kit::undo_key::begin_frame(self.undo_view(window, cx), window, cx);
         pages::screen::begin_results(self);
         let c = colors();
-        let rail = rail::render(self, self.connection(), window, cx);
         let panels_inert = self.app.copy_dialog.is_some() || self.app.confirm_close;
         // Bands above the page: the run strip on any other page while a run is open; the party
         // bar on the Session page.
@@ -1195,6 +1194,7 @@ impl Render for SplatRoot {
                 .children(pages::sessions::render_banner(self, window, cx));
         // After the page drew: its list answered its search, so the place is what was shown.
         places::observe(self);
+        let rail = rail::render(self, self.connection(), window, cx);
         let dialogs = [
             pages::screen::placement::dialog(self, cx),
             self.app

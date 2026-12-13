@@ -2427,7 +2427,17 @@ fn the_lookup_tile_is_the_windows_lookup() {
             "the side button over the tile steps Lookup"
         );
         assert_eq!(shell.page(), page, "not the window");
-        shell.press("alt-left");
+        shell.button_at(
+            gpui::point(look.left() + gpui::px(40.0), look.top() + gpui::px(12.0)),
+            gpui::MouseButton::Navigate(gpui::NavigationDirection::Back),
+            gpui::Modifiers::default(),
+        );
+        assert_eq!(
+            shell.lookup_entry_name().as_deref(),
+            Some(wolf.as_str()),
+            "mouse Back in the tile"
+        );
+        assert_eq!(shell.page(), page);
         // Ctrl+T shows Trackers in the tile, and again goes back; no panel opens.
         shell.press("ctrl-t");
         assert!(shell.trackers_open(), "Trackers in the tile");

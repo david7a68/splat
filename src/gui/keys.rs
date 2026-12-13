@@ -6,8 +6,8 @@
 //! ([`panel`]) shows the app's table and the shown page's, so the list cannot be wrong. A test
 //! refuses one keystroke in two rows that are live together on a page (`key_table::clashes`).
 //!
-//! The Keys panel is a layer from `Keys` at the end of the rail's first row (the app's name), the
-//! same place on every page; F1 opens and closes it, and Escape closes it.
+//! The Keys panel opens from `Keys` beside Settings on every page.
+//! F1 opens and closes it, and Escape closes it.
 use crate::Page;
 use crate::gui::kit::key_table::{self, Bound, Section};
 use crate::gui::kit::{self, Chord};
@@ -332,8 +332,7 @@ pub(crate) fn full_screen(
     window.toggle_fullscreen();
 }
 
-/// The Keys panel's layer while it is open: drawn by the root at the rail's top edge, beside
-/// `Keys`, so its room is the window and not the rail's narrow column. It opens downward from there.
+/// The root draws the Keys panel at the rail's top edge, with room to open down the window.
 pub(crate) fn layer(
     root: &SplatRoot,
     window: &mut Window,

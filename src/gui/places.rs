@@ -2,8 +2,10 @@
 //! buttons, on every page. The app's key table binds the two keys (`gui::keys`): while the
 //! keyboard is inside Lookup, to Lookup's own Back and Forward (its deeper context), and the side
 //! buttons over it are its own; everywhere else they step the window.
-use crate::gui::SplatRoot;
+use crate::gui::{SplatRoot, icons, kit};
 use crate::history::Step;
+use crate::places::Place;
+use gpui::prelude::*;
 use gpui::{Context, Window, actions};
 
 actions!(
@@ -44,11 +46,21 @@ pub(crate) fn step(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) {
+    navigate(root, step, None, window, cx);
+}
+
+fn navigate(
+    root: &mut SplatRoot,
+    step: Step,
+    choice: Option<&(usize, Place)>,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
     crate::gui::pages::library::dismiss_more(root, window, cx);
     if root.modal_open(window, cx) {
         return;
     }
-    if root.places.step(step, &mut root.app) {
+    if root.places.go(step, choice, &mut root.app) {
         cx.notify();
     }
 }
@@ -56,4 +68,80 @@ pub(crate) fn step(
 /// After the root drew the page: the place the window shows now.
 pub(crate) fn observe(root: &mut SplatRoot) {
     root.places.observe(&root.app);
+}
+
+/// The two adjacent arrows beside the app name always step the window.
+pub(crate) fn history(
+    root: &mut SplatRoot,
+    window: &Window,
+    cx: &Context<SplatRoot>,
+) -> impl IntoElement {
+    kit::h_flex()
+        .flex_none()
+        .children([Step::Back, Step::Forward].map(|step| {
+            let (id, menu, icon, name, hint, empty) = match step {
+                Step::Back => (
+                    "nav-back",
+                    "nav-back-menu",
+                    icons::HISTORY_BACK,
+                    "Go back",
+                    "Back (Alt+Left) · Right-click for earlier visits.",
+                    "Back · No earlier visit.",
+                ),
+                Step::Forward => (
+                    "nav-forward",
+                    "nav-forward-menu",
+                    icons::phosphor::ARROW_RIGHT,
+                    "Go forward",
+                    "Forward (Alt+Right) · Right-click for later visits.",
+                    "Forward · No later visit.",
+                ),
+            };
+            let available = root.places.destination(step, &mut root.app).is_some();
+            let go = |choice: Option<(usize, Place)>| {
+                cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
+                    navigate(root, step, choice.as_ref(), window, cx);
+                })
+            };
+            let button = kit::IconButton::new(id, icon, name)
+                .hint(if available { hint } else { empty })
+                .disabled(!available)
+                .on_click(go(None));
+            let trigger = kit::v_flex().child(button);
+            if !available {
+                return trigger;
+            }
+            if !kit::menu::is_open(&menu.into(), window, cx) {
+                return trigger
+                    .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
+                        kit::menu::open_popup(menu, window, cx);
+                    })
+                    .on_key_down(move |event, window, cx| {
+                        let k = &event.keystroke;
+                        if kit::key_table::find(
+                            kit::ROW_KEYS,
+                            &k.key,
+                            k.modifiers,
+                            k.modifiers.secondary(cx),
+                        ) == Some(kit::RowAction::Menu)
+                        {
+                            cx.stop_propagation();
+                            kit::menu::open_popup(menu, window, cx);
+                        }
+                    });
+            }
+            let mut layer = kit::LayerMenu::new(menu.into());
+            let visits: Vec<_> = root.places.visits(step, &mut root.app).collect();
+            for (offset, visit) in visits {
+                let (title, page) = visit.label(&mut root.app);
+                let mut item = kit::MenuItem::keyed(format!("{offset}:{title}"), title)
+                    .one_line()
+                    .on_click(go(Some((offset, visit.clone()))));
+                if let Some(page) = page {
+                    item = item.key(page);
+                }
+                layer = layer.item(item);
+            }
+            trigger.child(kit::layer::in_window(layer))
+        }))
 }
