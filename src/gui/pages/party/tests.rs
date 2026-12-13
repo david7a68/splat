@@ -2037,10 +2037,10 @@ fn shared_inventory_layout() {
                         Some(detail)
                     );
                     let input = shell.expect_unclipped("Lantern count in Backpack #201");
-                    use crate::gui::theme::{HAIRLINE_WIDTH, S};
+                    // The field target starts inside the border. Its words are S further in.
                     assert_eq!(
                         count.left(),
-                        input.left() + HAIRLINE_WIDTH + S,
+                        input.left() + crate::gui::theme::S,
                         "the number stays in place"
                     );
                     shell.pointer_batch(vec![pointer::hover(bag.center())]);

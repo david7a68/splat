@@ -61,7 +61,9 @@ row and press Shift+F10 for the same choices. Searches include hidden items.
   To add several items to one container, point to its heading and choose **+**.
   With the keyboard, select the container and press Shift+F10, then choose **Add item**
   for that container. It stays the default until you leave the catalogue.
-  Containers and packs always go there. Set the quantity, then check the count on
+  To add a container or pack, use **Add item** at the top of the inventory.
+  Containers and packs always go in **Loose items**.
+  Set the quantity, then check the count on
   **Add**. For bundles, this count includes all the items in the bundles.
   Search again to add another item. **Back to inventory** restores your previous filter.
 - **Change a count.** Point to a stack or select it with the arrow keys. Use **−** or **+**,
