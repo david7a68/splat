@@ -942,35 +942,29 @@ fn reader(
     root: &mut SplatRoot,
     key: &TabKey,
     reading: Reading,
-    text: kit::markdown::Markdown,
+    text: kit::TileProse,
     body: std::ops::Range<usize>,
     cx: &mut Context<SplatRoot>,
-) -> kit::markdown::Markdown {
+) -> gpui::AnyElement {
     use crate::lookup::card::Destination;
     let live = matches!(reading, Reading::Live(_));
     let scroll = scroll_for(root, key, reading, cx);
     let origin = key.clone();
-    text.wide_tables()
-        .unruled_headings()
-        .start(body.start)
-        .end(body.end)
-        .jump_in(&scroll)
-        .on_note(super::super::tile::on(
-            root,
-            key,
-            cx,
-            move |root, to: &Destination, window, cx| {
-                if live && matches!(to, Destination::Timeline(_) | Destination::Nothing { .. }) {
-                    root.app.sessions.gv_open_destination(to);
-                } else {
-                    super::super::lookup_for_link(root, &origin, window, cx, |root| {
-                        root.app.lookup.open_destination(to);
-                        root.ctx.request_repaint();
-                    });
-                }
-                cx.notify();
-            },
-        ))
+    text.section(
+        body,
+        &scroll,
+        super::super::tile::on(root, key, cx, move |root, to: &Destination, window, cx| {
+            if live && matches!(to, Destination::Timeline(_) | Destination::Nothing { .. }) {
+                root.app.sessions.gv_open_destination(to);
+            } else {
+                super::super::lookup_for_link(root, &origin, window, cx, |root| {
+                    root.app.lookup.open_destination(to);
+                    root.ctx.request_repaint();
+                });
+            }
+            cx.notify();
+        }),
+    )
 }
 
 /// Current scene is a read-only window on the live draft. It has no pin or editor.
@@ -994,7 +988,7 @@ pub(super) fn current_scene(
         root,
         &room.key,
         Reading::Live(section.scene),
-        kit::markdown::Markdown::new(id, section.words),
+        kit::TileProse::new(id, section.words),
         section.body,
         cx,
     );
@@ -1112,17 +1106,14 @@ pub(super) fn view(
                 root,
                 &room.key,
                 Reading::Pin(NoteId::Read(file.id()), section.heading.clone()),
-                kit::markdown::Markdown::new(element(&room.key, "text"), text)
-                    .entry(name.clone())
-                    .spelling(Default::default())
-                    .document(file),
+                kit::TileProse::new(element(&room.key, "text"), text).note(name.clone(), file),
                 range,
                 cx,
             );
             View {
                 actions: named(Some(name), window),
                 warning: None,
-                body: Body::Content(text.into_any_element()),
+                body: Body::Content(text),
             }
         }
         BodyState::Editing {
@@ -1178,7 +1169,7 @@ fn editing(
     };
     let from = note_file.clone();
     let origin = room.key.clone();
-    let mut editor = kit::NoteEditor::new(
+    let mut editor = kit::TileProse::editor(
         element(&room.key, "note"),
         snapshot,
         crate::gui::links::note_links(
@@ -1193,8 +1184,6 @@ fn editing(
     .handle(&handle)
     .name(heading.clone())
     .scroll_in(&scroll)
-    .marked_by_caller()
-    .unruled_headings()
     .on_note_link(super::super::tile::on(
         root,
         &room.key,
