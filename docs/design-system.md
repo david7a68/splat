@@ -463,8 +463,8 @@ window's state does not go in one.
   side by side never share a press area. An icon before the words is not part of the underline: it is
   its own glyph, as in a status link.
 - The step back through a reader's history is `Back` with its arrow before the word and `Alt+Left` after
-  it when it fits. A lone arrow needs a word (the lint’s `arrow-label` rule). World’s paired history
-  arrows have accessible names and hover text instead. A back link that
+  it when it fits. A lone arrow needs a word (the lint’s `arrow-label` rule). The two arrows beside
+  Splat have accessible names and hover text. A back link that
   starts a line holds its word at the text edge, then a return arrow `XS` after the word, with an
   optional muted context after it (`Back to recordings  2026-01-01 19:00`, `All events`). The word is
   always shown and is the accessible name. The arrow never hangs left of the word.
@@ -1586,8 +1586,15 @@ reason counted in every state), so nothing moves when the draft becomes dirty an
 Only a row too narrow for the short form keeps a slot under it, in both states. With no save row (a comparison or
 a fault owns the pane, or the entry cannot be edited) it stands under the toolbar. Blocked controls
 also give their reason on hover, on keyboard focus and in the accessible description.
-Every toolbar action, Make NPC note and the actions in More included, is a Read control
-(28 px) in one form, its words with no icon (`Copy to…`, `Make NPC note`, `Compare in Lookup`, `Choose all`; Back keeps its arrow), so the toolbar row has one height and a campaign creature's title sits where a campaign spell's does. Lookup keeps its Back hint; its Back is a Read control (28 px), as its title line's icon buttons are, so the title line has one height with or without Back and the search field below never moves. The Library's Back is the window's Back (Back and Forward): it shows while Back leads to another Library entry. Lookup's Back is Lookup's own. Both use Alt+Left, and Alt+Right for Forward; Lookup takes the keys while the keyboard is inside it, and the mouse's Back and Forward buttons act on the side under the pointer.
+Every toolbar action, including Make NPC note and the actions in More, is a Read control
+(28 px). Show the words without an icon (`Copy to…`, `Make NPC note`, `Compare in Lookup`,
+`Choose all`). Back keeps its arrow. This gives the toolbar one height and aligns a campaign
+creature’s title with a campaign spell’s title. Lookup keeps its Back hint. Its Back and the
+icon buttons in its title line are 28 px tall, so the search field stays in place.
+
+The Library reader shows Back when the window’s previous visit is a Library entry.
+Lookup has its own Back. Both use Alt+Left for Back and Alt+Right for Forward. Lookup takes
+the keys while the keyboard is inside it. The mouse’s side buttons follow the pointer.
 
 Library omits `Library / <kind>` above the title. Its kind line does not repeat the package name: where two
 packages share a name, it adds only the folder that tells them apart (`Creature · CR 1 · ashen-marches/`). Owner status
