@@ -277,32 +277,40 @@ fn history(root: &mut SplatRoot, cx: &Context<SplatRoot>) -> impl IntoElement {
     // Record the new note before deciding which buttons work on its first frame.
     // The window's end-of-frame observation also picks up any filter changes.
     root.places.observe(&root.app);
-    let button = |step| {
-        let (button, reason) = match step {
-            Step::Back => (
-                kit::Button::quiet("world-back", "Back")
-                    .icon(icons::HISTORY_BACK)
-                    .hint("Back in World (Alt+Left)"),
-                "No earlier visit in World.",
-            ),
-            Step::Forward => (
-                kit::Button::quiet("world-forward", "Forward")
-                    .icon_after(icons::phosphor::ARROW_RIGHT)
-                    .hint("Forward in World (Alt+Right)"),
-                "No later visit in World.",
-            ),
-        };
-        let available = root.places.can_step_in_world(step, &root.app);
-        button.blocked((!available).then_some(reason)).on_click(
-            cx.listener(move |root, _, window, cx| {
-                crate::gui::places::step(root, step, window, cx)
-            }),
-        )
-    };
     kit::h_flex()
         .flex_none()
-        .child(button(Step::Back))
-        .child(button(Step::Forward))
+        .gap(theme::XS)
+        .children([Step::Back, Step::Forward].map(|step| {
+            let available = root.places.can_step_in_world(step, &root.app);
+            let (id, icon, name, hint) = match step {
+                Step::Back => (
+                    "world-back",
+                    icons::HISTORY_BACK,
+                    "Back",
+                    if available {
+                        "Back (Alt+Left)"
+                    } else {
+                        "Back · No earlier visit in World."
+                    },
+                ),
+                Step::Forward => (
+                    "world-forward",
+                    icons::phosphor::ARROW_RIGHT,
+                    "Forward",
+                    if available {
+                        "Forward (Alt+Right)"
+                    } else {
+                        "Forward · No later visit in World."
+                    },
+                ),
+            };
+            kit::IconButton::new(id, icon, name)
+                .hint(hint)
+                .disabled(!available)
+                .on_click(cx.listener(move |root, _, window, cx| {
+                    crate::gui::places::step(root, step, window, cx)
+                }))
+        }))
 }
 
 /// The header (M0603): the title and its count, `New ▾`, the count of notes that need fixing
@@ -322,6 +330,7 @@ fn header(
     let mut line = kit::wrapping_row()
         .gap(theme::S)
         .min_h(theme::Density::Scan.control())
+        .child(history(root, cx))
         .child(
             kit::flex_row()
                 .items_baseline()
@@ -331,7 +340,6 @@ fn header(
                     title.child(kit::secondary_text(count))
                 }),
         )
-        .child(history(root, cx))
         .child(
             kit::Segmented::new(
                 "world-view",

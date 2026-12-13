@@ -463,7 +463,8 @@ window's state does not go in one.
   side by side never share a press area. An icon before the words is not part of the underline: it is
   its own glyph, as in a status link.
 - The step back through a reader's history is `Back` with its arrow before the word and `Alt+Left` after
-  it when it fits. No control's label is only an arrow (the lint's `arrow-label` rule). A back link that
+  it when it fits. A lone arrow needs a word (the lint’s `arrow-label` rule). World’s paired history
+  arrows have accessible names and hover text instead. A back link that
   starts a line holds its word at the text edge, then a return arrow `XS` after the word, with an
   optional muted context after it (`Back to recordings  2026-01-01 19:00`, `All events`). The word is
   always shown and is the accessible name. The arrow never hangs left of the word.
@@ -2439,10 +2440,11 @@ History and From other notes have separate sources. Recent play links to the ses
 holds each line. Open threads belongs to the played session. A tick or addition has one Undo on
 that session, available on each linked entry until the session note changes.
 
-Keep **Back** and **Forward** together after the World title and count. Put the arrows on the
-outside of the pair. Dim each unavailable direction in place. Hover shows the shortcut or the
-reason the button is unavailable. The buttons step through consecutive World visits in the
-window’s history. They restore the note or list of questions with its search and filters.
+Start the World header with two arrow buttons before the title. Keep **Back** on the left and
+**Forward** on the right. Give each its accessible name and show the shortcut on hover.
+Dim an unavailable arrow in place and explain why on hover. The arrows step through consecutive
+World visits in the window’s history. They restore the note or list of questions with its search
+and filters.
 After Back, opening a different note clears Forward. Alt+Left and Alt+Right can also cross
 page boundaries.
 

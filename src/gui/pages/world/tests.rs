@@ -5460,6 +5460,12 @@ fn world_continuity() {
         let buttons =
             |shell: &mut Shell| ["Back", "Forward"].map(|name| shell.expect_unclipped(name));
         let start = buttons(&mut shell);
+        let search = shell.expect_unclipped("Search the world");
+        assert_eq!(start[0].left(), search.left(), "history starts the header");
+        assert!(
+            start.iter().all(|b| b.size.width == b.size.height),
+            "two square arrows"
+        );
         shell.click("Back");
         assert_eq!(shell.page(), Page::World, "Back stops at the edge of World");
         shell.click_starting("Esen · ");
