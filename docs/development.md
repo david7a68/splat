@@ -80,7 +80,7 @@ version once and run the proofs from the repository root.
 ```sh
 cargo install --locked kani-verifier --version 0.68.0
 kani setup
-kani proofs/initiative.rs --output-format terse
+RUSTFLAGS=--edition=2024 kani proofs/initiative.rs --output-format terse
 ```
 
 [The harnesses](../proofs/initiative.rs) import the [turn rules](../crates/campaign/src/encounter_run/turns.rs)

@@ -46,8 +46,8 @@ fn blocks(state: &State, rows: &[usize], grouping: Grouping) -> Vec<Vec<usize>> 
 /// Each shared initiative belongs to the first participant in the block.
 /// The whole block receives the same total and the same roll identity.
 pub(super) fn share_total(
-    participants: &mut [Participant],
     rows: impl Iterator<Item = usize>,
+    participants: &mut [Participant],
     total: i64,
 ) {
     let mut key = None;
@@ -66,7 +66,7 @@ fn roll_block(state: &mut State, rows: &[usize]) -> Result<(i64, i64, i64), Stri
         .initiative_bonus
         .ok_or_else(|| format!("Set an initiative bonus for {}.", leader.name))?;
     let (die, total) = roll_initiative(&mut state.random, bonus, leader.initiative_mode)?;
-    share_total(&mut state.participants, rows.iter().copied(), total);
+    share_total(rows.iter().copied(), &mut state.participants, total);
     Ok((die, bonus, total))
 }
 
@@ -91,7 +91,8 @@ pub(super) fn roll_npcs(state: &mut State, grouping: Grouping) -> Result<String,
     }
     let mut results = Vec::new();
     for rows in scored.values() {
-        results.push(take_scores(state, rows)?);
+        first_refusal(state, rows, initiative_refusal)?;
+        results.push(score_block(state, rows));
     }
     for rows in blocks(state, &rolled, grouping) {
         let (die, bonus, total) = roll_block(state, &rows)?;
@@ -162,22 +163,12 @@ fn first_refusal(
     }
 }
 
-/// Set these rows to their own score, each block as one: the result's words for the log. Every
-/// row is checked before any changes.
-fn take_scores(state: &mut State, rows: &[usize]) -> Result<String, String> {
-    first_refusal(state, rows, initiative_refusal)?;
-    let mut parts = Vec::new();
-    for block in blocks(state, rows, Grouping::Identical) {
-        let leader = block[0];
-        let total = score(
-            state.participants[leader]
-                .initiative_bonus
-                .unwrap_or_default(),
-        );
-        share_total(&mut state.participants, block.iter().copied(), total);
-        parts.push(format!("{}: score {total}", names(state, &block)));
-    }
-    Ok(parts.join("; "))
+/// The caller has checked every bonus and grouped the rows by identical initiative.
+fn score_block(state: &mut State, rows: &[usize]) -> String {
+    let leader = &state.participants[rows[0]];
+    let total = score(leader.initiative_bonus.expect("checked before scoring"));
+    share_total(rows.iter().copied(), &mut state.participants, total);
+    format!("{}: score {total}", names(state, rows))
 }
 
 /// The rows of the creature of the row at `index` take their initiative this way: each its
@@ -189,22 +180,22 @@ pub fn initiative_by(state: &mut State, index: usize, by: InitiativeBy) -> Resul
     if rows.is_empty() {
         return Err("Choose the initiative of an NPC only.".into());
     }
-    let line = match by {
-        InitiativeBy::Score => take_scores(state, &rows)?,
-        InitiativeBy::Roll => {
-            first_refusal(state, &rows, initiative_refusal)?;
-            let mut parts = Vec::new();
-            for block in blocks(state, &rows, Grouping::Identical) {
+    first_refusal(state, &rows, initiative_refusal)?;
+    let mut parts = Vec::new();
+    for block in blocks(state, &rows, Grouping::Identical) {
+        parts.push(match by {
+            InitiativeBy::Score => score_block(state, &block),
+            InitiativeBy::Roll => {
                 let (die, bonus, total) = roll_block(state, &block)?;
-                parts.push(format!(
+                format!(
                     "{}: {die} {} = {total}",
                     names(state, &block),
                     crate::design::signed(bonus)
-                ));
+                )
             }
-            parts.join("; ")
-        }
-    };
+        });
+    }
+    let line = parts.join("; ");
     for i in &rows {
         state.participants[*i].initiative_by = by;
     }

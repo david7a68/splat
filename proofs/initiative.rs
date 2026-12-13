@@ -8,14 +8,21 @@ use turns::Ranks;
 type Order = [usize; 3];
 type Totals = [Option<i64>; 3];
 
-fn lineup() -> (Order, usize) {
+fn lineup() -> (Order, usize, Totals, bool) {
     let order: Order = kani::any();
     for row in 0..3 {
         kani::assume(order.contains(&row));
     }
     let cursor = kani::any();
     kani::assume(cursor < 3);
-    (order, cursor)
+    (order, cursor, kani::any(), kani::any())
+}
+
+fn ranks(totals: &[Option<i64>], roster_ties: bool) -> Ranks<impl Fn(usize) -> Option<i64> + '_> {
+    Ranks {
+        total: |i: usize| totals[i],
+        roster_ties,
+    }
 }
 
 fn position(order: Order, row: usize) -> usize {
@@ -68,20 +75,14 @@ fn destination(
 #[kani::proof]
 #[kani::unwind(5)]
 fn corrections_keep_the_actor_and_respect_ties_and_pending_moves() {
-    let (mut order, mut cursor) = lineup();
+    let (mut order, mut cursor, totals, roster) = lineup();
     let before = order;
     let actor = order[cursor];
     let row = kani::any();
     kani::assume(row < 3);
-    let totals: Totals = kani::any();
     let total: i64 = kani::any();
-    let roster = kani::any();
-    let ranks = Ranks {
-        total: |i: usize| totals[i],
-        roster_ties: roster,
-    };
     let skip = waiting(before, cursor, totals).then_some(actor);
-    ranks.correct(&mut order, &mut cursor, row, total);
+    ranks(&totals, roster).correct(&mut order, &mut cursor, row, total);
     assert_eq!(order[cursor], actor);
     assert_eq!(others(order, row), others(before, row));
     let old = position(before, row);
@@ -93,43 +94,36 @@ fn corrections_keep_the_actor_and_respect_ties_and_pending_moves() {
     // Compare the new total with the closest remaining row on each side.
     let mut updated = totals;
     updated[row] = Some(total);
-    let mut fits = true;
-    for (at, i) in before.iter().copied().enumerate() {
-        if i == row || Some(i) == skip {
-            continue;
+    // With three rows the two ends are neighbours only if the middle row waits.
+    let fits = before.into_iter().enumerate().all(|(at, i)| {
+        if i == row || Some(i) == skip || (at.abs_diff(old) == 2 && Some(before[1]) != skip) {
+            return true;
         }
-        if at.abs_diff(old) == 2 && Some(before[1]) != skip {
-            continue;
-        }
-        if at < old {
-            fits &= totals[i] > Some(total) || (totals[i] == Some(total) && (!roster || i < row));
+        if totals[i] == Some(total) {
+            !roster || (at < old) == (i < row)
         } else {
-            fits &= totals[i] < Some(total) || (totals[i] == Some(total) && (!roster || i > row));
+            (at < old) == (totals[i] > Some(total))
         }
-    }
-    if fits {
-        assert_eq!(new, old);
+    });
+    let expected = if fits {
+        old
     } else {
-        assert_eq!(new, destination(before, row, updated, roster, skip));
-    }
+        destination(before, row, updated, roster, skip)
+    };
+    assert_eq!(new, expected);
 }
 
 #[kani::proof]
 #[kani::unwind(5)]
 fn next_turn_follows_the_remaining_present_rows_or_wraps_once() {
-    let (mut order, mut cursor) = lineup();
+    let (mut order, mut cursor, totals, roster) = lineup();
     let before = order;
     let old = cursor;
     let actor = order[cursor];
     let start: u64 = kani::any();
     let mut round = start;
-    let totals: Totals = kani::any();
     let present: [bool; 3] = kani::any();
-    let roster = kani::any();
-    let ranks = Ranks {
-        total: |i: usize| totals[i],
-        roster_ties: roster,
-    };
+    let ranks = ranks(&totals, roster);
     let place =
         waiting(before, old, totals).then(|| destination(before, actor, totals, roster, None));
     assert_eq!(ranks.after_turn(&order, cursor), place);
@@ -155,10 +149,7 @@ fn next_turn_follows_the_remaining_present_rows_or_wraps_once() {
     assert_eq!(position(order, actor), place.unwrap_or(old));
     assert_eq!(others(order, actor), others(before, actor));
     let eligible = |i: usize| if wrap { present[i] } else { due(i) };
-    assert!(eligible(order[cursor]));
-    for i in 0..cursor {
-        assert!(!eligible(order[i]));
-    }
+    assert_eq!(order.into_iter().position(eligible), Some(cursor));
 }
 
 /// Three participants join three already in play. In roster order, equal
@@ -175,11 +166,7 @@ fn arrivals_keep_the_turn_and_join_in_stable_rank_order() {
     // Only the active row may be awaiting a move in this sorted roster.
     let (a, b) = others([0, 1, 2], actor);
     kani::assume(totals[a] >= totals[b]);
-    let ranks = Ranks {
-        total: |i: usize| totals[i],
-        roster_ties: kani::any(),
-    };
-    ranks.arrivals(&mut order, &mut cursor, 3);
+    ranks(&totals, kani::any()).arrivals(&mut order, &mut cursor, 3);
     assert_eq!(order[cursor], actor);
 
     let i: usize = kani::any();

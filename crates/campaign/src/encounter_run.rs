@@ -862,6 +862,7 @@ impl<C> State<C> {
 
     /// Change a total during combat. A running fight cannot clear a total.
     pub fn correct_initiative(&mut self, row: usize, total: i64, roster_ties: bool) {
+        debug_assert_eq!(self.phase, Phase::Running);
         ranks(&self.participants, roster_ties).correct(
             &mut self.order,
             &mut self.cursor,

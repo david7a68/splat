@@ -32,6 +32,8 @@ use splat_campaign::encounter_run::{
 pub use splat_campaign::encounter_run::{FightSummary, fight_summary, party_at_end};
 pub use splat_campaign::encounter_run::{is_player, party_member};
 
+const ENDED: &str = "This encounter has ended. Undo the ending to continue.";
+
 const UNDO_FILE_BYTES: usize = if cfg!(any(test, feature = "test-support")) {
     1024 * 1024
 } else {
@@ -2000,9 +2002,6 @@ impl Run {
         let verb = if had { "moved to" } else { "joined at" };
         format!("{name} {verb}\u{a0}{total}.{when}")
     }
-    fn share_total(added: &mut [Participant], total: i64) {
-        start::share_total(added, 0..added.len(), total);
-    }
 
     fn side_initiative(state: &State, side: &str) -> Option<i64> {
         state
@@ -2028,7 +2027,7 @@ impl Run {
         match grouping {
             Grouping::Identical | Grouping::Explicit => {
                 let (die, bonus, total) = roll(&mut state.random, &added[0])?;
-                Self::share_total(added, total);
+                start::share_total(0..added.len(), added, total);
                 words.push(format!(
                     "Shared roll {die} {} {} = {total}",
                     if bonus < 0 { "−" } else { "+" },
@@ -2103,7 +2102,7 @@ impl Run {
         number_added(&state.participants, &mut added);
         let mut initiative = match total {
             Some(total) => {
-                Self::share_total(&mut added, total);
+                start::share_total(0..added.len(), &mut added, total);
                 format!("Initiative {total}, entered by the DM")
             }
             None => Self::roll_arrival(state, &mut added, rule.grouping)?,
@@ -12365,6 +12364,9 @@ mod tests {
         // Wolf joins with its own HP and a rolled initiative, and Undo takes only it away.
         let rows = run.state.participants.len();
         let wolf = known[0].entry.clone();
+        run.play(Command::End("Won".into()));
+        assert!(run.add_to_fight_reason(&wolf).is_some());
+        run.undo();
         assert_eq!(run.add_to_fight_reason(&wolf), None);
         run.add_entry_to_fight(wolf.clone(), None).unwrap();
         assert_eq!(run.state.participants.len(), rows + 1, "iter-27-R-FJ5");

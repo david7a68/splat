@@ -450,7 +450,7 @@ impl Run {
     /// or None. The same reasons as Arrivals' Add, for a creature that has no typed values.
     pub fn add_to_fight_reason(&self, stat_block: &Entry) -> Option<String> {
         if self.ended() {
-            return Some("This encounter has ended. Undo the ending to continue.".to_owned());
+            return Some(super::ENDED.to_owned());
         }
         let base = Base::of(stat_block, DEFAULT_SIDE);
         if base.max_hp.is_none() {
@@ -579,9 +579,7 @@ impl Run {
             _ => format!("Add {short}"),
         };
         let ready = match (checked, total) {
-            _ if self.ended() => {
-                Err("This encounter has ended. Undo the ending to continue.".into())
-            }
+            _ if self.ended() => Err(super::ENDED.into()),
             (Err(why), _) => Err(why),
             (_, Err(why)) => Err(why.into()),
             (_, Ok(None)) if blank == BlankInitiative::Required => {
@@ -676,7 +674,7 @@ impl Run {
     /// the fight's one rule (`unfit_for_combat`) refuses an arrival with no valid HP.
     pub fn member_joins(&mut self, id: uuid::Uuid, carry: Option<&super::Carry>) {
         if self.ended() {
-            self.error = Some("This encounter has ended. Undo the ending to continue.".into());
+            self.error = Some(super::ENDED.into());
             return;
         }
         let Some(join) = self

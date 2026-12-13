@@ -100,19 +100,19 @@ impl<F: Fn(usize) -> Option<i64>> Ranks<F> {
         // leaves the boundary after the same number of completed turns.
         let from = if to > *cursor { *cursor } else { *cursor + 1 };
         shift(order, *cursor, to);
-        let error = match next_present(order, from, present) {
-            None => NOBODY_PRESENT,
-            Some(at) => {
-                if let Some(next) = round.checked_add(u64::from(at < from)) {
-                    *round = next;
-                    *cursor = at;
-                    return Ok(());
-                }
-                "Round limit reached."
-            }
-        };
-        shift(order, to, *cursor);
-        Err(error)
+        let result = next_present(order, from, present)
+            .ok_or(NOBODY_PRESENT)
+            .and_then(|at| {
+                *round = round
+                    .checked_add(u64::from(at < from))
+                    .ok_or("Round limit reached.")?;
+                *cursor = at;
+                Ok(())
+            });
+        if result.is_err() {
+            shift(order, to, *cursor);
+        }
+        result
     }
 }
 

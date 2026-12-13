@@ -21,4 +21,6 @@ jobs:
           cargo install --locked kani-verifier --version 0.68.0
           kani setup
       - name: Verify initiative
+        env:
+          RUSTFLAGS: --edition=2024
         run: kani proofs/initiative.rs --output-format terse
