@@ -3991,10 +3991,16 @@ characters.
 
 ### Preparing a session
 
-The Session page keeps the plan and the note together. **Scene outline** gives the outline the
-plan's column, or a scroll above the note in a narrow pane. At full height the outline can also
-sit above the plan. When the expanded outline and note leave enough room, the plan sits on the
-right. Each heading comes from the draft's Markdown parse. Its linked notes sit
+The Session page opens on **Note**. Keep the draft in the centre of the available
+space, with the comparison on its left and Lookup on its right. When the three
+fit, reserve Lookup’s width, including its saved drag, so opening a link keeps
+the draft in place. At intermediate widths the comparison gives way to Lookup.
+On a small page start with the draft alone. The book button opens the comparison
+on request. Stack it above the draft if two readable columns cannot fit.
+
+**Scene outline** uses the reference column or a scroll above the note. **Plan**
+replaces the reference with the plan, or takes the whole body at narrow widths.
+Each heading comes from the draft's Markdown parse. Its linked notes sit
 under it. Ignore links in comments and code examples in the outline and live reminders.
 Selecting a heading brings that point into Read or Write. **Heading** inserts a sibling
 after the selected heading and its children. Without a selection it adds a heading at the end.
@@ -4010,10 +4016,13 @@ keeps the panel in place when the DM changes sections. Closing the panel release
 **Pin** saves a reference on the DM screen. The heading must be unique in its note so the
 reference can find it again.
 
-The book icon beside Last time opens **Notes and last time**. Name both notes. Keep Read or
-Write on the current draft and mark the previous note `Read only` with its own close button.
-Show the two panes side by side when they fit, stacked otherwise. Each scrolls separately.
-The session link still opens that session and Carry over still acts on the current draft.
+Both titles are searchable by session number, date, title and note text.
+**Ctrl+Shift+O** chooses the draft. **Ctrl+Shift+P** chooses a read-only reference.
+Start with the preceding session, or its nearest neighbour for the oldest note.
+**Alt+Page Up** and **Alt+Page Down** move to an older or newer reference and skip
+the draft. Keep the comparison choice for each draft and the scroll position
+for each reference. Switching references leaves the draft, event destination
+and session in play alone. Last time and Carry over still use the preceding session.
 
 Use quiet header actions for **Play session** and **Return to play**. Keep the accent fill
 for the main fight or recording action.
@@ -4048,17 +4057,16 @@ section's words and reminders appear only in a [Current scene tile](#current-sce
 is open or a recording is live, block End play and a switch to another session. Keep the current
 session available. Tell the DM to pause or close the fight, stop recording, or do both.
 
-Show Read or Write in the tab row when the note is visible. In Notes and last time the
-control stays with the draft. An empty reader offers Write inline.
+Show Read or Write in the draft’s tab row while the note is visible.
+An empty reader offers Write inline.
 
-The DM can hide the session list to give the session its room. In a wide page with a session open, the page header
+The full session list starts closed. In a wide page with a session open, the page header
 (the shared title line, `TitleLine::page`) has its view toggle at its right end (`TitleLine::toggle`,
 `SIDEBAR_SIMPLE`), named `Session list` in both states and pressed while the list shows; its hover says
 `Hide the session list (Ctrl+\)` or `Show the session list (Ctrl+\)`, and `Ctrl+\` does the same on the notes view. The header's actions (`New session` or `New template`, `Stop recording`, `Templates`,
 `Show party`) follow the title and come and go there, so they never move it, and it is one size in both states.
 The Notes panel's header is a title line too: the note's title, its date after it, and the close icon. The
-choice is the DM's for the app, saved with the window's state, and only the toggle changes it. With the list
-hidden, the session pane starts at the page's left edge. The list still shows when no session is open (none is
+choice is the DM's for the app, saved with the window's state, and only the toggle changes it. The list still shows when no session is open (none is
 chosen, or its file went), and the narrow page keeps its own `All sessions` link. Show the count there on a narrow page, and use
 Small tabs when the title has its own line. The list's dragged width
 stays for when it shows again. Nothing is only in the list: another session's recording, processing and
@@ -4398,12 +4406,9 @@ with warning status in header (the rail says Notes not saved), the tone of their
 A failed write stays an error. Rail conflicts say Notes changed, with Notes changed on disk on hover
 and for accessibility.
 
-Session title and muted date wrap together, with Record on the title line. The title line and the tab row end at the
-session's content edge, never at the window's: beside the plan, at the note column's right edge (the plan, an `L`
-gutter and the note's column, whose edge the DM drags); otherwise at the note frame's edge (the narrow Plan and Note
-tabs, a conflict) or the whole room (Recordings, a group being edited in the narrow Plan tab). One `PaneEdges`, made
-before the title line paints, gives the title line, the tab row and the plan and note columns the same edges, a
-dragged edge included. When that edge leaves less than 640 px, save state and
+The draft title picker shares a line with Record. Show the muted date when it
+fits. The title line and tabs end at the right edge of the note, including a
+saved drag, or use the full width for Recordings and the plan alone. When that edge leaves less than 640 px, save state and
 Details sit beside Read on the content tab row. Read and Write sit there while notes are visible. An empty
 Read view keeps only its inline Write link; hide tab-row Write until the note has content. Ctrl+E is that
 button's key (a row of the Session page's key table), and both keep the place: Read's jump puts Read's line of the
@@ -4492,10 +4497,9 @@ then, for a new session, the Template drop-down; `Create session` and quiet `Can
 as fields change (`File: Sessions/…`, one line). Enter in a field creates, Escape cancels. A press reads the
 chosen template from the folder, so one changed or removed outside Splat is never made from an old copy. The
 Template drop-down starts at the template the last session made in this run of the app used, while it is still
-in the folder, else at `Standard session` (the app does not save that choice). A new session is for prep: after
-`Create session`, the session opens on its plan (at a narrow width, the Plan tab), and the plan's Add strip
-`Fight` has the keyboard (with its focus ring); the Scene field takes
-the keyboard when it opens.
+in the folder, else at `Standard session` (the app does not save that choice). After **Create session**, focus the editor.
+Keep the template’s headings and order. Opening a note adds no heading or blank line.
+Selecting **Plan** gives **Fight** the keyboard. The Scene field takes it when it opens.
 
 Templates is a quiet header action. Its page names Templates and Campaign as owner, starts with the shared
 quiet Sessions back action and puts New template in the header. Hide New template and clear list selection
@@ -4642,8 +4646,7 @@ Timeline work.
 
 ### The session's plan
 
-The plan takes 40% of page width beside notes, between 330 and 480 px. Below 720 px, plan and note have
-separate tabs; stacked Timeline says All events. Each row has an icon, link and second line, with a main
+The Plan tab uses 40% of the pane beside the draft, between 330 and 480 px. Below 720 px, show the plan alone. Stacked Timeline says All events. Each row has an icon, link and second line, with a main
 action on the name line, fixed right-aligned action slot and separate menu slot. Row fields open in place,
 align with the name and use Timeline form parts. A caret and accessible expanded state mark open rows; a
 hairline follows details after `S`. New events stay closed with kind as title. Open rows show Title and Notes;

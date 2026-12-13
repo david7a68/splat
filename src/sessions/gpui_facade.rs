@@ -11,8 +11,10 @@ use crate::resolved::Resolved;
 use crate::state_context::StateContext;
 use crate::timeline::Book;
 use crate::timeline::EventDisplay as _;
+use splat_campaign::file_batch::Print;
 use splat_content_ui::note_editor::history::{Applied, BodyRevision, Edit, Snapshot};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// The New session form (or Session details) as the view draws it.
@@ -49,6 +51,7 @@ pub type FooterPress = Press<SessionAct>;
 pub type FooterLine = plain::PlainLine<SessionAct>;
 
 /// One row of the session list.
+#[derive(Clone)]
 pub struct ListRow {
     pub id: Uuid,
     pub title: String,
@@ -107,6 +110,38 @@ impl ListModel {
     }
 }
 
+/// Each open title picker borrows the same two indexes as the session list.
+pub struct Titles {
+    places: Arc<std::collections::HashMap<Uuid, usize>>,
+    twins: Arc<std::collections::HashSet<Uuid>>,
+}
+
+impl Titles {
+    pub fn place(&self, id: Uuid) -> Option<usize> {
+        self.places.get(&id).copied()
+    }
+
+    /// No filter takes no allocation. A filter visits only the folder index's matches.
+    pub fn matching(&self, sessions: &Sessions, words: &str) -> Option<Vec<usize>> {
+        let ids = sessions.folder_read.search(words)?;
+        let mut rows: Vec<_> = ids.into_iter().filter_map(|id| self.place(id)).collect();
+        rows.sort_unstable();
+        Some(rows)
+    }
+
+    /// An equal title and date need a path, even if the files share a name.
+    pub fn twin_path(&self, sessions: &Sessions, note: &Note) -> Option<String> {
+        self.twins.contains(&note.id).then(|| {
+            let folder = sessions.folder.as_deref();
+            folder
+                .and_then(|dir| note.path.strip_prefix(dir).ok())
+                .unwrap_or(&note.path)
+                .to_string_lossy()
+                .into_owned()
+        })
+    }
+}
+
 impl Sessions {
     // The session list.
 
@@ -139,6 +174,23 @@ impl Sessions {
             let (models, rows) = made.get();
             made.set((models + 1, rows));
         });
+        let titles = self.gv_titles();
+        let found = titles.matching(self, &key.search);
+        let filtered = found.is_some();
+        let rows = found.unwrap_or_else(|| (0..self.notes.len()).collect());
+        self.list_builds += 1;
+        let model = std::rc::Rc::new(ListModel {
+            made: self.list_builds,
+            nothing_found: filtered && rows.is_empty(),
+            rows,
+            twins: titles.twins,
+        });
+        self.list_model = Some((key, std::rc::Rc::clone(&model)));
+        model
+    }
+
+    /// Both title pickers share the list's order and the index of ambiguous titles.
+    pub fn gv_titles(&mut self) -> Titles {
         let notes = &self.notes;
         let twins = std::sync::Arc::clone(self.list_twins.get_or(notes.revision(), || {
             let mut count: std::collections::HashMap<(String, &str), usize> =
@@ -154,42 +206,30 @@ impl Sessions {
                     .collect(),
             )
         }));
-        let found = self.folder_read.search(&key.search);
-        let rows: Vec<usize> = match &found {
-            None => (0..self.notes.len()).collect(),
-            Some(ids) => {
-                let places = self.note_places();
-                let mut rows: Vec<usize> = ids
-                    .iter()
-                    .filter_map(|id| places.get(id).copied())
-                    .collect();
-                rows.sort_unstable();
-                rows
-            }
-        };
-        self.list_builds += 1;
-        let model = std::rc::Rc::new(ListModel {
-            made: self.list_builds,
-            nothing_found: found.is_some() && rows.is_empty(),
-            rows,
+        Titles {
+            places: self.note_places().clone(),
             twins,
-        });
-        self.list_model = Some((key, std::rc::Rc::clone(&model)));
-        model
+        }
+    }
+
+    pub fn gv_search_revision(&self) -> u64 {
+        self.folder_read.words_revision()
     }
 
     /// Where each note's id is in the notes, made once per change of them.
-    fn note_places(&mut self) -> &std::collections::HashMap<Uuid, usize> {
+    fn note_places(&mut self) -> &Arc<std::collections::HashMap<Uuid, usize>> {
         let notes = &self.notes;
         self.ids.get_or(notes.revision(), || {
             #[cfg(any(test, feature = "test-support"))]
             super::NOTE_SCANS.with(|scans| scans.set(scans.get() + 1));
-            notes
-                .iter()
-                .enumerate()
-                .rev()
-                .map(|(at, note)| (note.id, at))
-                .collect()
+            Arc::new(
+                notes
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .map(|(at, note)| (note.id, at))
+                    .collect(),
+            )
         })
     }
 
@@ -256,13 +296,15 @@ impl Sessions {
         self.selected
     }
 
-    /// The selected session's note, by a scan of the list. A view that reads it on each frame
-    /// uses `gv_note_of`.
+    /// Prefer the page’s shared index. An action can also run before the first frame.
     pub fn gv_selected_note(&self) -> Option<&Note> {
+        let id = self.selected?;
+        if let Some(places) = self.ids.get(self.notes.revision()) {
+            return self.notes.get(*places.get(&id)?);
+        }
         #[cfg(any(test, feature = "test-support"))]
         super::NOTE_SCANS.with(|scans| scans.set(scans.get() + 1));
-        self.selected
-            .and_then(|id| self.notes.iter().find(|note| note.id == id))
+        self.notes.iter().find(|note| note.id == id)
     }
 
     /// The note of session `id`, by the map of ids made once per change of the notes: O(1) on a
@@ -522,6 +564,7 @@ impl Sessions {
         if self.tab == Tab::Recordings || shown == Tab::Recordings {
             self.clear_notice();
         }
+        self.focus_plan = shown == Tab::Plan;
         self.tab = shown;
         self.clear_success();
     }
@@ -672,15 +715,52 @@ pub struct LastTimeView {
     pub carry: Option<Result<(usize, String), String>>,
 }
 
+/// The one extra session being read. The folder's print changes even for an edit
+/// that changed neither a title nor the set of words held in the search index.
+#[derive(Default)]
+pub enum Comparison {
+    #[default]
+    Empty,
+    Read(Print, Arc<str>),
+    Failed(Print, u64),
+}
+
 impl Sessions {
+    /// Reuse Last time when it has these bytes. Never display another file under
+    /// the chosen title when sync replaces the file between the scan and the read.
+    pub fn gv_compare(&self, note: &Note, cache: &mut Comparison) -> Option<Arc<str>> {
+        let print = self.folder_read.note_print(&note.path)?;
+        if let Some((_, Some(last))) = &self.last_time
+            && last.id == note.id
+            && last.print == print
+            && let Some((_, words)) = self.gv_previous_body()
+        {
+            return Some(words);
+        }
+        let scan = self.folder_read.scans();
+        match cache {
+            Comparison::Read(seen, words) if *seen == print => return Some(words.clone()),
+            Comparison::Failed(seen, at) if *seen == print && *at == scan => return None,
+            _ => {}
+        }
+        *cache = Comparison::Failed(print, scan);
+        let text = std::fs::read_to_string(&note.path)
+            .ok()
+            .filter(|text| Print::of(text.as_bytes()) == print)?;
+        let body = crate::sessions::body_of(&text);
+        let body: Arc<str> = splat_content_ui::note_editor::normalise_line_endings(body).into();
+        *cache = Comparison::Read(print, body.clone());
+        Some(body)
+    }
+
     /// The previous note, read at the same time as the carry-over offer.
-    pub fn gv_previous_body(&self) -> Option<(String, std::sync::Arc<str>)> {
+    pub fn gv_previous_body(&self) -> Option<(&str, Arc<str>)> {
         let (owner, last) = self.last_time.as_ref()?;
         if Some(*owner) != self.selected {
             return None;
         }
         let last = last.as_ref()?;
-        Some((last.label.clone(), last.body.clone()))
+        Some((&last.label, last.body.clone()))
     }
 
     /// The record control's state now (`record_control`).
@@ -820,7 +900,7 @@ impl Sessions {
     /// The Last time line, read once for each selection (`see_last_time`).
     /// Nothing while a group being assembled here needs the height.
     pub fn gv_last_time(&mut self, book: &Book, plan: &Plan<'_>) -> Option<LastTimeView> {
-        if plan.group_open && self.group_session == self.selected {
+        if self.gv_editing_group_here(plan.group_open) {
             return None;
         }
         let session = self.see_last_time(book, plan)?;
@@ -882,8 +962,17 @@ impl Sessions {
     }
 
     /// A group is being assembled in this session's plan: it takes the plan's place.
-    pub fn gv_editing_group_here(&self, plan: &Plan<'_>) -> bool {
-        plan.group_open && self.group_session == self.selected
+    pub fn gv_editing_group_here(&self, group_open: bool) -> bool {
+        group_open
+            && self.group_session.is_some()
+            && self.group_session == self.selected
+            && self.tab == Tab::Plan
+            && self.view == View::Notes
+            && !self.gv_form_open()
+            && !self.gv_conflict()
+            && (self.list_beside || !self.list_only)
+            && self.session_open()
+            && !self.folder_missing()
     }
 
     /// The fight (or the group, when `group`) in `file`, chosen in an Add menu, joins the plan by
@@ -1636,6 +1725,7 @@ impl Sessions {
     pub fn gv_group_opened(&mut self) {
         self.plan_group_refused = None;
         self.group_session = self.selected;
+        self.show_group_plan();
     }
 
     /// The headings of the open note's words now (`NoteBody::headings`: read once per change
@@ -1780,9 +1870,7 @@ impl Sessions {
         self.break_before_words = None;
     }
 
-    /// Whether the note's editor should ask for the keyboard now (the Notes panel opened, words
-    /// typed elsewhere wait), without taking the request.
-    /// A session was just made: the plan's first Add action takes the keyboard, once.
+    /// Opening Plan gives its first Add action the keyboard once.
     pub fn gv_take_plan_focus(&mut self) -> bool {
         std::mem::take(&mut self.focus_plan)
     }
@@ -1796,24 +1884,8 @@ impl Sessions {
         self.note_had_focus
     }
 
-    /// Where the keyboard is: in the note's editor (`focused`), or in another control
-    /// (`elsewhere`). Narrowing keeps whichever side the DM last worked in: the note while it has
-    /// focus, the plan once focus moves to a plan control.
-    pub fn gv_note_has_focus<K>(
-        &mut self,
-        view: &crate::sessions::NoteView<K>,
-        focused: bool,
-        elsewhere: bool,
-    ) {
+    pub fn gv_note_has_focus(&mut self, focused: bool) {
         self.note_had_focus = focused;
-        if !matches!(view, crate::sessions::NoteView::Page) {
-            return;
-        }
-        if focused && self.tab == Tab::Plan {
-            self.tab = Tab::Note;
-        } else if !focused && elsewhere && self.tab == Tab::Note {
-            self.tab = Tab::Plan;
-        }
     }
 
     /// The note's Read view, prepared once per change of the note.
@@ -1839,7 +1911,9 @@ impl Sessions {
 
     /// Read's `Write`: the note, ready for words.
     pub fn gv_write(&mut self) {
-        self.write_in_note();
+        // Inline Write also appears beside an open plan. Keep that plan in view.
+        self.reading_note = false;
+        self.caret_to_show = None;
         self.focus_notes = true;
     }
 
