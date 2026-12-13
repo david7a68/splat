@@ -5492,8 +5492,9 @@ fn world_continuity() {
         let nearest = shell.expect_unclipped("Esen");
         let oldest = shell.expect_unclipped("Beacon Hall");
         assert!(nearest.top() < oldest.top(), "nearest visit first");
+        let rail = shell.update(|root, window, cx| root.rail_width(window, cx));
         assert!(
-            oldest.right() > keys.right(),
+            oldest.right() > rail,
             "the visit names have room beyond the rail"
         );
         capture(&mut shell, "12-back-menu");
@@ -5797,6 +5798,24 @@ fn world_continuity() {
                 .ends_with("- [ ] Who owns the light?\n"),
             "Undo restores the original question"
         );
+        // Two visits to Esen with different searches. Jump from another page to the older one.
+        show(&mut shell, pilot);
+        shell.replace_in("Search the world", "es");
+        show(&mut shell, hall);
+        show(&mut shell, pilot);
+        shell.replace_in("Search the world", "esen");
+        assert!(shell.read_app(|app| app.world_page.search() == "esen"));
+        shell.click("Timeline");
+        shell.right_click("id:nav-back");
+        shell.press("down down enter");
+        assert_eq!(shell.page(), Page::World);
+        assert_eq!(shell.selected_world_note(), Some(pilot));
+        assert_eq!(
+            shell.read_app(|app| app.world_page.search().to_owned()),
+            "es",
+            "the older World visit restores its own search"
+        );
+        shell.click("Clear");
         // A new draft and a concurrent external change both stay intact on refusal.
         show(&mut shell, pilot);
         let outside = format!("{saved}\nA bell rang.\n");

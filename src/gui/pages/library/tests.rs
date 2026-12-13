@@ -1256,6 +1256,29 @@ fn library_keys() {
         Some(third.clone()),
         "a reload is no visit"
     );
+    // Revisit the third entry with a narrower list. Jump back from another page.
+    for at in [1, 2] {
+        shell.update_and_notify(move |root| {
+            let row = root
+                .app
+                .library
+                .entry_row(at, None)
+                .expect("a listed entry");
+            root.app.library.press_entry(row.note);
+        });
+    }
+    search(&mut shell, &third);
+    assert_eq!(open(&mut shell), Some(third.clone()));
+    shell.click("Timeline");
+    shell.right_click("id:nav-back");
+    shell.press("down down enter");
+    assert_eq!(shell.page(), crate::Page::Library);
+    assert_eq!(open(&mut shell), Some(third.clone()));
+    assert_eq!(
+        shell.library_search(),
+        "",
+        "the older Library visit restores its own search"
+    );
     // Down in the search field moves the list's active row and Enter opens it; the field keeps
     // the keyboard (`kit::Keys`). In the list, End and Home reach its ends.
     shell.type_in("id:library-search", "a");

@@ -7,10 +7,9 @@
 //! changed, so a new way to move (a link, a search result, `Open in …`, Start fight) cannot skip
 //! the history. Only a settled page is a place: a page that is loading gives none.
 //!
-//! A step goes to `Places::destination`: the nearest place still there, of this campaign, that
-//! is not the place shown. The Library's Back button asks the same function. A step to what its
-//! page already has open only shows the page; anything else opens as the rail and a link do, and
-//! unsaved work stays.
+//! The arrows, menus and Library's Back button use `Places::visits`. It skips missing items,
+//! other campaigns and consecutive visits to the same place. A jump opens only the chosen
+//! visit. Each page keeps its own rules for unsaved work.
 use crate::history::{Step, Trail};
 use crate::{Page, Splat};
 use uuid::Uuid;
@@ -280,15 +279,16 @@ impl Splat {
             }
     }
 
-    /// Show `place`. When its page has its item open already, the page only shows: nothing
-    /// on it is opened again or cleared. Else the item opens as a click on the rail and a link
-    /// do. False when unsaved work holds the page on another item: the page then shows, says
-    /// why, and keeps the work.
+    /// Show the saved view, even on a return to the same note with a different search.
+    /// If a draft holds the page on another item, show that page and keep the draft.
     fn open_place(&mut self, place: &Place) -> bool {
-        // A jump can return to an older view of the same World note.
-        let restore_view = self.page == Page::World && place.page == Page::World;
         self.page = place.page;
-        if !restore_view && self.item_on(place.page).holds(&place.item, place.page) {
+        let already_open = match &place.item {
+            Item::World(at) => self.world_page.shows(at),
+            Item::Library(at) if !self.library.dirty() => self.library.shows(at),
+            _ => self.item_on(place.page).holds(&place.item, place.page),
+        };
+        if already_open {
             return true;
         }
         match &place.item {
