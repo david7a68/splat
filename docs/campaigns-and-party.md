@@ -52,6 +52,7 @@ Loose items come first. Each container has its own heading and a stack count. Co
 with the same name have a number from D&D Beyond. Use that number to tell them apart.
 Use the arrow beside a container to hide or show its contents. You can also select the
 row and press Shift+F10 for the same choices. Searches include hidden items.
+In a wide pane, large groups fill the left column first and then the right.
 
 - **Find an item.** Above eight stacks, filter by item or container name. Enter a bag’s
   name to see its contents. When you find an item by name, the row shows its location.
@@ -72,7 +73,7 @@ row and press Shift+F10 for the same choices. Searches include hidden items.
   Containers, custom items and items in use have no count controls.
 - **Remove items.** Choose a stack or press Delete on its row. Check the location and
   quantity. Use **Whole stack** to select all copies, then confirm. Custom items can
-  only be removed as a whole stack. Choose **Details** to see why an item is unavailable.
+  only be removed as a whole stack. Select an unavailable item to see why you cannot remove it.
 - **Remove a container.** Empty it first. Move items you want to keep and any coins on
   D&D Beyond. Removing an item in Splat deletes it from the shared inventory.
 - In either search field, use the arrow keys to choose a row and Enter to review it.

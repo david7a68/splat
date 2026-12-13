@@ -2030,6 +2030,14 @@ fn shared_inventory_layout() {
                         })
                         .expect("Lantern quantity")
                         .1;
+                    assert!(
+                        item.right() <= detail.left() && detail.right() < count.left(),
+                        "read name, charges and quantity in order"
+                    );
+                    assert!(
+                        detail.left() - item.left() < px(160.),
+                        "the charges belong beside the lantern even on a wide screen"
+                    );
                     shell.pointer_batch(vec![pointer::hover(first.center())]);
                     assert_eq!(shell.text_bounds(|s| s == "Lantern"), Some(item));
                     assert_eq!(
@@ -2069,6 +2077,12 @@ fn shared_inventory_layout() {
             sizes.minimum.0 >= 15 && sizes.compact.0 >= 20,
             "one line per item at narrow widths: {sizes:?}"
         );
+        if !adding {
+            assert!(
+                sizes.desktop.0 >= 50 && sizes.tall.0 == 92,
+                "long containers use the extra width: {sizes:?}"
+            );
+        }
         assert!(
             sizes.desktop.1 > sizes.narrow.1
                 && sizes.desktop.1 > sizes.compact.1
@@ -2076,6 +2090,53 @@ fn shared_inventory_layout() {
             "a wider inventory gives item details more room: {sizes:?}"
         );
     }
+    let mut shell = Shell::sized("party-columns", Seed::Campaign, 1920., 1080.);
+    shared_inventory(&mut shell);
+    let first = shell.expect_unclipped("id:inventory-row-17");
+    let next = shell.expect_unclipped("id:inventory-row-57");
+    assert!(first.right() < next.left() && first.top() == next.top());
+    let lantern = shell.expect_unclipped("id:inventory-row-12");
+    let mut quantity = |row: gpui::Bounds<gpui::Pixels>| {
+        shell
+            .texts()
+            .into_iter()
+            .find(|(s, b)| s == "3" && row.contains(&b.center()))
+            .expect("visible quantity")
+            .1
+            .left()
+    };
+    assert!(
+        (quantity(lantern) - quantity(first)).abs() <= px(1.),
+        "the counts in short groups align with the first column"
+    );
+    shell.pointer_batch(vec![pointer::hover(next.center())]);
+    shell.click("Increase Spell scroll 41 count in Scroll case");
+    shell.expect_unclipped("Set to 4");
+    shell.capture("party-inventory__columns__1920x1080");
+    shell.click("Cancel");
+    shell.press("end");
+    shell.expect_unclipped("Increase Spell scroll 80 count in Scroll case");
+    shell.press("delete");
+    assert!(shell.shows_text("Remove Spell scroll 80 from party inventory?"));
+
+    let mut shell = Shell::sized("party-resize", Seed::Campaign, 1600., 900.);
+    shared_inventory(&mut shell);
+    let drag = |shell: &mut Shell, by| {
+        let edge = shell
+            .expect_unclipped("Resize party members column")
+            .center();
+        shell.drag(edge, gpui::point(edge.x + px(by), edge.y));
+    };
+    drag(&mut shell, -180.);
+    let right = shell.expect_unclipped("id:inventory-row-57");
+    shell.pointer_batch(vec![pointer::hover(right.center())]);
+    shell.click("Increase Spell scroll 41 count in Scroll case");
+    shell.click("Cancel");
+    shell.press("end");
+    let end = shell.expect_unclipped("id:inventory-row-96");
+    drag(&mut shell, 260.);
+    let moved = shell.expect_unclipped("id:inventory-row-96");
+    assert!(moved.size.width > end.size.width, "two columns became one");
 }
 
 #[test]

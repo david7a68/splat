@@ -6158,7 +6158,7 @@ mark at the end of the name cell so the values stay aligned. In a mixed party, m
 characters `Made by hand`.
 
 While connected to a linked campaign, the last row of the Party list opens **Party inventory**.
-Give it the loot icon in the portrait slot. Count stacks and containers separately after the first read.
+Give it the loot icon in the portrait slot. Put the stack and container counts beside its name after the first read.
 When there are no members, offer it in the empty state. It uses the sheet pane and its narrow
 Back control. Leaving an edited character for the inventory uses the same guard as opening a sheet.
 Keep the member list visible when the pane fits. **Refresh party** reads the open inventory too.
@@ -6166,19 +6166,27 @@ Keep the member list visible when the pane fits. **Refresh party** reads the ope
 In that pane, **Add item** opens the campaign’s D&D Beyond catalogue. Use a searchable key list
 for the catalogue and the shared inventory. Show the inventory filter above eight rows.
 The pane title uses Title type. Put the search between the title and action where it fits.
+Below 500 px, let **Filter party inventory** take the title’s place beside **Add item**.
 Keep both lists within LIST_MEASURE. Show how many copies the party holds beside catalogue
 results. Add kind and rarity when space permits.
 
-Group stacks by mapping id. Use Section type for **Loose items** and the containers. Each container has
-a heading with its stack count beside the name. Use a hairline and S above the next group.
-Keep empty containers muted. Keep the arrow in its own column and indent quantities one
-step inside the group. Use Read rows (28 px) for stacks. Reserve the selection fill for
+Group stacks by mapping id. Use Name type for **Loose items** and the containers. Put the stack count
+beside each container name and a hairline after it. Leave S above the next group.
+Keep empty containers muted. Keep the arrow in its own column and indent item names one
+step inside the group. Put charges or a warning beside the name and the quantity at the right.
+Use Read rows (28 px) for stacks. Reserve the selection fill for
 the active row. Mark unavailable items with a warning icon and words. The arrow and
 row menu collapse or expand the contents. A search includes collapsed groups. Clearing
 the search restores them.
 Give containers with the same name distinct labels everywhere, including **Put in**, the
 confirmation and the result. A filter matches the container name as well as the item name.
 Show the location on filtered stacks so it remains visible when the heading is absent.
+
+From 760 px of pane width, use two columns for groups of at least 12 stacks in the unfiltered
+inventory. Read down the first column and then down the second. Align the counts in shorter
+groups with the first column. Keep headings and the filter results at full width.
+Use `KeyList::two_columns` with `Keys::measured`. The list scrolls by line, while the keyboard,
+selection and menus follow each stack by id, including when the splitter moves.
 
 Reserve a quiet **+** at the right edge of each eligible container. Show it on hover
 or keyboard selection. Name it **Add item to <container>** and offer the same action

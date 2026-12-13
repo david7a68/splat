@@ -122,7 +122,7 @@ pub(super) fn pane(
                 cx.notify();
             }))
     } else {
-        Button::primary("inventory-add", "Add item")
+        Button::secondary("inventory-add", "Add item")
             .icon(icons::ADD)
             .blocked(blocked)
             .on_click(kit::clicked(cx, |root| add_item(root, None)))
@@ -149,13 +149,21 @@ pub(super) fn pane(
     let mut keys = kit::Keys::new(count, page, key_list, |root, at, _, cx| {
         choose(root, at, cx)
     });
+    let mut lines = count;
     if let Some((shown, items)) = inv.stacks() {
-        let index = state.stacks.of(shown, |shown| {
+        let (index, changed) = state.stacks.of_changed(shown, |shown| {
             shown
                 .iter()
                 .map(|place| place.map(|i| SharedString::from(items[i].id.to_string())))
                 .collect()
         });
+        lines = state.inventory.two_columns(
+            count,
+            changed,
+            width >= px(760.0) && inv.query().trim().is_empty(),
+            12,
+            |i| shown[i].is_some_and(|at| items[at].contents.is_none()),
+        );
         let commands = index.clone();
         keys = keys.rows(
             move |_| index.clone(),
@@ -224,8 +232,8 @@ pub(super) fn pane(
             label,
             if adding {
                 "Search items"
-            } else if width < px(420.0) {
-                "Filter"
+            } else if width < px(500.0) {
+                "Filter party inventory"
             } else {
                 "Filter items"
             },
@@ -244,8 +252,11 @@ pub(super) fn pane(
     } else {
         None
     };
-    let mut header = kit::wrapping_row().gap(S).justify_between().child(heading);
-    if width >= px(368.0)
+    let mut header = kit::wrapping_row().gap(S).justify_between();
+    if adding || wide || search.is_none() {
+        header = header.child(heading);
+    }
+    if (!adding || width >= px(368.0))
         && let Some(field) = search.take()
     {
         header = header.child(div().flex_1().min_w_0().child(field));
@@ -305,13 +316,13 @@ pub(super) fn pane(
                 .party
                 .stock_list
                 .get_or_insert_with(|| {
-                    gpui::ListState::new(count, gpui::ListAlignment::Top, px(400.0))
+                    gpui::ListState::new(lines, gpui::ListAlignment::Top, px(400.0))
                 })
                 .clone();
             let old = list.item_count();
-            if old != count {
-                let start = old.min(count);
-                list.splice(start..old, count - start);
+            if old != lines {
+                let start = old.min(lines);
+                list.splice(start..old, lines - start);
             }
             let digit = kit::measure::digit_width(window, Type::Body);
             keys.measured(
@@ -459,7 +470,10 @@ fn stock_row(
             .h(Density::Read.row())
             .px(S)
             .pl(S + Density::Read.control() + S)
-            .child(kit::text(Type::Section, c.text, "Loose items"))
+            .pr(S + Density::Read.control() + S)
+            .gap(S)
+            .child(kit::text(Type::Name, c.text, "Loose items"))
+            .child(div().flex_1().child(kit::rule()))
             .into_any_element();
     };
     let Change::Remove(item, _) = choice else {
@@ -523,16 +537,11 @@ fn stock_row(
         }
         let line = line
             .child(
-                kit::text::one_line(Type::Section, if n == 0 { c.muted } else { c.text }, name)
+                kit::text::one_line(Type::Name, if n == 0 { c.muted } else { c.text }, name)
                     .min_w_0(),
             )
             .child(kit::secondary_text(count).flex_none())
-            .child(div().flex_1())
-            .child(
-                kit::text(Type::Small, c.accent, action)
-                    .flex_none()
-                    .when(!revealed, |s| s.invisible()),
-            )
+            .child(div().flex_1().min_w_0().child(kit::rule()))
             .child(div().w(Density::Read.control()).flex_none().when_some(
                 bag.filter(|_| revealed && reader.inventory_blocked().is_none()),
                 |slot, bag| {
@@ -551,7 +560,7 @@ fn stock_row(
                 },
             ));
         return area
-            .when(at > 0, |group| group.pt(S).child(kit::rule()))
+            .when(at > 0, |group| group.pt(S))
             .child(line)
             .into_any_element();
     }
@@ -588,6 +597,31 @@ fn stock_row(
         active || pending.is_some(),
         cx,
     );
+    let indent = if !location_only && inv.containers() > 0 {
+        Density::Read.control() + S + L
+    } else {
+        S
+    };
+    let mut description = kit::h_flex()
+        .flex_1()
+        .min_w_0()
+        .pl(indent)
+        .gap(S)
+        .child(kit::text::one_line(Type::Body, c.text, item.name.clone()).min_w_0());
+    if !detail.is_empty() {
+        if blocked {
+            description = description.child(kit::icon(icons::WARN, Type::Body, c.result.warning));
+        }
+        description = description.child(
+            kit::text::one_line(
+                Type::Small,
+                if blocked { c.result.warning } else { c.muted },
+                detail.to_owned(),
+            )
+            .max_w(px(168.0)),
+        );
+    }
+    line = line.child(description);
     let count = pending.unwrap_or(item.quantity);
     let digits = kit::stepper::digits(count.into()).max(3);
     let well = digit * digits as f32 + S * 2. + XS;
@@ -608,7 +642,7 @@ fn stock_row(
             if first
                 && inv.adjustment().is_some()
                 && let Some(list) = &root.pages.party.stock_list
-                && let Some(row) = list.bounds_for_item(at)
+                && let Some(row) = list.bounds_for_item(root.pages.party.inventory.line_for(at))
             {
                 let bottom = row.bottom() + Density::Read.control() + XS * 2.;
                 list.scroll_by((bottom - list.viewport_bounds().bottom()).max(px(0.)));
@@ -638,28 +672,16 @@ fn stock_row(
         line = line.child(kit::stepper::resting(
             well,
             kit::h_flex()
-                .gap(XS)
-                .child(kit::text(Type::Strong, c.text, item.quantity.to_string()))
-                .child(kit::text(Type::Small, c.faint, "×")),
+                .ml(-L)
+                .child(kit::text(Type::Small, c.faint, "×").w(L))
+                .child(kit::text(Type::Strong, c.text, item.quantity.to_string())),
         ));
     }
-    line = line.child(
-        kit::text::one_line(Type::Body, c.text, item.name.clone())
-            .min_w_0()
-            .flex_1(),
-    );
-    if !detail.is_empty() {
-        if blocked {
-            line = line.child(kit::icon(icons::WARN, Type::Body, c.result.warning));
-        }
-        line = line.child(
-            kit::text::one_line(
-                Type::Small,
-                if blocked { c.result.warning } else { c.muted },
-                detail.to_owned(),
-            )
-            .max_w(px(168.0)),
-        );
+    // Both rows have S padding and an S gap, so half the inner width plus the gap
+    // leaves the same inset for the controls as in the first column of a long group.
+    let short = root.pages.party.inventory.full_line_in_columns(at);
+    if short {
+        line = line.child(div().w(gpui::relative(0.5)).flex_none());
     }
     area = area.child(line);
     if let Some(target) = pending {
@@ -667,6 +689,7 @@ fn stock_row(
             &item,
             target,
             inv.progress().or(reader.inventory_blocked()),
+            short,
             cx,
         ));
     }
@@ -677,6 +700,7 @@ fn confirm_count(
     item: &Item,
     target: u32,
     blocked: Option<&'static str>,
+    short: bool,
     cx: &Context<SplatRoot>,
 ) -> impl IntoElement {
     let id = item.id;
@@ -727,6 +751,9 @@ fn confirm_count(
                 .child(cancel)
                 .child(action),
         )
+        .when(short, |line| {
+            line.child(div().w(gpui::relative(0.5)).flex_none())
+        })
 }
 
 fn question(

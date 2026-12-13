@@ -247,10 +247,10 @@ pub(super) fn list(
                                         .justify_center()
                                         .child(kit::icon(icons::LOOT, Type::Heading, c.muted)),
                                 )
+                                .child(kit::text(Type::Name, c.text, "Party inventory").flex_none())
                                 .child(
-                                    kit::v_flex()
-                                        .child(kit::text(Type::Name, c.text, "Party inventory"))
-                                        .child(kit::secondary_text(summary.clone())),
+                                    kit::text::one_line(Type::Small, c.muted, summary.clone())
+                                        .min_w_0(),
                                 )
                                 .into_any_element(),
                         );
