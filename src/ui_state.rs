@@ -79,9 +79,9 @@ pub struct UiState {
     /// The DM showed or hid the party bar on the Session page.
     #[serde(default)]
     pub party_bar: Option<bool>,
-    /// The DM hid the session list on the Session page.
+    /// The DM opened the session list on the Session page.
     #[serde(default)]
-    pub session_list_hidden: bool,
+    pub session_list_open: bool,
     /// The DM screen's row height on this computer and the grid shown in each campaign.
     #[serde(default)]
     pub dm_screen: crate::screen::Kept,
@@ -317,7 +317,7 @@ mod tests {
             column_widths: BTreeMap::from([("navigation".to_owned(), 240.0)]),
             touchpad_speed: crate::touchpad::TouchpadSpeed::Twelve,
             party_bar: Some(false),
-            session_list_hidden: true,
+            session_list_open: true,
             dm_screen: {
                 let mut kept = crate::screen::Kept::showing(
                     Uuid::from_u128(7),

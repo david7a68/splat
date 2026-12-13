@@ -461,6 +461,7 @@ fn no_session_played_is_the_empty_state() {
         shell.update_app(|app| app.sessions.gv_set_tab(1));
         shell.settle();
         if window.0 == 1920. {
+            shell.press("ctrl-\\");
             shell.expect_bounds(
                 "Session 1: Harbor raid · 2025-12-24 · Current",
                 "no longer in play",
@@ -2244,7 +2245,8 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             encounter_rows(&mut shell)
         );
         shell.update_and_notify(|root| root.app.sessions.select(played));
-        shell.click("DM screen");
+        // Leave the plan closed. The group link must show its editor from Note too.
+        shell.click_through(&["Session", "id:session-tabs-Note", "DM screen"]);
         // A group's name shows its target where the DM looks: the Sessions page with that
         // group's editor open, as the plan's own link does; while another draft is unsaved,
         // the DM screen stays and the shared footer says why.
@@ -2262,6 +2264,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             shell.read_app(|app| app.encounters.group_open_in_plan()),
             "with the group's editor open"
         );
+        shell.expect_unclipped("Back to the plan");
         shell.update_and_notify(|root| {
             let _ = root.app.encounters.new_group_in_plan();
         });
@@ -9000,11 +9003,7 @@ fn party_tile_rests_say_why_they_are_off() {
 fn the_plan_rest_for_the_played_session_is_the_partys() {
     for window in SIZES {
         let mut shell = resting(&sized("screen-rest-plan", window), window);
-        shell.click("Session");
-        // A narrow page shows the plan and the note on tabs.
-        if shell.bounds("id:session-tabs-Plan").is_some() {
-            shell.click("id:session-tabs-Plan");
-        }
+        shell.click_through(&["Session", "id:session-tabs-Plan"]);
         shell.click("Add Long rest");
         let words = painted(&mut shell);
         let count = members(&mut shell).len();
