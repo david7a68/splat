@@ -208,14 +208,14 @@ impl Encounters {
         }
     }
 
-    /// The DM's choice in the creature's disk conflict (`creature_pane`): `keep` takes the
+    /// The DM's choice in the creature's disk conflict (`creature_pane`): `Keep` takes the
     /// file's place and text as the baseline, so the next Save overwrites it; else the pane
     /// closes and its changes go.
-    pub fn creature_disk_choice(&mut self, keep: bool) {
+    pub fn creature_disk_choice(&mut self, choice: crate::design::DraftChoice) {
         let Some(editor) = self.creature.as_mut() else {
             return;
         };
-        if keep {
+        if choice == crate::design::DraftChoice::Keep {
             if let Some(change) = editor.recovery.accept() {
                 editor.path = change.path;
                 editor.baseline = change.text.unwrap_or_default();

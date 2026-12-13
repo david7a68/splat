@@ -116,12 +116,11 @@ fn detail_width(page: Pixels) -> Pixels {
 /// Home on its splitter gives the natural width back.
 fn detail_column(page: Pixels) -> kit::EdgeColumn {
     kit::EdgeColumn::new(
-        "timeline_detail_panel",
+        kit::edge::TIMELINE,
         kit::edge::Side::Right,
         detail_width(page),
         PANEL_MIN_WIDTH..=crate::gui::theme::PANEL_DRAG_MAX_WIDTH,
     )
-    .name(kit::edge::column_words("timeline_detail_panel"))
 }
 
 /// The page.

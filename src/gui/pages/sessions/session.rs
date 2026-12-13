@@ -15,7 +15,7 @@ use theme::{Density, L, LIST_MEASURE, READER_MEASURE, S, Type, XS, colors};
 
 /// Keep lines of the previous note easy to scan even on a full 4K screen.
 const COMPARISON_DEFAULT_MAX: Pixels = px(640.);
-const COMPARISON_COLUMN: &str = "session_comparison";
+const COMPARISON_COLUMN: &str = kit::edge::COMPARISON.key();
 
 /// What the pane shows, worked out before anything draws.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,13 +48,12 @@ fn comparison_columns(
         .clamp(READER_MEASURE, COMPARISON_DEFAULT_MAX);
     let preferred = (limit - draft - L).clamp(theme::PANEL_MIN_WIDTH, target);
     let reader = kit::EdgeColumn::new(
-        COMPARISON_COLUMN,
+        kit::edge::COMPARISON,
         kit::edge::Side::Left,
         preferred,
         theme::PANEL_MIN_WIDTH..=theme::PANEL_DRAG_MAX_WIDTH,
     )
-    .page_keeps(theme::PANEL_MIN_WIDTH + L)
-    .name("comparison");
+    .page_keeps(theme::PANEL_MIN_WIDTH + L);
     let pad = (centre - preferred - L)
         .min(limit - theme::PANEL_DRAG_MAX_WIDTH - L - draft)
         .max(px(0.))

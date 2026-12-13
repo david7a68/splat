@@ -3,7 +3,7 @@
 use super::tiles::entries::{MORE_THAN_ONE, Purpose, SEARCH_HINT, Search};
 use crate::gui::{SplatRoot, kit};
 use crate::screen::{Kind, Pin, resolved::Resolved};
-use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Window, div};
+use gpui::{AnyElement, Context, InteractiveElement, ParentElement, Window, div};
 
 pub(super) struct GridSearch {
     search: Search,
@@ -41,7 +41,11 @@ fn choose_for_grid(
     }
 }
 
-pub(super) fn grid_dialog(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+pub(super) fn grid_dialog(
+    root: &mut SplatRoot,
+    window: &gpui::Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     let state = root.pages.screen.grid_search.as_mut()?;
     if state.campaign != root.app.campaigns.active_id() || root.app.page != crate::Page::Screen {
         root.pages.screen.grid_search = None;
@@ -128,6 +132,6 @@ pub(super) fn grid_dialog(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> 
             .on_escape(move |window, cx| {
                 let _ = entity.update(cx, |root, cx| close_grid_search(root, window, cx));
             })
-            .into_any_element(),
+            .present(window, cx),
     )
 }

@@ -780,42 +780,37 @@ fn text_conflict(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let id = item.entry.id;
-    let overwrite = act::<gpui::ClickEvent>(cx, move |root, campaign, _, _, _| {
-        let reader = host.reader(root);
-        match reader.texts().overwrite(campaign, id) {
-            Ok(change) => reader.text_overwritten(campaign.id, id, change),
-            Err(error) => reader.text_refused(error),
-        }
-    });
-    let reload = act::<gpui::ClickEvent>(cx, move |root, campaign, _, _, _| {
-        let reader = host.reader(root);
-        match reader.texts().reload(campaign.id, id) {
-            Ok(()) => reader.text_reloaded(campaign.id, id),
-            Err(error) => reader.text_refused(error),
-        }
-    });
     kit::v_flex()
         .gap(theme::S)
         .w_full()
-        .child(
-            kit::Message::new(
-                kit::Tone::Warning,
-                format!(
-                    "{} changed on disk. Your draft is safe until you choose.",
-                    item.entry.name
-                ),
-            )
-            .action(
-                kit::Button::secondary(host.id("world-text-overwrite"), "Overwrite with my draft")
-                    .density(theme::Density::Read)
-                    .on_click(overwrite),
-            )
-            .destructive(
-                kit::Button::destructive(host.id("world-text-reload"), "Reload and lose my draft")
-                    .density(theme::Density::Read)
-                    .on_click(reload),
+        .child(super::panes::conflict_message(
+            format!(
+                "{} changed on disk. Your draft is safe until you choose.",
+                item.entry.name
             ),
-        )
+            (
+                host.id("world-text-overwrite"),
+                host.id("world-text-reload"),
+            ),
+            cx,
+            move |root, campaign, _, choice| {
+                let reader = host.reader(root);
+                match choice {
+                    crate::design::DiskConflictChoice::Overwrite => {
+                        match reader.texts().overwrite(campaign, id) {
+                            Ok(change) => reader.text_overwritten(campaign.id, id, change),
+                            Err(error) => reader.text_refused(error),
+                        }
+                    }
+                    crate::design::DiskConflictChoice::Reload => {
+                        match reader.texts().reload(campaign.id, id) {
+                            Ok(()) => reader.text_reloaded(campaign.id, id),
+                            Err(error) => reader.text_refused(error),
+                        }
+                    }
+                }
+            },
+        ))
         // The comparison is a list of its rows: in the reader's scrolling pane it takes a
         // height of its own (about twelve lines), and scrolls inside it.
         .child(div().h(COMPARISON_HEIGHT).child(kit::DraftComparison::new(
@@ -1865,23 +1860,18 @@ fn join_form(
         );
     }
     if view.sides.len() > 1 {
-        let chosen = view.sides.iter().position(|side| *side == view.side);
-        let sides = view.sides.clone();
         form = form.child(kit::field(
             "Side",
             None,
             None,
-            kit::Dropdown::new(
+            kit::Dropdown::keyed(
                 host.id("world-join-side"),
                 "Side",
-                view.sides
-                    .iter()
-                    .map(|side| SharedString::from(crate::design::reader::human_label(side)))
-                    .collect::<Vec<SharedString>>(),
-                chosen,
+                kit::menu::side_options(view.sides.clone()),
+                Some(view.side.clone()),
             )
-            .on_select(kit::on_edit(cx, move |root, at: &usize| {
-                if let (Some(side), Some((campaign, index))) = (sides.get(*at), super::world(root))
+            .on_select(kit::on_edit(cx, move |root, side: &String| {
+                if let Some((campaign, index)) = super::world(root)
                     && let Some(position) = index.position(id)
                 {
                     let _ = host.reader(root).join_act(

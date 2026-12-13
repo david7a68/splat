@@ -12,8 +12,8 @@
 //! }
 //! ```
 use super::{
-    FaultMessage, FooterRank, KeptLine, Lost, MessageChoice, Messages, Outcome, Press, Tone, Typed,
-    footer_order, holding, refusal_rank,
+    FaultMessage, FooterRank, KeptLine, Lock, Lost, MessageChoice, Messages, Outcome, Press, Tone,
+    Typed, footer_order, refusal_rank,
 };
 use crate::design::results::Ticket;
 
@@ -40,7 +40,7 @@ pub struct PlainChoice {
     /// Words on hover (a link's path).
     pub hover: Option<String>,
     /// Why it cannot be pressed now.
-    pub locked: Option<String>,
+    pub lock: Lock,
     /// What pressing it does, in a help line under it.
     pub help: Option<String>,
 }
@@ -51,7 +51,7 @@ pub struct PlainUndo {
     /// `Undo remove Ash`: the whole label.
     pub label: String,
     /// Why it waits now.
-    pub locked: Option<String>,
+    pub lock: Lock,
 }
 
 /// The file a line is about, on a line under its words.
@@ -115,7 +115,7 @@ impl<A> PlainLine<A> {
         let mut line = Self::for_test(words, Some(ticket));
         line.undo = Some(PlainUndo {
             label: label.to_owned(),
-            locked: None,
+            lock: Lock::None,
         });
         line.undo_id = Some(id);
         line
@@ -125,7 +125,11 @@ impl<A> PlainLine<A> {
 impl<A: Clone> PlainLine<A> {
     /// The press of its Undo, unless it waits.
     pub fn press_undo(&self) -> Option<Press<A>> {
-        if self.undo.as_ref().is_some_and(|undo| undo.locked.is_some()) {
+        if self
+            .undo
+            .as_ref()
+            .is_some_and(|undo| undo.lock.reason().is_some())
+        {
             return None;
         }
         Some(Press {
@@ -136,7 +140,7 @@ impl<A: Clone> PlainLine<A> {
 
     /// The press of its choice at `at`, unless it waits.
     pub fn press_choice(&self, at: usize) -> Option<Press<A>> {
-        if self.choices.get(at)?.locked.is_some() {
+        if self.choices.get(at)?.lock.reason().is_some() {
             return None;
         }
         Some(Press {
@@ -185,10 +189,7 @@ impl<A> PlainLine<A> {
                     form,
                     words,
                     hover: body.hovers.get(at).cloned().flatten().or(hover),
-                    locked: body
-                        .locks
-                        .get(at)
-                        .and_then(|lock| holding(lock).map(str::to_owned)),
+                    lock: body.locks[at].clone(),
                     help: body
                         .helps
                         .get(at)
@@ -205,7 +206,7 @@ impl<A> PlainLine<A> {
             help: body.help.iter().map(ToString::to_string).collect(),
             undo: body.undo.as_ref().map(|step| PlainUndo {
                 label: step.label(),
-                locked: holding(&body.undo_lock).map(str::to_owned),
+                lock: body.undo_lock,
             }),
             choices: plain_choices,
             file: body.file.as_ref().map(|file| PlainFile {

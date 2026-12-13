@@ -228,7 +228,7 @@ impl Widths {
     fn new(room: gpui::Pixels, cx: &gpui::App) -> Self {
         // The roster takes about half the page unless the DM has dragged its edge.
         let list_width = (room * 0.4 + px(96.0)).clamp(ROSTER.start, ROSTER.end);
-        let drawn = kit::edge::column_width("party_members", cx)
+        let drawn = kit::edge::column_width(kit::edge::MEMBERS.key(), cx)
             .map_or(list_width, px)
             .clamp(ROSTER.start, ROSTER.end);
         Self {
@@ -406,7 +406,7 @@ fn body(
         .child(
             kit::Columns::new("party-columns")
                 .column(widths.list_width, ROSTER, list)
-                .saved("party_members")
+                .saved(kit::edge::MEMBERS)
                 .rest(div().size_full().pl(crate::gui::theme::M).child(sheet)),
         )
         .into_any_element()

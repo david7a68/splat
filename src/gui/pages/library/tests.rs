@@ -578,6 +578,35 @@ fn library_author_small() {
     assert!(shell.library_draft().contains(DRAFT_WORDS));
     assert!(shell.read_app(|app| app.library.entry_draft()));
     shell.capture("library-author__03-resumed-source__960x640");
+    // A second, independently registered package can have the same name.
+    let first = package_folder(&mut shell);
+    let (second, _) = same_name_package(&mut shell);
+    shell.click("Entry draft");
+    shell.click("id:library-new-place");
+    shell.capture("library-author__04-same-name-destinations__960x640");
+    shell.press("end enter");
+    let destination = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            let app = &mut root.app;
+            app.library.new_entry_view(&app.campaigns).unwrap().root
+        })
+    };
+    assert_eq!(destination(&mut shell).as_ref(), Some(&second));
+    shell.click("id:library-new-place");
+    shell.click(&format!(
+        "Package · {} · Ashen Marches",
+        first.file_name().unwrap().to_string_lossy()
+    ));
+    assert_eq!(destination(&mut shell), Some(first));
+}
+
+fn same_name_package(shell: &mut Shell) -> (std::path::PathBuf, uuid::Uuid) {
+    let second = package_folder(shell).with_file_name("other-ashes");
+    let module = crate::library::create_module(&second, "Ashen Marches", "other_ashes").unwrap();
+    let id = module.id;
+    shell.update_app(move |app| app.campaigns.register_module(module).unwrap());
+    loaded(shell);
+    (second, id)
 }
 
 /// The fixture package's folder.
@@ -2885,12 +2914,7 @@ fn package_delete_entry() {
     shell.capture("package-delete-entry__12-deleted-draft-restored__1200x800");
 }
 
-/// Scenario `package-duplicate-id`, steps 01 and 02: a copied creature file keeps its original's
-/// identity; both rows say so, and the original opens in the editor.
-#[test]
-fn package_duplicate_id() {
-    let mut shell = Shell::new("package-duplicate-id", Seed::Campaign);
-    let package = package_folder(&mut shell);
+fn duplicate_wolf(package: &std::path::Path) -> String {
     let before = std::fs::read_to_string(package.join("Creatures/Cinder Wolf.md")).unwrap();
     let copy = before
         .replace("splat_name: Cinder Wolf", "splat_name: Cinder Wolf copy")
@@ -2898,6 +2922,58 @@ fn package_duplicate_id() {
         .replace("HP 22 (", "HP 44 (")
         .replace("| Hit Points | 22 (", "| Hit Points | 44 (");
     std::fs::write(package.join("Creatures/Cinder Wolf copy.md"), copy).unwrap();
+    before
+}
+
+/// Both files have their own action and explanation. A larger window gives
+/// the space above them to the editor.
+#[test]
+fn duplicate_repair_layout() {
+    let views = crate::gui::harness::layout(
+        "library-duplicate-repair",
+        Seed::Campaign,
+        |shell| {
+            duplicate_wolf(&package_folder(shell));
+            library(shell);
+            search(shell, "Cinder Wolf");
+            open_row(shell, "Cinder Wolf · ");
+            shell.click("Edit Markdown");
+        },
+        |shell| {
+            let editor = shell.expect_unclipped("Markdown editor");
+            let first = shell.expect_unclipped("Make Cinder Wolf copy.md a separate entry");
+            let second = shell.expect_unclipped("Make Cinder Wolf.md a separate entry");
+            let help = shell
+                .text_bounds(|s| s == "Bridge Ambush keeps Cinder Wolf.md.")
+                .unwrap();
+            assert!(editor.bottom() <= first.top() && first.bottom() <= help.top());
+            assert_eq!(
+                second.top() - help.bottom() - crate::gui::theme::HAIRLINE_WIDTH,
+                crate::gui::theme::L
+            );
+            editor.size
+        },
+    );
+    let wider = views.desktop.width > views.narrow.width
+        && views.desktop.width > views.compact.width
+        && views.full_4k.width >= views.tall.width;
+    let taller = views.narrow.height > views.minimum.height
+        && views.desktop.height > views.compact.height
+        && views.tall.height > views.desktop.height
+        && views.full_4k.height >= views.tall.height;
+    assert!(
+        wider && taller,
+        "editor grows with width ({wider}) and height ({taller}): {views:?}"
+    );
+}
+
+/// Scenario `package-duplicate-id`, steps 01 and 02: a copied creature file keeps its original's
+/// identity; both rows say so, and the original opens in the editor.
+#[test]
+fn package_duplicate_id() {
+    let mut shell = Shell::new("package-duplicate-id", Seed::Campaign);
+    let package = package_folder(&mut shell);
+    let before = duplicate_wolf(&package);
     library(&mut shell);
     search(&mut shell, "Cinder Wolf");
     let rows = names_starting("Cinder Wolf");
@@ -3977,6 +4053,26 @@ fn book_to_package() {
         "the reader lays out the saved HP in view"
     );
     shell.capture("book-to-package__04-book-creature-changed-in-package__1200x800");
+
+    // A folder distinguishes the destinations on screen. Only the registered
+    // package name belongs in the campaign file.
+    let (second, id) = same_name_package(&mut shell);
+    shell.click("Copy to…");
+    wait_for_copy_plan(&mut shell);
+    shell.click("Destination");
+    shell.capture("book-to-package__05-same-name-destinations__1200x800");
+    shell.click("Package · other-ashes · Ashen Marches");
+    wait_for_copy_plan(&mut shell);
+    shell.click("Create copy");
+    wait_for_copy(&mut shell);
+    assert!(second.join("Watch Aboleth.md").is_file());
+    let campaign = crate::content_workspace::CampaignDocument::load(&shell.campaign()).unwrap();
+    let choice = campaign
+        .selections
+        .iter()
+        .find(|s| s.package.id == Some(id))
+        .unwrap();
+    assert_eq!(choice.name.as_deref(), Some("Ashen Marches"));
 }
 
 /// Wait while the copy dialog writes the copy (on a thread).

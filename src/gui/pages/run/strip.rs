@@ -210,6 +210,7 @@ pub(crate) fn render_strip(
         }
         line = line.child(
             kit::Button::primary("run-strip-next-turn", "Next turn")
+                .reserve(window, cx)
                 .icon(icons::NEXT)
                 .density(Density::Read)
                 .on_click(kit::clicked(cx, |root| {

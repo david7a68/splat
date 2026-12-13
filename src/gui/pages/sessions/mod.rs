@@ -331,7 +331,8 @@ pub(crate) fn render(
     } else {
         notes_view(root, width, window, cx)
     };
-    let dialog = recordings::delete_dialog(root, cx).or_else(|| form::delete_dialog(root, cx));
+    let dialog = recordings::delete_dialog(root, window, cx)
+        .or_else(|| form::delete_dialog(root, window, cx));
     kit::v_flex()
         .size_full()
         .child(header)
@@ -574,7 +575,7 @@ fn notes_view(
     let list_hides = root.app.sessions.gv_list_hides();
     // The list's width as the DM dragged and saved it (`session_list_panel`), not its
     // default: the pane's width chooses between the plan beside the note and the tabs.
-    let list_width = kit::edge::column_width("session_list_panel", cx)
+    let list_width = kit::edge::column_width(kit::edge::SESSIONS.key(), cx)
         .map_or(LIST_WIDTH, px)
         .clamp(LIST_MIN, LIST_MAX);
     let session_width = if list_hides {
@@ -596,7 +597,7 @@ fn notes_view(
         .child(list::render(root, window, cx));
     kit::Columns::new("session-columns")
         .column(LIST_WIDTH, LIST_MIN..LIST_MAX, list)
-        .saved("session_list_panel")
+        .saved(kit::edge::SESSIONS)
         .rest(div().size_full().pl(S).child(body))
         .into_any_element()
 }

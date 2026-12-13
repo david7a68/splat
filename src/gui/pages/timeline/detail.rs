@@ -441,19 +441,17 @@ fn form(
         "Kind",
         day_start,
         None,
-        kit::Dropdown::new(
+        kit::Dropdown::keyed(
             part(id, "kind"),
             "Kind of event",
-            Kind::ALL.iter().map(|kind| kind.word()),
-            Kind::ALL.iter().position(|kind| *kind == event.kind),
+            Kind::ALL.iter().map(|kind| (*kind, kind.word())),
+            Some(event.kind),
         )
-        .on_select(kit::on_edit(cx, move |root, at: &usize| {
-            if let Some(kind) = Kind::ALL.get(*at).copied() {
-                root.app.timeline.choose(
-                    &owner,
-                    crate::timeline::EventChoice::Kind { from, to: kind },
-                );
-            }
+        .on_select(kit::on_edit(cx, move |root, kind: &Kind| {
+            root.app.timeline.choose(
+                &owner,
+                crate::timeline::EventChoice::Kind { from, to: *kind },
+            );
         })),
     );
     // settle_length keeps a draft only for a journey with checks.

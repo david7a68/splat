@@ -480,6 +480,12 @@ fn add_the_first_campaign() {
         Some("Enter a campaign name and a folder first.")
     );
     let folder = tempfile::tempdir().expect("a folder");
+    let future = folder.path().join("not-created");
+    shell.update_app(|app| app.campaigns.set_form_path(future.to_str().unwrap()));
+    assert!(
+        !shell.has_text(|words| words.contains("Will create") && words.contains("not-created"))
+    );
+    shell.update_app(|app| app.campaigns.set_form_path(""));
     shell.type_in("Campaign name", "Salt Road");
     assert_eq!(
         shell.read_app(|app| app.campaigns.form_reason_words()),
@@ -728,6 +734,13 @@ fn recording_tab() {
         input(&mut shell).as_deref(),
         Some("table.mic"),
         "in use after Save"
+    );
+    shell.click("Speech model");
+    shell.press("ctrl-a backspace");
+    shell.screen_reader();
+    assert_eq!(
+        shell.accessible("TextInput", "Speech model")["description"],
+        "Enter the model’s name."
     );
 }
 

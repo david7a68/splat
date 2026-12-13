@@ -828,7 +828,10 @@ impl MenuItem {
         // the item and not by its place.
         let focus = window
             .use_keyed_state(
-                ElementId::NamedChild(std::sync::Arc::new(key), SharedString::new_static("focus")),
+                ElementId::NamedChild(
+                    std::sync::Arc::new(key.clone()),
+                    SharedString::new_static("focus"),
+                ),
                 cx,
                 |_, cx| cx.focus_handle(),
             )
@@ -860,7 +863,7 @@ impl MenuItem {
             None => self.label.clone(),
         };
         let mut row = div()
-            .id(id.clone())
+            .id(key)
             .flex()
             .flex_row()
             .items_center()
@@ -1170,15 +1173,23 @@ impl RenderOnce for MenuButton {
     }
 }
 
+/// A side is identified by its original name. Formatting may change spaces or case.
+pub fn side_options(sides: Vec<String>) -> impl Iterator<Item = (String, String)> {
+    sides.into_iter().map(|side| {
+        let words = crate::design::reader::human_label(&side);
+        (side, words)
+    })
+}
+
 /// A choice of one value from a list (`design::Dropdown`): the chosen words (or the placeholder in
 /// faint) and a caret in a field-like frame; its menu lists every choice with a check on the
 /// chosen one.
 #[derive(IntoElement)]
-pub struct Dropdown {
+pub struct Dropdown<K: Eq + std::fmt::Debug + 'static> {
     id: ElementId,
     /// Each choice's identity (its value) and words.
-    options: Vec<(SharedString, SharedString)>,
-    chosen: Option<usize>,
+    options: Vec<(K, SharedString)>,
+    chosen: Option<K>,
     placeholder: SharedString,
     name: SharedString,
     blocked: Option<SharedString>,
@@ -1186,47 +1197,46 @@ pub struct Dropdown {
     density: Density,
     extra: Vec<MenuItem>,
     groups: Vec<usize>,
-    locks: Vec<(usize, SharedString)>,
+    locks: Vec<(K, SharedString)>,
     locked_look: bool,
     focus: bool,
     small: bool,
     one_line: bool,
-    on_select: Option<super::OnIndex>,
+    on_select: Option<super::OnSelect<K>>,
 }
 
-impl Dropdown {
-    /// A choice among the app's own fixed words, which are each choice's identity.
+impl Dropdown<&'static str> {
+    /// Only fixed application words can serve as their own keys.
     pub fn new(
         id: impl Into<ElementId>,
         name: impl Into<SharedString>,
-        options: impl IntoIterator<Item = impl Into<SharedString>>,
-        chosen: Option<usize>,
+        options: impl IntoIterator<Item = &'static str>,
+        chosen: Option<&'static str>,
     ) -> Self {
         Self::keyed(
             id,
             name,
-            options.into_iter().map(|words| {
-                let words: SharedString = words.into();
-                (words.clone(), words)
-            }),
+            options.into_iter().map(|words| (words, words)),
             chosen,
         )
     }
+}
 
+impl<K: Eq + std::fmt::Debug + 'static> Dropdown<K> {
     /// A choice among the DM's data (sessions, campaigns, events): each choice's value (its id)
     /// and words, so two choices of one name stay two, and the keyboard stays on its value when
     /// the list changes.
     pub fn keyed(
         id: impl Into<ElementId>,
         name: impl Into<SharedString>,
-        options: impl IntoIterator<Item = (impl Into<SharedString>, impl Into<SharedString>)>,
-        chosen: Option<usize>,
+        options: impl IntoIterator<Item = (K, impl Into<SharedString>)>,
+        chosen: Option<K>,
     ) -> Self {
         Self {
             id: id.into(),
             options: options
                 .into_iter()
-                .map(|(key, words)| (key.into(), words.into()))
+                .map(|(key, words)| (key, words.into()))
                 .collect(),
             chosen,
             placeholder: SharedString::default(),
@@ -1261,10 +1271,10 @@ impl Dropdown {
         self
     }
 
-    /// The choice at `index` cannot be chosen now, with its reason on its row (`Already linked
+    /// The choice with `key` cannot be chosen now, with its reason on its row (`Already linked
     /// to another campaign.`).
-    pub fn blocked_choice(mut self, index: usize, reason: impl Into<SharedString>) -> Self {
-        self.locks.push((index, reason.into()));
+    pub fn blocked_choice(mut self, key: K, reason: impl Into<SharedString>) -> Self {
+        self.locks.push((key, reason.into()));
         self
     }
 
@@ -1309,8 +1319,8 @@ impl Dropdown {
     }
 
     event_handler!(
-        /// The index the DM chose. Fits `cx.listener(|root, index: &usize, window, cx| …)`.
-        on_select(&usize)
+        /// The value the DM chose, even if the list was reordered.
+        on_select(&K)
     );
 }
 
@@ -1452,7 +1462,7 @@ impl ChoiceFrame {
     }
 }
 
-impl RenderOnce for Dropdown {
+impl<K: Eq + std::fmt::Debug + 'static> RenderOnce for Dropdown<K> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = is_open(&self.id, window, cx);
         let column = ChoiceFrame {
@@ -1460,7 +1470,9 @@ impl RenderOnce for Dropdown {
             name: self.name.clone(),
             words: self
                 .chosen
-                .and_then(|index| self.options.get(index).map(|(_, words)| words.clone())),
+                .as_ref()
+                .and_then(|chosen| self.options.iter().find(|(key, _)| key == chosen))
+                .map(|(_, words)| words.clone()),
             placeholder: self.placeholder.clone(),
             blocked: self.blocked.clone(),
             width: self.width,
@@ -1470,15 +1482,18 @@ impl RenderOnce for Dropdown {
             small: self.small,
         }
         .column(window, cx);
+        if !open {
+            return column;
+        }
         let mut choices: Vec<MenuItem> = self
             .options
-            .iter()
+            .into_iter()
             .enumerate()
             .map(|(index, (key, words))| {
                 let on_select = self.on_select.clone();
-                let mut item =
-                    MenuItem::keyed(key.clone(), words.clone()).checked(self.chosen == Some(index));
-                // The tests' name for the row; its identity stays its value.
+                // Only GPUI needs a textual ID. The press and the selected value keep the original key.
+                let mut item = MenuItem::keyed(format!("value-{key:?}"), words)
+                    .checked(self.chosen.as_ref() == Some(&key));
                 item.element = Some(format!("choice-{index}").into());
                 item.rule_before = index > 0 && self.groups.contains(&index);
                 item.one_line = self.one_line;
@@ -1486,11 +1501,11 @@ impl RenderOnce for Dropdown {
                 item.blocked = self
                     .locks
                     .iter()
-                    .find(|(at, _)| *at == index)
+                    .find(|(value, _)| value == &key)
                     .map(|(_, reason)| reason.clone());
                 item.on_click(move |_, window, cx| {
                     if let Some(on_select) = &on_select {
-                        on_select(&index, window, cx);
+                        on_select(&key, window, cx);
                     }
                 })
             })
@@ -1500,9 +1515,6 @@ impl RenderOnce for Dropdown {
             item.small = small;
             item
         }));
-        if !open {
-            return column;
-        }
         // Blocked: the reason at the top, and every choice and command held under it.
         if self.blocked.is_some() {
             for item in &mut choices {

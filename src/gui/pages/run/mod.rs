@@ -280,11 +280,11 @@ pub(super) enum Side {
 }
 
 impl Side {
-    fn id(self) -> &'static str {
+    fn id(self) -> kit::edge::ColumnId {
         match self {
-            Self::Live => "run_panel",
-            Self::Setup => "run_setup_panel",
-            Self::Ended => "run_ended_log",
+            Self::Live => kit::edge::RUN,
+            Self::Setup => kit::edge::SETUP,
+            Self::Ended => kit::edge::LOG,
         }
     }
 }
@@ -301,7 +301,6 @@ pub(super) fn side_column(side: Side, room: Pixels, window: Pixels) -> kit::Edge
         theme::PANEL_MIN_WIDTH..=theme::PANEL_DRAG_MAX_WIDTH,
     )
     .page_keeps(theme::RUN_LIST_KEEPS)
-    .name("fight panel")
 }
 
 /// The panel's width in `room`: the DM's dragged width, else the natural width, inside its

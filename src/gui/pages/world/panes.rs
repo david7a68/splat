@@ -837,22 +837,23 @@ fn repair(root: &mut SplatRoot, campaign: &Campaign, cx: &mut Context<SplatRoot>
                 .child(kit::OpenFile::Edit(path.clone()).link("world-repair-edit"))
                 .child(kit::OpenFile::Show(path).link("world-repair-show")),
         );
-    let choose = |cx: &mut Context<SplatRoot>, choice: DiskConflictChoice| {
-        act::<gpui::ClickEvent>(cx, move |root, campaign, _, _, _| {
-            let texts = root.app.world_page.reader.texts().clone();
-            if let Some(repair) = root.app.world_page.repair_mut()
-                && repair.press_choice(&texts, campaign, choice)
-            {
-                root.app.world_page.repair_saved(campaign);
-            }
-        })
-    };
     if let Some(disk) = view.disk.clone() {
         column = column
             .child(conflict_message(
                 "This note changed on disk. Your draft is safe until you choose.",
-                choose(cx, DiskConflictChoice::Overwrite),
-                choose(cx, DiskConflictChoice::Reload),
+                (
+                    "world-conflict-overwrite".into(),
+                    "world-conflict-reload".into(),
+                ),
+                cx,
+                |root, campaign, _, choice| {
+                    let texts = root.app.world_page.reader.texts().clone();
+                    if let Some(repair) = root.app.world_page.repair_mut()
+                        && repair.press_choice(&texts, campaign, choice)
+                    {
+                        root.app.world_page.repair_saved(campaign);
+                    }
+                },
             ))
             .child(compare(&view.text, &disk));
         return pane("world-repair", footer, column);
@@ -917,23 +918,26 @@ fn repair(root: &mut SplatRoot, campaign: &Campaign, cx: &mut Context<SplatRoot>
 }
 
 /// A disk conflict's message and its two choices: keep the draft, or reload and lose it.
-fn conflict_message(
+pub(super) fn conflict_message(
     words: impl Into<SharedString>,
-    overwrite: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-    reload: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> AnyElement {
-    kit::Message::new(kit::Tone::Warning, words)
-        .action(
-            kit::Button::secondary("world-conflict-overwrite", "Overwrite with my draft")
-                .density(theme::Density::Read)
-                .on_click(overwrite),
-        )
-        .destructive(
-            kit::Button::destructive("world-conflict-reload", "Reload and lose my draft")
-                .density(theme::Density::Read)
-                .on_click(reload),
-        )
-        .into_any_element()
+    (overwrite, reload): (gpui::ElementId, gpui::ElementId),
+    cx: &mut Context<SplatRoot>,
+    choose: impl Fn(&mut SplatRoot, &Campaign, &ContentIndex, DiskConflictChoice) + 'static,
+) -> kit::Message {
+    kit::Message::new(kit::Tone::Warning, words).draft_choices(
+        (overwrite, "Overwrite with my draft"),
+        (reload, "Reload and lose my draft"),
+        cx.listener(move |root, choice: &crate::design::DraftChoice, _, cx| {
+            if let Some((campaign, index)) = super::world(root) {
+                let choice = match choice {
+                    crate::design::DraftChoice::Keep => DiskConflictChoice::Overwrite,
+                    crate::design::DraftChoice::Discard => DiskConflictChoice::Reload,
+                };
+                choose(root, &campaign, &index, choice);
+                cx.notify();
+            }
+        }),
+    )
 }
 
 enum SaveFor {
@@ -1041,8 +1045,14 @@ pub(super) fn edit_form(
     };
     let mut form = kit::v_flex().pt(theme::M).max_w(theme::FORM_WIDTH);
     if let (crate::world::edit::SaveOffer::Choosing, Some(conflict)) = (view.save, &view.conflict) {
-        let choose = |cx: &mut Context<SplatRoot>, choice: DiskConflictChoice| {
-            act::<gpui::ClickEvent>(cx, move |root, campaign, index, _, _| {
+        form = form.child(conflict_message(
+            conflict.words.clone(),
+            (
+                "world-conflict-overwrite".into(),
+                "world-conflict-reload".into(),
+            ),
+            cx,
+            move |root, campaign, index, choice| {
                 if let Some(at) = index.position(id)
                     && let Some(nav) = host.reader(root).resolve_conflict(
                         &index.items[at],
@@ -1053,12 +1063,7 @@ pub(super) fn edit_form(
                 {
                     host.take_nav(root, nav, index);
                 }
-            })
-        };
-        form = form.child(conflict_message(
-            conflict.words.clone(),
-            choose(cx, DiskConflictChoice::Overwrite),
-            choose(cx, DiskConflictChoice::Reload),
+            },
         ));
         // What Overwrite does to each value, `L` under the choices, one line apart.
         if !conflict.effects.is_empty() {

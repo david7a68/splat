@@ -223,7 +223,7 @@ pub(crate) fn render(
                 px(LIST_RANGE.start)..px(LIST_RANGE.end),
                 div().size_full().pr(theme::S).child(list),
             )
-            .saved("world_list_panel")
+            .saved(kit::edge::WORLD)
             .rest(div().size_full().pl(theme::L).child(pane)),
         ),
     )

@@ -335,6 +335,36 @@ impl EditorHead {
     }
 }
 
+/// The space a creation form keeps below its last field. A reason and a
+/// preview can never be displayed together.
+pub enum Creation<P> {
+    Blocked(&'static str),
+    Ready(Option<P>),
+}
+
+impl<P> Creation<P> {
+    pub fn new(reason: Option<&'static str>, preview: impl FnOnce() -> Option<P>) -> Self {
+        match reason {
+            Some(reason) => Self::Blocked(reason),
+            None => Self::Ready(preview()),
+        }
+    }
+
+    pub fn reason(&self) -> Option<&'static str> {
+        match self {
+            Self::Blocked(reason) => Some(reason),
+            Self::Ready(_) => None,
+        }
+    }
+
+    pub fn preview(self) -> Option<P> {
+        match self {
+            Self::Blocked(_) => None,
+            Self::Ready(preview) => preview,
+        }
+    }
+}
+
 /// Every reason a create form's Create can be blocked with, so a reason that is not declared
 /// does not compile. Declare them with [`create_reasons!`](crate::create_reasons), which checks
 /// each reason with package M's `sentence!`; the lint refuses an `impl CreateReasons` by hand,

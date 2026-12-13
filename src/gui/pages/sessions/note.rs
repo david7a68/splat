@@ -382,7 +382,7 @@ pub(super) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
 }
 
 /// The note's column beside the plan, whose edge the DM drags.
-const NOTE_COLUMN: &str = "session_note_frame";
+const NOTE_COLUMN: &str = kit::edge::NOTE.key();
 /// The note frame's padding and hairline, on both sides.
 fn frame_edges() -> gpui::Pixels {
     (S + HAIRLINE_WIDTH) * 2.0
@@ -410,13 +410,12 @@ pub(super) fn splitter_gutter() -> gpui::Pixels {
 /// the whole room (`page_keeps(0)`). Home on its splitter gives the natural width back.
 pub(super) fn column() -> kit::EdgeColumn {
     kit::EdgeColumn::new(
-        NOTE_COLUMN,
+        kit::edge::NOTE,
         kit::edge::Side::Left,
         natural_frame_width(),
         theme::PANEL_MIN_WIDTH..=gpui::px(f32::MAX),
     )
     .page_keeps(gpui::px(0.0))
-    .name(kit::edge::column_words(NOTE_COLUMN))
 }
 
 /// The page uses the same editor as the panel, with the plan beside it or on its own tab.
