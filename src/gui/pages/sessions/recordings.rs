@@ -415,11 +415,16 @@ fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             )
             .child(kit::secondary_text(format!("Part {} of {count}", part + 1)))
             .child(
-                kit::Dropdown::new("reading-part", "Go to a time", times.clone(), Some(part))
-                    .width(theme::L * 7.5)
-                    .on_select(kit::on_edit(cx, |root, at: &usize| {
-                        root.app.sessions.gv_read_part(*at);
-                    })),
+                kit::Dropdown::keyed(
+                    "reading-part",
+                    "Go to a time",
+                    times.into_iter().enumerate(),
+                    Some(part),
+                )
+                .width(theme::L * 7.5)
+                .on_select(kit::on_edit(cx, |root, at: &usize| {
+                    root.app.sessions.gv_read_part(*at);
+                })),
             )
             .child(
                 kit::Button::quiet("reading-later", "Later")
@@ -534,6 +539,7 @@ fn reading_text(
 /// `Delete this recording?`, while one waits for the DM's choice.
 pub(super) fn delete_dialog(
     root: &mut SplatRoot,
+    window: &gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let title = root.app.sessions.gv_confirm_delete()?;
@@ -577,7 +583,7 @@ pub(super) fn delete_dialog(
                     cx.notify();
                 });
             })
-            .into_any_element(),
+            .present(window, cx),
     )
 }
 

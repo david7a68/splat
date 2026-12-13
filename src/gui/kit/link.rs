@@ -221,7 +221,7 @@ impl RenderOnce for Link {
             }
             None => {
                 if let Some(hint) = self.hint {
-                    link = link.tooltip(tip(hint));
+                    link = link.aria_description(hint.clone()).tooltip(tip(hint));
                 }
             }
         }

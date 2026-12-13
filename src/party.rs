@@ -228,7 +228,7 @@ impl Party<'_> {
                     done.into()
                 } else {
                     let reason = crate::sentence!("Another note now holds {}.", deleted.name);
-                    done.more(reason.clone()).undo_blocked(reason).into()
+                    done.undo_blocked(reason).into()
                 }
             }));
         }
@@ -604,18 +604,22 @@ mod tests {
         // While the forced read waits, Replace is locked with its reason: it takes no press.
         let lines = page.footer_lines(&mut party, true, true);
         let warnings = replaces(&lines);
+        assert_eq!(warnings.len(), 2);
         assert!(
             warnings
                 .iter()
-                .all(|line| line.choices[1].locked.is_some() && line.press_choice(1).is_none()),
+                .all(|line| line.choices[1].lock.reason().is_some()
+                    && line.press_choice(1).is_none()),
             "a locked Replace takes no press"
         );
         party.reader.end_forced_read();
         let lines = page.footer_lines(&mut party, true, true);
+        let warnings = replaces(&lines);
+        assert_eq!(warnings.len(), 2);
         assert!(
-            replaces(&lines)
+            warnings
                 .iter()
-                .all(|line| line.choices[1].locked.is_none())
+                .all(|line| line.choices[1].lock.reason().is_none())
         );
         // Wave 2 d (C): two moved-aside sheets, A then B, each a kept result with its own close
         // icon. They are the page's, not the selected sheet's: they stay when the DM selects

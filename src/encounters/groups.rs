@@ -1710,19 +1710,19 @@ impl Encounters {
         )
     }
 
-    /// The DM's choice in the group editor's disk conflict: `keep` overwrites with the draft,
+    /// The DM's choice in the group editor's disk conflict: `Keep` overwrites with the draft,
     /// else the draft goes (with Undo) and the file's text comes back.
     pub fn group_disk_choice(
         &mut self,
         ctx: &StateContext,
         campaign: &Campaign,
         modules: &[Module],
-        keep: bool,
+        choice: crate::design::DraftChoice,
     ) {
         let Some(draft) = self.group_draft.as_mut() else {
             return;
         };
-        if keep {
+        if choice == crate::design::DraftChoice::Keep {
             if draft.accept_disk_change() {
                 self.save_group_draft(ctx, campaign, modules);
             }
@@ -4187,7 +4187,7 @@ mod tests {
         let ctx = StateContext::new();
         page.save_draft(&ctx, &campaign, &[]);
         let offered = page.encounter_disk().is_some();
-        page.encounter_disk_choice(&ctx, &campaign, &[], true);
+        page.encounter_disk_choice(&ctx, &campaign, &[], crate::design::DraftChoice::Keep);
         page.owned_act(0, view::OwnedAct::Delete);
         page.save_draft(&ctx, &campaign, &[]);
         assert_eq!(
@@ -4525,7 +4525,7 @@ mod tests {
         let ctx = StateContext::new();
         let view = editor.encounter_disk().expect("the gone group's conflict");
         assert_eq!(view.lose, "Remove group and lose draft");
-        editor.encounter_disk_choice(&ctx, &campaign, &[], false);
+        editor.encounter_disk_choice(&ctx, &campaign, &[], crate::design::DraftChoice::Discard);
         let draft = editor.draft.as_ref().unwrap();
         assert!(draft.groups.is_empty(), "the gone group left the draft");
         assert!(editor.error.is_none());
@@ -4620,7 +4620,7 @@ mod tests {
                 page.encounter_disk().map(|view| view.lose),
                 Some("Reload and lose my draft".to_owned())
             );
-            page.encounter_disk_choice(&ctx, &campaign, &[], false);
+            page.encounter_disk_choice(&ctx, &campaign, &[], crate::design::DraftChoice::Discard);
             page.poll(&ctx, &campaigns);
             let draft = page.draft.as_ref().unwrap();
             assert_ne!(
@@ -4698,7 +4698,12 @@ mod tests {
             snapshot: Some(Snapshot::load(&campaign, &[]).unwrap()),
             ..Default::default()
         };
-        page.group_disk_choice(&StateContext::new(), &campaign, &[], false);
+        page.group_disk_choice(
+            &StateContext::new(),
+            &campaign,
+            &[],
+            crate::design::DraftChoice::Discard,
+        );
         assert!(page.error_text().unwrap().contains(&path));
         assert_eq!(
             page.group_draft.as_ref().unwrap().notes.as_str(),

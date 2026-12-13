@@ -139,14 +139,10 @@ src/fixtures.rs raw-io-error 11
 # place; a status word's underline marks its hover words.
 src/gui/kit/status.rs hand-link 1
 src/gui/pages/run/roster.rs hand-link 1
-# Drop-downs whose choices are built from data (`dropdown-from-data`, audit T3): 20 calls in 15
-# files. None lists a kind from the scale table (sessions, encounters, groups, World notes, events,
-# Library notes, tags, folders); each is named here with what its list grows with.
-# A fixed set the lint cannot see, behind a local name: Roll NPC initiative (`Grouping::ALL`,
-# `run_settings.rs` 1); a change's ways, 2 or 3 (`changes.rs`); the Library's new-entry kinds
-# (`NEW_KINDS`, `forms.rs` 1); the Library's sections (the content kinds that the scope holds,
-# `list.rs` 1); the initiative modes (`run/setup.rs`); the speech and summary services (their
-# constant lists and Other, `recording.rs` 2).
+# The lint found 18 drop-downs in 15 files with choices built from data (`dropdown-from-data`).
+# None lists a kind from the scale table. The fixed sets are the ways to resolve a change
+# (`changes.rs`), new-entry kinds (`forms.rs`), sections in the current scope (`list.rs`),
+# initiative modes (`run/setup.rs`) and recording services (`recording.rs`).
 # Lists that grow with data and stay small by what they hold:
 # - Inspiration rule (`run_settings.rs` 1): one choice for each house rule note in play, in the
 #   campaign or its packages, that sets an Inspiration rule. It grows with rule notes the DM
@@ -162,7 +158,7 @@ src/gui/pages/run/roster.rs hand-link 1
 # - The machine's recording inputs (`recording.rs` 1): its audio devices.
 # - D&D Beyond campaign link (`campaign_list.rs`) and Active campaign (`rail.rs`): the DM's
 #   campaigns on D&D Beyond, and in Splat.
-src/gui/pages/campaigns/run_settings.rs dropdown-from-data 2
+src/gui/pages/campaigns/run_settings.rs dropdown-from-data 1
 src/gui/pages/encounters/changes.rs dropdown-from-data 1
 src/gui/pages/encounters/common.rs dropdown-from-data 1
 src/gui/pages/library/copy.rs dropdown-from-data 1

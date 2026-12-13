@@ -68,19 +68,14 @@ pub(super) fn render(
         .on_enter(on_enter);
     let templates = root.app.sessions.gv_templates();
     let template = (!form.editing && !templates.is_empty()).then(|| {
-        let names: Vec<String> = templates.iter().map(|t| t.name.clone()).collect();
-        let chosen = names.iter().position(|name| *name == form.template);
-        kit::Dropdown::new(
+        kit::Dropdown::keyed(
             "session-template",
             "Session template",
-            names.clone(),
-            chosen,
+            templates.iter().map(|t| (t.name.clone(), t.name.clone())),
+            Some(form.template.clone()),
         )
-        .on_select(cx.listener(move |root, at: &usize, _, cx| {
-            if let Some(name) = names.get(*at) {
-                root.app.sessions.gv_form_set(FormField::Template, name);
-                cx.notify();
-            }
+        .on_select(kit::on_edit(cx, |root, name: &String| {
+            root.app.sessions.gv_form_set(FormField::Template, name);
         }))
     });
     let word = if form.editing {
@@ -160,6 +155,7 @@ pub(super) fn render(
 /// stays (its events, fights and recordings, which keep the session's id).
 pub(super) fn delete_dialog(
     root: &mut SplatRoot,
+    window: &gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let ask = root.app.sessions.delete_ask()?;
@@ -209,6 +205,6 @@ pub(super) fn delete_dialog(
                     cx.notify();
                 });
             })
-            .into_any_element(),
+            .present(window, cx),
     )
 }

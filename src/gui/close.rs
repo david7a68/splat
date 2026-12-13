@@ -252,8 +252,7 @@ pub fn prompt(
                 .on_click(cx.listener(|root, _, window, cx| discard_and_close(root, window, cx))),
         );
     }
-    let _ = window;
-    dialog.into_any_element()
+    dialog.present(window, cx)
 }
 
 /// Keep editing: the prompt closes, and the first thing named is where the DM goes.

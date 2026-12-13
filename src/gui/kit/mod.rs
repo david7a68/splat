@@ -237,8 +237,9 @@ pub fn on_edit<V: 'static, E: ?Sized>(
 /// A handler with no event (Escape in a dialog, Enter in a field).
 pub type OnAct = std::rc::Rc<dyn Fn(&mut gpui::Window, &mut gpui::App)>;
 
-/// A handler of a chosen index (a segment, a drop-down's choice).
-pub type OnIndex = std::rc::Rc<dyn Fn(&usize, &mut gpui::Window, &mut gpui::App)>;
+/// A drop-down passes the chosen value. Fixed, positional segments use their index.
+pub type OnSelect<K> = std::rc::Rc<dyn Fn(&K, &mut gpui::Window, &mut gpui::App)>;
+pub type OnIndex = OnSelect<usize>;
 
 /// Give a control its role and label in the app. Tests can find it by that same label.
 pub fn named_target<E: gpui::StatefulInteractiveElement + ParentElement>(

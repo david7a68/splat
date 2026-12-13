@@ -236,6 +236,28 @@ fn reference(value: &str) -> Result<Reference, String> {
     }
 }
 
+/// One table for the kinds a note can declare and the field each requires.
+/// Saved copies of entries also check known shapes, but keep their raw kind.
+fn required_field(kind: &str) -> Option<&'static str> {
+    match kind {
+        "package" | "campaign" => Some("splat_namespace"),
+        "creature" => Some("splat_creature"),
+        "item" | "container" => Some("splat_item"),
+        "spell" => Some("splat_spell"),
+        "effect" => Some("splat_effect"),
+        "encounter" => Some("splat_encounter"),
+        "encounter_group" => Some("splat_encounter_group"),
+        "world" => Some("splat_world"),
+        "sequence" => Some("splat_sequence"),
+        "rule" => Some("splat_rule"),
+        "rule_group" => Some("splat_rule_group"),
+        "strategy" => Some("splat_strategy"),
+        "seed" => Some("splat_seed"),
+        "reference" => Some("splat_reference"),
+        _ => None,
+    }
+}
+
 /// What every note must name. The reader and the writer check it the same way.
 struct Identity {
     id: Uuid,
@@ -251,26 +273,7 @@ fn identity(fields: &Mapping) -> Result<Identity, String> {
         return Err("Empty splat_name".into());
     }
     let kind = string(fields, "splat_kind")?.to_owned();
-    if ![
-        "package",
-        "campaign",
-        "creature",
-        "item",
-        "spell",
-        "effect",
-        "container",
-        "encounter",
-        "encounter_group",
-        "world",
-        "sequence",
-        "rule",
-        "rule_group",
-        "strategy",
-        "seed",
-        "reference",
-    ]
-    .contains(&kind.as_str())
-    {
+    if required_field(&kind).is_none() {
         return Err(format!("Unknown kind {kind}"));
     }
     let key = match field(fields, "splat_key") {
@@ -553,24 +556,7 @@ impl Entry {
             .unwrap_or(&self.kind)
     }
     fn validate_shape(&self) -> Result<(), String> {
-        let required = match self.kind.as_str() {
-            "package" | "campaign" => Some("splat_namespace"),
-            "creature" => Some("splat_creature"),
-            "item" | "container" => Some("splat_item"),
-            "spell" => Some("splat_spell"),
-            "effect" => Some("splat_effect"),
-            "encounter" => Some("splat_encounter"),
-            "encounter_group" => Some("splat_encounter_group"),
-            "world" => Some("splat_world"),
-            "sequence" => Some("splat_sequence"),
-            "rule" => Some("splat_rule"),
-            "rule_group" => Some("splat_rule_group"),
-            "strategy" => Some("splat_strategy"),
-            "seed" => Some("splat_seed"),
-            "reference" => Some("splat_reference"),
-            _ => None,
-        };
-        if let Some(name) = required {
+        if let Some(name) = required_field(&self.kind) {
             let value = field(&self.fields, name).ok_or_else(|| format!("Missing {name}"))?;
             if name == "splat_namespace" {
                 let ns = value.as_str().ok_or("splat_namespace must be a string")?;

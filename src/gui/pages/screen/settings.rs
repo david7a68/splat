@@ -554,7 +554,7 @@ pub(super) fn dialog(
             .on_escape(move |window, cx| {
                 let _ = entity.update(cx, |root, cx| close(root, owner, window, cx));
             })
-            .into_any_element(),
+            .present(window, cx),
     )
 }
 
@@ -789,6 +789,6 @@ pub(super) fn due_dialog(
                     .on_click(move |_, window, cx| close(window, cx)),
             )
             .on_escape(escape)
-            .into_any_element(),
+            .present(window, cx),
     )
 }

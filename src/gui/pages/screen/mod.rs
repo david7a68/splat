@@ -798,7 +798,7 @@ pub(crate) fn render(
     lines.extend(asked);
     let results = footer(root, lines, window, cx);
     let dialog = settings::dialog(root, window, cx)
-        .or_else(|| arrange::rename_dialog(root, cx))
+        .or_else(|| arrange::rename_dialog(root, window, cx))
         .or_else(|| settings::due_dialog(root, window, cx));
     page_scope()
         .surface_in(div().id("screen-page"), "DmScreen")

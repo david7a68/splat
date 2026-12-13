@@ -6,8 +6,8 @@ use crate::encounter_run::{Command, Panel, Participant, Run, start, view};
 use crate::gui::kit::WithTooltip as _;
 use crate::gui::{SplatRoot, icons, kit, theme};
 use gpui::{
-    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Styled, Window, div, prelude::*, px,
+    AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Styled, Window,
+    div, prelude::*, px,
 };
 use splat_encounters_ui::encounter_settings::GroupingWords as _;
 use theme::{Density, Type, colors};
@@ -638,17 +638,16 @@ fn row(
                     .on_click(on_command(cx, Command::Npc(index, !npc))),
                 )
                 .child(
-                    kit::Dropdown::new(
+                    kit::Dropdown::keyed(
                         ElementId::Name(format!("run-setup-mode-{}", p.key).into()),
                         format!("Initiative roll for {name}"),
-                        modes.map(|m| SharedString::from(crate::encounter_run::mode_label(m))),
-                        modes.iter().position(|m| *m == mode),
+                        modes.map(|m| (m, crate::encounter_run::mode_label(m))),
+                        Some(mode),
                     )
                     .width(px(170.0))
                     .density(Density::Read)
-                    .on_select(kit::on_edit(cx, move |root, at: &usize| {
+                    .on_select(kit::on_edit(cx, move |root, &picked| {
                         if let Some(run) = root.app.encounters.run_mut()
-                            && let Some(picked) = modes.get(*at).copied()
                             && picked != mode
                         {
                             run.run_command(Command::RollMode(index, picked));

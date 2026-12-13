@@ -165,7 +165,7 @@ pub(crate) fn render(
     let index = link_index(root);
     let header = header::render(root, &index, width, window, cx);
     let body = body(root, &index, width, window, cx);
-    let unregister = forms::unregister_dialog(root, cx);
+    let unregister = forms::unregister_dialog(root, window, cx);
     div()
         .id("library-page")
         .flex()
@@ -336,7 +336,7 @@ fn body(
                 px(150.0) + lane + theme::S..px(280.0) + lane + theme::S,
                 div().size_full().pr(theme::S).child(sections),
             )
-            .saved("library_sections");
+            .saved(kit::edge::CATEGORIES);
     }
     if let Some(entries) = entries {
         columns = columns
@@ -345,7 +345,7 @@ fn body(
                 px(220.0)..px(560.0),
                 div().size_full().px(theme::S).child(entries),
             )
-            .saved("library_entries");
+            .saved(kit::edge::ENTRIES);
     }
     columns.rest(reader).into_any_element()
 }

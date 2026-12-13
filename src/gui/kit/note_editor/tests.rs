@@ -2003,7 +2003,11 @@ fn long_drags(shell: &mut Shell) {
         root.pages.reader.preview = Some(Rc::new(move |root, window, cx| {
             gpui::div()
                 .child(editor(root, window, cx))
-                .child(crate::gui::kit::Dialog::new("drag-modal", "A dialog").on_escape(|_, _| {}))
+                .child(
+                    crate::gui::kit::Dialog::new("drag-modal", "A dialog")
+                        .on_escape(|_, _| {})
+                        .present(window, cx),
+                )
                 .into_any_element()
         }));
         cx.notify();

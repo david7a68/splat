@@ -194,6 +194,7 @@ pub struct TextField {
     value: SharedString,
     placeholder: SharedString,
     name: Option<SharedString>,
+    warning: Option<SharedString>,
     masked: bool,
     disabled: bool,
     width: Option<gpui::Pixels>,
@@ -237,6 +238,7 @@ impl TextField {
             value: value.into(),
             placeholder: SharedString::default(),
             name: None,
+            warning: None,
             masked: false,
             disabled: false,
             width: None,
@@ -428,6 +430,9 @@ impl RenderOnce for TextField {
             .disabled(self.disabled)
             .text_size(ty.size_px())
             .px_0();
+        if let Some(reason) = self.warning {
+            element = element.aria_description(reason);
+        }
         if self.masked {
             element = element.mask_toggle();
         }
@@ -1455,6 +1460,22 @@ pub(super) fn input_frame(focused: bool, height: gpui::Pixels, underline: bool) 
         })
 }
 
+impl TextField {
+    /// A missing value can block work now. Read that warning with the input
+    /// and show it before its help. An ordinary validation error follows help.
+    pub fn field(
+        mut self,
+        caption: impl Into<SharedString>,
+        warning: Option<SharedString>,
+        help: Option<SharedString>,
+    ) -> Div {
+        let caption = caption.into();
+        self.name.get_or_insert_with(|| caption.clone());
+        self.warning = warning.clone();
+        field_block(caption, self, warning, help, None)
+    }
+}
+
 /// A form field: its caption, its control, its help and its error, then `L`.
 pub fn field(
     caption: impl Into<SharedString>,
@@ -1462,11 +1483,24 @@ pub fn field(
     error: Option<SharedString>,
     control: impl IntoElement,
 ) -> Div {
+    field_block(caption.into(), control, None, help, error)
+}
+
+fn field_block(
+    caption: SharedString,
+    control: impl IntoElement,
+    warning: Option<SharedString>,
+    help: Option<SharedString>,
+    error: Option<SharedString>,
+) -> Div {
     v_flex()
         .gap(XS)
         .pb(L)
         .child(super::text::secondary_text(caption))
         .child(control)
+        .when_some(warning, |block, reason| {
+            block.child(super::Message::new(super::Tone::Warning, reason).small())
+        })
         .when_some(help, |block, words| block.child(self::help(words)))
         .when_some(error, |block, words| {
             block.child(super::outcome::Message::new(super::outcome::Tone::Error, words).small())

@@ -1590,7 +1590,7 @@ pub(super) fn row(
             .flex_row()
             .items_center()
             .justify_end()
-            .gap(px(4.0))
+            .gap(theme::XS)
             .w(initiative_width)
             .h(name_line)
             .flex_none();
@@ -1687,7 +1687,7 @@ pub(super) fn row(
     };
     let ac = kit::h_flex()
         .justify_end()
-        .gap(px(4.0))
+        .gap(theme::XS)
         .w(px(columns.ac_width))
         .h(name_line)
         .flex_none()

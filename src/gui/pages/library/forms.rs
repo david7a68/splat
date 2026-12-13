@@ -58,10 +58,8 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
     };
     let focus_name = root.app.library.take_focus_new_name();
     let folder = folder_field(root, &view.folder, window, cx);
-    let kinds: Vec<String> = view.kinds.iter().map(|(kind, _)| kind.clone()).collect();
-    let kind_at = kinds.iter().position(|kind| *kind == view.kind);
     let create = kit::Button::primary("library-create-entry", "Create entry")
-        .blocked(view.blocked)
+        .blocked(view.creation.reason())
         .on_click(kit::clicked(cx, |root| {
             let app = &mut root.app;
             app.library.create_entry(&app.campaigns);
@@ -99,33 +97,24 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
             "Kind",
             crate::library::presentation::kind_help(&view.kind).map(gpui::SharedString::new_static),
             None,
-            kit::Dropdown::new(
+            kit::Dropdown::keyed(
                 "library-new-kind",
                 "Kind of entry",
-                view.kinds.iter().map(|(_, words)| words.clone()),
-                kind_at,
+                view.kinds,
+                Some(view.kind),
             )
-            .on_select(cx.listener(move |root, at: &usize, _, cx| {
-                if let Some(kind) = kinds.get(*at) {
-                    root.app.library.set_new_kind(kind);
-                    cx.notify();
-                }
+            .on_select(kit::on_edit(cx, |root, kind: &String| {
+                root.app.library.set_new_kind(kind)
             })),
         ))
         .child(kit::field(
             "Destination",
             None,
             None,
-            kit::Dropdown::new(
-                "library-new-place",
-                "Destination",
-                view.places.clone(),
-                view.place,
-            )
-            .on_select(kit::on_edit(cx, |root, at: &usize| {
-                let app = &mut root.app;
-                app.library.set_new_place(*at, &app.campaigns);
-            })),
+            kit::Dropdown::keyed("library-new-place", "Destination", view.places, view.place)
+                .on_select(kit::on_edit(cx, |root, key: &crate::library::OwnerKey| {
+                    root.app.library.set_new_place(*key)
+                })),
         ))
         .children(view.use_box.map(|checked| {
             use_box(
@@ -149,8 +138,8 @@ fn new_entry(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRo
             )
             .pb(XS),
         )
-        .children(view.blocked.map(kit::help))
-        .children(view.preview.map(|(_, relative, destination)| {
+        .children(view.creation.reason().map(kit::help))
+        .children(view.creation.preview().map(|(_, relative, destination)| {
             let words = format!("Will create {destination}/{relative}");
             kit::text::path_line(Type::Small, colors().muted, words.clone())
                 .id("library-new-preview")
@@ -415,7 +404,7 @@ fn package_form(
             "library-create-package",
             "Create package",
         )
-        .blocked(view.create_blocked.clone())
+        .blocked(view.creation.reason())
         .on_click(kit::clicked(cx, |root| {
             let app = &mut root.app;
             app.library.create_package(&mut app.campaigns);
@@ -477,7 +466,10 @@ fn package_form(
                         }))
                         .into_any_element()
                 }),
-                view.create_blocked.clone().or(view.preview.clone()),
+                view.creation
+                    .reason()
+                    .map(str::to_owned)
+                    .or_else(|| view.creation.preview()),
             ));
     }
     form = form
@@ -533,6 +525,7 @@ fn package_form(
 /// Unregister <package>?: what leaves, who uses it, where the files stay.
 pub(super) fn unregister_dialog(
     root: &mut SplatRoot,
+    window: &gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let view = root.app.library.unregister_view()?;
@@ -560,6 +553,6 @@ pub(super) fn unregister_dialog(
                 root.app.library.keep_package();
                 cx.notify();
             }))
-            .into_any_element(),
+            .present(window, cx),
     )
 }

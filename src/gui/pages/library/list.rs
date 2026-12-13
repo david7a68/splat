@@ -18,22 +18,15 @@ const BROWSE_HELP: &str = "Choosing a section clears the search.";
 /// changes the active campaign.
 fn scope_menu(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let (choices, chosen, group) = root.app.library.scope_choices(&root.app.campaigns);
-    let scopes: Vec<_> = choices.iter().map(|(scope, _)| *scope).collect();
-    // Each choice is its scope (a package's id), so two packages of one name stay two.
     kit::Dropdown::keyed(
         "library-scope",
         "What the Library shows",
-        choices
-            .into_iter()
-            .map(|(scope, words)| (format!("{scope:?}"), words)),
+        choices,
         Some(chosen),
     )
     .group_at(group)
-    .on_select(cx.listener(move |root, at: &usize, _, cx| {
-        if let Some(scope) = scopes.get(*at) {
-            root.app.library.choose_scope(*scope);
-            cx.notify();
-        }
+    .on_select(kit::on_edit(cx, |root, scope: &crate::library::Scope| {
+        root.app.library.choose_scope(*scope)
     }))
 }
 
@@ -305,18 +298,14 @@ pub(super) fn entries_column(
     let c = colors();
     let mut column = kit::v_flex().size_full();
     if compact {
-        let sections: Vec<_> = list.section_choices.iter().map(|(s, _)| *s).collect();
-        let chosen = list
-            .chosen_section
-            .and_then(|chosen| sections.iter().position(|s| *s == chosen));
-        let labels = list
-            .section_choices
-            .iter()
-            .map(|(section, label)| match section {
+        let sections = list.section_choices.iter().map(|(section, label)| {
+            let words = match section {
                 Section::All => "All",
                 Section::Characters => "Characters",
                 _ => label,
-            });
+            };
+            (*section, words.to_owned())
+        });
         // Stack the filters before a section name breaks mid-word beside Lookup.
         let filter = || div().flex_1().min_w(px(136.0));
         column = column.child(
@@ -326,17 +315,22 @@ pub(super) fn entries_column(
                 .gap_y(XS)
                 .pb(XS)
                 .child(filter().child(scope_menu(root, cx)))
-                .when(!sections.is_empty(), |line| {
+                .when(!list.section_choices.is_empty(), |line| {
                     line.child(
                         filter().child(
-                            kit::Dropdown::new("library-section", "Section", labels, chosen)
-                                .placeholder(if list.searching { "Browse" } else { "Section" })
-                                .on_select(cx.listener(move |root, at: &usize, _, cx| {
-                                    if let Some(section) = sections.get(*at) {
-                                        root.app.library.choose_section(*section, None);
-                                        cx.notify();
-                                    }
-                                })),
+                            kit::Dropdown::keyed(
+                                "library-section",
+                                "Section",
+                                sections,
+                                list.chosen_section,
+                            )
+                            .placeholder(if list.searching { "Browse" } else { "Section" })
+                            .on_select(kit::on_edit(
+                                cx,
+                                |root, section: &Section| {
+                                    root.app.library.choose_section(*section, None);
+                                },
+                            )),
                         ),
                     )
                 }),

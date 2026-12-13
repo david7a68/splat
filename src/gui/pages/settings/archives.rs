@@ -8,7 +8,7 @@ use crate::{
     persistence::Campaign,
     settings::archives::{AGES, Counts, Preview, Report},
 };
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled};
+use gpui::{AnyElement, Context, ParentElement, Styled};
 use std::{
     collections::HashMap,
     sync::mpsc::{Receiver, TryRecvError},
@@ -203,7 +203,11 @@ fn count(n: usize) -> String {
     }
 }
 
-pub(super) fn dialog(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+pub(super) fn dialog(
+    root: &SplatRoot,
+    window: &gpui::Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     let cleanup = root.pages.settings.archives.as_ref()?;
     let name = &cleanup.campaign.name;
     let cancel = |cx: &mut Context<SplatRoot>, label| {
@@ -293,7 +297,7 @@ pub(super) fn dialog(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<An
         Step::Deleting(_) => {
             return Some(
                 Dialog::new("archives-deleting", format!("Deleting archives in {name}…"))
-                    .into_any_element(),
+                    .present(window, cx),
             );
         }
         Step::Done(report) => {
@@ -313,7 +317,7 @@ pub(super) fn dialog(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<An
                 close(root);
                 cx.notify();
             }))
-            .into_any_element(),
+            .present(window, cx),
     )
 }
 

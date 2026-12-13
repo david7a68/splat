@@ -288,7 +288,7 @@
  homepage = "https://gpui-kit.com"
  documentation = "https://docs.rs/gpui-base"
 -version = "0.13.0"
-+version = "0.13.0+splat.1"
++version = "0.13.0+splat.2"
  publish = true
  edition.workspace = true
 --- a/crates/assets/build.rs
@@ -314,3 +314,75 @@
 +version = "0.13.0+splat.1"
 
  # Retain Cargo icon-directory metadata for existing build-script consumers.
+--- a/crates/base/src/input/base/state.rs
++++ b/crates/base/src/input/base/state.rs
+@@ -670,4 +670,5 @@
+     role: Option<gpui::Role>,
+     label: Option<SharedString>,
++    description: Option<SharedString>,
+     placeholder: Option<SharedString>,
+     accessibility_id: Option<SharedString>,
+@@ -680,4 +681,5 @@
+             role,
+             label: None,
++            description: None,
+             placeholder: None,
+             accessibility_id: None,
+@@ -688,4 +690,9 @@
+     pub fn with_label(mut self, label: Option<SharedString>) -> Self {
+         self.label = label;
++        self
++    }
++
++    pub fn with_description(mut self, description: Option<SharedString>) -> Self {
++        self.description = description;
+         self
+     }
+@@ -5935,4 +5942,7 @@
+                     .when_some(accessibility.label.clone(), |this, label| {
+                         this.aria_label(label)
++                    })
++                    .when_some(accessibility.description.clone(), |this, words| {
++                        this.aria_description(words)
+                     })
+                     .when_some(accessibility.placeholder.clone(), |this, placeholder| {
+--- a/crates/component/src/input/input.rs
++++ b/crates/component/src/input/input.rs
+@@ -247,4 +247,5 @@
+     accessibility_id: Option<SharedString>,
+     aria_label: Option<SharedString>,
++    aria_description: Option<SharedString>,
+
+     /// An optional context menu builder to allow a custom context menu on the input.
+@@ -363,4 +364,5 @@
+             accessibility_id: None,
+             aria_label: None,
++            aria_description: None,
+             context_menu_builder: None,
+             paste_handler: None,
+@@ -418,4 +420,10 @@
+     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+         self.aria_label = Some(label.into());
++        self
++    }
++
++    /// Extra context for the editor's accessible name, such as a validation warning.
++    pub fn aria_description(mut self, words: impl Into<SharedString>) -> Self {
++        self.aria_description = Some(words.into());
+         self
+     }
+@@ -873,4 +881,5 @@
+             gpui_base::input::InputAccessibility::new(accessibility_role)
+                 .with_label(aria_label)
++                .with_description(self.aria_description)
+                 .with_placeholder(placeholder)
+                 .with_accessibility_id(self.accessibility_id)
+--- a/crates/component/Cargo.toml
++++ b/crates/component/Cargo.toml
+@@ -8,5 +8,5 @@
+ repository = "https://github.com/longbridge/gpui-kit"
+ readme = "../../README.md"
+-version = "0.13.0"
++version = "0.13.0+splat.1"
+ publish = true
+ edition.workspace = true

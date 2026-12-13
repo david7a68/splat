@@ -9101,7 +9101,9 @@ mod tests {
         encounters.set_folder(CombatFolder::Runs, "Typed again");
 
         // A failed rules commit keeps its answer through a folder commit.
-        encounters.set_grouping(2);
+        let mode = crate::encounter_settings::Grouping::BySide;
+        encounters.set_grouping(mode);
+        assert_eq!(encounters.run_form().unwrap().grouping, mode);
         fs::write(
             active.path.join("Rules/Encounter Initiative.md"),
             format!(
@@ -10371,7 +10373,7 @@ mod tests {
         let view = editor.encounter_disk().expect("the gone file's conflict");
         assert!(view.disk.is_none());
         assert_eq!(view.lose, "Remove encounter and lose draft");
-        editor.encounter_disk_choice(&ctx, &campaign, &[], false);
+        editor.encounter_disk_choice(&ctx, &campaign, &[], crate::design::DraftChoice::Discard);
         assert!(editor.draft.is_none());
         let lines = editor.list_footer();
         let removed = lines

@@ -278,13 +278,8 @@ pub(super) fn pane(
         pane = pane.child(kit::secondary_text(status));
     }
     if let Pane::Confirm(change) = inv.pane() {
-        pane = pane.child(question(
-            change,
-            inv.bags(),
-            inv.progress().or(blocked),
-            window,
-            cx,
-        ));
+        let dialog = question(change, inv.bags(), inv.progress().or(blocked), window, cx);
+        pane = pane.child(dialog.present(window, cx));
     }
     if count == 0 {
         if inv.progress().is_none() && inv.error.is_none() {
@@ -798,14 +793,14 @@ fn question(
         .action(
             Button::secondary("inventory-cancel", if details { "Close" } else { "Cancel" })
                 .on_click(cx.listener(move |root, _, window, cx| cancel(root, window, cx))),
-        )
-        .when(details, |dialog| {
-            dialog.child(kit::text(
-                Type::Heading,
-                colors().text,
-                change.name().to_owned(),
-            ))
-        });
+        );
+    if details {
+        dialog = dialog.child(kit::text(
+            Type::Heading,
+            colors().text,
+            change.name().to_owned(),
+        ));
+    }
     if let Change::Remove(item, _) = change {
         let summary = match item.contents {
             Some(n) => format!("Container · {}", stack_count(n)),
@@ -842,21 +837,20 @@ fn question(
                 "Containers and packs go directly in the party inventory.",
             ));
         } else if !bags.is_empty() || selected.is_some() {
-            let chosen = match selected {
-                None => Some(0),
-                Some(bag) => bags.iter().position(|b| b == bag).map(|i| i + 1),
-            };
-            let choices = std::iter::once(("loose".to_owned(), "Loose items".to_owned()))
-                .chain(bags.iter().map(|b| (b.id.to_string(), b.name.clone())));
-            let destination =
-                kit::Dropdown::keyed("inventory-destination", "Put in", choices, chosen)
-                    .placeholder("Choose a new destination")
-                    .on_select(kit::on_edit(cx, move |root, at: &usize| {
-                        let bag = at.checked_sub(1).and_then(|i| bags.get(i)).cloned();
-                        root.app.party.reader.inventory.destination(bag);
-                    }));
+            let choices = std::iter::once((None, "Loose items".to_owned()))
+                .chain(bags.iter().map(|b| (Some(b.clone()), b.name.clone())));
+            let destination = kit::Dropdown::keyed(
+                "inventory-destination",
+                "Put in",
+                choices,
+                Some(selected.clone()),
+            )
+            .placeholder("Choose a new destination")
+            .on_select(kit::on_edit(cx, |root, bag: &Option<Bag>| {
+                root.app.party.reader.inventory.destination(bag.clone());
+            }));
             dialog = dialog.child(kit::field("Put in", None, None, destination));
-            if chosen.is_none() {
+            if selected.as_ref().is_some_and(|bag| !bags.contains(bag)) {
                 blocked = Some("This container changed. Choose where to put the item.");
             }
         }
