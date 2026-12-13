@@ -1,6 +1,5 @@
-//! Back and Forward through what a reader opened. Library and Lookup each keep their own
-//! trail.
-
+/// Back and Forward through what a reader opened. Library and Lookup each keep their own
+/// trail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     Back,
@@ -102,82 +101,5 @@ impl<T> Trail<T> {
             }
         };
         Some((target, found))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Go with `here` open, where every place but "gone" is found.
-    fn go(trail: &mut Trail<&'static str>, step: Step, here: &'static str) -> Option<&'static str> {
-        trail
-            .go(step, Some(here), |place| (*place != "gone").then_some(()))
-            .map(|(place, ())| place)
-    }
-
-    #[test]
-    fn a_step_swaps_the_open_entry_with_where_it_goes() {
-        let mut trail = Trail::default();
-        trail.leave(Some("a"));
-        trail.leave(Some("b"));
-        assert_eq!(go(&mut trail, Step::Back, "c"), Some("b"));
-        assert_eq!(go(&mut trail, Step::Back, "b"), Some("a"));
-        assert_eq!(go(&mut trail, Step::Back, "a"), None);
-        assert_eq!(go(&mut trail, Step::Forward, "a"), Some("b"));
-        assert_eq!(go(&mut trail, Step::Forward, "b"), Some("c"));
-        assert_eq!(go(&mut trail, Step::Forward, "c"), None);
-        assert_eq!(trail.peek(Step::Back), Some(&"b"));
-    }
-
-    #[test]
-    fn leaving_for_a_new_entry_drops_what_was_ahead() {
-        let mut trail = Trail::default();
-        trail.leave(Some("a"));
-        trail.leave(Some("b"));
-        go(&mut trail, Step::Back, "c");
-        trail.leave(Some("b"));
-        assert_eq!(trail.peek(Step::Forward), None);
-        assert_eq!(go(&mut trail, Step::Back, "d"), Some("b"));
-        assert_eq!(go(&mut trail, Step::Back, "b"), Some("a"));
-    }
-
-    #[test]
-    fn retain_and_a_limit_keep_the_open_entry_between_its_neighbours() {
-        let mut trail = Trail::default();
-        for place in ["a", "gone", "b", "c"] {
-            trail.leave(Some(place));
-        }
-        go(&mut trail, Step::Back, "d");
-        // a, gone, b | d (open: c)
-        trail.retain(|place| *place != "gone");
-        assert_eq!(
-            trail.ahead(Step::Back).copied().collect::<Vec<_>>(),
-            ["b", "a"]
-        );
-        assert_eq!(trail.peek(Step::Forward), Some(&"d"));
-        trail.keep_last(2);
-        assert_eq!(trail.ahead(Step::Back).copied().collect::<Vec<_>>(), ["b"]);
-        assert_eq!(trail.peek(Step::Forward), Some(&"d"));
-    }
-
-    #[test]
-    fn a_place_that_is_gone_is_dropped() {
-        let mut trail = Trail::default();
-        trail.leave(Some("a"));
-        trail.leave(Some("gone"));
-        assert_eq!(go(&mut trail, Step::Back, "b"), None);
-        assert_eq!(go(&mut trail, Step::Back, "b"), Some("a"));
-        assert_eq!(trail.peek(Step::Forward), Some(&"b"));
-        go(&mut trail, Step::Forward, "a");
-        assert_eq!(trail.peek(Step::Back), Some(&"a"));
-        assert_eq!(trail.peek(Step::Forward), None);
-        // With nothing open, a step drops the place it went to; nothing is left to return to.
-        let found = trail.go(Step::Back, None, |_| Some(()));
-        assert_eq!(found.map(|(place, ())| place), Some("a"));
-        assert_eq!(
-            (trail.peek(Step::Back), trail.peek(Step::Forward)),
-            (None, None)
-        );
     }
 }

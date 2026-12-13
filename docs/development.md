@@ -80,8 +80,12 @@ version once and run the proofs from the repository root.
 ```sh
 cargo install --locked kani-verifier --version 0.68.0
 kani setup
-RUSTFLAGS=--edition=2024 kani proofs/initiative.rs --output-format terse
-RUSTFLAGS=--edition=2024 kani proofs/timeline.rs --output-format terse
+(
+    set -e
+    for proof in proofs/*.rs; do
+        RUSTFLAGS=--edition=2024 kani "$proof" --output-format terse
+    done
+)
 ```
 
 [The harnesses](../proofs/initiative.rs) import the [turn rules](../crates/campaign/src/encounter_run/turns.rs)
@@ -103,6 +107,14 @@ They check the next day boundary, overlapping and split durations, and the last 
 hour of a journey. Each proof checks a single calculation over the full range of its
 inputs, including a missing start or length and the largest representable minute.
 The app tests cover reading the DM's words, default rest lengths and placing events.
+
+The [history proof](../proofs/history.rs) checks one operation at every cursor in a
+trail of up to four places. It numbers visits in order and checks which remain reachable
+in each direction after navigation, leaving, or filtering followed by any history limit.
+The [fitting proof](../proofs/fitting.rs) checks the first fit and the exact order of
+measurements for up to five candidates, with all eligibility and fit patterns.
+The [HP proof](../proofs/health.rs) checks missing values and all signed 64-bit inputs.
+It doubles HP in wider arithmetic to check the half-health boundary.
 
 ### Red runs
 
