@@ -2162,21 +2162,17 @@ fn roster_detail(
         .ok()
         .filter(|overrides| !overrides.is_empty())
         .and_then(|overrides| overrides.resolve_for(entry, &slot.side).ok());
-    if changed.is_none() {
-        if let Some(stat) = creature.npc_stat.and_then(|id| catalogue.entries.get(&id)) {
-            return creature_detail(
-                &stat.entry,
-                None,
-                None,
-                DetailFor::Roster {
-                    npc_as: Some(&stat.entry.name),
-                },
-            );
-        }
-        // An ordinary creature already has its stats in roster order.
-        if !creature.hp_missing && creature.member.is_none() {
-            return (creature.detail.clone(), false);
-        }
+    if changed.is_none()
+        && let Some(stat) = creature.npc_stat.and_then(|id| catalogue.entries.get(&id))
+    {
+        return creature_detail(
+            &stat.entry,
+            None,
+            None,
+            DetailFor::Roster {
+                npc_as: Some(&stat.entry.name),
+            },
+        );
     }
     creature_detail(
         entry,
@@ -9432,6 +9428,19 @@ mod tests {
             .expect("a path-linked NPC is offered");
         assert!(row.detail.starts_with("NPC · as Other Guard"));
         assert_eq!(picked.stat_id(npc), other);
+        // A note may name the NPC directly instead of naming its stat block.
+        let mut direct = Draft::new();
+        direct.add(npc, false);
+        assert_eq!(
+            roster_detail(
+                &direct.setup.roster[0],
+                &picked.catalogue.entries[&npc].entry,
+                row,
+                &picked.catalogue
+            )
+            .0,
+            "HP 23 · AC 13 · NPC · as Other Guard"
+        );
         let mut draft = Draft::new();
         draft.add_participant(npc, &row.name, false, row.npc_stat);
         let slot = &draft.setup.roster[0];
@@ -9914,6 +9923,26 @@ mod tests {
         let mut scouts = Draft::new();
         scouts.add(scout, false);
         scouts.setup.roster[0].count = RowCount::new(3);
+        let entry = &snapshot.catalogue.entries[&scout].entry;
+        let guest = splat_party::members::Source::ByHand { guest: true };
+        let detail = |stats| {
+            creature_detail(
+                entry,
+                Some(&guest),
+                stats,
+                DetailFor::Roster { npc_as: None },
+            )
+        };
+        assert_eq!(detail(None).0, "CR 1 · XP 200 · HP 9 · AC 12 · Guest");
+        let mut changed = Overrides::default().resolve_for(entry, "enemies").unwrap();
+        changed.max_hp = None;
+        assert_eq!(
+            detail(Some(&changed)),
+            (
+                format!("CR 1 · XP 200 · AC 12 · Guest · {} HP not set", icons::WARN),
+                true
+            )
+        );
         let weighed = roster_difficulty(
             &scouts.setup,
             &snapshot.catalogue,

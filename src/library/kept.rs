@@ -336,7 +336,6 @@ impl LibraryKept {
         };
         if *gone.campaign.get_or_insert(campaign) != campaign {
             let _ = self.take_removed();
-            let _ = self.take_discarded();
         }
     }
 

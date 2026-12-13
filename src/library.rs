@@ -1370,9 +1370,9 @@ impl Library {
             DiskChange::Missing => note.text.as_str(),
         };
         let draft = self.draft.replace(words);
-        self.kept.set_discarded((Loaded::file_key(&note), draft));
         let change = match change {
             DiskChange::Unreadable(fault) => {
+                self.kept.set_discarded((Loaded::file_key(&note), draft));
                 // The note becomes the file as it is: unreadable, with its fault and no text.
                 note.entry = None;
                 note.error = Some(fault.cause().to_owned());
@@ -1386,6 +1386,7 @@ impl Library {
                 return;
             }
             DiskChange::Changed(text) | DiskChange::Moved { text, .. } => {
+                self.kept.set_discarded((Loaded::file_key(&note), draft));
                 self.stale = true;
                 match Entry::parse(&note.path, &text) {
                     Ok(entry) => {
@@ -1402,8 +1403,10 @@ impl Library {
             }
             DiskChange::Missing => {
                 // The file is gone: the note leaves the list, and Undo gives it back.
+                let _ = self.kept.take_discarded_for(&Loaded::file_key(&note));
                 self.kept.set_removed(LetGo {
                     note,
+                    draft,
                     used,
                     chosen,
                     campaign: None,
@@ -1538,7 +1541,6 @@ impl Library {
             && self.selected().is_some()
         {
             let _ = self.kept.take_removed();
-            let _ = self.kept.take_discarded();
         }
     }
 
@@ -1739,20 +1741,13 @@ impl Library {
         if gone_changed {
             let _ = self.kept.take_removed();
         }
-        let discard_changed = self.kept.discarded().is_some_and(|(file, _)| {
-            let (owner, path) = file;
-            let loaded = self
-                .loaded
+        let discard_changed = self.kept.discarded().is_some_and(|((owner, path), _)| {
+            self.loaded
                 .as_ref()
-                .and_then(|loaded| loaded.file(*owner, path).map(|at| &loaded.notes[at]));
-            match (loaded, self.kept.removed()) {
-                (Some(note), _) => changed_here(&note.owner, path, Some(&note.text)),
-                (None, Some(LetGo { note, .. })) if &Loaded::file_key(note) == file => false,
-                // Its file is neither loaded nor removed by this Library: nothing owns it.
-                (None, _) => true,
-            }
+                .and_then(|loaded| loaded.file(*owner, path).map(|at| &loaded.notes[at]))
+                .is_none_or(|note| changed_here(&note.owner, path, Some(&note.text)))
         });
-        if discard_changed || gone_changed {
+        if discard_changed {
             let _ = self.kept.take_discarded();
         }
         self.stale = true;
@@ -6210,8 +6205,7 @@ mod tests {
             let before = library.kept.order_of(KeptKind::Removed);
             reload(&mut library, name, None);
             replaced(&library, KeptKind::Removed, before);
-            // The draft it let go is a discard too: both, Remove's the newest.
-            assert!(library.kept.discarded().is_some() && library.kept.removed().is_some());
+            assert_eq!(library.kept.discarded().unwrap().1, "A draft of Dusk.");
         }
         // Heading and Vital, by their real fixes.
         let (text, entry, file, _) = fix_fixture();
@@ -6520,6 +6514,31 @@ mod tests {
             names,
             "an unchanged frame copies none of the names that need the removed entry"
         );
+        // The list opens another note. A queued Undo must wait for its edits.
+        let undo_remove = |library: &mut Library| {
+            let ticket = library.kept.ticket_of(KeptKind::Removed).unwrap();
+            library.press_footer(
+                Press {
+                    id: LibraryPress::Undo,
+                    ticket: Some(ticket),
+                },
+                &StateContext::new(),
+                &mut Campaigns::default(),
+            );
+        };
+        library.scope = Scope::All;
+        library.section = Section::Encounters;
+        let _ = library.list_view(&campaigns, None, false, 400.0);
+        library
+            .selected()
+            .expect("the list opened a Bridge encounter");
+        library.edit_draft("Another note's words.");
+        undo_remove(&mut library);
+        assert_eq!(library.draft_text(), "Another note's words.");
+        library.discard();
+        undo_remove(&mut library);
+        assert_eq!(library.draft_text(), "An unsaved draft.");
+        assert_eq!(library.kept.discarded().unwrap().1, "Another note's words.");
     }
 
     #[test]

@@ -1440,11 +1440,15 @@ impl Library {
 
     /// Undo remove: the entry comes back with its draft, as the empty reader's footer gives it.
     fn undo_remove(&mut self) {
-        if let Some((_, draft)) = self.kept.take_discarded()
-            && let Some(LetGo {
-                note, used, chosen, ..
-            }) = self.kept.take_removed()
+        if !self.dirty()
             && let Some(loaded) = self.loaded.as_mut()
+            && let Some(LetGo {
+                note,
+                draft,
+                used,
+                chosen,
+                ..
+            }) = self.kept.take_removed()
         {
             if used && let (Some(uses), Some(entry)) = (loaded.uses.as_mut(), note.entry.as_ref()) {
                 uses.insert(entry.id);

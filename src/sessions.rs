@@ -1565,8 +1565,9 @@ pub fn shareable_words(body: &str) -> std::borrow::Cow<'_, str> {
 /// Return a new note only when the plan reader can see the added line.
 /// A picker link, a fight and a scene all go through this check.
 pub fn insert_in_plan(body: &str, line: &str) -> Result<String, NotShown> {
+    let line = line.trim();
     let mut out = String::with_capacity(body.len() + line.len());
-    let (line, rest) = if let Some(plan) = section(body, PLAN) {
+    let rest = if let Some(plan) = section(body, PLAN) {
         let words = plan.words;
         let kept = words.start + body[words.clone()].trim_end().len();
         out.push_str(&body[..kept]);
@@ -1575,14 +1576,14 @@ pub fn insert_in_plan(body: &str, line: &str) -> Result<String, NotShown> {
             out.push('\n');
         }
         out.push('\n');
-        (line.trim(), &body[words.end..])
+        &body[words.end..]
     } else {
         out.push_str(body.trim_end());
         if !out.is_empty() {
             out.push_str("\n\n");
         }
         out.push_str("## Plan for tonight\n\n");
-        (line, "")
+        ""
     };
     let start = out.len();
     out.push_str(line);

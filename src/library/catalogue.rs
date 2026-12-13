@@ -2942,6 +2942,7 @@ impl design::results::Reconcile for RostersUse {
 /// whether this campaign used its entry then.
 pub struct LetGo {
     pub note: Note,
+    pub draft: String,
     pub used: bool,
     /// Whether the DM chose the entry itself, not only needed it.
     pub chosen: bool,

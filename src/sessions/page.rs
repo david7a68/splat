@@ -5218,7 +5218,7 @@ impl Sessions {
         // written, and the caller says why.
         let mut not_shown = None;
         let result = draft.apply_own(session, Apply::WithTyping, |words| {
-            insert_in_plan(words, line.trim())
+            insert_in_plan(words, &line)
                 .map_err(|why| not_shown = Some(why))
                 .ok()
         });

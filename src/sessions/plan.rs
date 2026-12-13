@@ -1497,7 +1497,7 @@ fn plan_first(
         .into_iter()
         .find(|(_, _, waiting)| *waiting)
     else {
-        return insert_in_plan(body, line.trim());
+        return insert_in_plan(body, line);
     };
     let mut words = body.to_owned();
     let at = link.line.start;

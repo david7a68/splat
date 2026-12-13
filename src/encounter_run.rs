@@ -10512,6 +10512,10 @@ mod tests {
         setup.state.participants[0].temporary_hp = 2;
         let campaign = stored(&mut setup, folder.path());
         let mut resumed = close_and_reopen(&mut setup, campaign);
+        assert_eq!(
+            Run::list(folder.path(), campaign).unwrap().runs[0].standing,
+            Standing::Setup
+        );
         resumed.rest_saved_setup(1);
         assert_eq!(
             resumed.state.participants[0].hp(),
