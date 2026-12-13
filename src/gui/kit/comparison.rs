@@ -14,7 +14,9 @@ use super::text::{label, text};
 use crate::design::{Aligned, aligned};
 use crate::gui::kit::{flex_row, v_flex, wrapping_row};
 use crate::gui::theme::TypeFace;
-use crate::gui::theme::{Density, HAIRLINE_WIDTH, S, SCROLL_BAR_WIDTH, Type, XS, colors};
+use crate::gui::theme::{
+    Density, HAIRLINE_WIDTH, M, READER_MEASURE, S, SCROLL_BAR_WIDTH, Type, XS, colors,
+};
 use gpui::{
     App, Bounds, ElementId, IntoElement, ListAlignment, ListOffset, ListState, ParentElement,
     PathBuilder, Pixels, RenderOnce, SharedString, Styled, Window, div, point, prelude::*, px,
@@ -221,6 +223,12 @@ impl RenderOnce for DraftComparison {
         );
         v_flex()
             .size_full()
+            // Keep matching prose lines close enough to compare. Each side
+            // gets one reading width plus its cell padding. Source uses the pane.
+            .when(!self.source, |view| {
+                let column = READER_MEASURE + M + XS;
+                view.max_w(column * 2.0 + S + SCROLL_BAR_WIDTH)
+            })
             .gap(XS)
             .child(line)
             .child(headings)
@@ -245,7 +253,7 @@ fn row(aligned: &Aligned, at: usize, ty: Type, after: Pixels) -> gpui::AnyElemen
             .when(differs, |cell| {
                 cell.border_l(HAIRLINE_WIDTH).border_color(c.accent)
             })
-            .pl(XS + S)
+            .pl(M)
             .pr(XS);
         match &sides[side] {
             Some(words) => cell

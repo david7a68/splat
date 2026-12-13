@@ -294,7 +294,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Icon button | `IconButton::new(id, glyph, name).hint(words).toggled(bool).disabled(bool).on_click(f)` | `⋯`, `×`, a view toggle; never an action that needs words. `disabled` draws it at the disabled opacity and ignores its press |
 | File link (`file`) | `OpenFile::Show(path).link(id)` or `OpenFile::Edit(path).link(id)` | Open a file in its usual app or in Obsidian. Pass the path through to the window so it can check the file when the DM presses the link. |
 | Link (`link`) | `Link::new(id, words)` or `link(id, words)` for a move to a place or a web address; `Link::object(id, words, to)` for a link to a campaign or Library object; then `.small()`, `.wrap()`, `.cut()`, `.hint(words)`, `.name(words)`, `.on_click(f)` | A move to another place (a note, a file, a page), never an act that changes data. Accent words, underlined, the focus colour on hover; at least `XL` wide and 24 px high. One line by default; `.wrap()` for words of unknown length (a note's name, a path): in a row it gives way to the row's other parts and wraps there; `.cut()` gives way the same and keeps one line, cut with `…` (a name in a tile's row). A link to an object is a `Link::object`: `to` is its `lookup::card::Destination`, where its press goes, found once by its host, and the link has its card. A middle click on a link to an object opens the object beside, in Lookup, as a page's "open beside" does; `kit::Link` does it for every page, from that one place. A link to a place or a web address has no second place to open in: a middle click on it does nothing |
-| Link card (`link_card`) | `Link::object(id, words, to)`; `Row::object(to, active)` for a row that opens an object (Lookup's results); every note link and bold name the Reader's Markdown draws has one (`Markdown::destinations` for a host with its own rule) | After the pointer rests on a link to an object, or the keyboard stays on it (Tab to it, or an arrow key to a result row), for 500 ms: a raised card under the link (above it near its room's bottom, inside the room, clear of every line of a wrapped link) with the object's name in `Strong`, its kind in muted `Small`, its main facts (a creature's CR, AC, HP and speed; a spell's level, school, casting time, range, duration and concentration; an item's kind and rarity) and its first line, on one line cut with `…`. A link to several notes or to none says so, in the Reader's words. Escape (the first of the window's Escapes, for a card the last frame drew), a press of any button, the pointer leaving, the keyboard moving on, the link going out of view or the window going to the back hides it. It takes no press and no part of Ctrl+F's find. The window owns the card. Its link's host finds the destination once; the card and the press take that one value. No page draws a card of its own |
+| Link card (`link_card`) | `Link::object(id, words, to)`; `Row::object(to, active)` for a row that opens an object (Lookup's results); every note link and bold name the Reader's Markdown draws has one (`Markdown::destinations` for a host with its own rule) | After the pointer rests on a link to an object, or the keyboard stays on it (Tab to it, or an arrow key to a result row), for 500 ms: a raised card under the link (above it near its room's bottom, inside the room, clear of every line of a wrapped link) with the object's name in `Strong`, its kind in muted `Small`, its main facts (a creature's CR, AC, HP and speed; a spell's level, school, casting time, range, duration and concentration; an item's kind and rarity) and its first line, on one line cut with `…`. A link to several notes or to none says so, in the Reader's words. Escape (the first of the window's Escapes, for a card the last frame drew), a press of any button, the pointer leaving, the keyboard moving on, the link going out of view or the window going to the back hides it. Keep link cards hidden while a menu is open, even if the link resolves during that time. A card takes no press and no part of Ctrl+F's find. The window owns the card. Its link's host finds the destination once; the card and the press take that one value. No page draws a card of its own |
 | Text field (`field`) | `TextField::new(id, value).placeholder(..).name(..).masked().disabled(bool).width(px).on_change(\|&str, window, cx\|).on_enter(f).on_escape(f).on_blur(f)`, `.on_replace(cx, f)`, `.suggestions(names)`, `.focus(bool)` / `.focus_selected(bool)`, `.text_type(Type)`, `.trailing(element)`, `.search()` | One line. `search()` for a search field: the magnifier in muted at its left, then the words. `trailing` puts a control inside the frame after the words: an editable combo's chevron (the Library's folder fields, `forms::folder_combo`). `text_type(Type::Heading)` for a name that heads its editor. Two-way sync with your `String`: give the value each frame, take edits in `on_change`. `focus(true)` takes the keyboard with the caret after the words (a field that opens for typing); `focus_selected(true)` takes it with all the words selected (a rename that a press opened). Give either for one frame. `on_escape` stops the press there: the window's Escape does not also run. See [Text fields](#text-fields) |
 | Editor | `TextEditor::new(id, value).placeholder(..).name(..).rows(n).indent(bool).mono().text_type(Type).markdown_source().fill().focus(bool).handle(&EditorHandle).own_write(bool).follow_links(from).on_note_link(f).on_change(f)` | Several lines that wrap; a press anywhere in its frame puts the caret in it. Its words are in its type: `Body` by default, `Prose` with `markdown_source()`, `Mono` with `mono()`; `text_type(Type::Prose)` for a note. `EditorHandle::show_words` is the field's own edit and keeps its Undo history; `show_other_words`, or a changed value without `own_write(true)`, ends it. `markdown_source()` styles Markdown where it is typed (`kit::markdown_source`: bold, italic, code in Hack with a fill, faint markup, accent links, a rule under each section heading; a `splat:` mark that Splat wrote is shown raw, faint as markup: folding it needs an editor that can hide text, which gpui-component's cannot do safely). `follow_links(from)` lets a click with Ctrl (Cmd on a Mac) on a link in the words follow it: a note opens in Lookup, a web link in the browser. A link that names nothing and a dice link do nothing (rolls are made in a reader, not in its source); a plain press only places the caret, a press with Shift or Alt also held is the editor's own selection gesture, and a press that moves more than 3 px, leaves the editor or leaves the window follows nothing (a drag that ends on a link only selects). `on_note_link(f)` opens a note link the caller's way (a session note: an event in the Timeline). Give it to every editor of Markdown or notes |
 | Editor handle | `EditorHandle::new(placeholder, window, cx)`, `.caret(cx)`, `.set_caret(byte, cx)`, `.select(range, cx)`, `.selection(cx)`, `.words(cx)`, `.show_words(words, window, cx)`, `.focus(window, cx)`, `.focused(window, cx)`, `.bounds_at(byte, cx)`, `.caret_bounds(cx)` | An editor state that the page keeps (in its `State`, by what it edits), to read and place the caret and to write at it. `bounds_at` places a layer at a character |
@@ -1080,11 +1080,12 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   In `Replace with`, Enter replaces the current match and moves to the next one.
   Ctrl+Alt+Enter replaces every editable match. Find counts words in embedded notes.
   Replace skips them and reports the read-only count.
-  One Undo restores the edits on both sides of a preview. Skip a match when replacing it
-  would redirect a link that uses its label as the target or break a label with a bracket
-  or backslash. Count these matches under formatting.
-  Protect link destinations in Formatted even when a selection shows table markup.
-  Only an explicit switch to Source allows replacing text in a destination.
+  One Undo restores the edits on both sides of a preview. If a replacement would break the
+  label with a bracket or backslash, count it under formatting. Count protected link targets
+  separately and direct the DM to Source. This includes links that use their label as the target.
+  Protect destinations in Formatted even when a selection shows table markup.
+  Source allows direct edits to a target. After the last replacement, a second press of
+  Enter or Ctrl+Alt+Enter shows `No matches`.
   Deleting all the words of a styled span takes its surrounding marks too.
   A replacement that would split a cell leaves that cell alone. Report how many matches were skipped.
   A replace starts from `found::Match::source`, the source bytes that hold the match exactly as it is
@@ -1401,6 +1402,9 @@ muted label: `Name: your draft says “…”; the file says “…”.`, `Notes
 “Written outside Splat.”`, and for a table by its heading, `Roster: the file names the same 8 rows in another form.` A
 row that holds an id is the same row whatever form its link takes. The comparison stays below.
 
+In prose comparisons, give each side up to `READER_MEASURE` for text. Keep matching lines
+close together on a wide screen. A source comparison uses the available width.
+
 Session conflicts call the item a note in the warning. Keep Record available because audio uses its own file.
 Hide the plan. On Session and in the Notes panel, put the warning and its choices above the comparison.
 Show draft and disk text side by side in the note's prose face. Keep the editor open below them
@@ -1469,6 +1473,7 @@ closes or the DM presses the control.
 In World, Lookup or an entry reader, a paragraph that contains only `![[Note]]` or
 `![[Note#Heading]]` outside lists and quotes shows a read-only preview (`kit::markdown::embedded`).
 Show the words below `From` and a link to the note (`kit::Link::object`, with its card).
+For a section, label the link `Note · Heading`. The note keeps its own name for rolls.
 Mark the preview `Read only`. Inset its header and text by `S` from a hairline in `rule` that
 ends with the last line of the preview. Use the same boundary for a session recap.
 Use `lookup::embed` to resolve the note and heading. These readers use the words in the index
@@ -4265,7 +4270,8 @@ An empty note says `Nothing written yet. Type [[ to link a note, or / for comman
 Small muted words: the one quiet line that names the marks that link.
 
 In an ordinary Markdown table, click a cell to edit its source in place. Keep the heading
-and body type, row rules and the other cells. Tab and Shift+Tab follow reading order.
+and body type, row rules and the other cells. Underline links in resting editable cells and give them
+the same accent colour as links in prose. Tab and Shift+Tab follow reading order.
 Up, Down and Enter move by row in the same column. Enter stays in the last row. Escape
 then Tab leaves the note. Keep the source spacing and escape a literal bar as `\|`.
 Allow Bold and Italic on selected words within one open cell. Keep the column separators,
@@ -4342,7 +4348,8 @@ entry's Splat data call-out or a `<!-- splat: -->` comment) is one muted `Small`
   Ctrl+Enter elsewhere does nothing and adds no line.
   The note's editing keys act while its input has the keyboard. Shift+F10 also acts on a
   focused link. Controls such as a typed roll keep their own keys.
-- Right-click and Shift+F10 open the same menu on selected words or a link. Show **Edit label**
+- Right-click and Shift+F10 open the same menu on selected words or a link. Put the menu
+  below the line or above it near the bottom edge. Keep the line clear. Show **Edit label**
   for an editable link and **Follow link** for a destination the editor can open. **Edit label**
   selects the label in formatted text so typing preserves the destination. For selected text,
   show **Bold**, **Italic** and **Link** with their keys and check marks before the clipboard
@@ -4545,6 +4552,7 @@ Keep stored line breaks. Events and recordings follow the column width. Book pro
 `READER_MEASURE`.
 
 Until the [autosave deadline](#keeping-a-draft), show muted Saving… with the busy icon.
+Reserve room for the wider of Saving… and Saved so the controls beside it stay still.
 Disk changes stop saving and open the comparison in Keeping a draft. Missing notes show Not saved
 with warning status in header (the rail says Notes not saved), the tone of their banner: the draft is safe and the DM has a choice.
 A failed write stays an error. Rail conflicts say Notes changed, with Notes changed on disk on hover
@@ -4602,7 +4610,7 @@ changes. Reuse the result on quiet frames.
 
 For a line that holds only `![[Note]]` or `![[Note#Heading]]`, show the note or section under a
 muted `Small` line. Use the [Reader's boundary](#reader-parts) and put a link to the source one
-`S` after `From`. It opens the session or note. In the editor, put **Edit link** beside
+`S` after `From`. Include the heading for a section. The link opens the session or note. In the editor, put **Edit link** beside
 **Read only** or with the warning for a broken reference. It switches to Source and selects
 the path and optional heading. Keep the embed marks, any alias and the original file intact.
 Resolve the target with `ContentIndex::resolve_link` and read the words from the file. Show
@@ -4683,9 +4691,10 @@ Timeline work.
 
 - `[[` opens it under the marks, where a link can go: not in code, inline code, HTML, a `%%` comment or
   the front matter. The words typed after them find notes, World notes, creatures, sessions, encounters
-  and Library entries by name, heading or words in the note, best first; then Timeline events by name
-  (the row says `Timeline · Day N`; a Day has no block in the Timeline file, so its row says
-`Splat only`). While the campaign is read, the list
+  and Library entries by name, heading or words in the note. They also find Timeline events by
+  name. An event row says `Timeline · Day N`. A Day has no block in the Timeline file, so its row
+  says `Splat only`. Among the results from the two indexes, put exact names first, then names
+  containing the search words, then other suggestions. While the campaign is read, the list
   says so. Up and Down choose, Enter writes the link in place of the marks and the words. The footer says
   how many it found when it shows only the best.
 - A row is a FILE (`NoteKey`: id and path): two copies of one note, or two notes of one name, are two rows,
@@ -4778,6 +4787,8 @@ Timeline work.
   Enter inserts the table. Escape keeps the command as text. Every note editor has these commands.
 - Ctrl+K with words selected on one line opens the picker with a search field; the words selected are
   the words shown, and the search starts from them. White space at either end stays outside the link.
+  If there are suggestions but none of their names contain the selected words, leave them unselected.
+  Wait for a choice or a change to the search before Enter can accept one.
   Over part of a link, the whole link is taken and keeps the words it shows. With no selection Ctrl+K
   opens Lookup.
 - The picker holds the range typed, by both ends. Escape, a press outside, a new line, a caret moved away
@@ -5319,7 +5330,8 @@ from `## What happened` onwards. The Session page still shows the earlier sectio
 
 Place the caret on a fresh line at the end of that section, or at the end of the note if
 the heading is missing. Reuse existing line breaks. Keep any missing breaks in this view
-(`FreshLine`) until the first insertion. Save them with that text in one Undo step. Opening
+(`FreshLine`) until the first insertion. Show the space for the new paragraph before typing.
+Save the breaks with that text in one Undo step. Opening
 and leaving the line alone changes neither the file nor the draft's history.
 
 Words typed or pasted while the keyboard is with the page (a press on blank page

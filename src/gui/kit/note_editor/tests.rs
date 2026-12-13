@@ -149,11 +149,16 @@ impl super::LinkSource for TestLinks {
     }
 
     fn find(&self, words: &str, best: usize) -> (Vec<usize>, usize) {
+        let typed = splat_content::matching::Typed::new(words);
         let found: Vec<usize> = (0..self.notes.len())
-            .filter(|&at| self.notes[at].1.to_lowercase().contains(words))
+            .filter(|&at| typed.name(&self.notes[at].1.to_lowercase()).is_some())
             .collect();
         let all = found.len();
         (found.into_iter().take(best).collect(), all)
+    }
+
+    fn lower_name(&self, at: usize) -> Option<String> {
+        Some(self.notes.get(at)?.1.to_lowercase())
     }
 
     fn row(&self, at: usize) -> Option<crate::gui::kit::PickerRow<super::NoteKey>> {
@@ -10800,6 +10805,8 @@ fn the_link_picker() {
         ("Bran", "NPCs/Bran.md"),
         ("Bran", "Places/Bran.md"),
         ("Cinder Wolf", "Creatures/Cinder Wolf.md"),
+        ("Dust Mephit", "Creatures/Dust Mephit.md"),
+        ("Dust", "Places/Dust.md"),
     ]));
     LINKS.with(|kept| *kept.borrow_mut() = links.clone());
     let pair = show(&mut shell, "");
@@ -11219,6 +11226,21 @@ fn the_link_picker() {
     assert_eq!(rows(&mut shell, &pair), Some(2), "Cinder Wolf and Create");
     shell.press("enter");
     assert_eq!(words(&pair), "We saw the [[Creatures/Cinder Wolf|wolf]] .");
+    // The two sources can return a partial match before the exact name.
+    pair.reset(&mut shell, Which::Note, "", 0..0, false);
+    shell.type_text("[[dust");
+    shell.press("enter");
+    assert_eq!(words(&pair), "[[Places/Dust|Dust]]", "an exact name wins");
+    pair.reset(&mut shell, Which::Note, "At dusk", 3..7, false);
+    shell.press("ctrl-k enter");
+    assert_eq!(words(&pair), "At dusk", "a loose suggestion needs a choice");
+    assert_eq!(
+        rows(&mut shell, &pair),
+        Some(3),
+        "Create and both suggestions"
+    );
+    shell.press("down down enter");
+    assert_eq!(words(&pair), "At [[Creatures/Dust Mephit|dusk]]");
     // The search words and the shown words are two values: the DM searches `bran` for `the
     // smith`; the words shown keep every letter.
     pair.reset(&mut shell, Which::Note, "Paid a [b]|c today.", 5..12, false);
@@ -11574,18 +11596,26 @@ fn note_link_and_selection_menus() {
             shell.texts()
         );
         right(&mut shell, open);
-        shell.expect_unclipped("Edit label");
+        assert!(shell.expect_unclipped("Edit label").top() >= row.bottom());
         shell.expect_unclipped("Follow link");
+        // A fresh hover while the menu is open must not start another preview.
+        // This can also happen when the index first resolves a resting link.
+        let builds = || crate::gui::kit::link_card::BUILDS.with(Cell::get);
+        let before = builds();
+        shell.pointer_batch(vec![pointer::hover(gpui::point(px(2.), px(2.)))]);
+        hover(&mut shell, open);
+        shell.expect_no_target("Link card", "the menu owns the space below the link");
+        assert_eq!(builds(), before, "no preview behind a menu");
         shell.capture(&format!("note-actions__02-label__{width}x1080"));
         shell.click("Edit label");
         assert!(!shell.lookup_open());
         assert_eq!(pair.note_selection(&mut shell), 2..8);
         shell.type_text("Home");
         assert_eq!(pair.note_text(&mut shell), "[[Verori|Home]]\n\nAt dusk");
-        let at = |shell: &mut Shell, byte| {
-            shell.inspect(|cx| pair.note.bounds_at(byte, cx).unwrap().center())
-        };
-        let home = at(&mut shell, 11);
+        let line =
+            |shell: &mut Shell, byte| shell.inspect(|cx| pair.note.bounds_at(byte, cx).unwrap());
+        let home_line = line(&mut shell, 11);
+        let home = home_line.center();
         hover(&mut shell, home);
         shell.capture(&format!("note-actions__03-active__{width}x1080"));
         assert!(
@@ -11595,7 +11625,7 @@ fn note_link_and_selection_menus() {
         );
         right(&mut shell, home);
         hover(&mut shell, home);
-        shell.expect_unclipped("Edit label");
+        assert!(shell.expect_unclipped("Edit label").top() >= home_line.bottom());
         shell.expect_unclipped("Follow link");
         assert!(
             !shell.shows_text("Click to edit. Ctrl+click or Ctrl+Enter to open."),
@@ -11610,13 +11640,15 @@ fn note_link_and_selection_menus() {
         shell.press("escape");
         assert_eq!(pair.note_selection(&mut shell), caret);
         shell.press("shift-f10");
+        assert!(shell.expect_unclipped("Edit label").top() >= home_line.bottom());
         shell.click("Edit label");
         assert_eq!(pair.note_selection(&mut shell), 9..13);
 
         let dusk = words.find("dusk").unwrap();
         pair.reset(&mut shell, Which::Note, words, dusk..dusk + 4, false);
-        let middle = at(&mut shell, dusk + 2);
-        right(&mut shell, middle);
+        let middle = line(&mut shell, dusk + 2);
+        right(&mut shell, middle.center());
+        assert!(shell.expect_unclipped("Bold").top() >= middle.bottom());
         assert!(
             shell.in_window(|window, cx| pair
                 .note

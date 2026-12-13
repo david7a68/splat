@@ -254,7 +254,7 @@ impl SourceProbe {
         &self,
         point: Option<gpui::Point<Pixels>>,
         window: &Window,
-    ) -> Option<(usize, gpui::Point<Pixels>)> {
+    ) -> Option<(usize, Bounds<Pixels>)> {
         self.0.borrow().as_ref()?.context_link(point, window)
     }
 
@@ -1833,7 +1833,10 @@ impl Markdown {
             let Some(Block::Embed(embed)) = blocks.get(block) else {
                 continue;
             };
-            let parse::Embedded::Note { file, label, words } = &embed.shown else {
+            let parse::Embedded::Note {
+                file, label, words, ..
+            } = &embed.shown
+            else {
                 continue;
             };
             let control = known
@@ -3283,7 +3286,7 @@ impl Draw {
                 .name(format!("Edit link to {}", &self.words[range.clone()]))
                 .on_click(move |_, window, cx| edit(range.clone(), window, cx))
             });
-        let (file, label, words) = match &embed.shown {
+        let (file, label, caption, words) = match &embed.shown {
             parse::Embedded::Summary(words) => {
                 return super::secondary_text(words.clone()).into_any_element();
             }
@@ -3293,7 +3296,12 @@ impl Draw {
                     .when_some(edit, |message, edit| message.action(edit.line_start()))
                     .into_any_element();
             }
-            parse::Embedded::Note { file, label, words } => (file, label, words),
+            parse::Embedded::Note {
+                file,
+                label,
+                caption,
+                words,
+            } => (file, label, caption, words),
         };
         let id = file.id();
         let control = self.id_of(embed.control);
@@ -3304,7 +3312,7 @@ impl Draw {
         let (document, entry) = (self.file.clone(), self.entry.clone());
         let opens = to.clone();
         let on_embed = self.on_embed.clone().map(|action| (action, file.clone()));
-        let link = super::Link::object(self.part(Part::From(control)), label.clone(), to)
+        let link = super::Link::object(self.part(Part::From(control)), caption.clone(), to)
             .small()
             .wrap()
             .on_click(move |_, window, cx| {

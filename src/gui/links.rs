@@ -594,6 +594,13 @@ impl kit::LinkSource for CampaignLinks {
         (found, all_notes + all_events)
     }
 
+    fn lower_name(&self, at: usize) -> Option<String> {
+        match Place::decode(at) {
+            Place::Note(at) => Some(self.index()?.items.get(at)?.entry.name.to_lowercase()),
+            Place::Event(at) => Some(self.events()?.event(at)?.name.to_lowercase()),
+        }
+    }
+
     fn row(&self, at: usize) -> Option<kit::PickerRow<NoteKey>> {
         match Place::decode(at) {
             Place::Note(at) => note_row(&*self.index()?, at),

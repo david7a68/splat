@@ -257,7 +257,16 @@ impl PickerSource<LinkView> for Rows {
             Mode::Commands(block) => Found::Commands(commands(words, block)),
             Mode::Notes => {
                 let (found, all) = match &view.links {
-                    Some(links) if !words.trim().is_empty() => links.find(words, BEST),
+                    Some(links) if !words.is_empty() => {
+                        let (mut hits, total) = links.find(words, BEST);
+                        // Notes and events come from separate indexes. Keep their order
+                        // within each tier, but put exact names before loose suggestions.
+                        hits.sort_by_cached_key(|&at| {
+                            let name = links.lower_name(at).unwrap_or_default();
+                            (name != words, !name.contains(words))
+                        });
+                        (hits, total)
+                    }
                     _ => (Vec::new(), 0),
                 };
                 view.found.set((found.len(), all));
@@ -271,6 +280,17 @@ impl PickerSource<LinkView> for Rows {
             Found::Notes(found) => found.len(),
             Found::Commands(found) => found.len(),
         }
+    }
+
+    fn preselect_on_open(&self, view: &LinkView, found: &Found, words: &str) -> bool {
+        // Ctrl+K starts with the label. A typo or a hit in the body of a note
+        // is a suggestion, not a destination the user has chosen.
+        let Found::Notes(hits) = found else {
+            return true;
+        };
+        hits.first()
+            .and_then(|&at| view.links.as_ref()?.lower_name(at))
+            .is_some_and(|name| name.contains(words))
     }
 
     fn rows(&self, view: &LinkView, found: &Found, range: Range<usize>) -> Vec<PickerRow<LinkKey>> {

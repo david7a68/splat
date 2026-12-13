@@ -11,8 +11,8 @@
 //! what the last frame drew. The card ends when its link is not drawn, when the card could not
 //! be drawn (its link scrolled out of its room), when the window stops being the active one,
 //! when its link's destination changes, when the pointer or the keyboard leaves the link, at a
-//! press of any button anywhere, and at Escape. Escape is taken only for a card the last frame
-//! drew.
+//! press of any button anywhere, while a menu is open, and at Escape. Escape is taken only
+//! for a card the last frame drew.
 //!
 //! Cost: a link gives only its destination; nothing is read from the index before the wait
 //! ends, and the card's words are made once per show. The card opens on the kit's layer
@@ -357,7 +357,7 @@ pub fn begin_frame(owner: &Owner, window: &mut Window, cx: &mut App) {
         Move::Frame {
             link_drawn: cards.link_last,
             card_drawn: cards.card_last,
-            active: window.is_window_active(),
+            active: window.is_window_active() && !super::menu::any_open(window, cx),
         }
     };
     moved(owner, change, window, cx);
@@ -371,6 +371,13 @@ pub(crate) fn state(owner: &Owner) -> State {
 
 /// Move the window's card, and act on what the move asks. Whether Escape was taken.
 fn moved(owner: &Owner, change: Move, window: &mut Window, cx: &mut App) -> bool {
+    // A link can become available under a still pointer when the index arrives
+    // after a right press. Leave the open menu in sole charge of Escape.
+    if matches!(change, Move::Enter { .. } | Move::Waited { .. })
+        && super::menu::any_open(window, cx)
+    {
+        return false;
+    }
     let effect = {
         let mut cards = owner.borrow_mut();
         // A link the pointer came to was drawn in the last frame.

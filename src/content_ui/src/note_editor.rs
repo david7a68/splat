@@ -329,11 +329,12 @@ pub enum LinkContext {
 }
 
 /// The edit and its match count, if any, plus matches skipped to keep the
-/// original table cells. A single Replace can leave the note unchanged.
+/// original table cells and link destinations.
 #[derive(Default)]
 pub struct MatchEdits {
     pub made: Option<(Edit, usize)>,
     pub kept_cells: usize,
+    pub kept_links: usize,
 }
 
 /// Apply a sorted set of matches within a cell or within the whole edit.
@@ -2142,7 +2143,8 @@ impl NoteModel {
             }
         }
         let literal = self.seat().filter(|_| self.is_source());
-        projection::adjust_matches(&self.source, &mut kept, &with, literal.map(Seat::range));
+        let kept_links =
+            projection::adjust_matches(&self.source, &mut kept, &with, literal.map(Seat::range));
         let mut safe = Vec::with_capacity(kept.len());
         let block = |r: &Range<usize>| owner(&self.segments, r.start);
         for group in kept.chunk_by(|a, b| block(a) == block(b)) {
@@ -2160,6 +2162,7 @@ impl NoteModel {
             return MatchEdits {
                 made: None,
                 kept_cells,
+                kept_links,
             };
         };
         let span = first.start..last.end;
@@ -2187,6 +2190,7 @@ impl NoteModel {
         MatchEdits {
             made: Some((edit, count)),
             kept_cells,
+            kept_links,
         }
     }
 

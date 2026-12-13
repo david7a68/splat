@@ -141,7 +141,7 @@ pub(super) fn render(
         };
         record_control(control, cx)
     };
-    let title_details = (!title_on_own_line || conflict).then(|| details(root, cx));
+    let title_details = (!title_on_own_line || conflict).then(|| details(root, window, cx));
     let title = if root.app.sessions.gv_locked() {
         kit::text(Type::Title, colors().text, note.label())
             .max_w_full()
@@ -255,7 +255,7 @@ pub(super) fn render(
                 cx.notify();
             }))
     });
-    let narrow_details = title_on_own_line.then(|| details(root, cx));
+    let narrow_details = title_on_own_line.then(|| details(root, window, cx));
     let tab_row = (!conflict).then(|| {
         kit::wrapping_row()
             .gap(S)
@@ -372,12 +372,21 @@ pub(super) fn render(
 }
 
 /// `Details`, with the note's outline (its word count and headings) and its state before it.
-fn details(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
-    let status = root
-        .app
-        .sessions
-        .gv_note_status()
-        .map(|status| kit::target(kit::status(&kit::Status::of(&status)), "Note state"));
+fn details(root: &SplatRoot, window: &Window, cx: &mut Context<SplatRoot>) -> AnyElement {
+    let status = root.app.sessions.gv_note_status().map(|status| {
+        // Keep the outline and Source still through an autosave. Warnings can grow.
+        use crate::design::save_row::SaveWord;
+        let room = [SaveWord::Saving, SaveWord::Saved].map(|word| {
+            let state = word.status();
+            kit::measure::icon_width(window, Type::Small, state.icon)
+                + XS
+                + kit::measure::width(window, Type::Small, state.word)
+        });
+        kit::target(
+            kit::status(&kit::Status::of(&status)).min_w(room[0].max(room[1])),
+            "Note state",
+        )
+    });
     // The note's outline: how many words it shows (read once per revision of its words), and
     // its headings, a choice putting the caret on one. One icon wide, so the tab row
     // keeps its room.

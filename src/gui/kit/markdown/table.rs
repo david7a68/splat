@@ -203,13 +203,28 @@ fn run(text: &str, role: Type) -> Vec<TextRun> {
     }]
 }
 
-fn cell_runs(table: &Table, row: usize, position: usize, role: Type) -> Vec<TextRun> {
+pub(super) fn cell_runs(
+    table: &Table,
+    row: usize,
+    position: usize,
+    role: Type,
+    editable: bool,
+) -> Vec<TextRun> {
     let looks = table.cell_looks(row, position);
     if looks.is_empty() {
-        run(table.cell(row, position), role)
-    } else {
-        super::look_runs(looks)
+        return run(table.cell(row, position), role);
     }
+    let mut runs = super::look_runs(looks);
+    // Only an editable cell has a way to follow its links. Other tables
+    // allow text selection only, including those in embedded previews.
+    if !editable {
+        for run in &mut runs {
+            if run.underline.take().is_some() {
+                run.color = colors().text;
+            }
+        }
+    }
+    runs
 }
 
 /// The width `text` takes on one line in `role`.
@@ -377,7 +392,7 @@ pub(super) fn lay_out(
                     lines(
                         table.cell(row, position),
                         role,
-                        &cell_runs(table, row, position, role),
+                        &cell_runs(table, row, position, role, edit),
                         if edit {
                             width - buttons(row, position) - XS * 2.
                         } else {
@@ -458,8 +473,15 @@ pub(super) fn draw(
             Type::Stat
         };
         let words = SharedString::from(table.cell(row, position).to_owned());
-        let styled =
-            || StyledText::new(words.clone()).with_runs(cell_runs(table, row, position, role));
+        let styled = || {
+            StyledText::new(words.clone()).with_runs(cell_runs(
+                table,
+                row,
+                position,
+                role,
+                editing.is_some(),
+            ))
+        };
         if let Some((editor, grid, recorder)) = editing
             && let Some(content) = grid.words(grid.cell(row, position))
         {

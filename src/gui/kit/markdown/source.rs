@@ -391,10 +391,10 @@ impl Presses {
         &self,
         point: Option<Point<Pixels>>,
         window: &gpui::Window,
-    ) -> Option<(usize, Point<Pixels>)> {
+    ) -> Option<(usize, Bounds<Pixels>)> {
         self.links.borrow().iter().find_map(|(bounds, at, focus)| {
             let hit = point.map_or_else(|| focus.is_focused(window), |p| bounds.contains(&p));
-            hit.then(|| (at.0, point.unwrap_or_else(|| bounds.bottom_left())))
+            hit.then_some((at.0, *bounds))
         })
     }
 

@@ -570,6 +570,8 @@ pub(super) struct Frame {
     pub line: Pixels,
     /// The bytes of the note the hole in the drawn blocks takes.
     pub hole: Option<Range<usize>>,
+    /// A new paragraph whose surrounding blank lines are not in the draft yet.
+    pub fresh_line: Option<FreshLine>,
     /// The selected bytes the Reader shows on its rows (`NoteModel::drawn_selection`).
     pub selection: Vec<Range<usize>>,
     /// The whole note's words, and the window's start and end: the Reader draws the blocks
@@ -999,8 +1001,16 @@ impl NoteState {
         // The bytes the hole in the drawn blocks takes: the seat's, and the empty line after its
         // last line ending, which the text area shows as its last row (an empty blank run at the
         // seat's end).
+        let fresh_line = model.fresh_line().filter(|_| !model.is_source());
         let hole = model.seat().map(|seat| {
             let range = model.active_table().unwrap_or_else(|| seat.range());
+            // Two blank lines are one drawn row. If the insertion uses the
+            // second line, the input and its padding replace that whole row.
+            if fresh_line.is_some_and(|line| line.before.is_empty())
+                && model.source()[..range.start].ends_with("\n\n")
+            {
+                return range.start - 1..range.end;
+            }
             if !range.is_empty() && model.source()[..range.end].ends_with('\n') {
                 range.start..range.end + 1
             } else {
@@ -1029,6 +1039,7 @@ impl NoteState {
             ty,
             line,
             hole,
+            fresh_line,
             selection,
             words: self.note.words(),
             start,
@@ -2408,6 +2419,7 @@ impl NoteState {
                 count,
                 after,
                 kept_cells: replaced.kept_cells,
+                kept_links: replaced.kept_links,
             }
         } else {
             Replaced::Changed

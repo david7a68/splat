@@ -480,12 +480,13 @@ impl Projection {
 /// Check all exact matches against one reading of the note, including references
 /// defined in another block. A replacement must not redirect an implicit link
 /// or break the marks around a label. Deleting all the words works like Cut.
+/// Return how many matches were skipped to protect link destinations.
 pub(super) fn adjust_matches(
     source: &str,
     ranges: &mut Vec<Range<usize>>,
     with: &str,
     literal: Option<Range<usize>>,
-) {
+) -> usize {
     let marks = Marks::read(source, None);
     let breaks_label = with.contains(['[', ']', '\\', '\n']);
     // Whole tables and multi-block selections can show syntax in Formatted.
@@ -499,17 +500,20 @@ pub(super) fn adjust_matches(
     let mut protected = marks.unlabelled;
     protected.retain(|span| !literal(span));
     for pair in &marks.pairs {
-        if pair.link.is_some() && !literal(&pair.outer) {
-            if matches!(pair.link, Some(LinkType::Autolink | LinkType::Email)) {
-                // The displayed address is itself the destination.
-                protected.push(pair.outer.clone());
-            } else {
-                protected.push(pair.outer.start..pair.inner.start);
-                protected.push(pair.inner.end..pair.outer.end);
-            }
+        let Some(kind) = pair.link else { continue };
+        // An implicit link uses the visible words as its destination.
+        if implicit_target(kind)
+            || (!literal(&pair.outer) && matches!(kind, LinkType::Autolink | LinkType::Email))
+        {
+            protected.push(pair.outer.clone());
+        } else if !literal(&pair.outer) {
+            protected.push(pair.outer.start..pair.inner.start);
+            protected.push(pair.inner.end..pair.outer.end);
         }
     }
+    let before = ranges.len();
     keep_outside(ranges, protected);
+    let kept_links = before - ranges.len();
     let mut protected = Vec::new();
     // Adjacent deletions can empty one span together. Grow only the ends of
     // the run so each original hit still counts. In Source another match can
@@ -526,7 +530,7 @@ pub(super) fn adjust_matches(
     for pair in marks.pairs {
         let style = pair.emphasis(source);
         let unsafe_text = match pair.link {
-            Some(kind) => implicit_target(kind) || breaks_label,
+            Some(_) => breaks_label,
             None if style => breaks_style,
             None => breaks_code,
         };
@@ -575,6 +579,7 @@ pub(super) fn adjust_matches(
         }
     }
     keep_outside(ranges, protected);
+    kept_links
 }
 
 fn keep_outside(ranges: &mut Vec<Range<usize>>, mut protected: Vec<Range<usize>>) {

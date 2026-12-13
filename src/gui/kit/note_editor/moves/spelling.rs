@@ -14,8 +14,8 @@ use crate::gui::{
     theme::{Density, XS},
 };
 use gpui::{
-    Action, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement, Pixels, Point,
-    Styled, Window, div, px,
+    Action, AnyElement, App, Bounds, Context, ElementId, Entity, IntoElement, ParentElement,
+    Pixels, Point, Styled, Window, div, px,
 };
 use splat_content_ui::note_editor::{
     BlockKind,
@@ -25,7 +25,7 @@ use std::ops::Range;
 
 pub(super) struct Popup {
     stamp: Stamped<Option<Selection>>,
-    at: Point<Pixels>,
+    line: Bounds<Pixels>,
     selection: Option<Format>,
     link: Option<Link>,
     mark: Option<Mark>,
@@ -158,12 +158,11 @@ impl NoteState {
             }
             Some(Format::of(self, cx))
         });
+        let hit = point
+            .filter(|p| drawn.is_none() && self.in_open_area(*p, cx))
+            .and_then(|p| field::character_at_point(self.note.input(), p, window, cx));
         let byte = drawn.map(|(at, _)| at).or_else(|| match point {
-            Some(p) if self.in_open_area(p, cx) => {
-                let byte = field::character_at_point(self.note.input(), p, window, cx)?;
-                self.source_byte(byte)
-            }
-            Some(_) => None,
+            Some(_) => self.source_byte(hit?),
             None => Some(model.selection()?.head.get()),
         });
         let link = byte.and_then(|at| {
@@ -176,14 +175,23 @@ impl NoteState {
         if selection.is_none() && link.is_none() && mark.is_none() {
             return false;
         }
-        let Some(at) = drawn
-            .map(|(_, at)| at)
-            .or_else(|| mark.as_ref().map(|mark| mark.bounds.bottom_left()))
-            .or(point)
-            .or_else(|| self.caret_line(cx).map(|line| line.bottom_left()))
+        let Some(mut line) = drawn
+            .map(|(_, bounds)| bounds)
+            .or_else(|| mark.as_ref().map(|mark| mark.bounds))
+            .or_else(|| match point {
+                Some(p) => {
+                    let input = self.note.input().read(cx);
+                    let at = hit.unwrap_or_else(|| input.index_for_mouse_position(p).0);
+                    input.range_to_bounds(&(at..at))
+                }
+                None => self.caret_line(cx),
+            })
         else {
             return false;
         };
+        if let Some(p) = point {
+            line.origin.x = p.x;
+        }
         let choices = mark.as_ref().map_or_else(Vec::new, |mark| {
             splat_content_ui::spelling::suggestions(&model.source()[mark.range.clone()])
         });
@@ -201,7 +209,7 @@ impl NoteState {
         }
         self.menu = Some(Popup {
             stamp: model.stamp(model.selection()),
-            at,
+            line,
             selection,
             link,
             mark,
@@ -272,7 +280,7 @@ pub(in crate::gui::kit::note_editor) fn context_layer(
     if model.read(&stamp) != Some(&model.selection()) {
         return None;
     }
-    let mut layer = menu::LayerMenu::new(id);
+    let mut layer = menu::LayerMenu::new(id).on_line(popup.line.size.height);
     if let Some(link) = &popup.link {
         let label = stamp.map(|_| link.label.clone());
         let edit = state.clone();
@@ -364,7 +372,7 @@ pub(in crate::gui::kit::note_editor) fn context_layer(
     if let Some((cell, rectangular)) = popup.cell {
         layer = table::cell_menu(layer, cell, tables, rectangular);
     }
-    let at = popup.at - editor.place.origin;
+    let at = popup.line.origin - editor.place.origin;
     Some(
         div()
             .absolute()

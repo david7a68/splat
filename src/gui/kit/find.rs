@@ -215,10 +215,11 @@ pub struct Replacer {
 /// What a document's replace did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Replaced {
-    /// Matches replaced, and matches skipped to keep table cells apart.
+    /// Matches replaced, and matches skipped to protect cells and link targets.
     Done {
         count: usize,
         kept_cells: usize,
+        kept_links: usize,
         /// The actual caret. A deletion can take the marks before the match.
         after: Option<usize>,
     },
@@ -235,17 +236,44 @@ struct Reported {
 }
 
 /// What the last replace did, said in the count's place until the next move.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Told {
     done: usize,
     /// Matches skipped to protect the cell boundaries.
     kept_cells: usize,
+    /// Matches that would change a link destination.
+    kept_links: usize,
     /// Matches no replace reaches (across a mark, a field drawn in other words).
     left: usize,
     /// Matches in read-only previews embedded in the note.
     read_only: usize,
     /// A document's words changed after its matches were drawn: it replaced none of them.
     changed: bool,
+}
+
+impl Told {
+    /// Start with every editable document's matches in `left`. What remains
+    /// after the editor reports its result was skipped for formatting.
+    fn record(&mut self, result: Replaced) -> Option<usize> {
+        match result {
+            Replaced::Done {
+                count,
+                kept_cells,
+                kept_links,
+                after,
+            } => {
+                self.done += count;
+                self.kept_cells += kept_cells;
+                self.kept_links += kept_links;
+                self.left -= count + kept_cells + kept_links;
+                after
+            }
+            Replaced::Changed => {
+                self.changed = true;
+                None
+            }
+        }
+    }
 }
 
 /// Where the DM is in the matches, while the bar is open.
@@ -383,7 +411,10 @@ impl Bar {
                 told: None,
                 ..open
             }),
-            (Bar::Open(open), Move::Step { forward, total }) if total > 0 => {
+            (Bar::Open(open), Move::Step { total: 0, .. }) => {
+                Bar::Open(Open { told: None, ..open })
+            }
+            (Bar::Open(open), Move::Step { forward, total }) => {
                 let at = match (open.current, forward) {
                     (Some(at), true) => (at + 1) % total,
                     (Some(at), false) => (at + total - 1) % total,
@@ -580,14 +611,22 @@ impl FindHandle {
             .any(|reported| reported.replace.is_some())
     }
 
+    /// A further Replace after the last match shows the current count again.
+    fn replacement(&self, window: &mut Window) -> Option<(Query, String)> {
+        let query = self.query()?;
+        let with = self.open_state()?.with?;
+        if self.total() == 0 {
+            self.go(true, window);
+            return None;
+        }
+        Some((query, with))
+    }
+
     /// Replace (Enter in the replace row): the current match becomes the replace row's words
     /// through its document's edit path, and the next match is current. A match no replace
     /// reaches stays, and the bar says so.
     pub fn replace_one(&self, window: &mut Window, cx: &mut App) {
-        let (Some(open), Some(query)) = (self.open_state(), self.query()) else {
-            return;
-        };
-        let (Some(with), Some(held)) = (open.with, self.held()) else {
+        let (Some((query, with)), Some(held)) = (self.replacement(window), self.held()) else {
             return;
         };
         let replace = self
@@ -597,58 +636,33 @@ impl FindHandle {
             .iter()
             .find(|reported| reported.id == held.id)
             .and_then(|reported| reported.replace.clone());
-        let read_only = usize::from(replace.is_none());
-        let result = match (replace, held.at.source.as_ref()) {
-            (Some(replace), Some(range)) => {
-                (replace.apply)(&query, std::slice::from_ref(range), &with, window, cx)
-            }
-            _ => Replaced::Done {
-                count: 0,
-                kept_cells: 0,
-                after: None,
-            },
+        let mut told = Told {
+            left: usize::from(replace.is_some()),
+            read_only: usize::from(replace.is_none()),
+            ..Told::default()
         };
-        let (done, kept_cells, after) = match result {
-            Replaced::Done {
-                count,
-                kept_cells,
-                after,
-            } => {
-                let next = after.unwrap_or_else(|| {
-                    held.at
-                        .source
-                        .as_ref()
-                        .map_or(held.at.anchor + 1, |r| r.end)
-                });
-                (count, kept_cells, next)
-            }
-            // The words changed: the current match stays the one the next frame finds.
-            Replaced::Changed => {
-                let told = Told {
-                    done: 0,
-                    kept_cells: 0,
-                    left: 1,
-                    read_only: 0,
-                    changed: true,
-                };
-                self.step(Move::Replaced {
-                    told,
-                    after: Some(held),
-                });
-                window.refresh();
-                return;
-            }
-        };
-        let told = Told {
-            done,
-            kept_cells,
-            left: usize::from(done == 0 && read_only == 0 && kept_cells == 0),
-            read_only,
-            changed: false,
-        };
-        self.step(Move::Replaced {
-            told,
-            after: Some(Held {
+        let caret = replace
+            .zip(held.at.source.as_ref())
+            .and_then(|(replace, range)| {
+                told.record((replace.apply)(
+                    &query,
+                    std::slice::from_ref(range),
+                    &with,
+                    window,
+                    cx,
+                ))
+            });
+        let next = if told.changed {
+            // Keep the current match until the next frame finds it again.
+            held
+        } else {
+            let after = caret.unwrap_or_else(|| {
+                held.at
+                    .source
+                    .as_ref()
+                    .map_or(held.at.anchor + 1, |r| r.end)
+            });
+            Held {
                 at: super::markdown::Match {
                     block: held.at.block,
                     // No match is this place: the first at or after it is current.
@@ -657,7 +671,11 @@ impl FindHandle {
                     source: None,
                 },
                 id: held.id,
-            }),
+            }
+        };
+        self.step(Move::Replaced {
+            told,
+            after: Some(next),
         });
         window.refresh();
     }
@@ -666,20 +684,11 @@ impl FindHandle {
     /// words, each document's as one edit (one Undo step); the bar says how many, and how many
     /// it could not reach.
     pub fn replace_all(&self, window: &mut Window, cx: &mut App) {
-        let (Some(open), Some(query)) = (self.open_state(), self.query()) else {
-            return;
-        };
-        let Some(with) = open.with else {
+        let Some((query, with)) = self.replacement(window) else {
             return;
         };
         let shown = self.0.borrow().shown.clone();
-        let mut told = Told {
-            done: 0,
-            kept_cells: 0,
-            left: 0,
-            read_only: 0,
-            changed: false,
-        };
+        let mut told = Told::default();
         // An embed separates two parts of the same note. All of its own parts share
         // one callback with one revision and must go to it together, in source order.
         let mut drafts: Vec<(Replacer, Vec<Range<usize>>)> = Vec::new();
@@ -702,25 +711,9 @@ impl FindHandle {
             }
         }
         for (replace, ranges) in drafts {
-            let done = if ranges.is_empty() {
-                0
-            } else {
-                match (replace.apply)(&query, &ranges, &with, window, cx) {
-                    Replaced::Done {
-                        count, kept_cells, ..
-                    } => {
-                        told.kept_cells += kept_cells;
-                        told.left -= kept_cells;
-                        count
-                    }
-                    Replaced::Changed => {
-                        told.changed = true;
-                        0
-                    }
-                }
-            };
-            told.done += done;
-            told.left -= done;
+            if !ranges.is_empty() {
+                told.record((replace.apply)(&query, &ranges, &with, window, cx));
+            }
         }
         self.step(Move::Replaced { told, after: None });
         window.refresh();
@@ -753,6 +746,7 @@ impl FindHandle {
         if let Some(Told {
             done,
             kept_cells,
+            kept_links,
             left,
             read_only,
             changed,
@@ -763,12 +757,27 @@ impl FindHandle {
                 (done, _) if changed => {
                     format!("Replaced {done}; the note changed, so the rest were not").into()
                 }
-                (0, 0) if kept_cells == 1 && read_only == 0 => {
+                (0, 0) if kept_cells == 1 && kept_links == 0 && read_only == 0 => {
                     "Skipped to keep the table intact.".into()
                 }
-                _ if kept_cells > 0 => {
-                    let mut result =
-                        format!("Replaced {done}. Skipped {kept_cells} to keep the table intact.");
+                (0, 0) if kept_links == 1 && kept_cells == 0 && read_only == 0 => {
+                    "Link target skipped. Edit it in Source.".into()
+                }
+                _ if kept_cells > 0 || kept_links > 0 => {
+                    let mut result = format!("Replaced {done}.");
+                    if kept_links > 0 {
+                        let targets = if kept_links == 1 {
+                            "link target"
+                        } else {
+                            "link targets"
+                        };
+                        result
+                            .push_str(&format!(" Skipped {kept_links} {targets}. Edit in Source."));
+                    }
+                    if kept_cells > 0 {
+                        result
+                            .push_str(&format!(" Skipped {kept_cells} to keep the table intact."));
+                    }
                     if left > 0 {
                         result.push_str(&format!(" Skipped {left} for formatting."));
                     }

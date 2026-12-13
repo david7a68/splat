@@ -418,6 +418,7 @@ impl RenderOnce for NoteEditor {
             ty,
             line,
             hole: seat,
+            fresh_line,
             selection,
             words,
             start: window_start,
@@ -493,6 +494,17 @@ impl RenderOnce for NoteEditor {
                 }
             });
             field::follow_links_in(area, &input, &press, self.links.clone(), whole)
+                .when_some(fresh_line, |area, fresh| {
+                    // The input already occupies one row, even when it follows
+                    // an unterminated line. Reserve the blank above it and,
+                    // before a heading, the blank below it, outside the input.
+                    let blank = Type::Prose.line_px();
+                    div()
+                        .w_full()
+                        .when(fresh.at > 0, |frame| frame.pt(blank))
+                        .when(!fresh.then.is_empty(), |frame| frame.pb(blank))
+                        .child(area)
+                })
                 .into_any_element()
         });
         let empty = words.is_empty() && seat.is_none();

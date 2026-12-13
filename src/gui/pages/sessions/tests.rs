@@ -430,6 +430,10 @@ fn read_draws_obsidian_constructs() {
         }
         shell.expect_bounds("Note text", "the note opens in the editor");
         shell.expect_no_target("Read", "the same view reads and edits the note");
+        shell.expect_bounds(
+            "Ferry Landing · Guards",
+            "the caption names the embedded section",
+        );
         shell.capture(&format!("session-notes__obsidian-read__{width}x{height}"));
         assert!(
             shell.in_window(|window, _| window
@@ -775,6 +779,9 @@ fn session_conflict_layout() {
                 let change = shell
                     .text_bounds(|words| words.contains("boatman"))
                     .unwrap();
+                let disk = shell
+                    .text_bounds(|words| words.contains("ferryman"))
+                    .expect("the matching sentence in the file");
                 // The sentence wraps in the minimum-width panel. The text probe
                 // can report just its first visible line at the scroll edge.
                 let two_lines = crate::gui::theme::Type::Prose.line_px() * 2.0;
@@ -802,12 +809,20 @@ fn session_conflict_layout() {
                     editor.size.height >= px(120.),
                     "{name}: room to write {editor:?}"
                 );
-                (comparison.size, editor.size)
+                (comparison.size, editor.size, disk.left() - change.left())
             },
         );
         assert!(
             views.desktop.0.width > views.narrow.0.width,
             "{name}: wider columns"
+        );
+        assert!(
+            views.desktop.2 > views.narrow.2,
+            "{name}: both columns get more room at desktop width"
+        );
+        assert_eq!(
+            views.full_4k.2, views.desktop.2,
+            "{name}: matching sentences stay as close together at 4K"
         );
         assert!(
             views.tall.0.height > views.desktop.0.height,
@@ -4491,9 +4506,59 @@ fn notes_panel_beside_another_page() {
         &["below"],
     );
 
+    // The first word on a fresh line keeps the caret and the next heading in place.
+    let before = note_words(&mut shell);
+    let positions = |shell: &mut Shell| {
+        shell.settle();
+        let note = shell.read(panel_note_handle);
+        let caret = shell
+            .inspect(|cx| note.caret_bounds(cx))
+            .expect("the caret");
+        let next = shell
+            .text_bounds(|text| text == "People and places")
+            .expect("the next heading");
+        (caret, next.top())
+    };
+    for word in ["Ferry", "Gate"] {
+        shell.press("ctrl-j ctrl-j");
+        let (caret, next) = positions(&mut shell);
+        if word == "Gate" {
+            shell.click_at(caret.center());
+            shell.press("ctrl-b");
+        }
+        shell.type_text(word);
+        let (typed, after) = positions(&mut shell);
+        assert_eq!((typed.top(), after), (caret.top(), next), "{word}");
+    }
+    assert!(
+        note_words(&mut shell)
+            .contains("## What happened\n\nFerry\n\n**Gate**\n\n## People and places")
+    );
+    shell.press("ctrl-z ctrl-z");
+    assert_eq!(note_words(&mut shell), before);
+
+    for breaks in ["\n", "\n\n\n"] {
+        let spaced = format!("## What happened\n\nFirst.{breaks}## People and places\n");
+        set_note(&mut shell, &spaced);
+        shell.press("ctrl-j ctrl-j");
+        let (caret, next) = positions(&mut shell);
+        shell.type_text("Second.");
+        let (typed, after) = positions(&mut shell);
+        assert_eq!(
+            (typed.top(), after),
+            (caret.top(), next),
+            "spacing after {breaks:?}"
+        );
+        assert_eq!(
+            note_words(&mut shell),
+            "## What happened\n\nFirst.\n\nSecond.\n\n## People and places\n"
+        );
+        shell.press("ctrl-z");
+        assert_eq!(note_words(&mut shell), spaced);
+    }
+
     // D1, D2 and D4 in the panel's own column; D9: the panel shows a window of the note, and a
     // drag above its first row selects to the window's start, never above it.
-    let before = note_words(&mut shell);
     let long = long_note(&before);
     set_note(&mut shell, &long);
     let panel = shell.read(panel_note_handle);
@@ -7642,9 +7707,16 @@ fn the_note_editor_on_the_page() {
     );
     // B5: after Reload of an outside edit, Ctrl+Z does nothing.
     shell.press("ctrl-s");
+    let headings = shell.expect_bounds("Headings", "the saved note has an outline");
     let note = note_handle(&mut shell);
     shell.update(move |_, window, cx| note.focus(window, cx));
     shell.type_text("Q");
+    assert!(shell.shows_text("Saving…"), "the edit is waiting to save");
+    assert_eq!(
+        shell.expect_bounds("Headings", "the edited note has an outline"),
+        headings,
+        "the outline stays still during autosave"
+    );
     let outside = std::fs::read_to_string(&path)
         .expect("the note's file")
         .replace("Who lit the beacon?", "Rain all week.");
@@ -8328,6 +8400,12 @@ fn find_in_the_note() {
         "Replace all replaces every match: {all}"
     );
     assert!(painted(&mut shell, "Replaced 39"), "{:?}", shell.texts());
+    shell.press("ctrl-alt-enter");
+    assert!(
+        painted(&mut shell, "No matches"),
+        "Replace all after the final match must clear its result"
+    );
+    assert_eq!(note_words(&mut shell), all);
     shell.press("escape ctrl-z");
     assert_eq!(
         note_words(&mut shell).matches("Lamp line").count(),
@@ -8448,9 +8526,18 @@ fn find_in_the_note() {
     shell.type_text("gate");
     assert!(painted(&mut shell, "1 of 2"), "{:?}", shell.texts());
     shell.replace_in("Replace with", "Door");
+    shell.press("enter");
+    assert!(painted(
+        &mut shell,
+        "Link target skipped. Edit it in Source."
+    ));
+    assert_eq!(note_words(&mut shell), dawn);
     shell.press("ctrl-alt-enter");
     assert_eq!(note_words(&mut shell), dawn);
-    assert!(painted(&mut shell, "Replaced 0; 2 left (formatting)"));
+    assert!(painted(
+        &mut shell,
+        "Replaced 0. Skipped 2 link targets. Edit in Source."
+    ));
     shell.press("ctrl-h ctrl-a");
     shell.type_text("dawn");
     assert!(painted(&mut shell, "1 of 4"), "{:?}", shell.texts());
@@ -8511,6 +8598,22 @@ fn find_in_the_note() {
     ));
     shell.press("escape ctrl-z");
     assert_eq!(note_words(&mut shell), dawn);
+    // Selecting the whole table shows its Markdown in Formatted. Each
+    // protected match still has its own reason, even in the same row.
+    let table = "| Name | Address |\n| --- | --- |\n| Jon | <https://Jon.example> |";
+    set_note(&mut shell, table);
+    caret_at(&mut shell, table.find("Jon").unwrap());
+    shell.press("ctrl-a ctrl-h ctrl-a");
+    shell.type_text("Jon");
+    assert!(painted(&mut shell, "1 of 2"), "{:?}", shell.texts());
+    shell.replace_in("Replace with", "Jon|Mist");
+    shell.press("ctrl-alt-enter");
+    assert_eq!(note_words(&mut shell), table);
+    assert!(painted(
+        &mut shell,
+        "Replaced 0. Skipped 1 link target. Edit in Source. Skipped 1 to keep the table intact."
+    ));
+    shell.press("escape");
     let repeated = original.replacen("**circle**", "**circle** circle and circle", 1);
     set_note(&mut shell, &repeated);
     shell.press("ctrl-h ctrl-a");
@@ -8536,7 +8639,20 @@ fn find_in_the_note() {
         repeated.replacen("**circle** circle", " ", 1),
         "continue at the actual deletion"
     );
-    shell.press("escape ctrl-z ctrl-z");
+    let first_two = note_words(&mut shell);
+    shell.press("enter");
+    let after_last_deletion = note_words(&mut shell);
+    assert_eq!(after_last_deletion, first_two.replacen("circle", "", 1));
+    assert!(painted(&mut shell, "Replaced 1"));
+    shell.press("enter");
+    assert!(
+        painted(&mut shell, "No matches") && !painted(&mut shell, "Replaced 1"),
+        "Enter after the final match must clear its result"
+    );
+    assert_eq!(note_words(&mut shell), after_last_deletion);
+    shell.press("escape ctrl-z");
+    assert_eq!(note_words(&mut shell), first_two);
+    shell.press("ctrl-z ctrl-z");
     assert_eq!(note_words(&mut shell), repeated);
     set_note(&mut shell, &original);
     shell.press("ctrl-f ctrl-a");

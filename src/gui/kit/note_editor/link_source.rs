@@ -159,8 +159,11 @@ pub trait LinkSource: 'static {
 
     /// The `best` rows that `words` find (a note by name, heading or words in it; an event by
     /// its name), best first, and how many it found: places in the source's own indexes, read
-    /// only through `row` and `place`. It reads an index, never every note or event.
+    /// only through `lower_name`, `row` and `place`. It reads an index, never every note or event.
     fn find(&self, words: &str, best: usize) -> (Vec<usize>, usize);
+
+    /// The lower-case display name of one of the best hits, without resolving its link.
+    fn lower_name(&self, at: usize) -> Option<String>;
 
     /// The row at place `at` of `find`'s answer: the note's file, its name, and what tells it
     /// from another of the same name (its path), with `Splat only` when its link works only in

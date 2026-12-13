@@ -490,11 +490,34 @@ pub(crate) enum Embedded {
     Note {
         /// The embedded note's file: its words' links resolve from it.
         file: crate::lookup::NoteFile,
-        label: String,
+        label: gpui::SharedString,
+        caption: gpui::SharedString,
         words: gpui::SharedString,
     },
     /// A compact warning that says why it shows nothing (`lookup::embed::Fault`).
     Fault(String),
+}
+
+impl Embedded {
+    /// A section names both its note and its heading. Keep the note's own
+    /// name for rolls and other actions inside the embedded reader.
+    fn note(
+        file: crate::lookup::NoteFile,
+        label: gpui::SharedString,
+        heading: Option<&str>,
+        words: gpui::SharedString,
+    ) -> Self {
+        let caption = match heading {
+            Some(heading) => format!("{label} · {heading}").into(),
+            None => label.clone(),
+        };
+        Self::Note {
+            file,
+            label,
+            caption,
+            words,
+        }
+    }
 }
 
 impl Words {
@@ -1561,15 +1584,18 @@ impl Parsed {
                 continue;
             };
             covered = item.range.end;
+            let edit = crate::lookup::embed::reference(markdown, start..covered);
             let shown = match &item.content {
                 PreviewContent::Hidden | PreviewContent::EmptySection => continue,
                 PreviewContent::Warning(words) => Embedded::Fault(words.to_string()),
                 PreviewContent::Summary(words) => Embedded::Summary(words.clone()),
-                PreviewContent::Embed { file, label, words } => Embedded::Note {
-                    file: file.clone(),
-                    label: label.to_string(),
-                    words: words.clone(),
-                },
+                PreviewContent::Embed { file, label, words } => {
+                    let heading = edit
+                        .clone()
+                        .and_then(|at| markdown[at].split_once('#'))
+                        .map(|(_, heading)| heading.trim());
+                    Embedded::note(file.clone(), label.clone(), heading, words.clone())
+                }
             };
             // The embed takes the place of its original link, including its
             // control. The preview's own words are never mapped onto that link.
@@ -1581,7 +1607,7 @@ impl Parsed {
                     control: Control(at),
                     edit: match &shown {
                         Embedded::Summary(_) => None,
-                        _ => crate::lookup::embed::reference(markdown, start..covered),
+                        _ => edit,
                     },
                     shown,
                 })),
@@ -1682,11 +1708,9 @@ fn embedded(words: &str, inputs: &Inputs<'_>) -> Option<Embedded> {
     let (chain, index) = inputs.embeds.zip(inputs.index)?;
     let (name, heading) = crate::lookup::embed::target(words)?;
     match crate::lookup::embed::shown(index, (name, heading), inputs.from, chain) {
-        crate::lookup::embed::Shown::Note { file, label, words } => Some(Embedded::Note {
-            file,
-            label,
-            words: words.into(),
-        }),
+        crate::lookup::embed::Shown::Note { file, label, words } => {
+            Some(Embedded::note(file, label.into(), heading, words.into()))
+        }
         crate::lookup::embed::Shown::Fault(fault) => Some(Embedded::Fault(
             crate::design::outcome::fault_words(&fault)
                 .as_str()
@@ -2013,7 +2037,24 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 rolls = crate::roll_table::rolls_marker(text);
             }
             Event::Text(ref text) if in_figure && &**text == "image" => {}
-            Event::Start(Tag::Link { dest_url, .. }) if table.is_none() => {
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                let destination = || {
+                    LinkTarget::from_destination(&dest_url).or_else(|| {
+                        if inputs.index.is_none()
+                            && (inputs.source.written() || inputs.source == Source::Note)
+                        {
+                            LinkTarget::relative(&dest_url)
+                        } else {
+                            None
+                        }
+                    })
+                };
+                if table.is_some() {
+                    // The cell owns the press. Its label still shows the same
+                    // link as prose, including while the campaign loads.
+                    in_link = destination().is_some();
+                    continue;
+                }
                 // An explicit destination wins over the bold words around it.
                 strong_link = None;
                 in_link = true;
@@ -2064,16 +2105,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         .map(|control| (words.text.len(), LinkTarget::Missing(name), control));
                     continue;
                 }
-                let destination = LinkTarget::from_destination(&dest_url).or_else(|| {
-                    if inputs.index.is_none()
-                        && (inputs.source.written() || inputs.source == Source::Note)
-                    {
-                        LinkTarget::relative(&dest_url)
-                    } else {
-                        None
-                    }
-                });
-                if let Some(destination) = destination {
+                if let Some(destination) = destination() {
                     link = blocks
                         .control(range.clone())
                         .map(|control| (words.text.len(), destination, control));
@@ -2270,7 +2302,8 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         emphasis,
                         slant: emphasis,
                         struck: strike_depth > 0,
-                        ..Look::plain(role, text_color)
+                        underline: in_link,
+                        ..Look::plain(role, if in_link { link_color } else { text_color })
                     };
                     if let Some(looks) = cell_looks.last_mut().and_then(|row| row.last_mut()) {
                         looks.push((cell.len()..cell.len() + text.len(), look));
@@ -2928,7 +2961,7 @@ mod tests {
                 Block::Fields(_) => "fields".to_owned(),
                 Block::Embed(embed) => match &embed.shown {
                     Embedded::Summary(words) => format!("summary {words}"),
-                    Embedded::Note { label, words, .. } => format!("embed {label}: {words}"),
+                    Embedded::Note { caption, words, .. } => format!("embed {caption}: {words}"),
                     Embedded::Fault(words) => format!("embed fault: {words}"),
                 },
             })
@@ -3667,7 +3700,7 @@ mod tests {
         );
         assert_eq!(
             embeds("![[Ferry#Guards|the guards]]", Some(&top)),
-            "embed Ferry: Two guards."
+            "embed Ferry · Guards: Two guards."
         );
         for (source, fault) in [
             ("![[Ferry#Nowhere]]", "Ferry has no heading “Nowhere”"),
@@ -3747,6 +3780,27 @@ mod tests {
         }
         // Without an index, as a reader before its index loads: no bold word resolves.
         let plain = |source: &str| read(source, Mode::Reader);
+        let c = colors();
+        let check_cell = |table: &Table, row, column, label: &str| {
+            let runs = |edit| super::super::table::cell_runs(table, row, column, Type::Stat, edit);
+            let plain = runs(false);
+            assert_eq!(
+                (plain[0].color, plain[0].underline.is_some()),
+                (c.text, false),
+                "a read-only cell has no link action"
+            );
+            let runs = runs(true);
+            let first = runs.first().expect("a visible link label");
+            assert_eq!(&table.cell(row, column)[..first.len], label);
+            assert_eq!(
+                (first.color, first.underline.is_some()),
+                (c.accent, true),
+                "an inactive cell shows its link like prose"
+            );
+            for rest in &runs[1..] {
+                assert_eq!((rest.color, rest.underline.is_some()), (c.text, false));
+            }
+        };
         for source in [Source::Note, Source::Written, Source::Visual] {
             let waiting = prepare("Visit [[Verori|the rookery]].", &Inputs::reader(source));
             assert_eq!(
@@ -3766,8 +3820,18 @@ mod tests {
                 )],
                 "keep the relative link active during startup"
             );
+            let waiting = prepare(
+                "| Place | Route |\n| --- | --- |\n| [[Verori\\|the rookery]] at dusk | [the ford](./Ferry%20Landing.md) on foot |",
+                &Inputs::reader(source),
+            );
+            let Some(Block::Table(table)) =
+                waiting.blocks.iter().find(|b| matches!(b, Block::Table(_)))
+            else {
+                panic!("the table before indexing");
+            };
+            check_cell(table, 1, 0, "the rookery");
+            check_cell(table, 1, 1, "the ford");
         }
-        let c = colors();
         for (source, words) in [
             ("**Oren** speaks.", "Oren"),
             ("***nobody*** answers.", "nobody"),
@@ -3841,6 +3905,7 @@ mod tests {
                 blocks.iter().find(|block| matches!(block, Block::Table(_)))
             {
                 assert_eq!(table.cell(0, 0), "Blast");
+                check_cell(table, 0, 0, "Blast");
             }
         }
         // The read views (World, Lookup, a session's Read) draw the words with the links the
