@@ -81,6 +81,18 @@ pub fn room_start(right: Pixels) -> impl IntoElement {
     })
 }
 
+/// A window command in a narrow column can open its menu across the column
+/// boundary. Keep the menu anchored to the control as the column resizes.
+pub fn in_window(menu: impl IntoElement) -> Div {
+    gpui::div()
+        .relative()
+        .child(super::on_prepaint(|_, window, _| {
+            ROOMS.with(|rooms| rooms.borrow_mut().push(window_room(window)));
+        }))
+        .child(menu)
+        .child(room_end())
+}
+
 /// Ends the owner's room: its last child.
 pub fn room_end() -> impl IntoElement {
     canvas(

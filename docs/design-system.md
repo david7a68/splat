@@ -181,7 +181,7 @@ Lookup, Trackers, Notes, Settings and the account line keep fixed places at the 
 Show Ctrl+K for Lookup and Ctrl+J for Notes. Trackers keeps Ctrl+T in its hint and shows it on
 a wide rail. F1 lists these keys and `Ctrl+,` for Settings.
 
-`Keys` (F1) stays beside the app name. The panel opens at the top with the keyboard on its scroll
+`Keys` (F1) sits beside Settings. The panel opens at the top with the keyboard on its scroll
 area. Show `Report a problem` above the page's keys, then `On every page`. Tab reaches the button.
 Enter and Space act only while it has focus and is visible. Escape, F1 or a press outside closes
 the panel. Distinguish a Lookup panel from a tile, text Undo from the active pane's Undo, and
@@ -481,7 +481,8 @@ window's state does not go in one.
   side by side never share a press area. An icon before the words is not part of the underline: it is
   its own glyph, as in a status link.
 - The step back through a reader's history is `Back` with its arrow before the word and `Alt+Left` after
-  it when it fits. No control's label is only an arrow (the lint's `arrow-label` rule). A back link that
+  it when it fits. A lone arrow needs a word (the lint’s `arrow-label` rule). The two arrows beside
+  Splat have accessible names and hover text. A back link that
   starts a line holds its word at the text edge, then a return arrow `XS` after the word, with an
   optional muted context after it (`Back to recordings  2026-01-01 19:00`, `All events`). The word is
   always shown and is the accessible name. The arrow never hangs left of the word.
@@ -1137,7 +1138,15 @@ template name or a new scene. It also waits for the session note, template and T
 An open menu or drop-down measures its rows from the words, fonts, width and scale. A closed one measures
 no rows.
 
-**Back and Forward.** Alt+Left and Alt+Right, and the mouse's Back and Forward buttons, go back and forward
+**Back and Forward.** Place two adjacent 28 px square arrows beside Splat in the rail.
+Keep the background clear at rest. Give each arrow an accessible name. On hover, show the
+shortcut and right-click option. Dim an unavailable arrow in place and explain why on hover.
+Right-click an arrow or press Shift+F10 or the Menu key on it to see visits in that direction,
+nearest first. Let the menu extend past the rail so the page and the item name fit.
+Escape closes the menu without moving.
+A jump keeps skipped visits available in the other direction. A new visit clears Forward.
+
+The arrows, Alt+Left and Alt+Right, and the mouse's Back and Forward buttons go back and forward
 through the places the DM visited in this window: a page, and the World note, session, saved encounter or
 Library entry open on it. Every way to move counts (the rail, a link, a search result, `Open in …`, Start
 fight), because the window records the place it shows once a frame, not the move. A step opens its place as
@@ -1145,7 +1154,8 @@ the rail and a link do: unsaved work stays, and its page says why it holds. A pl
 deleted note, a closed run) is skipped with no message. The history lasts for the session of the app.
 Lookup keeps its own history. One rule decides which one a key steps: Lookup's while the keyboard is inside
 Lookup (the side panel or the DM screen's Lookup tile), else the window's. The mouse's buttons step Lookup's
-over Lookup, else the window's.
+over Lookup, else the window's. At either end of Lookup's history, a side button stops there.
+The arrows beside Splat always step the window.
 
 ### The save row
 
@@ -1600,8 +1610,15 @@ reason counted in every state), so nothing moves when the draft becomes dirty an
 Only a row too narrow for the short form keeps a slot under it, in both states. With no save row (a comparison or
 a fault owns the pane, or the entry cannot be edited) it stands under the toolbar. Blocked controls
 also give their reason on hover, on keyboard focus and in the accessible description.
-Every toolbar action, Make NPC note and the actions in More included, is a Read control
-(28 px) in one form, its words with no icon (`Copy to…`, `Make NPC note`, `Compare in Lookup`, `Choose all`; Back keeps its arrow), so the toolbar row has one height and a campaign creature's title sits where a campaign spell's does. Lookup keeps its Back hint; its Back is a Read control (28 px), as its title line's icon buttons are, so the title line has one height with or without Back and the search field below never moves. The Library's Back is the window's Back (Back and Forward): it shows while Back leads to another Library entry. Lookup's Back is Lookup's own. Both use Alt+Left, and Alt+Right for Forward, which has no button; Lookup takes the keys while the keyboard is inside it, and the mouse's Back and Forward buttons act on the side under the pointer.
+Every toolbar action, including Make NPC note and the actions in More, is a Read control
+(28 px). Show the words without an icon (`Copy to…`, `Make NPC note`, `Compare in Lookup`,
+`Choose all`). Back keeps its arrow. This gives the toolbar one height and aligns a campaign
+creature’s title with a campaign spell’s title. Lookup keeps its Back hint. Its Back and the
+icon buttons in its title line are 28 px tall, so the search field stays in place.
+
+The Library reader shows Back when the window’s previous visit is a Library entry.
+Lookup has its own Back. Both use Alt+Left for Back and Alt+Right for Forward. Lookup takes
+the keys while the keyboard is inside it. The mouse’s side buttons follow the pointer.
 
 Library omits `Library / <kind>` above the title. Its kind line does not repeat the package name: where two
 packages share a name, it adds only the folder that tells them apart (`Creature · CR 1 · ashen-marches/`). Owner status
@@ -2461,8 +2478,10 @@ The reader keeps the note in the centre. **Connections** sits to its right when 
 follows the note in Directory or a narrow window. The DM can hide it. Here, Residents, Members,
 History and From other notes have separate sources. Recent play links to the session or Log that
 holds each line. Open threads belongs to the played session. A tick or addition has one Undo on
-that session, available on each linked entry until the session note changes. **Back** (Alt+Left)
-returns to the previous note or list of questions with its search and filters.
+that session, available on each linked entry until the session note changes.
+
+Window history restores the World note or list of questions with its search and filters.
+Opening a different note after Back clears Forward.
 
 **Open questions** shows the source of each task. The DM can tick the box or choose **Answer**,
 write a decision and save it on that task. Each action has its own Undo. **Resolved** shows checked tasks.

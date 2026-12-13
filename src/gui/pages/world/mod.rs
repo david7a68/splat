@@ -323,15 +323,6 @@ fn header(
         .when(!empty, |line| {
             line.child(new_menu("world-new", index.is_none(), cx))
         })
-        .when(root.places.world_back(&root.app), |line| {
-            line.child(
-                kit::Button::quiet("world-back", "Back").on_click(cx.listener(
-                    |root, _, window, cx| {
-                        crate::gui::places::step(root, crate::history::Step::Back, window, cx)
-                    },
-                )),
-            )
-        })
         .when(reading(root).is_some(), |line| {
             line.child(
                 kit::Button::quiet(

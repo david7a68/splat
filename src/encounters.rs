@@ -5245,6 +5245,11 @@ impl Encounters {
             .map(|draft| draft.id)
     }
 
+    /// Current title of a saved encounter for the window history.
+    pub fn encounter_name(&self, id: Uuid) -> Option<&str> {
+        Some(&self.snapshot.as_ref()?.templates.first_with_id(id)?.name)
+    }
+
     /// Whether the campaign still has the encounter `id`, by the templates' id index. While
     /// the campaign is read nothing is known to be gone.
     pub fn has_encounter(&self, id: Uuid) -> bool {

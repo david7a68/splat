@@ -125,7 +125,7 @@ fn toolbar_mode(
 /// Keep the mode and as many leading actions as fit. Measure the actual
 /// column, including any change to a splitter or the panel beside it.
 fn toolbar(
-    root: &SplatRoot,
+    root: &mut SplatRoot,
     view: &ReaderView,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
@@ -156,7 +156,7 @@ fn toolbar(
     // With Lookup beside a narrow list even the mode may need the menu.
     let back = root
         .places
-        .destination(crate::history::Step::Back, &root.app)
+        .destination(crate::history::Step::Back, &mut root.app)
         .is_some_and(crate::places::Place::in_library);
     let extras = !bar.actions.is_empty();
     if room < reserved || ((back || extras) && room < reserved + reserve) {
