@@ -80,7 +80,7 @@ impl SavedRuns {
                 .record(at, row.source, || row.encounter.to_ascii_lowercase());
             match row.standing {
                 Standing::Ended => index.ended.record(at, row.source, original),
-                Standing::Unfinished => {
+                Standing::Setup | Standing::Running => {
                     index.unfinished.push(at);
                     index
                         .playing
@@ -136,15 +136,14 @@ impl SavedRuns {
 
     /// The first unfinished row with the run id `id`.
     pub fn unfinished_with_id(&self, id: Uuid) -> Option<&SavedRunInfo> {
-        self.with_id(id)
-            .find(|run| run.standing == Standing::Unfinished)
+        self.with_id(id).find(|run| run.standing.unfinished())
     }
 
     /// Whether a run with the id `id` keeps its saved HP after a long rest: it is unfinished
     /// and past Setup.
     pub fn keeps_hp(&self, id: Uuid) -> bool {
         self.with_id(id)
-            .any(|run| run.standing == Standing::Unfinished && !run.setup)
+            .any(|run| run.standing == Standing::Running)
     }
 
     fn at_each<'a>(
@@ -248,9 +247,9 @@ impl<'a> RunsNow<'a> {
         let covered = open.is_some_and(|open| {
             self.rows
                 .at(&open.path)
-                .is_some_and(|row| row.standing == Standing::Unfinished && covers(open, row))
+                .is_some_and(|row| row.standing.unfinished() && covers(open, row))
         });
-        let open = open.is_some_and(|open| open.standing == Standing::Unfinished);
+        let open = open.is_some_and(|open| open.standing.unfinished());
         rows - usize::from(covered) + usize::from(open)
     }
 
@@ -259,7 +258,7 @@ impl<'a> RunsNow<'a> {
         if let Some(open) = self
             .open
             .as_ref()
-            .filter(|open| open.standing == Standing::Unfinished && open.source == Some(source))
+            .filter(|open| open.standing.unfinished() && open.source == Some(source))
         {
             return Some(open);
         }
@@ -271,9 +270,11 @@ impl<'a> RunsNow<'a> {
     /// look-up visits only saves that name no encounter, under that exact name.
     pub fn unfinished_for(&self, id: Uuid, name: &str) -> Option<&SavedRunInfo> {
         let named = |run: &SavedRunInfo| run.source.is_none() && run.encounter == name;
-        if let Some(open) = self.open.as_ref().filter(|open| {
-            open.standing == Standing::Unfinished && (open.source == Some(id) || named(open))
-        }) {
+        if let Some(open) = self
+            .open
+            .as_ref()
+            .filter(|open| open.standing.unfinished() && (open.source == Some(id) || named(open)))
+        {
             return Some(open);
         }
         let index = &self.rows.index;
@@ -292,7 +293,7 @@ impl<'a> RunsNow<'a> {
         self.first_beside(self.rows.index.unsourced_by_name.get(name))
             .or_else(|| {
                 self.open.as_ref().filter(|open| {
-                    open.standing == Standing::Unfinished
+                    open.standing.unfinished()
                         && open.source.is_none()
                         && saved_name(&open.encounter) == name
                 })

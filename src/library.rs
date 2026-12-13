@@ -20,7 +20,7 @@ use crate::{
     persistence::{Campaign, Module},
     world::file_fault::FileFault,
 };
-use kept::{KeptKind, LibraryKept};
+use kept::{DraftFix, KeptKind, LibraryKept};
 use presentation::Section;
 use splat::content::{self, Entry, creature_filter::Filter};
 pub use splat_content_ui::library::*;
@@ -324,11 +324,8 @@ pub struct Library {
     open_note: Option<model::OpenNote>,
     draft: crate::design::text_draft::TextDraft,
     checkpoint: Option<recovery::SourceStamp>,
-    /// The last answers of the draft's compares (layout PR 9b-C): with its note's saved text, and
-    /// with the heading and stat fixes' words. Each by the two revisions it compared.
+    /// The draft's comparison with its saved text, kept by the two revisions.
     same_saved: crate::design::text_draft::KeptCompare,
-    same_heading: crate::design::text_draft::KeptCompare,
-    same_vital: crate::design::text_draft::KeptCompare,
     search: String,
     search_context: Option<StateContext>,
     body_search: index::BodySearch,
@@ -826,57 +823,32 @@ impl Library {
         (key, label, value): (&'static str, &str, i64),
     ) {
         match creature::use_vital(draft, entry, key, value) {
-            Ok(after) => {
-                let before = draft.replace(after.clone());
-                kept.set_vital((
-                    file,
-                    before,
-                    crate::design::memo::Revised::new(after),
-                    crate::sentence!("The stat block now says {} {}.", label, value),
-                ));
-            }
+            Ok(after) => kept.set_vital(DraftFix::write(
+                file,
+                draft,
+                after,
+                crate::sentence!("The stat block now says {} {}.", label, value),
+            )),
             Err(failure) => *error = Some(failure.into()),
         }
     }
 
-    /// The stat fix's result words while its Undo shows: the open file is the fix's own file
-    /// (owner kind, owner id, path) and the draft is the text the fix wrote.
-    fn stat_result_for(&self, file: &FileId) -> Option<Sentence> {
-        self.kept
-            .vital()
-            .filter(|(at, _, after, _)| {
-                at.0 == file.0
-                    && at.1 == file.1
-                    && self
-                        .draft
-                        .same_as(after.revision(), after, &self.same_vital)
-            })
-            .map(|(_, _, _, result)| result.clone())
-    }
-
-    /// Whether a press of `Undo stat change` acts now, in the frame of the press: the open file
-    /// is the fix's own file and the draft is still the text the fix wrote (typed text is never
-    /// replaced).
-    fn stat_undo_applies(&self, file: &FileId) -> bool {
-        self.kept.vital().is_some_and(|(at, _, after, _)| {
-            at.0 == file.0
-                && at.1 == file.1
-                && self
-                    .draft
-                    .same_as(after.revision(), after, &self.same_vital)
-        })
-    }
-
-    /// Whether a press of `Undo heading change` acts now: as `stat_undo_applies`, for the
-    /// heading fix.
-    fn heading_undo_applies(&self, file: &FileId) -> bool {
-        self.kept.heading().is_some_and(|(at, _, after)| {
-            at.0 == file.0
-                && at.1 == file.1
-                && self
-                    .draft
-                    .same_as(after.revision(), after, &self.same_heading)
-        })
+    fn fix_heading(
+        kept: &mut LibraryKept,
+        draft: &mut design::text_draft::TextDraft,
+        file: FileId,
+        entry: &Entry,
+    ) -> bool {
+        let Some((_, after)) = presentation::heading_fix(draft, entry) else {
+            return false;
+        };
+        kept.set_heading(DraftFix::write(
+            file,
+            draft,
+            after,
+            crate::sentence!("The first heading now says {}.", entry.name),
+        ));
+        true
     }
 
     /// The open entry as the owner of its link offer and link result.
@@ -1237,7 +1209,7 @@ impl Library {
     /// the editor can call it while it reads the open note.
     fn discard_draft((kept, draft, error): DraftParts<'_>, note: &Note) {
         let words = draft.replace(note.text.as_str());
-        kept.set_discarded((note.owner.key(), note.path.clone(), words));
+        kept.set_discarded((Loaded::file_key(note), words));
         *error = None;
     }
 
@@ -1398,8 +1370,7 @@ impl Library {
             DiskChange::Missing => note.text.as_str(),
         };
         let draft = self.draft.replace(words);
-        self.kept
-            .set_discarded((note.owner.key(), note.path.clone(), draft));
+        self.kept.set_discarded((Loaded::file_key(&note), draft));
         let change = match change {
             DiskChange::Unreadable(fault) => {
                 // The note becomes the file as it is: unreadable, with its fault and no text.
@@ -1768,14 +1739,15 @@ impl Library {
         if gone_changed {
             let _ = self.kept.take_removed();
         }
-        let discard_changed = self.kept.discarded().is_some_and(|(owner, path, _)| {
+        let discard_changed = self.kept.discarded().is_some_and(|(file, _)| {
+            let (owner, path) = file;
             let loaded = self
                 .loaded
                 .as_ref()
                 .and_then(|loaded| loaded.file(*owner, path).map(|at| &loaded.notes[at]));
             match (loaded, self.kept.removed()) {
                 (Some(note), _) => changed_here(&note.owner, path, Some(&note.text)),
-                (None, Some(LetGo { note, .. })) if &note.path == path => false,
+                (None, Some(LetGo { note, .. })) if &Loaded::file_key(note) == file => false,
                 // Its file is neither loaded nor removed by this Library: nothing owns it.
                 (None, _) => true,
             }
@@ -1790,7 +1762,7 @@ impl Library {
         self.loaded
             .as_ref()
             .and_then(|l| self.selected().and_then(|i| l.notes.get(i)))
-            .map(|n| (n.owner.key(), n.path.clone()))
+            .map(Loaded::file_key)
     }
     fn invalidate(&mut self) {
         self.matches = None;
@@ -5908,36 +5880,56 @@ mod tests {
     #[test]
     fn undo_discard_is_offered_only_to_the_note_it_came_from() {
         let temp = tempfile::tempdir().unwrap();
-        let first = create_module(&temp.path().join("first"), "First", "first").unwrap();
-        let second = create_module(&temp.path().join("second"), "Second", "second").unwrap();
-        let note = |module: &Module, path: &str| Note {
-            path: path.into(),
-            text: crate::design::memo::Revised::default(),
-            entry: None,
-            error: None,
-            fault: None,
-            manifest_gone: false,
-            owner: Owner::Package(module.clone()),
+        let text = note_text("Ward", "rule", None);
+        let mut notes = same_path_notes(&text, Uuid::new_v4(), temp.path());
+        let other = note_text("Shield", "rule", None);
+        let path = temp.path().join("a/Rules/Y.md");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, &other).unwrap();
+        notes.push(Note {
+            path: "Rules/Y.md".into(),
+            entry: Entry::parse("Rules/Y.md", &other).ok(),
+            text: crate::design::memo::Revised::new(other.clone().into()),
+            ..notes[0].clone()
+        });
+        let mut library = Library {
+            loaded: Some(Loaded::fixture(notes)),
+            ..Default::default()
         };
-        let discarded = (
-            OwnerKey::Package(first.id),
-            "a.md".to_string(),
-            "words".to_string(),
-        );
-        assert!(discard_is_for(Some(&discarded), &note(&first, "a.md")));
-        assert!(!discard_is_for(Some(&discarded), &note(&first, "b.md")));
-        assert!(!discard_is_for(Some(&discarded), &note(&second, "a.md")));
-        // M-L0.4a: a campaign with the package's UUID (settings check the two apart) holds a
-        // different file at the same path: the package's Undo is not offered there.
-        let campaign = Note {
-            owner: Owner::Campaign(Campaign::local(
-                first.id,
-                "Campaign",
-                temp.path().join("campaign"),
-            )),
-            ..note(&first, "a.md")
-        };
-        assert!(!discard_is_for(Some(&discarded), &campaign));
+        library.open_entry(0);
+        library.edit_draft("Words for A");
+        library.discard();
+        // A queued press following a change of selection must leave the other note
+        // untouched and still work when the DM returns to A.
+        let changed = format!("{other}\nWords for B.\n");
+        for (at, expected) in [
+            (1, text.as_str()),
+            (2, &text),
+            (3, &other),
+            (0, "Words for A"),
+        ] {
+            let ticket = library
+                .kept
+                .ticket_of(KeptKind::Discarded)
+                .expect("A still has Undo");
+            library.open_entry(at);
+            assert_eq!(library.selected(), Some(at));
+            library.press_footer(
+                Press {
+                    id: LibraryPress::Undo,
+                    ticket: Some(ticket),
+                },
+                &StateContext::new(),
+                &mut Campaigns::default(),
+            );
+            assert_eq!(library.draft_text(), expected);
+            if at == 3 {
+                library.edit_draft(&changed);
+                let _ = library.reader_view(&Campaigns::default(), None, "");
+                library.save_selected(false);
+            }
+        }
+        assert_eq!(fs::read_to_string(path).unwrap(), changed);
     }
 
     /// M-L0.4a, proof 4: three files that differ only by their owner. A is a package's
@@ -5988,166 +5980,68 @@ mod tests {
         )
     }
 
-    /// The entry at `at` opens; its file, whole.
-    fn open_file(library: &mut Library, at: usize) -> FileId {
-        library.open_entry(at);
-        assert_eq!(library.selected(), Some(at), "fixture: entry {at} opens");
-        let note = &library.loaded.as_ref().unwrap().notes[at];
-        (note.owner.key(), note.path.clone())
-    }
-
-    /// The three same-path files of `same_path_notes`, each holding `text`, with `kept`.
-    fn same_path_library(text: &str, shared: Uuid, root: &Path, kept: LibraryKept) -> Library {
-        Library {
-            loaded: Some(Loaded::fixture(same_path_notes(text, shared, root))),
-            kept,
-            ..Default::default()
-        }
-    }
-
-    /// The B files of proof 4: B1 differs from A by its owner's kind only, B2 by its owner's id.
-    const OTHER_FILES: [(usize, &str); 2] =
-        [(1, "same UUID, other kind"), (2, "same path, other owner")];
-
-    #[test]
-    fn a_heading_fix_undo_belongs_to_its_whole_file() {
-        // M-L0.4a, proof 4: the heading fix's Undo shows and acts only on its own file (owner
-        // kind, owner id, path). B gets A's exact fixed text, so one owner check stands between B
-        // and A's Undo: B1 the kind, B2 the owner id. Main's lifecycle stays: a selection does not
-        // end it, and it comes back on A.
-        let temp = tempfile::tempdir().unwrap();
-        let (text, entry, a, shared) = fix_fixture();
-        let mut kept = LibraryKept::default();
-        let mut after = crate::design::text_draft::TextDraft::new(text.clone());
-        assert!(
-            HeadingChoice::new(
-                Some(&entry),
-                &crate::design::text_draft::TextDraft::new(text.clone()),
-                None,
-                &a,
-                &crate::design::text_draft::KeptCompare::default()
-            )
-            .apply((true, false), &a, &mut after, &mut kept)
-        );
-        let mut library = same_path_library(&after, shared, temp.path(), kept);
-        let after_entry = Entry::parse("Rules/X.md", &after).unwrap();
-        let shows = |library: &Library, file: &FileId| {
-            HeadingChoice::new(
-                Some(&after_entry),
-                &library.draft,
-                library.kept.heading(),
-                file,
-                &crate::design::text_draft::KeptCompare::default(),
-            )
-            .undo
-            .is_some()
-        };
-        let file = open_file(&mut library, 0);
-        assert!(
-            shows(&library, &file) && library.heading_undo_applies(&file),
-            "A's heading Undo shows and acts on A"
-        );
-        for (at, case) in OTHER_FILES {
-            let file = open_file(&mut library, at);
-            assert!(!shows(&library, &file), "heading show: {case}");
-        }
-        for (at, case) in OTHER_FILES {
-            let file = open_file(&mut library, at);
-            assert!(
-                !library.heading_undo_applies(&file),
-                "heading press: {case}"
-            );
-        }
-        let file = open_file(&mut library, 0);
-        assert!(
-            shows(&library, &file) && library.heading_undo_applies(&file),
-            "heading A → B → A: the Undo is back on A"
-        );
-    }
-
-    #[test]
-    fn a_stat_fix_undo_belongs_to_its_whole_file() {
-        // M-L0.4a, proof 4: as for the heading fix, for the stat fix (its own slot).
-        let temp = tempfile::tempdir().unwrap();
-        let (text, entry, a, shared) = fix_fixture();
-        let (key, label, value, _) = creature::vital_checks(&entry)[0].clone();
-        let mut fixed = Library {
-            draft: (text).into(),
-            ..Default::default()
-        };
-        Library::fix_stat(
-            (&mut fixed.kept, &mut fixed.draft, &mut fixed.error),
-            a,
-            &entry,
-            (key, label, value),
-        );
-        let kept = std::mem::take(&mut fixed.kept);
-        let mut library = same_path_library(&fixed.draft, shared, temp.path(), kept);
-        let file = open_file(&mut library, 0);
-        assert!(
-            library.stat_result_for(&file).is_some() && library.stat_undo_applies(&file),
-            "A's stat Undo shows and acts on A"
-        );
-        for (at, case) in OTHER_FILES {
-            let file = open_file(&mut library, at);
-            assert!(
-                library.stat_result_for(&file).is_none(),
-                "stat show: {case}"
-            );
-        }
-        for (at, case) in OTHER_FILES {
-            let file = open_file(&mut library, at);
-            assert!(!library.stat_undo_applies(&file), "stat press: {case}");
-        }
-        let file = open_file(&mut library, 0);
-        assert!(
-            library.stat_result_for(&file).is_some() && library.stat_undo_applies(&file),
-            "stat A → B → A: the Undo is back on A"
-        );
-    }
-
     #[test]
     fn a_heading_fix_and_a_stat_fix_keep_their_own_slots() {
-        // M-L0.4a, proof 4: a stat fix, then a heading fix. With the draft back at each fix's
-        // text, that fix's Undo applies: one kind's fix never ends the other's.
-        let (text, entry, a, _) = fix_fixture();
+        let temp = tempfile::tempdir().unwrap();
+        let (text, entry, file, shared) = fix_fixture();
         let (key, label, value, _) = creature::vital_checks(&entry)[0].clone();
-        let mut library = Library {
-            draft: (text).into(),
-            ..Default::default()
-        };
+        let mut draft = design::text_draft::TextDraft::new(text.clone());
+        let mut kept = LibraryKept::default();
         Library::fix_stat(
-            (&mut library.kept, &mut library.draft, &mut library.error),
-            a.clone(),
+            (&mut kept, &mut draft, &mut None),
+            file.clone(),
             &entry,
             (key, label, value),
         );
-        let stat_after = library.draft.as_str().to_owned();
-        let stat_entry = Entry::parse("Rules/X.md", &stat_after).unwrap();
-        let mut heading_after = crate::design::text_draft::TextDraft::new(stat_after.clone());
-        HeadingChoice::new(
-            Some(&stat_entry),
-            &crate::design::text_draft::TextDraft::new(stat_after.clone()),
-            None,
-            &a,
-            &crate::design::text_draft::KeptCompare::default(),
-        )
-        .apply((true, false), &a, &mut heading_after, &mut library.kept);
-        assert_ne!(
-            stat_after,
-            heading_after.as_str(),
-            "fixture: the heading fix changed it"
-        );
-        let _ = library.draft.replace(stat_after);
+        let stat_after = draft.as_str().to_owned();
+        let stat_entry = Entry::parse(&file.1, &stat_after).unwrap();
+        assert!(Library::fix_heading(
+            &mut kept,
+            &mut draft,
+            file.clone(),
+            &stat_entry
+        ));
+        let mut library = Library {
+            loaded: Some(Loaded::fixture(same_path_notes(
+                &draft,
+                shared,
+                temp.path(),
+            ))),
+            kept,
+            ..Default::default()
+        };
+        // The campaign shares A's UUID and the other package shares its path.
+        // Both hold the exact text of the fix, but neither may take A's Undo.
+        for at in [1, 2] {
+            library.open_entry(at);
+            let other = library.open_file_id().unwrap();
+            assert!(
+                !library
+                    .kept
+                    .undo_fix(KeptKind::Heading, &other, &mut library.draft)
+            );
+        }
+        library.open_entry(0);
+        assert_eq!(library.open_file_id(), Some(file.clone()));
+        // Undo cannot overwrite new words. Undoing the heading restores the exact
+        // draft the stat fix wrote, so the stat Undo works again.
         assert!(
-            library.stat_undo_applies(&a),
-            "a heading fix keeps the stat Undo"
+            !library
+                .kept
+                .undo_fix(KeptKind::Vital, &file, &mut library.draft)
         );
-        let _ = library.draft.replace(heading_after.into_string());
         assert!(
-            library.heading_undo_applies(&a),
-            "the heading Undo stands beside the stat Undo"
+            library
+                .kept
+                .undo_fix(KeptKind::Heading, &file, &mut library.draft)
         );
+        assert_eq!(library.draft_text(), stat_after);
+        assert!(
+            library
+                .kept
+                .undo_fix(KeptKind::Vital, &file, &mut library.draft)
+        );
+        assert_eq!(library.draft_text(), text);
     }
 
     #[test]
@@ -6320,25 +6214,11 @@ mod tests {
             assert!(library.kept.discarded().is_some() && library.kept.removed().is_some());
         }
         // Heading and Vital, by their real fixes.
-        let text = format!(
-            "{}\n**Hit Points** 45\n",
-            note_text("Guard", "creature", None)
-                .replace("| Hit Points |  |", "| Hit Points | 1 |")
-                .replacen("# Guard", "# Old Guard", 1)
-        );
-        let entry = Entry::parse("Rules/X.md", &text).unwrap();
-        let file: FileId = (OwnerKey::Package(m.id), "Rules/X.md".into());
+        let (text, entry, file, _) = fix_fixture();
         for _ in 0..2 {
             let before = library.kept.order_of(KeptKind::Heading);
-            let mut draft = crate::design::text_draft::TextDraft::new(text.clone());
-            HeadingChoice::new(
-                Some(&entry),
-                &crate::design::text_draft::TextDraft::new(text.clone()),
-                None,
-                &file,
-                &crate::design::text_draft::KeptCompare::default(),
-            )
-            .apply((true, false), &file, &mut draft, &mut library.kept);
+            let mut draft = design::text_draft::TextDraft::new(text.clone());
+            Library::fix_heading(&mut library.kept, &mut draft, file.clone(), &entry);
             replaced(&library, KeptKind::Heading, before);
         }
         let (key, label, value, _) = creature::vital_checks(&entry)[0].clone();
@@ -7911,7 +7791,7 @@ mod tests {
         );
         assert!(note.text.is_empty() && note.entry.is_none());
         assert_eq!(
-            library.kept.discarded().map(|(_, _, text)| text.as_str()),
+            library.kept.discarded().map(|(_, text)| text.as_str()),
             Some(draft.as_str()),
             "SD1-reload-undo"
         );
@@ -8025,80 +7905,6 @@ type DraftParts<'a> = (
     &'a mut crate::design::text_draft::TextDraft,
     &'a mut Option<PageError>,
 );
-
-/// The warning for a first heading that differs from the entry's name (its words, its action
-/// and the fixed text), and the result message whose `Undo heading change` shows for this draft.
-struct HeadingChoice {
-    /// The warning, the entry's name (the fix's `Use <name>`) and the draft the fix writes.
-    pub fix: Option<(Sentence, String, String)>,
-    /// The fix's result, while its Undo shows.
-    pub undo: Option<Sentence>,
-}
-
-impl HeadingChoice {
-    /// `entry` is `None` when the file cannot take the fix (read only, unparsed or in a conflict).
-    /// The fix's Undo shows only for its own file (owner kind, owner id and path: `FileId`)
-    /// while the draft is the text the fix wrote (M-L0.4a).
-    /// `same`: the kept answer of the draft's compare with the fix's words (layout PR 9b-C).
-    pub fn new(
-        entry: Option<&Entry>,
-        draft: &crate::design::text_draft::TextDraft,
-        undo: Option<&kept::HeadingFix>,
-        file: &FileId,
-        same: &crate::design::text_draft::KeptCompare,
-    ) -> Self {
-        let Some(entry) = entry else {
-            return Self {
-                fix: None,
-                undo: None,
-            };
-        };
-        Self {
-            fix: presentation::heading_fix(draft, entry).map(|(old, after)| {
-                (
-                    crate::sentence!(
-                        "The first heading says {}, but the name is {}.",
-                        old,
-                        entry.name
-                    ),
-                    entry.name.clone(),
-                    after,
-                )
-            }),
-            undo: undo
-                .is_some_and(|(at, _, after)| {
-                    at.0 == file.0 && at.1 == file.1 && draft.same_as(after.revision(), after, same)
-                })
-                .then(|| crate::sentence!("The first heading now says {}.", entry.name)),
-        }
-    }
-
-    /// Applies a press on the fix or its Undo to the draft. Returns true when the draft changed
-    /// and must be saved.
-    pub fn apply(
-        &self,
-        (fix, undo): (bool, bool),
-        file: &FileId,
-        draft: &mut crate::design::text_draft::TextDraft,
-        kept: &mut LibraryKept,
-    ) -> bool {
-        let mut changed = false;
-        if fix && let Some((_, _, after)) = &self.fix {
-            let before = draft.replace(after.as_str());
-            kept.set_heading((
-                file.clone(),
-                before,
-                crate::design::memo::Revised::new(after.clone()),
-            ));
-            changed = true;
-        }
-        if undo && let Some((_, before, _)) = kept.take_heading() {
-            let _ = draft.replace(before);
-            changed = true;
-        }
-        changed
-    }
-}
 
 /// A Save that failed on the disk (a read-only file or folder, a write error): an action-time
 /// failure. It belongs to the draft Save tried to write, by owner, path and draft revision. The draft's

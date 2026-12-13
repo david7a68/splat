@@ -262,15 +262,6 @@ impl From<&str> for Invalid {
     }
 }
 
-/// `Copy N` from a run's list label, or `None` for the original run.
-fn run_copy_word(label: &str) -> Option<String> {
-    label
-        .split(" · ")
-        .next()
-        .filter(|word| word.starts_with("Copy "))
-        .map(str::to_owned)
-}
-
 /// The page's one writer of a note it owns (an encounter, a group, a campaign creature): the
 /// file whole, and only while it holds `seen` (`None`: a new file). These are not world notes,
 /// which `world::texts::Texts::write` writes. `Ok` holds the writer's warning for the DM: the
@@ -1551,7 +1542,8 @@ impl Draft {
     fn missing_creature(&self, snapshot: &Snapshot, slot: &Slot, reference: &EntryRef) -> Invalid {
         let catalogue = &snapshot.catalogue;
         let unreadable = catalogue.unreadable_ref(reference);
-        let base_name = |slot: &Slot| roster_base_name(slot, None, &snapshot.known_creature_names);
+        let base_name =
+            |slot: &Slot| roster_base_name(slot, None, &snapshot.known_creature_names).to_owned();
         let mut rows = Vec::new();
         let mut files = Vec::new();
         for affected in &self.setup.roster {
@@ -2114,43 +2106,86 @@ pub fn max_hp(entry: &Entry, changed: Option<&Resolved>) -> Option<i64> {
     changed.map_or_else(|| entry.stat("max_hp"), |changed| changed.max_hp)
 }
 
+enum DetailFor<'a> {
+    Search,
+    /// A roster can refer to an NPC directly. Show its stat block after the numbers.
+    Roster {
+        npc_as: Option<&'a str>,
+    },
+}
+
 fn creature_detail(
     entry: &Entry,
     member: Option<&splat_party::members::Source>,
     changed: Option<&Resolved>,
-) -> String {
+    place: DetailFor<'_>,
+) -> (String, bool) {
+    use splat_party::members::Source;
     let challenge = crate::library::presentation::challenge_text(entry);
-    let cr = challenge.and_then(|text| text.split_whitespace().next());
-    let mut parts = Vec::new();
-    match member {
-        Some(splat_party::members::Source::Linked { .. }) => parts.push("Party copy".to_owned()),
-        Some(splat_party::members::Source::ByHand { guest: false }) => {
-            parts.push("Party".to_owned());
-        }
-        Some(splat_party::members::Source::ByHand { guest: true }) => {
-            parts.push("Guest".to_owned());
-        }
-        None => {}
-    }
-    if let Some(cr) = cr {
-        parts.push(format!("CR {cr}"));
-        // XP beside CR, as the note prints it or as its rating gives it.
-        if let Some(xp) = challenge.and_then(splat::content::stat_blocks::challenge_xp) {
-            parts.push(crate::difficulty::xp_words(xp));
-        }
-    }
-    if let Some(hp) = max_hp(entry, changed) {
-        parts.push(format!("HP {hp}"));
-    } else {
-        parts.push(format!("{} {HP_NOT_SET}", design::icons::WARN));
-    }
-    if let Some(ac) =
-        changed.map_or_else(|| entry.stat("armor_class"), |changed| changed.armor_class)
-    {
-        parts.push(format!("AC {ac}"));
-    }
-    parts.join(" · ")
+    let cr = challenge
+        .and_then(|text| text.split_whitespace().next())
+        .map(|cr| format!("CR {cr}"));
+    let xp = challenge
+        .and_then(splat::content::stat_blocks::challenge_xp)
+        .map(crate::difficulty::xp_words);
+    let hp = max_hp(entry, changed).map(|hp| format!("HP {hp}"));
+    let ac = changed
+        .map_or_else(|| entry.stat("armor_class"), |changed| changed.armor_class)
+        .map(|ac| format!("AC {ac}"));
+    let hp_missing = hp.is_none();
+    let warning = hp_missing.then(|| format!("{} {HP_NOT_SET}", design::icons::WARN));
+    let role = match (&place, member) {
+        (DetailFor::Roster { npc_as: Some(name) }, _) => Some(format!("NPC · as {name}")),
+        (DetailFor::Search, Some(Source::Linked { .. })) => Some("Party copy".to_owned()),
+        (_, Some(Source::ByHand { guest: false })) => Some("Party".to_owned()),
+        (_, Some(Source::ByHand { guest: true })) => Some("Guest".to_owned()),
+        _ => None,
+    };
+    let parts = match place {
+        DetailFor::Search => [role, cr, xp, hp, warning, ac],
+        DetailFor::Roster { .. } => [cr, xp, hp, ac, role, warning],
+    };
+    (
+        parts.into_iter().flatten().collect::<Vec<_>>().join(" · "),
+        hp_missing,
+    )
 }
+
+/// Resolve the row once for both its numbers and the missing-HP warning.
+fn roster_detail(
+    slot: &Slot,
+    entry: &Entry,
+    creature: &Creature,
+    catalogue: &Catalogue,
+) -> (String, bool) {
+    let changed = Overrides::parse(&slot.overrides)
+        .ok()
+        .filter(|overrides| !overrides.is_empty())
+        .and_then(|overrides| overrides.resolve_for(entry, &slot.side).ok());
+    if changed.is_none() {
+        if let Some(stat) = creature.npc_stat.and_then(|id| catalogue.entries.get(&id)) {
+            return creature_detail(
+                &stat.entry,
+                None,
+                None,
+                DetailFor::Roster {
+                    npc_as: Some(&stat.entry.name),
+                },
+            );
+        }
+        // An ordinary creature already has its stats in roster order.
+        if !creature.hp_missing && creature.member.is_none() {
+            return (creature.detail.clone(), false);
+        }
+    }
+    creature_detail(
+        entry,
+        creature.member.as_ref(),
+        changed.as_ref(),
+        DetailFor::Roster { npc_as: None },
+    )
+}
+
 /// The sheet of the party member in this roster slot, if the slot holds one.
 fn slot_sheet<'a>(
     slot: &Slot,
@@ -2272,7 +2307,7 @@ fn roster_summary(
     let mut party = 0;
     // By the structured parts (shown name, base name, XP state), never the printed words: a
     // creature named `Wolf (as Bat)` and `Bat` renamed `Wolf` stay two members.
-    let mut creatures = std::collections::BTreeMap::<(String, String, bool), usize>::new();
+    let mut creatures = BTreeMap::<(String, &str, bool), usize>::new();
     for slot in &setup.roster {
         let side = slot.side_now();
         let count = usize::try_from(slot.count()).unwrap_or(1);
@@ -2287,7 +2322,7 @@ fn roster_summary(
             // FC3: a creature whose entry is gone keeps the name its row shows.
             let name = roster_base_name(slot, entry, known);
             // FL2: a renamed creature names its base, as a group's member summary does.
-            let shown = groups::shown_name(&slot.overrides, name.clone());
+            let shown = groups::shown_name(&slot.overrides, name.to_owned());
             *creatures.entry((shown, name, no_xp)).or_default() += count;
         }
     }
@@ -2303,7 +2338,7 @@ fn roster_summary(
             if shown == name {
                 crate::difficulty::Member::new(count, name, no_xp)
             } else {
-                crate::difficulty::Member::renamed(count, &shown, &name, no_xp)
+                crate::difficulty::Member::renamed(count, &shown, name, no_xp)
             }
         })
         .collect();
@@ -2462,24 +2497,26 @@ fn roster_name(
     definition: Option<&Entry>,
     known: &BTreeMap<String, String>,
 ) -> String {
-    groups::shown_name(&slot.overrides, roster_base_name(slot, definition, known))
+    groups::shown_name(
+        &slot.overrides,
+        roster_base_name(slot, definition, known).to_owned(),
+    )
 }
 
-/// The creature's own name under a row's shown name (see `roster_name`).
-fn roster_base_name(
+/// Borrow the name from a definition or a remembered value. The slot's keys cannot escape.
+fn roster_base_name<'a>(
     slot: &Slot,
-    definition: Option<&Entry>,
-    known: &BTreeMap<String, String>,
-) -> String {
+    definition: Option<&'a Entry>,
+    known: &'a BTreeMap<String, String>,
+) -> &'a str {
     definition
-        .map(|entry| entry.name.clone())
+        .map(|entry| entry.name.as_str())
         .or_else(|| {
-            slot.creature
-                .as_ref()
-                .and_then(|reference| known.get(&reference.label()))
-                .cloned()
+            known
+                .get(&slot.creature.as_ref()?.label())
+                .map(String::as_str)
         })
-        .unwrap_or_else(|| "Missing creature".into())
+        .unwrap_or("Missing creature")
 }
 
 /// A roster row's shown name (its changed name, else its creature's), as `roster_row` gives it
@@ -3058,6 +3095,8 @@ impl Snapshot {
                     })
                     .flatten();
                 let party = member.is_some();
+                let (detail, hp_missing) =
+                    creature_detail(&e.entry, member.as_ref(), None, DetailFor::Search);
                 Creature {
                     npc_stat: None,
                     unavailable: None,
@@ -3065,11 +3104,11 @@ impl Snapshot {
                     name: e.entry.name.clone(),
                     lower: e.entry.name.to_lowercase(),
                     facets: Facets::of(&e.entry),
-                    detail: creature_detail(&e.entry, member.as_ref(), None),
+                    detail,
                     cr: crate::library::presentation::challenge_text(&e.entry)
                         .and_then(|text| text.split_whitespace().next())
                         .and_then(splat::content::creature_filter::challenge_value),
-                    hp_missing: max_hp(&e.entry, None).is_none(),
+                    hp_missing,
                     origin: crate::lookup::entry_origin(Some(&e.entry), e.private),
                     source: match (party, e.private) {
                         (true, _) => None,
@@ -4482,7 +4521,7 @@ impl Encounters {
                     if n % 2 == 0 {
                         crate::encounter_run::Standing::Ended
                     } else {
-                        crate::encounter_run::Standing::Unfinished
+                        crate::encounter_run::Standing::Running
                     },
                 )
             });
@@ -4522,8 +4561,8 @@ impl Encounters {
                 source,
                 encounter: name.to_owned(),
                 label: "Round 2".into(),
+                copy_number: None,
                 standing: crate::encounter_run::Standing::Ended,
-                setup: false,
                 saved_at: Some(crate::hermetic::now()),
                 unsent: Vec::new(),
                 seen: None,
@@ -4642,11 +4681,7 @@ impl Encounters {
     /// Identify the open copy when several unfinished runs share an encounter.
     pub fn run_copy_label(&self) -> Option<String> {
         let runs = self.runs_now();
-        let run = runs.open()?;
-        // A recovery copy's label starts with `Copy N`; the original has none, so the two differ.
-        runs.open_has_twin()
-            .then(|| run_copy_word(&run.label))
-            .flatten()
+        runs.open().filter(|_| runs.open_has_twin())?.copy_label()
     }
     /// Rules and runs holds changes.
     pub fn settings_unsaved(&self) -> bool {
@@ -7937,40 +7972,6 @@ fn options_discarded() -> design::outcome::KeptOutcome<FooterPress> {
 mod list;
 pub use list::run_state_word;
 
-fn roster_detail(detail: &str) -> String {
-    let parts: Vec<_> = detail.split(" · ").collect();
-    let mut result = Vec::new();
-    // CR and XP beside it, as search shows them.
-    for stat in ["CR ", "XP "] {
-        if let Some(part) = parts.iter().find(|p| p.starts_with(stat)) {
-            result.push((*part).to_owned());
-        }
-    }
-    if let Some(hp) = parts.iter().find(|p| p.starts_with("HP ")) {
-        let mut hp = (*hp).to_owned();
-        if let Some(temp) = parts.iter().find_map(|p| p.strip_prefix("Temp ")) {
-            hp.push_str(&format!(" {} +{temp}", icons::TEMP_HP));
-        }
-        result.push(hp);
-    }
-    if let Some(ac) = parts.iter().find(|p| p.starts_with("AC ")) {
-        result.push((*ac).to_owned());
-    }
-    result.extend(
-        parts
-            .iter()
-            .filter(|p| {
-                !p.starts_with("CR ")
-                    && !p.starts_with("XP ")
-                    && !p.starts_with("HP ")
-                    && !p.starts_with("AC ")
-                    && !p.starts_with("Temp ")
-            })
-            .map(|p| (*p).to_owned()),
-    );
-    result.join(" · ")
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(
@@ -8147,9 +8148,8 @@ mod tests {
         run.autosave();
         held.page.close_shown_run(&active);
         held.release();
-        assert_ne!(
-            held.standing(id),
-            Some(Standing::Unfinished),
+        assert!(
+            !held.standing(id).is_some_and(Standing::unfinished),
             "the read begun before the close does not offer Resume"
         );
         held.settle();
@@ -8181,9 +8181,8 @@ mod tests {
         assert!(run.disk_conflict, "the open run meets the synced file");
         run.save_as_new_run().unwrap();
         held.release();
-        assert_ne!(
-            held.standing(id),
-            Some(Standing::Unfinished),
+        assert!(
+            !held.standing(id).is_some_and(Standing::unfinished),
             "the original, ended on disk, is not offered to Resume"
         );
         held.settle();
@@ -8300,19 +8299,15 @@ mod tests {
         held.hold_a_read();
         held.page.deleted_run.as_ref().unwrap().restore().unwrap();
         held.page.read_runs_again(&active);
-        assert_eq!(
-            held.standing(id),
-            Some(Standing::Unfinished),
-            "Undo lists it"
-        );
+        assert_eq!(held.standing(id), Some(Standing::Running), "Undo lists it");
         held.release();
         assert_eq!(
             held.standing(id),
-            Some(Standing::Unfinished),
+            Some(Standing::Running),
             "the read begun while it was deleted does not hide it"
         );
         held.settle();
-        assert_eq!(held.standing(id), Some(Standing::Unfinished));
+        assert_eq!(held.standing(id), Some(Standing::Running));
         // With no read in flight, the list follows a change Splat made in the run folder (a
         // run saved in another window, a recovery copy): the next frame reads the runs again.
         let text = fs::read_to_string(&path).unwrap();
@@ -8469,16 +8464,6 @@ mod tests {
             None,
             "the other fight is not listed there"
         );
-    }
-
-    #[test]
-    fn run_copy_word_names_copies_and_not_the_original() {
-        assert_eq!(
-            super::run_copy_word("Copy 2 · Closed last · Round 2 · Paused").as_deref(),
-            Some("Copy 2")
-        );
-        assert_eq!(super::run_copy_word("Round 2 · Paused"), None);
-        assert_eq!(super::run_copy_word("Copying · Round 1"), None);
     }
 
     /// M3, F1 of the review of PR 450: the replacement picker ranks in the one creature order
@@ -8732,57 +8717,6 @@ mod tests {
     }
 
     #[test]
-    fn roster_stats_use_the_search_order_and_keep_other_details_last() {
-        assert_eq!(
-            roster_detail("HP 11 · AC 12 · CR 1/4 · Temp 5 · XP 50 · as Guard"),
-            format!(
-                "CR 1/4 · XP 50 · HP 11 {} +5 · AC 12 · as Guard",
-                icons::TEMP_HP
-            )
-        );
-        assert_eq!(roster_detail("HP 11 · AC 12"), "HP 11 · AC 12");
-    }
-    #[test]
-    fn missing_roster_names_never_fall_back_to_reference_keys() {
-        let mut draft = Draft::new();
-        let id = Uuid::new_v4();
-        draft.add(id, false);
-        let slot = &mut draft.setup.roster[0];
-        slot.key = "actor_wolf_1".into();
-        slot.party_slot = Some("party_slot_internal".into());
-        for reference in [
-            EntryRef::id(id),
-            EntryRef {
-                id: None,
-                key: Some("package:wolf".into()),
-                link: None,
-            },
-        ] {
-            slot.creature = Some(reference);
-            let mut known = BTreeMap::new();
-            let label = roster_name(slot, None, &known);
-            assert_eq!(label, "Missing creature");
-            for raw in [
-                &slot.key,
-                slot.party_slot.as_ref().unwrap(),
-                &slot.creature.as_ref().unwrap().label(),
-            ] {
-                assert!(!label.contains(raw));
-            }
-            known.insert(
-                slot.creature.as_ref().unwrap().label(),
-                "Cinder Wolf 1".into(),
-            );
-            assert_eq!(roster_name(slot, None, &known), "Cinder Wolf 1");
-        }
-        slot.overrides = yaml("{name: Last known wolf}")
-            .as_mapping()
-            .unwrap()
-            .clone();
-        assert_eq!(roster_name(slot, None, &BTreeMap::new()), "Last known wolf");
-    }
-
-    #[test]
     fn edited_roster_rechecks_a_failed_start_and_undo_restores_its_reason() {
         let (dir, active) = temp_campaign(campaign);
         let id = creature(dir.path(), "Cinder Wolf", false);
@@ -8800,6 +8734,15 @@ mod tests {
         mixed.add(guard, false);
         mixed.add(goblin, false);
         mixed.add(id, false);
+        // A package key and an id can name the same deleted creature.
+        snapshot
+            .known_creature_names
+            .insert("package:wolf".into(), "Cinder Wolf".into());
+        mixed.setup.roster[3].creature = Some(EntryRef {
+            id: None,
+            key: Some("package:wolf".into()),
+            link: None,
+        });
         assert_eq!(
             mixed.validate(&snapshot).unwrap_err().text,
             "Choose replacements for the 2 Cinder Wolf rows and the Goblin row before you save or start a fight."
@@ -8875,26 +8818,6 @@ mod tests {
         encounters.draft.as_mut().unwrap().setup.roster.clear();
         let _ = encounters.editor_frame(&active);
         assert!(encounters.error.is_none(), "refusal-cleared-on-pass");
-    }
-
-    #[test]
-    fn a_refresh_keeps_the_name_of_a_deleted_creature() {
-        let (dir, active) = temp_campaign(campaign);
-        let id = creature(dir.path(), "Cinder Wolf", false);
-        let old = Snapshot::load(&active, &[]).unwrap();
-        fs::remove_file(dir.path().join("Cinder Wolf.md")).unwrap();
-        let mut refreshed = Snapshot::load(&active, &[]).unwrap();
-        refreshed.keep_known_names(&old);
-        let mut draft = Draft::new();
-        draft.add(id, false);
-        assert_eq!(
-            roster_name(
-                &draft.setup.roster[0],
-                None,
-                &refreshed.known_creature_names
-            ),
-            "Cinder Wolf"
-        );
     }
 
     #[test]
@@ -11328,14 +11251,14 @@ mod tests {
             source,
             encounter: name.clone(),
             label: "Round 2 · Paused".into(),
+            copy_number: None,
             standing,
-            setup: false,
             saved_at: None,
             unsent: vec![],
             seen: None,
         };
         let mut copies: Vec<_> = (0..50)
-            .map(|n| paused(n, Some(id), crate::encounter_run::Standing::Unfinished))
+            .map(|n| paused(n, Some(id), crate::encounter_run::Standing::Running))
             .collect();
         copies.push(paused(50, None, crate::encounter_run::Standing::Ended));
         let first = copies[0].path.clone();

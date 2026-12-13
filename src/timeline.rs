@@ -535,8 +535,7 @@ impl EventDisplay for Event {
     /// row's detail. Rows paint these words in the warning colour, and say `TIME_REPAIR` on
     /// hover; the event form says it below How long.
     fn time_warning(&self) -> Option<String> {
-        self.time_not_read()
-            .then(|| format!("{} {TIME_NOT_COUNTED}", icons::WARN))
+        self.minutes().is_none().then(time_warning_words)
     }
 
     /// The second line of a row: what is known, with the session if one is given.
@@ -582,6 +581,10 @@ fn event_parts(event: &Event, session: Option<&str>, result: &str, warning: bool
 
 /// A length the clock cannot count says so in these words, after the warning icon.
 pub const TIME_NOT_COUNTED: &str = "Not counted in the day’s time";
+
+pub fn time_warning_words() -> String {
+    format!("{} {TIME_NOT_COUNTED}", icons::WARN)
+}
 
 /// How long's help in the plan's open journey.
 pub const LENGTH_HELP: &str =
@@ -1056,11 +1059,8 @@ pub struct Shape {
 impl Shape {
     fn new(events: &[Event]) -> Self {
         crate::walks::walked(events.len());
-        let starts = clock(events);
-        let days = starts
-            .iter()
-            .map(|start| start.map_or(0, |minute| (minute / DAY) as u32 + 1))
-            .collect();
+        let (starts, now) = event_times(events);
+        let days = days_at(&starts);
         let mut sessions: std::collections::HashMap<Option<Uuid>, Vec<usize>> =
             std::collections::HashMap::new();
         let mut fights_in: std::collections::HashMap<String, Vec<usize>> =
@@ -1081,7 +1081,7 @@ impl Shape {
         Self {
             starts,
             days,
-            now: clock_now(events),
+            now,
             at: events
                 .iter()
                 .enumerate()
@@ -3800,97 +3800,36 @@ mod tests {
     }
     use crate::encounter_run::{SavedRunInfo, Standing};
 
-    fn hp_fight(label: &str, standing: Standing) -> (Event, SavedRunInfo) {
-        let mut fight = event(Kind::Encounter, "");
+    #[test]
+    fn a_running_fight_keeps_hp_in_its_session_and_each_continuation() {
+        let session = Uuid::new_v4();
+        let mut fight = Event::new("bridge".into(), Kind::Encounter, Some(session));
         fight.title = "Bridge Ambush".into();
-        fight.set_own_session(Some(Uuid::new_v4()));
-        fight.run = Some(Uuid::new_v4());
-        let run = SavedRunInfo {
-            id: fight.run,
-            label: label.into(),
-            // The fixture's phase, as `Run::info` sets it from the run's state.
-            setup: label.split(" · ").any(|part| part == "Setup"),
+        let id = Uuid::new_v4();
+        fight.run = Some(id);
+        // A sync copy with the same id cannot hide a running fight. Neither the
+        // displayed label nor whether the run is open is part of this decision.
+        let saved = |standing| SavedRunInfo {
+            id: Some(id),
             ..SavedRunInfo::fixture(PathBuf::new(), fight.title.clone(), standing)
         };
-        (fight, run)
-    }
-
-    #[test]
-    fn fights_that_keep_hp_with_no_saved_runs() {
-        let (fight, _) = hp_fight("Round 2 · Paused", Standing::Unfinished);
-        assert!(
-            fights_that_keep_hp(
-                std::slice::from_ref(&fight),
-                fight.own_session(),
-                crate::saved_runs::SavedRuns::none()
-            )
-            .is_empty()
-        );
-    }
-
-    #[test]
-    fn fights_that_keep_hp_excludes_setup() {
-        // A recovery copy's or a changed run's label starts with its mark, not its state: the
-        // filter reads the typed phase, never the label's first word.
-        for label in [
-            "Setup · Paused",
-            "Copy 2 · Setup · Paused",
-            "Changed on disk · Setup · Paused",
-        ] {
-            let (fight, run) = hp_fight(label, Standing::Unfinished);
-            assert!(
-                fights_that_keep_hp(
-                    std::slice::from_ref(&fight),
-                    fight.own_session(),
-                    &crate::saved_runs::SavedRuns::new(vec![run])
-                )
-                .is_empty(),
-                "{label}"
-            );
-        }
-    }
-
-    #[test]
-    fn fights_that_keep_hp_includes_paused_round_two_in_its_session() {
-        let (fight, run) = hp_fight("Round 2 · Paused", Standing::Unfinished);
         let events = std::slice::from_ref(&fight);
-        let runs = &crate::saved_runs::SavedRuns::new(vec![run]);
+        let runs =
+            crate::saved_runs::SavedRuns::new(vec![saved(Standing::Setup), saved(Standing::Ended)]);
+        assert!(fights_that_keep_hp(events, Some(session), &runs).is_empty());
+        let runs = crate::saved_runs::SavedRuns::new(vec![
+            saved(Standing::Setup),
+            saved(Standing::Running),
+        ]);
         assert_eq!(
-            fights_that_keep_hp(events, fight.own_session(), runs),
+            fights_that_keep_hp(events, Some(session), &runs),
             ["Bridge Ambush"]
         );
-        assert!(fights_that_keep_hp(events, Some(Uuid::new_v4()), runs).is_empty());
         let continued = Uuid::new_v4();
-        let mut fight = fight.clone();
+        assert!(fights_that_keep_hp(events, Some(continued), &runs).is_empty());
         fight.record_play(Some(continued), 1);
         assert_eq!(
-            fights_that_keep_hp(&[fight], Some(continued), runs),
-            ["Bridge Ambush"]
-        );
-    }
-
-    #[test]
-    fn fights_that_keep_hp_excludes_ended() {
-        let (fight, run) = hp_fight("Ended · Round 1", Standing::Ended);
-        assert!(
-            fights_that_keep_hp(
-                std::slice::from_ref(&fight),
-                fight.own_session(),
-                &crate::saved_runs::SavedRuns::new(vec![run])
-            )
-            .is_empty()
-        );
-    }
-
-    #[test]
-    fn fights_that_keep_hp_includes_the_open_run() {
-        let (fight, run) = hp_fight("Round 2", Standing::Unfinished);
-        assert_eq!(
-            fights_that_keep_hp(
-                std::slice::from_ref(&fight),
-                fight.own_session(),
-                &crate::saved_runs::SavedRuns::new(vec![run])
-            ),
+            fights_that_keep_hp(&[fight], Some(continued), &runs),
             ["Bridge Ambush"]
         );
     }
@@ -3921,40 +3860,32 @@ mod tests {
     }
 
     #[test]
-    fn the_clock_adds_exact_durations_and_a_day_moves_to_the_next_boundary() {
+    fn the_clock_uses_rest_defaults_and_shows_minutes() {
         use Kind::*;
-        let days = |list: &[(Kind, &str)]| {
-            let events: Vec<_> = list.iter().map(|(k, d)| event(*k, d)).collect();
-            (day_numbers(&events), clock_now(&events))
-        };
-        // Before the first day there is no clock, and its durations do not count.
+        let events = [
+            event(Travel, "3 days"),
+            event(Day, ""),
+            event(ShortRest, ""),
+            event(LongRest, ""),
+            event(LongRest, "2 hours"),
+            event(Encounter, ""),
+            event(Day, ""),
+        ];
         assert_eq!(
-            days(&[(Travel, "3 days"), (Day, "")]),
-            (vec![0, 1], Some(0))
+            event_times(&events),
+            (
+                vec![
+                    None,
+                    Some(0),
+                    Some(60),
+                    Some(540),
+                    Some(660),
+                    Some(660),
+                    Some(DAY)
+                ],
+                Some(DAY)
+            )
         );
-        assert_eq!(days(&[(Day, ""), (Day, "")]).0, [1, 2]);
-        // A journey moves the clock, so adding a day after it counts another.
-        assert_eq!(
-            days(&[(Day, ""), (Travel, "1 day"), (Day, "")]),
-            (vec![1, 1, 3], Some(2880))
-        );
-        // Forgotten or short durations cannot make the count drift.
-        assert_eq!(days(&[(Day, ""), (LongRest, ""), (Day, "")]).0, [1, 1, 2]);
-        assert_eq!(
-            days(&[(Day, ""), (Travel, "30 hours"), (Day, "")]).0,
-            [1, 1, 3]
-        );
-        assert_eq!(days(&[(Day, ""), (ShortRest, "")]).1, Some(60));
-        assert_eq!(days(&[(Day, ""), (LongRest, "2 hours")]).1, Some(120));
-        // Splitting a journey does not change where it ends.
-        let split = days(&[
-            (Day, ""),
-            (Travel, "20 minutes"),
-            (Travel, "20 minutes"),
-            (Travel, "20 minutes"),
-        ]);
-        assert_eq!(split.1, Some(60));
-        assert_eq!(days(&[(Day, ""), (Encounter, "")]).1, Some(0));
         assert_eq!(clock_words(1500), "Day 2, 01:00");
         // AD1: minutes show, so a ten-minute event ends at a different time from its start.
         assert_eq!(clock_words(0), "Day 1, 00:00");
@@ -3965,7 +3896,6 @@ mod tests {
 
     #[test]
     fn a_length_the_clock_cannot_read_says_so() {
-        assert!(event(Kind::Travel, "a few hours").time_not_read());
         // Round 26 FG4, FD7: the part is a warning with its icon, not a muted fact.
         assert_eq!(
             event(Kind::Travel, "a few hours").summary(Some("Session 8")),
@@ -3974,12 +3904,10 @@ mod tests {
                 icons::WARN
             )
         );
-        assert!(!event(Kind::Travel, "half a day").time_not_read());
         assert_eq!(event(Kind::Travel, "half a day").time_warning(), None);
-        assert!(!event(Kind::Travel, "3 days").time_not_read());
         // A day has no length, so words there are no warning.
         assert_eq!(event(Kind::Day, "a few hours").time_warning(), None);
-        assert!(!event(Kind::Travel, "").time_not_read());
+        assert_eq!(event(Kind::Travel, "").time_warning(), None);
         assert_eq!(
             clock_now(&[event(Kind::Day, ""), event(Kind::Travel, "soon")]),
             Some(0)

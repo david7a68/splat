@@ -1,5 +1,7 @@
 //! Timeline events, the campaign clock, and the order in which events were played.
 pub mod formats;
+mod time;
+pub use time::{DAY, HOUR, check_hours, check_minute};
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -293,20 +295,16 @@ impl Event {
         }
     }
 
-    /// How far this event moves the campaign's clock, in minutes.
-    pub fn minutes(&self) -> u64 {
+    /// A blank length uses the event's default. Only a length the DM wrote
+    /// but the clock cannot read gives None, so the warning and the clock agree.
+    pub fn minutes(&self) -> Option<u64> {
         match (self.kind, self.duration.trim()) {
-            (Kind::Day, _) => 0,
-            (Kind::LongRest, "") => 8 * HOUR,
-            (Kind::ShortRest, "") => HOUR,
-            (_, text) => read_duration(text).unwrap_or(0),
+            (Kind::Day, _) => Some(0),
+            (Kind::LongRest, "") => Some(8 * HOUR),
+            (Kind::ShortRest, "") => Some(HOUR),
+            (_, "") => Some(0),
+            (_, text) => read_duration(text),
         }
-    }
-
-    /// The DM wrote a length that Splat cannot count, so the clock did not move.
-    pub fn time_not_read(&self) -> bool {
-        let text = self.duration.trim();
-        self.kind != Kind::Day && !text.is_empty() && read_duration(text).is_none()
     }
 }
 
@@ -414,8 +412,6 @@ pub enum RunState {
     Ended(String),
 }
 
-pub const HOUR: u64 = 60;
-pub const DAY: u64 = 24 * HOUR;
 const MONTH: u64 = 30 * DAY;
 const YEAR: u64 = 12 * MONTH;
 
@@ -450,11 +446,11 @@ pub fn read_duration(text: &str) -> Option<u64> {
 /// The campaign's one clock: the minute each event starts, in list order. It is computed and
 /// never stored, so moving or removing an event corrects it. `None` means before the first day.
 pub fn clock(events: &[Event]) -> Vec<Option<u64>> {
-    walk(events).0
+    event_times(events).0
 }
 
 /// Each event's start, and the clock after them all.
-fn walk(events: &[Event]) -> (Vec<Option<u64>>, Option<u64>) {
+pub fn event_times(events: &[Event]) -> (Vec<Option<u64>>, Option<u64>) {
     let mut now = None;
     let mut starts: Vec<Option<u64>> = Vec::with_capacity(events.len());
     let mut journeys = std::collections::HashMap::new();
@@ -462,19 +458,13 @@ fn walk(events: &[Event]) -> (Vec<Option<u64>>, Option<u64>) {
         if event.kind == Kind::Travel {
             journeys.entry(event.id.as_str()).or_insert(starts.len());
         }
-        if let Some(start) = inside_journey(events, &starts, &journeys, event) {
-            starts.push(start);
-            // The clock after a journey with fights in it is the later of the journey's end
-            // and each fight's end, so a long fight never ends after `Now`.
-            now = now.max(start.map(|start| start.saturating_add(event.minutes())));
-            continue;
-        }
-        if event.kind == Kind::Day {
-            // Always the next boundary, so forgotten durations cannot make the count drift.
-            now = Some(now.map_or(0, |minute: u64| (minute / DAY + 1) * DAY));
-        }
-        starts.push(now);
-        now = now.map(|minute| minute.saturating_add(event.minutes()));
+        let start = if event.kind == Kind::Day {
+            Some(time::next_day(now))
+        } else {
+            inside_journey(events, &starts, &journeys, event).unwrap_or(now)
+        };
+        starts.push(start);
+        now = time::advance(now, start, event.minutes());
     }
     (starts, now)
 }
@@ -489,7 +479,7 @@ pub fn covers(journey: &Event, at: u64) -> bool {
 /// Whether a check at this offset is one of the journey's: a whole interval from the start,
 /// and before the end.
 pub fn check_fits(at: u64, every: u64, length: Option<u64>) -> bool {
-    at.is_multiple_of(every) && length.map_or(at == 0, |minutes| at * HOUR < minutes)
+    at.is_multiple_of(every) && at < check_hours(length)
 }
 
 /// A fight inside a journey starts at its check: while it is a fight that names a journey
@@ -506,8 +496,8 @@ fn inside_journey(
         .as_ref()
         .filter(|_| event.kind == Kind::Encounter)?;
     let at = *journeys.get(within.journey.as_str())?;
-    let offset = within.at.checked_mul(HOUR)?;
-    covers(&events[at], within.at).then(|| starts[at].map(|start| start.saturating_add(offset)))
+    covers(&events[at], within.at)
+        .then(|| starts[at].map(|start| check_minute(Some(start), within.at)))
 }
 
 /// Round 27 FE10: each fight played at a journey's check, by its ID, with its day on the road in
@@ -554,15 +544,18 @@ pub fn road_day(
     {
         return None;
     }
-    let minute = starts[journey]
-        .unwrap_or(0)
-        .saturating_add(within.at.saturating_mul(HOUR));
-    Some(format!("Day {} of {}", minute / DAY + 1, road.label(0)))
+    Some(journey_day(road, starts[journey], within.at))
+}
+
+/// The planned and played versions of a fight show the same day on the road.
+pub fn journey_day(road: &Event, start: Option<u64>, offset: u64) -> String {
+    let minute = check_minute(start, offset);
+    format!("Day {} of {}", minute / DAY + 1, road.label(0))
 }
 
 /// The clock after every event, for the page to say where the story is now.
 pub fn clock_now(events: &[Event]) -> Option<u64> {
-    walk(events).1
+    event_times(events).1
 }
 
 /// The Timeline page's words when the file changed on disk under the DM's unsaved edit.
@@ -588,9 +581,18 @@ pub fn time_of_day(minute: u64) -> String {
 
 /// The day each event falls on, in list order. Zero means before the first day.
 pub fn day_numbers(events: &[Event]) -> Vec<u32> {
-    clock(events)
-        .into_iter()
-        .map(|start| start.map_or(0, |minute| (minute / DAY) as u32 + 1))
+    days_at(&clock(events))
+}
+
+/// Use the same starts as the page's clock, without walking the events again.
+pub fn days_at(starts: &[Option<u64>]) -> Vec<u32> {
+    starts
+        .iter()
+        .map(|start| {
+            start.map_or(0, |minute| {
+                u32::try_from(minute / DAY + 1).unwrap_or(u32::MAX)
+            })
+        })
         .collect()
 }
 

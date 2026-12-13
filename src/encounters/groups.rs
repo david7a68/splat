@@ -1738,42 +1738,6 @@ impl Encounters {
     }
 }
 
-/// The line under a creature's name in an editor, with the values this block gives it.
-fn shown_changes(
-    block: &Mapping,
-    entry: &Entry,
-    side: &str,
-) -> Option<splat::content::overrides::Resolved> {
-    Overrides::parse(block)
-        .ok()
-        .filter(|overrides| !overrides.is_empty())
-        .and_then(|overrides| overrides.resolve_for(entry, side).ok())
-}
-
-pub(super) fn shown_detail(
-    block: &Mapping,
-    entry: &Entry,
-    side: &str,
-    creature: &Creature,
-) -> String {
-    shown_changes(block, entry, side).map_or_else(
-        || creature.detail.clone(),
-        |resolved| super::creature_detail(entry, creature.member.as_ref(), Some(&resolved)),
-    )
-}
-
-/// The member has no hit points after its changes, so `shown_detail` shows the HP fault.
-pub(super) fn shown_hp_missing(
-    block: &Mapping,
-    entry: &Entry,
-    side: &str,
-    creature: &Creature,
-) -> bool {
-    shown_changes(block, entry, side).map_or(creature.hp_missing, |resolved| {
-        super::max_hp(entry, Some(&resolved)).is_none()
-    })
-}
-
 /// One presentation for validation errors in the editor and Arrivals.
 pub(super) fn override_error(error: &str) -> String {
     let mut out = String::new();
@@ -2991,7 +2955,7 @@ mod tests {
             ..crate::encounter_run::SavedRunInfo::fixture(
                 "bridge.json",
                 "Bridge",
-                crate::encounter_run::Standing::Unfinished,
+                crate::encounter_run::Standing::Running,
             )
         };
         encounters.snapshot.as_mut().unwrap().take_run_list(

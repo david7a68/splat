@@ -109,6 +109,7 @@ fn owned_row(group: bool, lead: String, count: u64, rest: [String; 4]) -> String
     row(&cells)
 }
 const RULES: &[&str] = &["Rule", "Choice"];
+const INITIATIVE: &str = "dnd2024:rules/combat_initiative";
 const STATS: &[(&str, &str)] = &[
     ("HP", "max_hp"),
     ("AC", "armor_class"),
@@ -324,6 +325,10 @@ fn reference(text: &str) -> Result<Value, String> {
         Err("Creature: enter a name or one link".into())
     }
 }
+fn key_label(key: &str) -> String {
+    key.rsplit('/').next().unwrap_or(key).replace('_', " ")
+}
+
 fn show_reference(value: &Value) -> String {
     if let Some(link) = value.get("link").and_then(Value::as_str) {
         let backup = value
@@ -339,10 +344,7 @@ fn show_reference(value: &Value) -> String {
         return format!("{link}{backup}{key}");
     }
     if let Some(key) = value.get("key").and_then(Value::as_str) {
-        return format!(
-            "[{}](splat:{key})",
-            key.rsplit('/').next().unwrap_or(key).replace('_', " ")
-        );
+        return format!("[{}](splat:{key})", key_label(key));
     }
     format!("[[{}]]", words(value, "id"))
 }
@@ -599,34 +601,28 @@ pub fn read(text: &str, fields: &mut Mapping, flags: &mut Vec<Flag>) {
         fields.insert("splat_packages".into(), Value::Sequence(packages));
         let mut choices = Mapping::new();
         if let Some(table) = table(text, "Rule choices", RULES) {
-            for row in table.rows {
-                let line = row.first().map_or(1, |c| c.line);
-                let parsed = (|| {
-                    if row.len() != 2 {
-                        return Err(Flag::new(line, "Rule: missing or extra cells".into()));
+            for row in &table.rows {
+                let choice = match RuleChoice::read(row) {
+                    Ok(choice) => choice,
+                    Err(flag) => {
+                        flags.push(flag);
+                        continue;
                     }
-                    let slot = rule_slot(&row[0].value, &row[1].value);
-                    if !super::resource_key(&slot) {
-                        return Err(Flag::new(line, "Rule not found; default used".into()));
-                    }
-                    let Some(id) =
-                        machine(&row[1].value, "id").filter(|id| Uuid::parse_str(id).is_ok())
-                    else {
-                        return Err(Flag::of(
-                            FlagKind::RuleChoiceId,
-                            line,
-                            "Rule choice id not found".into(),
-                        ));
-                    };
-                    if choices.contains_key(slot.as_str()) {
-                        return Err(Flag::new(line, "Duplicate rule choice".into()));
-                    }
-                    choices.insert(slot.into(), map(&[("id", id.into())]));
-                    Ok(())
-                })();
-                if let Err(flag) = parsed {
-                    flags.push(flag);
+                };
+                let line = choice.cell.line;
+                let Some((id, _)) = choice.saved_id() else {
+                    flags.push(Flag::of(
+                        FlagKind::RuleChoiceId,
+                        line,
+                        "Rule choice id not found".into(),
+                    ));
+                    continue;
+                };
+                if choices.contains_key(choice.slot.as_str()) {
+                    flags.push(Flag::new(line, "Duplicate rule choice".into()));
+                    continue;
                 }
+                choices.insert(choice.slot.into(), map(&[("id", id.into())]));
             }
         }
         fields.insert("splat_rule_choices".into(), Value::Mapping(choices));
@@ -896,14 +892,74 @@ fn header(headers: &[&str]) -> String {
         row(&headers.iter().map(|_| "---".into()).collect::<Vec<_>>())
     )
 }
-fn rule_slot(label: &str, choice: &str) -> String {
-    machine(choice, "rule").unwrap_or_else(|| {
-        if label.eq_ignore_ascii_case("Combat initiative") {
-            "dnd2024:rules/combat_initiative".into()
-        } else {
-            label.into()
+/// Both passes read the same slot and backup. Only the catalogue can resolve the visible name.
+struct RuleChoice<'a> {
+    slot: String,
+    label: &'a str,
+    cell: &'a Cell,
+}
+
+impl<'a> RuleChoice<'a> {
+    fn read(row: &'a [Cell]) -> Result<Self, Flag> {
+        let [label, cell] = row else {
+            let line = row.first().map_or(1, |c| c.line);
+            return Err(Flag::new(line, "Rule: missing or extra cells".into()));
+        };
+        let slot = machine(&cell.value, "rule").unwrap_or_else(|| {
+            if label.value.eq_ignore_ascii_case("Combat initiative") {
+                INITIATIVE.into()
+            } else {
+                label.value.clone()
+            }
+        });
+        if !super::resource_key(&slot) {
+            return Err(Flag::new(label.line, "Rule not found; default used".into()));
         }
-    })
+        Ok(Self {
+            slot,
+            label: &label.value,
+            cell,
+        })
+    }
+
+    /// Keep the original spelling until the catalogue has resolved the choice.
+    fn saved_id(&self) -> Option<(String, Uuid)> {
+        let text = machine(&self.cell.value, "id")?;
+        let id = Uuid::parse_str(&text).ok()?;
+        Some((text, id))
+    }
+
+    fn resolve(&self, entries: &formats::Readable) -> Result<Uuid, String> {
+        let rule = |entry: &Entry| entry.kind == "rule";
+        let visible = self.cell.value.split("%%").next().unwrap_or("").trim();
+        if Uuid::parse_str(visible).is_err()
+            && let Ok(id) = entries.resolve(visible, rule)
+        {
+            return Ok(id);
+        }
+        if let Some((_, id)) = self.saved_id()
+            && entries.entry(id).is_some_and(rule)
+        {
+            return Ok(id);
+        }
+        let same_name = entries
+            .named(visible, rule)
+            .iter()
+            .filter(|rule| rule.name.eq_ignore_ascii_case(visible))
+            .count();
+        let label = self.label;
+        if same_name > 1 {
+            return Err(format!(
+                "{label} choice “{visible}” matches {same_name} rules. Use a link to one of them."
+            ));
+        }
+        let help = if self.slot == INITIATIVE {
+            "Splat uses the D&D default (groups of identical NPCs) until you fix it."
+        } else {
+            "Splat uses the default until you fix it."
+        };
+        Err(format!("{label} choice “{visible}” is not a rule. {help}"))
+    }
 }
 
 fn choice_name(choice: &Value) -> &str {
@@ -967,7 +1023,7 @@ fn render(fields: &Mapping) -> Result<Rendered, String> {
                     return Err("Rule choice needs an id".into());
                 }
                 body.push_str(&row(&[
-                    cell(if slot == "dnd2024:rules/combat_initiative" {
+                    cell(if slot == INITIATIVE {
                         "Combat initiative"
                     } else {
                         slot
@@ -1448,7 +1504,7 @@ pub fn patch(text: &str, changes: &[(&str, Option<Value>)]) -> Result<String, St
                             && (machine(&r[1].value, "rule").as_deref() == Some(slot.as_str())
                                 || r[0].value == slot
                                 || (r[0].value.eq_ignore_ascii_case("Combat initiative")
-                                    && slot == "dnd2024:rules/combat_initiative"))
+                                    && slot == INITIATIVE))
                     })
                 });
                 let replacement = wanted.get(slot.as_str()).map(|choice| {
@@ -1653,25 +1709,73 @@ fn patch_data(text: &str, data: &Mapping) -> Result<String, String> {
     }
 }
 
-fn visible_target(raw: &str) -> &str {
-    raw.split_once("](splat:")
+/// A visible link can replace a saved identity. The same lookup runs on load and on save.
+fn linked_id(
+    link: &str,
+    entries: &formats::Readable,
+    keep: impl Fn(&Entry) -> bool,
+) -> Option<Uuid> {
+    let raw = link.replace("\\|", "|");
+    let target = raw
+        .split_once("](splat:")
         .and_then(|(_, tail)| tail.strip_suffix(')'))
-        .unwrap_or(raw)
+        .unwrap_or(&raw);
+    entries.resolve(target, keep).ok()
 }
 
-fn resolve_reference(reference: &Value, entries: &formats::Readable) -> Result<Uuid, String> {
-    if let Some(link) = reference.get("link").and_then(Value::as_str)
-        && let Ok(id) = entries.resolve(visible_target(&link.replace("\\|", "|")), |_| true)
-    {
-        return Ok(id);
-    }
-    let raw = reference
-        .get("key")
-        .or_else(|| reference.get("id"))
-        .or_else(|| reference.get("link"))
+fn resolve_reference<'a>(
+    reference: &Value,
+    entries: &'a formats::Readable,
+) -> Result<&'a Entry, String> {
+    let id = match reference
+        .get("link")
         .and_then(Value::as_str)
-        .ok_or("Creature reference not read")?;
-    entries.resolve(raw, |_| true)
+        .and_then(|link| linked_id(link, entries, |_| true))
+    {
+        Some(id) => id,
+        None => {
+            let raw = reference
+                .get("key")
+                .or_else(|| reference.get("id"))
+                .or_else(|| reference.get("link"))
+                .and_then(Value::as_str)
+                .ok_or("Creature reference not read")?;
+            entries.resolve(raw, |_| true)?
+        }
+    };
+    entries.entry(id).ok_or_else(|| "Creature not found".into())
+}
+
+/// The catalogue entry supplies both identities. A hand-written label in a roster
+/// or member cell can only change the words of the link.
+fn catalogue_link(target: &Entry, reference: &Value, member: Option<&Cell>) -> String {
+    let mut shown = if let Some(key) = &target.key {
+        let text = member.map(|cell| visible(&cell.value));
+        let label = text
+            .as_deref()
+            .and_then(|text| text.strip_prefix('['))
+            .and_then(|link| link.split_once("](splat:"))
+            .map(|(label, _)| label)
+            .filter(|label| *label != key_label(key))
+            .unwrap_or(&target.name);
+        format!("[{label}](splat:{key})")
+    } else {
+        format!(
+            "[[{}|{}]]",
+            target.path.trim_end_matches(".md"),
+            target.name
+        )
+    };
+    // Only lines keep an existing backup. A member needs one unless a key alone identifies it.
+    let backup = if member.is_some() {
+        target.key.is_none() || reference.get("key").is_none()
+    } else {
+        reference.get("id").is_some()
+    };
+    if backup {
+        shown.push_str(&format!(" %% splat id={} %%", target.id));
+    }
+    shown
 }
 
 /// Save resolved cells with the catalogue's name, preserving all other cells and prose.
@@ -1697,39 +1801,14 @@ pub fn write_resolved(text: &str, entries: &formats::Readable) -> Result<String,
                     continue;
                 };
                 let reference = reference(&cell.value)?;
-                let id = match resolve_reference(&reference, entries) {
-                    Ok(id) => id,
+                let target = match resolve_reference(&reference, entries) {
+                    Ok(target) => target,
                     Err(_) if reference.get("id").is_some() || reference.get("key").is_some() => {
                         continue;
                     }
                     Err(error) => return Err(error),
                 };
-                let target = entries.entry(id).ok_or("Creature not found")?;
-                let shown = if let Some(key) = &target.key {
-                    // Keep a hand-written alias while refreshing its backup identity.
-                    let visible = visible(&cell.value);
-                    let label = visible
-                        .strip_prefix('[')
-                        .and_then(|link| link.split_once("](splat:"))
-                        .map(|(label, _)| label)
-                        .filter(|label| {
-                            *label != key.rsplit('/').next().unwrap_or(key).replace('_', " ")
-                        })
-                        .unwrap_or(&target.name);
-                    let backup = if reference.get("key").is_none() {
-                        format!(" %% splat id={} %%", target.id)
-                    } else {
-                        String::new()
-                    };
-                    format!("[{label}](splat:{key}){backup}")
-                } else {
-                    format!(
-                        "[[{}|{}]] %% splat id={} %%",
-                        target.path.trim_end_matches(".md"),
-                        target.name,
-                        target.id
-                    )
-                };
+                let shown = catalogue_link(target, &reference, Some(cell));
                 if cell.value != shown {
                     patches.push((cell.range.clone(), self::cell(&shown)));
                 }
@@ -1746,30 +1825,13 @@ pub fn write_resolved(text: &str, entries: &formats::Readable) -> Result<String,
             {
                 let start = line.find("Only:").unwrap() + "Only:".len();
                 let raw = line[start..].trim();
-                let refs = only_references(raw)?;
-                let mut shown = Vec::new();
-                for reference in refs {
-                    let target = resolve_reference(&reference, entries)
-                        .ok()
-                        .and_then(|id| entries.entry(id));
-                    shown.push(if let Some(target) = target {
-                        let backup = reference
-                            .get("id")
-                            .map(|_| format!(" %% splat id={} %%", target.id))
-                            .unwrap_or_default();
-                        if let Some(key) = &target.key {
-                            format!("[{}](splat:{key}){backup}", target.name)
-                        } else {
-                            format!(
-                                "[[{}|{}]]{backup}",
-                                target.path.trim_end_matches(".md"),
-                                target.name
-                            )
-                        }
-                    } else {
-                        show_reference(&reference)
-                    });
-                }
+                let shown: Vec<_> = only_references(raw)?
+                    .iter()
+                    .map(|reference| match resolve_reference(reference, entries) {
+                        Ok(target) => catalogue_link(target, reference, None),
+                        Err(_) => show_reference(reference),
+                    })
+                    .collect();
                 patches.push((
                     offset + start..offset + line.trim_end().len(),
                     format!(" {}", shown.join(", ")),
@@ -1810,21 +1872,16 @@ pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
     fn visit(value: &mut Value, entries: &formats::Readable, kind: Option<&str>) {
         match value {
             Value::Mapping(m) => {
-                if let Some(raw) = m
-                    .get("link")
-                    .and_then(Value::as_str)
-                    .map(|raw| raw.replace("\\|", "|"))
-                    && let Ok(id) = entries.resolve(visible_target(&raw), |entry| match kind {
+                if let Some(link) = m.get("link").and_then(Value::as_str)
+                    && let Some(id) = linked_id(link, entries, |entry| match kind {
                         Some("encounter") => entry.kind == "encounter",
                         Some("creature") => ["creature", "world"].contains(&entry.kind.as_str()),
                         Some("package") => entry.kind == "package",
                         _ => true,
                     })
                 {
-                    if m.contains_key("id") {
-                        m.remove("key");
-                        m.insert("id".into(), id.to_string().into());
-                    } else if let Some(key) = entries.entry(id).and_then(|entry| entry.key.as_ref())
+                    if !m.contains_key("id")
+                        && let Some(key) = entries.entry(id).and_then(|entry| entry.key.as_ref())
                     {
                         m.remove("link");
                         m.insert("key".into(), key.clone().into());
@@ -1872,65 +1929,34 @@ pub fn resolve(entry: &mut Entry, entries: &formats::Readable, source: &str) {
     if entry.kind == "campaign" {
         entry.flags.retain(|flag| flag.kind != FlagKind::RuleChoice);
         if let Some(table) = table(&entry.body, "Rule choices", RULES) {
-            let rule = |entry: &Entry| entry.kind == "rule";
             let mut seen = std::collections::BTreeSet::new();
-            for row in table.rows.into_iter().filter(|row| row.len() == 2) {
-                let slot = rule_slot(&row[0].value, &row[1].value);
-                if !super::resource_key(&slot) || !seen.insert(slot.clone()) {
+            for row in &table.rows {
+                let Ok(choice) = RuleChoice::read(row) else {
+                    continue;
+                };
+                if !seen.insert(choice.slot.clone()) {
                     continue;
                 }
-                let line = row[1].line + entry.body_line.saturating_sub(1);
+                let line = choice.cell.line + entry.body_line.saturating_sub(1);
                 entry
                     .flags
                     .retain(|flag| flag.line != line || flag.kind != FlagKind::RuleChoiceId);
-                let visible = row[1].value.split("%%").next().unwrap_or("").trim();
-                let resolved = if Uuid::parse_str(visible).is_ok() {
-                    Err("Use a rule name".into())
-                } else {
-                    entries.resolve(visible, rule)
-                }
-                .or_else(|error| {
-                    machine(&row[1].value, "id")
-                        .and_then(|id| Uuid::parse_str(&id).ok())
-                        .filter(|id| entries.entry(*id).is_some_and(rule))
-                        .ok_or(error)
-                });
-                if let Some(choices) = entry
+                let Some(choices) = entry
                     .fields
                     .get_mut("splat_rule_choices")
                     .and_then(Value::as_mapping_mut)
-                {
-                    match resolved {
-                        Ok(id) => {
-                            choices.insert(slot.into(), map(&[("id", id.to_string().into())]));
-                        }
-                        Err(_) => {
-                            choices.remove(slot.as_str());
-                            let same_name = entries
-                                .named(visible, rule)
-                                .iter()
-                                .filter(|rule| rule.name.eq_ignore_ascii_case(visible))
-                                .count();
-                            let message = if same_name > 1 {
-                                format!(
-                                    "{} choice “{visible}” matches {same_name} rules. Use a link to one of them.",
-                                    row[0].value
-                                )
-                            } else {
-                                format!(
-                                    "{} choice “{visible}” is not a rule. {}",
-                                    row[0].value,
-                                    if slot == "dnd2024:rules/combat_initiative" {
-                                        "Splat uses the D&D default (groups of identical NPCs) until you fix it."
-                                    } else {
-                                        "Splat uses the default until you fix it."
-                                    }
-                                )
-                            };
-                            entry
-                                .flags
-                                .push(Flag::of(FlagKind::RuleChoice, line, message));
-                        }
+                else {
+                    continue;
+                };
+                match choice.resolve(entries) {
+                    Ok(id) => {
+                        choices.insert(choice.slot.into(), map(&[("id", id.to_string().into())]));
+                    }
+                    Err(message) => {
+                        choices.remove(choice.slot.as_str());
+                        entry
+                            .flags
+                            .push(Flag::of(FlagKind::RuleChoice, line, message));
                     }
                 }
             }

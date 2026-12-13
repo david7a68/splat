@@ -9,7 +9,7 @@ use crate::gui::{SplatRoot, icons, kit};
 use crate::timeline::page::{
     CheckReveal, DetailAct, PlaceHelp, saving_blocked, saving_now, saving_states,
 };
-use crate::timeline::{EventDisplay as _, Kind, Place, clock_words, reference};
+use crate::timeline::{Kind, Place, clock_words, reference, time_warning_words};
 use gpui::{
     AnyElement, ClipboardItem, Context, ElementId, IntoElement, ParentElement, SharedString,
     Styled, Window, div, prelude::*, px,
@@ -499,16 +499,20 @@ fn form(
                 "Starts: {}",
                 clock_words(start)
             )));
-        line = match event.time_warning() {
-            Some(warning) => line.child(
+        line = match event.minutes() {
+            None => line.child(
                 div()
                     .id(part(id, "time-warning"))
-                    .child(kit::text(Type::Small, c.result.warning, warning))
+                    .child(kit::text(
+                        Type::Small,
+                        c.result.warning,
+                        time_warning_words(),
+                    ))
                     .tooltip(kit::tooltip::tip(crate::timeline::TIME_REPAIR.into())),
             ),
-            None => line.child(kit::secondary_text(format!(
+            Some(minutes) => line.child(kit::secondary_text(format!(
                 "Ends: {}",
-                clock_words(start.saturating_add(event.minutes()))
+                clock_words(start.saturating_add(minutes))
             ))),
         };
         form = form.child(line);

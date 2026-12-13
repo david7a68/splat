@@ -248,14 +248,6 @@ fn to_come(
 ) -> Vec<String> {
     let mut lines = Vec::new();
     for entry in crate::sessions::plan_entries_in(body, found) {
-        let (line, task) = match &entry.line {
-            crate::sessions::PlanLine::Task(task) => (task.line.as_str(), Some(task.done)),
-            // A line that is no task is carried only for its links.
-            crate::sessions::PlanLine::Links(_) => match entry.links.first() {
-                Some(link) => (link.words.as_str(), None),
-                None => continue,
-            },
-        };
         let keep = if entry.is_fight_line(targets) {
             let mut waiting = false;
             for link in &entry.links {
@@ -266,14 +258,14 @@ fn to_come(
             }
             waiting
         } else {
-            task.is_some_and(|done| !done)
+            entry.task.as_ref().is_some_and(|task| !task.done)
         };
         if keep {
-            lines.push(if task.is_some() {
-                ticked(line, false)
-            } else {
-                line.to_owned()
-            });
+            if let Some(task) = entry.task {
+                lines.push(ticked(&task.line, false));
+            } else if let Some(link) = entry.links.into_iter().next() {
+                lines.push(link.words);
+            }
         }
     }
     lines
@@ -1736,7 +1728,7 @@ mod tests {
             ..crate::encounter_run::SavedRunInfo::fixture(
                 "Ford Ambush.json",
                 "Ford Ambush",
-                crate::encounter_run::Standing::Unfinished,
+                crate::encounter_run::Standing::Running,
             )
         }
     }
@@ -2216,13 +2208,13 @@ mod tests {
             format!("{}- [ ] Ring the bell\n\n{}", &body[..at], &body[at..]),
             "only the carried line goes in, at a block boundary"
         );
+        let body = body_of(&written_fen);
         assert!(
-            crate::sessions::plan_lines(body_of(&written_fen))
-                .iter()
-                .any(|row| matches!(
-                    row,
-                    crate::sessions::PlanLine::Task(task) if task.line == "- [ ] Ring the bell"
-                )),
+            crate::sessions::plan_entries_in(body, &headings(body))
+                .into_iter()
+                .any(|row| row
+                    .task
+                    .is_some_and(|task| task.line == "- [ ] Ring the bell")),
             "the carried line is a plan row"
         );
         // Nothing else is left to carry: the act is refused, and says why.
@@ -2234,8 +2226,8 @@ mod tests {
         let lower = before.replace("## Plan for tonight\n", "### Plan for tonight\n");
         let (written, added) = carry(&lower, &source).expect("carry into the custom plan");
         assert!(!added.plan.is_empty());
-        let listed = crate::sessions::plan_lines(body_of(&written));
         let found = headings(body_of(&written));
+        let listed = crate::sessions::plan_entries_in(body_of(&written), &found);
         let units_now: Vec<Unit<'_>> = section_units(body_of(&written), &found, PLAN).collect();
         let texts: Vec<&str> = units_now.iter().map(Unit::text).collect();
         for line in &added.plan {
@@ -2243,10 +2235,10 @@ mod tests {
             // The line's whole text is in the plan, and the plan's reader lists it.
             assert!(
                 texts.contains(&line.as_str())
-                    && listed.iter().any(|row| match row {
-                        crate::sessions::PlanLine::Task(task) => task.line == *line,
-                        crate::sessions::PlanLine::Links(links) =>
-                            !names.is_empty() && *links == names,
+                    && listed.iter().any(|row| match &row.task {
+                        Some(task) => task.line == *line,
+                        None =>
+                            !names.is_empty() && row.links.iter().map(|link| &link.name).eq(&names),
                     }),
                 "Carry over reports added lines but Plan is empty: {line}"
             );

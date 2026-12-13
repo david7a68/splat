@@ -3694,12 +3694,6 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
     Ok(all)
 }
 
-/// Undo discard offers words only to the note they came from. Two owners can each have a
-/// note at the same path.
-pub fn discard_is_for(discarded: Option<&(OwnerKey, String, String)>, note: &Note) -> bool {
-    discarded.is_some_and(|(owner, path, _)| *owner == note.owner.key() && *path == note.path)
-}
-
 /// The catalogue needs reloading when either of these changes.
 pub type LoadKey = (Option<Uuid>, Vec<Uuid>);
 

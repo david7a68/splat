@@ -1,7 +1,7 @@
 //! A journey's encounter checks: one roll on a marked table for each day or watch of a Travel
 //! event, kept in that event's lines of `Timeline.md` by its offset from the journey's start.
 //! The plan's Travel row and Timeline's detail column draw the same block from here.
-use super::{Book, Check, DAY, Event, HOUR, Kind, clock_words, covers, read_duration};
+use super::{Book, Check, DAY, Event, Kind, clock_words, covers, read_duration};
 use crate::design;
 use crate::design::outcome::Sentence;
 use crate::roll_table::{Per, Table};
@@ -192,12 +192,7 @@ impl RoadMark {
     ) -> Option<String> {
         let within = self.place(events, session).ok()?;
         let at = events.iter().position(|event| event.id == within.journey)?;
-        let minute = starts[at].unwrap_or(0) + within.at * HOUR;
-        Some(format!(
-            "Day {} of {}",
-            minute / DAY + 1,
-            events[at].label(0)
-        ))
+        Some(super::journey_day(&events[at], starts[at], within.at))
     }
 }
 
@@ -247,19 +242,11 @@ pub fn chosen<'a>(event: &Event, tables: &'a [Table]) -> Option<&'a Table> {
     tables.iter().find(|table| table.key == key)
 }
 
-/// The length in minutes, when the clock can read it. Zero is a length.
-fn minutes(length: &str) -> Option<u64> {
-    read_duration(length.trim())
-}
-
 /// The offsets of a journey's checks, in hours: one at each whole interval from the start, and
 /// none at the end, so a length of zero has none. An empty length, or one the clock cannot read,
 /// has one. Too many is a count.
 pub fn offsets(length: &str, every: u64) -> Result<Vec<u64>, usize> {
-    let Some(minutes) = minutes(length) else {
-        return Ok(vec![0]);
-    };
-    let count = minutes.div_ceil(every * HOUR);
+    let count = super::check_hours(read_duration(length)).div_ceil(every);
     if count > MOST_CHECKS as u64 {
         return Err(count as usize);
     }
@@ -269,7 +256,7 @@ pub fn offsets(length: &str, every: u64) -> Result<Vec<u64>, usize> {
 /// A check's name, read from the clock: `Day 3` for a day, `Day 3, 08:00` for a watch or for
 /// hours. A journey before the first day counts its own days from one.
 pub fn name(start: Option<u64>, at: u64, per: &Per) -> String {
-    let minute = start.unwrap_or(0) + at * HOUR;
+    let minute = super::check_minute(start, at);
     match per {
         Per::Day | Per::NotRead(_) => format!("Day {}", minute / DAY + 1),
         Per::Watch | Per::Hours(_) => clock_words(minute),
@@ -532,7 +519,7 @@ pub fn block<'a>(view: &View<'a>) -> Block<'a> {
     let table = chosen(view.event, view.tables);
     let per = table.map_or(Per::Day, |table| table.per.clone());
     let every = per.hours();
-    let length = minutes(view.length);
+    let length = read_duration(view.length);
     let blocked = match table {
         None => Some("Choose a table first."),
         Some(table) if table.problem.is_some() => Some("Cannot roll"),
@@ -548,10 +535,9 @@ pub fn block<'a>(view: &View<'a>) -> Block<'a> {
     let schedule = offsets(view.length, every);
     let listed = schedule.as_deref().unwrap_or_default();
     let placed = |check: &Check| {
-        check.at.is_some_and(|at| match &schedule {
-            Ok(listed) => listed.contains(&at),
-            Err(_) => super::check_fits(at, every, length),
-        })
+        check
+            .at
+            .is_some_and(|at| super::check_fits(at, every, length))
     };
     // Each result on its line, or a line to roll, in the journey's order.
     let mut rows: Vec<(String, Option<&Check>, u64)> = Vec::new();
@@ -639,7 +625,7 @@ pub fn offers(check: &Check, view: &View<'_>) -> Vec<(String, bool)> {
 /// The span of the journey on the clock, for the line under **How long**.
 pub fn span(start: Option<u64>, length: &str) -> Option<String> {
     let start = start?;
-    let end = start + minutes(length).filter(|minutes| *minutes > 0)?;
+    let end = start.saturating_add(read_duration(length).filter(|minutes| *minutes > 0)?);
     Some(format!("{} to {}", clock_words(start), clock_words(end)))
 }
 
@@ -766,6 +752,7 @@ pub fn settle_length(book: &mut Book, open: Option<usize>) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::HOUR;
     use super::*;
     use crate::roll_table::RollRow;
 

@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  initiative:
+  kani:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -20,7 +20,9 @@ jobs:
         run: |
           cargo install --locked kani-verifier --version 0.68.0
           kani setup
-      - name: Verify initiative
+      - name: Verify the production rules
         env:
           RUSTFLAGS: --edition=2024
-        run: kani proofs/initiative.rs --output-format terse
+        run: |
+          kani proofs/initiative.rs --output-format terse
+          kani proofs/timeline.rs --output-format terse

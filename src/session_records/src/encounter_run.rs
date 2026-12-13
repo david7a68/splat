@@ -55,8 +55,15 @@ pub fn find_run_typed(directory: &Path, campaign: Uuid, id: Uuid) -> Result<Path
 /// Where a saved run stands, as the Encounters page sorts it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
-    Unfinished,
+    Setup,
+    Running,
     Ended,
+}
+
+impl Standing {
+    pub fn unfinished(self) -> bool {
+        matches!(self, Self::Setup | Self::Running)
+    }
 }
 
 /// R41: why the campaign's run folder cannot be listed. This one value gives the footer
@@ -164,16 +171,28 @@ pub struct SavedRunInfo {
     pub source: Option<Uuid>,
     pub encounter: String,
     pub label: String,
+    /// The original has no copy number, even if its outcome starts with "Copy".
+    pub copy_number: Option<std::num::NonZeroU64>,
     pub standing: Standing,
-    /// The run is still in Setup: combat has not begun. A typed fact, so no decision reads
-    /// the label's words (`Copy 2 · ` and `Changed on disk · ` come before the state).
-    pub setup: bool,
     pub saved_at: Option<u64>,
     /// Who holds values not sent to D&D Beyond.
     pub unsent: Vec<String>,
     /// The print of the bytes the row was drawn from (`None`: the list could not read them). A
     /// delete from the row removes only that file (`DeletedRun::delete`).
     pub seen: Option<splat_campaign::file_batch::Print>,
+}
+
+impl SavedRunInfo {
+    /// The same words on the saved row and in the open run's header.
+    pub fn copy_label(&self) -> Option<String> {
+        self.copy_number.map(|number| format!("Copy {number}"))
+    }
+
+    pub fn prepend_copy_label(&mut self) {
+        if let Some(copy) = self.copy_label() {
+            self.label.insert_str(0, &format!("{copy} · "));
+        }
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -191,7 +210,7 @@ impl SavedRunInfo {
             id: None,
             source: None,
             label: String::new(),
-            setup: false,
+            copy_number: None,
             saved_at: None,
             unsent: Vec::new(),
             seen: None,

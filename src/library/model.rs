@@ -1356,8 +1356,14 @@ impl Library {
         match (&press.id, kind) {
             (LibraryPress::Undo, Some(KeptKind::Removed)) => self.undo_remove(),
             (LibraryPress::Undo, Some(KeptKind::Discarded)) => self.undo_discard(),
-            (LibraryPress::Undo, Some(KeptKind::Heading)) => self.heading_press(false),
-            (LibraryPress::Undo, Some(KeptKind::Vital)) => self.undo_vital(),
+            (LibraryPress::Undo, Some(kind @ (KeptKind::Heading | KeptKind::Vital))) => {
+                if let Some(file) = self.open_file_id()
+                    && self.kept.undo_fix(kind, &file, &mut self.draft)
+                    && kind == KeptKind::Heading
+                {
+                    self.save_selected(false);
+                }
+            }
             (LibraryPress::Undo, Some(KeptKind::Identities)) => {
                 let result = match self.kept.identities() {
                     Some((undo, _)) => undo.undo().map(|()| {
@@ -1388,7 +1394,7 @@ impl Library {
                     self.error = Some(error.into());
                 }
             }
-            (LibraryPress::FixHeading, _) => self.heading_press(true),
+            (LibraryPress::FixHeading, _) => self.heading_press(),
             (LibraryPress::UseVital(key, label, value), _) => {
                 let (key, label, value) = (*key, *label, *value);
                 self.use_vital(key, label, value);
@@ -1434,7 +1440,7 @@ impl Library {
 
     /// Undo remove: the entry comes back with its draft, as the empty reader's footer gives it.
     fn undo_remove(&mut self) {
-        if let Some((_, _, draft)) = self.kept.take_discarded()
+        if let Some((_, draft)) = self.kept.take_discarded()
             && let Some(LetGo {
                 note, used, chosen, ..
             }) = self.kept.take_removed()
@@ -1463,38 +1469,24 @@ impl Library {
             return;
         };
         if self.saved_is_draft(note)
-            && let Some((_, _, text)) = self.kept.take_discarded()
+            && let Some(text) = self.kept.take_discarded_for(&Loaded::file_key(note))
         {
             let _ = self.draft.replace(text);
         }
     }
 
-    /// The heading fix (`Use <name>`) or its Undo, on the draft as it is now.
-    fn heading_press(&mut self, fix: bool) {
-        let Some(i) = self.selected() else {
+    /// Recompute the heading fix from the current file before writing.
+    fn heading_press(&mut self) {
+        let Some(note) = self.open_note() else {
             return;
         };
-        let note = &self.loaded.as_ref().unwrap().notes[i];
-        let editable = note.owner.editable();
-        let conflict = self.disk_change.is_some();
-        let file: FileId = (note.owner.key(), note.path.clone());
-        let current = fix
-            .then(|| Entry::parse(&note.path, &self.draft).ok())
-            .flatten()
-            .filter(|_| editable && !conflict);
-        let heading_now = HeadingChoice::new(
-            current.as_ref(),
-            &self.draft,
-            self.kept.heading(),
-            &file,
-            &self.same_heading,
-        );
-        let pressed = (
-            fix && heading_now.fix.is_some(),
-            !fix && self.heading_undo_applies(&file),
-        );
-        let save = heading_now.apply(pressed, &file, &mut self.draft, &mut self.kept);
-        if save {
+        if !note.owner.editable() || self.disk_change.is_some() {
+            return;
+        }
+        let file = Loaded::file_key(note);
+        if let Ok(entry) = Entry::parse(&note.path, &self.draft)
+            && Self::fix_heading(&mut self.kept, &mut self.draft, file, &entry)
+        {
             self.save_selected(false);
         }
     }
@@ -1504,7 +1496,7 @@ impl Library {
         let Some(note) = self.open_note() else {
             return;
         };
-        let file: FileId = (note.owner.key(), note.path.clone());
+        let file = Loaded::file_key(note);
         let current = Entry::parse(&note.path, &self.draft)
             .ok()
             .filter(|_| note.owner.editable())
@@ -1520,19 +1512,6 @@ impl Library {
                 &entry,
                 (key, label, value),
             );
-        }
-    }
-
-    /// Undo stat change.
-    fn undo_vital(&mut self) {
-        let Some(note) = self.open_note() else {
-            return;
-        };
-        let file: FileId = (note.owner.key(), note.path.clone());
-        if self.stat_undo_applies(&file)
-            && let Some((_, before, _, _)) = self.kept.take_vital()
-        {
-            let _ = self.draft.replace(before);
         }
     }
 
@@ -2204,15 +2183,8 @@ impl Library {
             }
         });
         // The footer (`editor_pane`'s typed footer, built the same way).
-        let heading = HeadingChoice::new(
-            (editable && !conflict)
-                .then(|| parsed.as_ref().ok())
-                .flatten(),
-            &self.draft,
-            self.kept.heading(),
-            &(note.owner.key(), note.path.clone()),
-            &self.same_heading,
-        );
+        let file = Loaded::file_key(note);
+        let heading = parsed.as_ref().ok().filter(|_| editable && !conflict);
         let choices_in_reader = !self.source && !conflict;
         let dependencies: Vec<(Uuid, Sentence, (String, String))> = match (&note.owner, &note.entry)
         {
@@ -2240,9 +2212,6 @@ impl Library {
             _ => Vec::new(),
         };
         let edit = editable && (self.source || dirty) && !conflict;
-        let vital_result = edit
-            .then(|| self.stat_result_for(&(note.owner.key(), note.path.clone())))
-            .flatten();
         let vitals = match (edit, parsed) {
             (true, Ok(entry)) => creature::vital_checks(entry),
             _ => Vec::new(),
@@ -2272,12 +2241,12 @@ impl Library {
         };
         let note = &self.loaded.as_ref().unwrap().notes[i];
         if !self.saved_is_draft(note) {
-            let _ = self.kept.take_discarded();
+            let _ = self.kept.take_discarded_for(&file);
         }
         let frame = PaneFrame::new();
         let mut messages = Messages::new();
         let undo = |step: UndoStep| step.pressed_as(LibraryPress::Undo);
-        if discard_is_for(self.kept.discarded(), note)
+        if self.kept.discarded_for(&file)
             && let Some(line) = self.kept.outcome(&frame, KeptKind::Discarded, || {
                 Some(KeptOutcome::Notice(
                     Notice::new(crate::sentence!("{} draft discarded.", note.name())),
@@ -2287,23 +2256,18 @@ impl Library {
         {
             messages.kept(line);
         }
-        if let Some(words) = &heading.undo
-            && let Some(line) = self.kept.outcome(&frame, KeptKind::Heading, || {
-                Some(
-                    Said::new(words.clone())
-                        .undo(undo(HEADING_CHANGE_UNDO))
-                        .into(),
-                )
-            })
-        {
-            messages.kept(line);
-        }
-        if let Some(words) = vital_result
-            && let Some(line) = self.kept.outcome(&frame, KeptKind::Vital, || {
-                Some(Said::new(words).undo(undo(STAT_CHANGE_UNDO)).into())
-            })
-        {
-            messages.kept(line);
+        for (kind, visible, step) in [
+            (KeptKind::Heading, heading.is_some(), HEADING_CHANGE_UNDO),
+            (KeptKind::Vital, edit, STAT_CHANGE_UNDO),
+        ] {
+            if visible
+                && let Some(words) = self.kept.fix_result(kind, &file, &self.draft)
+                && let Some(line) = self.kept.outcome(&frame, kind, || {
+                    Some(Said::new(words.clone()).undo(undo(step)).into())
+                })
+            {
+                messages.kept(line);
+            }
         }
         for copy in self.kept.copies().iter().rev().filter(|copy| {
             choices_in_reader
@@ -2369,9 +2333,16 @@ impl Library {
                 )));
             }
         }
-        if let Some((words, name, _)) = &heading.fix {
-            messages.outcome(Notice::warning(words.clone()).choice(Choice::named(
-                crate::choice!("Use {}", name),
+        if let Some(entry) = heading
+            && let Some((old, _)) = presentation::heading_fix(&self.draft, entry)
+        {
+            let words = crate::sentence!(
+                "The first heading says {}, but the name is {}.",
+                old,
+                entry.name
+            );
+            messages.outcome(Notice::warning(words).choice(Choice::named(
+                crate::choice!("Use {}", entry.name),
                 LibraryPress::FixHeading,
             )));
         }
@@ -2420,7 +2391,7 @@ impl Library {
         Some((
             ReaderView {
                 note: i,
-                key: (note.owner.key(), note.path.clone()),
+                key: file,
                 title,
                 subtitle: body_subtitle,
                 toolbar,
@@ -2481,7 +2452,7 @@ impl Library {
         if let Some(note) = self.open_note()
             && !self.saved_is_draft(note)
         {
-            let _ = self.kept.take_discarded();
+            let _ = self.kept.take_discarded_for(&Loaded::file_key(note));
         }
     }
 

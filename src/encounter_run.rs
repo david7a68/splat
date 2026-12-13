@@ -5564,7 +5564,6 @@ impl Run {
         let mut runs = Vec::new();
         let mut unread = Vec::new();
         let mut close_order = BTreeMap::new();
-        let mut copy_numbers = BTreeMap::new();
         let mut changed_elsewhere = BTreeSet::new();
         for file in entries {
             let path = file.map_err(unreadable)?.path();
@@ -5574,33 +5573,27 @@ impl Run {
                 match RunFile::read(&path, campaign) {
                     RunFile::Read(run) => {
                         close_order.insert(path.clone(), run.recovery.closed_order);
-                        copy_numbers.insert(path.clone(), run.recovery.number(&run.name));
                         if let Some(original) = run.recovery.copied_from {
                             changed_elsewhere.insert(original);
                         }
-                        runs.push(run.info(path, modified, true));
+                        runs.push(run.row(path, modified, true));
                     }
                     RunFile::Unread(file) => unread.push(file),
                 }
             }
         }
         unread.sort_by(|a: &UnreadRunFile, b| a.path.cmp(&b.path));
-        let after_copy = |run: &SavedRunInfo| {
-            copy_numbers
-                .get(&run.path)
-                .filter(|number| **number > 0)
-                .map_or(0, |number| format!("Copy {number} · ").len())
-        };
         for run in &mut runs {
             if run.id.is_some_and(|id| changed_elsewhere.contains(&id)) {
                 run.label.insert_str(
-                    after_copy(run),
+                    0,
                     &format!(
                         "{} · ",
                         crate::design::save_row::SaveWord::ChangedOnDisk.words()
                     ),
                 );
             }
+            run.prepend_copy_label();
         }
         let mut identities = BTreeMap::<Uuid, Vec<PathBuf>>::new();
         for run in &runs {
@@ -5638,11 +5631,11 @@ impl Run {
         });
         let all_recent = runs
             .iter()
-            .filter(|run| run.standing == Standing::Unfinished)
+            .filter(|run| run.standing.unfinished())
             .all(|run| run.label.contains(" · Saved just now"));
         if all_recent {
             for run in &mut runs {
-                if run.standing == Standing::Unfinished {
+                if run.standing.unfinished() {
                     run.label = run.label.replace(" · Saved just now", "");
                 }
             }
@@ -5664,16 +5657,23 @@ impl Run {
     }
 
     pub fn info(&self, path: PathBuf, saved_at: Option<u64>, paused: bool) -> SavedRunInfo {
+        let mut row = self.row(path, saved_at, paused);
+        row.prepend_copy_label();
+        row
+    }
+
+    /// The folder adds its change notice before putting the copy number first.
+    fn row(&self, path: PathBuf, saved_at: Option<u64>, paused: bool) -> SavedRunInfo {
         let saved = saved_at.map_or_else(String::new, |at| {
             format!(
                 " · Saved {}",
                 crate::party::fetch_age(crate::hermetic::now().saturating_sub(at))
             )
         });
-        let standing = if self.ended() {
-            Standing::Ended
-        } else {
-            Standing::Unfinished
+        let standing = match self.state.phase {
+            Phase::Setup => Standing::Setup,
+            Phase::Running => Standing::Running,
+            Phase::Ended { .. } => Standing::Ended,
         };
         let mut label = self.state_words(paused);
         if let Phase::Ended { outcome } = &self.state.phase {
@@ -5693,19 +5693,15 @@ impl Run {
         }
         label.push_str(&saved);
         let legacy = self.name.split_once(" · saved ");
-        let copy_number = self.recovery.number(&self.name);
-        if copy_number > 0 {
-            label.insert_str(0, &format!("Copy {copy_number} · "));
-        }
         SavedRunInfo {
             id: Some(self.id),
             source: self.source,
+            copy_number: std::num::NonZeroU64::new(self.recovery.number(&self.name)),
             encounter: legacy
                 .map_or(self.name.as_str(), |(name, _)| name)
                 .to_owned(),
             label,
             standing,
-            setup: matches!(self.state.phase, Phase::Setup),
             saved_at,
             unsent: self.unsent_in_save(),
             // The bytes this run last read or saved: what the row shows.
@@ -8941,7 +8937,7 @@ mod tests {
         run.save().unwrap();
         let saved = Run::list(dir.path(), campaign).unwrap().runs;
         assert_eq!(saved[0].source, Some(encounter));
-        assert_eq!(saved[0].standing, Standing::Unfinished);
+        assert_eq!(saved[0].standing, Standing::Running);
         assert_eq!(saved[0].id, Some(run.id));
         assert!(saved[0].label.contains("Round 1 · Paused"));
 
@@ -11365,7 +11361,7 @@ mod tests {
         b.unend(Unend::Continue, &mut book);
         assert_eq!(answer(&b), None);
         tell(&mut book, &mut said, Some(&mut b), session);
-        assert_eq!(standing(&b), Standing::Unfinished);
+        assert_eq!(standing(&b), Standing::Running);
         b_is_last(&book, &b, "Round 1", "Round 1", true);
         let timeline = temp.path().join(FILE);
         let valid = fs::read(&timeline).unwrap();
@@ -11670,7 +11666,7 @@ mod tests {
         // The Encounters lists sort a run by this: unfinished again, so its encounter leaves
         // Ready, and ended again after Undo.
         let standing = |run: &Run| run.info(PathBuf::new(), None, true).standing;
-        assert_eq!(standing(&reopened), Standing::Unfinished);
+        assert_eq!(standing(&reopened), Standing::Running);
         assert!(
             reopened
                 .state
