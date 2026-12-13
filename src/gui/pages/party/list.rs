@@ -84,7 +84,7 @@ pub(super) fn list(
     // One member is open: a member made by hand, else a linked member's sheet.
     let hand_selected = party.by_hand.selected;
     let unsaved = party.by_hand.unsaved();
-    let selected = party.selected_sheet();
+    let selected = party.selected_sheet().filter(|_| !reader.inventory.open());
     let mut rows = Vec::new();
     for member in &reader.members {
         let record = reader.sheet(&member.id);
@@ -158,36 +158,62 @@ pub(super) fn list(
         };
         rows.push(data);
     }
+    let shared = root.app.settings.campaign_session().1.is_some() && reader.local_scope().is_some();
+    let count = rows.len() + usize::from(shared);
+    let inventory = reader.inventory.open();
+    let summary = reader.inventory.count().map_or_else(
+        || "D&D Beyond".to_owned(),
+        |n| {
+            let bags = reader.inventory.containers();
+            let stacks = n - bags;
+            let summary = if stacks == 1 {
+                "1 stack".into()
+            } else {
+                format!("{stacks} stacks")
+            };
+            match bags {
+                0 => summary,
+                1 => format!("{summary} · 1 container"),
+                _ => format!("{summary} · {bags} containers"),
+            }
+        },
+    );
     let open = rows
         .iter()
         .find(|data| data.selected)
-        .map(|data| data.id.clone());
+        .map(|data| data.id.clone())
+        .or_else(|| inventory.then(|| "inventory".to_owned()));
     // A party is small (exempt from the scale rules): its index is built with its rows.
     let index = std::rc::Rc::new(kit::RowIndex::new(
         rows.iter()
-            .map(|data| Some(SharedString::from(data.id.clone()))),
+            .map(|data| Some(SharedString::from(data.id.clone())))
+            .chain(shared.then_some(Some("inventory".into()))),
     ));
     let opened = index.clone();
     let rows = std::rc::Rc::new(rows);
     // The list's place in the window, by the row at its top (`kit::ListPlaces`).
     let place = kit::PlaceKey::new("party_members_list", root.app.campaigns.active_id());
     let placed = index.clone();
-    root.pages.lists.keep(
-        &place,
-        root.pages.party.members.scroll(),
-        rows.len(),
-        |at| placed.id(at).map(|id| kit::RowKey::of(&id.to_string())),
-    );
+    root.pages
+        .lists
+        .keep(&place, root.pages.party.members.scroll(), count, |at| {
+            placed.id(at).map(|id| kit::RowKey::of(&id.to_string()))
+        });
     // The members as a key list (`kit::Keys`): Up and Down move, Enter opens the sheet. A
     // member made by hand has Delete, by its key and its row's menu (`commands`); a linked
     // member has no row command, so its row opens no menu.
     let keys = kit::Keys::new(
-        rows.len(),
+        count,
         8,
         |root: &mut SplatRoot| &mut root.pages.party.members,
         move |root: &mut SplatRoot, row, _, cx| {
             if let Some(id) = opened.id(row) {
-                super::open_member(root, id.to_string(), cx);
+                if id.as_ref() == "inventory" {
+                    super::inventory::open(root);
+                    cx.notify();
+                } else {
+                    super::open_member(root, id.to_string(), cx);
+                }
             }
         },
     )
@@ -201,6 +227,34 @@ pub(super) fn list(
         cx.processor(move |_root, range: std::ops::Range<usize>, _, cx| {
             range
                 .filter_map(|at| {
+                    if at == rows.len() && shared {
+                        let keys = row_keys.clone();
+                        return Some(
+                            Row::new("party-shared", "Party inventory")
+                                .height(if wide {
+                                    MEMBER_ROW
+                                } else {
+                                    MEMBER_ROW + px(16.0)
+                                })
+                                .listed(keys.listed())
+                                .selected(inventory)
+                                .on_click(cx.listener(move |root, _, window, cx| {
+                                    keys.act(root, at, window, cx)
+                                }))
+                                .child(
+                                    kit::h_flex()
+                                        .w(ROW_PORTRAIT)
+                                        .justify_center()
+                                        .child(kit::icon(icons::LOOT, Type::Heading, c.muted)),
+                                )
+                                .child(kit::text(Type::Name, c.text, "Party inventory").flex_none())
+                                .child(
+                                    kit::text::one_line(Type::Small, c.muted, summary.clone())
+                                        .min_w_0(),
+                                )
+                                .into_any_element(),
+                        );
+                    }
                     let data = rows.get(at)?.clone();
                     Some(row(data, wide, (&row_keys, at), cx))
                 })

@@ -39,6 +39,51 @@ connect for the current app session. Splat tells you if it could not save the co
 **Disconnect** removes local credentials and leaves your browser sign-in active.
 If keyring removal fails, retry from the error.
 
+## Change the party inventory
+
+Connect to D&D Beyond and open a linked campaign. In **Party**, choose **Party inventory**
+below the characters. The list follows changes while it is open. **Refresh party** checks
+again. Splat keeps this list in memory until you disconnect or change campaigns.
+
+To change the shared items, you need permission to edit at least one character in the
+campaign. You can leave combat sync off.
+
+Loose items come first. Each container has its own heading and a stack count. Containers
+with the same name have a number from D&D Beyond. Use that number to tell them apart.
+Use the arrow beside a container to hide or show its contents. You can also select the
+row and press Shift+F10 for the same choices. Searches include hidden items.
+In a wide pane, large groups fill the left column first and then the right.
+
+- **Find an item.** Above eight stacks, filter by item or container name. Enter a bag’s
+  name to see its contents. When you find an item by name, the row shows its location.
+- **Add an item.** Choose **Add item** and search the D&D Beyond catalogue. The count
+  beside a result includes copies in containers. Select a result. Use **Put in** to choose
+  a shared container if one is available. The default is **Loose items**.
+  To add several items to one container, point to its heading and choose **+**.
+  With the keyboard, select the container and press Shift+F10, then choose **Add item**
+  for that container. It stays the default until you leave the catalogue.
+  To add a container or pack, use **Add item** at the top of the inventory.
+  Containers and packs always go in **Loose items**.
+  Set the quantity, then check the count on
+  **Add**. For bundles, this count includes all the items in the bundles.
+  Search again to add another item. **Back to inventory** restores your previous filter.
+- **Change a count.** Point to a stack or select it with the arrow keys. Use **−** or **+**,
+  or type the new total. Check the location and choose **Set to** to update D&D Beyond.
+  A count of zero asks to remove the whole stack. **Cancel** leaves the stack unchanged.
+  Containers, custom items and items in use have no count controls.
+- **Remove items.** Choose a stack or press Delete on its row. Check the location and
+  quantity. Use **Whole stack** to select all copies, then confirm. Custom items can
+  only be removed as a whole stack. Select an unavailable item to see why you cannot remove it.
+- **Remove a container.** Empty it first. Move items you want to keep and any coins on
+  D&D Beyond. Removing an item in Splat deletes it from the shared inventory.
+- In either search field, use the arrow keys to choose a row and Enter to review it.
+  Escape cancels the question, leaves the catalogue or returns to the roster.
+
+These actions change D&D Beyond immediately after confirmation. Splat cannot undo them.
+If the reply is lost, check the quantity before trying again. Splat never resends a change
+on its own. Players may need to refresh an open D&D Beyond tab to see the change.
+Manage coins, move existing items and create custom items on D&D Beyond.
+
 ## Read or refresh character sheets
 
 1. Open **Party** and select a character.

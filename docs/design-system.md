@@ -6161,6 +6161,60 @@ the full names of passive scores and spell save DC in the row's accessible text.
 mark at the end of the name cell so the values stay aligned. In a mixed party, mark manual
 characters `Made by hand`.
 
+While connected to a linked campaign, the last row of the Party list opens **Party inventory**.
+Give it the loot icon in the portrait slot. Put the stack and container counts beside its name after the first read.
+When there are no members, offer it in the empty state. It uses the sheet pane and its narrow
+Back control. Leaving an edited character for the inventory uses the same guard as opening a sheet.
+Keep the member list visible when the pane fits. **Refresh party** reads the open inventory too.
+
+In that pane, **Add item** opens the campaign’s D&D Beyond catalogue. Use a searchable key list
+for the catalogue and the shared inventory. Show the inventory filter above eight rows.
+The pane title uses Title type. Put the search between the title and action where it fits.
+Below 500 px, let **Filter party inventory** take the title’s place beside **Add item**.
+Keep both lists within LIST_MEASURE. Show how many copies the party holds beside catalogue
+results. Add kind and rarity when space permits.
+
+Group stacks by mapping id. Use Name type for **Loose items** and the containers. Put the stack count
+beside each container name and a hairline after it. Leave S above the next group.
+Keep empty containers muted. Keep the arrow in its own column and indent item names one
+step inside the group. Put charges or a warning beside the name and the quantity at the right.
+Use Read rows (28 px) for stacks. Reserve the selection fill for
+the active row. Mark unavailable items with a warning icon and words. The arrow and
+row menu collapse or expand the contents. A search includes collapsed groups. Clearing
+the search restores them.
+Give containers with the same name distinct labels everywhere, including **Put in**, the
+confirmation and the result. A filter matches the container name as well as the item name.
+Show the location on filtered stacks so it remains visible when the heading is absent.
+
+From 760 px of pane width, use two columns for groups of at least 12 stacks in the unfiltered
+inventory. Read down the first column and then down the second. Align the counts in shorter
+groups with the first column. Keep headings and the filter results at full width.
+Use `KeyList::two_columns` with `Keys::measured`. The list scrolls by line, while the keyboard,
+selection and menus follow each stack by id, including when the splitter moves.
+
+Reserve a quiet **+** at the right edge of each eligible container. Show it on hover
+or keyboard selection. Name it **Add item to <container>** and offer the same action
+in the row menu. Show the destination in the catalogue. Use that default for each
+add until the DM leaves the catalogue. The main **Add item** starts in **Loose items**.
+
+Hovering or selecting an ordinary stack puts a Stepper in place of its quantity.
+Use `stepper::resting` with the same well width so the digits, item name and status
+stay in place. Keep the stack’s location or status visible. Ask for confirmation below the row and show both
+the original and proposed counts. At zero, ask to remove the whole stack. Cancel keeps
+the original count. Never send on blur.
+Custom items, containers and protected items have no stepper.
+
+A click on the name or Enter opens the confirmation dialog. Delete on a removable stack
+opens the same question. Cancel has initial focus. Show the count on the action and offer
+**Whole stack** for a partial removal. An occupied container opens details with a reason
+and Close. **Put in** offers **Loose items** and eligible containers for ordinary adds.
+Keep the catalogue search after a confirmed add and the inventory filter on return.
+If an add is uncertain, clear the filter and expand its destination for inspection.
+Escape cancels a question, leaves the catalogue or returns to the roster. A background read
+keeps the rows in place and the active stack follows its id.
+Keep the last action result in the Party footer until dismissal, the next inventory action,
+a change of campaign or a change of sign-in.
+
 The Party page's notices and results that come and go sit in the page's one footer, below the list and the
 sheet: the errors first (the party's read, a character's read beside its kept edits), then a replaced sheet's
 result, the local-edit notices with their actions, the storage warnings and the stopped-sync notice. So a notice

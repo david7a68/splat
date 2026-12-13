@@ -692,7 +692,7 @@ fn sections(host: Host, editor: &Editor, window: &Window, cx: &mut Context<Splat
             )
             .child(named_block(host, &editor.inventory, writable, window, cx))
             .child(kit::help(
-                "Party inventory and the coins in containers stay on D&D Beyond.",
+                "Open Party inventory on the Party page for shared items. Manage coins in containers on D&D Beyond.",
             )),
         );
     }

@@ -1946,3 +1946,466 @@ fn party_bar_more_takes_keyboard_focus() {
     assert_eq!(shell.page(), Page::Party);
     assert!(shell.shows_text("Oren Thistlewick"));
 }
+
+fn shared_inventory(shell: &mut Shell) {
+    shell.update_app(|app| app.settings.simulate(crate::settings::Account::Connected));
+    shell.click("Party");
+    shell.wait_until("a linked party", sheet_ready);
+    shell.update_app(|app| {
+        let mut names = vec![
+            "Chalk",
+            "Hempen rope",
+            "Lantern",
+            "Piton",
+            "Potion of Healing",
+            "Rations",
+            "Tinderbox",
+        ];
+        let scrolls = (1..=80)
+            .map(|n| format!("Spell scroll {n}"))
+            .collect::<Vec<_>>();
+        names.extend(scrolls.iter().map(String::as_str));
+        app.party.reader.inventory.simulate_containers(&names);
+    });
+    shell.click("Party inventory");
+    shell.settle();
+}
+
+#[test]
+fn shared_inventory_layout() {
+    for (name, adding) in [
+        ("party-inventory", false),
+        ("party-inventory-catalog", true),
+    ] {
+        let sizes = crate::gui::harness::layout(
+            name,
+            Seed::Campaign,
+            |shell| {
+                shared_inventory(shell);
+                if adding {
+                    shell.click("Add item");
+                }
+            },
+            |shell| {
+                let first = if adding {
+                    let back = shell.expect_unclipped("Back to inventory");
+                    let splitter = shell.expect_unclipped("Resize party members column");
+                    assert!(
+                        back.left() >= splitter.right(),
+                        "Back to inventory must clear the roster splitter"
+                    );
+                    shell.expect_unclipped("Search D&D Beyond items");
+                    "id:inventory-row-definition-2-1"
+                } else {
+                    shell.expect_unclipped("Add item");
+                    shell.expect_unclipped("Filter party inventory");
+                    let bag = shell.expect_unclipped("id:inventory-row-201");
+                    let first = shell.expect_unclipped("id:inventory-row-12");
+                    let second = shell.expect_unclipped("id:inventory-row-202");
+                    assert!(
+                        first.top() >= bag.bottom() && first.bottom() <= second.top(),
+                        "the lantern belongs under its backpack"
+                    );
+                    let heading = shell
+                        .text_bounds(|s| s == "Backpack #201")
+                        .expect("bag name");
+                    let item = shell.text_bounds(|s| s == "Lantern").expect("item name");
+                    assert!(
+                        item.left() >= heading.left() + crate::gui::theme::L,
+                        "the item name must sit one level inside its container"
+                    );
+                    shell.expect_unclipped("id:inventory-row-203");
+                    let two = shell.expect_unclipped("id:inventory-row-18");
+                    let three = shell.expect_unclipped("id:inventory-row-19");
+                    assert!(
+                        two.bottom() <= three.top(),
+                        "numbered scrolls in reading order"
+                    );
+                    let detail = shell.text_bounds(|s| s == "4 of 6 charges left").unwrap();
+                    let count = shell
+                        .texts()
+                        .into_iter()
+                        .find(|(s, b)| {
+                            s == "3" && b.top() >= first.top() && b.bottom() <= first.bottom()
+                        })
+                        .expect("Lantern quantity")
+                        .1;
+                    assert!(
+                        item.right() <= detail.left() && detail.right() < count.left(),
+                        "read name, charges and quantity in order"
+                    );
+                    assert!(
+                        detail.left() - item.left() < px(160.),
+                        "the charges belong beside the lantern even on a wide screen"
+                    );
+                    shell.pointer_batch(vec![pointer::hover(first.center())]);
+                    assert_eq!(shell.text_bounds(|s| s == "Lantern"), Some(item));
+                    assert_eq!(
+                        shell.text_bounds(|s| s == "4 of 6 charges left"),
+                        Some(detail)
+                    );
+                    let input = shell.expect_unclipped("Lantern count in Backpack #201");
+                    // The field target starts inside the border. Its words are S further in.
+                    assert_eq!(
+                        count.left(),
+                        input.left() + crate::gui::theme::S,
+                        "the number stays in place"
+                    );
+                    shell.pointer_batch(vec![pointer::hover(bag.center())]);
+                    shell.expect_unclipped("Add item to Backpack #201");
+                    assert_eq!(shell.text_bounds(|s| s == "Backpack #201"), Some(heading));
+                    assert_eq!(shell.text_bounds(|s| s == "Lantern"), Some(item));
+                    assert_eq!(shell.expect_unclipped("id:inventory-row-12"), first);
+                    "id:inventory-row-10"
+                };
+                (
+                    shell.whole_rows("inventory-row-"),
+                    shell.expect_unclipped(first).size.width,
+                )
+            },
+        );
+        assert!(
+            sizes.minimum.0 > 0
+                && sizes.narrow.0 > sizes.minimum.0
+                && sizes.compact.0 > sizes.minimum.0
+                && sizes.desktop.0 > sizes.compact.0
+                && sizes.tall.0 > sizes.desktop.0
+                && sizes.full_4k.0 >= sizes.tall.0,
+            "a taller inventory shows more complete rows: {sizes:?}"
+        );
+        assert!(
+            sizes.minimum.0 >= 15 && sizes.compact.0 >= 20,
+            "one line per item at narrow widths: {sizes:?}"
+        );
+        if !adding {
+            assert!(
+                sizes.desktop.0 >= 50 && sizes.tall.0 == 92,
+                "long containers use the extra width: {sizes:?}"
+            );
+        }
+        assert!(
+            sizes.desktop.1 > sizes.narrow.1
+                && sizes.desktop.1 > sizes.compact.1
+                && sizes.full_4k.1 >= sizes.tall.1,
+            "a wider inventory gives item details more room: {sizes:?}"
+        );
+    }
+    let mut shell = Shell::sized("party-columns", Seed::Campaign, 1920., 1080.);
+    shared_inventory(&mut shell);
+    let first = shell.expect_unclipped("id:inventory-row-17");
+    let next = shell.expect_unclipped("id:inventory-row-57");
+    assert!(first.right() < next.left() && first.top() == next.top());
+    let lantern = shell.expect_unclipped("id:inventory-row-12");
+    let mut quantity = |row: gpui::Bounds<gpui::Pixels>| {
+        shell
+            .texts()
+            .into_iter()
+            .find(|(s, b)| s == "3" && row.contains(&b.center()))
+            .expect("visible quantity")
+            .1
+            .left()
+    };
+    assert!(
+        (quantity(lantern) - quantity(first)).abs() <= px(1.),
+        "the counts in short groups align with the first column"
+    );
+    shell.pointer_batch(vec![pointer::hover(next.center())]);
+    shell.click("Increase Spell scroll 41 count in Scroll case");
+    shell.expect_unclipped("Set to 4");
+    shell.capture("party-inventory__columns__1920x1080");
+    shell.click("Cancel");
+    shell.press("end");
+    shell.expect_unclipped("Increase Spell scroll 80 count in Scroll case");
+    shell.press("delete");
+    assert!(shell.shows_text("Remove Spell scroll 80 from party inventory?"));
+
+    let mut shell = Shell::sized("party-resize", Seed::Campaign, 1600., 900.);
+    shared_inventory(&mut shell);
+    let drag = |shell: &mut Shell, by| {
+        let edge = shell
+            .expect_unclipped("Resize party members column")
+            .center();
+        shell.drag(edge, gpui::point(edge.x + px(by), edge.y));
+    };
+    drag(&mut shell, -180.);
+    let right = shell.expect_unclipped("id:inventory-row-57");
+    shell.pointer_batch(vec![pointer::hover(right.center())]);
+    shell.click("Increase Spell scroll 41 count in Scroll case");
+    shell.click("Cancel");
+    shell.press("end");
+    let end = shell.expect_unclipped("id:inventory-row-96");
+    drag(&mut shell, 260.);
+    let moved = shell.expect_unclipped("id:inventory-row-96");
+    assert!(moved.size.width > end.size.width, "two columns became one");
+}
+
+#[test]
+fn shared_inventory_changes() {
+    let mut shell = Shell::new("party-inventory-changes", Seed::Campaign);
+    shared_inventory(&mut shell);
+    shell.click("Collapse Scroll case");
+    shell.expect_no_target("id:inventory-row-17", "hide the scrolls");
+    shell.expect_unclipped("Expand Scroll case");
+    shell.capture("party-inventory__collapsed__1200x800");
+    shell.click("Filter party inventory");
+    shell.type_text("scroll 24");
+    shell.expect_unclipped("id:inventory-row-40");
+    shell.press("ctrl-a backspace");
+    shell.expect_unclipped("Expand Scroll case");
+    shell.click("Expand Scroll case");
+    shell.expect_unclipped("id:inventory-row-17");
+    shell.click("id:inventory-row-201");
+    assert!(shell.shows_text("Item details"));
+    shell.expect_no_target("id:inventory-send", "a filled bag cannot be removed");
+    shell.capture("party-inventory__filled-bag__1200x800");
+    shell.click("Close");
+    shell.type_in("Filter party inventory", "rope");
+    assert_eq!(
+        shell.read_app(|app| app.party.reader.inventory.visible()),
+        2
+    );
+    assert!(
+        shell.shows_text("Backpack #202") && shell.shows_text("Loose items"),
+        "both locations stay visible in search results"
+    );
+    shell.capture("party-inventory__filtered__1200x800");
+    let place = shell.text_bounds(|s| s == "Backpack #202").unwrap();
+    shell.press("down down");
+    assert_eq!(shell.text_bounds(|s| s == "Backpack #202"), Some(place));
+    shell.expect_unclipped("Increase Hempen rope count in Backpack #202");
+    assert!(
+        shell.shows_text("Backpack #202"),
+        "the hovered stack must keep its location"
+    );
+    shell.replace_in("Hempen rope count in Backpack #202", "0");
+    assert!(
+        shell.shows_text("Backpack #202"),
+        "name the bag before deleting"
+    );
+    shell.click("Cancel");
+    shell.click("Filter party inventory");
+    shell.press("ctrl-a");
+    shell.type_text("rope");
+    shell.click("Add item");
+    shell.type_in("Search D&D Beyond items", "rope");
+    shell.capture("party-inventory__catalog__1200x800");
+    shell.press("down enter");
+    shell.expect_unclipped("Add 1");
+    shell.capture("party-inventory__add__1200x800");
+    shell.press("escape");
+    shell.expect_no_target("Add 1", "Escape cancels the add");
+    shell.click("id:inventory-row-definition-2-2");
+    shell.click("Increase Quantity");
+    shell.click("Add 2");
+    shell.settle();
+    assert!(
+        shell.shows_text("Added 2 × Hempen rope."),
+        "the add was confirmed"
+    );
+    shell.expect_unclipped("Back to inventory");
+    shell.press("escape");
+    assert_eq!(
+        shell.read_app(|app| app.party.reader.inventory.query().to_owned()),
+        "rope",
+        "restore the inventory filter"
+    );
+    shell.click("Filter party inventory");
+    shell.press("down enter");
+    shell.expect_unclipped("Remove 1 of 5");
+    shell.capture("party-inventory__remove__1200x800");
+    shell.press("enter");
+    shell.expect_no_target("Remove 1 of 5", "Enter starts on Cancel");
+    shell.click("id:inventory-row-11");
+    shell.click("Remove 1 of 5");
+    shell.settle();
+    assert!(
+        shell.shows_text("Removed 1 × Hempen rope."),
+        "removed one copy"
+    );
+    assert_eq!(
+        shell.read_app(|app| app.party.reader.inventory.row(0).unwrap().limit()),
+        4
+    );
+    shell.click("Refresh party");
+    shell.settle();
+    assert_eq!(
+        shell.read_app(|app| app.party.reader.inventory.row(0).unwrap().limit()),
+        4
+    );
+    shell.click_through(&["id:inventory-row-11", "Whole stack", "Remove 4 of 4"]);
+    shell.settle();
+    assert!(
+        shell.shows_text("Removed 4 × Hempen rope."),
+        "the whole stack was removed"
+    );
+    assert_eq!(
+        shell.read_app(|app| app.party.reader.inventory.row(0).unwrap().limit()),
+        2,
+        "the copy inside the other bag survived"
+    );
+    shell.press("escape");
+    shell.expect_no_target("Add item", "Escape returns to the roster");
+    shell.update_app(|app| {
+        app.settings
+            .simulate(crate::settings::Account::NotConnected)
+    });
+    shell.settle();
+    assert!(
+        shell.read_app(|app| app.party.reader.inventory.count().is_none()),
+        "a sign-out clears the list"
+    );
+}
+
+#[test]
+fn shared_inventory_container_actions() {
+    let mut shell = Shell::sized("party-bags", Seed::Campaign, 960., 640.);
+    shared_inventory(&mut shell);
+    let hover = |shell: &mut Shell, id: &str| {
+        let at = shell.expect_unclipped(id).center();
+        shell.pointer_batch(vec![pointer::hover(at)]);
+    };
+    let destination = |shell: &mut Shell| {
+        shell.expect_unclipped("Put in");
+        shell.read_app(|app| {
+            let splat_party::inventory::Pane::Confirm(change) = app.party.reader.inventory.pane()
+            else {
+                panic!("expected an add question");
+            };
+            change.location().map(|bag| bag.id)
+        })
+    };
+    hover(&mut shell, "id:inventory-row-12");
+    shell.capture("party-inventory__item-hover__960x640");
+    hover(&mut shell, "id:inventory-row-203");
+    shell.expect_unclipped("Add item to Belt pouch");
+    hover(&mut shell, "id:inventory-row-201");
+    shell.capture("party-inventory__bag-hover__960x640");
+    shell.click("Add item to Backpack #201");
+    assert!(shell.shows_text("Adding to Backpack #201"));
+    shell.type_in("Search D&D Beyond items", "rope");
+    shell.press("down enter");
+    assert_eq!(destination(&mut shell), Some(201));
+    shell.press("escape");
+    shell.click("id:inventory-row-definition-2-2");
+    shell.capture("party-inventory__bag-add__960x640");
+    shell.click("Add 1");
+    shell.settle();
+    assert!(shell.shows_text("Added 1 × Hempen rope to Backpack #201."));
+    shell.click("id:inventory-row-definition-2-2");
+    assert_eq!(destination(&mut shell), Some(201), "repeat in the same bag");
+    shell.press("escape");
+    shell.click("Back to inventory");
+    shell.click("id:inventory-row-206");
+    shell.click("Remove item");
+    shell.settle();
+    shell.click("Dismiss inventory result");
+    let last = shell.whole_rows("inventory-row-") - 12;
+    let last_id = format!("id:inventory-row-{}", 16 + last);
+    hover(&mut shell, &last_id);
+    shell.click(&format!(
+        "Increase Spell scroll {last} count in Scroll case"
+    ));
+    shell.expect_unclipped("Set to 4");
+    shell.click("Cancel");
+    hover(&mut shell, "id:inventory-row-16");
+    shell.expect_no_target(
+        "Increase Tinderbox count in Backpack #202",
+        "the item is in use",
+    );
+    hover(&mut shell, "id:inventory-row-12");
+    shell.expect_unclipped("Increase Lantern count in Backpack #201");
+    shell.capture("party-inventory__hover__960x640");
+    shell.click("Increase Lantern count in Backpack #201");
+    shell.capture("party-inventory__adjust__960x640");
+    assert!(
+        shell.read_app(|app| app
+            .party
+            .reader
+            .inventory
+            .adjustment()
+            .is_some_and(|(i, n)| i.id == 12 && n == 4)),
+        "expected 4 on the Lantern, found {:?}",
+        shell.read_app(|app| format!("{:?}", app.party.reader.inventory.adjustment()))
+    );
+    shell.expect_unclipped("Set to 4");
+    shell.click("Set to 4");
+    shell.settle();
+    assert!(shell.shows_text("Set Lantern in Backpack #201 to 4."));
+    hover(&mut shell, "id:inventory-row-12");
+    shell.click("Decrease Lantern count in Backpack #201");
+    shell.click("Set to 3");
+    shell.settle();
+    assert!(shell.shows_text("Set Lantern in Backpack #201 to 3."));
+    hover(&mut shell, "id:inventory-row-12");
+    shell.replace_in("Lantern count in Backpack #201", "17");
+    shell.click("Set to 17");
+    shell.settle();
+    assert!(shell.shows_text("Set Lantern in Backpack #201 to 17."));
+    hover(&mut shell, "id:inventory-row-12");
+    shell.replace_in("Lantern count in Backpack #201", "0");
+    shell.expect_unclipped("Remove all 17");
+    shell.capture("party-inventory__zero__960x640");
+    shell.click("Cancel");
+    shell.expect_unclipped("id:inventory-row-12");
+    shell.click("Add item");
+    shell.type_in("Search D&D Beyond items", "rope");
+    shell.press("down enter");
+    assert_eq!(
+        destination(&mut shell),
+        None,
+        "the general Add starts in Loose items"
+    );
+    shell.click("Put in");
+    shell.capture("party-inventory__destination__960x640");
+    shell.click("Backpack #201");
+    shell.expect_unclipped("Add 1");
+    shell.click("Add 1");
+    shell.settle();
+    assert!(shell.shows_text("Added 1 × Hempen rope to Backpack #201."));
+    shell.click("Back to inventory");
+    shell.type_in("Filter party inventory", "Backpack #201");
+    assert_eq!(
+        shell.read_app(|app| app.party.reader.inventory.visible()),
+        5,
+        "a bag search includes its four stacks"
+    );
+    shell.capture("party-inventory__bag-search__960x640");
+    shell.click("id:inventory-row-206");
+    assert!(shell.shows_text("Backpack #201 · 1 in this stack"));
+    shell.click("Remove item");
+    shell.settle();
+    assert!(shell.shows_text("Removed 1 × Hempen rope from Backpack #201."));
+    shell.click("Filter party inventory");
+    shell.press("ctrl-a backspace");
+    shell.click("id:inventory-row-203");
+    shell.press("escape");
+    shell.press("delete");
+    shell.expect_unclipped("Remove item");
+    shell.click("Remove item");
+    shell.settle();
+    shell.expect_no_target("id:inventory-row-203", "the empty pouch was removed");
+    shell.right_click("id:inventory-row-201");
+    shell.capture("party-inventory__container-menu__960x640");
+    shell.press("escape");
+    shell.press("shift-f10 down enter");
+    assert!(shell.shows_text("Adding to Backpack #201"));
+    shell.click("Back to inventory");
+    shell.click("Filter party inventory");
+    shell.type_text("absent");
+    assert!(shell.shows_text("No items match this search."));
+    shell.click("Add item");
+    shell.type_in("Search D&D Beyond items", "backpack");
+    shell.press("down enter");
+    shell.expect_no_target("Put in", "containers cannot go inside another container");
+    shell.click("Add 1");
+    shell.settle();
+    shell.click("Back to inventory");
+    shell.click("Filter party inventory");
+    shell.press("ctrl-a backspace");
+    shell.expect_unclipped("id:inventory-row-206");
+    hover(&mut shell, "id:inventory-row-12");
+    shell.replace_in("Lantern count in Backpack #201", "0");
+    shell.click("Remove all 17");
+    shell.settle();
+    shell.expect_no_target("id:inventory-row-12", "a confirmed zero removes that stack");
+}
