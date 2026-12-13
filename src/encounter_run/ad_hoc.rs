@@ -2,7 +2,7 @@
 //! the table. It joins as a group of one kind does, so its initiative, numbered names, undo and
 //! saved state follow the same rules. A creature made up here lives only in this run.
 use super::view::BlankInitiative;
-use super::{Command, GroupMember, Phase, Run, RunGroup};
+use super::{Command, GroupMember, Run, RunGroup};
 use crate::design;
 use crate::design::memo::{Revised, Revision};
 use crate::matching::{LiteralIndex, creature_tier};
@@ -429,11 +429,6 @@ impl AdHoc {
 const NEEDS_HP: &str = "Type its HP. A creature made up here has no stat block.";
 
 impl Run {
-    /// An ended fight shows its summary, with no panel to add from.
-    pub fn takes_arrivals(&self) -> bool {
-        !matches!(self.state.phase, Phase::Ended { .. })
-    }
-
     /// The panel for what joins the fight, in place of whatever was open beside the list.
     pub fn show_arrivals(&mut self) {
         self.panel = super::Panel::Groups;
@@ -454,7 +449,7 @@ impl Run {
     /// FJ5 (iter-27-R), for Lookup's `Add to fight`: why `stat_block` cannot join this fight now,
     /// or None. The same reasons as Arrivals' Add, for a creature that has no typed values.
     pub fn add_to_fight_reason(&self, stat_block: &Entry) -> Option<String> {
-        if !self.takes_arrivals() {
+        if self.ended() {
             return Some("This encounter has ended. Undo the ending to continue.".to_owned());
         }
         let base = Base::of(stat_block, DEFAULT_SIDE);
@@ -584,7 +579,7 @@ impl Run {
             _ => format!("Add {short}"),
         };
         let ready = match (checked, total) {
-            _ if !self.takes_arrivals() => {
+            _ if self.ended() => {
                 Err("This encounter has ended. Undo the ending to continue.".into())
             }
             (Err(why), _) => Err(why),
@@ -680,7 +675,7 @@ impl Run {
     /// rest, by the one carry-over rule). Either way it is one step, Undo takes it back, and
     /// the fight's one rule (`unfit_for_combat`) refuses an arrival with no valid HP.
     pub fn member_joins(&mut self, id: uuid::Uuid, carry: Option<&super::Carry>) {
-        if !self.takes_arrivals() {
+        if self.ended() {
             self.error = Some("This encounter has ended. Undo the ending to continue.".into());
             return;
         }

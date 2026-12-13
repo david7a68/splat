@@ -4,10 +4,12 @@
 //! a roll and the average, as a run without the choice has. One choice covers the rows of one
 //! creature (`creature_rows`), and each row takes its value from its own stat block.
 use super::{Grouping, Participant, Run, State};
+use crate::encounter_settings::GroupingWords;
 use splat::content::overrides::Base;
 use splat::execution::dice::Dice;
 pub use splat_campaign::encounter_run::{HpBy, InitiativeBy, TAG_LIMIT};
 use splat_campaign::encounter_run::{Phase, roll_initiative};
+use std::collections::BTreeMap;
 
 /// The rows of the creature of the row at `index`: every NPC row of the run with its stat
 /// block (`definition.id`), whatever group or arrival brought it. The menu's words, its
@@ -26,17 +28,88 @@ pub fn creature_rows(state: &State, index: usize) -> Vec<usize> {
         .collect()
 }
 
-/// These rows in their blocks: the rows that roll as one (`Grouping::Identical`), in order.
-fn blocks(state: &State, rows: &[usize]) -> Vec<Vec<usize>> {
-    let mut blocks: Vec<(String, Vec<usize>)> = Vec::new();
+/// Preserve first appearance so the same dice go to the same rows.
+fn blocks(state: &State, rows: &[usize], grouping: Grouping) -> Vec<Vec<usize>> {
+    let mut blocks = Vec::new();
+    let mut positions = BTreeMap::new();
     for &i in rows {
-        let key = Run::roll_key(&state.participants[i], Grouping::Identical);
-        match blocks.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, block)) => block.push(i),
-            None => blocks.push((key, vec![i])),
+        let key = Run::roll_key(&state.participants[i], grouping);
+        let at = *positions.entry(key).or_insert_with(|| {
+            blocks.push(Vec::new());
+            blocks.len() - 1
+        });
+        blocks[at].push(i);
+    }
+    blocks
+}
+
+/// Each shared initiative belongs to the first participant in the block.
+/// The whole block receives the same total and the same roll identity.
+pub(super) fn share_total(
+    participants: &mut [Participant],
+    rows: impl Iterator<Item = usize>,
+    total: i64,
+) {
+    let mut key = None;
+    for i in rows {
+        let p = &mut participants[i];
+        let leader = key.get_or_insert_with(|| p.key.clone());
+        p.initiative = Some(total);
+        p.shared_roll = Some(leader.clone());
+    }
+}
+
+/// Each block rolls once, using its first member's bonus and mode.
+fn roll_block(state: &mut State, rows: &[usize]) -> Result<(i64, i64, i64), String> {
+    let leader = &state.participants[rows[0]];
+    let bonus = leader
+        .initiative_bonus
+        .ok_or_else(|| format!("Set an initiative bonus for {}.", leader.name))?;
+    let (die, total) = roll_initiative(&mut state.random, bonus, leader.initiative_mode)?;
+    share_total(&mut state.participants, rows.iter().copied(), total);
+    Ok((die, bonus, total))
+}
+
+/// The grouping is for this roll only. The campaign setting is outside the combat state.
+pub(super) fn roll_npcs(state: &mut State, grouping: Grouping) -> Result<String, String> {
+    if state.phase != Phase::Setup {
+        return Err("Initiative is fixed during combat.".into());
+    }
+    let mut rolled = Vec::new();
+    let mut scored: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (i, p) in state.participants.iter().enumerate().filter(|(_, p)| p.npc) {
+        match p.initiative_by {
+            InitiativeBy::Score => scored
+                .entry(Run::roll_key(p, Grouping::Identical))
+                .or_default()
+                .push(i),
+            InitiativeBy::Roll => rolled.push(i),
         }
     }
-    blocks.into_iter().map(|(_, block)| block).collect()
+    if rolled.is_empty() && scored.is_empty() {
+        return Err("No NPCs are marked for initiative.".into());
+    }
+    let mut results = Vec::new();
+    for rows in scored.values() {
+        results.push(take_scores(state, rows)?);
+    }
+    for rows in blocks(state, &rolled, grouping) {
+        let (die, bonus, total) = roll_block(state, &rows)?;
+        let names: Vec<_> = rows
+            .iter()
+            .map(|&i| state.participants[i].shown_name())
+            .collect();
+        results.push(format!(
+            "{}: {die} {} = {total}",
+            names.join(", "),
+            crate::design::signed(bonus)
+        ));
+    }
+    Ok(format!(
+        "NPC initiative — {}. {}",
+        grouping.label(),
+        results.join("; ")
+    ))
 }
 
 /// The initiative score of a row: 10 + its bonus.
@@ -91,22 +164,17 @@ fn first_refusal(
 
 /// Set these rows to their own score, each block as one: the result's words for the log. Every
 /// row is checked before any changes.
-pub fn take_scores(state: &mut State, rows: &[usize]) -> Result<String, String> {
+fn take_scores(state: &mut State, rows: &[usize]) -> Result<String, String> {
     first_refusal(state, rows, initiative_refusal)?;
     let mut parts = Vec::new();
-    for block in blocks(state, rows) {
+    for block in blocks(state, rows, Grouping::Identical) {
         let leader = block[0];
         let total = score(
             state.participants[leader]
                 .initiative_bonus
                 .unwrap_or_default(),
         );
-        let key = state.participants[leader].key.clone();
-        for i in &block {
-            let p = &mut state.participants[*i];
-            p.initiative = Some(total);
-            p.shared_roll = Some(key.clone());
-        }
+        share_total(&mut state.participants, block.iter().copied(), total);
         parts.push(format!("{}: score {total}", names(state, &block)));
     }
     Ok(parts.join("; "))
@@ -126,16 +194,8 @@ pub fn initiative_by(state: &mut State, index: usize, by: InitiativeBy) -> Resul
         InitiativeBy::Roll => {
             first_refusal(state, &rows, initiative_refusal)?;
             let mut parts = Vec::new();
-            for block in blocks(state, &rows) {
-                let leader = &state.participants[block[0]];
-                let bonus = leader.initiative_bonus.unwrap_or_default();
-                let (mode, key) = (leader.initiative_mode, leader.key.clone());
-                let (die, total) = roll_initiative(&mut state.random, bonus, mode)?;
-                for i in &block {
-                    let p = &mut state.participants[*i];
-                    p.initiative = Some(total);
-                    p.shared_roll = Some(key.clone());
-                }
+            for block in blocks(state, &rows, Grouping::Identical) {
+                let (die, bonus, total) = roll_block(state, &block)?;
                 parts.push(format!(
                     "{}: {die} {} = {total}",
                     names(state, &block),

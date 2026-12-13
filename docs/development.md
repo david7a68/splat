@@ -71,6 +71,32 @@ change. These already sort: `content::contracts::fingerprint`, D&D Beyond snapsh
 (`character::Source`), D&D Beyond pins (`character::pin`), importer notes (`rules::written`), campaign
 package keys, coverage metadata, combat sync writes and `execution-proof` output.
 
+### Initiative proofs
+
+The [Proofs workflow](../.github/workflows/proofs.yml) runs [Kani](https://model-checking.github.io/kani/)
+on pull requests and on pushes to `main`. With Cargo and rustup available, install the same
+version once and run the proofs from the repository root.
+
+```sh
+cargo install --locked kani-verifier --version 0.68.0
+kani setup
+kani proofs/initiative.rs --output-format terse
+```
+
+[The harnesses](../proofs/initiative.rs) import the [turn rules](../crates/campaign/src/encounter_run/turns.rs)
+directly. They need no desktop dependencies. They check a correction and a turn advance for
+every order of three participants, every cursor, both tie rules, missing or signed 64-bit
+totals, every attendance pattern and every round number. A single step may start with a
+pending move, so a second correction must respect that move.
+
+The arrival proof adds three participants to three in roster order. Only the current
+actor can have a pending move. It checks that every row is still present once, that
+the actor keeps the turn and that new rows take their places in stable order.
+These bounds apply to the proofs only. Keep Kani's loop unwinding checks enabled.
+
+Run the encounter tests too. They cover larger rosters, the commands that set the totals,
+the notices, effects, saving and Undo.
+
 ### Red runs
 
 A red run proves a new or changed check can fail: a mutation breaks the code it checks, and the

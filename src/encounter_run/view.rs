@@ -1605,11 +1605,7 @@ impl Run {
     /// By side, a creature joins its side's initiative with no roll, when the side has one.
     pub fn joins_side(&self, side: &str) -> bool {
         self.initiative.grouping == Grouping::BySide
-            && self
-                .state
-                .participants
-                .iter()
-                .any(|p| p.npc && p.side == side && p.initiative.is_some())
+            && Self::side_initiative(&self.state, side).is_some()
     }
 
     /// The newest round this group joined in (0 for setup), from one scan of the participants
@@ -1943,52 +1939,40 @@ impl Run {
     // ---- Setup ------------------------------------------------------------------
 
     /// How many the DM must order, when Notes hide the panel that says so.
-    /// `setup_tied` for every row in one pass: a row is tied when another row has its total
-    /// and does not share its roll. Counted by total and by total with shared roll, so a frame
-    /// grows with the roster, not with its square.
     pub fn tied_count(&self) -> usize {
+        self.tied_in(0..self.state.participants.len())
+    }
+
+    /// Count only the requested rows, but find their ties against the whole roster.
+    /// Everyone on a total is tied as soon as it has two independent rolls.
+    fn tied_in(&self, rows: impl Iterator<Item = usize>) -> usize {
         if self.initiative.roster_ties {
             return 0;
         }
-        let mut totals = std::collections::HashMap::<i64, usize>::new();
-        let mut shared = std::collections::HashMap::<(i64, &str), usize>::new();
+        enum Rolls<'a> {
+            One(Option<&'a str>),
+            Tied,
+        }
+        let mut totals = std::collections::HashMap::new();
         for p in &self.state.participants {
             if let Some(total) = p.initiative {
-                *totals.entry(total).or_default() += 1;
-                if let Some(roll) = &p.shared_roll {
-                    *shared.entry((total, roll.as_str())).or_default() += 1;
-                }
+                let roll = p.shared_roll.as_deref();
+                totals
+                    .entry(total)
+                    .and_modify(|rolls| {
+                        if !matches!(rolls, Rolls::One(Some(id)) if Some(*id) == roll) {
+                            *rolls = Rolls::Tied;
+                        }
+                    })
+                    .or_insert(Rolls::One(roll));
             }
         }
-        self.state
-            .participants
-            .iter()
-            .filter(|p| {
-                p.initiative.is_some_and(|total| {
-                    let same = p
-                        .shared_roll
-                        .as_deref()
-                        .map_or(1, |roll| shared[&(total, roll)]);
-                    totals[&total] > same
-                })
-            })
-            .count()
-    }
-
-    pub fn setup_tied(&self, index: usize) -> bool {
-        let p = &self.state.participants[index];
-        !self.initiative.roster_ties
-            && p.initiative.is_some()
-            && self
-                .state
-                .participants
-                .iter()
-                .enumerate()
-                .any(|(other, q)| {
-                    index != other
-                        && p.initiative == q.initiative
-                        && !self.shared_initiative(index, other)
-                })
+        rows.filter(|&i| {
+            self.state.participants[i]
+                .initiative
+                .is_some_and(|total| matches!(totals[&total], Rolls::Tied))
+        })
+        .count()
     }
 
     pub fn setup_hidden_attention(&self, rows: &[usize]) -> String {
@@ -1999,7 +1983,7 @@ impl Run {
                     && self.state.participants[i].initiative.is_none()
             })
             .count();
-        let tied = rows.iter().filter(|&&i| self.setup_tied(i)).count();
+        let tied = self.tied_in(rows.iter().copied());
         let mut words = String::new();
         if missing > 0 {
             words.push_str(&format!(
@@ -2011,12 +1995,6 @@ impl Run {
             words.push_str(&format!(", {}", design::count(tied, "tied", "tied")));
         }
         words
-    }
-
-    pub fn shared_initiative(&self, a: usize, b: usize) -> bool {
-        let p = &self.state.participants[a];
-        let q = &self.state.participants[b];
-        p.shared_roll.is_some() && p.shared_roll == q.shared_roll
     }
 
     pub fn setup_tie_directions(&self, index: usize) -> Option<(usize, bool, bool)> {
@@ -3110,14 +3088,9 @@ mod tests {
         assert_eq!(run.tied_count(), 0);
         assert_eq!(run.setup_hidden_attention(&[0, 1, 2]), "");
         assert!(run.setup_tie_directions(1).is_some());
-        // The third keeps the total with a roll of its own: it ties with the other two. The
-        // one pass (`tied_count`) says what each row's own check (`setup_tied`) says.
+        // An independent roll outside the hidden rows ties both of them.
         run.state.participants[2].shared_roll = None;
-        let each = (0..run.state.participants.len())
-            .filter(|&index| run.setup_tied(index))
-            .count();
-        assert_eq!(each, 3);
-        assert_eq!(run.tied_count(), each);
+        assert_eq!(run.setup_hidden_attention(&[0, 1]), ", 2 tied");
     }
 
     #[test]
