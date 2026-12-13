@@ -78,7 +78,7 @@ pub(crate) fn result_message(
         .line_start()
         .density(Density::Read);
     let message = kit::Message::new(line.tone, line.words.clone());
-    let locked = undo.locked.clone();
+    let locked = undo.lock.reason().map(str::to_owned);
     let press = cx.listener(move |root, _: &(), _, cx| {
         if let Some(ticket) = line.press_undo().and_then(|press| press.ticket) {
             root.app.timeline.undo_checks(ticket);
@@ -397,7 +397,7 @@ fn result(
     let mut words = kit::v_flex()
         .flex_1()
         .min_w_0()
-        .pt(px(4.0))
+        .pt(crate::gui::theme::XS)
         .child(kit::body_text(crate::sessions::plain_links(&check.words)));
     for (name, in_plan) in logic::offers(check, view) {
         if in_plan {

@@ -16,7 +16,7 @@ pub(crate) struct Gallery {
     pub remember: bool,
     pub sync: bool,
     pub tab: usize,
-    pub kind: Option<usize>,
+    pub kind: Option<&'static str>,
     pub dialog: bool,
     pub pressed: Vec<&'static str>,
     /// The picker's rows (`Fights`): how many (40 when `None`), the one a sync removed, and
@@ -246,9 +246,9 @@ pub(crate) fn render(
                     gallery.kind,
                 )
                 .placeholder("Choose a kind")
-                .on_select(kit::on_edit(cx, |root, index: &usize| {
+                .on_select(kit::on_edit(cx, |root, kind: &&str| {
                     if let Some(gallery) = &mut root.gallery {
-                        gallery.kind = Some(*index);
+                        gallery.kind = Some(*kind);
                     }
                 })),
             )),
@@ -532,7 +532,8 @@ pub(crate) fn render(
                             cx.notify();
                         });
                     }
-                }),
+                })
+                .present(window, cx),
         );
     }
     kit::scroll_column("g-scroll", page).into_any_element()

@@ -100,7 +100,7 @@ pub(super) fn render(
         }
         // The result's refresh, after the dialog draws.
         follow(root);
-        return frame.into_any_element();
+        return frame.present(window, cx);
     }
     frame = frame.child(kit::body_text("This makes a separate copy you can change."));
     // What the copy does to links, before the DM saves: one that keeps the name makes a link by
@@ -126,10 +126,7 @@ pub(super) fn render(
             error.to_owned(),
         ));
     }
-    let chosen = destinations
-        .iter()
-        .position(|(campaign, id, ..)| Some((*campaign, *id)) == dialog.destination());
-    let choices: Vec<_> = destinations.iter().map(|(c, id, ..)| (*c, *id)).collect();
+    let destination = dialog.selected(&destinations);
     frame = frame.child(kit::field(
         "Destination",
         None,
@@ -137,14 +134,12 @@ pub(super) fn render(
         kit::Dropdown::keyed(
             "copy-destination",
             "Destination",
-            destinations
-                .iter()
-                .map(|d| (format!("{:?}/{:?}", d.0, d.1), d.2.clone())),
-            chosen,
+            destinations.iter().map(|d| (d.key(), d.words())),
+            dialog.destination(),
         )
-        .on_select(kit::on_edit(cx, move |root, at: &usize| {
+        .on_select(kit::on_edit(cx, |root, key: &(bool, uuid::Uuid)| {
             if let Some(dialog) = &mut root.app.copy_dialog {
-                dialog.set_destination(choices.get(*at).copied());
+                dialog.set_destination(Some(*key));
             }
         })),
     ));
@@ -163,7 +158,6 @@ pub(super) fn render(
                 }
             })),
     ));
-    let destination = chosen.map(|at| &destinations[at]);
     if let Some(destination) = destination {
         frame = frame.child(kit::field(
             "Folder",
@@ -173,7 +167,7 @@ pub(super) fn render(
             None,
             folder,
         ));
-        if !destination.0 && campaigns.active_campaign().is_some() {
+        if !destination.is_campaign() && campaigns.active_campaign().is_some() {
             frame = frame.child(
                 kit::v_flex()
                     .gap(XS)
@@ -199,12 +193,9 @@ pub(super) fn render(
         if let Some(reason) = blocked {
             frame = frame.child(kit::secondary_text(reason));
         }
-        return frame.action(cancel).into_any_element();
+        return frame.action(cancel).present(window, cx);
     };
-    let name = destination
-        .map(|d| d.2.split_once(" · ").map_or(d.2.as_str(), |(_, name)| name))
-        .unwrap_or_default()
-        .to_owned();
+    let name = destination.map_or("", |d| d.label.as_str());
     frame = frame.child(kit::rule()).child(
         div()
             .id("copy-path")
@@ -294,7 +285,7 @@ pub(super) fn render(
         }
         follow(root);
     }));
-    frame.action(cancel).action(create).into_any_element()
+    frame.action(cancel).action(create).present(window, cx)
 }
 
 /// What the dialog asked of the app (a refresh after a copy) after it draws.
@@ -314,11 +305,7 @@ fn folder_combo(
     let Some(dialog) = &root.app.copy_dialog else {
         return div().into_any_element();
     };
-    let Some(at) = destinations
-        .iter()
-        .find(|(campaign, id, ..)| Some((*campaign, *id)) == dialog.destination())
-        .map(|destination| destination.3.clone())
-    else {
+    let Some(at) = dialog.selected(destinations).map(|d| d.path.clone()) else {
         return div().into_any_element();
     };
     let folder = dialog.folder().to_owned();

@@ -965,6 +965,7 @@ pub(super) fn close(root: &mut SplatRoot, window: &Window, cx: &mut Context<Spla
 /// `Rename` of a grid: a small dialog with its name, while the mode holds it.
 pub(super) fn rename_dialog(
     root: &mut SplatRoot,
+    window: &gpui::Window,
     cx: &mut Context<SplatRoot>,
 ) -> Option<AnyElement> {
     let Some(Form::Rename(open)) = root.pages.screen.mode.last().form() else {
@@ -1012,6 +1013,6 @@ pub(super) fn rename_dialog(
             .on_escape(move |window, cx| {
                 let _ = entity.update(cx, |root, cx| close(root, window, cx));
             })
-            .into_any_element(),
+            .present(window, cx),
     )
 }

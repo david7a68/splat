@@ -605,16 +605,13 @@ fn issues(
 /// The package list's column (236 px at first, 180 to 420 px): the DM drags its edge, and the width
 /// is kept with the other columns' (`kit::edge`), here and after a restart; Home on its splitter
 /// gives the natural width back.
-pub(super) const MODULES_COLUMN: &str = "campaign_modules";
-
 fn modules_column() -> kit::EdgeColumn {
     kit::EdgeColumn::new(
-        MODULES_COLUMN,
+        kit::edge::PACKAGES,
         kit::edge::Side::Left,
         px(236.0),
         px(180.0)..=px(420.0),
     )
-    .name(kit::edge::column_words(MODULES_COLUMN))
 }
 
 fn lists(

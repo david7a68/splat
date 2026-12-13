@@ -168,7 +168,8 @@ pub(crate) fn render_account(
 ) -> AnyElement {
     let blocked = root.app.blocked_switch();
     let (_, session) = root.app.settings.campaign_session();
-    let dialog = archives::dialog(root, cx).or_else(|| campaign_list::remove_dialog(root, cx));
+    let dialog = archives::dialog(root, window, cx)
+        .or_else(|| campaign_list::remove_dialog(root, window, cx));
     let wide = root.page_width(window, cx) >= (READER_MEASURE + SCROLL_BAR_WIDTH) * 2.0 + XL;
     let has_run = root.app.encounters.has_run();
     let list = campaign_list::list(root, session, blocked, !wide, window, cx);

@@ -2531,28 +2531,23 @@ const FIELD_CHROME: f32 = 2.0 * 4.0 + 2.0 + 2.0 * 10.0 + 4.0;
 /// The made-up creature's side.
 fn side_choice(run: &Run, cx: &mut Context<SplatRoot>) -> impl IntoElement {
     let sides = run.sides_to_join();
-    let chosen = sides.iter().position(|side| side == run.ad_hoc.side());
-    let words: Vec<SharedString> = sides
-        .iter()
-        .map(|side| crate::design::reader::human_label(side).into())
-        .collect();
     kit::h_flex()
         .gap(theme::XS)
         .child(kit::secondary_text("Side"))
         .child(
-            kit::Dropdown::new(
+            kit::Dropdown::keyed(
                 "run-creature-side",
                 "Side of the new creature",
-                words,
-                chosen,
+                kit::menu::side_options(sides),
+                Some(run.ad_hoc.side().to_owned()),
             )
             .width(px(110.0))
             .density(Density::Read)
-            .on_select(kit::on_edit(cx, move |root, at: &usize| {
+            .on_select(kit::on_edit(cx, move |root, side: &String| {
                 if let Some(run) = root.app.encounters.run_mut()
-                    && let Some(side) = run.sides_to_join().get(*at).cloned()
+                    && run.sides_to_join().contains(side)
                 {
-                    run.ad_hoc.side = Some(side);
+                    run.ad_hoc.side = Some(side.clone());
                 }
             })),
         )

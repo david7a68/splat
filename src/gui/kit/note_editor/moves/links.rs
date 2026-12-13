@@ -121,8 +121,12 @@ impl Command {
             Self::Image => "PNG, JPEG or WebP",
             Self::Table(Err(reason)) => reason,
             Self::Table(Ok(size)) => {
-                return format!("{} × {} · First row is the header", size.rows, size.columns)
-                    .into();
+                return format!(
+                    "{} × {} · First row is the header",
+                    size.rows(),
+                    size.columns()
+                )
+                .into();
             }
         }
         .into()
@@ -1641,15 +1645,15 @@ pub(super) fn layer(
                     .as_ref()
                     .is_some_and(|o| matches!(o.stage, Stage::Command(true)))
                 && let Some(Command::Table(Ok(size))) = table_command(&list.words(cx))
-                && size.rows <= 6
-                && size.columns <= 6
+                && size.rows() <= 6
+                && size.columns() <= 6
             {
                 let grid = crate::gui::kit::v_flex()
                     .gap(theme::HAIRLINE_WIDTH)
-                    .children((0..size.rows).map(|r| {
+                    .children((0..size.rows()).map(|r| {
                         crate::gui::kit::flex_row()
                             .gap(theme::HAIRLINE_WIDTH)
-                            .children((0..size.columns).map(|_| {
+                            .children((0..size.columns()).map(|_| {
                                 div().w(theme::M).h(S).bg(if r == 0 {
                                     c.accent
                                 } else {
@@ -1661,7 +1665,7 @@ pub(super) fn layer(
                     crate::gui::kit::text(
                         Type::Small,
                         c.muted,
-                        format!("{} rows × {} columns", size.rows, size.columns),
+                        format!("{} rows × {} columns", size.rows(), size.columns()),
                     ),
                 ));
             }
@@ -1870,10 +1874,7 @@ mod tests {
         for input in ["4x3", "4X3", "4×3", "table 4x3"] {
             assert_eq!(
                 commands(input, true),
-                [Command::Table(Ok(Size {
-                    rows: 4,
-                    columns: 3
-                }))]
+                [Command::Table(Ok(Size::checked(4, 3).unwrap()))]
             );
         }
         for input in ["4", "table 4x", "0x1", "1x0", "200x200"] {

@@ -360,23 +360,18 @@ pub(super) fn side_choice(
         .other_side
         .as_ref()
         .filter(|(owner, _)| owner == &id);
-    let chosen = if other.is_some() {
-        Some(named.len())
-    } else {
-        named.iter().position(|known| known == side)
-    };
-    let mut options: Vec<String> = named
-        .iter()
-        .map(|side| crate::design::reader::human_label(side))
-        .collect();
-    options.push("Other…".to_owned());
-    let (picked, pick, open_id) = (named.clone(), on_pick.clone(), id.clone());
+    let chosen = Some(other.is_none().then(|| side.to_owned()));
+    let options = kit::menu::side_options(named)
+        .map(|(side, words)| (Some(side), words))
+        .chain([(None, "Other…".to_owned())]);
+    let (pick, open_id) = (on_pick.clone(), id.clone());
     let mut row = kit::h_flex().gap(theme::S).child(
-        kit::Dropdown::new(ElementId::Name(id.clone().into()), name, options, chosen)
+        kit::Dropdown::keyed(ElementId::Name(id.clone().into()), name, options, chosen)
             .width(px(104.0))
             .density(theme::Density::Read)
-            .on_select(kit::on_edit(cx, move |root, at: &usize| {
-                match picked.get(*at) {
+            .on_select(kit::on_edit(
+                cx,
+                move |root, choice: &Option<String>| match choice {
                     Some(side) => {
                         root.pages.encounters.other_side = None;
                         pick(root, side);
@@ -385,8 +380,8 @@ pub(super) fn side_choice(
                         root.pages.encounters.other_side = Some((open_id.clone(), String::new()));
                         root.pages.encounters.other_focus.set(true);
                     }
-                }
-            })),
+                },
+            )),
     );
     if let Some((_, text)) = other {
         // A late blur must never accept another row's words.

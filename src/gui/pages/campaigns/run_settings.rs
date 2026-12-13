@@ -6,6 +6,7 @@ use crate::gui::{SplatRoot, icons};
 use gpui::{
     AnyElement, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div,
 };
+use splat_encounters_ui::encounter_settings::{Grouping, GroupingWords as _};
 
 /// `Roll NPC initiative`'s help (`INITIATIVE_HELP`).
 const INITIATIVE_HELP: &str = "Run setup starts with this choice. You can change it there for one roll. Groups that arrive later use it too.";
@@ -46,15 +47,15 @@ pub(super) fn render(
         "Roll NPC initiative",
         Some(INITIATIVE_HELP.into()),
         None,
-        Dropdown::new(
+        Dropdown::keyed(
             id("run_initiative"),
             "Roll NPC initiative",
-            form.groupings,
+            Grouping::ALL.map(|mode| (mode, mode.label())),
             Some(form.grouping),
         )
         .blocked(closed)
-        .on_select(crate::gui::kit::on_edit(cx, |root, at: &usize| {
-            root.app.encounters.set_grouping(*at);
+        .on_select(crate::gui::kit::on_edit(cx, |root, &mode| {
+            root.app.encounters.set_grouping(mode);
         })),
     ));
     let ties = form.roster_ties;
@@ -69,18 +70,18 @@ pub(super) fn render(
             root.app.encounters.set_roster_ties(!ties);
         })),
     );
-    if let Some((lines, chosen)) = form.inspiration {
+    if let Some(choices) = form.inspiration {
         initiative = initiative.child(kit::gap(L)).child(kit::field(
             "Inspiration rule",
             form.inspiration_unset.then(|| {
                 "This campaign’s packages have more than one inspiration rule. Runs offer inspiration once you choose one.".into()
             }),
             None,
-            Dropdown::new(id("run_inspiration"), "Inspiration rule", lines, chosen)
+            Dropdown::keyed(id("run_inspiration"), "Inspiration rule", choices.rules, choices.chosen)
                 .placeholder("Inspiration rule")
                 .blocked(closed)
-                .on_select(kit::on_edit(cx, |root, at: &usize| {
-                    root.app.encounters.set_inspiration(*at);
+                .on_select(kit::on_edit(cx, |root, choice: &uuid::Uuid| {
+                    root.app.encounters.set_inspiration(*choice);
                 })),
         ));
     }

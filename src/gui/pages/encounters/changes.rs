@@ -254,24 +254,20 @@ fn change_row(of: &ChangesOf, key: &str, row: &ChangeRowView, cx: &mut Context<S
         hows.push((ChangeHow::Set, "Set to"));
     }
     hows.push((ChangeHow::Add, "Add"));
-    let chosen = hows.iter().position(|(how, _)| *how == row.how);
-    let picked: Vec<ChangeHow> = hows.iter().map(|(how, _)| *how).collect();
     let how_of = of.clone();
     let mut line = kit::wrapping_row().gap(S).child(label(label_words)).child(
-        kit::Dropdown::new(
+        kit::Dropdown::keyed(
             ElementId::Name(format!("changes-how:{label_words}:{key}").into()),
             format!("{label_words}: how it changes"),
-            hows.iter().map(|(_, words)| *words).collect::<Vec<_>>(),
-            chosen,
+            hows,
+            Some(row.how),
         )
         .width(px(86.0))
         .density(Density::Read)
-        .on_select(kit::on_edit(cx, move |root, at: &usize| {
-            if let Some(how) = picked.get(*at) {
-                root.app
-                    .encounters
-                    .edit_changes(&how_of, ChangeEdit::How(label_words, *how));
-            }
+        .on_select(kit::on_edit(cx, move |root, how: &ChangeHow| {
+            root.app
+                .encounters
+                .edit_changes(&how_of, ChangeEdit::How(label_words, *how));
         })),
     );
     if row.how != ChangeHow::Same {

@@ -574,9 +574,13 @@ fn map(
     .into_any_element()
 }
 
-pub(crate) fn dialog(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+pub(crate) fn dialog(
+    root: &mut SplatRoot,
+    window: &gpui::Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     if root.pages.screen.grid_search.is_some() {
-        return super::grid_search::grid_dialog(root, cx);
+        return super::grid_search::grid_dialog(root, window, cx);
     }
     let p = root.pages.screen.placement.as_ref()?;
     if Some(p.grid.campaign) != root.app.campaigns.active_id() {
@@ -652,7 +656,7 @@ pub(crate) fn dialog(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> Optio
             .on_escape(move |window, cx| {
                 let _ = entity.update(cx, |root, cx| close(root, window, cx));
             })
-            .into_any_element(),
+            .present(window, cx),
     )
 }
 

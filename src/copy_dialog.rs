@@ -3,7 +3,6 @@ use crate::state_context::StateContext;
 use crate::{
     campaigns::Campaigns,
     content_workspace::{Catalogue, CopyPlan, CopySource, check_destination},
-    persistence::Campaign,
 };
 use std::{
     path::PathBuf,
@@ -158,63 +157,56 @@ impl CopyDialog {
         }
     }
 
-    /// Every place a copy can go: each package, then each campaign (is a campaign, id, words,
-    /// folder, the campaign).
+    /// The menu distinguishes equal names. The writer uses the registered name.
     pub fn destinations(campaigns: &Campaigns) -> Vec<Destination> {
         campaigns
-            .modules()
-            .iter()
-            .map(|m| {
-                (
-                    false,
-                    m.id,
-                    format!("Package · {}", m.name),
-                    m.path.clone(),
-                    None,
-                )
+            .labeled_packages()
+            .map(|(package, label)| Destination {
+                id: package.id,
+                package_name: Some(package.name.clone()),
+                path: package.path.clone(),
+                label,
             })
-            .chain(campaigns.all().iter().map(|c| {
-                (
-                    true,
-                    c.id,
-                    format!("Campaign · {}", c.name),
-                    c.path.clone(),
-                    Some(c.clone()),
-                )
-            }))
+            .chain(
+                campaigns
+                    .labeled_campaigns()
+                    .map(|(campaign, label)| Destination {
+                        id: campaign.id,
+                        package_name: None,
+                        path: campaign.path.clone(),
+                        label,
+                    }),
+            )
             .collect()
+    }
+
+    pub fn selected<'a>(&self, destinations: &'a [Destination]) -> Option<&'a Destination> {
+        destinations
+            .iter()
+            .find(|d| Some(d.key()) == self.destination)
     }
 
     /// The plan for the chosen destination, when none is made and nothing blocks it; why the
     /// copy waits, otherwise.
     pub fn prepare(&mut self, destinations: &[Destination]) -> Option<&'static str> {
-        let blocked = if self.catalogue.is_none() {
-            Some("Still checking content dependencies.")
-        } else if !destinations
-            .iter()
-            .any(|(campaign, id, ..)| self.destination == Some((*campaign, *id)))
-        {
-            Some("Choose a destination first.")
-        } else {
-            None
+        let Some(catalogue) = &self.catalogue else {
+            return Some("Still checking content dependencies.");
         };
-        if self.plan.is_none()
-            && blocked.is_none()
-            && let Some(destination) = destinations
-                .iter()
-                .find(|(c, id, ..)| Some((*c, *id)) == self.destination)
-        {
-            let result =
-                check_destination(&destination.3, destination.1, destination.0).and_then(|_| {
-                    CopyPlan::prepare(
-                        &self.source,
-                        &destination.3,
-                        destination.4.as_ref().map(|c| c.id),
-                        &self.name,
-                        &self.folder,
-                        self.catalogue.as_ref().unwrap(),
-                    )
-                });
+        let Some(destination) = self.selected(destinations) else {
+            self.plan = None;
+            return Some("Choose a destination first.");
+        };
+        if self.plan.is_none() {
+            let result = destination.check().and_then(|_| {
+                CopyPlan::prepare(
+                    &self.source,
+                    &destination.path,
+                    destination.is_campaign().then_some(destination.id),
+                    &self.name,
+                    &self.folder,
+                    catalogue,
+                )
+            });
             match result {
                 Ok(plan) => {
                     self.plan = Some(plan);
@@ -224,10 +216,10 @@ impl CopyDialog {
                     if error.contains("which is in this campaign only") {
                         match CopyPlan::prepare_sharing(
                             &self.source,
-                            &destination.3,
+                            &destination.path,
                             &self.name,
                             &self.folder,
-                            self.catalogue.as_ref().unwrap(),
+                            catalogue,
                         ) {
                             Ok(plan) => {
                                 self.plan = Some(plan);
@@ -241,7 +233,7 @@ impl CopyDialog {
                 }
             }
         }
-        blocked
+        None
     }
 
     /// Create copy (or Copy both): the plan is written, and the dialog says where.
@@ -251,27 +243,26 @@ impl CopyDialog {
         };
         let mut made_out = None;
         let not_used = self.not_used;
-        let result = destinations
-            .iter()
-            .find(|(c, id, ..)| Some((*c, *id)) == self.destination)
+        let selected = self.selected(destinations);
+        let result = selected
             .ok_or_else(|| "Destination is no longer registered.".to_owned())
             .and_then(|d| {
-                check_destination(&d.3, d.1, d.0)?;
-                if d.3 != plan.root {
+                d.check()?;
+                if d.path != plan.root {
                     return Err("Destination folder changed. Review the copy again.".into());
                 }
                 let files = plan.files()?;
                 let entry = plan.save()?;
                 // What the copy made, for its Undo in the Library: the notes, then the choice.
                 let mut made = crate::content_workspace::Made::notes(files);
-                if !d.0
+                if let Some(package_name) = &d.package_name
                     && !not_used
                     && let Some(campaign) = campaigns.active_campaign()
                 {
                     let chosen = crate::content_workspace::choose_in_campaign(
                         &campaign,
-                        d.1,
-                        d.2.strip_prefix("Package · ").unwrap_or(&d.2),
+                        d.id,
+                        package_name,
                         Some(entry.id),
                     );
                     match chosen {
@@ -286,13 +277,13 @@ impl CopyDialog {
                     }
                 }
                 made_out = Some((made, entry.name.clone()));
-                Ok(entry)
+                Ok(d.label.as_str())
             });
         if made_out.is_some() {
             self.made = made_out;
         }
         match result {
-            Ok(_) => {
+            Ok(destination_name) => {
                 // A creature copied to the active campaign can join the open draft now. A copy
                 // elsewhere is not one this draft can use.
                 let to_active = self.destination.is_some_and(|(is_campaign, id)| {
@@ -304,11 +295,6 @@ impl CopyDialog {
                     .filter(|entry| to_active && entry.kind == "creature")
                     .map(|entry| entry.id);
                 self.copied_entry = splat::content::Entry::parse(&plan.relative, &plan.text).ok();
-                let destination_name = destinations
-                    .iter()
-                    .find(|(c, id, ..)| Some((*c, *id)) == self.destination)
-                    .map(|d| d.2.split_once(" · ").map_or(d.2.as_str(), |(_, name)| name))
-                    .unwrap_or("the destination");
                 self.completed = Some(if plan.shared.is_empty() {
                     format!("Copied to {destination_name} as {}.", self.name.trim())
                 } else {
@@ -340,8 +326,36 @@ impl CopyDialog {
     }
 }
 
-/// A copy's destination: is a campaign, its id, its words, its folder, the campaign.
-pub type Destination = (bool, Uuid, String, PathBuf, Option<Campaign>);
+/// A campaign or a package that can receive a copy. The label is for display only.
+pub struct Destination {
+    id: Uuid,
+    package_name: Option<String>,
+    pub path: PathBuf,
+    pub label: String,
+}
+
+impl Destination {
+    pub fn is_campaign(&self) -> bool {
+        self.package_name.is_none()
+    }
+
+    pub fn key(&self) -> (bool, Uuid) {
+        (self.is_campaign(), self.id)
+    }
+
+    pub fn words(&self) -> String {
+        let kind = if self.is_campaign() {
+            "Campaign"
+        } else {
+            "Package"
+        };
+        format!("{kind} · {}", self.label)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        check_destination(&self.path, self.id, self.is_campaign())
+    }
+}
 
 /// The dialog as data, for the GPUI dialog (`gui::pages::library::copy`).
 impl CopyDialog {

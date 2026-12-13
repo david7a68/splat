@@ -360,18 +360,42 @@ pub struct BodyNotice {
     pub details: Option<String>,
 }
 
-/// What the disk change shows: its message and its choices.
+/// Capture the file and the exact conflict the DM saw, including its bytes.
+#[derive(Clone)]
 pub struct DiskView {
     pub tone: Tone,
     pub words: String,
-    /// The safe choice's words; None when the file cannot be read (Try again is the safe one).
-    pub keep: String,
-    pub lose: String,
-    /// The file cannot be read now: its system words.
-    pub details: Option<String>,
-    /// The file's text now, beside the draft; None when it has gone (the draft alone shows).
-    pub disk_text: Option<Arc<str>>,
-    pub unread: bool,
+    file: FileId,
+    change: DiskChange,
+}
+
+impl DiskView {
+    pub fn keep(&self) -> String {
+        match &self.change {
+            DiskChange::Unreadable(_) => "Try again".to_owned(),
+            DiskChange::Moved { path, .. } => format!("Save my draft to {path}"),
+            DiskChange::Changed(_) => "Overwrite with my draft".to_owned(),
+            DiskChange::Missing => "Save my draft again".to_owned(),
+        }
+    }
+
+    pub fn lose(&self) -> &'static str {
+        match self.change {
+            DiskChange::Missing => "Remove entry and lose draft",
+            _ => "Reload and lose my draft",
+        }
+    }
+
+    pub fn details(&self) -> Option<&String> {
+        self.change.fault().map(|fault| &fault.system)
+    }
+
+    pub fn disk_text(&self) -> Option<&Arc<str>> {
+        match &self.change {
+            DiskChange::Moved { text, .. } | DiskChange::Changed(text) => Some(text),
+            DiskChange::Missing | DiskChange::Unreadable(_) => None,
+        }
+    }
 }
 
 /// The entry the Library's reader shows: its id and its file, by owner and path. Two files that
@@ -1122,7 +1146,7 @@ impl Library {
 
     /// The scope drop-down's choices: each scope and its words, the chosen one, and where the
     /// second group starts.
-    pub fn scope_choices(&self, campaigns: &Campaigns) -> (Vec<(Scope, String)>, usize, usize) {
+    pub fn scope_choices(&self, campaigns: &Campaigns) -> (Vec<(Scope, String)>, Scope, usize) {
         let campaign = campaigns.active_id().is_some();
         let mut choices = Vec::new();
         if campaign {
@@ -1131,21 +1155,17 @@ impl Library {
         choices.push((Scope::All, "Everything".to_owned()));
         let group = choices.len();
         choices.push((Scope::Builtin, BUILTIN_NAME.to_owned()));
-        for module in campaigns.modules() {
-            choices.push((Scope::Package(module.id), module.name.clone()));
+        for (module, label) in campaigns.labeled_packages() {
+            choices.push((Scope::Package(module.id), label));
         }
         if campaign {
             choices.push((Scope::Campaign, "Campaign entries".to_owned()));
         }
-        let scope = if !campaign && matches!(self.scope, Scope::Uses | Scope::Campaign) {
-            Scope::All
-        } else {
-            self.scope
-        };
         let chosen = choices
             .iter()
-            .position(|(choice, _)| *choice == scope)
-            .unwrap_or(0);
+            .find(|(key, _)| *key == self.scope)
+            .unwrap_or(&choices[0])
+            .0;
         (choices, chosen, group)
     }
 
@@ -1286,8 +1306,8 @@ impl Library {
         campaigns: &Campaigns,
         kept: Option<(&Path, &str)>,
     ) -> Option<(PathBuf, Vec<String>)> {
-        let places = Self::new_places(campaigns);
-        let root = places.get(self.new_place_now(&places)?)?.root()?;
+        let owner = self.new_place_now(campaigns)?;
+        let root = owner.root()?;
         if kept.is_some_and(|(at, kind)| at == root && kind == self.new_entry.kind) {
             return None;
         }
@@ -2153,54 +2173,31 @@ impl Library {
         }
         // The disk change's placeholder.
         let disk = self.disk_change.as_ref().map(|change| {
-            let (text, keep, disk_text) = match change {
-                DiskChange::Unreadable(fault) => {
-                    let (tone, words) = fault_line(&LibraryFault::Unread(fault, true));
-                    return DiskView {
-                        tone,
-                        words,
-                        keep: "Try again".to_owned(),
-                        lose: "Reload and lose my draft".to_owned(),
-                        details: Some(fault.system.clone()),
-                        disk_text: None,
-                        unread: true,
-                    };
+            let sentence;
+            let fault = match change {
+                DiskChange::Unreadable(error) => LibraryFault::Unread(error, true),
+                DiskChange::Moved { .. } => LibraryFault::Warning(&MOVED_ON_DISK),
+                DiskChange::Changed(_) => {
+                    sentence = changed_on_disk(note.entry.as_ref().map_or("", |entry| &entry.name));
+                    LibraryFault::Warning(&sentence)
                 }
-                DiskChange::Moved { path, text } => (
-                    MOVED_ON_DISK,
-                    format!("Save my draft to {path}"),
-                    Some(text.clone()),
-                ),
-                DiskChange::Changed(text) => (
-                    changed_on_disk(note.entry.as_ref().map_or("", |entry| &entry.name)),
-                    "Overwrite with my draft".to_owned(),
-                    Some(text.clone()),
-                ),
                 DiskChange::Missing => {
                     let names = self.loaded.as_ref().unwrap().dependents(note);
-                    let words = if names.is_empty() {
+                    sentence = if names.is_empty() {
                         DELETED_ON_DISK
                     } else {
                         DELETED_ON_DISK
                             .then(crate::sentence!("{} needs this entry.", name_list(&names)))
                     };
-                    (words, "Save my draft again".to_owned(), None)
+                    LibraryFault::Warning(&sentence)
                 }
             };
-            let (tone, words) = fault_line(&LibraryFault::Warning(&text));
+            let (tone, words) = fault_line(&fault);
             DiskView {
                 tone,
                 words,
-                keep,
-                lose: if disk_text.is_none() {
-                    "Remove entry and lose draft"
-                } else {
-                    "Reload and lose my draft"
-                }
-                .to_owned(),
-                details: None,
-                disk_text,
-                unread: false,
+                file: (note.owner.key(), note.path.clone()),
+                change: change.clone(),
             }
         });
         // The footer (`editor_pane`'s typed footer, built the same way).
@@ -2624,27 +2621,50 @@ impl Library {
         }
     }
 
-    /// The disk change's safe choice: overwrite (or save again, or save at the moved path).
-    pub fn overwrite_with_draft(&mut self) {
+    /// A press on a previous file or a superseded conflict does nothing.
+    pub fn choose_disk(
+        &mut self,
+        shown: &DiskView,
+        choice: design::DraftChoice,
+        ctx: &StateContext,
+        campaigns: &Campaigns,
+    ) {
+        if self.disk_change.as_ref() != Some(&shown.change)
+            || !self
+                .open_note()
+                .is_some_and(|note| note.owner.key() == shown.file.0 && note.path == shown.file.1)
+        {
+            return;
+        }
+        match choice {
+            design::DraftChoice::Keep if matches!(shown.change, DiskChange::Unreadable(_)) => {
+                self.read_again(ctx, campaigns)
+            }
+            design::DraftChoice::Keep => self.overwrite_with_draft(),
+            design::DraftChoice::Discard => self.lose_draft(),
+        }
+    }
+
+    fn overwrite_with_draft(&mut self) {
         let Some(i) = self.selected() else {
             return;
         };
-        let mut file_gone = false;
-        if let Some(change) = self.disk_change.take() {
-            self.stale |= matches!(change, DiskChange::Moved { .. });
-            file_gone = matches!(change, DiskChange::Missing | DiskChange::Unreadable(_));
-            self.loaded.as_mut().unwrap().edit(i, |note| {
-                let text = match change {
-                    DiskChange::Moved { path, text } => {
-                        note.path = path;
-                        text
-                    }
-                    DiskChange::Changed(text) => text,
-                    DiskChange::Missing | DiskChange::Unreadable(_) => return,
-                };
-                note.text = crate::design::memo::Revised::new(text.into());
-            });
-        }
+        let Some(change) = self.disk_change.take() else {
+            return;
+        };
+        let file_gone = matches!(change, DiskChange::Missing);
+        self.stale |= matches!(change, DiskChange::Moved { .. });
+        self.loaded.as_mut().unwrap().edit(i, |note| {
+            let text = match change {
+                DiskChange::Moved { path, text } => {
+                    note.path = path;
+                    text
+                }
+                DiskChange::Changed(text) => text,
+                DiskChange::Missing | DiskChange::Unreadable(_) => return,
+            };
+            note.text = crate::design::memo::Revised::new(text.into());
+        });
         self.save_selected(file_gone);
     }
 
@@ -2815,14 +2835,13 @@ pub struct NewEntryView {
     pub name: String,
     pub kind: String,
     pub kinds: Vec<(String, String)>,
-    pub places: Vec<String>,
-    pub place: Option<usize>,
+    pub places: Vec<(OwnerKey, String)>,
+    pub place: Option<OwnerKey>,
     pub folder: String,
     /// The `Adds this entry to the campaign’s package choices` box, when it shows: ticked.
     pub use_box: Option<bool>,
-    pub blocked: Option<&'static str>,
-    /// The file Create entry will write: its folder, path and destination.
-    pub preview: Option<(PathBuf, String, String)>,
+    /// The reason Create waits or the file it will write.
+    pub creation: design::layout::Creation<(PathBuf, String, String)>,
     /// Folder suggestions for the folder field.
     pub root: Option<PathBuf>,
 }
@@ -2836,10 +2855,9 @@ pub struct PackageFormView {
     pub copy: Option<CopyView>,
     pub name: String,
     pub folder: String,
-    pub create_blocked: Option<String>,
+    pub creation: design::layout::Creation<String>,
     pub create_primary: bool,
     pub clear: bool,
-    pub preview: Option<String>,
     pub chosen: Option<bool>,
     pub registered: Vec<(Uuid, String, String)>,
     pub unregister_blocked: Option<String>,
@@ -2867,34 +2885,33 @@ pub struct UnregisterView {
 }
 
 impl Library {
-    /// The places a new entry can go: the campaign, then each package.
-    pub(super) fn new_places(campaigns: &Campaigns) -> Vec<Owner> {
-        let mut places: Vec<Owner> = campaigns
-            .modules()
-            .iter()
-            .cloned()
-            .map(Owner::Package)
-            .collect();
-        if let Some(campaign) = campaigns.active_campaign() {
-            places.insert(0, Owner::Campaign(campaign));
+    /// Resolve the stored key against the current registrations, including on
+    /// submit. A missing destination never falls back to the next package.
+    pub(super) fn new_place_now(&self, campaigns: &Campaigns) -> Option<Owner> {
+        let campaign = campaigns.active_campaign();
+        let packages = campaigns.modules();
+        let package = |id| {
+            packages
+                .iter()
+                .find(|m| m.id == id)
+                .cloned()
+                .map(Owner::Package)
+        };
+        match self.new_entry.destination {
+            Some(OwnerKey::Campaign(id)) => campaign.filter(|c| c.id == id).map(Owner::Campaign),
+            Some(OwnerKey::Package(id)) => package(id),
+            Some(OwnerKey::Builtin) => None,
+            None => {
+                if let Scope::Package(id) = self.scope
+                    && let Some(owner) = package(id)
+                {
+                    return Some(owner);
+                }
+                campaign
+                    .map(Owner::Campaign)
+                    .or_else(|| packages.first().cloned().map(Owner::Package))
+            }
         }
-        places
-    }
-
-    /// A missing destination must be chosen again. The same position can name a
-    /// different package after a restart or a change of registered folders.
-    pub(super) fn new_place_now(&self, places: &[Owner]) -> Option<usize> {
-        if let Some(key) = self.new_entry.destination {
-            return places.iter().position(|owner| owner.key() == key);
-        }
-        places
-            .iter()
-            .position(|owner| match self.scope {
-                Scope::Package(id) => owner.is_package(id),
-                Scope::Campaign => matches!(owner, Owner::Campaign(_)),
-                _ => false,
-            })
-            .or_else(|| (!places.is_empty()).then_some(0))
     }
 
     /// The New entry form, or None when it has nothing to offer.
@@ -2904,12 +2921,19 @@ impl Library {
             self.new_entry.folder = kind_folder(&self.new_entry.kind).into();
         }
         self.loaded.as_ref()?;
-        let places = Self::new_places(campaigns);
-        if places.is_empty() && !self.new_entry.changed() {
+        let destinations: Vec<_> = campaigns
+            .active_campaign()
+            .into_iter()
+            .map(|campaign| (OwnerKey::Campaign(campaign.id), "Campaign".to_owned()))
+            .chain(campaigns.labeled_packages().map(|(package, label)| {
+                (OwnerKey::Package(package.id), format!("Package · {label}"))
+            }))
+            .collect();
+        if destinations.is_empty() && !self.new_entry.changed() {
             return None;
         }
-        let place = self.new_place_now(&places);
-        let owner = place.map(|at| &places[at]);
+        let current = self.new_place_now(campaigns);
+        let owner = current.as_ref();
         let kinds = presentation::NEW_KINDS
             .iter()
             .map(|(kind, word, _)| ((*kind).to_owned(), (*word).to_owned()))
@@ -2929,24 +2953,22 @@ impl Library {
             name: self.new_entry.name.clone(),
             kind: self.new_entry.kind.clone(),
             kinds,
-            places: places.iter().map(Owner::label).collect(),
-            place,
+            places: destinations,
+            place: owner.map(Owner::key),
             folder: self.new_entry.folder.clone(),
             use_box: (matches!(owner, Some(Owner::Package(_)))
                 && campaigns.active_campaign().is_some())
             .then_some(!self.new_entry.not_used),
-            blocked,
-            preview: owner
-                .zip(root.clone())
-                .filter(|_| blocked.is_none())
-                .map(|(owner, root)| {
+            creation: design::layout::Creation::new(blocked, || {
+                owner.zip(root.clone()).map(|(owner, root)| {
                     let destination = match owner {
                         Owner::Package(package) => package.name.clone(),
                         Owner::Campaign(campaign) => campaign.name.clone(),
                         Owner::Builtin => BUILTIN_NAME.to_owned(),
                     };
                     (root, relative, destination)
-                }),
+                })
+            }),
             root,
         })
     }
@@ -2978,8 +3000,10 @@ impl Library {
         }
     }
 
-    pub fn set_new_place(&mut self, place: usize, campaigns: &Campaigns) {
-        self.new_entry.destination = Self::new_places(campaigns).get(place).map(Owner::key);
+    pub fn set_new_place(&mut self, place: OwnerKey) {
+        // Keep the pressed key even when it just went away. `new_place_now`
+        // rechecks it on display and on create, and never falls back to another owner.
+        self.new_entry.destination = Some(place);
     }
 
     pub fn set_new_folder(&mut self, words: &str) {
@@ -3007,8 +3031,7 @@ impl Library {
         if self.dirty() || self.new_entry.name.trim().is_empty() || self.loaded.is_none() {
             return;
         }
-        let places = Self::new_places(campaigns);
-        let Some(place) = self.new_place_now(&places) else {
+        let Some(owner) = self.new_place_now(campaigns) else {
             return;
         };
         let relative = self.new_relative();
@@ -3019,7 +3042,6 @@ impl Library {
         }
         let path = relative;
         let text = note_text(name, &self.new_entry.kind, None);
-        let owner = places[place].clone();
         let root = owner.root().expect("a writable owner").to_path_buf();
         #[allow(
             clippy::disallowed_methods,
@@ -3135,9 +3157,16 @@ impl Library {
             }
         });
         let parent = self.package_parent(campaigns);
-        let namespace = Self::namespace(&self.package.name);
-        let preview = (!self.package.name.trim().is_empty())
-            .then(|| format!("Will create {}", parent.join(&namespace).display()));
+        let reason = lock.or(self
+            .package
+            .name
+            .trim()
+            .is_empty()
+            .then_some(PackageReason::NoName));
+        let creation = design::layout::Creation::new(reason.map(reason_words), || {
+            let namespace = Self::namespace(&self.package.name);
+            Some(format!("Will create {}", parent.join(namespace).display()))
+        });
         PackageFormView {
             path: self.package.path.clone(),
             add_blocked: add_reason.map(|reason| reason_words(reason).to_owned()),
@@ -3145,18 +3174,9 @@ impl Library {
             copy,
             name: self.package.name.clone(),
             folder: parent.display().to_string(),
-            create_blocked: self
-                .package_lock()
-                .or(self
-                    .package
-                    .name
-                    .trim()
-                    .is_empty()
-                    .then_some(PackageReason::NoName))
-                .map(|reason| reason_words(reason).to_owned()),
+            creation,
             create_primary: !self.run_open,
             clear: self.package.new_package_changed(),
-            preview,
             chosen: campaign.then_some(!self.package.not_used),
             registered: campaigns
                 .modules()

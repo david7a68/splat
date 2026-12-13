@@ -20,8 +20,8 @@
 //! where the keyboard is in that scope's surface.
 use super::undo_key::{Undo, UndoScope};
 use super::{Button, IconButton, Link, Message};
-use crate::design::outcome::Press;
 use crate::design::outcome::plain::{ChoiceForm, PlainLine};
+use crate::design::outcome::{Lock, Press};
 use crate::gui::icons;
 use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{Density, Type, colors};
@@ -392,20 +392,25 @@ fn message_in<A: Clone + 'static>(
     for help in &line.help {
         message = message.detail(super::field::help(help.clone()));
     }
-    // The action band stands under the words when a file line or help comes first, or when the
-    // choices have help (`actions_under`): there the Undo starts its line, and its words start
-    // at the text edge (`line_start`). After the words on their line, the message's gap takes
-    // its hang back (`Message::action`).
-    // An Undo that a file's outside change ended says why in `Small` muted words under the
-    // actions, at the words' edge (its hover says it too). An Undo that waits for a draft says
-    // nothing here: the save row has the draft's reason.
-    if let Some(reason) = line
+    // The reason's words measure its real height, even when they wrap.
+    // While open it takes the same room without painting or speaking the words.
+    let locks = line
         .undo
-        .as_ref()
-        .and_then(|undo| undo.locked.as_deref())
-        .filter(|reason| *reason == crate::content_workspace::UNDO_ENDED_REASON.as_str())
-    {
-        message = message.after(super::text::secondary_text(reason.to_owned()));
+        .iter()
+        .map(|undo| &undo.lock)
+        .chain(line.choices.iter().map(|choice| &choice.lock));
+    let mut drawn = Vec::new();
+    for lock in locks {
+        if drawn.contains(&lock) {
+            continue;
+        }
+        let reason = match lock {
+            Lock::None => continue,
+            Lock::Reserved(text) => super::text::secondary_text(text.to_string()).invisible(),
+            Lock::Blocked(text) => super::text::secondary_text(text.to_string()),
+        };
+        drawn.push(lock);
+        message = message.after(reason);
     }
     if let Some(undo) = &line.undo {
         // One press for the button and for Ctrl+Z (`kit::undo_key`), so the key does exactly
@@ -423,14 +428,14 @@ fn message_in<A: Clone + 'static>(
         let button = undo_button(undo_id(&id), &undo.label, undo_label);
         message = message.action(
             Undo::with_press(scope, line.ticket_order(), button, press)
-                .blocked(undo.locked.clone()),
+                .blocked(undo.lock.reason().map(str::to_owned)),
         );
     }
     // A message whose choices have help puts each choice on a line of its own, its help under it
     // (ruling M8: the help reads as its own choice's, never the next one's).
     let helped = line.choices.iter().any(|choice| choice.help.is_some());
     if helped {
-        message = message.actions_under();
+        message = message.helped();
     }
     let with_help = |control: AnyElement, help: &Option<String>| -> AnyElement {
         if !helped {
@@ -457,7 +462,7 @@ fn message_in<A: Clone + 'static>(
         match choice.form {
             ChoiceForm::Link => {
                 let mut link = Link::new(id, choice.words.clone()).on_click(press);
-                if let Some(hover) = &choice.hover {
+                if let Some(hover) = choice.help.as_ref().or(choice.hover.as_ref()) {
                     link = link.hint(hover.clone());
                 }
                 message = message.action(with_help(link.into_any_element(), &choice.help));
@@ -474,10 +479,10 @@ fn message_in<A: Clone + 'static>(
                     _ => Button::secondary(id, choice.words.clone()),
                 }
                 .density(Density::Read)
-                .blocked(choice.locked.clone())
+                .blocked(choice.lock.reason().map(str::to_owned))
                 .on_click(press);
-                let button = match &choice.hover {
-                    Some(hover) if choice.locked.is_none() => button.hint(hover.clone()),
+                let button = match choice.help.as_ref().or(choice.hover.as_ref()) {
+                    Some(hover) if choice.lock.reason().is_none() => button.hint(hover.clone()),
                     _ => button,
                 };
                 let button = with_help(button.into_any_element(), &choice.help);

@@ -280,7 +280,8 @@ pub(crate) fn add_form(
     let (name, path) = campaigns.form_words();
     let reason = campaigns.form_reason_words();
     let cancel = reason.is_none() || campaigns.import_open();
-    let preview = campaigns.form_preview();
+    let creation =
+        crate::design::layout::Creation::new(locked.or(reason), || campaigns.form_preview());
     let name_field = TextField::new("campaign_name-add", name.to_owned())
         .name("Campaign name")
         .focus(focus)
@@ -301,7 +302,7 @@ pub(crate) fn add_form(
             cx.notify();
         }));
     let create = Button::primary_when(primary, "campaign-add", "Add campaign")
-        .blocked(locked.or(reason))
+        .blocked(creation.reason())
         .on_click(kit::clicked(cx, |root| {
             commit(root);
         }));
@@ -321,7 +322,9 @@ pub(crate) fn add_form(
                 })),
         );
     }
-    if let Some(preview) = preview {
+    if let Some(reason) = creation.reason() {
+        kept = kept.child(kit::secondary_text(reason));
+    } else if let Some(preview) = creation.preview() {
         // The whole folder, cut at its start when it does not fit; whole on hover.
         let words = format!("Will create {preview}");
         kept = kept.child(
@@ -332,9 +335,6 @@ pub(crate) fn add_form(
                 .child(kit::text::path_line(Type::Small, c.muted, words.clone()))
                 .with_tooltip(words),
         );
-    }
-    if let Some(reason) = locked.or(reason) {
-        kept = kept.child(kit::secondary_text(reason));
     }
     kit::v_flex()
         .w_full()
@@ -561,7 +561,11 @@ pub(crate) fn form_error_inline(
 }
 
 /// The remove dialog, while it is open (`Campaigns::remove_dialog`).
-pub(crate) fn remove_dialog(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+pub(crate) fn remove_dialog(
+    root: &SplatRoot,
+    window: &gpui::Window,
+    cx: &mut Context<SplatRoot>,
+) -> Option<AnyElement> {
     let campaign = root.app.campaigns.removing()?;
     Some(
         kit::Dialog::new("remove_campaign", format!("Remove {}?", campaign.name))
@@ -587,7 +591,7 @@ pub(crate) fn remove_dialog(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> Op
                 root.app.campaigns.keep_campaign();
                 cx.notify();
             }))
-            .into_any_element(),
+            .present(window, cx),
     )
 }
 
@@ -731,47 +735,37 @@ pub(crate) fn link_dropdown(
     let campaign = root.app.campaigns.active_campaign()?;
     let choices = root.app.dndbeyond.link_choices(&root.app.campaigns);
     let current = campaign.dndbeyond_campaign_id.clone();
-    let chosen = choices.iter().position(|(id, _, _)| *id == current);
-    let names: Vec<SharedString> = choices
+    let owner = campaign.id;
+    let options = choices
         .iter()
-        .map(|(_, name, _)| SharedString::from(name.clone()))
-        .collect();
-    let locks: Vec<(usize, &'static str)> = choices
-        .iter()
-        .enumerate()
-        .filter_map(|(at, (_, _, lock))| lock.map(|lock| (at, lock)))
-        .collect();
-    let ids: Vec<(Option<String>, bool)> = choices
-        .into_iter()
-        .map(|(id, _, lock)| (id, lock.is_some()))
-        .collect();
-    // A campaign already linked elsewhere is a blocked choice with its reason on its row, as
-    // `Dropdown::blocked` draws it.
-    let keys = ids
-        .iter()
-        .map(|(id, _)| format!("{id:?}"))
-        .collect::<Vec<_>>();
+        .map(|(id, name, _)| (id.clone(), name.clone()));
     let mut dropdown = Dropdown::keyed(
         id("ddb_link", campaign.id),
         "D&D Beyond campaign link",
-        keys.into_iter().zip(names),
-        chosen,
+        options,
+        Some(current),
     );
-    for (at, lock) in locks {
-        dropdown = dropdown.blocked_choice(at, lock);
+    for (key, _, reason) in choices {
+        if let Some(reason) = reason {
+            dropdown = dropdown.blocked_choice(key, reason);
+        }
     }
-    let dropdown = dropdown
-        // The picker fills the campaign column, which narrows beside the folder forms.
-        .blocked(blocked)
-        .on_select(cx.listener(move |root, index: &usize, _, cx| {
-            if let Some((id, locked)) = ids.get(*index)
-                && !locked
-            {
+    let dropdown =
+        dropdown
+            .blocked(blocked)
+            .on_select(kit::on_edit(cx, move |root, id: &Option<String>| {
                 let SplatRoot { app, .. } = root;
-                app.dndbeyond.choose_link(&mut app.campaigns, id.clone());
-                cx.notify();
-            }
-        }));
+                if app.campaigns.active_id() == Some(owner)
+                    && crate::campaigns::Campaigns::link_lock(app.blocked_campaign_edit()).is_none()
+                    && app
+                        .dndbeyond
+                        .link_choices(&app.campaigns)
+                        .iter()
+                        .any(|(key, _, reason)| key == id && reason.is_none())
+                {
+                    app.dndbeyond.choose_link(&mut app.campaigns, id.clone());
+                }
+            }));
     // A link is an act on the campaign with its own Undo, not a form: it does not wait for a
     // Save, and says so beside it.
     Some(

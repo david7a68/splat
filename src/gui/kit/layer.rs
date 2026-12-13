@@ -39,6 +39,7 @@ thread_local! {
 /// What is raised in one window. Only [`of`] and [`get`] reach it, through the window.
 #[derive(Default)]
 pub(super) struct Layers {
+    pub(super) primary: super::button::Primary,
     pub(super) spelling: super::spelling::State,
     pub(super) selection: super::markdown::select::State,
     /// Its open menu, drop-down, popover or picker, and that layer's keys (`kit::menu`).
@@ -396,6 +397,7 @@ impl Element for Placed {
 /// yet.
 pub fn begin_frame(window: &Window, cx: &mut App) {
     let layers = of(window, cx);
+    layers.primary = super::button::Primary::default();
     layers.raised = false;
     layers.dialog = None;
 }

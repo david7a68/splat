@@ -31,6 +31,28 @@ enum Kind {
     Destructive,
 }
 
+/// One accent per window. The shell can reserve it before any button draws.
+/// In a modal the page is inert, including the strip.
+#[derive(Default)]
+pub(super) enum Primary {
+    #[default]
+    Available,
+    Reserved(ElementId),
+    Taken,
+}
+
+impl Primary {
+    fn take(&mut self, id: &ElementId) -> bool {
+        match self {
+            Self::Taken => return false,
+            Self::Reserved(owner) if owner != id => return false,
+            _ => {}
+        }
+        *self = Self::Taken;
+        true
+    }
+}
+
 /// A button with words, and an optional icon before them and key after them.
 ///
 /// ```ignore
@@ -128,6 +150,12 @@ impl Button {
     /// The one main action of a view: accent fill, `Heading` words.
     pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self::new(Kind::Primary, id, label)
+    }
+
+    /// Reserve the foreground action while composing the window, before layout.
+    pub(crate) fn reserve(self, window: &Window, cx: &mut App) -> Self {
+        super::layer::of(window, cx).primary = Primary::Reserved(self.id.clone());
+        self
     }
 
     /// Any other action: a field-border edge, `Strong` words.
@@ -374,9 +402,16 @@ pub(super) fn action(
 }
 
 impl RenderOnce for Button {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
         let enabled = self.blocked.is_none();
+        if self.kind == Kind::Primary
+            && enabled
+            && !self.selected
+            && !super::layer::of(window, cx).primary.take(&self.id)
+        {
+            self.kind = Kind::Secondary;
+        }
         // Whether the last frame cut the words (`fit`): then the whole words are the hover.
         let cut = self.fit.then(|| {
             window.use_keyed_state(
@@ -498,6 +533,12 @@ impl RenderOnce for Button {
         if let Some(mark) = self.mark {
             button = button.relative().child(mark);
         }
+        #[cfg(test)]
+        let button = if enabled && !self.selected && self.kind == Kind::Primary {
+            target(button, format!("primary:{}", self.label))
+        } else {
+            button
+        };
         let button = target(button, self.label.clone());
         // A button whose accessible name says more than its words (`Add Long rest`, `Change
         // Place`) is found by that name too.
