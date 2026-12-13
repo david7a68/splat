@@ -12,9 +12,44 @@ use crate::gui::harness::pointer;
 #[test]
 fn search_open_and_back() {
     let mut shell = Shell::new("run-lookup", Seed::Campaign);
+    let page = shell.page();
+    shell.show_page(crate::Page::Timeline);
+    shell.show_page(page);
     shell.press("ctrl-k");
     assert!(shell.lookup_open());
     shell.expect_index();
+    let mouse = |shell: &mut Shell, direction| {
+        let point = shell.expect_unclipped(crate::lookup::SEARCH_NAME).center();
+        shell.button_at(
+            point,
+            gpui::MouseButton::Navigate(direction),
+            gpui::Modifiers::default(),
+        );
+    };
+    use gpui::NavigationDirection::{Back, Forward};
+    assert!(!shell.read_app(|app| app.lookup.can_go_back()));
+    mouse(&mut shell, Back);
+    assert_eq!(shell.page(), page, "Back stops in an empty Lookup");
+    let outside = shell.expect_unclipped("id:nav-settings").center();
+    shell.button_at(
+        outside,
+        gpui::MouseButton::Navigate(Back),
+        gpui::Modifiers::default(),
+    );
+    assert_eq!(
+        shell.page(),
+        crate::Page::Timeline,
+        "mouse Back outside Lookup steps the window"
+    );
+    mouse(&mut shell, Forward);
+    assert_eq!(
+        shell.page(),
+        crate::Page::Timeline,
+        "Forward stops in an empty Lookup"
+    );
+    shell.click("id:nav-forward");
+    assert_eq!(shell.page(), page);
+    shell.click(crate::lookup::SEARCH_NAME);
     shell.capture("run-lookup__00-empty-search__1200x800");
     shell.type_text("fire");
     assert_eq!(
@@ -209,13 +244,18 @@ fn search_open_and_back() {
     let recent = shell.read_app(|app| app.lookup.recent());
     shell.click("id:lookup-recent-0");
     assert_eq!(shell.read(entry_name), Some(recent[0].title.clone()));
-    shell.update_app(|app| app.lookup.go(crate::history::Step::Back));
+    shell.capture("run-lookup__01a-before-mouse-back__1200x800");
+    mouse(&mut shell, Back);
+    assert_eq!(shell.page(), page, "mouse Back belongs to Lookup");
+    shell.capture("run-lookup__01b-mouse-back__1200x800");
     assert_eq!(
         shell.read(entry_name),
         Some(recent[1].title.clone()),
         "Back after a recent entry goes to the one before it"
     );
-    shell.update_app(|app| app.lookup.go(crate::history::Step::Forward));
+    mouse(&mut shell, Forward);
+    assert_eq!(shell.page(), page, "mouse Forward belongs to Lookup");
+    shell.capture("run-lookup__01c-mouse-forward__1200x800");
     assert_eq!(
         shell.read(entry_name),
         Some(recent[0].title.clone()),

@@ -128,136 +128,108 @@ impl Places {
 
     /// Where a step goes now: the nearest place that is still there and is not the place
     /// shown. The step and the Library's Back button both ask this, so they agree.
-    pub(crate) fn destination(&self, step: Step, app: &Splat) -> Option<&Place> {
-        let live = Live::new(app);
-        self.trail
-            .ahead(step)
-            .find(|place| live.has(place) && !self.is_here(place))
+    pub(crate) fn destination(&self, step: Step, app: &mut Splat) -> Option<&Place> {
+        self.visits(step, app).next().map(|(_, place)| place)
     }
 
-    /// Consecutive World visits, nearest first. Count before skipping missing notes
-    /// so a sync cannot give another visit the same position in an open menu.
-    pub(crate) fn world_visits<'a>(
+    /// Count before filtering. A file disappearing while the menu is open must not
+    /// give another visit its position. Repeated visits separated by a stop stay distinct.
+    pub(crate) fn visits<'a>(
         &'a self,
         step: Step,
-        app: &Splat,
-    ) -> impl Iterator<Item = (usize, &'a crate::world::page::Place)> {
-        let live = Live::new(app);
+        app: &mut Splat,
+    ) -> impl Iterator<Item = (usize, &'a Place)> {
         let mut previous = self.here.as_ref();
         self.trail
             .ahead(step)
-            .take_while(move |p| p.page == Page::World && p.campaign == app.campaigns.active_id())
             .enumerate()
-            .filter_map(move |(offset, p)| {
-                let Item::World(visit) = &p.item else {
-                    return None;
-                };
-                if !live.has(p) || previous.is_some_and(|last| last.holds(p)) {
-                    return None;
+            .filter(move |(_, place)| {
+                if !place.exists(app) || previous.is_some_and(|last| last.holds(place)) {
+                    return false;
                 }
-                previous = Some(p);
-                Some((offset, visit.as_ref()))
+                previous = Some(place);
+                true
             })
     }
 
-    /// A click takes the nearest visit. A menu choice must still be at its original
-    /// position. Move past the intervening entries without opening their notes.
-    pub(crate) fn go_in_world(
+    /// Follow a single step or a menu choice. Only open the destination, leaving
+    /// the skipped visits available in the other direction.
+    pub(crate) fn go(
         &mut self,
         step: Step,
-        choice: Option<&(usize, crate::world::page::Place)>,
+        choice: Option<&(usize, Place)>,
         app: &mut Splat,
-    ) {
-        let Some(campaign) = app.campaigns.active_id() else {
-            return;
-        };
-        if app.page != Page::World || !app.settled() {
-            return;
-        }
-        let Some((offset, visit)) = self
-            .world_visits(step, app)
-            .find(|(i, visit)| choice.is_none_or(|(at, expected)| i == at && *visit == expected))
+    ) -> bool {
+        let Some((mut offset, target)) = self
+            .visits(step, app)
+            .find(|(i, place)| choice.is_none_or(|(at, expected)| i == at && *place == expected))
         else {
-            return;
+            return false;
         };
-        app.world_page.open_place(campaign, visit);
+        let page = app.page;
+        if !app.open_place(target) {
+            // A draft can hold its page on a different item. If we crossed pages,
+            // stop at the draft we actually revealed, preserving the way back.
+            if page == app.page {
+                return true;
+            }
+            let Some(actual) = self
+                .trail
+                .ahead(step)
+                .take(offset)
+                .position(|place| app.shows(place))
+            else {
+                return true;
+            };
+            offset = actual;
+        }
         for _ in 0..=offset {
             self.here = self
                 .trail
                 .go(step, self.here.take(), |_| Some(()))
                 .map(|(place, ())| place);
         }
-    }
-
-    /// Whether the window shows `place` now, so a step passes it: what is shown holds it.
-    fn is_here(&self, place: &Place) -> bool {
-        self.here.as_ref().is_some_and(|here| here.holds(place))
-    }
-
-    /// Back or Forward to `destination`. The places that are gone leave the trail in one pass,
-    /// and the ones the step passes that are the place shown leave too. A page that holds
-    /// unsaved work on another item refuses: it shows and says why, and the trail stays. True
-    /// when the window changed or said why.
-    pub(crate) fn step(&mut self, step: Step, app: &mut Splat) -> bool {
-        {
-            let live = Live::new(app);
-            self.trail.retain(|place| live.has(place));
-        }
-        let target = loop {
-            let Some(target) = self.trail.peek(step) else {
-                return false;
-            };
-            if !self.is_here(target) {
-                break target.clone();
-            }
-            let _ = self.trail.go(step, None::<Place>, |_| None::<()>);
-        };
-        if !app.open_place(&target) {
-            return true;
-        }
-        let left = self.here.replace(target);
-        let _ = self.trail.go(step, left, |_| Some(()));
+        self.trail.retain(|place| place.exists(app));
         true
     }
 }
 
-/// What a step can reach: the places that are still there, read once for a step.
-struct Live<'a> {
-    app: &'a Splat,
-    campaign: Option<Uuid>,
-    /// The sessions' ids, made once for the step that asks about a session.
-    sessions: std::cell::OnceCell<std::collections::HashSet<Uuid>>,
-}
-
-impl<'a> Live<'a> {
-    fn new(app: &'a Splat) -> Self {
-        Self {
-            app,
-            campaign: app.campaigns.active_id(),
-            sessions: Default::default(),
-        }
-    }
-
-    /// Whether `place` is still there: of this campaign, its item in the campaign, and for the
-    /// Run page its fight open. Each is a lookup in an index the page keeps.
-    fn has(&self, place: &Place) -> bool {
-        let app = self.app;
-        place.campaign == self.campaign
-            && match &place.item {
-                Item::Page => place.page != Page::Run || app.encounters.has_run(),
+impl Place {
+    /// Look up each item in its page's index, including on a frame with no change.
+    fn exists(&self, app: &mut Splat) -> bool {
+        self.campaign == app.campaigns.active_id()
+            && match &self.item {
+                Item::Page => self.page != Page::Run || app.encounters.has_run(),
                 Item::World(at) => at.note.is_none_or(|id| {
                     app.lookup
                         .index()
                         .is_none_or(|index| index.position(id).is_some())
                 }),
-                Item::Session(id) => self
-                    .sessions
-                    .get_or_init(|| app.sessions.gv_notes().iter().map(|note| note.id).collect())
-                    .contains(id),
+                Item::Session(id) => app.sessions.gv_note_of(*id).is_some(),
                 Item::Encounter(id) => app.encounters.has_encounter(*id),
                 Item::Run(id) => app.encounters.run().is_some_and(|run| run.id() == *id),
                 Item::Library(at) => app.library.has_place(at),
             }
+    }
+
+    /// Resolve names only for an open menu, so a renamed item has its current title.
+    pub(crate) fn label(&self, app: &mut Splat) -> (String, Option<&'static str>) {
+        let page = self.page.name();
+        let title = match &self.item {
+            Item::Page => None,
+            Item::World(at) => app.lookup.index().and_then(|index| at.title(&index)),
+            Item::Session(id) => app
+                .sessions
+                .gv_note_of(*id)
+                .map(|note| format!("{} · {}", note.number, note.title)),
+            Item::Encounter(id) => app.encounters.encounter_name(*id).map(str::to_owned),
+            Item::Run(_) => app.encounters.run().map(|run| run.name.clone()),
+            Item::Library(at) => app.library.place_name(at).map(str::to_owned),
+        };
+        match title {
+            Some(title) if !title.is_empty() && title != page => (title, Some(page)),
+            _ => (page.to_owned(), None),
+        }
     }
 }
 
@@ -313,8 +285,10 @@ impl Splat {
     /// do. False when unsaved work holds the page on another item: the page then shows, says
     /// why, and keeps the work.
     fn open_place(&mut self, place: &Place) -> bool {
+        // A jump can return to an older view of the same World note.
+        let restore_view = self.page == Page::World && place.page == Page::World;
         self.page = place.page;
-        if self.item_on(place.page).holds(&place.item, place.page) {
+        if !restore_view && self.item_on(place.page).holds(&place.item, place.page) {
             return true;
         }
         match &place.item {
@@ -372,16 +346,19 @@ mod tests {
             &mut places,
             &[Page::Timeline, Page::Party, Page::Settings],
         );
-        assert!(places.step(Step::Back, &mut app));
+        assert!(places.go(Step::Back, None, &mut app));
         assert_eq!(app.page, Page::Party);
         places.observe(&app);
-        assert!(places.step(Step::Back, &mut app));
+        assert!(places.go(Step::Back, None, &mut app));
         assert_eq!(app.page, Page::Timeline);
-        assert!(!places.step(Step::Back, &mut app), "nothing is before it");
-        assert!(places.step(Step::Forward, &mut app));
-        assert!(places.step(Step::Forward, &mut app));
+        assert!(
+            !places.go(Step::Back, None, &mut app),
+            "nothing is before it"
+        );
+        assert!(places.go(Step::Forward, None, &mut app));
+        assert!(places.go(Step::Forward, None, &mut app));
         assert_eq!(app.page, Page::Settings);
-        assert!(!places.step(Step::Forward, &mut app));
+        assert!(!places.go(Step::Forward, None, &mut app));
     }
 
     #[test]
@@ -410,7 +387,7 @@ mod tests {
             &[Page::Timeline, Page::Run, Page::Party],
         );
         assert!(!app.encounters.has_run());
-        assert!(places.step(Step::Back, &mut app));
+        assert!(places.go(Step::Back, None, &mut app));
         assert_eq!(app.page, Page::Timeline);
         assert!(
             places
@@ -430,8 +407,8 @@ mod tests {
         other.campaign = Some(Uuid::from_u128(7));
         places.trail.leave(Some(other));
         visit(&mut app, &mut places, &[Page::Party]);
-        assert!(places.destination(Step::Back, &app).is_none());
-        assert!(!places.step(Step::Back, &mut app));
+        assert!(places.destination(Step::Back, &mut app).is_none());
+        assert!(!places.go(Step::Back, None, &mut app));
         assert_eq!(app.page, Page::Party);
         // Many visits keep at most `KEPT` places.
         for _ in 0..150 {

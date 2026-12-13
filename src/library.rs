@@ -2382,6 +2382,12 @@ impl Library {
         self.matches.as_ref().map(|(query, _)| query)
     }
 
+    /// Current title of an entry for the window history.
+    pub fn place_name(&self, place: &Place) -> Option<&str> {
+        let loaded = self.loaded.as_ref()?;
+        Some(loaded.notes.get(place.find(loaded)?)?.name())
+    }
+
     /// Whether the notes loaded now hold `place`'s file. Before the first load nothing is
     /// known to be gone.
     pub fn has_place(&self, place: &Place) -> bool {

@@ -339,7 +339,7 @@ pub struct Place {
 }
 
 impl Place {
-    /// The visit's title in World history. A checks view can still have a note selected.
+    /// The visit’s title in the window history. A checks view can still have a note selected.
     pub fn title(&self, index: &ContentIndex) -> Option<String> {
         match self.view {
             View::Questions | View::Answer => Some("Open questions".into()),

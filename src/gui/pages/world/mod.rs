@@ -6,7 +6,6 @@
 //! (`WorldPage::press_note`, `Reader::press_title`, …). What only GPUI needs (the
 //! list's virtual state) is in `State`.
 use crate::gui::{SplatRoot, icons, kit, theme};
-use crate::history::Step;
 use crate::lookup::ContentIndex;
 use crate::persistence::Campaign;
 use crate::world::page::{Layout, View};
@@ -272,91 +271,6 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     cx.notify();
 }
 
-/// Keep both directions together, even when the rest of the header wraps.
-fn history(
-    root: &mut SplatRoot,
-    index: Option<&ContentIndex>,
-    window: &Window,
-    cx: &Context<SplatRoot>,
-) -> impl IntoElement {
-    // Record the new note before deciding which buttons work on its first frame.
-    // The window's end-of-frame observation also picks up any filter changes.
-    root.places.observe(&root.app);
-    kit::h_flex()
-        .flex_none()
-        .mr(theme::XS)
-        .children([Step::Back, Step::Forward].map(|step| {
-            let (id, menu, icon, name, hint, empty) = match step {
-                Step::Back => (
-                    "world-back",
-                    "world-back-menu",
-                    icons::HISTORY_BACK,
-                    "Back",
-                    "Back (Alt+Left) · Right-click for earlier visits.",
-                    "Back · No earlier visit in World.",
-                ),
-                Step::Forward => (
-                    "world-forward",
-                    "world-forward-menu",
-                    icons::phosphor::ARROW_RIGHT,
-                    "Forward",
-                    "Forward (Alt+Right) · Right-click for later visits.",
-                    "Forward · No later visit in World.",
-                ),
-            };
-            let mut visits = root.places.world_visits(step, &root.app).peekable();
-            let available = index.is_some() && visits.peek().is_some();
-            let go = |choice: Option<(usize, crate::world::page::Place)>| {
-                cx.listener(move |root, _: &gpui::ClickEvent, window, cx| {
-                    if !root.modal_open(window, cx) {
-                        root.places
-                            .go_in_world(step, choice.as_ref(), &mut root.app);
-                        cx.notify();
-                    }
-                })
-            };
-            let button = kit::IconButton::new(id, icon, name)
-                .hint(if available { hint } else { empty })
-                .disabled(!available)
-                .on_click(go(None));
-            let trigger = kit::v_flex().child(button);
-            let Some(index) = index.filter(|_| available) else {
-                return trigger;
-            };
-            if !kit::menu::is_open(&menu.into(), window, cx) {
-                return trigger
-                    .on_mouse_down(gpui::MouseButton::Right, move |_, window, cx| {
-                        kit::menu::open_popup(menu, window, cx);
-                    })
-                    .on_key_down(move |event, window, cx| {
-                        let k = &event.keystroke;
-                        if kit::key_table::find(
-                            kit::ROW_KEYS,
-                            &k.key,
-                            k.modifiers,
-                            k.modifiers.secondary(cx),
-                        ) == Some(kit::RowAction::Menu)
-                        {
-                            cx.stop_propagation();
-                            kit::menu::open_popup(menu, window, cx);
-                        }
-                    });
-            }
-            let mut layer = kit::LayerMenu::new(menu.into());
-            for (offset, visit) in visits {
-                let Some(title) = visit.title(index) else {
-                    continue;
-                };
-                layer = layer.item(
-                    kit::MenuItem::keyed(format!("{offset}:{:?}", visit.note), title)
-                        .one_line()
-                        .on_click(go(Some((offset, visit.clone())))),
-                );
-            }
-            trigger.child(layer)
-        }))
-}
-
 /// The header (M0603): the title and its count, `New ▾`, the count of notes that need fixing
 /// with its menu of them, and the count that cannot be read, which opens the first one's
 /// repair. The actions follow the title.
@@ -374,7 +288,6 @@ fn header(
     let mut line = kit::wrapping_row()
         .gap(theme::S)
         .min_h(theme::Density::Scan.control())
-        .child(history(root, index, window, cx))
         .child(
             kit::flex_row()
                 .items_baseline()

@@ -57,21 +57,12 @@ pub fn render(
     };
     let mut top = v_flex()
         .gap(RAIL_ITEM_GAP)
-        // The app's name, and at its end `Keys`: the Keys panel opens from here on every page
-        // (`gui::keys`), in a row that has the room, so the rail keeps its height.
         .child(
             kit::h_flex()
                 .justify_between()
                 .gap(XS)
                 .child(kit::text(Type::Title, c.text, "Splat"))
-                .child(
-                    kit::IconButton::new("nav-keys", icons::KEYS, "Keys")
-                        .hint("Keys of this page and of every page (F1)")
-                        .toggled(super::keys::open(window, cx))
-                        .on_click(cx.listener(|root, _, window, cx| {
-                            super::keys::toggle(root, window, cx);
-                        })),
-                ),
+                .child(super::places::history(root, window, cx)),
         )
         .child(kit::gap(XS))
         .child(switcher(root, cx))
@@ -631,9 +622,24 @@ fn lower_group(
             .on_click(cx.listener(|root, _, window, cx| root.notes_key(window, cx))),
         )
         .child(
-            kit::NavItem::new("nav-settings", icons::SETTINGS, Page::Settings.name())
-                .selected(page == Some(Page::Settings))
-                .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Settings, cx))),
+            kit::h_flex()
+                .child(
+                    div().flex_1().min_w_0().child(
+                        kit::NavItem::new("nav-settings", icons::SETTINGS, Page::Settings.name())
+                            .selected(page == Some(Page::Settings))
+                            .on_click(
+                                cx.listener(|root, _, _, cx| root.show_page(Page::Settings, cx)),
+                            ),
+                    ),
+                )
+                .child(
+                    kit::IconButton::new("nav-keys", icons::KEYS, "Keys")
+                        .hint("Keys of this page and of every page (F1)")
+                        .toggled(super::keys::open(window, cx))
+                        .on_click(cx.listener(|root, _, window, cx| {
+                            super::keys::toggle(root, window, cx);
+                        })),
+                ),
         );
     // The account slot holds two `Small` lines, so a status that wraps never moves the others.
     let account = account.map(|account| rail_status(root, "rail-account", account, true, cx));
