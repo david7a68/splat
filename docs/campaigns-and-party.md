@@ -61,6 +61,10 @@ row and press Shift+F10 for the same choices. Searches include hidden items.
   Containers and packs always go there. Set the quantity, then check the count on
   **Add**. For bundles, this count includes all the items in the bundles.
   Search again to add another item. **Back to inventory** restores your previous filter.
+- **Change a count.** Point to a stack or select it with the arrow keys. Use **−** or **+**,
+  or type the new total. Check the location and choose **Set to** to update D&D Beyond.
+  A count of zero asks to remove the whole stack. **Cancel** leaves the stack unchanged.
+  Containers, custom items and items in use have no count controls.
 - **Remove items.** Choose a stack or press Delete on its row. Check the location and
   quantity. Use **Whole stack** to select all copies, then confirm. Custom items can
   only be removed as a whole stack. Choose **Details** to see why an item is unavailable.

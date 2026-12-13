@@ -6148,20 +6148,28 @@ Keep the member list visible when the pane fits. **Refresh party** reads the ope
 
 In that pane, **Add item** opens the campaign’s D&D Beyond catalogue. Use a searchable key list
 for the catalogue and the shared inventory. Show the inventory filter above eight rows.
-Use a single Read row (28 px) at all six sizes. Keep quantities aligned. Show the row action
-on hover or keyboard selection and keep Details visible on unavailable rows. Show how many
-copies the party holds beside catalogue results. Add kind and rarity when space permits.
-Keep both lists within LIST_MEASURE.
+The pane title uses Title type. Put the search between the title and action where it fits.
+Keep both lists within LIST_MEASURE. Show how many copies the party holds beside catalogue
+results. Add kind and rarity when space permits.
 
-Group stacks by mapping id. Put **Loose items** first. Each group has a shaded band and a
-top rule. Align the names and quantities across groups. A container shows its stack count
-or empty state. Its arrow and row menu collapse or expand the contents. During a search,
-show matches even in collapsed groups. Clearing the search restores the groups.
+Group stacks by mapping id. Use Section type for **Loose items** and the containers. Each container has
+a heading with its stack count beside the name. Use a hairline and S above the next group.
+Keep empty containers muted. Keep the arrow in its own column and indent quantities one
+step inside the group. Use Read rows (28 px) for stacks. Reserve the selection fill for
+the active row. Mark unavailable items with a warning icon and words. The arrow and
+row menu collapse or expand the contents. A search includes collapsed groups. Clearing
+the search restores them.
 Give containers with the same name distinct labels everywhere, including **Put in**, the
 confirmation and the result. A filter matches the container name as well as the item name.
 Show the location on filtered stacks so it remains visible when the heading is absent.
 
-A click or Enter opens the quantity and confirmation dialog. Delete on a removable stack
+Hovering or selecting an ordinary stack puts a Stepper in place of its quantity. Keep the
+stack’s location or status visible. Ask for confirmation below the row and show both
+the original and proposed counts. At zero, ask to remove the whole stack. Cancel keeps
+the original count. Never send on blur.
+Custom items, containers and protected items have no stepper.
+
+A click on the name or Enter opens the confirmation dialog. Delete on a removable stack
 opens the same question. Cancel has initial focus. Show the count on the action and offer
 **Whole stack** for a partial removal. An occupied container opens details with a reason
 and Close. **Put in** offers **Loose items** and eligible containers for ordinary adds.

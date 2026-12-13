@@ -1,12 +1,12 @@
-//! Shared equipment uses the sheet's space. Choosing a row only opens a question.
+//! The inventory shares the sheet pane. A quantity stays local until the DM confirms it.
 use super::{Button, SplatRoot, icons, kit};
-use crate::gui::theme::{Density, HAIRLINE_WIDTH, LIST_MEASURE, S, Type, colors};
+use crate::gui::theme::{Density, L, LIST_MEASURE, S, Type, XL, XS, colors};
 use gpui::{
     AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
     SharedString, Styled, Window, div, prelude::*, px,
 };
 use kit::RowIds;
-use splat_party::inventory::{Bag, Change, Inventory, Pane};
+use splat_party::inventory::{Bag, Change, Inventory, Item, Pane};
 
 pub(super) fn open(root: &mut SplatRoot) {
     root.app.party.by_hand.leave();
@@ -15,6 +15,8 @@ pub(super) fn open(root: &mut SplatRoot) {
     }
     if !root.app.party.reader.inventory.open() {
         root.pages.party.inventory.reset();
+        root.pages.party.hovered_stack = None;
+        root.pages.party.stock_list = None;
     }
     root.pages.party.sheet_open = false;
     root.pages.party.focus_inventory = false;
@@ -25,6 +27,8 @@ pub(super) fn close(root: &mut SplatRoot) {
     if root.app.party.reader.inventory.open() {
         root.app.party.reader.inventory.show(Pane::Closed);
         root.pages.party.inventory.reset();
+        root.pages.party.hovered_stack = None;
+        root.pages.party.stock_list = None;
         root.pages.party.focus_inventory = false;
     }
 }
@@ -38,7 +42,10 @@ pub(crate) fn escape(
     if !inv.open() {
         return false;
     }
-    if inv.adding() {
+    if inv.adjustment().is_some() {
+        root.app.party.reader.inventory.cancel();
+        root.pages.party.inventory.focus(window, cx);
+    } else if inv.adding() {
         open(root);
         root.pages.party.inventory.focus(window, cx);
     } else {
@@ -96,7 +103,7 @@ pub(super) fn pane(
     } else {
         "Party inventory"
     };
-    let heading = kit::heading(kit::Heading::Name(title), true);
+    let heading = kit::text(Type::Title, colors().text, title);
     let action = if adding {
         Button::quiet("inventory-back", "Back to inventory")
             .icon(icons::HISTORY_BACK)
@@ -106,7 +113,7 @@ pub(super) fn pane(
                 cx.notify();
             }))
     } else {
-        Button::secondary("inventory-add", "Add item")
+        Button::primary("inventory-add", "Add item")
             .icon(icons::ADD)
             .blocked(blocked)
             .on_click(kit::clicked(cx, |root| {
@@ -131,12 +138,14 @@ pub(super) fn pane(
     } else {
         &state.inventory
     };
-    let mut keys = kit::Keys::new(
-        count,
-        current.page(Density::Read.row(), 8),
-        key_list,
-        |root, at, _, cx| choose(root, at, cx),
-    );
+    let page = if !adding && let Some(list) = &state.stock_list {
+        ((list.viewport_bounds().size.height / Density::Read.row()).floor() as usize).max(1)
+    } else {
+        current.page(Density::Read.row(), 8)
+    };
+    let mut keys = kit::Keys::new(count, page, key_list, |root, at, _, cx| {
+        choose(root, at, cx)
+    });
     if let Some((shown, items)) = inv.stacks() {
         let index = state.stacks.of(shown, |shown| {
             shown
@@ -196,10 +205,20 @@ pub(super) fn pane(
             },
             inv.query().to_owned(),
             label,
-            label,
+            if adding {
+                "Search items"
+            } else if width < px(420.0) {
+                "Filter"
+            } else {
+                "Filter items"
+            },
             cx,
             |root, words| {
                 root.app.party.reader.inventory.filter(words);
+                root.pages.party.hovered_stack = None;
+                if !root.app.party.reader.inventory.adding() {
+                    root.pages.party.stock_list = None;
+                }
                 key_list(root).reset();
             },
         )
@@ -209,7 +228,7 @@ pub(super) fn pane(
         None
     };
     let mut header = kit::wrapping_row().gap(S).justify_between().child(heading);
-    if width >= px(570.0)
+    if width >= px(368.0)
         && let Some(field) = search.take()
     {
         header = header.child(div().flex_1().min_w_0().child(field));
@@ -244,45 +263,44 @@ pub(super) fn pane(
         }
     } else {
         let list_keys = keys.clone();
-        let list = keys.fill(
-            "inventory-rows",
-            title,
-            root,
-            cx.processor(move |root, range: std::ops::Range<usize>, _, cx| {
-                range
-                    .map(|at| {
-                        let Some(choice) = root.app.party.reader.inventory.row(at) else {
-                            return band(
-                                kit::h_flex()
-                                    .h(Density::Read.row())
-                                    .px(S)
-                                    .gap(S)
-                                    .child(slot(kit::icon(
-                                        icons::phosphor::FOLDER,
-                                        Type::Body,
-                                        colors().accent,
-                                    )))
-                                    .child(kit::text(Type::Name, colors().text, "Loose items")),
-                            );
-                        };
-                        let active = key_list(root).active(count) == Some(at);
-                        row(
-                            choice,
-                            wide,
-                            &root.app.party.reader.inventory,
-                            active,
-                            &list_keys,
-                            at,
-                            cx,
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            }),
-            cx,
-        );
-        pane = pane
-            .child(kit::rule())
-            .child(div().flex_1().min_h_0().child(list));
+        let list = if adding {
+            keys.fill(
+                "inventory-catalog",
+                title,
+                root,
+                cx.processor(move |root, range: std::ops::Range<usize>, _, cx| {
+                    range
+                        .filter_map(|at| catalog_row(root, &list_keys, at, wide, cx))
+                        .collect::<Vec<_>>()
+                }),
+                cx,
+            )
+        } else {
+            let list = root
+                .pages
+                .party
+                .stock_list
+                .get_or_insert_with(|| {
+                    gpui::ListState::new(count, gpui::ListAlignment::Top, px(400.0))
+                })
+                .clone();
+            let old = list.item_count();
+            if old != count {
+                let start = old.min(count);
+                list.splice(start..old, count - start);
+            }
+            keys.measured(
+                "inventory-rows",
+                title,
+                root,
+                &list,
+                cx.processor(move |root, at, window, cx| {
+                    stock_row(root, &list_keys, at, window, cx)
+                }),
+                cx,
+            )
+        };
+        pane = pane.child(div().flex_1().min_h_0().child(list));
     }
     pane.into_any_element()
 }
@@ -313,29 +331,32 @@ fn disclosure(choice: &Change, inv: &Inventory) -> Option<(u64, String)> {
     Some((item.id, format!("{verb} {}", item.name)))
 }
 
-fn slot(child: impl IntoElement) -> impl IntoElement {
-    kit::h_flex()
-        .min_w(px(36.0))
-        .flex_none()
-        .justify_end()
-        .child(child)
+fn listed(
+    id: &str,
+    words: String,
+    keys: &kit::Keys<SplatRoot>,
+    at: usize,
+    active: bool,
+    cx: &Context<SplatRoot>,
+) -> kit::Row {
+    let keys = keys.clone();
+    kit::Row::new(ElementId::Name(format!("inventory-row-{id}").into()), words)
+        .listed(keys.listed())
+        .selected(active)
+        .height(Density::Read.row())
+        .on_click(cx.listener(move |root, _, window, cx| keys.act(root, at, window, cx)))
 }
 
-fn band(child: impl IntoElement) -> AnyElement {
-    let c = colors();
+fn with_action(line: kit::Row, id: &str, action: &'static str, active: bool) -> AnyElement {
+    let group = SharedString::from(format!("inventory-hover-{id}"));
+    let label = kit::text(Type::Small, colors().accent, action)
+        .when(!active, |s| {
+            s.invisible().group_hover(group.clone(), |s| s.visible())
+        })
+        .flex_none();
     div()
-        .relative()
-        .bg(c.raised_hover)
-        .child(child)
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .w_full()
-                .h(HAIRLINE_WIDTH)
-                .bg(c.field_border),
-        )
+        .group(group)
+        .child(line.child(label))
         .into_any_element()
 }
 
@@ -347,88 +368,110 @@ fn stack_count(n: usize) -> String {
     }
 }
 
-fn row(
-    choice: Change,
-    wide: bool,
-    inv: &Inventory,
-    active: bool,
+fn catalog_row(
+    root: &SplatRoot,
     keys: &kit::Keys<SplatRoot>,
     at: usize,
-    cx: &mut Context<SplatRoot>,
-) -> AnyElement {
-    let c = colors();
-    let toggle = disclosure(&choice, inv);
-    let name = choice.name().to_owned();
-    let held = match &choice {
-        Change::Add(d, ..) => inv.held(d),
-        _ => 0,
+    wide: bool,
+    cx: &Context<SplatRoot>,
+) -> Option<AnyElement> {
+    let inv = &root.app.party.reader.inventory;
+    let Change::Add(d, ..) = inv.row(at)? else {
+        return None;
     };
-    let parent = choice.location().map(|b| b.name.clone());
-    let filtered = !inv.query().is_empty()
-        && !parent.as_ref().is_some_and(|name| {
-            name.to_lowercase()
-                .contains(&inv.query().trim().to_lowercase())
-        });
-    let container = matches!(&choice, Change::Remove(item,_) if item.contents.is_some());
-    let (id, quantity, detail, action) = match choice {
-        Change::Add(d, ..) => (
-            format!("definition-{}-{}", d.kind, d.id),
-            None,
-            if d.container {
-                "Container".to_owned()
-            } else if d.pack {
-                "Pack".to_owned()
-            } else {
-                d.detail
-            },
-            "Add…",
-        ),
-        Change::Remove(item, _) => {
-            let detail = match item.contents {
-                Some(0) if item.blocked.is_some() => "Unavailable".into(),
-                Some(n) => stack_count(n),
-                None if filtered => parent.clone().unwrap_or_else(|| "Loose items".into()),
-                None if item.blocked.is_some() => "Unavailable".into(),
-                None if !item.detail.is_empty() => item.detail,
-                None => String::new(),
-            };
-            (
-                item.id.to_string(),
-                Some(item.quantity),
-                detail,
-                if item.blocked.is_some() {
-                    "Details"
-                } else {
-                    "Remove…"
-                },
-            )
-        }
+    let held = inv.held(&d);
+    let hint = if d.container {
+        "Container".to_owned()
+    } else if d.pack {
+        "Pack".to_owned()
+    } else {
+        d.detail
     };
-    let count = quantity.map_or_else(String::new, |q| format!("{q} ×"));
-    let place = parent
-        .as_ref()
-        .map_or(String::new(), |p| format!(" in {p}"));
+    let id = format!("definition-{}-{}", d.kind, d.id);
+    let active = root.pages.party.catalog.active(inv.visible()) == Some(at);
     let holding = if held > 0 {
         format!("{held} in party")
     } else {
         String::new()
     };
-    let words = format!("{count} {name}{place} · {detail} {holding} · {action}");
-    let keys = keys.clone();
-    let group = SharedString::from(format!("inventory-hover-{id}"));
-    let mut line = kit::Row::new(ElementId::Name(format!("inventory-row-{id}").into()), words)
-        .listed(keys.listed())
-        .selected(active)
-        .height(Density::Read.row())
-        .on_click(cx.listener(move |root, _, window, cx| keys.act(root, at, window, cx)));
-    if let Some(n) = quantity {
-        if let Some((id, label)) = toggle {
+    let words = format!("{} · {hint} {holding} · Add…", d.name);
+    let line = listed(&id, words, keys, at, active, cx)
+        .child(
+            kit::text::one_line(Type::Body, colors().text, d.name)
+                .flex_1()
+                .min_w_0(),
+        )
+        .when(wide || held == 0, |line| {
+            line.child(
+                kit::text::one_line(Type::Small, colors().muted, hint).w(if wide {
+                    px(168.0)
+                } else {
+                    px(104.0)
+                }),
+            )
+        })
+        .child(
+            kit::h_flex()
+                .justify_end()
+                .w(px(80.0))
+                .flex_none()
+                .child(kit::secondary_text(holding)),
+        );
+    Some(with_action(line, &id, "Add…", active))
+}
+
+fn stock_row(
+    root: &mut SplatRoot,
+    keys: &kit::Keys<SplatRoot>,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    let active = keys.active(root) == Some(at);
+    let reader = &root.app.party.reader;
+    let inv = &reader.inventory;
+    let c = colors();
+    let Some(choice) = inv.row(at) else {
+        return kit::h_flex()
+            .h(Density::Read.row())
+            .px(S)
+            .pl(S + Density::Read.control() + S)
+            .child(kit::text(Type::Section, c.text, "Loose items"))
+            .into_any_element();
+    };
+    let toggle = disclosure(&choice, inv);
+    let Change::Remove(item, _) = choice else {
+        return div().into_any_element();
+    };
+    let id = item.id;
+    let key = id.to_string();
+    let action = if item.blocked.is_some() {
+        "Details"
+    } else {
+        "Remove…"
+    };
+    if let Some(n) = item.contents {
+        let count = stack_count(n);
+        let name = if item.quantity > 1 {
+            format!("{} × {}", item.quantity, item.name)
+        } else {
+            item.name
+        };
+        let mut line = listed(
+            &key,
+            format!("{name} · {count} · {action}"),
+            keys,
+            at,
+            active,
+            cx,
+        );
+        if let Some((_, label)) = toggle {
             let icon = if inv.collapsed(id) {
                 icons::NEXT
             } else {
                 icons::DOWN
             };
-            line = line.child(slot(
+            line = line.child(
                 kit::IconButton::new(
                     ElementId::Name(format!("inventory-toggle-{id}").into()),
                     icon,
@@ -439,63 +482,217 @@ fn row(
                     root.app.party.reader.inventory.toggle(id);
                     cx.notify();
                 })),
-            ));
-        } else if container {
-            line = line.child(slot(kit::icon(
-                icons::phosphor::FOLDER,
-                Type::Body,
-                c.accent,
-            )));
+            );
+        } else {
+            line = line.child(div().w(Density::Read.control()).flex_none());
         }
-        if !container || n > 1 {
-            line = line.child(slot(kit::secondary_text(count)));
-        }
+        let line = line
+            .child(
+                kit::text::one_line(Type::Section, if n == 0 { c.muted } else { c.text }, name)
+                    .min_w_0(),
+            )
+            .child(kit::secondary_text(count).flex_none())
+            .child(div().flex_1());
+        return kit::v_flex()
+            .when(at > 0, |group| group.pt(S).child(kit::rule()))
+            .child(with_action(line, &key, action, active))
+            .into_any_element();
     }
-    let label = kit::text::one_line(
-        if container { Type::Name } else { Type::Body },
-        c.text,
-        name,
+    let query = inv.query().trim().to_lowercase();
+    let place = item
+        .location
+        .as_ref()
+        .map_or("Loose items", |b| b.name.as_str());
+    let location_only =
+        !query.is_empty() && (item.location.is_none() || !place.to_lowercase().contains(&query));
+    let blocked = item.blocked.is_some();
+    let detail = if location_only {
+        place
+    } else if blocked {
+        "Unavailable"
+    } else {
+        &item.detail
+    };
+    let pending = inv
+        .adjustment()
+        .filter(|(stack, _)| stack.id == id)
+        .map(|(_, n)| n);
+    let editable = item.can_adjust()
+        && reader.inventory_blocked().is_none()
+        && (pending.is_some()
+            || (matches!(inv.pane(), Pane::Items)
+                && (root.pages.party.hovered_stack == Some(id)
+                    || (active
+                        && (window.last_input_was_keyboard()
+                            || root.pages.party.hovered_stack.is_none())))));
+    let mut line = listed(
+        &key,
+        format!(
+            "{} × {} in {place} · {} · {action}",
+            item.quantity, item.name, item.detail
+        ),
+        keys,
+        at,
+        active || pending.is_some(),
+        cx,
     );
-    line = line.child(kit::v_flex().w(px(320.0)).min_w_0().child(label));
-    if !detail.is_empty() && (wide || quantity.is_some() || held == 0) {
+    if editable {
+        let count = pending.unwrap_or(item.quantity);
+        let stage = item.clone();
+        let stepper = kit::Stepper::new(
+            ElementId::Name(format!("inventory-amount-{id}").into()),
+            format!("{} count in {place}", item.name),
+            count.into(),
+            0..=u32::MAX.into(),
+        )
+        .well(kit::stepper::well_for(
+            window,
+            kit::stepper::digits(count.into()).max(3),
+        ))
+        .on_change(kit::on_edit(cx, move |root, n: &i64| {
+            let inv = &mut root.app.party.reader.inventory;
+            let first = inv.adjustment().is_none();
+            inv.adjust(stage.clone(), *n as u32);
+            // Keep the new confirmation line in view even at the foot of the list.
+            if first
+                && inv.adjustment().is_some()
+                && let Some(list) = &root.pages.party.stock_list
+                && let Some(row) = list.bounds_for_item(at)
+            {
+                let bottom = row.bottom() + Density::Read.control() + XS * 2.;
+                list.scroll_by((bottom - list.viewport_bounds().bottom()).max(px(0.)));
+            }
+        }));
+        let keys = keys.clone();
         line = line.child(
-            kit::text::one_line(Type::Small, c.muted, detail)
-                .w(if wide { px(168.0) } else { px(104.0) })
-                .flex_none(),
+            div()
+                .id(ElementId::Name(format!("stock-controls-{id}").into()))
+                .flex_none()
+                .child(stepper)
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |root, _, _, _| {
+                        // This pointer target is already visible. A keyboard reveal could move it
+                        // between the press and release when the top row is partly scrolled out.
+                        if let Some(list) = root.pages.party.stock_list.clone() {
+                            let top = list.logical_scroll_top();
+                            keys.set_active(root, at);
+                            list.scroll_to(top);
+                        }
+                    }),
+                )
+                .on_click(|_, _, cx| cx.stop_propagation()),
         );
-    }
-    line = line.child(div().flex_1().min_w_0());
-    if quantity.is_none() {
+    } else {
+        let inset = if !location_only && inv.containers() > 0 {
+            XL
+        } else {
+            px(0.0)
+        };
         line = line.child(
             kit::h_flex()
-                .w(px(80.0))
+                .ml(inset)
+                .min_w(px(36.0))
                 .justify_end()
                 .flex_none()
-                .child(kit::secondary_text(holding)),
+                .gap(XS)
+                .child(kit::text(Type::Strong, c.text, item.quantity.to_string()))
+                .child(kit::text(Type::Small, c.faint, "×")),
         );
     }
-    let show = active || action == "Details";
     line = line.child(
-        kit::h_flex().w(px(56.0)).justify_end().flex_none().child(
-            kit::text(
-                Type::Small,
-                if show {
-                    c.muted
-                } else {
-                    gpui::transparent_black()
-                },
-                action,
-            )
-            .group_hover(group.clone(), |s| s.text_color(c.accent))
-            .flex_none(),
-        ),
+        kit::text::one_line(Type::Body, c.text, item.name.clone())
+            .min_w_0()
+            .flex_1(),
     );
-    let area = div().group(group).child(line);
-    if container {
-        band(area)
-    } else {
-        area.into_any_element()
+    if !detail.is_empty() {
+        if blocked {
+            line = line.child(kit::icon(icons::WARN, Type::Body, c.result.warning));
+        }
+        line = line.child(
+            kit::text::one_line(
+                Type::Small,
+                if blocked { c.result.warning } else { c.muted },
+                detail.to_owned(),
+            )
+            .max_w(px(168.0)),
+        );
     }
+    let mut area = kit::v_flex()
+        .id(ElementId::Name(format!("inventory-area-{id}").into()))
+        .on_hover(kit::on_edit(cx, move |root, over: &bool| {
+            let hovered = &mut root.pages.party.hovered_stack;
+            if *over || *hovered == Some(id) {
+                *hovered = over.then_some(id);
+            }
+        }))
+        .child(line);
+    if let Some(target) = pending {
+        area = area.child(confirm_count(
+            &item,
+            target,
+            inv.progress().or(reader.inventory_blocked()),
+            cx,
+        ));
+    }
+    area.into_any_element()
+}
+
+fn confirm_count(
+    item: &Item,
+    target: u32,
+    blocked: Option<&'static str>,
+    cx: &Context<SplatRoot>,
+) -> impl IntoElement {
+    let id = item.id;
+    let place = item
+        .location
+        .as_ref()
+        .map_or("Loose items", |bag| bag.name.as_str());
+    let cancel = Button::quiet("stock-cancel", "Cancel")
+        .density(Density::Read)
+        .on_click(cx.listener(|root, _, window, cx| {
+            root.app.party.reader.inventory.cancel();
+            root.pages.party.inventory.focus(window, cx);
+            cx.notify();
+        }));
+    let action = if target == 0 {
+        Button::destructive("stock-save", format!("Remove all {}", item.quantity))
+    } else {
+        Button::primary("stock-save", format!("Set to {target}"))
+    }
+    .density(Density::Read)
+    .blocked(blocked)
+    .on_click(cx.listener(move |root, _, window, cx| {
+        if let Some((stack, count)) = root.app.party.reader.inventory.adjustment()
+            && (stack.id, count) == (id, target)
+            && let Some(session) = root.app.settings.campaign_session().1
+        {
+            root.app.party.reader.send_inventory(session, &root.ctx);
+            root.pages.party.inventory.focus(window, cx);
+            cx.notify();
+        }
+    }));
+    kit::h_flex()
+        .bg(colors().selected)
+        .px(S)
+        .py(XS)
+        .gap(S)
+        .child(
+            kit::text::one_line(
+                Type::Small,
+                colors().muted,
+                format!("{place} · {} → {target}", item.quantity),
+            )
+            .flex_1()
+            .min_w_0(),
+        )
+        .child(
+            kit::h_flex()
+                .gap(if target == 0 { L } else { S })
+                .child(cancel)
+                .child(action),
+        )
 }
 
 fn question(
@@ -529,11 +726,11 @@ fn question(
     let adding = matches!(change, Change::Add(..));
     let details = matches!(change, Change::Remove(item,_) if item.blocked.is_some());
     let title = if details {
-        "Item details"
+        "Item details".to_owned()
     } else if adding {
-        "Add to party inventory?"
+        format!("Add {} to party inventory?", change.name())
     } else {
-        "Remove from party inventory?"
+        format!("Remove {} from party inventory?", change.name())
     };
     let mut dialog = kit::Dialog::new("inventory-question", title)
         .on_escape(move |window, cx| escape(&(), window, cx))
@@ -541,11 +738,13 @@ fn question(
             Button::secondary("inventory-cancel", if details { "Close" } else { "Cancel" })
                 .on_click(cx.listener(move |root, _, window, cx| cancel(root, window, cx))),
         )
-        .child(kit::text(
-            Type::Heading,
-            colors().text,
-            change.name().to_owned(),
-        ));
+        .when(details, |dialog| {
+            dialog.child(kit::text(
+                Type::Heading,
+                colors().text,
+                change.name().to_owned(),
+            ))
+        });
     if let Change::Remove(item, _) = change {
         let summary = match item.contents {
             Some(n) => format!("Container · {}", stack_count(n)),
@@ -614,7 +813,7 @@ fn question(
         dialog = dialog.child(
             kit::h_flex()
                 .gap(S)
-                .child(kit::body_text(label))
+                .child(kit::secondary_text(label))
                 .child(
                     kit::Stepper::new(
                         "inventory-count",

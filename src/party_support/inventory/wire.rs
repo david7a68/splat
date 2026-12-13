@@ -357,6 +357,10 @@ fn attribute(values: &[Value], kind: u64) -> Option<&str> {
 }
 
 impl Item {
+    pub fn can_adjust(&self) -> bool {
+        self.blocked.is_none() && self.contents.is_none() && !self.whole_only()
+    }
+
     /// Editing a custom quantity also replaces the notes and description on D&D Beyond.
     pub fn whole_only(&self) -> bool {
         self.definition.as_ref().is_some_and(|d| d.kind == CUSTOM)
@@ -384,18 +388,13 @@ fn mutation(
                 }]}),
             )
         }
-        Change::Remove(item, count)
-            if item.blocked.is_none() && *count > 0 && *count <= item.quantity =>
-        {
-            let remaining = item.quantity - count;
+        Change::Remove(..) | Change::Set(..) => {
+            let (item, remaining) = change
+                .stack_target()
+                .ok_or("Check the item and quantity before trying again.")?;
             let id = item.id;
             let definition = item.definition.as_ref().ok_or(INVALID)?;
             if item.whole_only() {
-                if remaining != 0 {
-                    return Err(
-                        "Remove the whole custom item or change its quantity on D&D Beyond.".into(),
-                    );
-                }
                 (
                     Method::DELETE,
                     "v5.1/custom/item",
@@ -518,6 +517,17 @@ mod tests {
             )
         );
         assert!(remove(6).is_err());
+        let set = |n| mutation(45, 63, &Change::Set(rows[1].clone(), n));
+        assert_eq!(set(3).unwrap(), remove(2).unwrap());
+        assert_eq!(
+            set(17).unwrap(),
+            (
+                Method::PUT,
+                "v5/inventory/item/quantity",
+                json!({"characterId":63,"id":72,"quantity":17})
+            )
+        );
+        assert!(set(0).is_err() && set(5).is_err());
     }
 
     #[test]
@@ -526,6 +536,8 @@ mod tests {
         data["partyItems"][1]["definition"]["entityTypeId"] = json!(988229960);
         let rows = inventory(serde_json::from_value(data).unwrap(), 45).unwrap();
         let remove = |n| mutation(45, 63, &Change::Remove(rows[1].clone(), n));
+        assert!(!rows[1].can_adjust());
+        assert!(mutation(45, 63, &Change::Set(rows[1].clone(), 4)).is_err());
         assert!(remove(1).is_err());
         assert_eq!(
             remove(5).unwrap(),
@@ -545,6 +557,7 @@ mod tests {
             json!([{"inventoryMappingId":72,"itemId":22},{"inventoryMappingId":71,"itemId":21}]);
         let rows = read(data.clone()).unwrap();
         assert!(rows[1].blocked.is_some());
+        assert!(!rows[1].can_adjust());
         assert!(!rows[0].can_store);
         data["partyItems"][1]["id"] = json!(71);
         assert!(read(data).is_err());
@@ -584,6 +597,7 @@ mod tests {
         assert_eq!(rows[3].name, "Blue bag #73");
         assert_eq!(rows[3].contents, Some(0));
         assert!(rows[3].blocked.is_none() && rows[3].can_store);
+        assert!(!rows[3].can_adjust(), "even an empty bag is a container");
         assert!(rows[4].blocked.is_some() && rows[4].can_store);
     }
 }

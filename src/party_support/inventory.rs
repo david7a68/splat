@@ -47,26 +47,28 @@ pub struct Definition {
 pub enum Change {
     Add(Definition, u32, Option<Bag>),
     Remove(Item, u32),
+    /// The new total of a single stack, independent of catalogue bundle sizes.
+    Set(Item, u32),
 }
 
 impl Change {
     pub fn name(&self) -> &str {
         match self {
             Self::Add(d, _, _) => &d.name,
-            Self::Remove(item, _) => &item.name,
+            Self::Remove(item, _) | Self::Set(item, _) => &item.name,
         }
     }
 
     pub fn quantity(&self) -> u32 {
         match self {
-            Self::Add(_, n, _) | Self::Remove(_, n) => *n,
+            Self::Add(_, n, _) | Self::Remove(_, n) | Self::Set(_, n) => *n,
         }
     }
 
     pub fn pieces(&self) -> u64 {
         match self {
             Self::Add(d, n, _) => u64::from(*n) * u64::from(d.bundle),
-            Self::Remove(_, n) => u64::from(*n),
+            Self::Remove(_, n) | Self::Set(_, n) => u64::from(*n),
         }
     }
 
@@ -74,20 +76,38 @@ impl Change {
         match self {
             Self::Add(..) => 10,
             Self::Remove(item, _) => item.quantity,
+            Self::Set(..) => u32::MAX,
         }
     }
 
     pub fn location(&self) -> Option<&Bag> {
         match self {
             Self::Add(_, _, bag) => bag.as_ref(),
-            Self::Remove(item, _) => item.location.as_ref(),
+            Self::Remove(item, _) | Self::Set(item, _) => item.location.as_ref(),
+        }
+    }
+
+    /// The same target drives the preview, the write and its readback. A target of
+    /// zero always means deleting the mapping, never writing a zero quantity.
+    fn stack_target(&self) -> Option<(&Item, u32)> {
+        match self {
+            Self::Set(item, n) if item.can_adjust() && *n != 0 && *n != item.quantity => {
+                Some((item, *n))
+            }
+            Self::Remove(item, n) if item.blocked.is_none() && *n > 0 => {
+                let remaining = item.quantity.checked_sub(*n)?;
+                (remaining == 0 || !item.whole_only()).then_some((item, remaining))
+            }
+            _ => None,
         }
     }
 
     fn allowed(&self, items: &[Item]) -> bool {
         (1..=self.limit()).contains(&self.quantity())
             && match self {
-                Self::Remove(item, _) => item.blocked.is_none() && items.contains(item),
+                Self::Remove(..) | Self::Set(..) => self
+                    .stack_target()
+                    .is_some_and(|(item, _)| items.contains(item)),
                 Self::Add(d, _, Some(bag)) => {
                     !d.container
                         && !d.pack
@@ -125,15 +145,19 @@ impl Change {
                 };
                 total(after) == total(before) + self.pieces()
             }
-            Self::Remove(item, n) => {
-                let left = after.iter().find(|i| i.id == item.id);
-                if *n == item.quantity {
-                    left.is_none()
-                } else {
-                    left.is_some_and(|i| {
-                        i.location == item.location && i.quantity == item.quantity - n
-                    })
-                }
+            Self::Remove(..) | Self::Set(..) => {
+                self.stack_target().is_some_and(|(item, target)| {
+                    let left = after.iter().find(|i| i.id == item.id);
+                    if target == 0 {
+                        left.is_none()
+                    } else {
+                        left.is_some_and(|i| {
+                            i.location == item.location
+                                && i.definition == item.definition
+                                && i.quantity == target
+                        })
+                    }
+                })
             }
         }
     }
@@ -238,7 +262,7 @@ fn run(service: &mut impl Service, request: Request, gate: &Mutex<bool>) -> Resu
             // An add is not idempotent. Read again even if the reply was lost. Never replay it.
             let place = change
                 .location()
-                .map_or("Party inventory", |bag| bag.name.as_str());
+                .map_or("Loose items", |bag| bag.name.as_str());
             let target = format!("{} in {place}", change.name());
             let sent = service
                 .write(character, &change)
@@ -252,9 +276,12 @@ fn run(service: &mut impl Service, request: Request, gate: &Mutex<bool>) -> Resu
                 if !change.confirmed(&before, &after, &added) {
                     return Err(format!("D&D Beyond has not confirmed the change to {target}. Check the quantity before trying again."));
                 }
-                let verb = if matches!(*change, Change::Add(..)) { "Added" } else { "Removed" };
+                let (verb, preposition) = match change.as_ref() {
+                    Change::Set(_, n) => return Ok(format!("Set {target} to {n}.")),
+                    Change::Add(..) => ("Added", "to"),
+                    Change::Remove(..) => ("Removed", "from"),
+                };
                 let place = change.location().map_or(String::new(), |bag| {
-                    let preposition = if matches!(*change, Change::Add(..)) { "to" } else { "from" };
                     format!(" {preposition} {}", bag.name)
                 });
                 Ok(format!("{verb} {} × {}{place}.", change.pieces(), change.name()))
@@ -271,6 +298,7 @@ pub enum Pane {
     Items,
     Catalog,
     Confirm(Arc<Change>),
+    Adjust(Arc<Change>),
 }
 
 #[derive(Default)]
@@ -317,6 +345,31 @@ impl Inventory {
         self.pane = Pane::Confirm(Arc::new(change));
     }
 
+    pub fn adjustment(&self) -> Option<(&Item, u32)> {
+        let Pane::Adjust(change) = &self.pane else {
+            return None;
+        };
+        change.stack_target()
+    }
+
+    pub fn adjust(&mut self, item: Item, target: u32) {
+        if !matches!(self.pane, Pane::Items | Pane::Adjust(_)) || !item.can_adjust() {
+            return;
+        }
+        let original = self
+            .adjustment()
+            .filter(|(original, _)| original.id == item.id)
+            .map_or(item, |(original, _)| original.clone());
+        self.pane = if target == original.quantity {
+            Pane::Items
+        } else if target == 0 {
+            let all = original.quantity;
+            Pane::Adjust(Change::Remove(original, all).into())
+        } else {
+            Pane::Adjust(Change::Set(original, target).into())
+        };
+    }
+
     pub fn cancel(&mut self) {
         self.pane = if self.adding() {
             Pane::Catalog
@@ -329,7 +382,7 @@ impl Inventory {
         if let Pane::Confirm(change) = &mut self.pane {
             let quantity = quantity.clamp(1, change.limit());
             match Arc::make_mut(change) {
-                Change::Add(_, n, _) | Change::Remove(_, n) => *n = quantity,
+                Change::Add(_, n, _) | Change::Remove(_, n) | Change::Set(_, n) => *n = quantity,
             }
         }
     }
@@ -343,6 +396,9 @@ impl Inventory {
     }
 
     pub fn filter(&mut self, query: &str) {
+        if matches!(self.pane, Pane::Adjust(_)) {
+            self.cancel();
+        }
         if self.adding() {
             self.catalog_query = query.to_owned();
         } else {
@@ -382,6 +438,9 @@ impl Inventory {
     }
 
     pub fn toggle(&mut self, id: u64) {
+        if matches!(self.pane, Pane::Adjust(_)) {
+            self.cancel();
+        }
         if !self.collapsed.remove(&id) {
             self.collapsed.insert(id);
         }
@@ -495,6 +554,15 @@ impl Inventory {
         }
         match reply {
             Ok(Reply::Items(items, result)) => {
+                if let Some((item, _)) = self.adjustment()
+                    && !items.rows.entries.contains(item)
+                {
+                    self.result = Some(Err(format!(
+                        "{} changed on D&D Beyond. Check the stack and set the quantity again.",
+                        item.name
+                    )));
+                    self.cancel();
+                }
                 if !self.collapsed.is_empty() {
                     self.collapsed = items
                         .rows
@@ -580,7 +648,7 @@ impl Reader {
         let Some(character) = self.inventory_character() else {
             return;
         };
-        let Pane::Confirm(change) = self.inventory.pane() else {
+        let (Pane::Confirm(change) | Pane::Adjust(change)) = self.inventory.pane() else {
             return;
         };
         let request = Request::Send(character, change.clone());
@@ -734,9 +802,10 @@ mod fixture {
                         self.items.push(row);
                     }
                 }
-                Change::Remove(item, n) => {
+                Change::Remove(..) | Change::Set(..) => {
+                    let (item, target) = change.stack_target().unwrap();
                     let found = self.items.iter_mut().find(|i| i["id"] == item.id).unwrap();
-                    found["quantity"] = json!(item.quantity - n);
+                    found["quantity"] = json!(target);
                     self.items.retain(|i| i["quantity"] != 0);
                 }
             }
@@ -839,6 +908,59 @@ mod tests {
         assert!((0..inv.visible()).any(|row| matches!(inv.row(row),
             Some(Change::Remove(item, _)) if item.name == "Rope" && item.location.as_ref() == Some(&bag) && item.quantity == 2
         )));
+
+        let mut shop = inv.fixture.take().unwrap();
+        shop.lose_reply = false;
+        let before = shop.read().unwrap();
+        let rope = before
+            .iter()
+            .find(|i| i.name == "Rope" && i.location.as_ref() == Some(&bag))
+            .unwrap();
+        inv.adjust(rope.clone(), 0);
+        assert_eq!(inv.adjustment(), Some((rope, 0)));
+        inv.adjust(rope.clone(), rope.quantity);
+        assert!(matches!(inv.pane(), Pane::Items), "no change to send");
+        inv.adjust(rope.clone(), 7);
+        inv.accept(run(&mut shop, Request::Refresh, &gate));
+        assert_eq!(
+            inv.adjustment(),
+            Some((rope, 7)),
+            "a refresh preserves the original mapping"
+        );
+        let Pane::Adjust(change) = inv.pane() else {
+            panic!("expected a staged quantity")
+        };
+        let send = Request::Send(1, change.clone());
+        let mut moved = rope.clone();
+        moved.quantity = 7;
+        moved.location = None;
+        assert!(!change.confirmed(&before, &[moved], &[]));
+        inv.cancel();
+        inv.accept(run(&mut shop, send.clone(), &gate));
+        assert_eq!(
+            inv.result.as_ref().unwrap().as_deref().unwrap(),
+            "Set Rope in Backpack #201 to 7."
+        );
+        let after = shop.read().unwrap();
+        let updated = after.iter().find(|i| i.id == rope.id).unwrap();
+        assert_eq!(updated.quantity, 7);
+        assert_eq!(
+            after.iter().find(|i| i.id == 11).unwrap().quantity,
+            4,
+            "the loose copy is unchanged"
+        );
+        let writes = shop.writes;
+        inv.accept(run(&mut shop, send, &gate));
+        assert_eq!(
+            shop.writes, writes,
+            "a stale quantity cannot overwrite the new one"
+        );
+
+        inv.adjust(updated.clone(), 3);
+        shop.write(1, &Change::Set(updated.clone(), 9)).unwrap();
+        inv.accept(run(&mut shop, Request::Refresh, &gate));
+        assert!(matches!(inv.pane(), Pane::Items));
+        assert!(inv.result.unwrap().unwrap_err().contains("Rope changed"));
     }
 
     #[test]

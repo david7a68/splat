@@ -50,6 +50,8 @@ pub struct State {
     inventory: kit::KeyList,
     catalog: kit::KeyList,
     stacks: kit::KeptIndex,
+    stock_list: Option<gpui::ListState>,
+    hovered_stack: Option<u64>,
     focus_inventory: bool,
 }
 

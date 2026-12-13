@@ -2006,6 +2006,14 @@ fn shared_inventory_layout() {
                         first.top() >= bag.bottom() && first.bottom() <= second.top(),
                         "the lantern belongs under its backpack"
                     );
+                    let heading = shell
+                        .text_bounds(|s| s == "Backpack #201")
+                        .expect("bag name");
+                    let item = shell.text_bounds(|s| s == "Lantern").expect("item name");
+                    assert!(
+                        item.left() >= heading.left() + crate::gui::theme::L,
+                        "the item name must sit one level inside its container"
+                    );
                     shell.expect_unclipped("id:inventory-row-203");
                     let two = shell.expect_unclipped("id:inventory-row-18");
                     let three = shell.expect_unclipped("id:inventory-row-19");
@@ -2073,6 +2081,21 @@ fn shared_inventory_changes() {
         "both locations stay visible in search results"
     );
     shell.capture("party-inventory__filtered__1200x800");
+    shell.press("down down");
+    shell.expect_unclipped("Increase Hempen rope count in Backpack #202");
+    assert!(
+        shell.shows_text("Backpack #202"),
+        "the hovered stack must keep its location"
+    );
+    shell.replace_in("Hempen rope count in Backpack #202", "0");
+    assert!(
+        shell.shows_text("Backpack #202"),
+        "name the bag before deleting"
+    );
+    shell.click("Cancel");
+    shell.click("Filter party inventory");
+    shell.press("ctrl-a");
+    shell.type_text("rope");
     shell.click("Add item");
     shell.type_in("Search D&D Beyond items", "rope");
     shell.capture("party-inventory__catalog__1200x800");
@@ -2147,6 +2170,58 @@ fn shared_inventory_changes() {
 fn shared_inventory_container_actions() {
     let mut shell = Shell::sized("party-bags", Seed::Campaign, 960., 640.);
     shared_inventory(&mut shell);
+    let hover = |shell: &mut Shell, id: &str| {
+        let at = shell.expect_unclipped(id).center();
+        shell.pointer_batch(vec![pointer::hover(at)]);
+    };
+    let last = shell.whole_rows("inventory-row-") - 12;
+    let last_id = format!("id:inventory-row-{}", 16 + last);
+    hover(&mut shell, &last_id);
+    shell.click(&format!(
+        "Increase Spell scroll {last} count in Scroll case"
+    ));
+    shell.expect_unclipped("Set to 4");
+    shell.click("Cancel");
+    hover(&mut shell, "id:inventory-row-16");
+    shell.expect_no_target(
+        "Increase Tinderbox count in Backpack #202",
+        "the item is in use",
+    );
+    hover(&mut shell, "id:inventory-row-12");
+    shell.expect_unclipped("Increase Lantern count in Backpack #201");
+    shell.capture("party-inventory__hover__960x640");
+    shell.click("Increase Lantern count in Backpack #201");
+    shell.capture("party-inventory__adjust__960x640");
+    assert!(
+        shell.read_app(|app| app
+            .party
+            .reader
+            .inventory
+            .adjustment()
+            .is_some_and(|(i, n)| i.id == 12 && n == 4)),
+        "expected 4 on the Lantern, found {:?}",
+        shell.read_app(|app| format!("{:?}", app.party.reader.inventory.adjustment()))
+    );
+    shell.expect_unclipped("Set to 4");
+    shell.click("Set to 4");
+    shell.settle();
+    assert!(shell.shows_text("Set Lantern in Backpack #201 to 4."));
+    hover(&mut shell, "id:inventory-row-12");
+    shell.click("Decrease Lantern count in Backpack #201");
+    shell.click("Set to 3");
+    shell.settle();
+    assert!(shell.shows_text("Set Lantern in Backpack #201 to 3."));
+    hover(&mut shell, "id:inventory-row-12");
+    shell.replace_in("Lantern count in Backpack #201", "17");
+    shell.click("Set to 17");
+    shell.settle();
+    assert!(shell.shows_text("Set Lantern in Backpack #201 to 17."));
+    hover(&mut shell, "id:inventory-row-12");
+    shell.replace_in("Lantern count in Backpack #201", "0");
+    shell.expect_unclipped("Remove all 17");
+    shell.capture("party-inventory__zero__960x640");
+    shell.click("Cancel");
+    shell.expect_unclipped("id:inventory-row-12");
     shell.click("Add item");
     shell.type_in("Search D&D Beyond items", "rope");
     shell.press("down enter");
@@ -2195,4 +2270,9 @@ fn shared_inventory_container_actions() {
     shell.click("Filter party inventory");
     shell.press("ctrl-a backspace");
     shell.expect_unclipped("id:inventory-row-206");
+    hover(&mut shell, "id:inventory-row-12");
+    shell.replace_in("Lantern count in Backpack #201", "0");
+    shell.click("Remove all 17");
+    shell.settle();
+    shell.expect_no_target("id:inventory-row-12", "a confirmed zero removes that stack");
 }
