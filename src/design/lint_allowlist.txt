@@ -139,7 +139,7 @@ src/fixtures.rs raw-io-error 11
 # place; a status word's underline marks its hover words.
 src/gui/kit/status.rs hand-link 1
 src/gui/pages/run/roster.rs hand-link 1
-# Drop-downs whose choices are built from data (`dropdown-from-data`, audit T3): 19 calls in 14
+# Drop-downs whose choices are built from data (`dropdown-from-data`, audit T3): 20 calls in 15
 # files. None lists a kind from the scale table (sessions, encounters, groups, World notes, events,
 # Library notes, tags, folders); each is named here with what its list grows with.
 # A fixed set the lint cannot see, behind a local name: Roll NPC initiative (`Grouping::ALL`,
@@ -151,6 +151,7 @@ src/gui/pages/run/roster.rs hand-link 1
 # - Inspiration rule (`run_settings.rs` 1): one choice for each house rule note in play, in the
 #   campaign or its packages, that sets an Inspiration rule. It grows with rule notes the DM
 #   writes by hand and puts in play: a few, not a campaign's notes.
+# - Put in (Party inventory): the usable containers in one shared inventory, never the catalogue.
 # - Session template (`sessions/form.rs`): the built-in templates and one for each template note
 #   in the campaign's template folder. It grows with notes the DM writes as templates: a few.
 # - The sides of one fight (`encounters/common.rs`, World's `reader.rs`, `run/panel.rs`): the
@@ -167,6 +168,7 @@ src/gui/pages/encounters/common.rs dropdown-from-data 1
 src/gui/pages/library/copy.rs dropdown-from-data 1
 src/gui/pages/library/forms.rs dropdown-from-data 2
 src/gui/pages/library/list.rs dropdown-from-data 2
+src/gui/pages/party/inventory.rs dropdown-from-data 1
 src/gui/pages/run/panel.rs dropdown-from-data 1
 src/gui/pages/run/setup.rs dropdown-from-data 1
 src/gui/pages/sessions/form.rs dropdown-from-data 1

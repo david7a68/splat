@@ -6,16 +6,25 @@ mod wire;
 use crate::{auth::Session, party_sync::Reader, state_context::StateContext};
 use splat_content::matching::{NameList, Shown};
 use std::{
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bag {
+    pub id: u64,
+    pub name: String,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
     pub id: u64,
     pub name: String,
     pub quantity: u32,
-    pub location: String,
+    pub location: Option<Bag>,
+    pub contents: Option<usize>,
+    pub can_store: bool,
     pub detail: String,
     pub blocked: Option<String>,
     pub definition: Option<Definition>,
@@ -29,33 +38,34 @@ pub struct Definition {
     pub kind: u64,
     pub bundle: u32,
     pub pack: bool,
+    pub container: bool,
     pub name: String,
     pub detail: String,
 }
 
 #[derive(Clone, Debug)]
 pub enum Change {
-    Add(Definition, u32),
+    Add(Definition, u32, Option<Bag>),
     Remove(Item, u32),
 }
 
 impl Change {
     pub fn name(&self) -> &str {
         match self {
-            Self::Add(d, _) => &d.name,
+            Self::Add(d, _, _) => &d.name,
             Self::Remove(item, _) => &item.name,
         }
     }
 
     pub fn quantity(&self) -> u32 {
         match self {
-            Self::Add(_, n) | Self::Remove(_, n) => *n,
+            Self::Add(_, n, _) | Self::Remove(_, n) => *n,
         }
     }
 
     pub fn pieces(&self) -> u64 {
         match self {
-            Self::Add(d, n) => u64::from(*n) * u64::from(d.bundle),
+            Self::Add(d, n, _) => u64::from(*n) * u64::from(d.bundle),
             Self::Remove(_, n) => u64::from(*n),
         }
     }
@@ -67,36 +77,48 @@ impl Change {
         }
     }
 
+    pub fn location(&self) -> Option<&Bag> {
+        match self {
+            Self::Add(_, _, bag) => bag.as_ref(),
+            Self::Remove(item, _) => item.location.as_ref(),
+        }
+    }
+
     fn allowed(&self, items: &[Item]) -> bool {
         (1..=self.limit()).contains(&self.quantity())
             && match self {
                 Self::Remove(item, _) => item.blocked.is_none() && items.contains(item),
-                Self::Add(..) => true,
+                Self::Add(d, _, Some(bag)) => {
+                    !d.container
+                        && !d.pack
+                        && items
+                            .iter()
+                            .any(|i| i.can_store && i.id == bag.id && i.name == bag.name)
+                }
+                Self::Add(_, _, None) => true,
             }
     }
 
     fn confirmed(&self, before: &[Item], after: &[Item], added: &[u64]) -> bool {
         match self {
-            Self::Add(d, _) if d.pack => {
+            Self::Add(d, _, _) if d.pack => {
                 // A pack expands into its contents. Verify the new mappings returned by Beyond.
-                let mut fresh = after
-                    .iter()
-                    .map(|i| i.id)
-                    .collect::<std::collections::HashSet<_>>();
+                let mut fresh = after.iter().map(|i| i.id).collect::<HashSet<_>>();
                 for item in before {
                     fresh.remove(&item.id);
                 }
                 !added.is_empty() && added.iter().all(|id| fresh.contains(id))
             }
-            Self::Add(d, _) => {
+            Self::Add(d, _, destination) => {
                 // Beyond can combine stacks or make one mapping per copy.
                 let total = |items: &[Item]| {
                     items
                         .iter()
                         .filter(|i| {
-                            i.definition
-                                .as_ref()
-                                .is_some_and(|v| (v.kind, v.id) == (d.kind, d.id))
+                            i.location.as_ref().map(|b| b.id) == destination.as_ref().map(|b| b.id)
+                                && i.definition
+                                    .as_ref()
+                                    .is_some_and(|v| (v.kind, v.id) == (d.kind, d.id))
                         })
                         .map(|i| u64::from(i.quantity))
                         .sum::<u64>()
@@ -108,7 +130,9 @@ impl Change {
                 if *n == item.quantity {
                     left.is_none()
                 } else {
-                    left.is_some_and(|i| i.quantity == item.quantity - n)
+                    left.is_some_and(|i| {
+                        i.location == item.location && i.quantity == item.quantity - n
+                    })
                 }
             }
         }
@@ -134,6 +158,52 @@ impl<T> Rows<T> {
     }
 }
 
+/// Positions in the shared inventory. Only the Loose items heading has no stack.
+pub type StackOrder = Vec<Option<usize>>;
+
+struct Stock {
+    rows: Rows<Item>,
+    loose: usize,
+    containers: usize,
+    visible: Arc<StackOrder>,
+    bags: Arc<[Bag]>,
+    totals: HashMap<(u64, u64), u64>,
+}
+
+impl Stock {
+    fn new(entries: Vec<Item>) -> Self {
+        let mut bags = Vec::new();
+        let mut totals = HashMap::new();
+        let names = entries
+            .iter()
+            .map(|item| {
+                if item.can_store {
+                    bags.push(Bag {
+                        id: item.id,
+                        name: item.name.clone(),
+                    });
+                }
+                if let Some(d) = &item.definition {
+                    *totals.entry((d.kind, d.id)).or_default() += u64::from(item.quantity);
+                }
+                match &item.location {
+                    Some(bag) => format!("{}\n{}", item.name, bag.name),
+                    None => item.name.clone(),
+                }
+            })
+            .collect::<Vec<_>>();
+        let index = NameList::new(names.iter().map(String::as_str));
+        Self {
+            loose: entries.iter().take_while(|i| i.contents.is_none()).count(),
+            containers: entries.iter().filter(|i| i.contents.is_some()).count(),
+            visible: Arc::default(),
+            rows: Rows { entries, index },
+            bags: bags.into(),
+            totals,
+        }
+    }
+}
+
 #[derive(Clone)]
 enum Request {
     Refresh,
@@ -142,23 +212,22 @@ enum Request {
 }
 
 enum Reply {
-    Items(Rows<Item>, Option<Result<String, String>>),
+    Items(Stock, Option<Result<String, String>>),
     Catalog(Rows<Definition>),
 }
 
 fn run(service: &mut impl Service, request: Request, gate: &Mutex<bool>) -> Result<Reply, String> {
-    let rows = |items| Rows::new(items, |i: &Item| &i.name);
     match request {
-        Request::Refresh => Ok(Reply::Items(rows(service.read()?), None)),
+        Request::Refresh => Ok(Reply::Items(Stock::new(service.read()?), None)),
         Request::Catalog => Ok(Reply::Catalog(Rows::new(service.catalog()?, |d| &d.name))),
         Request::Send(character, change) => {
             service.check_character(character)?;
             let before = service.read()?;
             if !change.allowed(&before) {
                 return Ok(Reply::Items(
-                    rows(before),
+                    Stock::new(before),
                     Some(Err(
-                        "This item changed on D&D Beyond. Check the list before removing it."
+                        "The item or container changed on D&D Beyond. Check the inventory and try again."
                             .into(),
                     )),
                 ));
@@ -167,21 +236,30 @@ fn run(service: &mut impl Service, request: Request, gate: &Mutex<bool>) -> Resu
                 return Err("The campaign or sign-in changed.".into());
             }
             // An add is not idempotent. Read again even if the reply was lost. Never replay it.
-            let sent = service.write(character, &change);
+            let place = change
+                .location()
+                .map_or("Party inventory", |bag| bag.name.as_str());
+            let target = format!("{} in {place}", change.name());
+            let sent = service
+                .write(character, &change)
+                .map_err(|why| format!("{target}. {why}"));
             let after = service.read().map_err(|_| {
                 format!(
-                    "Could not check the change to {}. Refresh the party before trying again.",
-                    change.name()
+                    "Could not check the change to {target}. Refresh the party before trying again."
                 )
             })?;
             let result = sent.and_then(|added| {
                 if !change.confirmed(&before, &after, &added) {
-                    return Err(format!("D&D Beyond has not confirmed the change to {}. Check the quantity before trying again.", change.name()));
+                    return Err(format!("D&D Beyond has not confirmed the change to {target}. Check the quantity before trying again."));
                 }
                 let verb = if matches!(*change, Change::Add(..)) { "Added" } else { "Removed" };
-                Ok(format!("{verb} {} × {}.", change.pieces(), change.name()))
+                let place = change.location().map_or(String::new(), |bag| {
+                    let preposition = if matches!(*change, Change::Add(..)) { "to" } else { "from" };
+                    format!(" {preposition} {}", bag.name)
+                });
+                Ok(format!("{verb} {} × {}{place}.", change.pieces(), change.name()))
             });
-            Ok(Reply::Items(rows(after), Some(result)))
+            Ok(Reply::Items(Stock::new(after), Some(result)))
         }
     }
 }
@@ -192,16 +270,18 @@ pub enum Pane {
     Closed,
     Items,
     Catalog,
-    Confirm(Change),
+    Confirm(Arc<Change>),
 }
 
 #[derive(Default)]
 pub struct Inventory {
     pane: Pane,
-    items: Option<Rows<Item>>,
+    items: Option<Stock>,
     catalog: Option<Rows<Definition>>,
     query: String,
-    shown: Option<Shown>,
+    catalog_query: String,
+    catalog_matches: Option<Shown>,
+    collapsed: HashSet<u64>,
     next: Option<Instant>,
     pending: Option<Pending>,
     pub error: Option<String>,
@@ -220,16 +300,21 @@ impl Inventory {
     }
 
     pub fn adding(&self) -> bool {
-        matches!(self.pane, Pane::Catalog | Pane::Confirm(Change::Add(..)))
+        matches!(self.pane, Pane::Catalog)
+            || matches!(&self.pane, Pane::Confirm(change) if matches!(**change, Change::Add(..)))
     }
 
     pub fn show(&mut self, pane: Pane) {
         self.pane = pane;
-        self.filter("");
+        self.catalog_query.clear();
+        if matches!(self.pane, Pane::Closed) {
+            self.query.clear();
+        }
+        self.refilter();
     }
 
     pub fn confirm(&mut self, change: Change) {
-        self.pane = Pane::Confirm(change);
+        self.pane = Pane::Confirm(Arc::new(change));
     }
 
     pub fn cancel(&mut self) {
@@ -243,49 +328,133 @@ impl Inventory {
     pub fn set_quantity(&mut self, quantity: u32) {
         if let Pane::Confirm(change) = &mut self.pane {
             let quantity = quantity.clamp(1, change.limit());
-            match change {
-                Change::Add(_, n) | Change::Remove(_, n) => *n = quantity,
+            match Arc::make_mut(change) {
+                Change::Add(_, n, _) | Change::Remove(_, n) => *n = quantity,
             }
         }
     }
 
     pub fn query(&self) -> &str {
-        &self.query
+        if self.adding() {
+            &self.catalog_query
+        } else {
+            &self.query
+        }
     }
 
     pub fn filter(&mut self, query: &str) {
-        self.query = query.to_owned();
+        if self.adding() {
+            self.catalog_query = query.to_owned();
+        } else {
+            self.query = query.to_owned();
+        }
         self.refilter();
     }
 
     fn refilter(&mut self) {
-        let index = if self.adding() {
-            self.catalog.as_ref().map(|r| &r.index)
-        } else {
-            self.items.as_ref().map(|r| &r.index)
-        };
-        self.shown = index.map(|i| i.holding(&self.query.trim().to_lowercase()));
+        let query = self.query().trim().to_lowercase();
+        if self.adding() {
+            self.catalog_matches = self.catalog.as_ref().map(|r| r.index.holding(&query));
+        } else if let Some(stock) = &mut self.items {
+            let matches = stock.rows.index.holding(&query);
+            let mut visible = Vec::with_capacity(matches.len() + 1);
+            if query.is_empty() && stock.loose > 0 && stock.containers > 0 {
+                visible.push(None);
+            }
+            for place in (0..matches.len()).filter_map(|i| matches.at(i)) {
+                let item = &stock.rows.entries[place];
+                if query.is_empty()
+                    && item
+                        .location
+                        .as_ref()
+                        .is_some_and(|b| self.collapsed.contains(&b.id))
+                {
+                    continue;
+                }
+                visible.push(Some(place));
+            }
+            stock.visible = Arc::new(visible);
+        }
+    }
+
+    pub fn collapsed(&self, id: u64) -> bool {
+        self.collapsed.contains(&id)
+    }
+
+    pub fn toggle(&mut self, id: u64) {
+        if !self.collapsed.remove(&id) {
+            self.collapsed.insert(id);
+        }
+        self.refilter();
+    }
+
+    pub fn containers(&self) -> usize {
+        self.items.as_ref().map_or(0, |stock| stock.containers)
+    }
+
+    pub fn bags(&self) -> Arc<[Bag]> {
+        self.items
+            .as_ref()
+            .map(|stock| stock.bags.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn held(&self, d: &Definition) -> u64 {
+        self.items
+            .as_ref()
+            .and_then(|stock| stock.totals.get(&(d.kind, d.id)))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub fn destination(&mut self, bag: Option<Bag>) {
+        if let Pane::Confirm(change) = &mut self.pane
+            && let Change::Add(_, _, selected) = Arc::make_mut(change)
+        {
+            *selected = bag;
+        }
     }
 
     pub fn count(&self) -> Option<usize> {
-        self.items.as_ref().map(|r| r.entries.len())
+        self.items.as_ref().map(|r| r.rows.entries.len())
+    }
+
+    pub fn stacks(&self) -> Option<(&Arc<StackOrder>, &[Item])> {
+        if self.adding() {
+            return None;
+        }
+        let stock = self.items.as_ref()?;
+        Some((&stock.visible, &stock.rows.entries))
     }
 
     pub fn visible(&self) -> usize {
-        self.shown.as_ref().map_or(0, Shown::len)
+        if self.adding() {
+            self.catalog_matches.as_ref().map_or(0, Shown::len)
+        } else {
+            self.items.as_ref().map_or(0, |stock| stock.visible.len())
+        }
     }
 
     pub fn row(&self, at: usize) -> Option<Change> {
-        let i = self.shown.as_ref()?.at(at)?;
         Some(if self.adding() {
-            Change::Add(self.catalog.as_ref()?.entries[i].clone(), 1)
+            let i = self.catalog_matches.as_ref()?.at(at)?;
+            Change::Add(self.catalog.as_ref()?.entries[i].clone(), 1, None)
         } else {
-            let item = &self.items.as_ref()?.entries[i];
+            let stock = self.items.as_ref()?;
+            let item = &stock.rows.entries[(*stock.visible.get(at)?)?];
             Change::Remove(
                 item.clone(),
                 if item.whole_only() { item.quantity } else { 1 },
             )
         })
+    }
+
+    pub fn refreshing(&self) -> bool {
+        self.items.is_some()
+            && self
+                .pending
+                .as_ref()
+                .is_some_and(|job| matches!(job.task, Request::Refresh))
     }
 
     pub fn progress(&self) -> Option<&'static str> {
@@ -308,6 +477,16 @@ impl Inventory {
 
     fn accept(&mut self, reply: Result<Reply, String>) {
         let task = self.pending.take().map(|job| job.task);
+        if let Some(Request::Send(_, change)) = &task
+            && let Change::Add(_, _, destination) = change.as_ref()
+            && matches!(reply, Err(_) | Ok(Reply::Items(_, Some(Err(_)))))
+        {
+            // Make the uncertain write visible without opening unrelated containers.
+            self.query.clear();
+            if let Some(bag) = destination {
+                self.collapsed.remove(&bag.id);
+            }
+        }
         if reply.is_err() {
             self.next = Some(Instant::now() + Duration::from_secs(60));
             if self.adding() {
@@ -316,6 +495,17 @@ impl Inventory {
         }
         match reply {
             Ok(Reply::Items(items, result)) => {
+                if !self.collapsed.is_empty() {
+                    self.collapsed = items
+                        .rows
+                        .entries
+                        .iter()
+                        .filter(|i| {
+                            i.contents.is_some_and(|n| n > 0) && self.collapsed.contains(&i.id)
+                        })
+                        .map(|i| i.id)
+                        .collect();
+                }
                 self.items = Some(items);
                 self.error = None;
                 if let Some(result) = result {
@@ -360,7 +550,9 @@ impl Reader {
     }
 
     pub fn inventory_blocked(&self) -> Option<&'static str> {
-        if let Some(progress) = self.inventory.progress() {
+        if let Some(progress) = self.inventory.progress()
+            && !self.inventory.refreshing()
+        {
             return Some(progress);
         }
         if self.inventory.error.is_some() || self.inventory.items.is_none() {
@@ -376,13 +568,13 @@ impl Reader {
             return;
         }
         self.inventory.show(Pane::Catalog);
-        if self.inventory.catalog.is_none() {
+        if self.inventory.catalog.is_none() && !self.inventory.refreshing() {
             self.request_inventory(session, ctx, Request::Catalog);
         }
     }
 
     pub fn send_inventory(&mut self, session: Session, ctx: &StateContext) {
-        if self.inventory_blocked().is_some() {
+        if self.inventory.pending.is_some() || self.inventory_blocked().is_some() {
             return;
         }
         let Some(character) = self.inventory_character() else {
@@ -391,7 +583,7 @@ impl Reader {
         let Pane::Confirm(change) = self.inventory.pane() else {
             return;
         };
-        let request = Request::Send(character, change.clone().into());
+        let request = Request::Send(character, change.clone());
         self.inventory.cancel();
         self.inventory.result = None;
         self.request_inventory(session, ctx, request);
@@ -412,6 +604,8 @@ impl Reader {
             && self.inventory.next.is_none_or(|t| Instant::now() >= t)
         {
             self.request_inventory(session.clone(), ctx, Request::Refresh);
+        } else if self.on_page && self.inventory.adding() && self.inventory.catalog.is_none() {
+            self.request_inventory(session.clone(), ctx, Request::Catalog);
         }
     }
 
@@ -456,10 +650,11 @@ impl Reader {
 #[cfg(any(test, feature = "test-support"))]
 mod fixture {
     use super::*;
+    use serde_json::{Value, json};
 
     #[derive(Default)]
     pub(super) struct Shop {
-        items: Vec<Item>,
+        items: Vec<Value>,
         catalog: Vec<Definition>,
         pub writes: usize,
         pub lose_reply: bool,
@@ -475,6 +670,7 @@ mod fixture {
                     kind: 2,
                     bundle: 1,
                     pack: false,
+                    container: false,
                     name: name.to_string(),
                     detail: "Adventuring gear · Common".into(),
                 })
@@ -482,16 +678,7 @@ mod fixture {
             let items = catalog
                 .iter()
                 .enumerate()
-                .map(|(i, d)| Item {
-                    id: i as u64 + 10,
-                    name: d.name.clone(),
-                    quantity: 3,
-                    location: "Party inventory".into(),
-                    detail: String::new(),
-                    blocked: None,
-                    definition: Some(d.clone()),
-                    raw: serde_json::Value::Null.into(),
-                })
+                .map(|(i, d)| mapping(i as u64 + 10, d, 3, None))
                 .collect();
             Self {
                 items,
@@ -501,9 +688,18 @@ mod fixture {
         }
     }
 
+    fn mapping(id: u64, d: &Definition, quantity: u32, bag: Option<u64>) -> Value {
+        json!({"id":id,"entityTypeId":1439493548,"quantity":quantity,
+            "containerEntityId":bag.unwrap_or(45),"containerEntityTypeId":if bag.is_some(){1439493548}else{618115330},
+            "definition":{"id":d.id,"entityTypeId":d.kind,"name":d.name,"isContainer":d.container,"filterType":"Adventuring gear","rarity":"Common"}})
+    }
+
     impl Service for Shop {
         fn read(&mut self) -> Result<Vec<Item>, String> {
-            Ok(self.items.clone())
+            wire::inventory(
+                serde_json::from_value(json!({"partyItems":self.items})).unwrap(),
+                45,
+            )
         }
         fn catalog(&mut self) -> Result<Vec<Definition>, String> {
             Ok(self.catalog.clone())
@@ -514,20 +710,34 @@ mod fixture {
         fn write(&mut self, _: u64, change: &Change) -> Result<Vec<u64>, String> {
             self.writes += 1;
             match change {
-                Change::Add(d, n) => {
-                    self.items
-                        .iter_mut()
-                        .find(|i| i.definition.as_ref() == Some(d))
-                        .unwrap()
-                        .quantity += n
+                Change::Add(d, n, bag) => {
+                    let into = bag.as_ref().map(|b| b.id);
+                    let mut row = mapping(0, d, *n, into);
+                    if !d.container
+                        && let Some(found) = self.items.iter_mut().find(|i| {
+                            i["definition"]["id"] == d.id
+                                && i["containerEntityId"] == row["containerEntityId"]
+                                && i["containerEntityTypeId"] == row["containerEntityTypeId"]
+                        })
+                    {
+                        found["quantity"] =
+                            json!(found["quantity"].as_u64().unwrap() + u64::from(*n));
+                    } else {
+                        row["id"] = json!(
+                            self.items
+                                .iter()
+                                .map(|i| i["id"].as_u64().unwrap())
+                                .max()
+                                .unwrap_or_default()
+                                + 1
+                        );
+                        self.items.push(row);
+                    }
                 }
                 Change::Remove(item, n) => {
-                    self.items
-                        .iter_mut()
-                        .find(|i| i.id == item.id)
-                        .unwrap()
-                        .quantity -= n;
-                    self.items.retain(|i| i.quantity > 0);
+                    let found = self.items.iter_mut().find(|i| i["id"] == item.id).unwrap();
+                    found["quantity"] = json!(item.quantity - n);
+                    self.items.retain(|i| i["quantity"] != 0);
                 }
             }
             if self.lose_reply {
@@ -539,6 +749,40 @@ mod fixture {
     }
 
     impl Inventory {
+        pub fn simulate_containers(&mut self, names: &[&str]) {
+            let mut shop = Shop::new(names);
+            let mut bag = shop.catalog[0].clone();
+            bag.container = true;
+            bag.id = 1000;
+            bag.name = "Backpack".into();
+            for id in [201, 202] {
+                shop.items.push(mapping(id, &bag, 1, None));
+            }
+            shop.catalog.insert(0, bag.clone());
+            bag.name = "Belt pouch".into();
+            bag.id += 1;
+            shop.items.push(mapping(203, &bag, 1, None));
+            bag.name = "Scroll case".into();
+            bag.id += 1;
+            shop.items.push(mapping(204, &bag, 1, None));
+            for (i, item) in shop.items.iter_mut().take(names.len()).enumerate() {
+                let id = match i {
+                    0..=1 => continue,
+                    2..=4 => 201,
+                    5..=6 => 202,
+                    _ => 204,
+                };
+                item["containerEntityId"] = json!(id);
+                item["containerEntityTypeId"] = json!(1439493548);
+            }
+            shop.items[0]["quantity"] = json!(120);
+            shop.items[2]["limitedUse"] = json!({"maxUses":6,"numberUsed":2});
+            shop.items[6]["isAttuned"] = json!(true);
+            shop.items
+                .push(mapping(205, &shop.catalog[2], 2, Some(202)));
+            self.fixture = Some(shop);
+        }
+
         pub fn simulate(&mut self, names: &[&str]) {
             self.fixture = Some(Shop::new(names));
         }
@@ -548,6 +792,54 @@ mod fixture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bag_add_requires_the_same_destination_before_and_after() {
+        let mut inv = Inventory::default();
+        inv.simulate_containers(&["Chalk", "Rope", "Lantern", "Oil", "Piton", "Ration", "Ring"]);
+        let shop = inv.fixture.as_mut().unwrap();
+        let before = shop.read().unwrap();
+        let bag = Bag {
+            id: 201,
+            name: "Backpack #201".into(),
+        };
+        let rope = shop.catalog().unwrap()[2].clone();
+        let add = Change::Add(rope.clone(), 1, Some(bag.clone()));
+        assert!(add.allowed(&before));
+        shop.write(1, &Change::Add(rope, 1, None)).unwrap();
+        let wrong = shop.read().unwrap();
+        assert!(
+            !add.confirmed(&before, &wrong, &[]),
+            "a loose copy cannot confirm a bag add"
+        );
+        shop.write(1, &add).unwrap();
+        assert!(add.confirmed(&wrong, &shop.read().unwrap(), &[]));
+        let mut renamed = before;
+        renamed.iter_mut().find(|i| i.id == bag.id).unwrap().name = "Other".into();
+        assert!(!add.allowed(&renamed), "the target changed");
+
+        let gate = Mutex::new(true);
+        shop.lose_reply = true;
+        let send = Request::Send(1, add.into());
+        let reply = run(shop, send.clone(), &gate);
+        inv.toggle(201);
+        inv.toggle(202);
+        inv.filter("Chalk");
+        inv.show(Pane::Catalog);
+        inv.pending = Some(Pending {
+            task: send,
+            rx: mpsc::channel().1,
+        });
+        inv.accept(reply);
+        assert!(matches!(inv.pane(), Pane::Items) && inv.query().is_empty());
+        assert!(
+            !inv.collapsed(201) && inv.collapsed(202),
+            "expose only the uncertain destination"
+        );
+        assert!((0..inv.visible()).any(|row| matches!(inv.row(row),
+            Some(Change::Remove(item, _)) if item.name == "Rope" && item.location.as_ref() == Some(&bag) && item.quantity == 2
+        )));
+    }
 
     #[test]
     fn one_write_even_when_the_reply_is_lost() {
@@ -571,7 +863,7 @@ mod tests {
         let mut pack = shop.catalog().unwrap()[0].clone();
         pack.pack = true;
         let items = shop.read().unwrap();
-        let pack = Change::Add(pack, 1);
+        let pack = Change::Add(pack, 1, None);
         assert!(
             pack.confirmed(&[], &items, &[10, 11]),
             "both pack entries arrived"
@@ -580,7 +872,7 @@ mod tests {
             !pack.confirmed(&items, &items, &[10, 11]),
             "old entries do not confirm a pack"
         );
-        let add = Change::Add(shop.catalog().unwrap()[0].clone(), 2);
+        let add = Change::Add(shop.catalog().unwrap()[0].clone(), 2, None);
         inv.show(Pane::Catalog);
         shop.lose_reply = true;
         inv.accept(run(&mut shop, Request::Send(1, add.into()), &gate));

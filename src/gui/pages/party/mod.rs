@@ -48,6 +48,8 @@ pub struct State {
     /// The member list's keys and scroll (`kit::KeyList`).
     pub(crate) members: crate::gui::kit::KeyList,
     inventory: kit::KeyList,
+    catalog: kit::KeyList,
+    stacks: kit::KeptIndex,
     focus_inventory: bool,
 }
 

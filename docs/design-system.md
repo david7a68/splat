@@ -6141,18 +6141,34 @@ mark at the end of the name cell so the values stay aligned. In a mixed party, m
 characters `Made by hand`.
 
 While connected to a linked campaign, the last row of the Party list opens **Party inventory**.
-Give it the loot icon in the portrait slot and the number of stacks after the first read.
+Give it the loot icon in the portrait slot. Count stacks and containers separately after the first read.
 When there are no members, offer it in the empty state. It uses the sheet pane and its narrow
 Back control. Leaving an edited character for the inventory uses the same guard as opening a sheet.
 Keep the member list visible when the pane fits. **Refresh party** reads the open inventory too.
 
 In that pane, **Add item** opens the campaign’s D&D Beyond catalogue. Use a searchable key list
 for the catalogue and the shared inventory. Show the inventory filter above eight rows.
-Keep the quantity, item and action together. Put the kind or container under the name in a narrow
-pane and beside it when it fits. A click or Enter opens the quantity and confirmation dialog.
-Cancel has initial focus. Show the count on the action and offer **Whole stack** for a partial removal.
-Keep the search after a confirmed add. Escape cancels a question, leaves the catalogue or returns
-to the roster. Explain why an item in use cannot be removed.
+Use a single Read row (28 px) at all six sizes. Keep quantities aligned. Show the row action
+on hover or keyboard selection and keep Details visible on unavailable rows. Show how many
+copies the party holds beside catalogue results. Add kind and rarity when space permits.
+Keep both lists within LIST_MEASURE.
+
+Group stacks by mapping id. Put **Loose items** first. Each group has a shaded band and a
+top rule. Align the names and quantities across groups. A container shows its stack count
+or empty state. Its arrow and row menu collapse or expand the contents. During a search,
+show matches even in collapsed groups. Clearing the search restores the groups.
+Give containers with the same name distinct labels everywhere, including **Put in**, the
+confirmation and the result. A filter matches the container name as well as the item name.
+Show the location on filtered stacks so it remains visible when the heading is absent.
+
+A click or Enter opens the quantity and confirmation dialog. Delete on a removable stack
+opens the same question. Cancel has initial focus. Show the count on the action and offer
+**Whole stack** for a partial removal. An occupied container opens details with a reason
+and Close. **Put in** offers **Loose items** and eligible containers for ordinary adds.
+Keep the catalogue search after a confirmed add and the inventory filter on return.
+If an add is uncertain, clear the filter and expand its destination for inspection.
+Escape cancels a question, leaves the catalogue or returns to the roster. A background read
+keeps the rows in place and the active stack follows its id.
 Keep the last action result in the Party footer until dismissal, the next inventory action,
 a change of campaign or a change of sign-in.
 

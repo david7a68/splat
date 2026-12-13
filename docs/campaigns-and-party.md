@@ -48,21 +48,31 @@ again. Splat keeps this list in memory until you disconnect or change campaigns.
 To change the shared items, you need permission to edit at least one character in the
 campaign. You can leave combat sync off.
 
-- To add equipment, select **Add item**. Search the D&D Beyond catalogue, then choose
-  a result. Set the quantity and check the count on **Add**. For bundles, this count
-  includes all the items in the bundles. After adding, you can search for another
-  item or select **Back to inventory**.
-- To remove equipment, select its row. Check the container and quantity, then select
-  **Remove**. To remove all copies, select **Whole stack** before you confirm.
-  You can only remove a custom item as a whole stack. Empty containers and release
-  items in use on D&D Beyond first.
+Loose items come first. Each container has its own heading and a stack count. Containers
+with the same name have a number from D&D Beyond. Use that number to tell them apart.
+Use the arrow beside a container to hide or show its contents. You can also select the
+row and press Shift+F10 for the same choices. Searches include hidden items.
+
+- **Find an item.** Above eight stacks, filter by item or container name. Enter a bag’s
+  name to see its contents. When you find an item by name, the row shows its location.
+- **Add an item.** Choose **Add item** and search the D&D Beyond catalogue. The count
+  beside a result includes copies in containers. Select a result. Use **Put in** to choose
+  a shared container if one is available. The default is **Loose items**.
+  Containers and packs always go there. Set the quantity, then check the count on
+  **Add**. For bundles, this count includes all the items in the bundles.
+  Search again to add another item. **Back to inventory** restores your previous filter.
+- **Remove items.** Choose a stack or press Delete on its row. Check the location and
+  quantity. Use **Whole stack** to select all copies, then confirm. Custom items can
+  only be removed as a whole stack. Choose **Details** to see why an item is unavailable.
+- **Remove a container.** Empty it first. Move items you want to keep and any coins on
+  D&D Beyond. Removing an item in Splat deletes it from the shared inventory.
 - In either search field, use the arrow keys to choose a row and Enter to review it.
   Escape cancels the question, leaves the catalogue or returns to the roster.
 
 These actions change D&D Beyond immediately after confirmation. Splat cannot undo them.
 If the reply is lost, check the quantity before trying again. Splat never resends a change
 on its own. Players may need to refresh an open D&D Beyond tab to see the change.
-Manage coins and create custom items on D&D Beyond.
+Manage coins, move existing items and create custom items on D&D Beyond.
 
 ## Read or refresh character sheets
 

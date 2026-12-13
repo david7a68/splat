@@ -164,10 +164,17 @@ pub(super) fn list(
     let summary = reader.inventory.count().map_or_else(
         || "D&D Beyond".to_owned(),
         |n| {
-            if n == 1 {
+            let bags = reader.inventory.containers();
+            let stacks = n - bags;
+            let summary = if stacks == 1 {
                 "1 stack".into()
             } else {
-                format!("{n} stacks")
+                format!("{stacks} stacks")
+            };
+            match bags {
+                0 => summary,
+                1 => format!("{summary} · 1 container"),
+                _ => format!("{summary} · {bags} containers"),
             }
         },
     );

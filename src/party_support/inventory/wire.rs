@@ -1,7 +1,7 @@
 //! A party read belongs to the campaign. The character service also needs an editable
 //! character for a write. On an add, omitting the container would give that character the item.
-use super::{Change, Definition, Item, Service};
-use crate::auth::Session;
+use super::{Bag, Change, Definition, Item, Service};
+use crate::{auth::Session, library::natural_key};
 use reqwest::{
     Method,
     blocking::{Client, RequestBuilder},
@@ -148,6 +148,7 @@ struct Entry {
     can_be_added_to_inventory: Option<bool>,
     bundle_size: Option<u32>,
     is_pack: Option<bool>,
+    is_container: Option<bool>,
     filter_type: Option<String>,
     rarity: Option<String>,
     is_legacy: Option<bool>,
@@ -172,6 +173,7 @@ impl Entry {
             kind: self.entity_type_id,
             bundle: self.bundle_size.unwrap_or(1).max(1),
             pack: self.is_pack == Some(true),
+            container: self.is_container == Some(true),
             name: self.name,
             detail,
         }
@@ -204,20 +206,20 @@ fn catalog(
         })
         .map(Entry::definition)
         .collect::<Vec<_>>();
-    definitions.sort_by_cached_key(|d| (d.name.to_lowercase(), d.kind, d.id));
+    definitions.sort_by_cached_key(|d| (natural_key(&d.name), d.kind, d.id));
     Ok(definitions)
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Inventory {
+pub(super) struct Inventory {
     party_items: Vec<Value>,
     party_values: Option<Vec<Value>>,
     party_restrictions: Option<Vec<Value>>,
     party_infusions: Option<Vec<Value>>,
 }
 
-fn inventory(data: Inventory, campaign: u64) -> Result<Vec<Item>, String> {
+pub(super) fn inventory(data: Inventory, campaign: u64) -> Result<Vec<Item>, String> {
     let mut values = HashMap::<_, Vec<Value>>::new();
     for value in data.party_values.into_iter().flatten() {
         let key = (number(&value["valueId"]), number(&value["valueTypeId"]));
@@ -233,9 +235,11 @@ fn inventory(data: Inventory, campaign: u64) -> Result<Vec<Item>, String> {
         restricted.insert(number(&row["inventoryMappingId"]).ok_or(INVALID)?);
     }
     // Index once. Names and even definitions can repeat, including two bags of the same kind.
-    let mut names = HashMap::new();
-    let mut occupied = HashSet::new();
-    let mut items = Vec::new();
+    let mut ids = HashSet::new();
+    let mut bag_names = HashMap::<String, usize>::new();
+    let mut bags = Vec::new();
+    let mut children = HashMap::<u64, Vec<Item>>::new();
+    let mut rows = Vec::with_capacity(data.party_items.len());
     for raw in data.party_items {
         let id = number(&raw["id"]).ok_or(INVALID)?;
         let quantity = raw["quantity"]
@@ -251,28 +255,33 @@ fn inventory(data: Inventory, campaign: u64) -> Result<Vec<Item>, String> {
             .or_else(|| definition.as_ref().map(|d| d.name.as_str()))
             .unwrap_or("Unknown item")
             .to_owned();
-        if names.insert(id, name.clone()).is_some() {
+        if !ids.insert(id) {
             return Err(INVALID.into());
         }
-        let parent = number(&raw["containerEntityId"]);
-        let location = match number(&raw["containerEntityTypeId"]) {
-            Some(CAMPAIGN) if parent == Some(campaign) => None,
-            Some(CONTAINER) => {
-                let container = parent.ok_or(INVALID)?;
-                occupied.insert(container);
-                Some(container)
-            }
+        let bag = definition.as_ref().is_some_and(|d| d.container);
+        let parent = number(&raw["containerEntityId"]).ok_or(INVALID)?;
+        let in_bag = match number(&raw["containerEntityTypeId"]) {
+            Some(CAMPAIGN) if parent == campaign => false,
+            Some(CONTAINER) if !bag => true,
             _ => return Err(INVALID.into()),
         };
-        let blocked = if definition.is_none() || quantity == 0 {
+        let invalid = quantity == 0
+            || definition
+                .as_ref()
+                .is_none_or(|d| d.id == 0 || d.kind == 0 || d.name.trim().is_empty())
+            || (bag && number(&raw["entityTypeId"]) != Some(CONTAINER));
+        let in_use =
+            restricted.contains(&id) || raw["equipped"] == true || raw["isAttuned"] == true;
+        let blocked = if invalid {
             Some("Check this item on D&D Beyond.")
-        } else if restricted.contains(&id) || raw["equipped"] == true || raw["isAttuned"] == true {
+        } else if in_use {
             Some("This item is in use. Release it on D&D Beyond first.")
-        } else if raw["currency"]
-            .as_object()
-            .is_some_and(|coins| coins.values().any(|v| v != 0 && !v.is_null()))
+        } else if !raw["currency"].is_null()
+            && raw["currency"]
+                .as_object()
+                .is_none_or(|coins| coins.values().any(|v| v != 0 && !v.is_null()))
         {
-            Some("Empty this container on D&D Beyond first.")
+            Some("Move the coins out of this container on D&D Beyond first.")
         } else {
             None
         };
@@ -290,25 +299,54 @@ fn inventory(data: Inventory, campaign: u64) -> Result<Vec<Item>, String> {
             id,
             name,
             quantity,
-            location: String::new(),
+            location: None,
+            contents: None,
+            // Contents and coins prevent removal but do not prevent adding another item.
+            can_store: bag && !invalid && !in_use,
             blocked: blocked.map(str::to_owned),
             definition,
             raw: Value::Array(vec![raw, Value::Array(attributes)]).into(),
         };
-        items.push((item, location));
-    }
-    let mut rows = Vec::with_capacity(items.len());
-    for (mut item, parent) in items {
-        item.location = match parent {
-            Some(id) => names.get(&id).ok_or(INVALID)?.clone(),
-            None => "Party inventory".into(),
-        };
-        if occupied.contains(&item.id) {
-            item.blocked = Some("Empty this container on D&D Beyond first.".into());
+        if bag {
+            *bag_names.entry(item.name.to_lowercase()).or_default() += 1;
+            bags.push(item);
+        } else if in_bag {
+            children.entry(parent).or_default().push(item);
+        } else {
+            rows.push(item);
         }
-        rows.push(item);
     }
-    rows.sort_by_cached_key(|item| (item.name.to_lowercase(), item.id));
+    let order = |item: &Item| (natural_key(&item.name), item.id);
+    rows.sort_by_cached_key(order);
+    bags.sort_by_cached_key(order);
+    for mut bag in bags {
+        if bag_names[&bag.name.to_lowercase()] > 1
+            || bag.name.eq_ignore_ascii_case("Party inventory")
+            || bag.name.eq_ignore_ascii_case("Loose items")
+        {
+            bag.name = format!("{} #{}", bag.name, bag.id);
+        }
+        let mut stacks = children.remove(&bag.id).unwrap_or_default();
+        bag.contents = Some(stacks.len());
+        if !stacks.is_empty() && bag.blocked.is_none() {
+            bag.blocked = Some(
+                "To remove this container, empty it first. Move items you want to keep on D&D Beyond.".into(),
+            );
+        }
+        for stack in &mut stacks {
+            stack.location = Some(Bag {
+                id: bag.id,
+                name: bag.name.clone(),
+            });
+        }
+        rows.push(bag);
+        stacks.sort_by_cached_key(order);
+        rows.extend(stacks);
+    }
+    // A child may arrive before its bag, but never without it.
+    if !children.is_empty() {
+        return Err(INVALID.into());
+    }
     Ok(rows)
 }
 
@@ -331,14 +369,21 @@ fn mutation(
     change: &Change,
 ) -> Result<(Method, &'static str, Value), String> {
     let (method, path, mut body) = match change {
-        Change::Add(d, count) if *count > 0 && d.kind != CUSTOM => (
-            Method::POST,
-            "v5/inventory/item",
-            json!({"equipment":[{
-                "containerEntityId":campaign,"containerEntityTypeId":CAMPAIGN,
-                "entityId":d.id,"entityTypeId":d.kind,"quantity":count
-            }]}),
-        ),
+        Change::Add(d, count, bag) if *count > 0 && d.kind != CUSTOM => {
+            let (parent, kind) = match bag {
+                None => (campaign, CAMPAIGN),
+                Some(bag) if bag.id != 0 && !d.container && !d.pack => (bag.id, CONTAINER),
+                Some(_) => return Err("Add containers and packs to the party inventory.".into()),
+            };
+            (
+                Method::POST,
+                "v5/inventory/item",
+                json!({"equipment":[{
+                    "containerEntityId":parent,"containerEntityTypeId":kind,
+                    "entityId":d.id,"entityTypeId":d.kind,"quantity":count
+                }]}),
+            )
+        }
         Change::Remove(item, count)
             if item.blocked.is_none() && *count > 0 && *count <= item.quantity =>
         {
@@ -384,7 +429,7 @@ mod tests {
         json!({
             "partyItems":[
                 {"id":71,"entityTypeId":CONTAINER,"quantity":1,"containerEntityId":45,"containerEntityTypeId":CAMPAIGN,
-                 "definition":{"id":21,"entityTypeId":35,"name":"Bag"}},
+                 "definition":{"id":21,"entityTypeId":35,"name":"Bag","isContainer":true}},
                 {"id":72,"entityTypeId":CONTAINER,"quantity":5,"containerEntityId":71,"containerEntityTypeId":CONTAINER,
                  "definition":{"id":22,"entityTypeId":36,"name":"Arrow","canBeAddedToInventory":true,"filterType":"Ammunition"}}
             ],
@@ -418,7 +463,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(definitions.len(), 1);
-        let add = Change::Add(definitions[0].clone(), 3);
+        let add = Change::Add(definitions[0].clone(), 3, None);
         assert_eq!(add.pieces(), 60, "three bundles of arrows");
         assert_eq!(
             mutation(45, 63, &add).unwrap(),
@@ -432,9 +477,30 @@ mod tests {
             )
         );
         let rows = inventory(serde_json::from_value(data).unwrap(), 45).unwrap();
-        assert_eq!(rows[0].location, "Blue bag");
-        assert!(rows[1].blocked.is_some());
-        let remove = |n| mutation(45, 63, &Change::Remove(rows[0].clone(), n));
+        let bag = Bag {
+            id: 71,
+            name: "Blue bag".into(),
+        };
+        assert_eq!(rows[0].contents, Some(1));
+        assert_eq!(rows[1].location.as_ref(), Some(&bag));
+        assert!(rows[0].blocked.is_some() && rows[0].can_store && !rows[1].can_store);
+        let into_bag = |d| mutation(45, 63, &Change::Add(d, 3, Some(bag.clone())));
+        assert_eq!(
+            into_bag(definitions[0].clone()).unwrap(),
+            (
+                Method::POST,
+                "v5/inventory/item",
+                json!({
+                    "characterId":63, "equipment":[{"entityId":22,"entityTypeId":36,"quantity":3,
+                    "containerEntityId":71,"containerEntityTypeId":1439493548}]
+                })
+            )
+        );
+        assert!(into_bag(rows[0].definition.clone().unwrap()).is_err());
+        let mut pack = definitions[0].clone();
+        pack.pack = true;
+        assert!(into_bag(pack).is_err());
+        let remove = |n| mutation(45, 63, &Change::Remove(rows[1].clone(), n));
         assert_eq!(
             remove(2).unwrap(),
             (
@@ -459,7 +525,7 @@ mod tests {
         let mut data = entries();
         data["partyItems"][1]["definition"]["entityTypeId"] = json!(988229960);
         let rows = inventory(serde_json::from_value(data).unwrap(), 45).unwrap();
-        let remove = |n| mutation(45, 63, &Change::Remove(rows[0].clone(), n));
+        let remove = |n| mutation(45, 63, &Change::Remove(rows[1].clone(), n));
         assert!(remove(1).is_err());
         assert_eq!(
             remove(5).unwrap(),
@@ -475,10 +541,49 @@ mod tests {
     fn invalid_or_restricted_mappings_cannot_be_removed() {
         let mut data = entries();
         let read = |value| inventory(serde_json::from_value(value).unwrap(), 45);
-        data["partyRestrictions"] = json!([{"inventoryMappingId":72,"itemId":22}]);
-        assert!(read(data.clone()).unwrap()[0].blocked.is_some());
+        data["partyRestrictions"] =
+            json!([{"inventoryMappingId":72,"itemId":22},{"inventoryMappingId":71,"itemId":21}]);
+        let rows = read(data.clone()).unwrap();
+        assert!(rows[1].blocked.is_some());
+        assert!(!rows[0].can_store);
         data["partyItems"][1]["id"] = json!(71);
         assert!(read(data).is_err());
         assert!(inventory(serde_json::from_value(entries()).unwrap(), 99).is_err());
+        let mut dangling = entries();
+        dangling["partyItems"][1]["containerEntityId"] = json!(73);
+        assert!(read(dangling).is_err());
+        let mut unknown = entries();
+        unknown["partyItems"][0]["definition"]["isContainer"] = json!(false);
+        assert!(read(unknown).is_err());
+    }
+
+    #[test]
+    fn same_name_bags_keep_their_own_stacks_and_empty_bags_stay_visible() {
+        let mut data = entries();
+        let mut empty = data["partyItems"][0].clone();
+        empty["id"] = json!(73);
+        empty["definition"]["name"] = json!("Blue bag");
+        let mut coins = empty.clone();
+        coins["id"] = json!(74);
+        coins["currency"] = json!({"gp":1});
+        let mut loose = data["partyItems"][1].clone();
+        loose["id"] = json!(75);
+        loose["containerEntityId"] = json!(45);
+        loose["containerEntityTypeId"] = json!(CAMPAIGN);
+        let mappings = data["partyItems"].as_array_mut().unwrap();
+        mappings.extend([empty, coins, loose]);
+        mappings.reverse();
+        let rows = inventory(serde_json::from_value(data).unwrap(), 45).unwrap();
+        assert_eq!(
+            rows.iter().map(|i| i.id).collect::<Vec<_>>(),
+            [75, 71, 72, 73, 74]
+        );
+        assert_eq!(rows[0].location, None);
+        assert_eq!(rows[1].name, "Blue bag #71");
+        assert_eq!(rows[2].location.as_ref().unwrap().name, "Blue bag #71");
+        assert_eq!(rows[3].name, "Blue bag #73");
+        assert_eq!(rows[3].contents, Some(0));
+        assert!(rows[3].blocked.is_none() && rows[3].can_store);
+        assert!(rows[4].blocked.is_some() && rows[4].can_store);
     }
 }
