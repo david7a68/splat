@@ -29,8 +29,6 @@ pub(crate) struct State {
     held_missing: Option<Uuid>,
     /// Words typed while no control has the keyboard (`keys`): the root's interceptor.
     typed_keys: Option<gpui::Subscription>,
-    /// The plan column's place in the focus tree: a plan control has the keyboard inside it.
-    plan_focus: Option<gpui::FocusHandle>,
     /// The session note was drawn in the page. Ctrl+E outside an editor acts only here.
     pub(super) page_visible: bool,
     previews: Memo<Revision, PreviewRows>,
@@ -278,16 +276,6 @@ pub(super) fn page_editor(root: &SplatRoot) -> Option<kit::NoteHandle> {
         .cloned()
 }
 
-/// The plan column's focus handle, made once (`session::render` tracks it on the plan).
-pub(super) fn plan_focus(root: &mut SplatRoot, cx: &mut App) -> gpui::FocusHandle {
-    root.pages
-        .sessions
-        .note
-        .plan_focus
-        .get_or_insert_with(|| cx.focus_handle())
-        .clone()
-}
-
 /// The note's keys (`init`'s interceptor): beside the Notes
 /// panel, words typed or pasted while no control has the keyboard belong in the note: a stray
 /// click leaves the keyboard on nothing while the DM's eyes are on the table. A key's character
@@ -393,7 +381,7 @@ fn frame_edges() -> gpui::Pixels {
 }
 
 /// The note frame's natural width: the reader's measure and the frame's edges.
-fn natural_frame_width() -> gpui::Pixels {
+pub(super) fn natural_frame_width() -> gpui::Pixels {
     READER_MEASURE + frame_edges()
 }
 
@@ -539,18 +527,7 @@ fn drawn_editor(
         handle.set_caret(caret, window, cx);
     }
     let focused = handle.focused(window, cx);
-    // Elsewhere is a plan control: not the note's own `/` search field, the tabs or a control
-    // outside the plan, which in the tab layout would swap the note (and its menu) for the plan.
-    let elsewhere = root
-        .pages
-        .sessions
-        .note
-        .plan_focus
-        .as_ref()
-        .is_some_and(|plan| plan.contains_focused(window, cx));
-    root.app
-        .sessions
-        .gv_note_has_focus(view, focused, elsewhere);
+    root.app.sessions.gv_note_has_focus(focused);
     let id = ElementId::Name(SharedString::from(format!(
         "session-note-{}-{}",
         session.map_or_else(String::new, |id| id.to_string()),

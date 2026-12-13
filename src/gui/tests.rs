@@ -808,7 +808,7 @@ fn the_switcher_changes_the_campaign() {
     );
     shell.click("Create session");
     let created = locked(&mut shell);
-    shell.click("Add a scene");
+    shell.click_through(&["id:session-tabs-Plan", "Add a scene"]);
     shell.type_text("A warning");
     let scene = locked(&mut shell);
     shell.click_through(&["Library", "Scene draft"]);
@@ -2955,7 +2955,12 @@ fn a_list_keeps_its_place_after_a_visit() {
         )
         .expect("a session note");
     }
-    shell.update_app(|app| app.sessions.refresh());
+    shell.update_app(|app| {
+        app.sessions.refresh();
+        // Open the draft as a campaign load does. A row clicked in the list would take
+        // the keyboard and scroll fully into view when a new session moves it.
+        app.sessions.select(app.sessions.current());
+    });
     // World notes enough to scroll.
     let folder = sessions
         .parent()
@@ -3053,6 +3058,9 @@ fn a_list_keeps_its_place_after_a_visit() {
             super::pages::library::tests::loaded(&mut shell);
         }
         shell.settle();
+        if page == Page::Sessions {
+            shell.press("ctrl-\\");
+        }
         // The DM turns the wheel over the row: the list moves under it.
         let name = first(&mut shell, page);
         let top = shell

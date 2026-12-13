@@ -41,7 +41,15 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 
 ## Plan a session
 
-- Open **Session**. The plan shows completed events and fights still to come.
+- Open **Session** to write in your chosen template. Select the draft title
+  or press **Ctrl+Shift+O** to find a session.
+- On a wide screen, the previous session opens to the left. Select its title
+  or press **Ctrl+Shift+P** to compare another note. **Alt+Page Up** and
+  **Alt+Page Down** step through older and newer notes. The reference is
+  read-only. Your draft and the session in play stay where you left them.
+- Use the book button to show or hide the comparison. Open **Lookup** on the
+  right with **Ctrl+K**. Use **Ctrl+\** for the full session list.
+- Select **Plan** for completed events and fights still to come.
 - Select **Fight** to add or create an encounter. Splat adds a link such as
   `- [[Encounters/Bridge Ambush|Bridge Ambush]]` under `Plan for tonight`.
   The link opens the file in Obsidian. You can also use a path with `.md`,

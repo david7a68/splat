@@ -5,6 +5,7 @@
 //! it through `Sessions::gv_*` (`src/sessions/gpui_facade.rs`) and acts through its methods; this
 //! folder keeps only GPUI state.
 mod banner;
+mod comparison;
 mod footer;
 mod form;
 mod list;
@@ -50,6 +51,7 @@ const PLAN_MAX_WIDTH: Pixels = px(480.0);
 #[derive(Default)]
 pub struct State {
     pub(crate) planner: planner::State,
+    comparison: comparison::State,
     /// The note editor's last words as the editor sent them, by session, so a change the
     /// program made (a load, an act) replaces the editor's words and the DM's typing never does.
     pub(super) note: note::State,
@@ -71,7 +73,7 @@ pub struct State {
     pub(super) template_keys: crate::gui::kit::KeyList,
     /// The list's rows by their sessions, for its keys (`list::keys`).
     pub(super) list_index: crate::gui::kit::KeptIndex,
-    /// The Add strip's Fight button: a new session's keyboard starts there.
+    /// The Add strip’s Fight button takes focus when Plan opens.
     pub(super) add_fight_focus: Option<gpui::FocusHandle>,
     /// The campaign's saved runs as the plan reads them, kept while they and the open run's
     /// facts stay the same (`with_plan`).
@@ -129,6 +131,10 @@ pub(crate) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
 pub(crate) enum SessionKey {
     List,
     Source,
+    Draft,
+    Compare,
+    Older,
+    Newer,
 }
 
 /// The Session page's keys: GPUI binds each row to its action (`bindings`).
@@ -138,6 +144,26 @@ const KEYS: &[kit::KeyRow<SessionKey>] = &[
         chords: &[kit::Chord::Ctrl("\\")],
         words: "Show or hide the session list",
     },
+    kit::KeyRow::new(
+        SessionKey::Draft,
+        &[kit::Chord::CtrlShift("o")],
+        "Find a draft",
+    ),
+    kit::KeyRow::new(
+        SessionKey::Compare,
+        &[kit::Chord::CtrlShift("p")],
+        "Find a session to compare",
+    ),
+    kit::KeyRow::new(
+        SessionKey::Older,
+        &[kit::Chord::Alt("pageup")],
+        "Compare an older session",
+    ),
+    kit::KeyRow::new(
+        SessionKey::Newer,
+        &[kit::Chord::Alt("pagedown")],
+        "Compare a newer session",
+    ),
     kit::KeyRow {
         action: SessionKey::Source,
         chords: &[kit::Chord::Ctrl("e")],
@@ -151,6 +177,10 @@ pub(crate) fn bindings(cx: &gpui::App) -> Vec<gpui::KeyBinding> {
     kit::key_table::bindings(
         KEYS,
         |key| match key {
+            // Local to the notebook, including its editor.
+            SessionKey::Draft | SessionKey::Compare | SessionKey::Older | SessionKey::Newer => {
+                Vec::new()
+            }
             SessionKey::List => vec![(
                 Box::new(crate::gui::ToggleSessionList) as Box<dyn gpui::Action>,
                 None,
@@ -279,6 +309,8 @@ pub(crate) fn render(
 ) -> AnyElement {
     root.pages.sessions.note.page_visible = false;
     root.app.sessions.gv_follow_context();
+    // Only an editor drawn in this frame can own Ctrl+S.
+    root.app.sessions.gv_note_has_focus(false);
     let width = page_width(root, window, cx);
     let sessions = &root.app.sessions;
     let folder_missing = sessions.folder_missing();
@@ -378,7 +410,7 @@ fn header(
     let toggle = sessions
         .gv_offers_list_toggle(width >= TWO_COLUMNS_FROM)
         .then(|| {
-            let hidden = sessions.list_hidden;
+            let hidden = !sessions.list_open;
             kit::IconButton::new(
                 "session-list-toggle",
                 icons::SESSION_LIST,
@@ -434,7 +466,7 @@ fn header(
                 .children(toggle),
         )
         .child(kit::rule().mt(theme::LINE_GAP))
-        .child(kit::gap(L))
+        .child(kit::gap(if templates || in_form { L } else { S }))
         .into_any_element()
 }
 
@@ -568,7 +600,9 @@ pub(crate) fn save_key(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     let sessions = &mut root.app.sessions;
     if sessions.gv_templates_shown() {
         sessions.gv_save_template();
-    } else if root.app.encounters.group_open_in_plan() && !root.app.sessions.gv_note_had_focus() {
+    } else if sessions.gv_editing_group_here(root.app.encounters.group_open_in_plan())
+        && !sessions.gv_note_had_focus()
+    {
         super::encounters::save_key(root, cx);
     } else {
         root.app.sessions.gv_save_note();

@@ -3648,7 +3648,7 @@ impl Sessions {
         let mut rewards = None;
         match press.id {
             super::SessionAct::Plan(act) => match act {
-                FooterAct::GoToGroup => self.select(self.group_session),
+                FooterAct::GoToGroup => self.show_group_plan(),
                 FooterAct::UndoGroupDiscard => self.wants_group_undo = press.ticket,
                 FooterAct::UndoGroupRemove => {
                     self.undo_plan_mark(press.ticket, Self::undo_group_remove);
@@ -3850,9 +3850,8 @@ impl Sessions {
         };
         if plan.group_open && self.not_being_played().is_none() {
             let label = self
-                .notes
-                .iter()
-                .find(|note| Some(note.id) == self.group_session)
+                .group_session
+                .and_then(|id| self.gv_note_of(id))
                 .map_or_else(
                     || "another session".to_owned(),
                     |note| format!("“{}”", note.label()),

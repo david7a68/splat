@@ -4435,7 +4435,7 @@ fn list_formats_group() {
         shell.scroll_into_view("id:edit-group:Encounter Groups/Bridge guards.md");
         list_capture(shell, size, "06-flagged-group");
         crate::gui::pages::sessions::tests::new_session_on_page(shell, "The crossing");
-        shell.click("id:plan-add-group-button");
+        shell.click_through(&["id:session-tabs-Plan", "id:plan-add-group-button"]);
         shell.click("Bridge guards");
         assert!(shell.has_text(|s| s.contains("HP lots")));
         list_capture(shell, size, "07-group-in-plan");

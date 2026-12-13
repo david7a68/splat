@@ -312,9 +312,8 @@ pub enum SessionAct {
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Tab {
-    #[default]
     Plan,
-    /// In a narrow page, the note has its own tab. In a wide one, it stands beside the plan.
+    #[default]
     Note,
     Recordings,
 }
@@ -394,6 +393,7 @@ impl Plan<'_> {
 /// What the previous session left, for the top of this one.
 struct LastTime {
     body: std::sync::Arc<str>,
+    print: splat_campaign::file_batch::Print,
     id: Uuid,
     label: String,
     what_happened: Option<String>,
@@ -990,10 +990,8 @@ pub struct Sessions {
     pub party_bar: Option<bool>,
     /// The party has members, and the bar does not show, so the header offers it.
     pub party_hidden: bool,
-    /// The DM hid the session list. It is the DM's choice for the app, saved with the window's
-    /// state, and only the header's toggle (or `Ctrl+\`) changes it. The list still shows where
-    /// it is the only thing to show (`gv_list_hides`).
-    pub list_hidden: bool,
+    /// The session browser is optional. A missing selection still shows the list.
+    pub list_open: bool,
     pub run_open: bool,
     campaign: Option<Campaign>,
     folder: Option<PathBuf>,
@@ -1086,7 +1084,7 @@ pub struct Sessions {
     /// by its id without a scan of the list (`gv_note_of`).
     ids: crate::design::memo::Memo<
         crate::design::memo::Revision,
-        std::collections::HashMap<Uuid, usize>,
+        std::sync::Arc<std::collections::HashMap<Uuid, usize>>,
     >,
     /// The session being played and the dated words, kept for the inputs they were worked out
     /// from (`played_session`, `current_dated`).
@@ -1185,7 +1183,7 @@ pub struct Sessions {
     /// Back to the note, with its caret where it was.
     refocus_note: bool,
     focus_form_title: bool,
-    /// A session was just made: the plan's first Add action takes the keyboard once.
+    /// Opening Plan puts the keyboard on its first Add action.
     focus_plan: bool,
     /// The open run's name, and the session its event is in.
     pub open_run: Option<(String, Uuid)>,
@@ -2794,9 +2792,11 @@ impl Sessions {
     /// The plan that assembles a group, on its Plan tab: where the rail's `Group draft` link
     /// takes a group that the plan owns (FF2), so that its Save still links it there.
     pub fn show_group_plan(&mut self) {
-        if self.group_session.is_some() {
-            self.select(self.group_session);
-            self.tab = Tab::Plan;
+        if let Some(session) = self.group_session {
+            self.open(session);
+            if self.selected == self.group_session && !self.gv_locked() {
+                self.tab = Tab::Plan;
+            }
         }
     }
 
@@ -2991,15 +2991,14 @@ impl Sessions {
 
     /// A session is open in the pane: the selected note is in the folder's list.
     fn session_open(&self) -> bool {
-        self.selected
-            .is_some_and(|id| self.notes.iter().any(|note| note.id == id))
+        self.gv_selected_note().is_some()
     }
 
     /// The wide page leaves the list out: the DM hid it, and a session stands in its place.
     /// With no session open, the list is the only thing to show, so it shows; the DM's
     /// choice stays.
     pub fn gv_list_hides(&self) -> bool {
-        self.list_hidden && self.session_open()
+        !self.list_open && self.session_open()
     }
 
     /// The header offers the list's toggle: the notes view of a wide page, with a session open
@@ -3017,7 +3016,7 @@ impl Sessions {
     }
 
     pub fn toggle_list(&mut self) {
-        self.list_hidden = !self.list_hidden;
+        self.list_open = !self.list_open;
     }
 
     /// Explicit play confirms the destination without changing the saved date.
@@ -4790,11 +4789,9 @@ impl Sessions {
                     self.say_where_the_run_stays(id);
                 }
                 self.write_in_note();
-                // A new session is for prep: the keyboard starts in the plan, at its Add strip,
-                // and the plan is shown at every width (a narrow page's Note tab hides it).
                 if form.editing.is_none() {
-                    self.tab = Tab::Plan;
-                    self.focus_plan = true;
+                    // Focus the draft without inserting a heading into a custom template.
+                    self.refocus_note = true;
                     if let Some(campaign) = &self.campaign {
                         self.last_template
                             .insert(campaign.id, form.template.clone());
@@ -5365,7 +5362,8 @@ impl Sessions {
                         _ => carry::processed_recap(self.folder.as_deref()?, note.id),
                     });
                 LastTime {
-                    body: body.into(),
+                    body: splat_content_ui::note_editor::normalise_line_endings(body).into(),
+                    print: splat_campaign::file_batch::Print::of(text.as_bytes()),
                     id: note.id,
                     label,
                     what_happened,
@@ -5746,6 +5744,9 @@ impl Sessions {
                 }
                 None => self.end_notice(),
             },
+            SessionAct::Open(session) if plan.group_open && session == self.group_session => {
+                self.show_group_plan();
+            }
             SessionAct::Open(session) => self.select(session),
             SessionAct::OpenSettings => self.wants_processing_settings = true,
             SessionAct::UndoCarry(session) => self.undo_carry(session, press.ticket),
@@ -7925,10 +7926,9 @@ mod tests {
             selected: Some(note.id),
             ..Sessions::default()
         };
-        assert!(
-            !sessions.gv_list_hides(),
-            "the list shows until the DM hides it"
-        );
+        assert!(sessions.gv_list_hides(), "the list opens on demand");
+        sessions.toggle_list();
+        assert!(!sessions.gv_list_hides());
         assert!(sessions.gv_offers_list_toggle(true));
         assert!(
             !sessions.gv_offers_list_toggle(false),
@@ -7944,7 +7944,7 @@ mod tests {
             sessions.selected = selected;
             assert!(!sessions.gv_list_hides(), "{case}");
             assert!(!sessions.gv_offers_list_toggle(true), "{case}");
-            assert!(sessions.list_hidden, "{case}");
+            assert!(!sessions.list_open, "{case}");
         }
         sessions.selected = Some(note.id);
         assert!(
@@ -8225,16 +8225,11 @@ mod tests {
             made.contains("Changed outside"),
             "made from the folder's template: {made:?}"
         );
-        // A new session is for prep: the keyboard starts in the plan, not in the note.
         assert!(
-            sessions.gv_take_plan_focus() && !sessions.focus_notes,
-            "the plan takes the keyboard"
+            sessions.gv_wants_focus() && !sessions.focus_notes,
+            "the draft gets focus without writing a line"
         );
-        assert_eq!(
-            sessions.gv_tab(),
-            0,
-            "a new session opens on its plan, which a narrow page shows alone"
-        );
+        assert_eq!(sessions.gv_tab(), 1, "a new session opens on the note");
         // The next New session starts at the template the last one used.
         sessions.gv_open_form();
         assert_eq!(

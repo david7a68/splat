@@ -572,6 +572,18 @@ pub(crate) mod probe {
         })
     }
 
+    pub(crate) fn whole_targets(prefix: &str, window: Bounds<Pixels>) -> usize {
+        TARGETS.with_borrow(|targets| {
+            targets
+                .iter()
+                .filter(|target| {
+                    target.name.starts_with(prefix)
+                        && layout::unclipped(target.bounds, target.view.intersect(&window))
+                })
+                .count()
+        })
+    }
+
     /// Every target laid out under `name` in the last frame, in paint order (one name in two
     /// panes: World's reader and Lookup's).
     pub(crate) fn find_all(name: &str) -> Vec<Bounds<Pixels>> {

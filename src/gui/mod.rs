@@ -603,18 +603,28 @@ impl SplatRoot {
         } else {
             return None;
         };
+        Some(Self::panel_column(window, key, name))
+    }
+
+    fn panel_column(window: &Window, key: &'static str, name: &'static str) -> kit::EdgeColumn {
         let natural = px(crate::design::side_panel_width(f32::from(
             window.viewport_size().width,
         )));
-        Some(
-            kit::EdgeColumn::new(
-                key,
-                kit::edge::Side::Right,
-                natural,
-                theme::PANEL_MIN_WIDTH..=theme::PANEL_DRAG_MAX_WIDTH,
-            )
-            .page_keeps(theme::PANEL_LEAVES_PAGE)
-            .name(name),
+        kit::EdgeColumn::new(
+            key,
+            kit::edge::Side::Right,
+            natural,
+            theme::PANEL_MIN_WIDTH..=theme::PANEL_DRAG_MAX_WIDTH,
+        )
+        .page_keeps(theme::PANEL_LEAVES_PAGE)
+        .name(name)
+    }
+
+    /// Include the saved drag even while Lookup is closed.
+    fn lookup_width(&self, window: &Window, cx: &App) -> gpui::Pixels {
+        Self::panel_column(window, "lookup", "Lookup").width(
+            window.viewport_size().width - self.rail_width(window, cx),
+            cx,
         )
     }
 
