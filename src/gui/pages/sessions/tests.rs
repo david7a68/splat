@@ -8421,6 +8421,14 @@ fn find_in_the_note() {
     );
     shell.press("escape ctrl-z");
     assert_eq!(note_words(&mut shell), dawn, "one Undo restores both parts");
+    shell.press("ctrl-shift-z ctrl-h ctrl-alt-enter");
+    assert_eq!(
+        note_words(&mut shell),
+        host("sunrise"),
+        "Redo must keep the table link's destination out of Replace all"
+    );
+    shell.press("escape ctrl-z");
+    assert_eq!(note_words(&mut shell), dawn);
     // Opening the linked table cell keeps its destination hidden from Find.
     let cell = shell.text_bounds(|text| text == "dawn").expect("the cell");
     shell.click_at(cell.center());

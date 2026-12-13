@@ -772,6 +772,38 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
         assert!(report.made.is_none(), "{with:?} would split a cell");
         assert_eq!(table.model.source(), source);
     }
+    // Replacing a word above the table moves it. Undo from the paragraph
+    // returns to the cell where the search started.
+    let cell = table.model.table_at(hits[1].start).unwrap().cell(1, 0);
+    assert!(table.model.open_cell(cell, hits[1].start));
+    let (edit, _) = table
+        .model
+        .replace_matches(&hits[..1], "Rowan", |_, _| true)
+        .made
+        .unwrap();
+    table.hand(Taken::Edited(edit));
+    assert!(table.undo());
+    assert_eq!(
+        table.model.active_cell(),
+        Some(cell),
+        "Undo returns to the original cell"
+    );
+    table.model.table_source();
+    let (edit, _) = table
+        .model
+        .replace_matches(&hits[1..], "Rowan", |_, _| true)
+        .made
+        .unwrap();
+    table.hand(Taken::Edited(edit));
+    assert_eq!(
+        table.model.active_cell(),
+        None,
+        "keep the whole table open as source"
+    );
+    assert!(table.undo());
+    assert_eq!(table.model.active_cell(), None);
+    assert!(table.redo());
+    assert_eq!(table.model.active_cell(), None);
     let plain = "Count|Promise\n---|---\nFive|Return the key\nTen|Sail";
     let at = plain.find("Five").unwrap();
     for with in ["", "Five\\", "> 5"] {

@@ -1542,6 +1542,23 @@ impl NoteModel {
         self.go_in(to, table.as_ref());
     }
 
+    /// Read this before the blocks change. Both Source and “Edit table as
+    /// source” can show the whole table. Leave those views in source.
+    fn uses_cells(&self) -> bool {
+        self.active_cell().is_some()
+            || (!self.is_source() && self.seat_kind() != Some(BlockKind::Table))
+    }
+
+    /// An edit can move a table or place the caret in a different one.
+    /// Resolve the cell from the new selection so Find still sees the label.
+    fn go_after_edit(&mut self, to: ModeMove, cells: bool) {
+        let table = match to {
+            ModeMove::Open(after) | ModeMove::Place(after) if cells => self.table_at(after.head.0),
+            _ => None,
+        };
+        self.go_in(to, table.as_ref());
+    }
+
     fn go_in(&mut self, to: ModeMove, table: Option<&table::Table>) {
         if !matches!(to, ModeMove::Settle) {
             self.cancel_style();
@@ -1855,6 +1872,7 @@ impl NoteModel {
         let words = &*normalise_line_endings(words);
         let same = words == self.source;
         let before = self.selection();
+        let cells = self.uses_cells();
         // The selection the changes state, and this view's own moved with the changed bytes.
         let (after, stated, own) = match follow {
             Follow::Changes(changes) => changes.iter().fold(
@@ -1942,11 +1960,12 @@ impl NoteModel {
                 head: self.in_words(after.head.0),
             },
         };
-        self.go(if stated {
+        let to = if stated {
             ModeMove::Open(after)
         } else {
             ModeMove::Place(after)
-        });
+        };
+        self.go_after_edit(to, cells && (stated || self.active_cell().is_some()));
     }
 
     /// Check or clear the task box whose `[` is at byte `at`: one byte changes, and the
@@ -2140,15 +2159,6 @@ impl NoteModel {
             before,
             after: Selection::of(caret..caret, false),
         });
-        // Replace can move from prose into a table, or move the table itself.
-        // Keep the destination cell formatted so the next Find sees its label
-        // and cannot turn a hidden link destination into another match.
-        if !self.is_source()
-            && self.active_cell().is_none()
-            && let Some(table) = self.table_at(caret)
-        {
-            self.go_in(ModeMove::Settle, Some(&table));
-        }
         let edit = Edit::Exact(Exact::Replace {
             range: span,
             text,
@@ -2217,12 +2227,13 @@ impl NoteModel {
         if self.fresh_line().is_some() {
             self.since = Since::Move;
         }
+        let cells = self.uses_cells();
         self.replace_bytes(range.clone(), text);
         let after = Selection {
             anchor: self.in_words(after.anchor.0),
             head: self.in_words(after.head.0),
         };
-        self.go(ModeMove::Place(after));
+        self.go_after_edit(ModeMove::Place(after), cells);
         edit.into_edit()
     }
 
