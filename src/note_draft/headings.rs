@@ -57,6 +57,17 @@ pub struct Heading {
     pub words: String,
     /// The name a section is found by: its words' key (`HeadingKey`).
     pub key: HeadingKey,
+    /// The next heading at this level or above, or the end of the note.
+    section_end: usize,
+}
+
+impl Heading {
+    pub fn section(&self) -> Section {
+        Section {
+            heading: self.lines.clone(),
+            words: self.lines.end..self.section_end.max(self.lines.end),
+        }
+    }
 }
 
 /// The name a section is found by: words with each run of blanks (a no-break space too) one
@@ -159,9 +170,6 @@ pub enum Kind<'a> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Headings {
     list: Vec<Heading>,
-    /// For each of `list`, where its section ends: the start of the next heading of its level
-    /// or higher, or the words' end (`section_end`).
-    ends: Vec<usize>,
     /// Each code block, with its fences, at any depth: words in one show as code.
     pub code: Vec<Range<usize>>,
     /// For each of `code`, whether it is closed (`Kind::Code`).
@@ -255,35 +263,20 @@ pub fn headings(body: &str) -> Headings {
             _ => {}
         }
     }
-    let ends = section_ends(&list, body.len());
+    // A heading closes every preceding section at its level or deeper. Walking
+    // backwards, H2 gives the next end for H2 through H6, leaving H1 alone.
+    let mut next = [body.len(); 6];
+    for heading in list.iter_mut().rev() {
+        let level = usize::from(heading.level) - 1;
+        heading.section_end = next[level];
+        next[level..].fill(heading.lines.start);
+    }
     Headings {
         list,
-        ends,
         code,
         closed,
         len: body.len(),
     }
-}
-
-/// Where each heading's section ends (`Headings::ends`), in one walk from the last heading
-/// back: the headings after one that are not of its level or higher are the ones a stack
-/// leaves out, so each heading is pushed and taken once.
-fn section_ends(list: &[Heading], len: usize) -> Vec<usize> {
-    let mut ends = vec![len; list.len()];
-    let mut after: Vec<usize> = Vec::new();
-    for (at, heading) in list.iter().enumerate().rev() {
-        while after
-            .last()
-            .is_some_and(|next| list[*next].level > heading.level)
-        {
-            after.pop();
-        }
-        if let Some(next) = after.last() {
-            ends[at] = list[*next].lines.start;
-        }
-        after.push(at);
-    }
-    ends
 }
 
 /// Whether a fenced code block's words (`range` of the parse: from its opening fence through
@@ -345,6 +338,7 @@ fn heading_at(body: &str, level: u8, range: Range<usize>, words: &str) -> Option
         text: at..at + text.len(),
         words: words.split_whitespace().collect::<Vec<_>>().join(" "),
         key: HeadingKey::of(words),
+        section_end: body.len(),
     })
 }
 
@@ -362,7 +356,7 @@ impl Headings {
     /// The end of the section of heading `at` (of `as_slice`): the start of the next heading of
     /// its level or higher, or the words' end.
     pub fn section_end(&self, at: usize) -> usize {
-        self.ends[at]
+        self.list[at].section_end
     }
 
     /// The heading whose lines start at byte `start`, by its place in `as_slice`.
@@ -398,12 +392,8 @@ impl Headings {
         let name = HeadingKey::of(name);
         self.list
             .iter()
-            .enumerate()
-            .filter(move |(_, heading)| heading.key == name)
-            .map(move |(at, heading)| Section {
-                heading: heading.lines.clone(),
-                words: heading.lines.end..self.ends[at].max(heading.lines.end),
-            })
+            .filter(move |heading| heading.key == name)
+            .map(Heading::section)
     }
 
     /// The blocks (`Block`) of the lines of `body` (the words these headings were read from)

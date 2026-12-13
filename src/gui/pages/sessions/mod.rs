@@ -95,7 +95,6 @@ type OpenRunKey = (
     String,
     String,
     crate::encounter_run::Standing,
-    bool,
     Option<u64>,
     Vec<String>,
 );
@@ -107,7 +106,6 @@ fn open_run_key(run: &SavedRunInfo) -> OpenRunKey {
         run.encounter.clone(),
         run.label.clone(),
         run.standing,
-        run.setup,
         run.saved_at,
         run.unsent.clone(),
     )

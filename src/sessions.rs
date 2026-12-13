@@ -1465,28 +1465,21 @@ pub fn without_empty_sections(text: &str) -> String {
 /// note's bytes they came from.
 pub fn without_empty_sections_spliced(text: &str) -> (String, spliced::Splices) {
     let found = headings(text);
-    let list: Vec<&Heading> = found.iter().collect();
-    // From the last heading up: a heading is empty when only blanks lie between it and the
-    // next heading, and the next heading kept is of its level or higher, or there is none. A
-    // heading whose only subheading was empty is empty too.
-    let mut removed = vec![false; list.len()];
-    let mut kept_level: Option<u8> = None;
-    for at in (0..list.len()).rev() {
-        let heading = list[at];
-        let next = list.get(at + 1).map_or(text.len(), |next| next.lines.start);
-        let blank = text[heading.lines.end..next].trim().is_empty();
-        if blank && kept_level.is_none_or(|level| level <= heading.level) {
-            removed[at] = true;
-        } else {
-            kept_level = Some(heading.level);
+    // The first nonblank text after a heading can be under a subheading.
+    // Scan each gap once, then consult the same section end as every reader.
+    let mut next = text.len();
+    let mut first_words = text.len();
+    let mut removed = Vec::new();
+    for heading in found.iter().rev() {
+        if !text[heading.lines.end..next].trim().is_empty() {
+            first_words = heading.lines.end;
         }
+        if first_words >= heading.section().words.end {
+            removed.push(heading.lines.clone());
+        }
+        next = heading.lines.start;
     }
-    let mut cut = list
-        .iter()
-        .zip(&removed)
-        .filter(|(_, removed)| **removed)
-        .map(|(heading, _)| heading.lines.clone())
-        .peekable();
+    let mut cut = removed.into_iter().rev().peekable();
     // Each line kept, by its words' bytes (without its line end): a removed section's lines
     // go, and a blank line after a blank line (or at the start) goes.
     let mut next = 0;
@@ -1569,71 +1562,38 @@ pub fn shareable_words(body: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(kept)
 }
 
-/// Add a line to a note's plan: at the end of its `Plan for tonight` section (`section`), or
-/// where other words go.
-/// The new words are read back (`shown_in`): when the line would not show in the plan (a code
-/// block above it is not closed), `body` is left as it was and the reason comes back.
-pub fn insert_in_plan(body: &mut String, words: &str) -> Result<(), NotShown> {
-    let (out, at) = put_in_plan(body, words.trim());
-    inserted_in(&out, PLAN, at)?;
-    *body = out;
-    Ok(())
-}
-
-/// `line` at the end of the note's plan (`section`); a note with no plan gets the heading at its
-/// end, with the line under it. The one way a line goes into the plan (a picker's line, a fight
-/// planned, a scene): the words, and where the line is in them.
-fn put_in_plan(body: &str, line: &str) -> (String, Range<usize>) {
-    match section(body, PLAN) {
-        Some(plan) => {
-            let mut out = body.to_owned();
-            let at = insert_in_section(&mut out, &plan, line);
-            (out, at)
+/// Return a new note only when the plan reader can see the added line.
+/// A picker link, a fight and a scene all go through this check.
+pub fn insert_in_plan(body: &str, line: &str) -> Result<String, NotShown> {
+    let line = line.trim();
+    let mut out = String::with_capacity(body.len() + line.len());
+    let rest = if let Some(plan) = section(body, PLAN) {
+        let words = plan.words;
+        let kept = words.start + body[words.clone()].trim_end().len();
+        out.push_str(&body[..kept]);
+        // Leave a blank line under an empty heading, even at the end of the file.
+        if kept == words.start && !out.ends_with('\n') {
+            out.push('\n');
         }
-        None => {
-            let kept = body.trim_end();
-            let head = format!(
-                "{kept}{}## Plan for tonight\n\n",
-                if kept.is_empty() { "" } else { "\n\n" }
-            );
-            let at = head.len()..head.len() + line.len();
-            (format!("{head}{line}\n"), at)
-        }
-    }
-}
-
-/// Add a line at the end of `section`, a section of `body`: after its last line, or under its
-/// heading after a blank line.
-fn insert_in_section(body: &mut String, section: &Section, words: &str) -> Range<usize> {
-    let kept = section.words.start + body[section.words.clone()].trim_end().len();
-    let rest = body[section.words.end..].to_owned();
-    body.truncate(kept);
-    if kept == section.words.start {
-        if !body.ends_with('\n') {
-            body.push('\n');
-        }
-        body.push('\n');
+        out.push('\n');
+        &body[words.end..]
     } else {
-        body.push('\n');
-    }
-    let start = body.len();
-    body.push_str(words.trim());
-    let at = start..body.len();
-    body.push('\n');
+        out.push_str(body.trim_end());
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        out.push_str("## Plan for tonight\n\n");
+        ""
+    };
+    let start = out.len();
+    out.push_str(line);
+    out.push('\n');
     if !rest.is_empty() {
-        body.push('\n');
+        out.push('\n');
+        out.push_str(rest);
     }
-    body.push_str(&rest);
-    at
-}
-
-/// One line of a note's plan, in the note's order.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PlanLine {
-    /// A task line that starts at the line's start: `- [ ] words` or `- [x] words`.
-    Task(TaskLine),
-    /// Any other line, by the names it links.
-    Links(Vec<String>),
+    inserted_in(&out, PLAN, start..start + line.len())?;
+    Ok(out)
 }
 
 /// A task line of the plan. It is a scene when it links no fight and no group.
@@ -1686,19 +1646,6 @@ fn task_parts(line: &str) -> Option<(bool, &str)> {
     (!words.is_empty()).then_some((done, words))
 }
 
-/// The lines of a note's plan: the words of its `Plan for tonight` section (`section`).
-pub fn plan_lines(body: &str) -> Vec<PlanLine> {
-    plan_lines_in(body, &headings(body))
-}
-
-/// The same, with the headings of `body` read before (`headings`).
-pub fn plan_lines_in(body: &str, headings: &Headings) -> Vec<PlanLine> {
-    plan_entries_in(body, headings)
-        .into_iter()
-        .map(|entry| entry.line)
-        .collect()
-}
-
 /// One link of the plan, where the note holds it: the name it links, its line (with the line's
 /// ending) and that line's words as read, and the link's own bytes (`[[` through `]]`). An act
 /// on a plan row acts on these bytes after it checks that the line still holds these words.
@@ -1722,10 +1669,10 @@ impl PlanLink {
     }
 }
 
-/// One line of the plan (`PlanLine`) and its links (`PlanLink`), in the note's order.
+/// One line of the plan, with or without a task box. Its links are in note order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanEntry {
-    pub line: PlanLine,
+    pub task: Option<TaskLine>,
     pub links: Vec<PlanLink>,
 }
 
@@ -1735,9 +1682,9 @@ impl PlanEntry {
     pub fn form(&self) -> splat_session_records::encounters::PlanForm {
         use splat_session_records::encounters::PlanForm;
         let links = self.links.iter().map(|link| link.name.clone()).collect();
-        match &self.line {
-            PlanLine::Links(_) => PlanForm::Links(links),
-            PlanLine::Task(task) => PlanForm::Task {
+        match &self.task {
+            None => PlanForm::Links(links),
+            Some(task) => PlanForm::Task {
                 lead: task
                     .words
                     .trim_start()
@@ -1790,20 +1737,17 @@ pub fn plan_entries_in(body: &str, headings: &Headings) -> Vec<PlanEntry> {
                     link: span.start + link.start..span.start + link.end,
                 })
                 .collect();
-            let line = match task_parts(line.trim_end()) {
-                Some((done, words)) => PlanLine::Task(TaskLine {
-                    at,
-                    line: line.to_owned(),
-                    done,
-                    // What a reader shows and copies: the mark of a travel check is no word.
-                    words: crate::timeline::checks::marked(words)
-                        .words
-                        .trim_end()
-                        .to_owned(),
-                }),
-                None => PlanLine::Links(each_linked_name(line)),
-            };
-            PlanEntry { line, links }
+            let task = task_parts(line.trim_end()).map(|(done, words)| TaskLine {
+                at,
+                line: line.to_owned(),
+                done,
+                // What a reader shows and copies: the mark of a travel check is no word.
+                words: crate::timeline::checks::marked(words)
+                    .words
+                    .trim_end()
+                    .to_owned(),
+            });
+            PlanEntry { task, links }
         })
         .collect()
 }
@@ -1835,8 +1779,7 @@ pub fn add_scene(body: &str, words: &str) -> Result<String, NotShown> {
         "- [ ] {}",
         words.split_whitespace().collect::<Vec<_>>().join(" ")
     );
-    let (out, at) = put_in_plan(body, &line);
-    inserted_in(&out, PLAN, at).map(|()| out)
+    insert_in_plan(body, &line)
 }
 
 /// The links to a thing that has a new name, whatever their case. Returns whether any changed.
@@ -4563,13 +4506,8 @@ mod tests {
         let plan = "## Plan for tonight\n\n- [[Bridge]]\n\n## What happened\n";
         let note = create_note(&folder, &new_note(1, "", plan)).unwrap();
         let other = create_note(&folder, &new_note(2, "", plan)).unwrap();
-        let add = |line: &'static str| {
-            move |words: &str| {
-                let mut words = words.to_owned();
-                insert_in_plan(&mut words, line).unwrap();
-                Some(words)
-            }
-        };
+        let add =
+            |line: &'static str| move |words: &str| Some(insert_in_plan(words, line).unwrap());
         let mut draft = Draft::open(&note.path, note.id).unwrap();
 
         // An edit made in Obsidian a moment before the act is kept, under the act's line.
@@ -5270,12 +5208,12 @@ mod tests {
 
     proptest::proptest! {
         /// For any note: each heading and each section lies inside the note, on its character
-        /// boundaries; a section's words start where its heading ends; two sections of one
-        /// level do not overlap; no lookup and no insert panics; and a scene or a rewards block
+        /// boundaries; sections at the same level never overlap; a section's words start
+        /// where its heading ends; no lookup or insert panics; and a scene or a rewards block
         /// that an act writes is one the plan's or the rewards' reader lists. It does not check
         /// that an act refuses a span in a code block (the cases in
         /// `a_task_line_of_the_plan_is_a_scene_line_and_changes_alone`,
-        /// `a_plan_line_goes_under_the_plan_heading`, `a_rewards_block_and_its_undo_are_exact_fragments`
+        /// `a_rewards_block_and_its_undo_are_exact_fragments`
         /// and `carry_over_adds_each_part_once_and_its_undo_is_the_exact_inverse` do), nor where
         /// Read splits its words at the plan's summary.
         #[test]
@@ -5294,6 +5232,7 @@ mod tests {
             let body = parts.join(ending);
             let found = headings(&body);
             let mut last_end = 0;
+            let mut section_ends = [0; 6];
             for heading in found.iter() {
                 proptest::prop_assert!(heading.lines.start >= last_end);
                 proptest::prop_assert!(body.get(heading.lines.clone()).is_some());
@@ -5301,51 +5240,33 @@ mod tests {
                 proptest::prop_assert!(heading.lines.start <= heading.text.start);
                 proptest::prop_assert!(heading.text.end <= heading.lines.end);
                 last_end = heading.lines.end;
-            }
-            let mut sections: Vec<(u8, Section)> = Vec::new();
-            for heading in found.iter() {
-                let name = heading.words.as_str();
-                let section = found.section(&body, name).expect("a heading names a section");
-                proptest::prop_assert!(body.get(section.heading.clone()).is_some());
+
+                let section = heading.section();
                 proptest::prop_assert!(body.get(section.words.clone()).is_some());
                 proptest::prop_assert_eq!(section.heading.end, section.words.start);
-                let level = found
-                    .iter()
-                    .find(|other| other.lines == section.heading)
-                    .map(|other| other.level)
-                    .expect("its heading");
-                for (other_level, other) in &sections {
-                    if *other_level == level && other.heading != section.heading {
-                        proptest::prop_assert!(
-                            other.words.end <= section.heading.start
-                                || section.words.end <= other.heading.start
-                        );
-                    }
-                }
-                sections.push((level, section));
+                let previous = &mut section_ends[usize::from(heading.level) - 1];
+                proptest::prop_assert!(*previous <= section.heading.start);
+                *previous = section.words.end;
+                found.section(&body, &heading.words).expect("a heading names a section");
             }
             for name in ["What happened", "Plan for tonight", "Nothing"] {
                 let _ = section_text(&body, name);
             }
-            let _ = (plan_lines(&body), without_empty_sections(&body), nested_in_note(&body));
+            let _ = (plan_entries_in(&body, &found), without_empty_sections(&body), nested_in_note(&body));
             let _ = parts_of(&body);
-            // A scene and a plan line: written only where the plan's reader shows them.
+            // A scene is written only where the plan's reader shows it.
             if let Ok(scened) = add_scene(&body, "A scene") {
-                // Independent of the plan's reader (which also lists task lines in a code
-                // block): the generator never makes this line, so its one place is the
+                // The generator never makes this line, so its one place is the
                 // inserted scene, and that place is in no code block.
+                let found = headings(&scened);
                 let at = scened.find("- [ ] A scene").unwrap();
                 proptest::prop_assert!(
-                    !headings(&scened).code.iter().any(|code| code.contains(&at)),
+                    !found.code.iter().any(|code| code.contains(&at)),
                     "a scene written outside every code block"
                 );
-                proptest::prop_assert!(plan_lines(&scened).iter().any(
-                    |line| matches!(line, PlanLine::Task(task) if task.words == "A scene")
+                proptest::prop_assert!(plan_entries_in(&scened, &found).into_iter().any(
+                    |entry| entry.task.is_some_and(|task| task.words == "A scene")
                 ));
-            }
-            let mut inserted = body.clone();
-            if insert_in_plan(&mut inserted, "- [ ] A scene").is_err() {
-                proptest::prop_assert_eq!(&inserted, &body);
             }
             let mut fresh = body.clone();
             let _ = fresh_line_in_note(&mut fresh);
@@ -5391,58 +5312,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_plan_line_goes_under_the_plan_heading() {
-        let mut body = "## Plan for tonight\n\n\n\n## What happened\n\n".to_owned();
-        insert_in_plan(&mut body, "[[A]]").unwrap();
-        insert_in_plan(&mut body, "[[B]]").unwrap();
-        assert_eq!(
-            body,
-            "## Plan for tonight\n\n[[A]]\n[[B]]\n\n## What happened\n\n"
-        );
-        let mut other = "## Next time\n\n".to_owned();
-        insert_in_plan(&mut other, "[[A]]").unwrap();
-        assert!(other.contains("[[A]]"));
-        // A code block above the plan that is not closed: the line would be code. Read back,
-        // nothing is written and the reason comes back.
-        let fenced =
-            "## Recap of last time\n\n```\nsignal\n\n## Plan for tonight\n\n- [[Bridge]]\n";
-        let mut words = fenced.to_owned();
-        assert_eq!(
-            insert_in_plan(&mut words, "- [[Hobb]]"),
-            Err(NotShown {
-                section: PLAN,
-                in_code: true
-            }),
-            "a plan line in a code block is refused"
-        );
-        assert_eq!(words, fenced);
-        // The same with the open code block inside the plan.
-        let inside = "## Plan for tonight\n\n```\nsignal\n";
-        let mut words = inside.to_owned();
-        assert_eq!(
-            insert_in_plan(&mut words, "- [[Hobb]]"),
-            Err(NotShown {
-                section: PLAN,
-                in_code: true
-            }),
-            "a plan line in a code block in the plan is refused"
-        );
-        assert_eq!(words, inside);
-    }
-
     /// T12.10: a task line is a scene line, a plain or nested line is not, and a tick, a removal
     /// and a new scene change only their own line.
     #[test]
     fn a_task_line_of_the_plan_is_a_scene_line_and_changes_alone() {
         let body = "## Plan for tonight\n\n- [[Bridge]]\n- [ ] [[Captain Varra]]\n  - [ ] nested\n* [x] The miller is the informer\n- [] not a box\n1. [ ] numbered\n\n## What happened\n\n- [ ] Not the plan\n";
-        let lines = plan_lines(body);
+        let lines = plan_entries_in(body, &headings(body));
         let tasks: Vec<_> = lines
             .iter()
-            .filter_map(|line| match line {
-                PlanLine::Task(task) => Some((task.at, task.done, task.words.as_str())),
-                PlanLine::Links(_) => None,
-            })
+            .filter_map(|entry| entry.task.as_ref())
+            .map(|task| (task.at, task.done, task.words.as_str()))
             .collect();
         assert_eq!(
             tasks,
@@ -5456,14 +5335,14 @@ mod tests {
             6,
             "every other line of the plan keeps its links"
         );
-        assert!(lines.contains(&PlanLine::Links(vec!["Bridge".into()])));
+        assert!(matches!(lines[0].links.as_slice(), [link] if link.name == "Bridge"));
         // #991: a task line in a code block, fenced with backticks or tildes, is no plan line.
         let fenced = "## Plan for tonight\n\n- [ ] Ride north\n```\n- [ ] Meet Wren\n```\n~~~md\n- [x] Bell checked\n~~~\n- [ ] Ride south\n";
-        let listed: Vec<_> = plan_lines(fenced)
+        let listed: Vec<_> = plan_entries_in(fenced, &headings(fenced))
             .into_iter()
-            .map(|line| match line {
-                PlanLine::Task(task) => (task.at, task.words),
-                PlanLine::Links(links) => (usize::MAX, links.join(",")),
+            .map(|entry| {
+                let task = entry.task.expect("only tasks outside the fences");
+                (task.at, task.words)
             })
             .collect();
         assert_eq!(
@@ -5505,12 +5384,10 @@ mod tests {
         assert_eq!(change_line(twice, 3, "- [ ] A", None), None);
         assert_eq!(change_line(twice, 9, "- [ ] A", None), None);
 
+        let empty = "## Plan for tonight\n\n\n\n## What happened\n";
+        let planned = insert_in_plan(empty, "- [[Bridge]]").unwrap();
         assert_eq!(
-            add_scene(
-                "## Plan for tonight\n\n- [[Bridge]]\n\n## What happened\n",
-                "  Meet\nHobb "
-            )
-            .unwrap(),
+            add_scene(&planned, "  Meet\nHobb ").unwrap(),
             "## Plan for tonight\n\n- [[Bridge]]\n- [ ] Meet Hobb\n\n## What happened\n"
         );
         assert_eq!(
@@ -5533,8 +5410,12 @@ mod tests {
             "## Plan for tonight\n",
             "## Plan for tonight\n\n- [ ] Meet Wren\n\n```\nMap key\n",
         );
-        assert!(
-            add_scene(&doubled, "Meet Wren").is_err(),
+        assert_eq!(
+            add_scene(&doubled, "Meet Wren"),
+            Err(NotShown {
+                section: PLAN,
+                in_code: true
+            }),
             "an earlier copy does not make the new scene show"
         );
     }

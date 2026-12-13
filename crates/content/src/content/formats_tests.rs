@@ -1278,27 +1278,7 @@ fn i19_write_keeps_explicit_challenge_mismatch_and_flags_it() {
 }
 
 #[test]
-fn i19_x5_visible_rule_choice_wins_over_its_saved_id() {
-    let old_id = "00000000-0000-0000-0000-000000000002";
-    let target = note("rule", "splat_rule: {}", "")
-        .replace("splat_name: Rook", "splat_name: Individual initiative")
-        .entry("Rules/Individual.md");
-    for visible in [
-        "Individual initiative",
-        "[[Rules/Individual|Individual initiative]]",
-    ] {
-        let source = note("campaign", "splat_namespace: rook", &format!("## Rule choices\n\n| Rule | Choice |\n| --- | --- |\n| Combat initiative | {visible} %% splat rule=dnd2024:rules/combat_initiative id={old_id} %% |\n")).text();
-        let mut entry = Entry::parse("Campaign.md", &source).unwrap();
-        resolve_in(&mut entry, std::slice::from_ref(&target), &source);
-        assert_eq!(
-            entry.fields["splat_rule_choices"]["dnd2024:rules/combat_initiative"]["id"],
-            Value::from(target.id.to_string())
-        );
-    }
-}
-
-#[test]
-fn i19_x5_unknown_rule_choice_is_flagged_and_not_used() {
+fn a_rule_choice_follows_the_catalogue_and_only_its_own_flag_changes() {
     let source = note("campaign", "splat_namespace: rook", "## Rule choices\n\n| Rule | Choice |\n| --- | --- |\n| Combat initiative | Imaginary initiative %% splat rule=dnd2024:rules/combat_initiative id=00000000-0000-0000-0000-000000000002 %% |\n").text();
     let mut entry = Entry::parse("Campaign.md", &source).unwrap();
     resolve_in(&mut entry, &[], &source);
@@ -1322,29 +1302,39 @@ fn i19_x5_unknown_rule_choice_is_flagged_and_not_used() {
     assert_eq!(entry.flags[0].kind, super::layout::FlagKind::RuleChoice);
     // A plain flag with the same words is not a rule choice: a second resolve keeps it and
     // replaces only its own rule-choice flag.
-    let lookalike = super::layout::Flag::new(1, entry.flags[0].cause().unwrap().to_owned());
-    entry.flags.push(lookalike.clone());
-    resolve_in(&mut entry, &[], &source);
-    assert_eq!(entry.flags.len(), 2, "{:?}", entry.flags);
-    assert!(entry.flags.contains(&lookalike));
-    assert_eq!(
-        entry
-            .flags
-            .iter()
-            .filter(|flag| flag.kind == super::layout::FlagKind::RuleChoice)
-            .count(),
-        1
-    );
-    entry.flags.retain(|flag| *flag != lookalike);
-    assert_eq!(
+    let missing = entry.flags[0].clone();
+    assert!(
         source
             .lines()
-            .nth(entry.flags[0].line - 1)
+            .nth(missing.line - 1)
             .unwrap()
-            .chars()
-            .next(),
-        Some('|')
+            .starts_with('|')
     );
+    let lookalike = super::layout::Flag::new(1, missing.cause().unwrap().to_owned());
+    entry.flags.push(lookalike.clone());
+    resolve_in(&mut entry, &[], &source);
+    assert_eq!(entry.flags, [lookalike.clone(), missing]);
+
+    // The same file is resolved again as rules arrive. The saved rule has been renamed.
+    // Once the typed name exists it wins, even while the backup is still valid.
+    let saved = note("rule", "splat_rule: {}", "")
+        .replace("000000000001", "000000000002")
+        .entry("Rules/Saved.md");
+    let named = note("rule", "splat_rule: {}", "")
+        .replace("splat_name: Rook", "splat_name: Imaginary initiative")
+        .entry("Rules/New.md");
+    let choice =
+        |e: &Entry| e.fields["splat_rule_choices"]["dnd2024:rules/combat_initiative"]["id"].clone();
+    resolve_in(&mut entry, std::slice::from_ref(&saved), &source);
+    assert_eq!(entry.flags, [lookalike]);
+    assert_eq!(choice(&entry), Value::from(saved.id.to_string()));
+    let rules = [saved, named];
+    for visible in ["Imaginary initiative", "[[Rules/New|Imaginary initiative]]"] {
+        let text = source.replace("Imaginary initiative", visible);
+        let mut entry = Entry::parse("Campaign.md", &text).unwrap();
+        resolve_in(&mut entry, &rules, &text);
+        assert_eq!(choice(&entry), Value::from(rules[1].id.to_string()));
+    }
     // Astra review of PR 235: a lowercase heading and a row without an id. The reader takes
     // the heading in any case, so the flag is a rule choice by its kind whatever the words
     // say, and the id-less row's own flag gives way to it.
@@ -1364,23 +1354,6 @@ fn i19_x5_unknown_rule_choice_is_flagged_and_not_used() {
             .starts_with("combat initiative choice “Imaginary initiative”"),
         "{}",
         entry.flags[0].message
-    );
-}
-
-#[test]
-fn i20_x29_renamed_rule_is_found_by_its_id() {
-    let target = note("rule", "splat_rule: {}", "")
-        .replace("splat_name: Rook", "splat_name: Side initiative")
-        .entry("Rules/Side.md");
-    let source = note("campaign", "splat_namespace: rook", &format!(
-        "## Rule choices\n\n| Rule | Choice |\n| --- | --- |\n| Combat initiative | Campaign initiative %% splat rule=dnd2024:rules/combat_initiative id={} %% |\n", target.id))
-        .text();
-    let mut entry = Entry::parse("Campaign.md", &source).unwrap();
-    resolve_in(&mut entry, std::slice::from_ref(&target), &source);
-    assert!(entry.flags.is_empty(), "{:?}", entry.flags);
-    assert_eq!(
-        entry.fields["splat_rule_choices"]["dnd2024:rules/combat_initiative"]["id"],
-        Value::from(target.id.to_string())
     );
 }
 
@@ -1659,6 +1632,13 @@ fn i19_x9_saved_links_use_catalogue_names_and_keep_custom_aliases() {
         super::list_formats::write_references(&alias, [&target]).unwrap(),
         alias
     );
+    // A label is independent of the target. Only the old id changes on save.
+    let old = "00000000-0000-0000-0000-000000000002";
+    let stale = alias.replace(") |", &format!(") %% splat id={old} %% |"));
+    assert_eq!(
+        super::list_formats::write_references(&stale, [&target]).unwrap(),
+        stale.replace(old, &target.id.to_string())
+    );
     let campaign = note(
         "campaign",
         "splat_namespace: rook",
@@ -1734,48 +1714,35 @@ fn i20_x22_visible_vault_link_wins_over_backup_id_in_roster_group_and_only() {
                 .entry(&format!("Characters/{name}.md"))
         })
         .collect();
-    for kind in ["encounter_group", "encounter", "campaign"] {
-        let link = format!(r"[[Characters/Second\|Second]] %% splat id={first_id} %%");
-        let body = if kind == "campaign" {
+    let link = format!(r"[[Characters/Second\|Second]] %% splat id={first_id} %%");
+    for (kind, data, body) in [
+        (
+            "campaign",
+            "splat_namespace: friends",
             format!(
                 "## Packages\n\n- [x] Friends ^00000000-0000-0000-0000-000000000004\n  - Only: {link}\n"
-            )
-        } else if kind == "encounter" {
+            ),
+        ),
+        (
+            "encounter",
+            "",
             format!(
                 "## Roster\n\n| Side | Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- | --- |\n| party | 1 | {link} | | | %% splat slot=actor_one %% |\n"
-            )
-        } else {
+            ),
+        ),
+        (
+            "encounter_group",
+            "splat_side: enemies",
             format!(
                 "## Members\n\n| Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| 1 | {link} | | | %% splat slot=actor_one %% |\n"
-            )
-        };
-        let text = note(
-            kind,
-            if kind == "campaign" {
-                "splat_namespace: friends"
-            } else if kind == "encounter_group" {
-                "splat_side: enemies"
-            } else {
-                ""
-            },
-            &body,
-        )
-        .text();
-        let reference = |entry: &Entry| {
-            if kind == "campaign" {
-                entry.fields["splat_packages"][0]["selection"]["entries"][0].clone()
-            } else {
-                entry.fields[if kind == "encounter" {
-                    "splat_encounter"
-                } else {
-                    "splat_encounter_group"
-                }][if kind == "encounter" {
-                    "roster"
-                } else {
-                    "members"
-                }][0]["creature"]
-                    .clone()
-            }
+            ),
+        ),
+    ] {
+        let text = note(kind, data, &body).text();
+        let reference = |entry: &Entry| match kind {
+            "campaign" => entry.fields["splat_packages"][0]["selection"]["entries"][0].clone(),
+            "encounter" => entry.fields["splat_encounter"]["roster"][0]["creature"].clone(),
+            _ => entry.fields["splat_encounter_group"]["members"][0]["creature"].clone(),
         };
         let mut entry = Entry::parse("List.md", &text).unwrap();
         resolve_in(&mut entry, &targets, &text);
@@ -1876,26 +1843,6 @@ fn i20_x30_changes_accept_speed_units_and_explain_group_start_hp() {
     assert_eq!(
         super::list_formats::changes("Start HP 12", "", "").unwrap_err(),
         "Start HP is set on an encounter’s roster"
-    );
-}
-
-#[test]
-fn i20_x22_named_package_alias_also_refreshes_the_backup_id() {
-    let id = "00000000-0000-0000-0000-000000000003";
-    let target = note(
-        "creature",
-        "splat_key: core:creatures/guard\nsplat_creature: {}",
-        "",
-    )
-    .replace("00000000-0000-0000-0000-000000000001", id)
-    .entry("Guard.md");
-    let text = note("encounter_group", "splat_side: enemies", "## Members\n\n| Count | Creature | Name | Changes | Note |\n| --- | --- | --- | --- | --- |\n| 1 | [Door watch](splat:core:creatures/guard) %% splat id=00000000-0000-0000-0000-000000000002 %% | | | |\n").text();
-    let saved = super::list_formats::write_references(&text, [&target]).unwrap();
-    assert!(
-        saved.contains(&format!(
-            "[Door watch](splat:core:creatures/guard) %% splat id={id} %%"
-        )),
-        "{saved}"
     );
 }
 

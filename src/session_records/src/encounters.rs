@@ -834,7 +834,7 @@ pub fn run_state_word(run: &SavedRunInfo, paused: bool) -> String {
     } else {
         format!("Round {round}")
     };
-    if paused && run.standing == crate::encounter_run::Standing::Unfinished {
+    if paused && run.standing.unfinished() {
         format!("{state} · Paused")
     } else {
         state

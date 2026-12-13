@@ -2942,6 +2942,7 @@ impl design::results::Reconcile for RostersUse {
 /// whether this campaign used its entry then.
 pub struct LetGo {
     pub note: Note,
+    pub draft: String,
     pub used: bool,
     /// Whether the DM chose the entry itself, not only needed it.
     pub chosen: bool,
@@ -3692,12 +3693,6 @@ pub fn load_all(modules: &[Module], campaign: Option<&Campaign>) -> Result<Loade
         let _ = all.index();
     });
     Ok(all)
-}
-
-/// Undo discard offers words only to the note they came from. Two owners can each have a
-/// note at the same path.
-pub fn discard_is_for(discarded: Option<&(OwnerKey, String, String)>, note: &Note) -> bool {
-    discarded.is_some_and(|(owner, path, _)| *owner == note.owner.key() && *path == note.path)
 }
 
 /// The catalogue needs reloading when either of these changes.

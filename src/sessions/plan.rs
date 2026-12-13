@@ -19,8 +19,8 @@ use crate::{
     lookup::ContentIndex,
     resolved::Resolved,
     sessions::{
-        ActFault, Apply, NOT_SAVED, NoteUndo, PlanLine, RewardsFault, TaskLine, add_scene,
-        change_line, each_linked_name, insert_in_plan, plain_links, ticked,
+        ActFault, Apply, NOT_SAVED, NoteUndo, RewardsFault, TaskLine, add_scene, change_line,
+        each_linked_name, insert_in_plan, plain_links, ticked,
     },
     timeline::{
         self, Book, checks,
@@ -526,7 +526,7 @@ impl PlanModel {
             .into_iter()
             .map(|entry| {
                 if !entry.is_fight_line(targets)
-                    && let PlanLine::Task(task) = entry.line
+                    && let Some(task) = entry.task
                 {
                     let entry = index.and_then(|index| scene_entry(index, &task.words));
                     let not_found = index.is_some_and(|index| links_no_entry(index, &task.words));
@@ -1162,7 +1162,7 @@ impl PlanProjection {
                 .count(),
             // The words' own links, read once per change of the words: no search per event.
             linked: mentions.iter().cloned().collect(),
-            days: timeline::day_numbers(book.events()),
+            days: timeline::days_at(&starts),
             model,
             planned,
             scenes,
@@ -1493,18 +1493,16 @@ fn plan_first(
     targets: &Targets,
     runs: &SavedRuns,
 ) -> Result<String, crate::sessions::NotShown> {
-    let mut words = body.to_owned();
-    match plan_links(body, events, session, targets, runs)
+    let Some((link, _, _)) = plan_links(body, events, session, targets, runs)
         .into_iter()
         .find(|(_, _, waiting)| *waiting)
-    {
-        Some((link, _, _)) => {
-            let at = link.line.start;
-            words.insert_str(at, &format!("{line}\n"));
-            crate::sessions::inserted_in(&words, crate::sessions::PLAN, at..at + line.len())?;
-        }
-        None => insert_in_plan(&mut words, line)?,
-    }
+    else {
+        return insert_in_plan(body, line);
+    };
+    let mut words = body.to_owned();
+    let at = link.line.start;
+    words.insert_str(at, &format!("{line}\n"));
+    crate::sessions::inserted_in(&words, crate::sessions::PLAN, at..at + line.len())?;
     Ok(words)
 }
 
@@ -4557,7 +4555,7 @@ mod tests {
             ..crate::encounter_run::SavedRunInfo::fixture(
                 "legacy.json",
                 name,
-                crate::encounter_run::Standing::Unfinished,
+                crate::encounter_run::Standing::Running,
             )
         }
     }
@@ -5207,7 +5205,7 @@ mod tests {
                 ..crate::encounter_run::SavedRunInfo::fixture(
                     path,
                     "Bridge Ambush",
-                    crate::encounter_run::Standing::Unfinished,
+                    crate::encounter_run::Standing::Running,
                 )
             };
             let deleted = crate::encounter_run::DeletedRun::delete(&info).unwrap();
@@ -6456,7 +6454,7 @@ mod tests {
         let saved = SavedRunInfo {
             id: Some(run),
             label: "Round 2".into(),
-            ..SavedRunInfo::fixture("bridge-run.json", "Bridge", Standing::Unfinished)
+            ..SavedRunInfo::fixture("bridge-run.json", "Bridge", Standing::Running)
         };
         let mut page = Sessions {
             selected: Some(session),
@@ -6583,7 +6581,7 @@ mod tests {
             ..SavedRunInfo::fixture(
                 "source-deleted/run.json",
                 "Bridge Ambush",
-                Standing::Unfinished,
+                Standing::Running,
             )
         };
         let mut other = saved.clone();
@@ -6627,7 +6625,7 @@ mod tests {
             None,
             "an ended run"
         );
-        runs[1].standing = Standing::Unfinished;
+        runs[1].standing = Standing::Running;
         revisions.revise(|_| crate::design::memo::Changed::Yes);
         let revision = revisions.revision();
         assert_eq!(

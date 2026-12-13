@@ -14,12 +14,14 @@
 //! another file leaves it. Scope is `()`: a campaign switch hides none of them;
 //! each kind's own end events decide. See `KeptMark::ENDS` and `forget_changed_undos`.
 #![warn(deprecated)] // Its parent allows old message functions; this file does not.
-use super::{DependencyUndo, FileId, IdentityUndo, LetGo, OwnerKey, Scope, SelectionUndo};
+use super::{DependencyUndo, FileId, IdentityUndo, LetGo, Scope, SelectionUndo};
 use crate::content_workspace::{ContentEdits, ManifestWrite};
 use crate::design::{
     self,
+    memo::Revised,
     outcome::{KeptLine, KeptOutcome, PaneFrame, Sentence},
     results::{Ends, Kept, Ticket, result_scope},
+    text_draft::{KeptCompare, TextDraft},
 };
 use crate::persistence::Module;
 use std::path::PathBuf;
@@ -100,17 +102,35 @@ impl Kept for KeptMark {
     }
 }
 
-/// A heading fix: its file, the draft before and the draft the fix wrote.
-pub(super) type HeadingFix = (FileId, String, crate::design::memo::Revised<String>);
-/// A stat fix: its file, the draft before, the draft the fix wrote and its result's words.
-pub(super) type StatFix = (
-    FileId,
-    String,
-    crate::design::memo::Revised<String>,
-    Sentence,
-);
-/// A discarded draft: its file (owner and path) and the words Discard dropped.
-pub(super) type DiscardedDraft = (OwnerKey, String, String);
+/// A heading or stat fix owns its comparison cache and both sides of the edit.
+/// Only the kept store can read the words to restore.
+pub(super) struct DraftFix {
+    file: FileId,
+    before: String,
+    after: Revised<String>,
+    same: KeptCompare,
+    result: Sentence,
+}
+
+impl DraftFix {
+    pub(super) fn write(
+        file: FileId,
+        draft: &mut TextDraft,
+        after: String,
+        result: Sentence,
+    ) -> Self {
+        Self {
+            file,
+            before: draft.replace(after.as_str()),
+            after: Revised::new(after),
+            same: KeptCompare::default(),
+            result,
+        }
+    }
+}
+
+/// A discarded draft belongs to one file, just like a fix.
+pub(super) type DiscardedDraft = (FileId, String);
 /// Why the scope widened: the entry it shows, by name, and the scope it widened to. The notice
 /// stands while the list keeps that scope and has no query (M-L0.4b).
 pub(super) type ScopeWidened = (String, Scope);
@@ -151,8 +171,8 @@ pub(super) struct LibraryKept {
     identity: Option<IdentityUndo>,
     discarded: Option<DiscardedDraft>,
     removed: Option<LetGo>,
-    heading: Option<HeadingFix>,
-    vital: Option<StatFix>,
+    heading: Option<DraftFix>,
+    vital: Option<DraftFix>,
     made: Vec<MadeResult>,
     deleted: Vec<DeletedEntry>,
     copies: Vec<DependencyUndo>,
@@ -255,8 +275,55 @@ impl LibraryKept {
         Identity: identity: IdentityUndo => identity, set_identity, take_identity;
         Discarded: discarded: DiscardedDraft => discarded, set_discarded, take_discarded;
         Removed: removed: LetGo => removed, set_removed, take_removed;
-        Heading: heading: HeadingFix => heading, set_heading, take_heading;
-        Vital: vital: StatFix => vital, set_vital, take_vital;
+        Heading: heading: DraftFix => heading, set_heading, take_heading;
+        Vital: vital: DraftFix => vital, set_vital, take_vital;
+    }
+
+    /// Both the footer and a later press must still find the fix on its own file
+    /// and the exact draft it wrote. A change of selection alone never consumes it.
+    pub(super) fn fix_result(
+        &self,
+        kind: KeptKind,
+        file: &FileId,
+        draft: &TextDraft,
+    ) -> Option<&Sentence> {
+        let fix = match kind {
+            KeptKind::Heading => self.heading()?,
+            KeptKind::Vital => self.vital()?,
+            _ => return None,
+        };
+        (&fix.file == file && draft.same_as(fix.after.revision(), &fix.after, &fix.same))
+            .then_some(&fix.result)
+    }
+
+    pub(super) fn undo_fix(
+        &mut self,
+        kind: KeptKind,
+        file: &FileId,
+        draft: &mut TextDraft,
+    ) -> bool {
+        if self.fix_result(kind, file, draft).is_none() {
+            return false;
+        }
+        let fix = match kind {
+            KeptKind::Heading => self.take_heading(),
+            KeptKind::Vital => self.take_vital(),
+            _ => None,
+        };
+        let _ = draft.replace(fix.expect("checked above").before);
+        true
+    }
+
+    pub(super) fn discarded_for(&self, file: &FileId) -> bool {
+        self.discarded().is_some_and(|(at, _)| at == file)
+    }
+
+    /// Undo and a new edit can only consume their own note's draft.
+    pub(super) fn take_discarded_for(&mut self, file: &FileId) -> Option<String> {
+        if !self.discarded_for(file) {
+            return None;
+        }
+        self.take_discarded().map(|(_, text)| text)
     }
 
     /// The open campaign, as the app gives it each frame: Remove's record keeps the first one it
@@ -269,7 +336,6 @@ impl LibraryKept {
         };
         if *gone.campaign.get_or_insert(campaign) != campaign {
             let _ = self.take_removed();
-            let _ = self.take_discarded();
         }
     }
 

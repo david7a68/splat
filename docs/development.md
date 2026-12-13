@@ -71,7 +71,7 @@ change. These already sort: `content::contracts::fingerprint`, D&D Beyond snapsh
 (`character::Source`), D&D Beyond pins (`character::pin`), importer notes (`rules::written`), campaign
 package keys, coverage metadata, combat sync writes and `execution-proof` output.
 
-### Initiative proofs
+### Kani proofs
 
 The [Proofs workflow](../.github/workflows/proofs.yml) runs [Kani](https://model-checking.github.io/kani/)
 on pull requests and on pushes to `main`. With Cargo and rustup available, install the same
@@ -81,6 +81,7 @@ version once and run the proofs from the repository root.
 cargo install --locked kani-verifier --version 0.68.0
 kani setup
 RUSTFLAGS=--edition=2024 kani proofs/initiative.rs --output-format terse
+RUSTFLAGS=--edition=2024 kani proofs/timeline.rs --output-format terse
 ```
 
 [The harnesses](../proofs/initiative.rs) import the [turn rules](../crates/campaign/src/encounter_run/turns.rs)
@@ -96,6 +97,12 @@ These bounds apply to the proofs only. Keep Kani's loop unwinding checks enabled
 
 Run the encounter tests too. They cover larger rosters, the commands that set the totals,
 the notices, effects, saving and Undo.
+
+The [timeline proofs](../proofs/timeline.rs) use the [campaign clock](../crates/campaign/src/timeline/time.rs).
+They check the next day boundary, overlapping and split durations, and the last valid
+hour of a journey. Each proof checks a single calculation over the full range of its
+inputs, including a missing start or length and the largest representable minute.
+The app tests cover reading the DM's words, default rest lengths and placing events.
 
 ### Red runs
 

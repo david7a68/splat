@@ -2180,24 +2180,13 @@ fn roster_row(
     let sheet = live
         .zip(creature)
         .and_then(|(party, creature)| party.sheet(creature.character.as_deref()?));
-    let hp_missing = sheet.is_none()
-        && creature.zip(definition).is_some_and(|(creature, entry)| {
-            groups::shown_hp_missing(&slot.overrides, entry, &slot.side, creature)
-        });
-    let detail = sheet.map_or_else(
-        || {
-            creature
-                .zip(definition)
-                .map_or_else(String::new, |(creature, entry)| {
-                    groups::shown_detail(&slot.overrides, entry, &slot.side, creature)
-                })
-        },
-        |record| crate::party::SheetNow::of(record).line(),
-    );
-    let detail = detail
-        .strip_prefix("Party copy · ")
-        .map_or_else(|| detail.clone(), str::to_owned);
-    let detail = roster_detail(&detail);
+    let (detail, hp_missing) = match (sheet, creature, definition) {
+        (Some(record), _, _) => (crate::party::SheetNow::of(record).line(), false),
+        (_, Some(creature), Some(entry)) => {
+            roster_detail(slot, entry, creature, &snapshot.catalogue)
+        }
+        _ => (String::new(), false),
+    };
     let detail = match creature.and_then(|creature| creature.source.as_deref()) {
         Some(source) => format!("{detail} · {source}"),
         None => detail,

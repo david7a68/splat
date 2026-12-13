@@ -167,13 +167,13 @@ pub(super) fn arrange<'a>(
         .into_iter()
         .filter(|run| open.is_none_or(|open| !super::runs::covers(open, run)));
     let mut page = Arranged::default();
-    if let Some(open) = open.filter(|run| run.standing == Standing::Unfinished) {
+    if let Some(open) = open.filter(|run| run.standing.unfinished()) {
         page.in_progress.push(open);
     }
     page.open_first = !page.in_progress.is_empty();
     let mut unfinished = BTreeSet::new();
     if let Some(open) = open
-        && open.standing == Standing::Unfinished
+        && open.standing.unfinished()
         && let Some(template) = templates.of(open)
     {
         unfinished.insert(template.id);
@@ -189,7 +189,7 @@ pub(super) fn arrange<'a>(
     for run in on_disk {
         let template = templates.of(run);
         match run.standing {
-            Standing::Unfinished => {
+            Standing::Setup | Standing::Running => {
                 page.in_progress.push(run);
                 unfinished.extend(template.map(|template| template.id));
             }
@@ -320,7 +320,7 @@ mod tests {
     #[test]
     fn recovery_copies_keep_their_encounter_without_guessing_between_duplicates() {
         let mut templates = Templates::new(vec![template("Bridge")]);
-        let saved = old_run("Bridge · saved 03:00:00 (2)", Standing::Unfinished);
+        let saved = old_run("Bridge · saved 03:00:00 (2)", Standing::Running);
         assert_eq!(templates.of(&saved).unwrap().id, templates[0].id);
         let mut second = template("Bridge");
         second.path = "Encounters/Bridge 2.md".into();
@@ -363,7 +363,7 @@ mod tests {
     #[test]
     fn an_unfinished_run_appears_only_in_progress() {
         let templates = Templates::new(vec![template("Bridge")]);
-        let runs = [run(&templates[0], Standing::Unfinished)];
+        let runs = [run(&templates[0], Standing::Running)];
         let page = arrange(&templates, &runs, None, &no_story());
         assert_eq!(page.in_progress.len(), 1);
         assert!(page.ready.is_empty());
@@ -374,7 +374,7 @@ mod tests {
         let mut road = template("Road");
         road.repeatable = true;
         let templates = Templates::new(vec![road]);
-        let runs = [run(&templates[0], Standing::Unfinished)];
+        let runs = [run(&templates[0], Standing::Running)];
         let page = arrange(&templates, &runs, None, &no_story());
         assert_eq!(ready_names(&page), ["Road"]);
         assert!(
@@ -390,7 +390,7 @@ mod tests {
         let templates = Templates::new(vec![template("Bridge")]);
         let saved = run(&templates[0], Standing::Ended);
 
-        let mut live = run(&templates[0], Standing::Unfinished);
+        let mut live = run(&templates[0], Standing::Running);
         live.id = saved.id;
         live.path = saved.path.clone();
         let runs = [saved];
@@ -406,7 +406,7 @@ mod tests {
         assert_eq!(page.ended_count(), 1);
         assert_eq!(page.history[0].runs[0].run.id, brand_new.id);
 
-        let other = [run(&templates[0], Standing::Unfinished)];
+        let other = [run(&templates[0], Standing::Running)];
         let page = arrange(&templates, &other, Some(&brand_new), &no_story());
         assert!(page.ready.is_empty(), "another run is still unfinished");
         assert_eq!(page.in_progress[0].id, other[0].id);
@@ -416,7 +416,7 @@ mod tests {
         // no other. Another fight a sync put at its file stays listed until Replace (which is
         // news to the list, and its read finds the open run there), and a second file with the
         // run's id (a conflict copy) stays listed, with the listing's words for it.
-        let mut there_before = run(&templates[0], Standing::Unfinished);
+        let mut there_before = run(&templates[0], Standing::Running);
         there_before.path = live.path.clone();
         let mut copy = live.clone();
         copy.path = live.path.with_file_name("copy.json");
@@ -455,7 +455,7 @@ mod tests {
         // Q-o (round 30 G181, review F1): the heading's order words follow the rows as
         // arranged. Close B, then A, and open B again: B leads as the open run, so
         // "last closed first" would be false.
-        let [a, b, c] = std::array::from_fn(|_| run(&templates[0], Standing::Unfinished));
+        let [a, b, c] = std::array::from_fn(|_| run(&templates[0], Standing::Running));
         let on_disk = [a.clone(), b.clone()];
         let page = arrange(&templates, &on_disk, None, &no_story());
         assert_eq!(page.in_progress_order(), Some("last closed first"));
@@ -481,13 +481,13 @@ mod tests {
     #[test]
     fn an_old_save_matches_by_name_only_when_one_encounter_has_it() {
         let single = Templates::new(vec![template("Bridge")]);
-        let runs = [old_run("Bridge", Standing::Unfinished)];
+        let runs = [old_run("Bridge", Standing::Running)];
         let page = arrange(&single, &runs, None, &no_story());
         assert!(ready_names(&page).is_empty());
         assert!(single.of(page.in_progress[0]).is_some());
 
         let twins = Templates::new(vec![template("New encounter"), template("New encounter")]);
-        let runs = [old_run("New encounter", Standing::Unfinished)];
+        let runs = [old_run("New encounter", Standing::Running)];
         let page = arrange(&twins, &runs, None, &no_story());
         assert_eq!(page.ready.len(), 2, "a shared name proves nothing");
         assert!(twins.of(page.in_progress[0]).is_none());

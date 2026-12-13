@@ -290,7 +290,7 @@ mod iter_2_c_tests {
                 standing,
             )
         };
-        let runs = [run(1, Standing::Unfinished), run(2, Standing::Ended)];
+        let runs = [run(1, Standing::Running), run(2, Standing::Ended)];
         let rows = super::super::runs::Rows::new(runs.to_vec());
         let now = super::super::runs::RunsNow::new(None, &rows);
         let templates = Templates::new(templates.into());
@@ -311,12 +311,11 @@ mod iter_2_c_tests {
         let runs = [1, 2].map(|n| SavedRunInfo {
             id: Some(Uuid::from_u128(n)),
             label: "Setup · Paused · Last: Added a wolf · Saved just now".into(),
-            setup: true,
             saved_at: Some(1_767_229_200 + n as u64 * 60),
             ..SavedRunInfo::fixture(
                 format!("run-{n}.json"),
                 "Bridge Ambush",
-                crate::encounter_run::Standing::Unfinished,
+                crate::encounter_run::Standing::Setup,
             )
         });
         let refs = runs.iter().collect::<Vec<_>>();

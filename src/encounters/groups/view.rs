@@ -998,13 +998,11 @@ fn member_row(
             let (mut detail, hp_missing) = changed.map_or_else(
                 || (creature.detail.clone(), creature.hp_missing),
                 |changed| {
-                    (
-                        super::super::creature_detail(
-                            entry,
-                            creature.member.as_ref(),
-                            Some(changed),
-                        ),
-                        changed.max_hp.is_none(),
+                    super::super::creature_detail(
+                        entry,
+                        creature.member.as_ref(),
+                        Some(changed),
+                        super::super::DetailFor::Search,
                     )
                 },
             );

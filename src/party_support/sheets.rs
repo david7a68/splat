@@ -498,20 +498,19 @@ impl SheetNow {
     }
     /// One row of the roster. A word goes with the number, so that it is not only a number.
     pub fn line(&self) -> String {
-        let mut parts = vec![format!(
-            "HP {}",
-            crate::combat_sync::fraction(self.hp, self.max_hp)
-        )];
+        let mut hp = format!("HP {}", crate::combat_sync::fraction(self.hp, self.max_hp));
+        if self.temporary_hp > 0 {
+            hp.push(' ');
+            hp.push_str(&design::temp_hp_text(self.temporary_hp));
+        }
+        let mut parts = vec![hp];
+        if let Some(ac) = self.armor_class {
+            parts.push(format!("AC {ac}"));
+        }
         match design::hp_state(Some(self.hp), Some(self.max_hp)) {
             design::HpState::Zero => parts.push("0 HP".to_owned()),
             design::HpState::Bloodied => parts.push("Bloodied".to_owned()),
             _ => {}
-        }
-        if self.temporary_hp > 0 {
-            parts.push(format!("Temp {}", self.temporary_hp));
-        }
-        if let Some(ac) = self.armor_class {
-            parts.push(format!("AC {ac}"));
         }
         parts.extend(self.conditions.iter().cloned());
         if !self.slots.is_empty() {
@@ -1073,7 +1072,10 @@ mod sheet_now_tests {
         let record = wizard(10);
         assert_eq!(
             SheetNow::of(&record).line(),
-            "HP 17/25 · Temp 4 · AC 19 · Poisoned · Slots L1 1/2"
+            format!(
+                "HP 17/25 {} +4 · AC 19 · Poisoned · Slots L1 1/2",
+                super::icons::TEMP_HP
+            )
         );
         let older = wizard(5);
         let line = party_line(&[&record, &older], false).unwrap();
@@ -1106,7 +1108,10 @@ mod sheet_now_tests {
         };
         assert_eq!(
             sheet.line(),
-            "HP 9/38 · Bloodied · Temp 5 · AC 16 · Poisoned · Slots L1 2/4, L2 0/3"
+            format!(
+                "HP 9/38 {} +5 · AC 16 · Bloodied · Poisoned · Slots L1 2/4, L2 0/3",
+                super::icons::TEMP_HP
+            )
         );
         let whole = SheetNow {
             hp: 38,
