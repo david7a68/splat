@@ -1,4 +1,7 @@
 //! Shared UI parts. Screens compose these instead of styling widgets themselves.
+mod health;
+pub use health::{HpState, hp_state};
+
 #[cfg(test)]
 use super::comparison::aligned;
 use super::{icons, tokens::*};
@@ -105,26 +108,6 @@ pub fn hp_word(hp: Option<i64>, max: Option<i64>) -> Option<(&'static str, &'sta
         HpState::Bloodied => Some((icons::BLOODIED, "Bloodied", c.hp.bloodied)),
         HpState::Unknown => Some((icons::WARN, "HP unknown", c.muted)),
         _ => None,
-    }
-}
-
-/// How HP stands. Bloodied is half or less, and it is a label with no rule behind it.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum HpState {
-    Unknown,
-    Healthy,
-    Damaged,
-    Bloodied,
-    Zero,
-}
-
-pub fn hp_state(hp: Option<i64>, max: Option<i64>) -> HpState {
-    match (hp, max) {
-        (Some(0), _) => HpState::Zero,
-        (Some(hp), Some(max)) if max > 0 && hp <= max / 2 => HpState::Bloodied,
-        (Some(hp), Some(max)) if hp < max => HpState::Damaged,
-        (Some(_), Some(_)) => HpState::Healthy,
-        _ => HpState::Unknown,
     }
 }
 
@@ -418,28 +401,5 @@ mod tests {
         assert_eq!(count(1, "entry", "entries"), "1 entry");
         assert_eq!(count(2108, "entry", "entries"), "2,108 entries");
         assert_eq!(count(1234567, "", ""), "1,234,567");
-    }
-
-    #[test]
-    fn bloodied_is_half_or_less_and_zero_stands_alone() {
-        assert_eq!(hp_state(None, Some(10)), HpState::Unknown);
-        assert_eq!(hp_state(Some(10), None), HpState::Unknown);
-        assert_eq!(hp_state(Some(10), Some(10)), HpState::Healthy);
-        assert_eq!(hp_state(Some(9), Some(10)), HpState::Damaged);
-        assert_eq!(hp_state(Some(5), Some(10)), HpState::Bloodied);
-        assert_eq!(hp_state(Some(6), Some(11)), HpState::Damaged);
-        assert_eq!(hp_state(Some(0), Some(10)), HpState::Zero);
-        assert_eq!(hp_state(Some(0), None), HpState::Zero);
-        // The whole range of a whole number, with no overflow: half or less is Bloodied.
-        assert_eq!(hp_state(Some(i64::MAX), Some(i64::MAX)), HpState::Healthy);
-        assert_eq!(
-            hp_state(Some(i64::MAX / 2 + 1), Some(i64::MAX)),
-            HpState::Damaged
-        );
-        assert_eq!(
-            hp_state(Some(i64::MAX / 2), Some(i64::MAX)),
-            HpState::Bloodied
-        );
-        assert_eq!(hp_state(Some(i64::MIN), Some(10)), HpState::Bloodied);
     }
 }

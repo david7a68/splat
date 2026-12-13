@@ -24,5 +24,6 @@ jobs:
         env:
           RUSTFLAGS: --edition=2024
         run: |
-          kani proofs/initiative.rs --output-format terse
-          kani proofs/timeline.rs --output-format terse
+          for proof in proofs/*.rs; do
+            kani "$proof" --output-format terse
+          done
