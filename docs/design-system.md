@@ -316,7 +316,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Status menu | `StatusMenu::new(id, Status).item(MenuItem)` | A status that opens a menu under it (`2 notes need fixing`) |
 | Drop-down | `Dropdown::new(id, name, options, Option<chosen>).placeholder(..).blocked(..).lock_when_blocked().width(px).density(..).small().focus(bool).command(MenuItem).on_select(\|&usize, window, cx\|)` | Choose one value from a list that stays small (kinds, sides, a campaign's settings); a list that grows with the campaign uses `Picker`. The design lint counts each `Dropdown` whose choices are not a fixed set (an array or a constant, or one through a method that keeps its size: `map`, `iter`, `collect`) against its file (`dropdown-from-data`): a new one is a reviewed raise with what its list grows with. Its value is `Body`; `small()` only for the rail's campaign switcher (two lines of a long name). `lock_when_blocked` shows a lock in place of the caret and keeps the words in the text colour while it cannot change (the campaign switcher). `focus(true)` for one frame gives it the keyboard |
 | Popover | `Popover::new(id, Button, content).on_status(..)` | Content in a raised layer under a button. As it opens, its first Tab stop takes the keyboard (unless its content takes it, a search field); Down and Up move between its Tab stops and wrap (not in a text field or a key list, which keep their own); a popover taller than its room scrolls by key (not in a text field or a key list): Down and Up by a line when it holds no other Tab stop to move to, Page Down and Page Up by its view less a line, Home and End to its ends, and Tab brings the control with the keyboard back into view; Enter or Space acts on the control; Escape closes it and gives the keyboard back to its button. Each control in it is a Tab stop |
-| Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).search_name(..).clear(words).create(verb).density(..).width(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\|)`; the source is a `PickerSource<V>` (`revision`, `find(words)`, `count`, `rows(range)`, `position(key)`) | Choose one object from a list that can grow with the campaign (encounters, events, sessions, World notes, encounter groups): use it in place of a `Dropdown` for any such list. `kit::picker::open(id, window, cx)` opens it from a menu item (an encounter's group's `Move to another encounter…` opens the card's Belongs to); a layer a menu item opens gives the keyboard back to that menu's button and, while its own trigger is out of view, opens from that button. A trigger like a drop-down's opens a search over a key list. The picker asks its source for the matches once for each change of the words or of the source's revision, and for the rows in view only, so an open, a key and a redraw cost the rows on screen; the caller answers from an index where it has one. A row is its object's key: two of one name are two rows, told apart by their `detail` (`Detail::Path` shows the folder when the file is named as the row, else the path, cut at its start; `Detail::Words` for a state such as `Not saved yet`). A press picks only the key it drew, and only from the results it drew from; after a change it does nothing. The search has the keyboard as it opens, and the chosen row is active and in view; typing filters and makes the first match active; Up, Down, Page Up and Page Down from the search and the list, Home and End move the caret in the search and the active row in the list; Enter picks; while an input method composes, every key is the search's; Escape closes and gives the keyboard back to the trigger. `clear` is a first row for no choice; `create` adds `Create “words”` while words are typed. No match says `Nothing matches “words”.`; more matches than fit scroll. When the active object leaves the source, no row is active |
+| Picker (`picker`) | `Picker::new(id, name, source, cx).chosen(words, Option<key>).title().search_name(..).clear(words).create(verb).density(..).width(px).blocked(..).on_pick(\|root, Pick<key>, window, cx\|)`; the source is a `PickerSource<V>` (`revision`, `find(words)`, `count`, `rows(range)`, `position(key)`) | Choose one object from a list that can grow with the campaign (encounters, events, sessions, World notes, encounter groups): use it in place of a `Dropdown` for any such list. `kit::picker::open(id, window, cx)` opens it from a menu item (an encounter's group's `Move to another encounter…` opens the card's Belongs to); a layer a menu item opens gives the keyboard back to that menu's button and, while its own trigger is out of view, opens from that button. The trigger opens a search over a key list. Its usual frame matches a drop-down. Use `.title()` when the chosen object is the page title. Show one line of `Title` text with a caret after the words, an ellipsis when needed, the full name on hover and a border only on keyboard focus. The picker asks its source for the matches once for each change of the words or of the source's revision, and for the rows in view only, so an open, a key and a redraw cost the rows on screen; the caller answers from an index where it has one. A row is its object's key: two of one name are two rows, told apart by their `detail` (`Detail::Path` shows the folder when the file is named as the row, else the path, cut at its start; `Detail::Words` for a state such as `Not saved yet`). A press picks only the key it drew, and only from the results it drew from; after a change it does nothing. The search has the keyboard as it opens, and the chosen row is active and in view; typing filters and makes the first match active; Up, Down, Page Up and Page Down from the search and the list, Home and End move the caret in the search and the active row in the list; Enter picks; while an input method composes, every key is the search's; Escape closes and gives the keyboard back to the trigger. `clear` is a first row for no choice; `create` adds `Create “words”` while words are typed. No match says `Nothing matches “words”.`; more matches than fit scroll. When the active object leaves the source, no row is active |
 | Raised surface | `menu::raised()` | The surface of every layer over the page: `raised`, the `rule` hairline, the layer's corners and the large shadow. A layer a part draws itself (the note editor's link picker) starts from it |
 | Entry filter (`creature_filter`) | `FilterBar::new(id, &Filter, \|\| choices, cx).entries("spells").on_change(\|&Filter, window, cx\|)`, `FilterBar::menu_id(&id)` | The Filter menu (a submenu for each fact, the challenge's Lowest and Highest rows), a chip for each chosen value, Clear filters. `choices` runs only while the menu is open and gives an `Arc` the caller keeps; `.facts(..)` limits the facts shown. The caller keeps the filter |
 | Menu layer | `menu::layer_for(&id, content, cx)` with `menu::open_popup(id, window, cx)`, `menu::is_open(&id, cx)`, `menu::any_open(cx)`, `menu::close_open_popup(window, cx)`, `menu::on_inner_escape(&id, f, cx)` | A menu that code opens (a row's right-click menu): draw the layer after its element while `is_open`. A layer with levels of its own gives, as it draws, what Escape closes inside it first (`on_inner_escape`); the root's Escape (`escape_open_popup`) closes the layer when that closes nothing |
@@ -338,7 +338,7 @@ Ids are `impl Into<ElementId>`, words `impl Into<SharedString>`, and handlers
 | Key table (`key_table`) | Use `kit::key_table::actions! { pub(super) Action, KEYS { Next [Chord::Plain("n")] => "Next turn", } }` for one row per action. For several rows per action use `KeyRow::new(action, chords, words)` in a constant slice. Use `key_table::find(KEYS, key, modifiers, ctrl)` in a key listener, or `key_table::bindings(KEYS, \|action\| vec![(Box::new(…), Some("Context"))], cx)` for GPUI actions; `Section::new(heading, KEYS)` (or `Section::in_mode`; `Section::in_field` for a text field's own keys) in the page's `key_sections` | Keys as tables: each row an action, its chords (`Plain`, `Shift`, `Ctrl`, `CtrlShift`, `Alt`, `Digit`, `CtrlDigit`, `AltDigit`, `Arrows`, `ShiftArrows`, `OneToNine`, `CtrlAltArrows`, or listed-only `Click`) and its words. A key exists only as a row: the dispatch or GPUI's bindings and the Keys panel read the same rows; a part that dispatches its own keys (a DM screen tile) still names their real chords. The design lint refuses a hand-made `KeyBinding::new` outside a part's own context, and `KeyBinding::load` outside `key_table`. `gui::keys` holds the app's table (`APP_KEYS`) and each page's sections; a test refuses one keystroke in two rows that are live together on a page (`key_table::clashes`: rows of two modes, or two places of the keyboard, never are; a text field's own rows, bound in its own deepest context, meet only that field's other rows; the app's Escape and Ctrl+Z rows are the order of every press of those keys (`Section::orders`), so one page row of such a key under them is no clash, and two page rows are) |
 | Panes (`panes`) | `Pane::new(id).header(..).footer(element).fixed().flush().scope(&UndoScope).scroll(&ScrollHandle).child(..)`, `Columns::new(id).column(width, min..max, pane).saved(key).rest(pane)` | Task columns with splitters; messages in the footer. `.saved(key)` keeps the DM's width after a restart (`library_entries`, `world_list_panel`, …). A saved column is the harness target `column <key>`. Every `Pane`, every column of `Columns` and `EdgeColumn` (`pane_step::column`; the design lint keeps the split primitives in `panes`) and every Undo scope's surface is a pane for F6 and Shift+F6 (`kit::pane_step`: the panes go in the Tab order of their first stops; F6 gives back the control it left in a pane while it is still a Tab stop there, else the pane's own focus, else its first stop, never a splitter). F6 waits while a raised layer shows: every raised layer starts from `menu::raised`, which marks the window (`layer::raised_drawn`), and the design lint keeps the layer's shadow there. See [Panes and footers](#panes-and-footers) |
 | Undo (`undo_key`) | `UndoScope::new(id)`, `scope.surface(element)`, `scope.surface_in(element, "Context")`, `scope.surface_claimed(element, "Context", claims)`; `Undo::new(&scope, order, Button::quiet(id, words), press).blocked(Option<reason>).fixed_width()` | The one Undo control: the Undo icon, its press by click, Enter or Space, and by Ctrl+Z where the keyboard shares its scope, with `Ctrl+Z` after its words while the key presses it. A kept result's Undo comes from `kit::messages`, which makes one. See [Messages and results](#messages-and-results) (Ctrl+Z) |
-| Edge column (`edge`) | `EdgeColumn::new(key, Side, natural, min..=max).page_keeps(px).name(words)`, `.width(room, cx)`, `.render(room, content, window, cx)`; `edge::column_width(key, cx)`, `set_column_width` | A side column with a splitter on its inner edge: the rail, the side panel, the run's panel, the package list on Campaign → Packages, the Timeline's open event (`timeline_detail_panel`), the note beside the plan (`session_note_frame`). See [Columns and side panels](#columns-and-side-panels) |
+| Edge column (`edge`) | `EdgeColumn::new(key, Side, natural, min..=max).page_keeps(px).name(words)`, `.width(room, cx)`, `.render(room, content, window, cx)`; `edge::column_width(key, cx)`, `set_column_width` | A side column with a splitter on its inner edge: the rail, the side panel, the run's panel, the package list on Campaign → Packages, the Timeline's open event (`timeline_detail_panel`), the session draft (`session_note_frame`). See [Columns and side panels](#columns-and-side-panels) |
 | Layer (`layer`) | `layer::attach(container, &id, match_width, \|widest, tallest\| element)`, `layer::room_start(lane)` / `room_end()` | Where a raised layer opens (menus, drop-downs and popovers use it). A part that owns a room other than `Pane` and `EdgeColumn` wraps its children in `room_start`/`room_end` |
 | Markdown (`markdown`) | `markdown(id, source)` / `Markdown::new(id, source)` | Every Markdown document. See [Reader parts](#reader-parts) |
 | Nav (`nav`) | `NavItem::new(..).detail(..).selected(bool).on_click(f)`, `NavToggle::new(..).hint(..).on_click(f)` | The rail only: icon and word, an accent bar when selected. A toggle (Lookup, panels) has its own `Open` word, so it is not read as the current page. Its accessible name is its word alone, and open is its expanded state |
@@ -457,8 +457,9 @@ window's state does not go in one.
   the next action. For Copy and Compare in the Library toolbar, follow the [reader rules](#entry-reader-rules).
   `.key("N")` shows the key beside the word.
 - A split button is a default action, then a caret menu for other actions.
-- Header actions have at most one bordered secondary button, for `New …`. Other header actions are quiet
-  and come first. Only one accent-filled primary action can be visible. An open run's strip owns primary
+- Use a bordered secondary button for `New …` in page headers. On the [Session page](#preparing-a-session),
+  keep `New` quiet beside the title and give the border to `Record` or `Stop recording`. Other header actions
+  are quiet. Only one accent-filled primary action can be visible. An open run’s strip owns primary
   `Next turn` on other pages; `Back to fight` is secondary. A status link, such as `Running · Round 2`, opens
   its state. An on toggle uses `selected`, its word and an icon or check, without accent fill. Use red only
   for an action that loses something. Keep Delete and Remove in row menus.
@@ -622,8 +623,8 @@ A title line holds a title (and its context) and its actions, placed by measure,
   - A plain status (a draft's `Saved` or `Unsaved`, a built-in template's `Read-only`) has the room of the
     widest status that the line can show, so a change of its word never moves the actions. It is not a
     control.
-  - A view toggle (the session list's show and hide) changes what the page shows beside it, never its
-    data. It is an icon target. Its name is its accessible name, and its hint (with its key) shows on hover.
+  - A view toggle changes what the page shows beside it. It leaves the data alone.
+    Use an icon with an accessible name and show the hint and key on hover.
     It tells assistive tools whether it is on. The keyboard reaches it after the actions and before the
     close icon.
 - A form's or a detail's own title takes the `Heading` type. What the title is may stand before it in
@@ -1077,6 +1078,8 @@ with many rows keeps one entry for each row in `Memos` and drops the rows it no 
   opens, and while a document drawn can replace its words (`Markdown::replace`) a
   second row shows under it: the `Replace with` field, then `Replace` and `Replace all` (quiet buttons).
   Tab goes from `Find` to `Replace with`. Shift+Tab goes straight back. Keep all buttons in the Tab order.
+  In the left editor below `PANEL_MIN_WIDTH`, give each field its own line. Put the replacement
+  buttons below the fields, then the count and navigation buttons.
   In `Replace with`, Enter replaces the current match and moves to the next one.
   Ctrl+Alt+Enter replaces every editable match. Find counts words in embedded notes.
   Replace skips them and reports the read-only count.
@@ -1122,7 +1125,7 @@ column, its label becomes the section heading. Both use the same `NoteEditor` bu
 column's right edge. Each draft keeps its own history. Save writes the encounter or group with its
 notes. Until then, keep the notes in the local draft. An empty
 section inside a list page has one muted line below its heading, with no zero count or full empty state.
-Tabs and page headers omit zero counts. Roster, Members and Recordings use an underlined tab with a muted,
+Tabs and page headers omit zero counts. Roster and Members use an underlined tab with a muted,
 nonzero count. Overflow tabs use a quiet caret menu without a button border; it names and underlines the
 selected page when that page is inside. Fight and Packages menus put the caret after the word. Keep remains
 the default focus when closing could lose work.
@@ -1368,8 +1371,9 @@ than a form with many fields.
   For a write error, advise keeping Splat open and saving or copying the work while Splat retries.
   If both errors occur, protect the open work first. Show both file names and wait for a successful
   write before suggesting a restart.
-- **Returning to work.** Link each blocking form in the rail, including Session details, template,
-  scene, character, package and entry drafts. Use the same destination as `Keep editing`. Name the
+- **Returning to work.** Link each blocking form in the rail. Include edits to a session’s title,
+  number or date, and template, scene, character, package and entry drafts.
+  Use the same destination as `Keep editing`. Name the
   form or unsaved file that prevents a campaign switch.
 - **Restart.** Restore the draft to its own campaign and object when available. If the file changed,
   keep both versions. Recovery never publishes source, appends a line, runs a command or sends a sheet
@@ -3334,9 +3338,9 @@ place of its own is Save's reason in the footer. The group name field and Belong
 encounter's group frame, the name starts at the frame's left edge and ends at `FORM_WIDTH` or before its
 actions. Removing any member shows `Removed <name>.` and `Undo remove member` in the editor's footer. Undo restores the full member at its place and keeps other draft edits.
 
-A plan group editor stays beside the note when `LIST_MEASURE`, an `L` gap and `READER_MEASURE` fit.
-Bound the editor at `LIST_MEASURE`, anchored left. Below that width, the note stays behind its tab. Plan summaries start directly
-below name and action, without an extra item gap, and extend to the menu slot. Order summary parts as side,
+A group opened from **Scenes and events** takes the place of the plan rows.
+Plan summaries start directly below name and action, without an extra item gap,
+and extend to the menu slot. Order summary parts as side,
 member count, XP, Changed, members. Shorten members first, with full text on hover. Member counts and XP use
 one dot-separated line. Members and XP share one heading. Keep a member summary below search when there are
 members, also in compact editors. Put Count at the left of each member’s name and stats. Keep Edit and the
@@ -4097,15 +4101,42 @@ characters.
 
 ### Preparing a session
 
-The Session page opens on **Note**. Keep the draft in the centre of the available
-space, with the comparison on its left and Lookup on its right. When the three
-fit, reserve Lookup’s width, including its saved drag, so opening a link keeps
-the draft in place. At intermediate widths the comparison gives way to Lookup.
-On a small page start with the draft alone. The book button opens the comparison
-on request. Stack it above the draft if two readable columns cannot fit.
+The draft picker is the page title. Show the number and title once (`#18 · The drowned bell`,
+or just `#18` for an untitled note). Use the same short name in the reference picker and
+the results of each search. Keep the pencil and the quiet **New** action beside the title.
+Put **Templates**, **Show party** when needed, **Play**, **Record** and **Session actions**
+at the right. Keep the picker and actions above the panes so switching views leaves
+them in place. During a file conflict, show the title as plain text.
+Use **New session** as the heading when creating a note.
 
-**Scene outline** uses the reference column or a scroll above the note. **Plan**
-replaces the reference with the plan, or takes the whole body at narrow widths.
+The left panel, the editable draft and Lookup share the window. The panel has one control
+with two buttons (`selector::render`). The icon hides or shows the chosen view
+(`Ctrl+Shift+\`). The menu names the view, marks the current choice and opens the chosen view
+even when the panel is closed. Keep both buttons visible when the panel closes.
+
+- **Compare** shows a read-only note. With room and another note available, open it by
+  default. Without room, start with the panel closed. With only one note, offer **Outline**
+  as the first view and explain why Compare needs another note.
+- **Editor** shows a second editable view of the full draft. Keep its caret,
+  selection, scroll position, source mode and search separate from the main
+  editor. Both views share one draft, save state and typing history. Keep the
+  left editor’s place when switching views or folding the panel. Align the top
+  and bottom edges of both editors. Open **Scenes and events** above both.
+  Put each open Find bar over its own editor in a shared row.
+- **Outline** shows the headings and links in the draft.
+- **Recordings** holds audio, transcripts and processing actions.
+- **All sessions** opens the searchable list. `Ctrl+\` opens this view from any other
+  view and closes it when it is open. Keep the list open when the DM chooses a note.
+  Show the list when no draft is selected. Remember an explicit choice to leave the
+  list open across restarts.
+
+Keep the left panel, draft and Lookup side by side at every window size.
+All five views use one splitter and the same saved width. Switching views keeps
+the divider and the draft in place. In a narrow window, let the columns shrink
+and their controls wrap. Reserve space for Lookup when it fits at its saved
+width. Keep a draft the DM resized in place when Lookup opens if it still fits.
+Keep the outline actions just below the headings when there are only a few.
+
 Each heading comes from the draft's Markdown parse. Its linked notes sit
 under it. Ignore links in comments and code examples in the outline and live reminders.
 Start a new session note in the empty **Plan for tonight** section. If that section is
@@ -4130,7 +4161,6 @@ keeps the panel in place when the DM changes sections. Closing the panel release
 **Pin** saves a reference on the DM screen. The heading must be unique in its note so the
 reference can find it again.
 
-Keep the editor and its source control with the draft.
 Both titles are searchable by session number, date, title and note text.
 **Ctrl+Shift+O** chooses the draft. **Ctrl+Shift+P** chooses a read-only reference.
 Start with the preceding session, or its nearest neighbour for the oldest note.
@@ -4139,9 +4169,9 @@ the draft. Keep the comparison choice for each draft and the scroll position
 for each reference. Switching references leaves the draft, event destination
 and session in play alone. Last time and Carry over still use the preceding session.
 
-Use quiet header actions for **Play session** and **Return to play**. Keep the accent fill
+Use quiet header actions for **Play** and **Return to play**. Keep the accent fill
 for the main fight or recording action.
-**Play session** makes the open session current and opens the DM screen on the chosen heading.
+**Play** makes the open session current and opens the DM screen on the chosen heading.
 It leaves the date alone. **Prep** returns to drafting. Opening or creating a different draft
 during play leaves quick notes, runs and events with the session in play. **Return to play**
 keeps the live section, grid, tabs and reading positions.
@@ -4163,7 +4193,7 @@ Offer **Show in play** when the DM selects a different heading in the live sessi
 Number repeated headings (`Tower · 2 of 3`) in the outline, the `Headings` menu and
 the live section menu. Check the current section in the live menu.
 
-Show the live section menu after **Play session** when the note can open without a conflict
+Show the live section menu after **Play** when the note can open without a conflict
 and has headings. Start on the selected heading or, without a selection, the first heading.
 Keep the menu in the play bar on every grid, even when the grid has no reader. The
 section's words and reminders appear only in a [Current scene tile](#current-scene-tile).
@@ -4172,29 +4202,28 @@ section's words and reminders appear only in a [Current scene tile](#current-sce
 is open or a recording is live, block End play and a switch to another session. Keep the current
 session available. Tell the DM to pause or close the fight, stop recording, or do both.
 
-Show `Source` in the tab row while the draft is visible, even for an empty note. Hide it
+Keep `Source` with the draft, even for an empty note. Hide it
 during a conflict. The button does the same as Ctrl+E. Its hint names the current block or
 selection and explains that Source reveals hidden sections. In source it says `Formatted`.
 
-The full session list starts closed. In a wide page with a session open, the page header
-(the shared title line, `TitleLine::page`) has its view toggle at its right end (`TitleLine::toggle`,
-`SIDEBAR_SIMPLE`), named `Session list` in both states and pressed while the list shows; its hover says
-`Hide the session list (Ctrl+\)` or `Show the session list (Ctrl+\)`, and `Ctrl+\` does the same on the notes view. The header's actions (`New session` or `New template`, `Stop recording`, `Templates`,
-`Show party`) follow the title and come and go there, so they never move it, and it is one size in both states.
-The Notes panel's header is a title line too: the note's title, its date after it, and the close icon. The
-choice is the DM's for the app, saved with the window's state, and only the toggle changes it. The list still shows when no session is open (none is
-chosen, or its file went), and the narrow page keeps its own `All sessions` link. Show the count there on a narrow page, and use
-Small tabs when the title has its own line. The list's dragged width
-stays for when it shows again. Nothing is only in the list: another session's recording, processing and
-failures are also in the rail and the bottom banner.
+The Notes panel has its own title line with the note’s title, date and close icon.
+The rail and the bottom banner also report another session’s recording, processing and failures.
 
-Session details (the `Details` form of a session that exists) ends its action line with a quiet `Delete
-session`, `L` after `Cancel`. It deletes the note's files only; events, runs and recordings keep the session's id.
-The note goes to the system Trash. With any of them, or on a disk with no Trash, it asks first (`Delete this
-session?`, the destructive `Delete session` or `Delete for good`, and `Keep the session`), naming where the note
-goes and what stays. The result `Deleted “<session>”.` with `Undo delete` stands in the footer of the session
-shown next, one per deleted session; when no session is left, it stands in the empty page's footer. A delete for
-good has no result.
+Edit the number and title in place of the title picker. Edit the date in its own
+place above the draft. The pencil (**Rename session**) focuses the title. Pressing
+the date (**Edit date**) selects its text. Keep the draft visible. **Save** or Enter
+saves all three fields together. **Cancel** or Escape cancels the edits.
+Keep unfinished edits with the note they belong to.
+
+In **Session actions**, put **Change date** first. Separate **Delete session** with a rule.
+Before deleting, check that the selected note still owns the menu. Report a refusal
+in the page footer. Move only the note’s files to the system Trash.
+Events, runs and recordings keep the session’s ID. If any exist,
+or if the disk has no Trash, ask **Delete this session?** first. Say where the note goes
+and what stays. Offer **Keep the session** and the destructive **Delete session** or
+**Delete for good**. Show `Deleted “<session>”.` with **Undo delete** in the next
+session’s footer, one result per deleted session. For the last note, use the empty
+page’s footer. A permanent deletion has no Undo.
 
 The list starts with a search (`Find a session`, with `Clear` beside it while it holds words). It shows the
 sessions whose label, date or note words hold every word typed, each as part of one word; a search with no
@@ -4547,10 +4576,13 @@ entry's Splat data call-out or a `<!-- splat: -->` comment) is one muted `Small`
   Leave one line above and below it where possible. Respect a deliberate scroll until the next
   edit or caret move. Ctrl+Home and Ctrl+End reveal their destination even at the same byte.
 
-Align the note to the left. Use `READER_MEASURE` (at most 75 characters per line) plus the
-frame's padding. Beside the plan, let the DM drag `Resize note column` into the spare width
-(`design::Column`). Save the width with the other column widths. Home on the handle restores
-the measure. Use one width in both layouts, with the tab row ending at the frame's right edge.
+Let the draft fill the available width up to `LIST_MEASURE`, whether it stands alone
+or beside a panel. With the left panel open, also use the space reserved for
+Lookup while it is closed. Centre the default frame in any spare space. Align the text to the
+left. Let the DM drag `Resize note column` to choose a width. Keep the left edge
+in place during a drag when there is room for the new width
+(`design::Column`). Save the width with the other column widths. Home on the handle
+restores the default. Keep the draft controls within the frame’s width.
 Keep stored line breaks. Events and recordings follow the column width. Book prose keeps
 `READER_MEASURE`.
 
@@ -4561,18 +4593,20 @@ with warning status in header (the rail says Notes not saved), the tone of their
 A failed write stays an error. Rail conflicts say Notes changed, with Notes changed on disk on hover
 and for accessibility.
 
-The draft title picker shares a line with Record. Show the muted date when it
-fits. The title line and tabs end at the right edge of the note, including a
-saved drag, or use the full width for Recordings and the plan alone. When that edge leaves less than 640 px, save state and
-Details sit beside Source on the tab row. Centre the save state on the title row when it fits.
+Show the date and **Scenes and events** above the draft. If the note has recordings, show the
+count beside the date. Pressing it opens **Recordings**. Give **Last time** and
+**Carry over** one row above the left panel and draft. Put the save state below
+both columns, with **Headings** and **Source** on the right. The title picker and **Record**
+keep their places in the [page header](#preparing-a-session).
 A saved note is the calm, usual state. `✓ Saved` is muted
-(`document.clean`) on the session page and in the Notes panel, also just after a write. Before the note's
-state, the `Headings` icon button (`icons::OUTLINE`) opens a menu headed by the note's word
+(`document.clean`) on the session page and in the Notes panel, also just after a write. The
+`Headings` icon button (`icons::OUTLINE`) opens a menu headed by the note's word
 count (`623 words`, `NoteBody::word_count`: the words the parse shows, marks and link targets left out), and
 its items are the note's headings (`NoteBody::headings`). Use the [outline's jump](#preparing-a-session). Both are read once
-per revision of the words, never on a frame that changes nothing. One icon wide, it keeps the tab row on one
-line at 960 px. Last time is one line linking the previous session and recap, with full recap
-on hover. Show the words and link labels without Markdown formatting marks. Keep the source
+per revision of the words, never on a frame that changes nothing. Keep the button one icon wide.
+
+Last time links the previous session and shows its recap on one line, with the full recap on hover.
+Show the words and link labels without Markdown formatting marks. Keep the source
 unchanged for Carry over. When another note shares that session's title, the link adds its file name
 (`Session 1: The Bridge (Session 1 - The Bridge.md)`), as the list's second line does. The preview is the
 prose under the last note's What happened, omitting link-only lines; then its newest processed recording's
@@ -4581,7 +4615,7 @@ Recap, the one source that carry-over reads too; then the note's first written l
 session is the current one and has no played fight, no open run and no live recording (a Day, Travel or
 rest planned in prep keeps it; a fight moved into it, by a sync too, ends it, and the press checks again
 before it writes), and the last session holds a part
-to carry, a quiet `Carry over` matches the book icon’s `Read` height and ends the line, `L` after
+to carry, a quiet `Carry over` uses the `Read` height and ends the line, `L` after
 the line's last word (the preview's, or the link's when no word of the preview fits) at every width, never at
 the pane's edge, with what it adds on hover. The preview gives it room first, to nothing, then the link's words
 shorten. Keep one line. Hide the preview and its dash if less than one `Read` control width
@@ -4594,7 +4628,7 @@ against your memory.`, which the embed replaces once What happened has prose), t
 with empty boxes and the open threads, each below what its heading holds and never twice (the words go in at
 a block boundary, and no other byte of the note changes), and the properties
 `carried_from` and `carried_parts`. The result is a kept line in the Session page's message footer (as
-every result of that page, so the Last time line, the tabs and the plan never move), success tone, naming only
+every result of that page, so the Last time line and the plan never move), success tone, naming only
 what it added, with `Undo carry over from <session>`, which puts back the exact text and properties; its order
 and its Undo's ticket come from the page's store (`Carries::record`). The result belongs to
 the new note by its ID: another session or page leaves it, it shows also when the last session can no longer be
@@ -4640,28 +4674,25 @@ destination. Keep an explicit choice, including `No session`.
 
 For a current note dated before today, `Play this one` and `Play it tonight` start play in place.
 Keep the note's date, draft and any open recording consent step. Stop showing the date warning
-for the session the DM chose to play. Change the date only in Details.
+for the session the DM chose to play. To change the date, press it above the draft.
 
 Show Obsidian links inline. Use the [Reader's label](#reader-parts) for a bare creature ID.
 Hide the note's own title when it repeats the page title. Keep empty headings as prompts
 throughout prep. Only in the session the DM chose to play, hide unused sections once the
 note has words outside the compact plan. Show a heading while the DM edits it or a blank
 line below it. Keep all headings in the outline and
-`Headings` menu. Hide `Plan for tonight` when all its lines already appear in the plan beside
-the note. With the plan out of view, show a muted `Small` count. Keep the Markdown intact and show the
+`Headings` menu. Hide `Plan for tonight` when all its lines already appear in **Scenes and events**.
+When the section is closed, show a muted `Small` count. Keep the Markdown intact and show the
 original lines in source. An empty note accepts typing immediately. Readers hide untouched
 Personal notes help; editors retain it. Note editors keep all four frame edges visible and scroll only text.
-Notes opens at What happened. New sessions use a Label heading and give Number a width of five `L` units. The New
-session form and the Session details form are one inline creation form (`InlineCreate`): Session title and Date,
-then, for a new session, the Template drop-down; `Create session` and quiet `Cancel` on the action line under it
-(`Save details` follows Date on its line instead, with `Cancel` on the kept line); the kept line holds the reason
-(`Enter the date as YYYY-MM-DD.`, `The chosen template is gone from the folder. Choose another.`) or the note's path
-as fields change (`File: Sessions/…`, one line). Enter in a field creates, Escape cancels. A press reads the
+Notes opens at What happened. In **New session**, put **Title (optional)** first, then
+**Number** and **Date (YYYY-MM-DD)** side by side when they fit. Put **Template** below them.
+Put **Create** and quiet **Cancel** below the fields. Keep the file path or the reason the action must wait
+under the buttons. Enter in a field submits the form. Escape cancels. A press reads the
 chosen template from the folder, so one changed or removed outside Splat is never made from an old copy. The
 Template drop-down starts at the template the last session made in this run of the app used, while it is still
-in the folder, else at `Standard session` (the app does not save that choice). After **Create session**, focus the editor.
+in the folder, else at `Standard session` (the app does not save that choice). After **Create**, focus the editor.
 Keep the template’s headings and order. Opening a note adds no heading or blank line.
-Selecting **Plan** gives **Fight** the keyboard. The Scene field takes it when it opens.
 
 Templates is a quiet header action. Its page names Templates and Campaign as owner, starts with the shared
 quiet Sessions back action and puts New template in the header. Hide New template and clear list selection
@@ -4815,7 +4846,15 @@ Timeline work.
 
 ### The session's plan
 
-The Plan tab uses 40% of the pane beside the draft, between 330 and 480 px. Below 720 px, show the plan alone. Stacked Timeline says All events. Each row has an icon, link and second line, with a main
+**Scenes and events** expands above the draft to show the session’s plan. Keep the
+draft in view. Let short lists give spare height back to the draft. Opening
+the section gives **Fight** the keyboard. The **Scene** field takes it when it opens.
+Closing the section gives the draft its space back. Switching panel views keeps
+the section open. Choosing another draft closes it. When resuming an
+unfinished group or scene, open the section on its own note, even in a narrow window.
+
+Stacked Timeline says All events.
+Each row has an icon, link and second line, with a main
 action on the name line, fixed right-aligned action slot and separate menu slot. Row fields open in place,
 align with the name and use Timeline form parts. A caret and accessible expanded state mark open rows; a
 hairline follows details after `S`. New events stay closed with kind as title. Open rows show Title and Notes;
@@ -4916,7 +4955,7 @@ without Paused; ended, named and custom results keep stored words. Played fights
 once on line two, then final party HP in a grid of two or three first-name cells in the party bar's order
 (players the party no longer has come last), quiet Log, Whole run and
 Timeline links, with one blank on each side of each `·` (`Log · Whole run · Timeline`), as the row's other lines, at
-every size (the page's wider column gap beside the note does not reach them). Under them is `Where`, the Timeline detail's own field on the same event: typed here
+every size. Under them is `Where`, the Timeline detail's own field on the same event: typed here
 or on Timeline, it is one value, saved as any event edit is. Hover keeps full names and conditions; Remove stays
 in the name-aligned row menu. A planned fight's menu ends with `Edit encounter`, which opens that encounter, by
 its ID, in the editor, whose `Back to session` returns to the session it came from, through the Session page's
@@ -4958,8 +4997,7 @@ and writes only when they hold the fight's one block under the heading; else it 
 why, after `Rewards for “<fight>” not added.` (a code block that is not closed is named). A fight whose reference starts a list item anywhere in the note, also in a callout, says
 `In notes` (`design::status`, `icons::OK`, `document.saved`) in the action's place, in muted words in the opened
 row, or as the last line of the row's menu. Splat reads the note's Markdown blocks: text in a code fence is never
-a heading and never a block. Beside the plan, scroll the note to the block. In tab layout, show the block
-when the DM opens the Note tab. A run that cannot be read blocks the act
+a heading and never a block. Scroll the note to the block after adding rewards. A run that cannot be read blocks the act
 with `Splat cannot read this fight’s run, so its rewards are not known.` under the row.
 
 Run, History and the plan share the same rewards command and Undo. Use the fight’s Timeline event
@@ -5306,9 +5344,9 @@ locked choice does. A plain recorder error keeps what the recorder itself said o
 (`FaultMessage::hover`). `“<session>” is processed.` is a result said where it happened (`BodyMessage::result`), in
 the success tone, with its close icon and no way back. The result of the DM's own action on the page, and the notices about this page, sit in
 the session pane's message footer (`design::Footer`), below the pane's body, so the title line, Last time,
-the tabs, the plan's rows and the recording row never move when one comes. With plan and note side by side, that
-footer stands below both columns; the plan's column keeps only the plan's own results; on the narrow Plan tab the
-plan's one footer holds both. `Recording saved: …` is its recording's: it shows in its session's footer while its
+the plan's rows and the recording row never move when one comes. The page footer spans
+the left panel and draft. **Scenes and events** keeps its own results below the plan rows.
+`Recording saved: …` is its recording's: it shows in its session's footer while its
 file stands, and a recording that starts in that session, a campaign change or its Dismiss ends it: `Recording saved: …`, `Recording
 deleted.`, `Added to the notes.`, `<file> is now a separate session.`, where an open run stays or moved, `No entry
 is named …`, `Draft discarded.` or `Reloaded from disk.` with their Undo, the warning that this is not the session
@@ -5429,7 +5467,7 @@ waits, with its reason under the controls in muted `Small`, while the room is st
 same message as the page's fault view. A press on `New session` goes to the new-session form; one that is
 open already is shown as it is.
 
-The rail starts with `DM screen` above `Encounters`. `Play session` opens the DM screen.
+The rail starts with `DM screen` above `Encounters`. `Play` on the Session page opens the DM screen.
 A date, a fight or a recording can put a session in play without opening the DM screen.
 
 It is a ledger's spread, not a dashboard. A tile has no card, no fill and no radius in play: a `Label` title
@@ -5735,7 +5773,7 @@ subheadings. Keep Markdown links and the scene's reminder. The play bar, **Show 
 and **Resume** all set the same live heading. A **Section** pin keeps its own heading and
 editor. Current scene is read only.
 
-When the session is in play by date, fight or recording alone, point to **Play session**.
+When the session is in play by date, fight or recording alone, point to **Play** on the Session page.
 If the note has no headings, suggest adding one in Prep. If the last heading cannot be
 identified, ask the DM to choose a section in the play bar.
 
@@ -6216,7 +6254,7 @@ When Splat cannot verify the recording, tell the DM to check the Recordings fold
 or hidden WAV files. Keep this alert visible across pages. Showing another recording does
 not dismiss it. A recorder can keep writing after a move to another session. If the live file
 is missing, block Process and Delete on recordings until Stop. A row
-offering Record again owns recording on that tab and omits its repeated session name. Failed, Stopped and
+offering Record again owns recording in that view and omits its repeated session name. Failed, Stopped and
 Cancelled stay in the session list until retry or dismissal. Failures and stops use error icon and colour;
 cancellation uses warning. Keep each stop/failure reason and last job step beside status, even after banner
 dismissal, but hide stored reasons while live or processing. Known recorder errors use plain words, such as
@@ -6281,7 +6319,7 @@ Show secondary `Not now` and red `Replace the results`. `Keep the recording` is 
 READER_MEASURE; the Process again message sits in a scope capped at it, with Not now and Replace the results
 together below. Clean and warned results say Processed in the rail until a later recording or processing replaces the result.
 Opening the session acknowledges the completion notice and keeps the result and its warning. On that
-session's own Recordings tab the row says Processed, so the `is processed` banner does not show there, and
+session's own Recordings panel the row says Processed, so the `is processed` banner does not show there, and
 that view counts as reading it. Warnings retain icon and colour. The
 session list shows the warning icon and Processed in warning colour before any session state.
 A clean result shows the check icon and Processed in the success colour, as on the recording row.
@@ -6291,15 +6329,15 @@ its content width, capped at READER_MEASURE. A marker's Add
 result (`<event> added to <session>.` with `Undo add <event>`), from the list or the marked transcript, is in the session
 pane's message footer, newest first among its results. Leaving Recordings closes that view of the result.
 Timeline keeps the event's Undo. The row keeps On the timeline. One action column
-sits an L gap after it. Add and On the timeline align left in that column. Row rules span only the combined width. The After placement line is kept on every marker row, empty until the marker is added, so an Add moves no row below it. It does not affect that column’s width and wraps below the facts.
+sits an L gap after it, or below the facts if space is tight. Add and On the timeline align left in that column. Row rules span only the combined width. The After placement line is kept on every marker row, empty until the marker is added, so an Add moves no row below it. It does not affect that column’s width and wraps below the facts.
 
 A marker’s time opens its own line at the top of the text, as far as the scroll permits. The line shows Add
 or On the timeline after its words. If the source changed, the line says “The recording changed.” and offers
 no Add. Each new reading starts at its own place and lets the DM scroll away.
 
-The viewer is one block, READER_MEASURE wide, or as wide as its view choices when they are wider. It has back
-link and muted date on line one, Add to notes at the block's right edge on Summary, and left-aligned
-view choices on line two. Use one segmented control for Summary, Clean transcript, What the check changed and
+The viewer uses compact prose from the first frame so a jump to a marker stays in place.
+The back link, muted date and Add to notes on
+Summary sit above the view choices. These controls and the part controls can wrap. Use one segmented control for Summary, Clean transcript, What the check changed and
 Raw transcript; never wrap it. When tight, replace it with one dropdown naming the current view. Generated
 views share a Small draft notice: This draft was written automatically. Check it against your memory. The row
 states an empty check once: in the warning line, or, while processing again hides that line, as `The check

@@ -953,7 +953,7 @@ fn not_played(root: &mut SplatRoot, window: &Window, cx: &mut Context<SplatRoot>
 const ARRANGE_WAITS_FOR_FILE: &str = "Fix DM screen.json to arrange tiles.";
 
 /// When the DM screen shows a session, after the page's purpose (`Page::purpose`).
-pub(crate) const NOT_PLAYED_RULE: &str = "Choose Play session on the Session page. A session also plays \
+pub(crate) const NOT_PLAYED_RULE: &str = "Choose Play on the Session page. A session also plays \
     while a fight is open, a recording is live, or its note is dated today or later.";
 
 /// `DM screen.json` cannot be read: in the empty state's place, what is wrong and where in plain

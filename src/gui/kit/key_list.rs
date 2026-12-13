@@ -63,6 +63,11 @@ struct Objects {
 }
 
 impl KeyList {
+    /// A full set of rows needs room for the list's focus ring on both edges.
+    pub fn height_for_rows(height: Pixels, rows: usize) -> Pixels {
+        height * rows as f32 + FOCUS_WIDTH * 2.0
+    }
+
     /// The active row of a list of `count` rows, if a key chose one.
     pub fn active(&self, count: usize) -> Option<usize> {
         self.active.filter(|&row| row < count)
@@ -207,7 +212,7 @@ impl KeyList {
             .capture_key_down(handler)
             .child(uniform_column(id, &self.scroll, count, rows));
         let list = match page {
-            Some((height, rows)) => list.h(height * count.min(rows) as f32 + FOCUS_WIDTH * 2.0),
+            Some((height, rows)) => list.h(Self::height_for_rows(height, count.min(rows))),
             None => list.size_full(),
         };
         let ring = if show_ring {

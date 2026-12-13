@@ -97,11 +97,9 @@ pub(crate) fn the_race_session(shell: &mut Shell) {
     });
 }
 
-/// Beside Lookup the Session page has tabs: the plan's.
+/// Show the plan beside Lookup.
 fn show_plan(shell: &mut Shell) {
-    if shell.has_target("id:session-tabs-Plan") {
-        shell.click("id:session-tabs-Plan");
-    }
+    shell.click("Scenes and events");
 }
 
 /// The jump must show the control and give it the keyboard, even after a pointer press.

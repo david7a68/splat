@@ -458,7 +458,7 @@ fn no_session_played_is_the_empty_state() {
         shell.click("End play");
         assert_eq!(shell.page(), Page::Sessions);
         // Open the note without asking Write to add a line under What happened.
-        shell.update_app(|app| app.sessions.gv_set_tab(1));
+        shell.update_app(|app| app.sessions.gv_hide_panel());
         shell.settle();
         if window.0 == 1920. {
             shell.press("ctrl-\\");
@@ -666,7 +666,7 @@ fn current_scene_tab_keeps_its_scroll_and_leaves_a_pin_alone() {
         shell.click("Undo remove “Current scene”");
         assert!(words_in(&mut shell, "book").contains("Cross at dusk."));
         shell.click_through(&["End play", "DM screen"]);
-        assert!(words_in(&mut shell, "book").contains("Choose Play session on the Session page."));
+        assert!(words_in(&mut shell, "book").contains("Choose Play on the Session page."));
         assert!(!painted(&mut shell).contains("Cross at dusk."));
     }
 }
@@ -1874,12 +1874,7 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
         shell.update_and_notify(|root| {
             root.app.page = Page::Sessions;
         });
-        // The plan's tab: `Plan`, or `Plan and notes` where the window has room for both.
-        let tab = ["Plan", "Plan and notes"]
-            .into_iter()
-            .find(|tab| shell.has_target(tab))
-            .expect("the plan's tab");
-        shell.click(tab);
+        shell.click("Scenes and events");
         // The played fight's row has a menu of the same name; the line's is the later one, with
         // its own element ids.
         let menu = *crate::gui::kit::probe::find_all(&format!("More actions for {RUN}"))
@@ -2147,13 +2142,9 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             root.app.sessions.check_disk_now();
         });
         shell.click("Session");
-        let row =
-            crate::gui::kit::probe::first_name(|name| name.starts_with("Session 0: The Old Road"))
-                .expect("the older session's row");
-        shell.click(&row);
-        if !shell.has_target("Add a scene") {
-            shell.click("id:session-tabs-Plan");
-        }
+        shell.click_through(&["Left panel view", "All sessions"]);
+        shell.click(&format!("id:session-row-{older}"));
+        shell.click("Scenes and events");
         // Scene is a button of the plan's Add strip; its field opens with the keyboard.
         shell.click_through(&["Add a scene", "Plan a scene: words, a person or a place"]);
         shell.type_text("Meet the ferryman");
@@ -2245,8 +2236,8 @@ fn the_encounter_tile_lists_what_the_plan_has_left() {
             encounter_rows(&mut shell)
         );
         shell.update_and_notify(|root| root.app.sessions.select(played));
-        // Leave the plan closed. The group link must show its editor from Note too.
-        shell.click_through(&["Session", "id:session-tabs-Note", "DM screen"]);
+        // Leave the plan closed. The group link must also open its editor from the draft.
+        shell.click_through(&["Session", "Scenes and events", "DM screen"]);
         // A group's name shows its target where the DM looks: the Sessions page with that
         // group's editor open, as the plan's own link does; while another draft is unsaved,
         // the DM screen stays and the shared footer says why.
@@ -9040,7 +9031,7 @@ fn party_tile_rests_say_why_they_are_off() {
 fn the_plan_rest_for_the_played_session_is_the_partys() {
     for window in SIZES {
         let mut shell = resting(&sized("screen-rest-plan", window), window);
-        shell.click_through(&["Session", "id:session-tabs-Plan"]);
+        shell.click_through(&["Session", "Scenes and events"]);
         shell.click("Add Long rest");
         let words = painted(&mut shell);
         let count = members(&mut shell).len();

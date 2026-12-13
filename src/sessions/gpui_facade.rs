@@ -2,8 +2,8 @@
 //! Actions shared with the rest of Sessions live in `page.rs`.
 use super::plan::Target;
 use super::{
-    AlertKind, DraftState, Form, Note, Plan, ProcessingSettings, RECORDED_CONTEXT, SessionAct,
-    Sessions, Tab, Template, View, form_reason,
+    AlertKind, DraftState, Form, Note, Panel, Plan, ProcessingSettings, RECORDED_CONTEXT,
+    SessionAct, Sessions, Template, View, form_reason,
 };
 use crate::design::CreateReasons as _;
 use crate::design::outcome::{PaneFrame, Press, plain};
@@ -18,9 +18,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// The New session form (or Session details) as the view draws it.
+/// The New session form or the fields edited in place in the notebook.
 pub struct FormView {
-    pub editing: bool,
+    pub editing: Option<Uuid>,
     pub number: String,
     pub title: String,
     pub date: String,
@@ -318,7 +318,16 @@ impl Sessions {
     /// A file that needs a decision takes the pane first. A locally saved
     /// form behind it comes back when the DM resolves the file.
     pub fn gv_form_open(&self) -> bool {
-        self.form.is_some() && !self.gv_locked()
+        self.gv_form_heading().is_some()
+    }
+
+    pub fn gv_form_heading(&self) -> Option<&'static str> {
+        let form = self.form.as_ref().filter(|_| !self.gv_locked())?;
+        Some(if form.editing.is_some() {
+            "Unsaved changes"
+        } else {
+            "New session"
+        })
     }
 
     pub fn gv_new_template_open(&self) -> bool {
@@ -332,17 +341,17 @@ impl Sessions {
             .is_some_and(super::Draft::needs_attention)
     }
 
-    /// The list stands beside the session (the last drawn page's width test), for `Ctrl+\`.
-    pub fn gv_set_list_beside(&mut self, beside: bool) {
-        self.list_beside = beside;
-    }
-
-    pub fn gv_list_only(&self) -> bool {
-        self.list_only
-    }
-
-    pub fn gv_set_list_only(&mut self, only: bool) {
-        self.list_only = only;
+    /// Only details for the open note can share its page.
+    pub fn gv_editing_details(&self) -> bool {
+        self.view == View::Notes
+            && self.gv_form_open()
+            && self
+                .form
+                .as_ref()
+                .and_then(|form| form.editing.as_ref())
+                .is_some_and(|note| Some(note.id) == self.selected)
+            && self.session_open()
+            && !self.folder_missing()
     }
 
     pub fn gv_open_run(&self) -> bool {
@@ -381,7 +390,10 @@ impl Sessions {
     // The form.
 
     pub fn gv_form(&mut self) -> Option<FormView> {
-        let focus_title = std::mem::take(&mut self.focus_form_title);
+        let focus_title = self
+            .focus_form
+            .take_if(|field| matches!(field, FormField::Title))
+            .is_some();
         let form = self.form.as_ref()?;
         let reason = form_reason(form, &self.templates).map(|reason| reason.words());
         let preview = match (&form.editing, &self.folder) {
@@ -394,7 +406,7 @@ impl Sessions {
             _ => None,
         };
         Some(FormView {
-            editing: form.editing.is_some(),
+            editing: form.editing.as_ref().map(|note| note.id),
             number: form.number.clone(),
             title: form.title.clone(),
             date: form.date.clone(),
@@ -430,8 +442,25 @@ impl Sessions {
         self.form = None;
     }
 
-    /// `Details`: the same fields for this session.
+    /// The notebook keeps its date in the draft toolbar while the number and
+    /// title are edited in the header. Only the clicked field takes focus.
+    pub fn gv_date_field(&mut self) -> Option<(&str, bool)> {
+        let form = self.form.as_ref()?;
+        let focus = self
+            .focus_form
+            .take_if(|field| matches!(field, FormField::Date))
+            .is_some();
+        Some((&form.date, focus))
+    }
+
+    pub fn gv_edit_date(&mut self) {
+        self.gv_edit_details();
+        self.focus_form = Some(FormField::Date);
+    }
+
+    /// The pencil beside the draft title edits this session's number and title.
     pub fn gv_edit_details(&mut self) {
+        self.focus_form = Some(FormField::Title);
         if !self.resume_form(self.selected)
             && let Some(note) = self.gv_selected_note()
         {
@@ -538,37 +567,10 @@ impl Sessions {
     /// A press on a row of the list.
     pub fn gv_choose(&mut self, id: Uuid) {
         self.leave_form();
-        self.list_only = false;
         self.select(Some(id));
     }
 
     // The session pane.
-
-    pub fn gv_tab(&self) -> u8 {
-        match self.tab {
-            Tab::Plan => 0,
-            Tab::Note => 1,
-            Tab::Recordings => 2,
-        }
-    }
-
-    /// A press on a tab: 0 Plan, 1 Note, 2 Recordings.
-    pub fn gv_set_tab(&mut self, tab: u8) {
-        let shown = match tab {
-            0 => Tab::Plan,
-            1 => Tab::Note,
-            _ => Tab::Recordings,
-        };
-        if shown == self.tab {
-            return;
-        }
-        if self.tab == Tab::Recordings || shown == Tab::Recordings {
-            self.clear_notice();
-        }
-        self.focus_plan = shown == Tab::Plan;
-        self.tab = shown;
-        self.clear_success();
-    }
 
     pub fn gv_recording_count(&self) -> usize {
         self.recordings.len()
@@ -948,13 +950,7 @@ impl Sessions {
         group_open
             && self.group_session.is_some()
             && self.group_session == self.selected
-            && self.tab == Tab::Plan
-            && self.view == View::Notes
-            && !self.gv_form_open()
-            && !self.gv_conflict()
-            && (self.list_beside || !self.list_only)
-            && self.session_open()
-            && !self.folder_missing()
+            && self.agenda_open()
     }
 
     /// The fight (or the group, when `group`) in `file`, chosen in an Add menu, joins the plan by
@@ -1231,8 +1227,7 @@ impl Sessions {
             } else {
                 words
             };
-            let here =
-                self.on_page && self.selected == Some(alert.session) && self.tab == Tab::Recordings;
+            let here = self.recordings_here(alert.session);
             let can_record =
                 alert.kind == AlertKind::Stopped && self.live.is_none() && !self.folder_missing();
             #[derive(PartialEq)]
@@ -1311,7 +1306,7 @@ impl Sessions {
             });
         }
         // What arrived on its own.
-        let notes = self.on_page && self.view == View::Notes && self.form.is_none();
+        let notes = self.notebook_visible();
         let other = if notes && self.other_recording_shown() {
             self.live
                 .as_ref()
@@ -1478,7 +1473,7 @@ impl Sessions {
             self.wants_sessions_page = true;
             self.view = View::Notes;
             self.leave_form();
-            self.tab = Tab::Recordings;
+            self.panel = super::PanelState::Open(Panel::Recordings);
             if Some(session) != self.selected {
                 self.select(Some(session));
             }
@@ -1599,14 +1594,16 @@ impl Sessions {
             .any(|draft| draft.can_undo_link(base))
     }
 
-    /// The note's words, for tests, from where `view` starts in them: the page's and a tile's
+    /// The note's words, for tests, from where `view` starts in them: both page editors and a tile
     /// from the note's start (a tile's window is its section's, read in the tile); the Notes
     /// panel's from where its part starts (`notes_part_start`: what it shows while its caret is
     /// in the part).
     pub fn gv_note_words<K>(&self, view: &crate::sessions::NoteView<K>) -> Option<String> {
         let words = self.gv_note_snapshot()?.words;
         let start = match view {
-            crate::sessions::NoteView::Page | crate::sessions::NoteView::Tile(_) => 0,
+            crate::sessions::NoteView::Page
+            | crate::sessions::NoteView::Left
+            | crate::sessions::NoteView::Tile(_) => 0,
             crate::sessions::NoteView::Panel => crate::sessions::notes_part_start(&words),
         };
         Some(words[start..].to_owned())
@@ -1734,7 +1731,7 @@ impl Sessions {
 
     /// A place another act wrote to (the plan's rewards), for the page's note editor to bring
     /// into view, focus or not, once: a byte of the whole note. `None` when nothing waits, in
-    /// another view of the note (the Notes panel, a DM screen tile), and when the note changed
+    /// another view (left editor, Notes panel or DM screen tile), and when the note changed
     /// since the write (the place is the draft's, `Place`).
     pub fn gv_take_caret_to_show<K>(
         &mut self,
@@ -1814,9 +1811,18 @@ impl Sessions {
         self.break_before_words = None;
     }
 
-    /// Opening Plan gives its first Add action the keyboard once.
+    /// An open event can include travel checks or a played fight's log.
+    pub fn gv_event_open(&self) -> bool {
+        self.open_event.is_some()
+    }
+
+    /// Expanding scenes and events gives its first Add action the keyboard once.
     pub fn gv_take_plan_focus(&mut self) -> bool {
-        std::mem::take(&mut self.focus_plan)
+        if self.agenda != super::Agenda::FocusAdd {
+            return false;
+        }
+        self.agenda = super::Agenda::Open;
+        true
     }
 
     pub fn gv_wants_focus(&self) -> bool {
@@ -2270,7 +2276,7 @@ pub struct PlanView {
     /// A one-time reveal after an add or an act: the row after this one (or this one, when it
     /// is the last) scrolls into view (`Reveal`).
     pub reveal: Option<String>,
-    /// The event row just opened: it comes to the plan's top (`reveal_event`).
+    /// Show the start of the event row just opened (`reveal_event`).
     pub reveal_open: Option<String>,
     /// Each row's place in the plan's order, by the row's place in `rows`: what `Move up`,
     /// `Move down` (`Alt+Up`, `Alt+Down`) and a drag of it do. `None`: a row that does not move
@@ -2903,7 +2909,7 @@ impl Sessions {
     }
 
     /// The plan pane's footer (`plan_footer_messages`): with the page's own messages when the
-    /// plan is all the pane shows (the narrow Plan tab).
+    /// plan is all the pane shows (a narrow Plan panel).
     pub fn gv_plan_footer(
         &mut self,
         settings: &ProcessingSettings,
@@ -3231,7 +3237,7 @@ pub struct MarkerRow {
     pub added: Option<String>,
 }
 
-/// What the DM did in the Recordings tab.
+/// What the DM did in the Recordings panel.
 #[derive(Clone, Debug)]
 pub enum RecordingAct {
     ProcessAgain,
@@ -3300,7 +3306,7 @@ fn made_index(made: super::Made) -> u8 {
 }
 
 impl Sessions {
-    /// The Recordings tab's empty state: its words, and whether `Open Settings` follows.
+    /// The Recordings panel's empty state: its words, and whether `Open Settings` follows.
     pub fn gv_recordings_empty(&self, settings: &ProcessingSettings) -> Option<(String, bool)> {
         if !self.recordings.is_empty() {
             return None;
@@ -3314,11 +3320,11 @@ impl Sessions {
         let words = if here {
             "The recorder is starting. Its file appears here in a moment.".to_owned()
         } else if let Some(label) = elsewhere {
-            format!("No recordings of this session. “{label}” is recording now.")
+            format!("Recording “{label}” now.")
         } else if let Some(reason) = &reason {
-            format!("No recordings of this session. {reason}")
+            reason.clone()
         } else {
-            "No recordings of this session. Select Record above to make one.".to_owned()
+            "Choose Record to start.".to_owned()
         };
         Some((words, !here && self.live.is_none() && reason.is_some()))
     }
@@ -3331,7 +3337,7 @@ impl Sessions {
         self.reading.is_some()
     }
 
-    /// The Recordings tab's rows.
+    /// The Recordings panel's rows.
     pub fn gv_recording_rows(
         &mut self,
         settings: &ProcessingSettings,

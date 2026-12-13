@@ -22,15 +22,6 @@ pub(crate) struct Scene {
     occurrence: Option<usize>,
 }
 
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Pane {
-    #[default]
-    Auto,
-    Draft,
-    Outline,
-    Previous,
-}
-
 #[derive(Default)]
 pub(crate) struct State {
     campaign: Option<Uuid>,
@@ -39,7 +30,6 @@ pub(crate) struct State {
     prep: Option<Uuid>,
     outline: kit::KeyList,
     model: Option<Rc<Outline>>,
-    pub(super) pane: Pane,
     pub(crate) notes_origin: Option<gpui::FocusHandle>,
     error: Option<String>,
 }
@@ -324,7 +314,6 @@ fn change(
     state.outline.reset();
     state.error = None;
     let range = h.as_slice()[at].text.clone();
-    sessions.gv_set_tab(1);
     if let Some(editor) = super::note::page_editor(root) {
         editor.follow(&s, window, cx);
         editor.select(range, window, cx);
@@ -353,9 +342,6 @@ pub(super) fn jump_to_heading(
     let Some(editor) = super::note::page_editor(root) else {
         return;
     };
-    if !root.pages.sessions.note.page_visible {
-        root.app.sessions.gv_set_tab(1);
-    }
     root.app.sessions.gv_cancel_note_jump();
     editor.follow(&s, window, cx);
     let heading = &headings.as_slice()[at];
@@ -424,24 +410,24 @@ pub(super) fn play_button(
 ) -> kit::Button {
     let sessions = &mut root.app.sessions;
     let returning = sessions.gv_explicit_play().is_some();
-    kit::Button::quiet(
-        "session-play",
-        if returning {
-            "Return to play"
-        } else {
-            "Play session"
-        },
-    )
-    .icon(icons::RUN)
-    .density(Density::Read)
-    .blocked(if sessions.gv_locked() {
-        Some("Choose what to keep before playing.")
-    } else if returning {
-        None
+    let button = if returning {
+        kit::Button::quiet("session-play", "Return to play")
     } else {
-        sessions.play_blocked(Some(id))
-    })
-    .on_click(cx.listener(move |root, _, _, cx| go(root, id, false, cx)))
+        kit::Button::quiet("session-play", "Play")
+            .name("Play session")
+            .hint("Open the DM screen")
+    };
+    button
+        .icon(icons::RUN)
+        .density(Density::Read)
+        .blocked(if sessions.gv_locked() {
+            Some("Choose what to keep before playing.")
+        } else if returning {
+            None
+        } else {
+            sessions.play_blocked(Some(id))
+        })
+        .on_click(cx.listener(move |root, _, _, cx| go(root, id, false, cx)))
 }
 
 pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
@@ -457,9 +443,13 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
     let at = model.find(state.chosen.as_ref());
     let playing = root.app.sessions.gv_explicit_play() == Some(id);
     let live = model.find(state.live.as_ref().filter(|_| playing));
-    let mut tools = kit::h_flex()
+    let mut tools = kit::wrapping_row()
         .gap(XS)
-        .child(kit::text(Type::Label, colors().muted, "Outline"))
+        .child(kit::secondary_text(crate::design::count(
+            h.as_slice().len(),
+            "heading",
+            "headings",
+        )))
         .child(div().flex_1())
         .child(
             kit::Button::quiet("outline-add", "Heading")
@@ -605,6 +595,9 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
     {
         keys.set_active(root, row);
     }
+    // Keep Link and the other actions near a short outline. A longer one
+    // scrolls in the room left above the actions.
+    let rows_height = kit::KeyList::height_for_rows(Density::Read.row(), model.rows.len().max(1));
     let row_keys = keys.clone();
     let list = keys.fill(
         "outline-scroll",
@@ -677,7 +670,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         .size_full()
         .child(tools)
         .child(kit::rule())
-        .child(div().flex_1().min_h_0().child(list))
+        .child(div().flex_1().min_h_0().max_h(rows_height).child(list))
         .children(error.map(kit::secondary_text))
         .child(bottom)
         .into_any_element()
@@ -803,7 +796,7 @@ fn live_outline(root: &mut SplatRoot) -> Result<(Rc<Outline>, Option<usize>), &'
         return Err(if sessions.resume_offer().is_some() {
             "Choose Resume to see the last scene."
         } else {
-            "Choose Play session on the Session page."
+            "Choose Play on the Session page."
         });
     };
     if sessions.gv_open_played() == Some(id)

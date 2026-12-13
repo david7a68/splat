@@ -219,8 +219,18 @@ and `root.side_width()` are the shell's columns in this frame. Never compute the
 tokens: the DM can drag both. The touchpad speed (Settings → Touchpad) scales every touchpad scroll in the
 window (`gui::touchpad`), so a page does nothing for it.
 
+On Session, `PanelState` tracks the left panel and `Agenda` tracks **Scenes and events**
+in the draft. The list and title picker both use `choose_draft` so changing notes keeps
+the list open. Every view uses the same left column and splitter. The two full
+editors use separate handles (`NoteView::Left` and `NoteView::Page`) for the same
+draft. Both follow its edits and share its Undo history. The main editor handles
+heading jumps and requests to focus the draft.
+
 **Keys.** The global keys are actions in `gui/mod.rs`: Ctrl+K Lookup, Ctrl+J notes, Ctrl+T Trackers,
-Ctrl+\ the session list, Ctrl+S, and Escape (an open menu, then the notes panel, then Lookup). A page binds
+Ctrl+S, and Escape (an open menu, then the notes panel, then Lookup). When editing an
+existing session's title, number or date, Escape in a field cancels the edit before
+it closes Lookup. The new session form keeps the global order. On Session, `Ctrl+\` toggles
+All sessions and `Ctrl+Shift+\` toggles the chosen left panel view (`sessions::bindings`). A page binds
 its own keys with `actions!` and `KeyBinding` in its `init` (`cx.bind_keys`).
 
 - The page area is the shell's one focusable wrapper around the page shown (`SplatRoot::page_area`). Its

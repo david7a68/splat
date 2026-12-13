@@ -146,7 +146,8 @@ src/gui/pages/run/roster.rs hand-link 1
 # `run_settings.rs` 1); a change's ways, 2 or 3 (`changes.rs`); the Library's new-entry kinds
 # (`NEW_KINDS`, `forms.rs` 1); the Library's sections (the content kinds that the scope holds,
 # `list.rs` 1); the initiative modes (`run/setup.rs`); the speech and summary services (their
-# constant lists and Other, `recording.rs` 2).
+# constant lists and Other, `recording.rs` 2). A recording has at most four views
+# (summary, clean transcript, check and raw transcript, `sessions/recordings.rs` 1).
 # Lists that grow with data and stay small by what they hold:
 # - Inspiration rule (`run_settings.rs` 1): one choice for each house rule note in play, in the
 #   campaign or its packages, that sets an Inspiration rule. It grows with rule notes the DM
@@ -157,7 +158,7 @@ src/gui/pages/run/roster.rs hand-link 1
 #   sides named by the creatures of one encounter, which AGENTS.md calls small.
 # - The Library's scope (`list.rs` 1), its places (`forms.rs` 1) and Copy's destinations
 #   (`copy.rs`): the DM's campaigns (a few) and the packages (AGENTS.md calls them small).
-# - A recording's parts (`sessions/recordings.rs`): one for each part of one recording, tens.
+# - A recording's parts (`sessions/recordings.rs` 1): one for each part of one recording, tens.
 # - The machine's recording inputs (`recording.rs` 1): its audio devices.
 # - D&D Beyond campaign link (`campaign_list.rs`) and Active campaign (`rail.rs`): the DM's
 #   campaigns on D&D Beyond, and in Splat.
@@ -170,7 +171,7 @@ src/gui/pages/library/list.rs dropdown-from-data 2
 src/gui/pages/run/panel.rs dropdown-from-data 1
 src/gui/pages/run/setup.rs dropdown-from-data 1
 src/gui/pages/sessions/form.rs dropdown-from-data 1
-src/gui/pages/sessions/recordings.rs dropdown-from-data 1
+src/gui/pages/sessions/recordings.rs dropdown-from-data 2
 src/gui/pages/settings/campaign_list.rs dropdown-from-data 1
 src/gui/pages/settings/recording.rs dropdown-from-data 2
 src/gui/pages/world/reader.rs dropdown-from-data 1

@@ -35,11 +35,12 @@ fn on(
 
 pub(super) fn render(
     root: &mut SplatRoot,
+    width: gpui::Pixels,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     if root.app.sessions.gv_reading() {
-        return reading(root, cx);
+        return reading(root, width, window, cx);
     }
     if let Some((words, settings)) = root.app.sessions.gv_recordings_empty(&root.app.processing) {
         let action = settings.then(|| {
@@ -54,7 +55,7 @@ pub(super) fn render(
             .pt(theme::M)
             .child(kit::empty_state(
                 icons::RECORD,
-                "Session recordings",
+                "No audio yet",
                 words,
                 action,
             ))
@@ -125,7 +126,7 @@ fn row(row: RecordingRow, action_width: gpui::Pixels, cx: &mut Context<SplatRoot
     let head = kit::h_flex()
         .gap(L)
         .min_h(Density::Read.control())
-        .child(kit::text(Type::Strong, c.text, title.clone()))
+        .child(kit::text(Type::Strong, c.text, title).min_w_0())
         .child(menu);
     let mut column = kit::v_flex()
         .gap(XS)
@@ -152,7 +153,7 @@ fn row(row: RecordingRow, action_width: gpui::Pixels, cx: &mut Context<SplatRoot
     }
     if let (Some((time, sound)), Some(status)) = (live_line, status) {
         column = column.child(
-            kit::flex_row()
+            kit::wrapping_row()
                 .child(kit::text(
                     Type::Small,
                     theme::color(status.word_color()),
@@ -177,6 +178,7 @@ fn row(row: RecordingRow, action_width: gpui::Pixels, cx: &mut Context<SplatRoot
         for (made, words) in views {
             links = links.child(
                 kit::Link::new(id(format!("recording-read-{key}-{made}")), words)
+                    .wrap()
                     .hint(format!("Read this for {name}"))
                     .on_click(on(cx, path.clone(), RecordingAct::Read(made))),
             );
@@ -200,6 +202,7 @@ fn row(row: RecordingRow, action_width: gpui::Pixels, cx: &mut Context<SplatRoot
                 _ => kit::Button::secondary(element_id, choice.words),
             }
             .name(format!("{}: {name}", choice.words))
+            .fit()
             .density(Density::Read)
             .blocked(choice.blocked);
             if let Some(hover) = choice.hover {
@@ -214,6 +217,7 @@ fn row(row: RecordingRow, action_width: gpui::Pixels, cx: &mut Context<SplatRoot
             line = line.child(
                 kit::Link::new(id(format!("recording-reason-{key}")), words)
                     .small()
+                    .wrap()
                     .on_click(on(cx, path.clone(), RecordingAct::OpenSettings(key_needed))),
             );
         }
@@ -285,10 +289,14 @@ fn row(row: RecordingRow, action_width: gpui::Pixels, cx: &mut Context<SplatRoot
                     ))
                     .into_any_element(),
             };
+            // Keep one action slot even when it falls below the facts.
+            // Adding a marker must not change the width left for its title.
             column = column.child(
                 kit::flex_row()
+                    .flex_wrap()
                     .items_start()
-                    .gap(L)
+                    .gap_x(L)
+                    .gap_y(XS)
                     .max_w(READER_MEASURE + L + action_width)
                     .py(S)
                     .border_b(theme::HAIRLINE_WIDTH)
@@ -298,7 +306,7 @@ fn row(row: RecordingRow, action_width: gpui::Pixels, cx: &mut Context<SplatRoot
                             .items_start()
                             .gap(S)
                             .flex_1()
-                            .min_w_0()
+                            .min_w(action_width)
                             .child(kit::icon(marker.icon, Type::Body, c.muted))
                             .child(
                                 kit::v_flex()
@@ -326,7 +334,12 @@ fn row(row: RecordingRow, action_width: gpui::Pixels, cx: &mut Context<SplatRoot
 }
 
 /// A recording's text, one part at a time (`reading_view`).
-fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
+fn reading(
+    root: &mut SplatRoot,
+    width: gpui::Pixels,
+    window: &Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
     let c = colors();
     let Some(view) = root.app.sessions.gv_reading_view(&root.app.timeline) else {
         return div().into_any_element();
@@ -349,6 +362,7 @@ fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     }
     let back = kit::Button::quiet("reading-back", "Back to recordings")
         .icon(icons::HISTORY_BACK)
+        .fit()
         .on_click(kit::clicked(cx, |root| {
             root.app.sessions.gv_close_reading();
         }));
@@ -366,28 +380,34 @@ fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
         }
     });
     let owner = id(format!("reading-{name}-{made}-{part}"));
-    let head = kit::h_flex()
+    let head = kit::wrapping_row()
         .gap(S)
         .max_w(READER_MEASURE)
         .child(back)
-        .child(kit::secondary_text(name).flex_1())
+        .child(kit::secondary_text(name).min_w_0().flex_grow(1.0))
         .children(notes);
     let chosen = views
         .iter()
         .position(|(index, _)| *index == made)
         .unwrap_or(0);
-    let indices: Vec<u8> = views.iter().map(|(index, _)| *index).collect();
-    let tabs = kit::Segmented::new(
-        "reading-views",
-        views.iter().map(|(_, words)| *words).collect::<Vec<_>>(),
-        chosen,
-    )
-    .on_select(cx.listener(move |root, at: &usize, _, cx| {
+    let (indices, labels): (Vec<_>, Vec<_>) = views.into_iter().unzip();
+    let choose = move |root: &mut SplatRoot, at: &usize| {
         if let Some(made) = indices.get(*at) {
             root.app.sessions.gv_read_made(*made);
-            cx.notify();
         }
-    }));
+    };
+    let tabs = kit::Segmented::new("reading-views", labels.iter().copied(), chosen)
+        .on_select(kit::on_edit(cx, choose.clone()));
+    let tabs = if tabs.width(window) <= width {
+        tabs.into_any_element()
+    } else {
+        // Keep Ctrl+Tab in the reader even when only its current choice fits.
+        tabs.in_menu(window, cx);
+        kit::Dropdown::new("reading-choice", "Recording view", labels, Some(chosen))
+            .small()
+            .on_select(kit::on_edit(cx, choose))
+            .into_any_element()
+    };
     let short = short_of.map(|(done, parts)| {
         kit::Message::new(
             kit::Tone::Warning,
@@ -401,7 +421,7 @@ fn reading(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     });
     let count = times.len();
     let parts = (count > 1).then(|| {
-        kit::h_flex()
+        kit::wrapping_row()
             .gap(S)
             .child(
                 kit::Button::quiet("reading-earlier", "Earlier")
@@ -475,9 +495,9 @@ fn reading_text(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let text = |words: std::sync::Arc<str>, suffix: &str| {
-        kit::markdown(id(format!("reading-text-{made}-{part}{suffix}")), words)
+        kit::markdown(id(format!("reading-text-{made}-{part}{suffix}")), words).compact()
     };
-    let column = div().max_w(READER_MEASURE);
+    let column = div().w_full().max_w(READER_MEASURE);
     let Some(MarkerLine {
         words,
         after,
@@ -512,7 +532,11 @@ fn reading_text(
         .flex_wrap()
         .items_center()
         .gap(S)
-        .child(kit::text(Type::ProseStrong, c.text, words))
+        .child(
+            kit::text(Type::ProseStrong, c.text, words)
+                .min_w_0()
+                .max_w_full(),
+        )
         .child(action)
         .when(opened, |line| {
             line.child(kit::reveal::reveal(kit::reveal::Align::Top))

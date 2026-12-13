@@ -58,9 +58,13 @@ This reference describes how Splat behaves across pages. The
 - Drag a pane divider to resize it. Double-click it to reset it. With its divider
   focused, use Left or Right to resize it in 16 px steps or Home to reset it.
   Splat remembers your widths.
-- At narrow widths, the Session plan and note have separate tabs. The same
-  **More** menu holds overflow actions on Session and Timeline. Party tabs and
-  Library reader actions also move into **More** when space runs out.
+- On **Session**, use the left panel menu to choose a view. Press `Ctrl+Shift+\`
+  to show or hide that view. Press `Ctrl+\` to show or hide **All sessions**.
+  The panel stays beside the draft and keeps its width when you switch views.
+  Choose **Editor** to work on two parts of the same note. Each side scrolls
+  independently. Selecting a note in **All sessions** keeps the list open.
+- On Timeline, extra actions move into **More** when space runs out.
+  Party tabs and Library reader actions also move into **More**.
 
 ## Notes, readers and search
 
@@ -73,13 +77,14 @@ This reference describes how Splat behaves across pages. The
   You can combine Bold and Italic, including on words selected in one table cell.
   With no selection in formatted text, Ctrl+B and Ctrl+I wait for you to type
   before they add Markdown. In Source they add the marks immediately.
-- On Session, `Source` and `Formatted` do the same as Ctrl+E. The `Note` tab
+- On Session, `Source` and `Formatted` do the same as Ctrl+E. The page
   opens with the draft and, when space permits, a read-only reference on the
   left. Empty headings stay visible during prep. In play, Splat can hide
-  unused sections while you work elsewhere in the note. When the entire
-  plan section repeats the plan beside the note, the editor hides that
-  section. If the plan is out of view, it shows a count. Use `Source` to see
-  the original lines in place of previews.
+  unused sections while you work elsewhere in the note.
+- Select **Scenes and events** above the draft to show or hide the plan.
+  If the plan shows every line under `Plan for tonight`, the editor hides
+  the repeated section. When you close the plan, the editor shows a count.
+  Use `Source` to see the original lines in place of previews.
 - Ctrl+F finds where the keyboard is. In a session note or a Library or
   Lookup entry, a find bar opens above the text. It marks matches in the words
   shown, including the block being edited. It ignores case and says `3 of 12`.
@@ -90,7 +95,7 @@ This reference describes how Splat behaves across pages. The
   Lookup has the keyboard), its words selected. While a dialog or a menu is
   open, Ctrl+F finds only in it, and does nothing to the page under it.
 - On Session, `Headings` shows the word count and lists all headings. Both
-  `Headings` and the scene outline put the caret below an empty heading.
+  `Headings` and `Outline` put the caret below an empty heading.
   Ctrl+J opens a fresh line at the end of `What happened` or, without that
   heading, at the end of the note. Opening the line adds nothing to the file.
 - Ctrl+H in a session note opens the find bar with a `Replace with` row.

@@ -810,7 +810,7 @@ fn the_switcher_changes_the_campaign() {
     );
     shell.click("Create session");
     let created = locked(&mut shell);
-    shell.click_through(&["id:session-tabs-Plan", "Add a scene"]);
+    shell.click_through(&["Scenes and events", "Add a scene"]);
     shell.type_text("A warning");
     let scene = locked(&mut shell);
     shell.click_through(&["Library", "Scene draft"]);

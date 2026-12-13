@@ -1,9 +1,8 @@
-//! The session's note: one editor that saves a moment after the DM stops (and at Ctrl+S);
-//! and, while the file changed on disk, the draft beside the file (`grouped_draft_comparison`).
-//! Each view of the note (`NoteView`: the page, the Notes panel, a DM screen section tile) has
-//! its own editor, so each keeps its own caret; the words and their one typing history are the
-//! draft's (`NoteBody`), whichever view is drawn: Ctrl+Z in the panel steps the same history as
-//! on the page. Every view's edit goes through [`edited`], so the `/` menu follows each.
+//! The session's note saves a moment after the DM stops and at Ctrl+S. If the file
+//! changes on disk, show the draft beside the file (`grouped_draft_comparison`).
+//! Each view has its own editor and caret. The main draft, left editor, Notes panel and
+//! DM screen tiles share the draft's words and typing history (`NoteBody`). Every view's
+//! edit goes through [`edited`], so the `/` menu follows each.
 use super::NoteView;
 use super::with_plan;
 use crate::design::memo::{Memo, Revised, Revision};
@@ -11,20 +10,18 @@ use crate::gui::{SplatRoot, kit, theme};
 use crate::sessions::page::gpui_facade::{EmbedFrom, PreviewContent};
 use gpui::{
     AnyElement, App, Context, ElementId, InputHandler as _, InteractiveElement, IntoElement,
-    ParentElement, SharedString, Styled, Window, div,
+    ParentElement, SharedString, Styled, Window, div, prelude::FluentBuilder as _,
 };
 use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
 use std::{collections::HashMap, sync::Arc};
 use theme::{HAIRLINE_WIDTH, READER_MEASURE, S};
 use uuid::Uuid;
 
-/// The note editors' GPUI state, by session and view: the page's and the Notes panel's (a
+/// The note editors' GPUI state, by session and view: both page editors and the Notes panel (a
 /// section tile keeps its own editor, `screen::tiles`).
 #[derive(Default)]
 pub(crate) struct State {
-    pub(super) editors: HashMap<(Option<Uuid>, NoteView), kit::NoteHandle>,
-    /// The folder this set of editors was checked against. A missing note keeps
-    /// its editors until the DM leaves it.
+    editors: HashMap<(Option<Uuid>, NoteView), kit::NoteHandle>,
     checked_notes: Option<Revision>,
     held_missing: Option<Uuid>,
     /// Words typed while no control has the keyboard (`keys`): the root's interceptor.
@@ -35,8 +32,9 @@ pub(crate) struct State {
     /// Open once for each outside version. Typing closes the comparison so we
     /// never align and measure the whole note on each keystroke.
     comparison: Option<Comparison>,
-    /// The find bar on the page and the Notes panel, each owned by its session note.
+    /// Each view searches its own session note independently.
     find: OwnedFind,
+    left_find: OwnedFind,
     panel_find: OwnedFind,
     /// Where words typed or pasted while the keyboard is with the page go in this frame: the
     /// Notes panel's editor, only while the panel drew an editable note (`panel::render`). The
@@ -53,10 +51,8 @@ struct Comparison {
     shown_at: Option<BodyRevision>,
 }
 
-/// A find bar and its owner: one session's note in one view (the page's, or the Notes
-/// panel's). Its words, current match, held place and the replace of its matches are that
-/// note's only: when the view draws another session's note, the bar is that note's, a new one,
-/// so nothing found in one note can replace words in another.
+/// A find bar belongs to one session's note in one view. Changing notes resets
+/// the search and its matches so a replace cannot affect another note.
 #[derive(Default)]
 struct OwnedFind {
     owner: Option<Uuid>,
@@ -64,6 +60,26 @@ struct OwnedFind {
 }
 
 impl State {
+    /// Check all cached editors only when the folder changes. If the open
+    /// note disappears, keep its editors until the DM leaves the draft.
+    fn retain_editors(&mut self, sessions: &mut super::Sessions) {
+        let session = sessions.gv_selected();
+        let revision = sessions.gv_notes_revision();
+        if self.checked_notes != Some(revision) {
+            self.editors.retain(|(id, _), _| {
+                *id == session || id.is_none_or(|id| sessions.gv_note_of(id).is_some())
+            });
+            self.checked_notes = Some(revision);
+        } else if let Some(previous) = self.held_missing
+            && Some(previous) != session
+        {
+            for view in [NoteView::Page, NoteView::Left, NoteView::Panel] {
+                self.editors.remove(&(Some(previous), view));
+            }
+        }
+        self.held_missing = session.filter(|id| sessions.gv_note_of(*id).is_none());
+    }
+
     /// The page's find bar, for the note drawn in the page now (tests).
     #[cfg(test)]
     pub(super) fn page_find(&self) -> kit::FindHandle {
@@ -258,30 +274,25 @@ pub(crate) fn page_text(root: &SplatRoot) -> Option<NoteText> {
 /// it shows this session's note.
 #[cfg(test)]
 pub(super) fn handle(root: &SplatRoot, view: &NoteView) -> Option<kit::NoteHandle> {
-    let page_editor = || {
-        let session = root.app.sessions.gv_selected();
-        root.pages
-            .sessions
-            .note
-            .editors
-            .get(&(session, view.clone()))
-            .cloned()
-    };
     match view {
         NoteView::Tile(key) => crate::gui::pages::screen::session_editor(root, key),
-        NoteView::Page | NoteView::Panel => page_editor(),
+        _ => editor_handle(root, view.clone()),
     }
 }
 
-/// The page's editor of the open note, if it was drawn (the outline's caret, Ctrl+E).
-pub(super) fn page_editor(root: &SplatRoot) -> Option<kit::NoteHandle> {
+fn editor_handle(root: &SplatRoot, view: NoteView) -> Option<kit::NoteHandle> {
     let session = root.app.sessions.gv_selected();
     root.pages
         .sessions
         .note
         .editors
-        .get(&(session, NoteView::Page))
+        .get(&(session, view))
         .cloned()
+}
+
+/// The page's editor of the open note, if it was drawn (the outline's caret, Ctrl+E).
+pub(super) fn page_editor(root: &SplatRoot) -> Option<kit::NoteHandle> {
+    editor_handle(root, NoteView::Page)
 }
 
 /// The note's keys (`init`'s interceptor): beside the Notes
@@ -334,11 +345,6 @@ pub(super) fn keys(
     cx.notify();
 }
 
-/// What the note's editors follow: the draft's snapshot.
-fn snapshot(root: &SplatRoot) -> Option<Snapshot> {
-    root.app.sessions.gv_note_snapshot()
-}
-
 /// The DM's edit in the note's editor in `view`, in bytes of the whole note, from words of
 /// revision `base`: the draft takes it (or refuses it, when it moved on) and answers in the same
 /// call. Every view of the note calls it. It never calls the editor's handle (the editor is
@@ -352,7 +358,7 @@ pub(crate) fn edited(
 ) -> Option<kit::EditAnswer> {
     let _ = view;
     let applied = root.app.sessions.gv_note_edit(base, edit);
-    let now = snapshot(root)?;
+    let now = root.app.sessions.gv_note_snapshot()?;
     cx.notify();
     Some(kit::EditAnswer { applied, now })
 }
@@ -366,11 +372,10 @@ pub(crate) fn stepped(
 ) -> Option<Snapshot> {
     root.app.sessions.gv_note_step(back);
     cx.notify();
-    snapshot(root)
+    root.app.sessions.gv_note_snapshot()
 }
 
-pub(super) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) {
-    let _ = window;
+pub(super) fn init(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) {
     // Words typed while no control has the keyboard go to the Notes panel's note (`keys`),
     // before any key binding.
     let this = cx.entity().downgrade();
@@ -378,10 +383,9 @@ pub(super) fn init(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<S
         Some(cx.intercept_keystrokes(move |event, window, cx| {
             let _ = this.update(cx, |root, cx| keys(root, &event.keystroke, window, cx));
         }));
-    super::form::init(cx);
 }
 
-/// The note's column beside the plan, whose edge the DM drags.
+/// The right edge of the draft can be dragged.
 const NOTE_COLUMN: &str = "session_note_frame";
 /// The note frame's padding and hairline, on both sides.
 fn frame_edges() -> gpui::Pixels {
@@ -393,57 +397,75 @@ pub(super) fn natural_frame_width() -> gpui::Pixels {
     READER_MEASURE + frame_edges()
 }
 
-/// The note frame's width: the width the DM dragged the note's column to, else the reader's measure
-/// and the frame's edges.
-pub(super) fn frame_width(cx: &gpui::App) -> gpui::Pixels {
-    kit::edge::column_width(NOTE_COLUMN, cx).map_or_else(natural_frame_width, gpui::px)
-}
-
 /// Room kept free at the note column's right edge for its splitter's inner half, so the note's
 /// scroll bar and frame never lie under the splitter.
 pub(super) fn splitter_gutter() -> gpui::Pixels {
     theme::SPLITTER_WIDTH / 2.0
 }
 
-/// The note's column beside the plan: until the DM drags its edge it has the frame's natural width,
-/// and the room beside it stays empty. A drag keeps it at least `PANEL_MIN_WIDTH`, and it may take
-/// the whole room (`page_keeps(0)`). Home on its splitter gives the natural width back.
-pub(super) fn column() -> kit::EdgeColumn {
+/// A saved width wins over the space the page offers the draft.
+pub(super) fn column(natural: gpui::Pixels) -> kit::EdgeColumn {
     kit::EdgeColumn::new(
         NOTE_COLUMN,
         kit::edge::Side::Left,
-        natural_frame_width(),
+        natural,
         theme::PANEL_MIN_WIDTH..=gpui::px(f32::MAX),
     )
     .page_keeps(gpui::px(0.0))
     .name(kit::edge::column_words(NOTE_COLUMN))
 }
 
-/// The page uses the same editor as the panel, with the plan beside it or on its own tab.
+/// Both searches stay with their own editor, but take up one row above
+/// the pair. A single editor keeps its bar inside its own column.
+#[derive(Default)]
+pub(super) struct SearchRow {
+    left: Option<AnyElement>,
+    main: Option<AnyElement>,
+}
+
+impl SearchRow {
+    pub(super) fn render(
+        self,
+        left: gpui::Pixels,
+        start: gpui::Pixels,
+        width: gpui::Pixels,
+    ) -> Option<gpui::Div> {
+        (self.left.is_some() || self.main.is_some()).then(|| {
+            kit::flex_row()
+                .flex_none()
+                .gap(start - left)
+                .child(div().w(left).children(self.left))
+                .child(div().w(width).children(self.main))
+        })
+    }
+}
+
 pub(super) fn render(
     root: &mut SplatRoot,
-    beside: bool,
+    searches: Option<&mut SearchRow>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let (editor, note) = drawn_editor(root, Frame::Page { beside }, window, cx);
+    let (editor, note) = drawn_editor(root, Frame::Page, searches, window, cx);
     root.pages.sessions.note.page_visible = note.is_some();
     editor
 }
 
-#[derive(Clone, Copy)]
-enum Frame {
-    Page { beside: bool },
-    Panel,
+pub(super) fn left_editor(
+    root: &mut SplatRoot,
+    width: gpui::Pixels,
+    searches: &mut SearchRow,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) -> AnyElement {
+    drawn_editor(root, Frame::Left(width), Some(searches), window, cx).0
 }
 
-impl Frame {
-    fn view(self) -> NoteView {
-        match self {
-            Self::Page { .. } => NoteView::Page,
-            Self::Panel => NoteView::Panel,
-        }
-    }
+#[derive(Clone, Copy)]
+enum Frame {
+    Page,
+    Left(gpui::Pixels),
+    Panel,
 }
 
 /// The Notes panel's editor, with the `NoteText` of the note it drew: words typed or pasted
@@ -453,7 +475,7 @@ pub(super) fn panel_editor(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Option<NoteText>) {
-    let (editor, handle) = drawn_editor(root, Frame::Panel, window, cx);
+    let (editor, handle) = drawn_editor(root, Frame::Panel, None, window, cx);
     (editor, handle.map(NoteText))
 }
 
@@ -473,33 +495,35 @@ pub(crate) fn document(
 fn drawn_editor(
     root: &mut SplatRoot,
     frame: Frame,
+    searches: Option<&mut SearchRow>,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Option<kit::NoteHandle>) {
-    let view = &frame.view();
     let session = root.app.sessions.gv_selected();
-    let Some(now) = snapshot(root) else {
+    let Some(mut now) = root.app.sessions.gv_note_snapshot() else {
         let fault = kit::Message::new(kit::Tone::Error, "This note could not be opened.");
         return (fault.into_any_element(), None);
     };
-    // Use the list's id index only when the folder changes. Page and panel
-    // share this check even when they draw the same note together.
     let state = &mut root.pages.sessions.note;
-    let sessions = &mut root.app.sessions;
-    let revision = sessions.gv_notes_revision();
-    if state.checked_notes != Some(revision) {
-        state.editors.retain(|(id, _), _| {
-            *id == session || id.is_none_or(|id| sessions.gv_note_of(id).is_some())
-        });
-        state.checked_notes = Some(revision);
-    } else if let Some(previous) = state.held_missing
-        && Some(previous) != session
-    {
-        for view in [NoteView::Page, NoteView::Panel] {
-            state.editors.remove(&(Some(previous), view));
-        }
-    }
-    state.held_missing = session.filter(|id| sessions.gv_note_of(*id).is_none());
+    state.retain_editors(&mut root.app.sessions);
+    // Keep each editor and its search tied to the same view.
+    let (view, slot, find_id, find) = match frame {
+        Frame::Page => (NoteView::Page, "page", "session-note-find", &mut state.find),
+        Frame::Left(_) => (
+            NoteView::Left,
+            "left",
+            "session-left-find",
+            &mut state.left_find,
+        ),
+        Frame::Panel => (
+            NoteView::Panel,
+            "panel",
+            "session-panel-find",
+            &mut state.panel_find,
+        ),
+    };
+    let find = find.of(session);
+    let in_panel = matches!(frame, Frame::Panel);
     let handle = state
         .editors
         .entry((session, view.clone()))
@@ -516,7 +540,7 @@ fn drawn_editor(
                     window,
                     cx,
                 ),
-                Frame::Page { .. } => kit::NoteHandle::new("", window, cx),
+                Frame::Page | Frame::Left(_) => kit::NoteHandle::new("", window, cx),
             }
         })
         .clone();
@@ -525,7 +549,7 @@ fn drawn_editor(
     handle.follow(&now, window, cx);
     // Opening a line places the caret only. Words typed elsewhere can use
     // the same line and spacing as the editor's own first keystroke.
-    if root.app.sessions.gv_wants_focus() {
+    if view != NoteView::Left && root.app.sessions.gv_wants_focus() {
         handle.focus(window, cx);
         if let Some(line) = root.app.sessions.gv_take_focus() {
             handle.open_line(line, window, cx);
@@ -536,32 +560,31 @@ fn drawn_editor(
             .sessions
             .gv_take_words(|revision, words| handle.at_caret(revision, words, window, cx));
         if taken == Some(true)
-            && let Some(now) = snapshot(root)
+            && let Some(updated) = root.app.sessions.gv_note_snapshot()
         {
+            now = updated;
             handle.follow(&now, window, cx);
         }
     }
     // A place the plan wrote to (rewards under `Loot and rewards`) comes into view, focus or
     // not: the editor brings its caret into view. The place is read against the draft.
-    if let Some(caret) = root.app.sessions.gv_take_caret_to_show(view) {
+    if let Some(caret) = root.app.sessions.gv_take_caret_to_show(&view) {
         handle.set_caret(caret, window, cx);
     }
+    // The page resets this before drawing both editors. Either one can own
+    // Ctrl+S. On other pages the Notes panel is the only editor of this note.
     let focused = handle.focused(window, cx);
-    root.app.sessions.gv_note_has_focus(focused);
+    if focused || in_panel {
+        root.app.sessions.gv_note_has_focus(focused);
+    }
     let id = ElementId::Name(SharedString::from(format!(
-        "session-note-{}-{}",
+        "session-note-{}-{slot}",
         session.map_or_else(String::new, |id| id.to_string()),
-        match frame {
-            Frame::Panel => "panel",
-            Frame::Page { .. } => "page",
-        }
     )));
-    let now = snapshot(root).unwrap_or(now);
     let (on_edit, on_step, on_move) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
-    let edits = view.clone();
     // The Notes panel takes the words typed while the page area has the keyboard
     // (`NoteText`): its ring shows then, so the DM sees where they go.
-    let typed_here = matches!(frame, Frame::Panel) && root.focus.is_focused(window);
+    let typed_here = in_panel && root.focus.is_focused(window);
     let file = session.and_then(|session| {
         let note = root.app.sessions.gv_note_of(session)?;
         Some(std::rc::Rc::<std::path::Path>::from(note.path.as_path()))
@@ -576,14 +599,17 @@ fn drawn_editor(
         crate::gui::links::note_links(root, cx, crate::gui::links::Host::Session(session)),
     )
     .handle(&handle)
-    .name("Note text")
+    .name(match frame {
+        Frame::Left(_) => "Left note text",
+        Frame::Page | Frame::Panel => "Note text",
+    })
     .typed_here(typed_here)
     .fill()
     .document(from.clone())
     .on_note_link(follow_link(from, cx))
     .on_edit(move |edit, base, _, cx| {
         on_edit
-            .update(cx, |root, cx| edited(root, &edits, edit, base, cx))
+            .update(cx, |root, cx| edited(root, &view, edit, base, cx))
             .ok()
             .flatten()
     })
@@ -600,14 +626,10 @@ fn drawn_editor(
         Some(file) => editor.file(file),
         None => editor,
     };
-    let find = match frame {
-        Frame::Page { .. } => root.pages.sessions.note.find.of(session),
-        Frame::Panel => root.pages.sessions.note.panel_find.of(session),
-    };
     let editor = editor.find(&find);
-    let editor = if let Frame::Page { beside } = frame
+    let editor = if !in_panel
         && !handle.is_source(cx)
-        && let Some(items) = previews(root, beside)
+        && let Some(items) = previews(root)
     {
         let targets = Arc::clone(&items.targets);
         editor
@@ -629,31 +651,37 @@ fn drawn_editor(
     } else {
         editor
     };
-    let drawn = div()
-        .key_context("SessionNote")
-        .on_action(find.on_find())
-        .on_action(find.on_replace())
+    let host = || {
+        div()
+            .key_context("SessionNote")
+            .on_action(find.on_find())
+            .on_action(find.on_replace())
+    };
+    let mut bar = find.is_open().then(|| {
+        kit::FindBar::new(find_id, &find)
+            .placeholder("Find in note")
+            .stacked(matches!(frame, Frame::Left(width) if width < theme::PANEL_MIN_WIDTH))
+    });
+    if let Some(searches) = searches
+        && let Some(bar) = bar.take()
+    {
+        let search = host().w_full().child(bar).into_any_element();
+        if matches!(frame, Frame::Left(_)) {
+            searches.left = Some(search);
+        } else {
+            searches.main = Some(search);
+        }
+    }
+    let drawn = host()
         .child(find.region())
         .relative()
         .size_full()
         .flex()
         .flex_col()
-        // The page's note frame has the DM's width; the Notes panel's is its own (the natural
-        // measure in the side panel).
-        .max_w(match frame {
-            Frame::Panel => natural_frame_width(),
-            Frame::Page { .. } => frame_width(cx),
-        })
-        .child(
-            kit::FindBar::new(
-                match frame {
-                    Frame::Page { .. } => "session-note-find",
-                    Frame::Panel => "session-panel-find",
-                },
-                &find,
-            )
-            .placeholder("Find in note"),
-        )
+        // The page's column owns the width. Only the separate Notes panel
+        // needs a measure here.
+        .when(in_panel, |panel| panel.max_w(natural_frame_width()))
+        .children(bar)
         .child(div().flex_1().min_h_0().child(editor))
         .into_any_element();
     (
@@ -677,7 +705,7 @@ pub(crate) fn follow_link(
     })
 }
 
-/// Ctrl+E on the page, or the button beside the tabs. No change to the draft.
+/// Ctrl+E on the page, or Source below the draft. No change to the draft.
 pub(crate) fn toggle_note_source(root: &mut SplatRoot, window: &mut Window, cx: &mut App) {
     if root.pages.sessions.note.page_visible
         && let Some(editor) = page_editor(root)
@@ -695,10 +723,10 @@ struct PreviewRows {
     targets: Arc<HashMap<crate::lookup::NoteFile, EmbedFrom>>,
 }
 
-fn previews(root: &mut SplatRoot, beside: bool) -> Option<&PreviewRows> {
+fn previews(root: &mut SplatRoot) -> Option<&PreviewRows> {
     let index = root.app.lookup.index();
     let items = with_plan(root, |sessions, _, _, plan| {
-        sessions.gv_note_previews(index.as_deref(), plan, beside)
+        sessions.gv_note_previews(index.as_deref(), plan, sessions.agenda_open())
     })??;
     let kept = &mut root.pages.sessions.note.previews;
     Some(kept.get_or(items.revision(), || {

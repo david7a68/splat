@@ -1771,10 +1771,7 @@ fn data_integrity() {
         app.sessions.select(None);
         app.sessions.select(Some(id));
     });
-    let tab =
-        crate::gui::kit::probe::first_name(|name| name.starts_with("id:session-tabs-Recordings"))
-            .expect("the Recordings tab");
-    shell.click(&tab);
+    shell.click_through(&["Left panel view", "Recordings"]);
     assert!(
         shown(&mut shell, "Audio removed")
             && shell.has_target("Summary")
