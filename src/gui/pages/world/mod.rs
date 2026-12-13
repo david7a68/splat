@@ -284,8 +284,7 @@ fn history(
     root.places.observe(&root.app);
     kit::h_flex()
         .flex_none()
-        .bg(theme::colors().well)
-        .rounded(theme::RADIUS_CONTROL)
+        .mr(theme::XS)
         .children([Step::Back, Step::Forward].map(|step| {
             let (id, menu, icon, name, hint, empty) = match step {
                 Step::Back => (

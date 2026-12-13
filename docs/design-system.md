@@ -2440,9 +2440,9 @@ History and From other notes have separate sources. Recent play links to the ses
 holds each line. Open threads belongs to the played session. A tick or addition has one Undo on
 that session, available on each linked entry until the session note changes.
 
-Start the World header with two arrow buttons before the title. Keep **Back** on the left and
-**Forward** on the right. Put the two 28 px square targets side by side with no gap on one
-subtle background. Give each its accessible name. Show its shortcut and right-click option on hover.
+Start the World header with **Back** and **Forward** arrows in that order. Place the two 28 px
+square targets side by side with no gap. Leave 12 px before the title. Keep the background clear
+at rest. Give each arrow an accessible name. Show its shortcut and right-click option on hover.
 Right-click an arrow or press Shift+F10 or the Menu key on it to see visits in that direction,
 nearest first. Choosing a visit keeps the skipped visits available in the other direction.
 Escape closes the menu without moving.

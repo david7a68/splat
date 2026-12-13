@@ -5483,12 +5483,16 @@ fn world_continuity() {
         shell.click_starting("Bellhaven · ");
         assert_eq!(shell.selected_world_note(), Some(town));
         capture(&mut shell, "08-bellhaven");
+        let hover = crate::gui::harness::pointer::hover;
+        shell.pointer_batch(vec![hover(start[0].center())]);
+        capture(&mut shell, "16-hover-back");
         shell.right_click("Back");
         assert_eq!(shell.selected_world_note(), Some(town));
         let nearest = shell.expect_unclipped("Esen");
         let oldest = shell.expect_unclipped("Beacon Hall");
         assert!(nearest.top() < oldest.top(), "nearest visit first");
         capture(&mut shell, "12-back-menu");
+        shell.pointer_batch(vec![hover(oldest.center())]);
         shell.click_at(oldest.center());
         assert_eq!(
             shell.selected_world_note(),
@@ -5496,11 +5500,14 @@ fn world_continuity() {
             "jump back two visits"
         );
         capture(&mut shell, "13-jump-back");
+        shell.pointer_batch(vec![hover(start[1].center())]);
+        capture(&mut shell, "17-hover-forward");
         shell.right_click("Forward");
         let nearest = shell.expect_unclipped("Esen");
         let last = shell.expect_unclipped("Bellhaven");
         assert!(nearest.top() < last.top(), "skipped visit stays first");
         capture(&mut shell, "14-forward-menu");
+        shell.pointer_batch(vec![hover(last.center())]);
         shell.click_at(last.center());
         assert_eq!(
             shell.selected_world_note(),
