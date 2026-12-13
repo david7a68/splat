@@ -979,9 +979,10 @@ fn figures_block(
 /// How the Reader draws the `[[link]]` being read (`ReaderEvents`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Wiki {
-    /// As its source: `[[`, the target and `|` before its own words, `]]` after (no index, or a
-    /// link over a line break, which Obsidian does not read as one).
+    /// Literal syntax outside a note with no index, or across a line break.
     Plain,
+    /// The note's own label, before the index can resolve the destination.
+    Label,
     /// A link whose own words are drawn.
     Link,
     /// A link whose words the index gave, drawn at its start: its own events are skipped.
@@ -1001,6 +1002,7 @@ enum Wiki {
 struct ReaderEvents<'a, 'i> {
     events: std::iter::Peekable<splat_content::markdown_events::OffsetEvents<'a>>,
     words: &'a str,
+    source: Source,
     index: Option<&'i crate::lookup::ContentIndex>,
     from: Option<&'i crate::lookup::NoteFile>,
     art: &'i dyn Fn(&str) -> Option<PathBuf>,
@@ -1019,6 +1021,7 @@ impl<'a, 'i> ReaderEvents<'a, 'i> {
         Self {
             events: splat_content_ui::note_editor::parse(words).peekable(),
             words,
+            source: inputs.source,
             index: inputs.index,
             from: inputs.from,
             art: inputs.art,
@@ -1047,12 +1050,18 @@ impl<'a, 'i> ReaderEvents<'a, 'i> {
 
     /// The `[[link]]` that starts at `range`: the events that draw its start.
     fn wiki_start(&mut self, range: Range<usize>, target: &str, embed: bool, pothole: bool) {
+        let single_line = !self.words[range.clone()].contains('\n');
         let resolved = self
             .index
-            .filter(|_| !self.words[range.clone()].contains('\n'))
+            .filter(|_| single_line)
             .map(|index| index.wiki_link(target, embed, self.from));
         let text = |words: String, at: Range<usize>| (Event::Text(CowStr::from(words)), at);
         match resolved {
+            None if single_line && (self.source.written() || self.source == Source::Note) => {
+                // The parser already gives the label and its exact source bytes.
+                // Find must never see an extra match while Lookup loads.
+                self.wiki = Some((range, Wiki::Label));
+            }
             None => {
                 let words = if pothole {
                     self.words[range.clone()]
@@ -1119,7 +1128,7 @@ impl<'a> Iterator for ReaderEvents<'a, '_> {
                             link.end - 2..link.end,
                         )),
                         Wiki::Link | Wiki::Named => Some((Event::End(TagEnd::Link), range)),
-                        Wiki::Words => continue,
+                        Wiki::Label | Wiki::Words => continue,
                     };
                 }
                 if matches!(how, Wiki::Named | Wiki::Words) {

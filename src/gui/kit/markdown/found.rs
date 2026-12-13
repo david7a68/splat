@@ -452,6 +452,27 @@ mod tests {
 
     #[test]
     fn a_find_searches_the_words_shown() {
+        // The first frame of a note can precede the campaign index. Only
+        // the two labels are replaceable, even when they repeat the target.
+        let links =
+            "[[Jon Reed|Jon Reed]]\n\n| Name | Job |\n| --- | --- |\n| [[Jon Reed\\|Jon]] | Sail |";
+        for view in [Source::Visual, Source::Written, Source::Note] {
+            let prepared = prepare(links, &Inputs::reader(view));
+            let shown = Shown {
+                blocks: &prepared.blocks,
+                sources: prepared.source.as_deref(),
+                source: links,
+                hole: None,
+                input: None,
+            };
+            let hits = matches(&shown, 0..links.len(), &Needle::new("Jon"));
+            let labels = links.match_indices("|Jon").map(|(i, _)| Some(i + 1..i + 4));
+            assert_eq!(
+                hits.into_iter().map(|hit| hit.source).collect::<Vec<_>>(),
+                labels.collect::<Vec<_>>(),
+                "only the two labels before the index loads"
+            );
+        }
         let note = "Café 🐉 東京: the **bold** word and [the gate](gate-notes) here.\n\n\
                     A [label](https://gate.example) and %% the gate is a trap %% done.\n\n\
                     | Who | Where | See |\n| --- | --- | --- |\n\

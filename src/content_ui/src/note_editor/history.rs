@@ -292,7 +292,14 @@ pub struct Logged {
 enum WriteKind {
     Edit,
     Step,
-    RedoTable,
+    CellStep,
+}
+
+/// A selection restored by the draft, in the editing surface of that step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub selection: Selection,
+    pub cell: bool,
 }
 
 /// The note as a view follows it: its words, their revision and the log that leads to them.
@@ -311,13 +318,6 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    /// Only the editor that requested Redo should open the inserted cell.
-    pub fn redid_table(&self) -> bool {
-        self.log
-            .last()
-            .is_some_and(|entry| entry.to == self.revision && entry.kind == WriteKind::RedoTable)
-    }
-
     /// The headings of these words (`note_draft::headings::headings`): read once for this
     /// revision, the first time a feature or a view asks, and shared by every holder of it.
     pub fn headings(&self) -> Arc<crate::note_draft::headings::Headings> {
@@ -350,7 +350,7 @@ pub fn path(
     snapshot: &Snapshot,
     at: BodyRevision,
     asked: Option<BodyRevision>,
-) -> Option<Vec<(Change, Option<Selection>)>> {
+) -> Option<Vec<(Change, Option<Placement>)>> {
     Some(
         snapshot
             .since(at)?
@@ -358,7 +358,11 @@ pub fn path(
             .flat_map(|logged| {
                 let stated = logged
                     .selection
-                    .filter(|_| logged.kind == WriteKind::Edit || asked == Some(logged.to));
+                    .filter(|_| logged.kind == WriteKind::Edit || asked == Some(logged.to))
+                    .map(|selection| Placement {
+                        selection,
+                        cell: logged.kind == WriteKind::CellStep,
+                    });
                 let last = logged.changes.len().saturating_sub(1);
                 logged
                     .changes
@@ -418,7 +422,7 @@ pub enum LinkEdit {
 /// change, and the view takes the words from its base: the next frame shows the thing as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Exact {
-    /// A structural table edit, with the caret inside the new cells.
+    /// A structural table edit or a replacement entering or leaving a cell.
     Table(Replacement),
     /// The task box whose `[` is at `at` becomes checked (`done`) or not, as the DM pressed it;
     /// when it already is, or no box is there, nothing changes. The selection stays.
@@ -1101,8 +1105,8 @@ impl Versions {
         words.replace_range(step.at..step.at + current.len(), restored);
         let selection = selection.map(|selection| clip(words, selection));
         step.open = Open::Closed;
-        let kind = if step.table && !back {
-            WriteKind::RedoTable
+        let kind = if step.table {
+            WriteKind::CellStep
         } else {
             WriteKind::Step
         };

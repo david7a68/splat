@@ -2187,9 +2187,6 @@ impl NoteState {
                     // This view asked: it shows the step's selection (`history::path`).
                     self.asked = Some(now.revision);
                     self.follow(&now, window, cx);
-                    if now.redid_table() && self.note.read().active_cell().is_none() {
-                        self.dm(window, cx, |model, _, _| model.resume_cell());
-                    }
                 }
                 true
             }

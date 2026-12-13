@@ -870,7 +870,7 @@ pub enum Taken {
 pub enum Follow<'a> {
     /// The changes from the words it holds to the new ones, each with the selection it states:
     /// the selection moves through each change (`Change::kept`) or takes the stated one.
-    Changes(&'a [(Change, Option<Selection>)]),
+    Changes(&'a [(Change, Option<history::Placement>)]),
     /// No way from the words it holds: the selection is clipped into the new words.
     Whole,
 }
@@ -1872,15 +1872,14 @@ impl NoteModel {
         let words = &*normalise_line_endings(words);
         let same = words == self.source;
         let before = self.selection();
-        let cells = self.uses_cells();
         // The selection the changes state, and this view's own moved with the changed bytes.
-        let (after, stated, own) = match follow {
+        let (after, placement, own) = match follow {
             Follow::Changes(changes) => changes.iter().fold(
-                (before, false, before),
+                (before, None, before),
                 |(selection, stated, own), (change, states)| {
                     let own = own.map(|own| change.kept(own));
                     match states {
-                        Some(states) => (Some(*states), true, own),
+                        Some(states) => (Some(states.selection), Some(*states), own),
                         None => (
                             selection.map(|selection| change.kept(selection)),
                             stated,
@@ -1889,8 +1888,9 @@ impl NoteModel {
                     }
                 },
             ),
-            Follow::Whole => (before, false, before),
+            Follow::Whole => (before, None, before),
         };
+        let stated = placement.is_some();
         self.last_change = None;
         if !same {
             words.clone_into(&mut self.source);
@@ -1965,7 +1965,8 @@ impl NoteModel {
         } else {
             ModeMove::Place(after)
         };
-        self.go_after_edit(to, cells && (stated || self.active_cell().is_some()));
+        let cells = self.active_cell().is_some() || (stated && placement.is_some_and(|p| p.cell));
+        self.go_after_edit(to, cells);
     }
 
     /// Check or clear the task box whose `[` is at byte `at`: one byte changes, and the
@@ -2101,7 +2102,7 @@ impl NoteModel {
 
     /// The find's replace (Ctrl+H): each of `ranges` (bytes of the whole note, in order) that
     /// is still a match of the find's words there (`still`) becomes `with`, all as one edit that
-    /// comes back for the draft as `Exact::Replace` (one Undo step; on newer words the draft
+    /// comes back for the draft as one exact edit (one Undo step; on newer words the draft
     /// makes no change), the caret after the last. A range that is out of order, not on
     /// character boundaries, in an implicit link, in a managed block or no longer a match is left
     /// as it is. Check complete cells together, before changing any bytes.
@@ -2126,7 +2127,10 @@ impl NoteModel {
                 kept.push(range.clone());
             }
         }
-        projection::adjust_matches(&self.source, &mut kept, &with);
+        let literal = self
+            .seat()
+            .filter(|_| self.is_source() || self.seat_kind() == Some(BlockKind::Table));
+        projection::adjust_matches(&self.source, &mut kept, &with, literal.map(Seat::range));
         let mut safe = Vec::with_capacity(kept.len());
         let block = |r: &Range<usize>| owner(&self.segments, r.start);
         for group in kept.chunk_by(|a, b| block(a) == block(b)) {
@@ -2153,16 +2157,25 @@ impl NoteModel {
             .selection()
             .unwrap_or_else(|| Selection::of(span.start..span.start, false));
         let count = safe.len();
-        self.apply_replace(Replacement {
-            range: span.clone(),
-            text: text.clone(),
-            before,
-            after: Selection::of(caret..caret, false),
-        });
-        let edit = Edit::Exact(Exact::Replace {
+        // Find can run before the first click. Even at rest, Redo needs to
+        // know whether the last match belongs to a formatted table.
+        let cells = self.active_cell().is_some()
+            || (self.uses_cells() && self.segments[block(last)].kind == BlockKind::Table);
+        let replacement = Replacement {
             range: span,
             text,
             before,
+            after: Selection::of(caret..caret, false),
+        };
+        self.apply_replace(replacement.clone());
+        let edit = Edit::Exact(if cells {
+            Exact::Table(replacement)
+        } else {
+            Exact::Replace {
+                range: replacement.range,
+                text: replacement.text,
+                before,
+            }
         });
         MatchEdits {
             made: Some((edit, count)),

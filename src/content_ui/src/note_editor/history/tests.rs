@@ -918,7 +918,8 @@ proptest! {
         let len = doc.words.len();
         let selection = Selection::of(stated.0 % (len + 1)..stated.1 % (len + 1), false);
         let same = doc.words.clone();
-        doc.model.follow(&same, Follow::Changes(&[(Change { at: 0, old: 0, new: 0 }, Some(selection))]));
+        let placed = Placement { selection, cell: false };
+        doc.model.follow(&same, Follow::Changes(&[(Change { at: 0, old: 0, new: 0 }, Some(placed))]));
         holds(&doc.model)?;
         let caret = doc.model.selection().unwrap().head.get();
         let seat = doc.model.seat().unwrap().start().get();

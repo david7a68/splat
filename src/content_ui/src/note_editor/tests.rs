@@ -753,6 +753,19 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
         links.source(),
         "[[Gate]] [Gate][] [Gate] [Door](path) Door\n\n[Gate]: keep.md"
     );
+    let mut embed = NoteModel::new("![[Gate]] and ![[Gate|Gate]]");
+    let hits: Vec<_> = embed
+        .source()
+        .match_indices("Gate")
+        .map(|(i, _)| i..i + 4)
+        .collect();
+    embed.open();
+    embed.replace_matches(&hits, "Door", |_, _| true);
+    assert_eq!(
+        embed.source(),
+        "![[Gate]] and ![[Gate|Door]]",
+        "keep the embed targets"
+    );
     let source = "[[Ford|Mara]]\n\n| Name | Promise |\n| --- | --- |\n| Mara | [Mara](port.md) |";
     let mut table = Doc::new(source);
     let hits: Vec<_> = source
@@ -804,6 +817,19 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
     assert_eq!(table.model.active_cell(), None);
     assert!(table.redo());
     assert_eq!(table.model.active_cell(), None);
+    let mut resting = Doc::new(source);
+    let (edit, _) = resting
+        .model
+        .replace_matches(&hits, "Rowan", |_, _| true)
+        .made
+        .unwrap();
+    resting.hand(Taken::Edited(edit));
+    assert!(resting.undo() && resting.redo());
+    assert_eq!(
+        resting.model.view().unwrap().text,
+        "[Rowan](port.md)",
+        "Redo after Replace before the first click reopens one cell"
+    );
     let plain = "Count|Promise\n---|---\nFive|Return the key\nTen|Sail";
     let at = plain.find("Five").unwrap();
     for with in ["", "Five\\", "> 5"] {

@@ -480,7 +480,12 @@ impl Projection {
 /// Check all exact matches against one reading of the note, including references
 /// defined in another block. A replacement must not redirect an implicit link
 /// or break the marks around a label. Deleting all the words works like Cut.
-pub(super) fn adjust_matches(source: &str, ranges: &mut Vec<Range<usize>>, with: &str) {
+pub(super) fn adjust_matches(
+    source: &str,
+    ranges: &mut Vec<Range<usize>>,
+    with: &str,
+    literal: Option<Range<usize>>,
+) {
     let marks = Marks::read(source, None);
     let breaks_label = with.contains(['[', ']', '\\', '\n']);
     let mut protected = Vec::new();
@@ -505,6 +510,18 @@ pub(super) fn adjust_matches(source: &str, ranges: &mut Vec<Range<usize>>, with:
         };
         if unsafe_text {
             protected.push(pair.outer);
+            continue;
+        }
+        // An inline embed can show its source in an otherwise formatted
+        // paragraph. Only explicit source editing may redirect that embed.
+        if pair.link.is_some()
+            && source[pair.outer.clone()].starts_with("![[")
+            && !literal
+                .as_ref()
+                .is_some_and(|r| r.start <= pair.outer.start && pair.outer.end <= r.end)
+        {
+            protected.push(pair.outer.start..pair.inner.start);
+            protected.push(pair.inner.end..pair.outer.end);
             continue;
         }
         let at = runs.partition_point(|(r, _, _)| r.start < pair.inner.start);
@@ -662,6 +679,13 @@ impl Marks {
                             label = true;
                             Some(link_type)
                         }
+                        // Replace sees the labels of embeds while Lookup loads,
+                        // and of inline embeds even after it loads. Protect
+                        // their targets without changing the image editor.
+                        Event::Start(Tag::Image {
+                            link_type: kind @ LinkType::WikiLink { .. },
+                            ..
+                        }) if seat.is_none() => Some(kind),
                         _ => None,
                     };
                     inlines.push(Open {
@@ -688,7 +712,7 @@ impl Marks {
                         && outer.start < inner.start
                         && inner.start < inner.end
                         && inner.end < outer.end
-                        && !matches!(event, Event::End(TagEnd::Image))
+                        && (link.is_some() || !matches!(event, Event::End(TagEnd::Image)))
                     {
                         marks.pairs.push(Pair { outer, inner, link });
                     }

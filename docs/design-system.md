@@ -1747,7 +1747,9 @@ reaches them. A roll table rolls from the head's columns only; a `Field`/`Value`
 only the columns it names. Read-only views in World and Lookup get the words with links the index wrote when it loaded
 (`world::with_named_links`): it writes only the links that parse finds, and keeps a link whose `|` holds its
 line apart from a table's head, so every view draws the blocks and cells the note editor draws. A link that
-runs over a line break, and every link in a reader with no campaign, shows its source. In
+runs over a line break shows its source. While the campaign index loads, notes show each wiki
+link's own label. Find and Replace use the same label in prose and table cells. A reader outside
+a campaign shows the literal syntax. In
 `[old](splat-note:Gone) and [[Lost]]` both links are marked missing (each wiki link is marked by its own
 target). Hidden SRD provenance does not count as broken links; SRD page targets count as
 found.
@@ -4263,6 +4265,8 @@ then Tab leaves the note. Keep the source spacing and escape a literal bar as `\
 Allow Bold and Italic on selected words within one open cell. Keep the column separators,
 link destinations and other cells intact. Draw the styles when the cell closes.
 Selections across cells, transformed tables and **Edit table as source** open the whole table.
+After Replace, Undo or Redo, return to the cell at the new caret position. Keep a whole table
+open when the DM chose to edit its source.
 
 Hover over the table for one strip on the right to add a column and one below to add a row.
 Keep them visible while editing a cell. Hover over a heading for a button inside it to insert
