@@ -461,6 +461,9 @@ pub(super) fn strip(
             if chosen { c.text } else { c.muted },
             name.clone(),
         ));
+        let unread = !arrange
+            && matches!(item.kind(), Kind::Rolls)
+            && root.app.party.reader.rolls.unread() != 0;
         let mut tab = div()
             .id(id(key, item.id().as_str()))
             .relative()
@@ -476,7 +479,22 @@ pub(super) fn strip(
             .aria_label(name.clone())
             .aria_selected(chosen)
             .child(words)
-            .with_tooltip(name.clone())
+            .when(unread, |tab| {
+                tab.child(
+                    div()
+                        .absolute()
+                        .top(XS)
+                        .left(XS)
+                        .size(XS)
+                        .rounded_full()
+                        .bg(c.accent),
+                )
+            })
+            .with_tooltip(if unread {
+                format!("{name} · New rolls").into()
+            } else {
+                name.clone()
+            })
             .when(seen[at] != Seen::Whole, |tab| tab.invisible());
         if chosen {
             tab = tab

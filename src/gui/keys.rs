@@ -48,6 +48,7 @@ kit::key_table::actions! {
              In a note, link the selected words",
         Notes [Chord::Ctrl("j")] =>
             "Write under What happened. On other pages, open or close the Notes panel",
+        Rolls [Chord::Alt("r")] => "Show or hide recent D&D Beyond rolls",
         Trackers [Chord::Ctrl("t")] => "Open or close Trackers",
         Find [Chord::Ctrl("f")] =>
             "Find in the note or the reader, or go to the page\u{2019}s search",
@@ -99,6 +100,7 @@ fn bound(key: AppKey) -> Vec<Bound> {
         AppKey::Keys => one(Box::new(ToggleKeys), None),
         AppKey::Lookup => one(Box::new(super::ToggleLookup), None),
         AppKey::Notes => one(Box::new(super::ToggleNotes), None),
+        AppKey::Rolls => one(Box::new(super::ToggleRolls), None),
         AppKey::Trackers => one(Box::new(super::ToggleTrackers), None),
         AppKey::Find => one(Box::new(kit::find::Find), None),
         AppKey::Replace => one(Box::new(kit::find::FindReplace), None),

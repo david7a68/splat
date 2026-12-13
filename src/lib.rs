@@ -174,6 +174,7 @@ struct Splat {
     campaigns: campaigns::Campaigns,
     dndbeyond: dndbeyond::DndBeyond,
     party: party::Party,
+    roll_session: sessions::page::Played,
     party_page: splat_party_page::PartyPage,
     /// The party's rests taken in play: their ask, what is on its way to D&D Beyond, and the
     /// result.
@@ -228,6 +229,7 @@ impl Default for Splat {
             campaigns: Default::default(),
             dndbeyond: Default::default(),
             party: Default::default(),
+            roll_session: sessions::page::Played::No,
             party_page: Default::default(),
             rests: Default::default(),
             encounters: Default::default(),
@@ -2162,7 +2164,12 @@ impl Splat {
         self.sessions.poll(ctx, open.as_ref(), &mut self.timeline);
         self.sessions
             .expire_event_link_undo(self.page == Page::Timeline, &self.timeline);
-        let played = match self.sessions.played_session() {
+        let playing = self.sessions.played_session();
+        if self.roll_session != playing {
+            self.party.reader.session_changed();
+            self.roll_session = playing;
+        }
+        let played = match playing {
             sessions::page::Played::Session(id) => Some(id),
             _ => None,
         };
@@ -2232,6 +2239,9 @@ impl Splat {
             session.clone(),
             self.page == Page::Party,
         );
+        if self.settings.account() == settings::Account::RefreshFailing {
+            self.party.reader.refresh_failed();
+        }
         self.follow_rests();
         self.encounters
             .tick_sync(ctx, session, epoch, active.as_ref());

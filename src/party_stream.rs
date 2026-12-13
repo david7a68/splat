@@ -14,9 +14,24 @@ use std::{
     time::{Duration, Instant},
 };
 use tungstenite::{Message, stream::MaybeTlsStream};
+
+/// One result, as reported by the campaign broker. A single message can contain several.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Roll {
+    /// Message ID and position in the original array. Empty if there is no stable ID.
+    pub event: String,
+    pub who: String,
+    pub label: String,
+    pub total: i64,
+    pub detail: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub enum Event {
     Open,
     Changed(String),
+    Roll(Roll),
+    Refresh,
     Closed,
 }
 pub struct Stream {
@@ -40,8 +55,9 @@ impl Stream {
         let stop = cancel.clone();
         let ctx = ctx.waker();
         thread::spawn(move || {
-            let _run = (|| -> Result<(), ()> {
-                let request = crate::auth::stream_request(&session, &campaign).map_err(|_| ())?;
+            let run = (|| -> Result<Event, ()> {
+                let (request, user) =
+                    crate::auth::stream_request(&session, &campaign).map_err(|_| ())?;
                 let addr = ("game-log-api-live.dndbeyond.com", 443)
                     .to_socket_addrs()
                     .map_err(|_| ())?
@@ -68,14 +84,18 @@ impl Stream {
                     .map_err(|_| ())?;
                 if stop.load(Ordering::Relaxed) {
                     let _ = socket.close(None);
-                    return Ok(());
+                    return Ok(Event::Closed);
                 }
                 tx.send(Event::Open).map_err(|_| ())?;
                 ctx.request_repaint();
                 let mut heartbeat = Instant::now();
                 let mut received = Instant::now();
                 let mut seen = VecDeque::new();
-                while !stop.load(Ordering::Relaxed) && !session.needs_refresh() {
+                while !stop.load(Ordering::Relaxed) {
+                    if session.needs_refresh() {
+                        let _ = socket.close(None);
+                        return Ok(Event::Refresh);
+                    }
                     if heartbeat.elapsed() >= Duration::from_secs(300) {
                         socket
                             .send(Message::Text("{\"data\":\"ping\"}".into()))
@@ -91,16 +111,10 @@ impl Stream {
                             if text == "pong" {
                                 continue;
                             }
-                            if let Some((event, id)) = change(&text, &campaign) {
-                                if seen.contains(&event) {
-                                    continue;
-                                }
-                                seen.push_back(event);
-                                if seen.len() > 256 {
-                                    seen.pop_front();
-                                }
-                                if tx.send(Event::Changed(id)).is_err() {
-                                    break;
+                            let events = decode(&text, &campaign, &user, &mut seen);
+                            if !events.is_empty() {
+                                for event in events {
+                                    tx.send(event).map_err(|_| ())?;
                                 }
                                 ctx.request_repaint();
                             }
@@ -121,9 +135,9 @@ impl Stream {
                     }
                 }
                 let _ = socket.close(None);
-                Ok(())
+                Ok(Event::Closed)
             })();
-            let _ = tx.send(Event::Closed);
+            let _ = tx.send(run.unwrap_or(Event::Closed));
             ctx.request_repaint();
         });
         Self { rx, cancel }
@@ -134,11 +148,37 @@ fn identifier(v: &Value) -> Option<String> {
         .map(str::to_owned)
         .or_else(|| v.as_u64().map(|n| n.to_string()))
 }
-pub fn change(text: &str, campaign: &str) -> Option<(String, String)> {
-    let v: Value = serde_json::from_str(text).ok()?;
+/// The test stream delivers the same packets as the socket, without a live account.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn events(text: &str, campaign: &str, user: &str) -> Vec<Event> {
+    decode(text, campaign, user, &mut VecDeque::new())
+}
+
+fn decode(text: &str, campaign: &str, user: &str, seen: &mut VecDeque<String>) -> Vec<Event> {
+    let Ok(v) = serde_json::from_str::<Value>(text) else {
+        return vec![];
+    };
     if identifier(&v["gameId"]).as_deref() != Some(campaign) {
-        return None;
+        return vec![];
     }
+    if v["eventType"] == "dice/roll/fulfilled" {
+        // The history owns roll IDs across socket refreshes. A roll never asks for a sheet.
+        return rolls(&v, campaign, user);
+    }
+    let Some((event, id)) = change(&v) else {
+        return vec![];
+    };
+    if seen.contains(&event) {
+        return vec![];
+    }
+    seen.push_back(event);
+    if seen.len() > 256 {
+        seen.pop_front();
+    }
+    vec![Event::Changed(id)]
+}
+
+fn change(v: &Value) -> Option<(String, String)> {
     let event = identifier(&v["id"])?;
     if v["eventType"] == "character-sheet/item-shared/fulfilled" {
         return Some((event, "*".into()));
@@ -150,19 +190,174 @@ pub fn change(text: &str, campaign: &str) -> Option<(String, String)> {
     id.parse::<u64>().ok().filter(|n| *n > 0)?;
     Some((event, id))
 }
+
+fn words(value: &Value) -> Option<&str> {
+    value.as_str().map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn rolls(v: &Value, campaign: &str, user: &str) -> Vec<Event> {
+    // userId on the message is the sender. Only messageTarget names the recipient.
+    let target = identifier(&v["messageTarget"]);
+    let addressed = match v["messageScope"].as_str() {
+        Some("userId") => target.as_deref() == Some(user),
+        Some("gameId") => target.as_deref() == Some(campaign),
+        None => v["messageScope"].is_null() && v["messageTarget"].is_null(),
+        _ => false,
+    };
+    let data = &v["data"];
+    let Some(rolls) = data["rolls"].as_array().filter(|_| addressed) else {
+        return vec![];
+    };
+    let event = identifier(&v["id"]).filter(|s| !s.trim().is_empty());
+    let who = words(&data["context"]["name"]).unwrap_or("Unknown");
+    let action = words(&data["action"]);
+    rolls
+        .iter()
+        .enumerate()
+        .filter_map(|(index, roll)| {
+            let total = roll["result"]["total"].as_i64()?;
+            let label = match (action, words(&roll["rollType"])) {
+                (Some(a), Some(t)) if !a.eq_ignore_ascii_case(t) => format!("{a} · {t}"),
+                (Some(a), _) | (_, Some(a)) => a.to_owned(),
+                (None, None) => "Roll".to_owned(),
+            };
+            Some(Event::Roll(Roll {
+                event: event
+                    .as_ref()
+                    .map_or_else(String::new, |id| format!("{id}:{index}")),
+                who: who.to_owned(),
+                label,
+                total,
+                detail: detail(roll),
+            }))
+        })
+        .collect()
+}
+
+/// The notation lists all the dice. The result's values may contain only those kept.
+/// Never deduce advantage from the dice, choose a face, or recompute the total.
+fn detail(roll: &Value) -> String {
+    let mut parts = Vec::new();
+    if let Some(kind) = words(&roll["rollKind"]) {
+        parts.push(kind.to_owned());
+    }
+    let formula = words(&roll["diceNotationStr"]);
+    if let Some(value) = formula {
+        parts.push(value.to_owned());
+    }
+    let notation = &roll["diceNotation"];
+    let mut dice = Vec::new();
+    for set in notation["set"].as_array().into_iter().flatten() {
+        let values: Vec<_> = set["dice"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|d| d["dieValue"].as_i64().map(|n| n.to_string()))
+            .collect();
+        if !values.is_empty() {
+            let faces = values.join(", ");
+            dice.push(match words(&set["dieType"]) {
+                Some(t) if formula.is_none() => format!("{t} ({faces})"),
+                _ => faces,
+            });
+        }
+    }
+    if dice.is_empty() {
+        dice.extend(
+            roll["result"]["values"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v.as_i64().map(|n| n.to_string())),
+        );
+    }
+    if !dice.is_empty() {
+        parts.push(dice.join(", "));
+    }
+    if formula.is_none()
+        && let Some(n) = notation["constant"]
+            .as_i64()
+            .or_else(|| roll["result"]["constant"].as_i64())
+        && n != 0
+    {
+        parts.push(format!("{n:+}"));
+    }
+    parts.join(" · ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
     #[test]
     fn only_matching_character_updates_trigger_reads() {
+        let change = r#"{"id":"a","eventType":"character-sheet/character-update/fulfilled","gameId":"12","data":{"characterId":34}}"#;
+        let mut seen = VecDeque::new();
         assert_eq!(
-            change(
-                r#"{"id":"a","eventType":"character-sheet/character-update/fulfilled","gameId":"12","data":{"characterId":34}}"#,
-                "12"
-            ),
-            Some(("a".into(), "34".into()))
+            decode(change, "12", "7", &mut seen),
+            [Event::Changed("34".into())]
         );
-        assert!(change(r#"{"id":"a","eventType":"dice/roll/fulfilled","gameId":12,"data":{"characterId":34}}"#,"12").is_none());
-        assert!(change(r#"{"id":"a","eventType":"character-sheet/character-update/fulfilled","gameId":13,"data":{"characterId":34}}"#,"12").is_none());
+        assert_eq!(seen, ["a"]);
+        assert!(decode(change, "12", "7", &mut seen).is_empty());
+        assert!(events(change, "13", "7").is_empty());
+        assert!(events(r#"{"id":"a","eventType":"dice/roll/fulfilled","gameId":12,"data":{"characterId":34}}"#,"12","7").is_empty());
+        assert_eq!(
+            events(
+                r#"{"id":"b","eventType":"character-sheet/item-shared/fulfilled","gameId":12}"#,
+                "12",
+                "7"
+            ),
+            [Event::Changed("*".into())]
+        );
+    }
+
+    #[test]
+    fn fulfilled_results_keep_their_identity_audience_and_reported_dice() {
+        let mut message = json!({
+            "id": "a", "eventType": "dice/roll/fulfilled", "gameId": 12,
+            "userId": "99", "messageScope": "gameId", "messageTarget": "12",
+            "data": {"context": {"name": "Iselle"}, "action": "Perception", "rolls": [
+                {"rollType":"check", "rollKind":"advantage",
+                 "diceNotation":{"set":[{"dieType":"d20","dice":[{"dieValue":3},{"dieValue":15}]}],"constant":4},
+                 "result":{"values":[15],"total":19}},
+                {"rollType":"damage", "result":{}},
+                {"rollType":"custom type","diceNotationStr":"2d6","result":{"values":[3,2],"total":5}}
+            ]}
+        });
+        let packet = |v: &Value| events(&v.to_string(), "12", "7");
+        let expected = [
+            Event::Roll(Roll {
+                event: "a:0".into(),
+                who: "Iselle".into(),
+                label: "Perception · check".into(),
+                total: 19,
+                detail: "advantage · d20 (3, 15) · +4".into(),
+            }),
+            Event::Roll(Roll {
+                event: "a:2".into(),
+                who: "Iselle".into(),
+                label: "Perception · custom type".into(),
+                total: 5,
+                detail: "2d6 · 3, 2".into(),
+            }),
+        ];
+        assert_eq!(packet(&message), expected);
+        assert!(events(&message.to_string(), "13", "7").is_empty());
+        message["messageScope"] = json!("userId");
+        assert!(packet(&message).is_empty());
+        message["messageTarget"] = json!(7);
+        assert_eq!(packet(&message), expected);
+        message["id"] = Value::Null;
+        message["data"]["rolls"][0]["rollKind"] = json!("disadvantage");
+        let result = packet(&message);
+        let Event::Roll(first) = &result[0] else {
+            panic!("expected a roll")
+        };
+        assert!(first.event.is_empty());
+        assert_eq!(first.detail, "disadvantage · d20 (3, 15) · +4");
+        assert_eq!(first.total, 19);
+        message["eventType"] = json!("dice/roll/pending");
+        assert!(packet(&message).is_empty());
     }
 }

@@ -5627,7 +5627,7 @@ a change it did not see.
   campaign open with a checked write. If version 1 arrives while the campaign is open, the
   next successful write advances it.
 - Without the file the DM screen is the built-in one: one grid, `Table`, with a party tile, an encounter
-  tile, a section tile on this session's `What happened`, and the Lookup tile. The file is first written by
+  tile, a tile with `What happened` and `Rolls` tabs, and the Lookup tile. The file is first written by
   the DM's first arrange act or pin.
 - Splat writes the whole file after each arrange act and each change of pins, through the shared whole-file
   write, and only while the file still holds the bytes Splat read. When it holds other bytes, Splat keeps
@@ -5775,6 +5775,29 @@ Each kind has a least span, below which a resize stops, and a default span for a
 | Run | `Fight` | 2 × 1 | 3 × 2 |
 | Quick actions | `Quick actions` | 2 × 1 | 3 × 2 |
 | Due | `Due` | 3 × 2 | 3 × 3 |
+| Rolls | `Rolls` | 3 × 2 | 4 × 4 |
+
+### D&D Beyond rolls
+
+The built-in screen has **Rolls** beside **What happened**. On a saved grid use **Add tab**
+or **Arrange → Add tile**. The dot on Rolls means new results. Opening history at the top
+clears the mark. Up, Down, Page Up, Page Down, Home and End scroll the tile.
+
+The DM can also press Alt+R or the die beside the connected account to read recent rolls.
+Escape returns the keyboard. During a fight one line in the header or turn strip shows
+the latest result. A reminder, a sync or save problem, or a refused Undo takes priority in
+the strip. On the DM screen without a fight the result uses the grid band when the grid
+fits. Select the line for history. A new roll never opens a panel, takes the keyboard or
+makes a sound. While the DM reads older rolls the list stays still. Scroll to the top to
+see new rolls.
+
+Keep the last 50 reports in memory for this campaign, account and session. Show the
+newest first, with the local time of receipt. Show **Rolls offline** in the rail while
+the connection is down. Mark a lost connection and a reconnection once each in the
+list. A routine token renewal is silent. Discard duplicate deliveries by message
+ID and result position. Show each result the DM receives independently, including a
+private result addressed to the DM. Show the reported dice and total. Never group,
+choose a die, match a target, or change the fight.
 
 ### Current scene tile
 

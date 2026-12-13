@@ -9175,3 +9175,126 @@ fn placement_map_checks_the_preview_and_undo_keeps_other_tabs() {
         assert_eq!(path.read_to_string().unwrap(), tall);
     }
 }
+
+/// Exercise the same campaign packet as the live stream. No roll has an effect on a fight.
+fn beyond_packet(shell: &mut Shell, id: usize, who: &str, action: &str, face: i64) {
+    let mut message = serde_json::json!({
+        "gameId":"12", "id":id, "eventType":"dice/roll/fulfilled",
+        "messageScope":"gameId", "messageTarget":"12",
+        "data": {"context":{"name":who},"action":action,
+            "rolls":[{"rollType":"check","diceNotationStr":"1d20+4",
+                "result":{"total":face+4,"values":[face]}}]}
+    });
+    if id == 3 {
+        let roll = &mut message["data"]["rolls"][0];
+        roll["rollKind"] = serde_json::json!("advantage");
+        roll["diceNotationStr"] = serde_json::json!("2d20kh1+4");
+        roll["diceNotation"] = serde_json::json!({"set":[{"dieType":"d20","dice":[{"dieValue":3},{"dieValue":face}]}]});
+    }
+    shell.update_and_notify(|root| {
+        root.app
+            .party
+            .reader
+            .simulate_message(&message.to_string(), "12", "7");
+    });
+}
+
+#[test]
+fn beyond_rolls_during_play() {
+    let views = crate::gui::harness::layout(
+        "screen-beyond-rolls",
+        Seed::Campaign,
+        |shell| {
+            shell.update_app(|app| app.settings.simulate(crate::settings::Account::Connected));
+            let size = shell.update(|_, window, _| window.viewport_size());
+            let size = dims((size.width.into(), size.height.into()));
+            shell.click("DM screen");
+            new_session(shell);
+            beyond_packet(shell, 10, "Oren", "Arcana", 12);
+            shell.expect_unclipped("Show recent D&D Beyond rolls");
+            shell.capture(&format!("screen-beyond-rolls__table__{size}"));
+            shell.click("Show recent D&D Beyond rolls");
+            shell.expect_unclipped("Recent D&D Beyond rolls");
+            shell.press("escape");
+            new_session(shell);
+            shell.click("Encounters");
+            playing(shell);
+            assert!(shell.read_app(|app| app.party.reader.rolls.entries().is_empty()));
+            let before = shell.expect_unclipped("tab Rolls");
+            let turn = shell.expect_unclipped("Next turn");
+            beyond_packet(shell, 1, "Sable", "Stealth", 8);
+            shell.update_and_notify(|root| {
+                root.app.party.reader.simulate_connection(false);
+            });
+            shell.expect_unclipped("Rolls offline");
+            shell.update_and_notify(|root| {
+                root.app.party.reader.simulate_connection(true);
+            });
+            beyond_packet(shell, 2, "Kestrel", "Investigation", 9);
+            beyond_packet(shell, 3, "Iselle", "Perception", 15);
+            assert_eq!(shell.read_app(|app| app.party.reader.rolls.unread()), 3);
+            assert_eq!(before, shell.expect_unclipped("tab Rolls"));
+            assert_eq!(turn, shell.expect_unclipped("Next turn"));
+            assert!(
+                shell
+                    .expect_unclipped("Show recent D&D Beyond rolls")
+                    .size
+                    .width
+                    >= px(100.0)
+            );
+            shell.expect_unclipped("Recent rolls");
+            shell.capture(&format!("screen-beyond-rolls__new__{size}"));
+            shell.press("alt-r");
+            shell.expect_unclipped("Recent D&D Beyond rolls");
+            assert!(painted(shell).contains("Reconnected. Some rolls may be missing."));
+            assert!(painted(shell).contains("advantage · 2d20kh1+4 · 3, 15"));
+            shell.capture(&format!("screen-beyond-rolls__history__{size}"));
+            shell.press("escape");
+            shell.expect_no_target("Recent D&D Beyond rolls", "Escape closes history");
+            assert_eq!(shell.page(), Page::Screen);
+            shell.click("Back to fight");
+            shell.expect_unclipped("Show recent D&D Beyond rolls");
+            shell.capture(&format!("screen-beyond-rolls__fight__{size}"));
+            shell.click("DM screen");
+            shell.click("tab Rolls");
+            assert_eq!(shell.read_app(|app| app.party.reader.rolls.unread()), 0);
+            assert!(painted(shell).contains("Perception · check"));
+            beyond_packet(shell, 4, "Iselle", "Perception", 6);
+            assert_eq!(
+                shell.read_app(|app| app.party.reader.rolls.entries().len()),
+                6
+            );
+            assert_eq!(shell.read_app(|app| app.party.reader.rolls.unread()), 0);
+        },
+        |shell| {
+            shell.expect_unclipped("tab Rolls");
+            shell.expect_unclipped("Next turn");
+            let size = tile(shell, "What happened").size;
+            if shell.update(|_, window, _| window.viewport_size().height) == px(640.0) {
+                for id in 11..=23 {
+                    beyond_packet(shell, id, "Oren", "Arcana", 8);
+                }
+                shell.press("alt-3 pagedown");
+                let offset = |shell: &mut Shell| {
+                    tab_state(shell, "what-happened", |state| state.body.offset().y)
+                };
+                let before = offset(shell);
+                assert!(before < px(0.0));
+                beyond_packet(shell, 24, "Sable", "Stealth", 13);
+                assert_eq!(offset(shell), before);
+                assert_eq!(shell.read_app(|app| app.party.reader.rolls.unread()), 1);
+                shell.press("home");
+                assert_eq!(offset(shell), px(0.0));
+                assert_eq!(shell.read_app(|app| app.party.reader.rolls.unread()), 0);
+            }
+            size
+        },
+    );
+    assert!(
+        views.minimum.width <= views.compact.width
+            && views.narrow.width < views.desktop.width
+            && views.tall.width <= views.full_4k.width
+            && views.desktop.height <= views.tall.height,
+        "the history gets more room for long names and dice: {views:?}"
+    );
+}

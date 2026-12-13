@@ -155,7 +155,13 @@ pub(super) fn render(
             .h_full()
             .w(roster_width)
             .flex_none()
-            .child(header::live(run, roster_width, window, cx))
+            .child(header::live(
+                run,
+                &root.app.party.reader,
+                roster_width,
+                window,
+                cx,
+            ))
             .child(roster::labels(&plan, order.len()))
             .child(
                 kit::v_flex()

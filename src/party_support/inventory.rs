@@ -707,8 +707,9 @@ impl Reader {
             return;
         }
         if !matches!(request, Request::Catalog) {
-            self.inventory.next =
-                Some(Instant::now() + Duration::from_secs(if self.stream_open { 60 } else { 15 }));
+            self.inventory.next = Some(
+                Instant::now() + Duration::from_secs(if self.stream_open() { 60 } else { 15 }),
+            );
         }
         let (tx, rx) = mpsc::channel();
         self.inventory.pending = Some(Pending {
