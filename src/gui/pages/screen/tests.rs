@@ -9185,6 +9185,10 @@ fn beyond_packet(shell: &mut Shell, id: usize, who: &str, action: &str, face: i6
             "rolls":[{"rollType":"check","diceNotationStr":"1d20+4",
                 "result":{"total":face+4,"values":[face]}}]}
     });
+    if id == 2 {
+        message["messageScope"] = serde_json::json!("userId");
+        message["messageTarget"] = serde_json::json!("7");
+    }
     if id == 3 {
         let roll = &mut message["data"]["rolls"][0];
         roll["rollKind"] = serde_json::json!("advantage");
@@ -9234,6 +9238,13 @@ fn beyond_rolls_during_play() {
             beyond_packet(shell, 3, "Iselle", "Perception", 15);
             assert_eq!(shell.read_app(|app| app.party.reader.rolls.unread()), 3);
             assert_eq!(before, shell.expect_unclipped("tab Rolls"));
+            assert!(
+                shell
+                    .texts()
+                    .iter()
+                    .any(|(s, bounds)| s == "3" && before.contains(&bounds.center())),
+                "the tab names the unread count without moving"
+            );
             assert_eq!(turn, shell.expect_unclipped("Next turn"));
             assert!(
                 shell
@@ -9247,7 +9258,8 @@ fn beyond_rolls_during_play() {
             shell.press("alt-r");
             shell.expect_unclipped("Recent D&D Beyond rolls");
             assert!(painted(shell).contains("Reconnected. Some rolls may be missing."));
-            assert!(painted(shell).contains("advantage · 2d20kh1+4 · 3, 15"));
+            assert!(shell.shows_text("advantage · 2d20kh1+4 · rolled 3, 15"));
+            assert!(shell.shows_text("Private · 1d20+4 · rolled 9"));
             shell.capture(&format!("screen-beyond-rolls__history__{size}"));
             shell.press("escape");
             shell.expect_no_target("Recent D&D Beyond rolls", "Escape closes history");
@@ -9258,7 +9270,7 @@ fn beyond_rolls_during_play() {
             shell.click("DM screen");
             shell.click("tab Rolls");
             assert_eq!(shell.read_app(|app| app.party.reader.rolls.unread()), 0);
-            assert!(painted(shell).contains("Perception · check"));
+            assert!(shell.shows_text("Perception check"));
             beyond_packet(shell, 4, "Iselle", "Perception", 6);
             assert_eq!(
                 shell.read_app(|app| app.party.reader.rolls.entries().len()),
@@ -9269,32 +9281,52 @@ fn beyond_rolls_during_play() {
         |shell| {
             shell.expect_unclipped("tab Rolls");
             shell.expect_unclipped("Next turn");
-            let size = tile(shell, "What happened").size;
-            if shell.update(|_, window, _| window.viewport_size().height) == px(640.0) {
-                for id in 11..=23 {
-                    beyond_packet(shell, id, "Oren", "Arcana", 8);
-                }
+            let bounds = tile(shell, "What happened");
+            let left = |shell: &mut Shell, text: &str| {
+                shell
+                    .texts()
+                    .into_iter()
+                    .find(|(s, b)| s == text && bounds.contains(&b.center()))
+                    .expect("shown in Rolls")
+                    .1
+                    .left()
+            };
+            assert!(left(shell, "10") < left(shell, "Iselle"), "the total leads");
+            for id in 11..=32 {
+                beyond_packet(shell, id, "Oren Thistlewick", "Investigation", 8);
+            }
+            let size = shell.update(|_, window, _| window.viewport_size());
+            let dims = dims((size.width.into(), size.height.into()));
+            shell.capture(&format!("screen-beyond-rolls__busy__{dims}"));
+            let visible = shell
+                .texts()
+                .iter()
+                .filter(|(s, b)| s == "Investigation check" && bounds.contains(&b.center()))
+                .count();
+            if size.height == px(640.0) {
                 shell.press("alt-3 pagedown");
                 let offset = |shell: &mut Shell| {
                     tab_state(shell, "what-happened", |state| state.body.offset().y)
                 };
                 let before = offset(shell);
                 assert!(before < px(0.0));
-                beyond_packet(shell, 24, "Sable", "Stealth", 13);
+                beyond_packet(shell, 33, "Sable", "Stealth", 13);
                 assert_eq!(offset(shell), before);
                 assert_eq!(shell.read_app(|app| app.party.reader.rolls.unread()), 1);
                 shell.press("home");
                 assert_eq!(offset(shell), px(0.0));
                 assert_eq!(shell.read_app(|app| app.party.reader.rolls.unread()), 0);
             }
-            size
+            visible
         },
     );
     assert!(
-        views.minimum.width <= views.compact.width
-            && views.narrow.width < views.desktop.width
-            && views.tall.width <= views.full_4k.width
-            && views.desktop.height <= views.tall.height,
-        "the history gets more room for long names and dice: {views:?}"
+        views.minimum > 0
+            && views.minimum <= views.compact
+            && views.compact < views.desktop
+            && views.narrow < views.desktop
+            && views.tall <= views.full_4k
+            && views.desktop <= views.tall,
+        "more rolls fit without wrapping or scrolling: {views:?}"
     );
 }

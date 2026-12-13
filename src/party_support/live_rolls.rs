@@ -1,7 +1,7 @@
 //! The last messages delivered to this DM. The broker owns the dice and totals.
 //! These never enter a character, note, run, draft or local cache.
 use crate::design::memo::{Changed, Revised, Revision};
-use crate::party_stream::{Event, Roll};
+use crate::party_stream::{Event, Roll, duplicate};
 use crate::party_sync::Reader;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -74,17 +74,6 @@ impl History {
     }
 
     fn push(&mut self, report: Report) {
-        if let Report::Roll(roll) = &report
-            && !roll.event.is_empty()
-        {
-            if self.ids.contains(&roll.event) {
-                return;
-            }
-            self.ids.push_back(roll.event.clone());
-            if self.ids.len() > 256 {
-                self.ids.pop_front();
-            }
-        }
         self.rows.revise(|rows| {
             let rows = Arc::make_mut(rows);
             rows.push_front(Arc::new(Entry {
@@ -170,7 +159,11 @@ impl Reader {
                 );
             }
             Event::Changed(id) => self.note_change(&id),
-            Event::Roll(roll) => self.rolls.push(Report::Roll(roll)),
+            Event::Roll(id, roll) => {
+                if !id.is_some_and(|id| duplicate(&mut self.rolls.ids, id)) {
+                    self.rolls.push(Report::Roll(roll));
+                }
+            }
         }
     }
 

@@ -5,7 +5,7 @@ use super::{SplatRoot, icons, kit};
 use gpui::{AnyElement, Context, ElementId, IntoElement, ParentElement, Styled, Window, div, px};
 use splat_party::party_sync::{
     Reader,
-    live_rolls::{Reading, Report},
+    live_rolls::{Entry, Reading, Report},
 };
 
 fn id() -> ElementId {
@@ -44,7 +44,6 @@ pub(super) fn layer(
                 &root.app.party.reader,
                 &mut root.pages.rolls,
                 at_top,
-                false,
                 cx,
             )),
         "Recent D&D Beyond rolls",
@@ -75,22 +74,37 @@ pub(crate) fn space(reader: &Reader, cx: &mut Context<SplatRoot>) -> gpui::Div {
         .children(latest(reader, cx))
 }
 
-/// A single line inside an existing band. The total leads so a long label gives way first.
-pub(crate) fn latest(reader: &Reader, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
-    let entry = reader.rolls.entries().front()?;
-    let label = match &entry.report {
+fn summary(entry: &Entry) -> String {
+    match &entry.report {
         Report::Roll(roll) => format!("{}   {} · {}", roll.total, roll.who, roll.label),
         Report::Lost => "Rolls offline".into(),
         Report::Reconnected => "Rolls reconnected".into(),
+    }
+}
+
+/// The rail and the latest result both disclose the entire report on hover.
+pub(super) fn hint(reader: &Reader) -> String {
+    let action = "Show recent D&D Beyond rolls (Alt+R)";
+    let Some(entry) = reader.rolls.entries().front() else {
+        return action.into();
     };
-    let hint = format!(
-        "{} · {label}\nShow recent D&D Beyond rolls (Alt+R)",
-        entry.time
-    );
+    let mut text = format!("{} · {}", entry.time, summary(entry));
+    if let Report::Roll(roll) = &entry.report
+        && !roll.detail.is_empty()
+    {
+        text.push('\n');
+        text.push_str(&roll.detail);
+    }
+    format!("{text}\n{action}")
+}
+
+/// The total leads so a long label gives way first.
+pub(crate) fn latest(reader: &Reader, cx: &mut Context<SplatRoot>) -> Option<AnyElement> {
+    let label = summary(reader.rolls.entries().front()?);
     Some(
         kit::Button::quiet("latest-beyond-roll", label)
             .name("Show recent D&D Beyond rolls")
-            .hint(hint)
+            .hint(hint(reader))
             .density(Density::Scan)
             .icon(icons::DICE)
             .fit()
@@ -99,16 +113,53 @@ pub(crate) fn latest(reader: &Reader, cx: &mut Context<SplatRoot>) -> Option<Any
     )
 }
 
+/// Keep totals in a column beside the names, even across a wide tile.
+fn report_row(entry: &Entry, newest: bool) -> gpui::Div {
+    let c = colors();
+    let row = || kit::flex_row().w_full().gap(S).py(XS).pr(XS);
+    let time = || kit::secondary_text(entry.time.clone()).flex_none();
+    let notice = |words: gpui::Div| row().child(words.min_w_0().flex_1()).child(time());
+    let roll = match &entry.report {
+        Report::Lost => return notice(kit::text(Type::Body, c.result.error, "Connection lost")),
+        Report::Reconnected => {
+            return notice(kit::secondary_text(
+                "Reconnected. Some rolls may be missing.",
+            ));
+        }
+        Report::Roll(roll) => roll,
+    };
+    let total = kit::text(
+        Type::NumeralLarge,
+        if newest { c.accent } else { c.text },
+        roll.total.to_string(),
+    )
+    .min_w(super::theme::MIN_TARGET)
+    .flex_none()
+    .text_right();
+    let labels = kit::wrapping_row()
+        .gap_x(S)
+        .flex_1()
+        .min_w_0()
+        .child(kit::text(Type::Name, c.text, roll.who.clone()).min_w_0())
+        .child(kit::body_text(roll.label.clone()).min_w_0());
+    let mut info = kit::v_flex()
+        .flex_1()
+        .min_w_0()
+        .child(kit::flex_row().gap(S).child(labels).child(time()));
+    if !roll.detail.is_empty() {
+        info = info.child(kit::secondary_text(roll.detail.clone()));
+    }
+    row().child(total).child(info)
+}
+
 /// The tile and the layer both show receipt order. An older page of results stays put
 /// until the DM scrolls to the top. A new message takes no keyboard or pointer action.
 pub(crate) fn history(
     reader: &Reader,
     reading: &mut Reading,
     at_top: bool,
-    narrow: bool,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let mut list = kit::v_flex().min_w_0().w_full();
     let entries = reading.rows(&reader.rolls, at_top);
     if entries.is_empty() {
@@ -124,43 +175,7 @@ pub(crate) fn history(
         return kit::secondary_text(words).into_any_element();
     }
     for (i, entry) in entries.iter().enumerate() {
-        let mut row = kit::h_flex()
-            .w_full()
-            .gap(S)
-            .py(XS)
-            .child(kit::text(Type::Small, c.muted, entry.time.clone()).flex_none());
-        match &entry.report {
-            Report::Lost => {
-                row = row.child(
-                    kit::text(Type::Body, c.result.error, "Connection lost")
-                        .min_w_0()
-                        .flex_1(),
-                )
-            }
-            Report::Reconnected => {
-                row = row.child(
-                    kit::secondary_text("Reconnected. Some rolls may be missing.")
-                        .min_w_0()
-                        .flex_1(),
-                )
-            }
-            Report::Roll(roll) => {
-                let name = kit::text(Type::Strong, c.text, roll.who.clone());
-                let kind = kit::text(Type::Body, c.text, roll.label.clone());
-                let labels = if narrow {
-                    kit::v_flex().min_w_0().child(name).child(kind)
-                } else {
-                    kit::wrapping_row().gap_x(S).child(name).child(kind)
-                };
-                let mut info = kit::v_flex().flex_1().min_w_0().child(labels);
-                if !roll.detail.is_empty() {
-                    info = info.child(kit::secondary_text(roll.detail.clone()));
-                }
-                row = row
-                    .child(info)
-                    .child(kit::text(Type::Numeral, c.text, roll.total.to_string()).flex_none());
-            }
-        }
+        let mut row = report_row(entry, i == 0 && at_top);
         if i == 0 && at_top && reader.rolls.unread() != 0 {
             let shown = reader.rolls.revision();
             let root = cx.weak_entity();

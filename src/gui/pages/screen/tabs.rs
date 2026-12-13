@@ -456,14 +456,24 @@ pub(super) fn strip(
             continue;
         }
         let name = SharedString::from(item.kind().title().to_string());
+        let rolls = !arrange && matches!(item.kind(), Kind::Rolls);
+        let count = if rolls {
+            root.app.party.reader.rolls.unread()
+        } else {
+            0
+        };
+        let ink = if count > 0 {
+            c.accent
+        } else if chosen {
+            c.text
+        } else {
+            c.muted
+        };
         let words = div().max_w(tab_most).min_w_0().child(kit::text::one_line(
             Type::Small,
-            if chosen { c.text } else { c.muted },
+            ink,
             name.clone(),
         ));
-        let unread = !arrange
-            && matches!(item.kind(), Kind::Rolls)
-            && root.app.party.reader.rolls.unread() != 0;
         let mut tab = div()
             .id(id(key, item.id().as_str()))
             .relative()
@@ -479,19 +489,25 @@ pub(super) fn strip(
             .aria_label(name.clone())
             .aria_selected(chosen)
             .child(words)
-            .when(unread, |tab| {
+            .when(rolls, |tab| {
+                // The die and the count share one slot. Nothing shifts on arrival or read.
+                let mark = if count == 0 {
+                    kit::icon(icons::DICE, Type::Small, ink)
+                } else {
+                    kit::text(Type::Numeral, ink, count.to_string())
+                };
                 tab.child(
-                    div()
-                        .absolute()
-                        .top(XS)
-                        .left(XS)
-                        .size(XS)
-                        .rounded_full()
-                        .bg(c.accent),
+                    kit::h_flex()
+                        .w(crate::gui::theme::ICON_SLOT)
+                        .justify_center()
+                        .child(mark),
                 )
             })
-            .with_tooltip(if unread {
-                format!("{name} · New rolls").into()
+            .when(count > 0, |tab| {
+                tab.aria_description(format!("{count} new"))
+            })
+            .with_tooltip(if count > 0 {
+                format!("{name} · {count} new").into()
             } else {
                 name.clone()
             })

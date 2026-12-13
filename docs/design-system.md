@@ -84,7 +84,7 @@ checks every role's font in its order; the design lint finds a font made by hand
 | `Small` | UI Regular 12 / 16 | Second line, help, status |
 | `Label` | UI SemiBold 11 / 14, tracked +0.6, capitals | Column and compact group heading |
 | `Numeral` | UI SemiBold 14 | AC, initiative, outside the run's scale |
-| `NumeralLarge` | UI Bold 18 | Current HP, outside the run's scale |
+| `NumeralLarge` | UI Bold 18 | Current HP outside the run's scale, D&D Beyond roll totals |
 | `Round` | UI Bold 18 | The round number in the run header |
 | `Prose` | Serif 16 / 24 | Rules text at full width |
 | `ProseCompact` | Serif 15 / 22 | Rules text in a side panel |
@@ -5780,8 +5780,9 @@ Each kind has a least span, below which a resize stops, and a default span for a
 ### D&D Beyond rolls
 
 The built-in screen has **Rolls** beside **What happened**. On a saved grid use **Add tab**
-or **Arrange → Add tile**. The dot on Rolls means new results. Opening history at the top
-clears the mark. Up, Down, Page Up, Page Down, Home and End scroll the tile.
+or **Arrange → Add tile**. The unread count replaces the die beside Rolls in the same
+space. Seeing the newest row clears the count. Up, Down, Page Up, Page Down, Home and
+End scroll the tile.
 
 The DM can also press Alt+R or the die beside the connected account to read recent rolls.
 Escape returns the keyboard. During a fight one line in the header or turn strip shows
@@ -5789,15 +5790,17 @@ the latest result. A reminder, a sync or save problem, or a refused Undo takes p
 the strip. On the DM screen without a fight the result uses the grid band when the grid
 fits. Select the line for history. A new roll never opens a panel, takes the keyboard or
 makes a sound. While the DM reads older rolls the list stays still. Scroll to the top to
-see new rolls.
+see new rolls. Hover over the die or the latest result to read the full report.
 
 Keep the last 50 reports in memory for this campaign, account and session. Show the
 newest first, with the local time of receipt. Show **Rolls offline** in the rail while
 the connection is down. Mark a lost connection and a reconnection once each in the
 list. A routine token renewal is silent. Discard duplicate deliveries by message
 ID and result position. Show each result the DM receives independently, including a
-private result addressed to the DM. Show the reported dice and total. Never group,
-choose a die, match a target, or change the fight.
+private result addressed to the DM. Mark it **Private**. Lead with the reported total
+in a column beside the name. Use the accent on the newest total. Put the action beside
+the name when it fits and the dice below. Never group, choose a die, match a target,
+or change the fight.
 
 ### Current scene tile
 

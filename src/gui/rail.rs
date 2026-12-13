@@ -641,7 +641,7 @@ fn lower_group(
                         |line| {
                             line.child(
                                 kit::IconButton::new("nav-rolls", icons::DICE, "Recent rolls")
-                                    .hint("Recent D&D Beyond rolls (Alt+R)")
+                                    .hint(super::live_rolls::hint(&root.app.party.reader))
                                     .on_click(cx.listener(|root, _, window, cx| {
                                         super::live_rolls::toggle(root, window, cx)
                                     })),

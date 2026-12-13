@@ -207,7 +207,9 @@ impl Settings {
             &action,
             Action::Restore | Action::Connect { remember: true, .. }
         );
-        if !matches!(&action, Action::Refresh(_)) {
+        if !self.refreshing {
+            // A new account must never open a campaign stream with the previous token.
+            self.session = None;
             self.warning = None;
             self.account_epoch += 1;
         }
@@ -312,9 +314,7 @@ impl Settings {
     }
 
     fn disconnect(&mut self, ctx: &StateContext) {
-        self.session = None;
         self.cookie_input.zeroize();
-        self.warning = None;
         self.send(Action::Forget, ctx);
     }
 
@@ -487,6 +487,8 @@ mod tests {
         let (id, action) = commands.try_recv().expect("a refresh is due");
         assert!(matches!(action, Action::Refresh(_)));
         assert!(!settings.connecting(), "a refresh is not a new connection");
+        let (account, session) = settings.campaign_session();
+        assert!(session.is_some(), "normal refresh keeps the current token");
         assert_ne!(settings.account(), Account::Busy);
         results
             .send(Reply {
@@ -518,6 +520,36 @@ mod tests {
         settings.poll(&ctx);
         assert_eq!(settings.account(), Account::Connected);
         assert_eq!(settings.refresh_failures, 0);
+        assert_eq!(settings.campaign_session().0, account);
+
+        // Connect again may switch users. No campaign reader may open a stream with the
+        // previous user's token while the sign-in worker is still exchanging credentials.
+        settings.set_cookie("replacement");
+        settings.connect(&ctx);
+        let (next, pending) = settings.campaign_session();
+        assert_ne!(next, account);
+        assert!(
+            pending.is_none(),
+            "new account must never expose the previous token"
+        );
+        let (id, Action::Connect { .. }) = commands.try_recv().expect("connect again") else {
+            panic!("expected an explicit sign-in");
+        };
+        results
+            .send(Reply {
+                id,
+                result: Ok(Outcome {
+                    session: Some(Session::for_test(
+                        Duration::from_secs(90),
+                        Duration::from_secs(900),
+                    )),
+                    warning: None,
+                }),
+            })
+            .unwrap();
+        settings.poll(&ctx);
+        assert_eq!(settings.campaign_session().0, next);
+        assert!(settings.campaign_session().1.is_some());
     }
 
     #[test]

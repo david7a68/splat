@@ -18,8 +18,6 @@ use tungstenite::{Message, stream::MaybeTlsStream};
 /// One result, as reported by the campaign broker. A single message can contain several.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Roll {
-    /// Message ID and position in the original array. Empty if there is no stable ID.
-    pub event: String,
     pub who: String,
     pub label: String,
     pub total: i64,
@@ -30,7 +28,8 @@ pub struct Roll {
 pub enum Event {
     Open,
     Changed(String),
-    Roll(Roll),
+    /// Stable message ID and result position, when supplied.
+    Roll(Option<String>, Roll),
     Refresh,
     Closed,
 }
@@ -168,14 +167,22 @@ fn decode(text: &str, campaign: &str, user: &str, seen: &mut VecDeque<String>) -
     let Some((event, id)) = change(&v) else {
         return vec![];
     };
-    if seen.contains(&event) {
+    if duplicate(seen, event) {
         return vec![];
     }
-    seen.push_back(event);
+    vec![Event::Changed(id)]
+}
+
+/// Sheet changes and dice have different lifetimes but use the same bounded replay guard.
+pub(crate) fn duplicate(seen: &mut VecDeque<String>, id: String) -> bool {
+    if seen.contains(&id) {
+        return true;
+    }
+    seen.push_back(id);
     if seen.len() > 256 {
         seen.pop_front();
     }
-    vec![Event::Changed(id)]
+    false
 }
 
 fn change(v: &Value) -> Option<(String, String)> {
@@ -195,17 +202,21 @@ fn words(value: &Value) -> Option<&str> {
     value.as_str().map(str::trim).filter(|s| !s.is_empty())
 }
 
+/// The envelope and the roll context can both name a recipient. The sender's
+/// userId never grants access. Reject a conflicting or incomplete address.
 fn rolls(v: &Value, campaign: &str, user: &str) -> Vec<Event> {
-    // userId on the message is the sender. Only messageTarget names the recipient.
-    let target = identifier(&v["messageTarget"]);
-    let addressed = match v["messageScope"].as_str() {
-        Some("userId") => target.as_deref() == Some(user),
-        Some("gameId") => target.as_deref() == Some(campaign),
-        None => v["messageScope"].is_null() && v["messageTarget"].is_null(),
-        _ => false,
-    };
     let data = &v["data"];
-    let Some(rolls) = data["rolls"].as_array().filter(|_| addressed) else {
+    let mut private = false;
+    for source in [v, &data["context"]] {
+        let target = identifier(&source["messageTarget"]);
+        match source["messageScope"].as_str() {
+            Some("userId") if target.as_deref() == Some(user) => private = true,
+            Some("gameId") if target.as_deref() == Some(campaign) => {}
+            None if source["messageScope"].is_null() && source["messageTarget"].is_null() => {}
+            _ => return vec![],
+        }
+    }
+    let Some(rolls) = data["rolls"].as_array() else {
         return vec![];
     };
     let event = identifier(&v["id"]).filter(|s| !s.trim().is_empty());
@@ -217,27 +228,31 @@ fn rolls(v: &Value, campaign: &str, user: &str) -> Vec<Event> {
         .filter_map(|(index, roll)| {
             let total = roll["result"]["total"].as_i64()?;
             let label = match (action, words(&roll["rollType"])) {
-                (Some(a), Some(t)) if !a.eq_ignore_ascii_case(t) => format!("{a} · {t}"),
+                (Some(a), Some(t)) if !a.eq_ignore_ascii_case(t) => format!("{a} {t}"),
                 (Some(a), _) | (_, Some(a)) => a.to_owned(),
                 (None, None) => "Roll".to_owned(),
             };
-            Some(Event::Roll(Roll {
-                event: event
-                    .as_ref()
-                    .map_or_else(String::new, |id| format!("{id}:{index}")),
-                who: who.to_owned(),
-                label,
-                total,
-                detail: detail(roll),
-            }))
+            let id = event.as_ref().map(|id| format!("{id}:{index}"));
+            Some(Event::Roll(
+                id,
+                Roll {
+                    who: who.to_owned(),
+                    label,
+                    total,
+                    detail: detail(roll, private),
+                },
+            ))
         })
         .collect()
 }
 
 /// The notation lists all the dice. The result's values may contain only those kept.
 /// Never deduce advantage from the dice, choose a face, or recompute the total.
-fn detail(roll: &Value) -> String {
+fn detail(roll: &Value, private: bool) -> String {
     let mut parts = Vec::new();
+    if private {
+        parts.push("Private".to_owned());
+    }
     if let Some(kind) = words(&roll["rollKind"]) {
         parts.push(kind.to_owned());
     }
@@ -272,7 +287,12 @@ fn detail(roll: &Value) -> String {
         );
     }
     if !dice.is_empty() {
-        parts.push(dice.join(", "));
+        let faces = dice.join(", ");
+        parts.push(if formula.is_some() {
+            format!("rolled {faces}")
+        } else {
+            faces
+        });
     }
     if formula.is_none()
         && let Some(n) = notation["constant"]
@@ -327,35 +347,52 @@ mod tests {
         });
         let packet = |v: &Value| events(&v.to_string(), "12", "7");
         let expected = [
-            Event::Roll(Roll {
-                event: "a:0".into(),
-                who: "Iselle".into(),
-                label: "Perception · check".into(),
-                total: 19,
-                detail: "advantage · d20 (3, 15) · +4".into(),
-            }),
-            Event::Roll(Roll {
-                event: "a:2".into(),
-                who: "Iselle".into(),
-                label: "Perception · custom type".into(),
-                total: 5,
-                detail: "2d6 · 3, 2".into(),
-            }),
+            Event::Roll(
+                Some("a:0".into()),
+                Roll {
+                    who: "Iselle".into(),
+                    label: "Perception check".into(),
+                    total: 19,
+                    detail: "advantage · d20 (3, 15) · +4".into(),
+                },
+            ),
+            Event::Roll(
+                Some("a:2".into()),
+                Roll {
+                    who: "Iselle".into(),
+                    label: "Perception custom type".into(),
+                    total: 5,
+                    detail: "2d6 · rolled 3, 2".into(),
+                },
+            ),
         ];
         assert_eq!(packet(&message), expected);
         assert!(events(&message.to_string(), "13", "7").is_empty());
+        message["data"]["context"]["messageScope"] = json!("userId");
+        message["data"]["context"]["messageTarget"] = json!(8);
+        assert!(
+            packet(&message).is_empty(),
+            "context addressed to another account"
+        );
+        message["data"]["context"]["messageTarget"] = json!(7);
         message["messageScope"] = json!("userId");
         assert!(packet(&message).is_empty());
         message["messageTarget"] = json!(7);
-        assert_eq!(packet(&message), expected);
+        let mut private = expected;
+        for result in &mut private {
+            let Event::Roll(_, roll) = result else {
+                unreachable!()
+            };
+            roll.detail.insert_str(0, "Private · ");
+        }
+        assert_eq!(packet(&message), private);
         message["id"] = Value::Null;
         message["data"]["rolls"][0]["rollKind"] = json!("disadvantage");
         let result = packet(&message);
-        let Event::Roll(first) = &result[0] else {
+        let Event::Roll(None, first) = &result[0] else {
             panic!("expected a roll")
         };
-        assert!(first.event.is_empty());
-        assert_eq!(first.detail, "disadvantage · d20 (3, 15) · +4");
+        assert_eq!(first.detail, "Private · disadvantage · d20 (3, 15) · +4");
         assert_eq!(first.total, 19);
         message["eventType"] = json!("dice/roll/pending");
         assert!(packet(&message).is_empty());

@@ -212,7 +212,6 @@ pub(super) fn view(
                 &root.app.party.reader,
                 &mut tab.kind.rolls,
                 top,
-                room.narrow(),
                 cx,
             )))
         }
