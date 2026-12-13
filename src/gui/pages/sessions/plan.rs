@@ -217,10 +217,10 @@ pub(super) fn render(
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
     let index = root.app.lookup.index();
-    let editing_group = with_plan(root, |sessions, _, _, plan| {
-        sessions.gv_editing_group_here(plan)
-    })
-    .unwrap_or(false);
+    let editing_group = root
+        .app
+        .sessions
+        .gv_editing_group_here(root.app.encounters.group_open_in_plan());
     if editing_group {
         // The group being assembled takes the pane: the group editor, and on
         // the narrow Plan tab the page's messages keep their footer under it.

@@ -227,6 +227,11 @@ impl Words {
 }
 
 impl SessionFolder {
+    /// Retry a failed open on the next scan, never on each redraw.
+    pub(super) fn scans(&self) -> u64 {
+        self.scans
+    }
+
     /// Follow `folder` at `now`: list it, take each file's stamp, and read only what changed.
     /// Another folder than the last starts afresh. Whether the list, the unreadable names or
     /// a note's links may have changed (`false`: nothing was read anew or left).
