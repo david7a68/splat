@@ -4721,6 +4721,10 @@ impl Encounters {
     pub fn difficulty_counts(&self) -> (usize, usize) {
         self.difficulty_counts
     }
+    /// The Encounters page has an encounter or group open, including a clean draft.
+    pub fn builder_open(&self) -> bool {
+        self.draft.is_some() || self.group_draft.is_some()
+    }
     /// The encounter editor is what the Encounters page shows.
     pub fn editor_open(&self) -> bool {
         self.group_draft.is_none() && self.draft.is_some()

@@ -15,6 +15,7 @@ mod common;
 mod creature;
 mod disk;
 mod editor;
+pub(crate) use editor::lookup_width;
 mod filter;
 mod group;
 mod list;
@@ -152,8 +153,7 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context
         state.loot.retain(|_, list| list.draft.alive());
         state.notes.retain(|_, (watch, _)| watch.alive());
     }
-    let open = root.app.encounters.editor_open() || root.app.encounters.group_open().is_some();
-    if !open {
+    if !root.app.encounters.builder_open() {
         state.roster_owner = None;
         state.other_side = None;
     }

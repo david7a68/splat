@@ -21,10 +21,9 @@ pub(super) fn notes(
     field: &NoteField,
     label: &'static str,
     placeholder: &'static str,
-    rows: usize,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> Div {
+) -> kit::NoteEditor {
     let owner = field.owner;
     let links = links::note_links(root, cx, links::Host::Encounter(field.file.id()));
     let (_, handle) = root.pages.encounters.notes.entry(owner).or_insert_with(|| {
@@ -34,14 +33,13 @@ pub(super) fn notes(
         )
     });
     let (on_edit, on_step) = (cx.weak_entity(), cx.weak_entity());
-    let editor = kit::NoteEditor::new(
+    kit::NoteEditor::new(
         ElementId::Name(format!("encounter-notes:{owner}").into()),
         field.snapshot.clone(),
         links,
     )
     .handle(handle)
     .name(label)
-    .rows(rows)
     .document(field.file.clone())
     .file(std::path::Path::new(field.file.path()))
     .on_note_link(crate::gui::pages::sessions::note::follow_link(cx))
@@ -70,8 +68,7 @@ pub(super) fn notes(
             })
             .ok()
             .flatten()
-    });
-    kit::field(label, None, None, editor)
+    })
 }
 
 pub(super) fn save_button(page: &Encounters, target: SaveTarget, primary: bool) -> kit::Button {

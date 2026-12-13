@@ -9,6 +9,7 @@ use crate::fixtures::Seed;
 use crate::gui::harness::Shell;
 use crate::gui::theme::TypeFace;
 use gpui::{point, px, size};
+use splat_encounters_ui::encounters::model::Roster;
 
 /// The page after its campaign is read (the read runs on a thread of its own): `settle` waits
 /// for each read in flight on its own result, never a clock, and the frames after it take it.
@@ -783,10 +784,7 @@ fn a_new_encounter_is_built_saved_and_removed() {
         let filter = super::editor::filter(&root.ctx);
         root.app
             .encounters
-            .add_view(
-                splat_encounters_ui::encounters::model::Roster::Encounter,
-                filter,
-            )
+            .add_view(Roster::Encounter, filter)
             .map_or_else(Vec::new, |add| {
                 add.results
                     .iter()
@@ -2713,10 +2711,7 @@ fn an_encounters_own_groups() {
             .position(|item| item.entry.name == "Cinder Wolf")
             .unwrap();
         let file = index.entry_file(at).unwrap();
-        assert!(app.encounters.add_dropped(
-            splat_encounters_ui::encounters::model::Roster::Encounter,
-            &file
-        ));
+        assert!(app.encounters.add_dropped(Roster::Encounter, &file));
     });
     shell.settle();
     assert_eq!(
@@ -3280,6 +3275,14 @@ fn browse_loot_sources() {
                 "closing the picker restores the participant pane",
             );
             compact_adds(&mut shell);
+            expect_full_width(
+                &mut shell,
+                "Encounter name",
+                "Read-aloud and notes",
+                "Find a creature or party member",
+                "More actions for Bridge Ambush",
+                true,
+            );
             shell.capture("encounter-build__09b-participants__1920x1080");
             shell.click_through(&["Filter creatures", "Habitat"]);
             shell.capture("encounter-build__09c-habitat__1920x1080");
@@ -3332,6 +3335,16 @@ fn browse_loot_sources() {
         );
         shell.click("Open Veilglass Lantern in Lookup");
         shell.capture(&format!("loot-sources__03-linked__{width}x{height}"));
+        if width == 1920 {
+            expect_full_width(
+                &mut shell,
+                "Encounter name",
+                "Read-aloud and notes",
+                "Find a creature or party member",
+                "More actions for Bridge Ambush",
+                true,
+            );
+        }
         shell.expect_unclipped("Review roll for the encounter");
         assert_eq!(
             shell.lookup_entry_name().as_deref(),
@@ -3901,6 +3914,150 @@ fn a_creature_deleted_outside_splat_refuses_start_and_save() {
     }
 }
 
+/// The same open draft with and without Lookup, including the two widths at 2160 px high.
+fn editor_layout(name: &str, roster: Roster, lookup: bool) {
+    let (seed, title, notes, search, action) = match roster {
+        Roster::Encounter => (
+            Seed::Campaign,
+            "Encounter name",
+            "Read-aloud and notes",
+            "Find a creature or party member",
+            "id:encounter-start",
+        ),
+        Roster::Group => (
+            Seed::Groups,
+            "Group name",
+            "Group notes",
+            "Find a creature",
+            "Save group",
+        ),
+    };
+    #[derive(Debug)]
+    struct View {
+        notes: gpui::Size<gpui::Pixels>,
+        adds: usize,
+    }
+    let views = crate::gui::harness::layout(
+        name,
+        seed,
+        |shell| {
+            ready(shell);
+            match roster {
+                Roster::Encounter => open_encounter(shell, ""),
+                Roster::Group => open_group(shell, "Rival Team"),
+            }
+            if lookup {
+                shell.press("ctrl-k");
+                shell.expect_index();
+                shell.type_text("Guard");
+            }
+        },
+        |shell| {
+            if lookup {
+                shell.expect_unclipped(crate::lookup::SEARCH_NAME);
+            }
+            if shell.size().width >= px(1920.0) {
+                expect_full_width(shell, title, notes, search, action, true);
+            }
+            View {
+                notes: shell.expect_unclipped(notes).size,
+                adds: shell.whole_rows("add:"),
+            }
+        },
+    );
+    let wider = views.desktop.notes.height > views.narrow.notes.height
+        && views.desktop.notes.height > views.compact.notes.height
+        && views.full_4k.notes.width > views.tall.notes.width;
+    let taller = views.desktop.adds > views.compact.adds
+        && views.tall.notes.height > views.desktop.notes.height
+        && views.tall.adds > views.desktop.adds
+        && views.full_4k.adds >= views.tall.adds;
+    assert!(
+        wider && taller,
+        "{name}: wider shows more notes ({wider}), taller shows more notes and Add buttons ({taller}): {views:?}"
+    );
+    if lookup {
+        assert_eq!(
+            (views.minimum.adds, views.narrow.adds, views.compact.adds),
+            (0, 0, 0)
+        );
+    } else {
+        assert!(
+            views.minimum.adds > 0 && views.narrow.adds > views.minimum.adds,
+            "{views:?}"
+        );
+    }
+}
+
+#[test]
+fn encounter_editor_layout() {
+    editor_layout("encounter-editor", Roster::Encounter, false);
+}
+
+#[test]
+fn encounter_editor_layout_with_lookup() {
+    editor_layout("encounter-editor-lookup", Roster::Encounter, true);
+}
+
+#[test]
+fn group_editor_layout() {
+    editor_layout("group-editor", Roster::Group, false);
+}
+
+#[test]
+fn group_editor_layout_with_lookup() {
+    editor_layout("group-editor-lookup", Roster::Group, true);
+}
+
+/// Search and actions stay at the page edge. The roster always touches the search gutter.
+fn expect_full_width(
+    shell: &mut Shell,
+    name: &str,
+    notes: &str,
+    search: &str,
+    action: &str,
+    beside: bool,
+) {
+    use crate::gui::theme::{
+        FORM_WIDTH, HAIRLINE_WIDTH, LIST_MEASURE, M, PANEL_MIN_WIDTH, S, SCROLL_BAR_WIDTH, XXL,
+    };
+    let right = shell.update(|root, window, cx| {
+        window.viewport_size().width - root.side_width(window, cx).unwrap_or_default() - M
+    });
+    let search = shell.expect_unclipped(search);
+    let action = shell.expect_unclipped(action);
+    let name = shell.expect_unclipped(name);
+    let notes = shell.expect_unclipped(notes);
+    // A field's target starts one hairline inside its frame.
+    let edge = search.left() - HAIRLINE_WIDTH - M - S - SCROLL_BAR_WIDTH;
+    assert!(
+        (search.right() - right).abs() <= px(1.0) && (action.right() - right).abs() <= px(1.0),
+        "the editor fills the page to {right:?}: {action:?}, {search:?}, {name:?}, {notes:?}"
+    );
+    if beside {
+        let roster = shell.expect_unclipped("Roster column");
+        let available = edge - notes.right() - HAIRLINE_WIDTH - XXL;
+        assert!(
+            (roster.right() - edge).abs() <= px(1.0)
+                && (roster.size.width - available.min(LIST_MEASURE)).abs() <= px(1.0),
+            "notes, then the roster directly beside search: {notes:?}, {roster:?}, {search:?}"
+        );
+        assert!(
+            name.size.width <= FORM_WIDTH
+                && (PANEL_MIN_WIDTH..=FORM_WIDTH).contains(&notes.size.width)
+                && notes.top() < search.top()
+                && notes.size.height > search.size.height * 6.0,
+            "wide editors keep a compact title and a separate writing column: {name:?}, {notes:?}"
+        );
+    } else {
+        assert!(
+            (name.right() + HAIRLINE_WIDTH - edge).abs() <= px(1.0)
+                && (notes.right() + HAIRLINE_WIDTH - edge).abs() <= px(1.0),
+            "{name:?}, {notes:?}"
+        );
+    }
+}
+
 /// Beside Lookup at the smallest window, the roster and Add participants take turns under
 /// tabs; a dragged Add participants width is kept for `ui_state`.
 #[test]
@@ -3965,8 +4122,7 @@ fn the_narrow_editor_takes_turns_and_a_dragged_width_is_kept() {
         (home.size.width - natural.size.width).abs() <= px(1.0),
         "Home gives the column its own width: {home:?}, not {natural:?}"
     );
-    // At 1600 px the page's room follows the kept width (the roster's measure, then Add): one
-    // Home still lands on a fresh editor's width, with the splitter keeping the keyboard.
+    // The roster takes the room left by a saved width. Home restores the natural width.
     let wide = size(px(1600.0), px(900.0));
     let mut shell = Shell::with_size("column-resize-wide", Seed::Campaign, wide);
     ready(&mut shell);
@@ -3977,6 +4133,67 @@ fn the_narrow_editor_takes_turns_and_a_dragged_width_is_kept() {
     open_encounter(&mut shell, "");
     let kept = shell.expect_bounds("column encounter_add", "Add participants");
     assert!((kept.size.width - px(360.0)).abs() <= px(1.0), "{kept:?}");
+    let check_editor = |shell: &mut Shell, beside| {
+        expect_full_width(
+            shell,
+            "Encounter name",
+            "Read-aloud and notes",
+            "Find a creature or party member",
+            "id:encounter-start",
+            beside,
+        );
+    };
+    check_editor(&mut shell, true);
+    shell.capture("column-resize__09-roster-follows-add-panel__1600x900");
+    // Moving notes under the roster keeps the field, including its focus and Undo history.
+    let notes = |shell: &mut Shell| {
+        shell.update(|root, _, _| {
+            root.app
+                .encounters
+                .roster_view(&root.ctx, &root.app.party, true)
+                .unwrap()
+                .notes
+                .snapshot
+                .words
+        })
+    };
+    let before = notes(&mut shell);
+    shell.click("Read-aloud and notes");
+    shell.press("ctrl-end");
+    shell.type_text("!");
+    let resize = |shell: &mut Shell, width| {
+        shell.update(|_, _, cx| {
+            crate::gui::kit::edge::set_column_width(super::editor::ADD_PANE, Some(width), cx);
+            cx.notify();
+        });
+    };
+    resize(&mut shell, 640.0);
+    assert_eq!(notes(&mut shell).as_ref(), format!("{before}!"));
+    shell.press("ctrl-z");
+    assert_eq!(notes(&mut shell), before);
+    resize(&mut shell, 360.0);
+    shell.press("ctrl-k");
+    shell.settle();
+    let beside = shell.expect_unclipped("column encounter_add");
+    assert!(
+        beside.right() < kept.right() && beside.size.width == kept.size.width,
+        "Lookup moves the saved column without resizing it: {kept:?}, {beside:?}"
+    );
+    check_editor(&mut shell, false);
+    shell.capture("column-resize__09a-roster-beside-lookup__1600x900");
+    shell.expect_index();
+    shell.type_text("Guard");
+    shell.capture("column-resize__09b-lookup-result__1600x900");
+    let roster = shell.expect_unclipped("Read-aloud and notes");
+    let lookup = shell.expect_unclipped(crate::lookup::SEARCH_NAME);
+    assert!(
+        roster.size.width >= crate::gui::theme::READER_MEASURE
+            && roster.size.width > lookup.size.width,
+        "Lookup leaves the roster room to read: {roster:?}, {lookup:?}"
+    );
+    shell.press("ctrl-k");
+    shell.settle();
+    check_editor(&mut shell, true);
     shell.click_at(point(kept.left(), kept.center().y));
     shell.press("home");
     assert_eq!(
@@ -4311,10 +4528,7 @@ fn an_npc_is_found_and_added_by_its_name() {
         index.entry_file(at).expect("its file")
     });
     assert_eq!(
-        shell.read_app(|app| app.encounters.drop_adds(
-            splat_encounters_ui::encounters::model::Roster::Encounter,
-            &rook,
-        )),
+        shell.read_app(|app| app.encounters.drop_adds(Roster::Encounter, &rook,)),
         None,
         "the NPC in the roster does not land again"
     );
