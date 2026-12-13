@@ -1,5 +1,6 @@
 //! Saved encounter runs and the rules that change their combat state.
 pub mod effect;
+mod turns;
 pub mod undo;
 
 use crate::content::{
@@ -23,8 +24,7 @@ use uuid::Uuid;
 
 pub const MAX_PARTICIPANTS: usize = 2000;
 
-pub const NOBODY_PRESENT: &str =
-    "No participants are present. Mark one present or end the encounter.";
+pub use turns::NOBODY_PRESENT;
 
 /// The words after a name in the log line of a new turn.
 const TURN: &str = "’s turn.";
@@ -46,18 +46,10 @@ impl Grouping {
         Self::Explicit,
     ];
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Initiative {
     pub grouping: Grouping,
     pub roster_ties: bool,
-}
-impl Default for Initiative {
-    fn default() -> Self {
-        Self {
-            grouping: Grouping::Identical,
-            roster_ties: false,
-        }
-    }
 }
 
 /// How a creature's row takes its initiative: by a roll (as Roll NPCs does), or by its stat
@@ -608,9 +600,9 @@ impl Participant {
         !self.present || self.health_known()
     }
 
-    /// Ready to begin: fit for combat, and someone here has a roll.
-    pub fn ready(&self) -> bool {
-        self.fit_for_combat() && (!self.present || self.initiative.is_some())
+    /// Absent participants can wait until they join the fight to set a total.
+    pub fn needs_initiative(&self) -> bool {
+        self.present && self.initiative.is_none()
     }
 }
 
@@ -765,7 +757,7 @@ impl<C> State<C> {
             let names: Vec<&str> = self
                 .participants
                 .iter()
-                .filter(|p| p.present && p.initiative.is_none())
+                .filter(|p| p.needs_initiative())
                 .map(|p| p.name.as_str())
                 .collect();
             names_need(&names, "needs initiative", "need initiative")
@@ -782,14 +774,8 @@ impl<C> State<C> {
         if !self.participants.iter().any(|p| p.present) {
             return Err("Mark at least one participant present.".into());
         }
-        if roster_ties {
-            self.order = (0..self.participants.len()).collect();
-        }
-        State::sort_initiative(self);
-        self.cursor = self
-            .order
-            .iter()
-            .position(|i| self.participants[*i].present)
+        self.sort_initiative(roster_ties);
+        self.cursor = turns::next_present(&self.order, 0, |i| self.participants[i].present)
             .ok_or("Mark at least one participant present.")?;
         self.round = 1;
         self.phase = Phase::Running;
@@ -803,12 +789,14 @@ impl<C> State<C> {
         if self.phase != Phase::Running {
             return Err("Begin combat first.".into());
         }
-        if !self.participants.iter().any(|p| p.present) {
-            return Err(NOBODY_PRESENT.into());
-        }
         let ending = self.order[self.cursor];
         let (from, round) = (self.participants[ending].initiative, self.round);
-        Self::end_turn(self, roster_ties)?;
+        ranks(&self.participants, roster_ties).advance(
+            &mut self.order,
+            &mut self.cursor,
+            &mut self.round,
+            |row| self.participants[row].present,
+        )?;
         let starting = self.order[self.cursor];
         // The turn's edges move the effects that follow them (`effect::turn`): the end of the
         // turn that ends, then the start of the next. Its reminders at a count and its rolls
@@ -861,109 +849,65 @@ impl<C> State<C> {
         ))
     }
 
-    pub fn sort_initiative(state: &mut Self) {
-        // Preserve the DM's chosen order for tied totals.
-        state
-            .order
-            .sort_by_key(|i| std::cmp::Reverse(state.participants[*i].initiative));
+    /// A stable sort keeps the DM's chosen order unless the roster breaks ties.
+    pub fn sort_initiative(&mut self, roster_ties: bool) {
+        let ranks = ranks(&self.participants, roster_ties);
+        self.order.sort_by_key(|&row| ranks.key(row));
     }
-    /// A place for someone whose initiative was set during combat. The current turn stays
-    /// current, and no one else moves relative to each other.
-    /// Whether `a` acts before `b`: by total, then by roster when the campaign breaks ties
-    /// that way. Otherwise a tie keeps the order the DM gave it.
-    pub fn goes_before(state: &Self, a: usize, b: usize, roster_ties: bool) -> bool {
-        let (x, y) = (
-            state.participants[a].initiative,
-            state.participants[b].initiative,
+
+    /// The ending actor's new place, if its total puts it out of order.
+    pub fn place_after_turn(&self, roster_ties: bool) -> Option<usize> {
+        ranks(&self.participants, roster_ties).after_turn(&self.order, self.cursor)
+    }
+
+    /// Change a total during combat. A running fight cannot clear a total.
+    pub fn correct_initiative(&mut self, row: usize, total: i64, roster_ties: bool) {
+        debug_assert_eq!(self.phase, Phase::Running);
+        ranks(&self.participants, roster_ties).correct(
+            &mut self.order,
+            &mut self.cursor,
+            row,
+            total,
         );
-        x > y || (roster_ties && x == y && a < b)
+        self.participants[row].initiative = Some(total);
+        self.participants[row].shared_roll = None;
     }
-    /// Whether the row at `at` in the order is where its total puts it, beside the rows
-    /// other than `skip`.
-    pub fn in_place(state: &Self, at: usize, roster_ties: bool, skip: Option<usize>) -> bool {
-        let index = state.order[at];
-        let others = |i: &&usize| Some(**i) != skip;
-        let after_previous = state.order[..at]
-            .iter()
-            .rfind(others)
-            .is_none_or(|previous| !Self::goes_before(state, index, *previous, roster_ties));
-        let before_next = state.order[at + 1..]
-            .iter()
-            .find(others)
-            .is_none_or(|next| !Self::goes_before(state, *next, index, roster_ties));
-        after_previous && before_next
-    }
-    /// The current row whose total changed during its turn. It keeps its place until its
-    /// turn ends, so that no one else is skipped or acts twice in this round.
-    ///
-    /// Only a total out of order says so. A tie is never out of order here: the DM can move
-    /// an arrival within a tie, and the campaign's tie rule can change while a run is open.
-    /// A row that only sits in another tie order does not wait for its turn to end.
-    pub fn moves_after_turn(state: &Self) -> Option<usize> {
-        (state.phase == Phase::Running && !Self::in_place(state, state.cursor, false, None))
-            .then(|| state.order[state.cursor])
-    }
-    /// Put a participant where its total goes, and keep the current turn on the same row.
-    /// `waiting` is the current row that waits for its turn to end, found before this
-    /// change: it is not where its total goes, so the place is found beside the others.
-    pub fn take_place_in_order(
-        state: &mut Self,
-        index: usize,
-        roster_ties: bool,
-        waiting: Option<usize>,
-    ) {
-        let current = state.order[state.cursor];
-        state.order.retain(|i| *i != index);
-        let place = state
-            .order
-            .iter()
-            .position(|i| Some(*i) != waiting && Self::goes_before(state, index, *i, roster_ties))
-            .unwrap_or(state.order.len());
-        state.order.insert(place, index);
-        if let Some(cursor) = state.order.iter().position(|i| *i == current) {
-            state.cursor = cursor;
+
+    pub fn add_participants(&mut self, added: Vec<Participant>, roster_ties: bool) {
+        let first = self.participants.len();
+        self.participants.extend(added);
+        self.order.extend(first..self.participants.len());
+        match self.phase {
+            Phase::Running => ranks(&self.participants, roster_ties).arrivals(
+                &mut self.order,
+                &mut self.cursor,
+                first,
+            ),
+            Phase::Setup => self.sort_initiative(false),
+            Phase::Ended { .. } => {}
         }
     }
-    /// Give the turn to the next present participant. A current row whose total changed in
-    /// its turn goes to its new place first: if that is still to come in this round, it acts
-    /// again there; if it has passed, it acts there next round.
-    pub fn end_turn(state: &mut Self, roster_ties: bool) -> Result<(), String> {
-        if !state.participants.iter().any(|p| p.present) {
-            return Err(NOBODY_PRESENT.into());
+
+    /// The next other participant in the displayed order. A pending change to
+    /// the actor's own total takes effect only when this turn ends.
+    pub fn next_up(&self) -> Option<usize> {
+        if self.phase != Phase::Running {
+            return None;
         }
-        // The rows still to come in this round start after the current one.
-        let mut from = state.cursor + 1;
-        let original_order = (state.round == u64::MAX).then(|| state.order.clone());
-        if let Some(moved) = Self::moves_after_turn(state) {
-            state.order.remove(state.cursor);
-            let place = state
-                .order
-                .iter()
-                .position(|i| Self::goes_before(state, moved, *i, roster_ties))
-                .unwrap_or(state.order.len());
-            state.order.insert(place, moved);
-            // A place above the rows still to come pushes them down by one. A place among
-            // them is one of them, after its turn here.
-            if place > state.cursor {
-                from = state.cursor;
-            }
-        }
-        let present = |i: &usize| state.participants[*i].present;
-        state.cursor = match state.order[from.min(state.order.len())..]
-            .iter()
-            .position(present)
-        {
-            Some(at) => from + at,
-            None => {
-                let Some(round) = state.round.checked_add(1) else {
-                    state.order = original_order.expect("order kept at the round limit");
-                    return Err("Round limit reached.".into());
-                };
-                state.round = round;
-                state.order.iter().position(present).ok_or(NOBODY_PRESENT)?
-            }
-        };
-        Ok(())
+        let next = turns::next_present(&self.order, self.cursor + 1, |i| {
+            self.participants[i].present
+        })?;
+        (next != self.cursor).then(|| self.order[next])
+    }
+}
+
+fn ranks(
+    rows: &[Participant],
+    roster_ties: bool,
+) -> turns::Ranks<impl Fn(usize) -> Option<i64> + '_> {
+    turns::Ranks {
+        total: |i: usize| rows[i].initiative,
+        roster_ties,
     }
 }
 

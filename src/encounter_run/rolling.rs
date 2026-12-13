@@ -386,9 +386,6 @@ fn parts_words(parts: &[DamagePart]) -> String {
 /// The most dice a row's menu offers to reroll. A roll of many dice lists its lowest.
 const REROLL_CHOICES: usize = 8;
 
-/// Why nothing rolls once the encounter has ended.
-const ENDED: &str = "This encounter has ended. Undo the ending to continue.";
-
 /// A save bonus from a stat block: its Save value, or else its ability modifier.
 fn save_bonus(entry: &Entry, ability: &str) -> Option<i64> {
     let ability = ability.to_lowercase();
@@ -765,7 +762,7 @@ impl Run {
         lines: impl Fn(&T) -> Vec<String>,
     ) -> Result<T, String> {
         if self.ended() {
-            return Err(ENDED.into());
+            return Err(super::ENDED.into());
         }
         let mut random = self.state.random.clone();
         let made = roll(&mut random)?;

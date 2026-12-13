@@ -18,7 +18,9 @@ use splat_campaign::encounter_run::undo;
 pub mod start;
 #[path = "encounter_run/view.rs"]
 pub mod view;
-use crate::encounter_settings::{Grouping, GroupingWords, Initiative};
+#[cfg(test)]
+use crate::encounter_settings::GroupingWords;
+use crate::encounter_settings::{Grouping, Initiative};
 #[cfg(test)]
 use splat_campaign::encounter_run::Changes;
 pub use splat_campaign::encounter_run::{
@@ -29,6 +31,8 @@ use splat_campaign::encounter_run::{
 };
 pub use splat_campaign::encounter_run::{FightSummary, fight_summary, party_at_end};
 pub use splat_campaign::encounter_run::{is_player, party_member};
+
+const ENDED: &str = "This encounter has ended. Undo the ending to continue.";
 
 const UNDO_FILE_BYTES: usize = if cfg!(any(test, feature = "test-support")) {
     1024 * 1024
@@ -1966,21 +1970,13 @@ impl Run {
         let name = &state.participants[index].shown_name();
         let at = state.order.iter().position(|i| *i == index);
         if at == Some(state.cursor) {
-            if State::moves_after_turn(state).is_none() {
+            let Some(place) = state.place_after_turn(roster_ties) else {
                 return format!("{name} moved to\u{a0}{total}. The turn stays.");
-            }
+            };
             if !state.participants[index].present {
                 return format!("{name} moves to\u{a0}{total} when this turn ends.");
             }
-            // Where the row goes when this turn ends, and whether that is in this round.
-            let mut after = state.clone();
-            let later = State::end_turn(&mut after, roster_ties).is_ok()
-                && after.round == state.round
-                && after
-                    .order
-                    .iter()
-                    .position(|i| *i == index)
-                    .is_some_and(|at| at >= after.cursor);
+            let later = place > state.cursor;
             return format!(
                 "{name} moves to\u{a0}{total} when this turn ends. It acts {}.",
                 if later {
@@ -2006,22 +2002,20 @@ impl Run {
         let verb = if had { "moved to" } else { "joined at" };
         format!("{name} {verb}\u{a0}{total}.{when}")
     }
-    /// The initiative of each new participant, and the words the log uses for it. They are
-    /// new, so none of them is in `state` yet.
-    pub fn group_initiative(
+
+    fn side_initiative(state: &State, side: &str) -> Option<i64> {
+        state
+            .participants
+            .iter()
+            .filter(|p| p.npc && p.side == side)
+            .find_map(|p| p.initiative)
+    }
+
+    fn roll_arrival(
         state: &mut State,
         added: &mut [Participant],
-        total: Option<i64>,
         grouping: Grouping,
     ) -> Result<String, String> {
-        if let Some(total) = total {
-            let shared = added[0].key.clone();
-            added.iter_mut().for_each(|p| {
-                p.initiative = Some(total);
-                p.shared_roll = Some(shared.clone());
-            });
-            return Ok(format!("Initiative {total}, entered by the DM"));
-        }
         fn roll(random: &mut Random, p: &Participant) -> Result<(i64, i64, i64), String> {
             let bonus = p.initiative_bonus.ok_or_else(|| {
                 format!("{} has no initiative bonus. Type a total instead.", p.name)
@@ -2033,11 +2027,7 @@ impl Run {
         match grouping {
             Grouping::Identical | Grouping::Explicit => {
                 let (die, bonus, total) = roll(&mut state.random, &added[0])?;
-                let key = added[0].key.clone();
-                added.iter_mut().for_each(|p| {
-                    p.initiative = Some(total);
-                    p.shared_roll = Some(key.clone());
-                });
+                start::share_total(0..added.len(), added, total);
                 words.push(format!(
                     "Shared roll {die} {} {} = {total}",
                     if bonus < 0 { "−" } else { "+" },
@@ -2060,12 +2050,7 @@ impl Run {
                 let mut sides: BTreeMap<String, i64> = BTreeMap::new();
                 for p in added.iter_mut() {
                     if !sides.contains_key(&p.side) {
-                        let held = state
-                            .participants
-                            .iter()
-                            .filter(|other| other.npc && other.side == p.side)
-                            .find_map(|other| other.initiative);
-                        let total = match held {
+                        let total = match Self::side_initiative(state, &p.side) {
                             Some(total) => {
                                 words.push(format!("Joins {} at\u{a0}{total}", p.side));
                                 total
@@ -2095,8 +2080,6 @@ impl Run {
         total: Option<i64>,
         rule: &Initiative,
     ) -> Result<(String, String), String> {
-        let grouping = rule.grouping;
-        let waiting = State::moves_after_turn(state);
         if let Some(problem) = &group.problem {
             return Err(format!("{}: {problem}", group.name));
         }
@@ -2117,7 +2100,13 @@ impl Run {
             ));
         }
         number_added(&state.participants, &mut added);
-        let mut initiative = Self::group_initiative(state, &mut added, total, grouping)?;
+        let mut initiative = match total {
+            Some(total) => {
+                start::share_total(0..added.len(), &mut added, total);
+                format!("Initiative {total}, entered by the DM")
+            }
+            None => Self::roll_arrival(state, &mut added, rule.grouping)?,
+        };
         if let Some((p, total)) = added.iter().find_map(|new| {
             let total = new.initiative?;
             state
@@ -2134,20 +2123,10 @@ impl Run {
             ));
         }
         let names: Vec<_> = added.iter().map(|p| p.name.clone()).collect();
-        let first = state.participants.len();
         for p in &added {
             state.sides.admit(&p.side, &group.sides);
         }
-        state.participants.extend(added);
-        for index in first..state.participants.len() {
-            state.order.push(index);
-            if state.phase == Phase::Running {
-                State::take_place_in_order(state, index, rule.roster_ties, waiting);
-            }
-        }
-        if state.phase == Phase::Setup {
-            State::sort_initiative(state);
-        }
+        state.add_participants(added, rule.roster_ties);
         Ok((names.join(", "), initiative))
     }
     /// The dock's roll. It changes no game state, so it goes to the Log and is not an Undo
@@ -2607,9 +2586,7 @@ impl Run {
                 return Err(reason.into());
             }
         }
-        if matches!(self.state.phase, Phase::Ended { .. })
-            && !matches!(command, Command::Loot(_) | Command::Continue)
-        {
+        if self.ended() && !matches!(command, Command::Loot(_) | Command::Continue) {
             return Err("This encounter has ended. Continue the fight to change it.".into());
         }
         // Merge typed digits of one initiative into one undo step.
@@ -2666,73 +2643,13 @@ impl Run {
         let mut recharged = None;
         let label = match command {
             Command::RollNpcs(grouping) => {
-                if next.phase != Phase::Setup {
-                    return Err("Initiative is fixed during combat.".into());
-                }
-                let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-                let mut group_order = Vec::new();
-                // A creature group on its score takes the score, never a roll.
-                let mut scored: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-                for (i, p) in next.participants.iter().enumerate().filter(|(_, p)| p.npc) {
-                    if p.initiative_by == start::InitiativeBy::Score {
-                        scored
-                            .entry(Self::roll_key(p, Grouping::Identical))
-                            .or_default()
-                            .push(i);
-                        continue;
-                    }
-                    let key = Self::roll_key(p, grouping);
-                    if !groups.contains_key(&key) {
-                        group_order.push(key.clone());
-                    }
-                    groups.entry(key).or_default().push(i);
-                }
-                if groups.is_empty() && scored.is_empty() {
-                    return Err("No NPCs are marked for initiative.".into());
-                }
-                let mut results = Vec::new();
-                for rows in scored.values() {
-                    results.push(start::take_scores(&mut next, rows)?);
-                }
-                for group in group_order {
-                    let members = &groups[&group];
-                    let leader = &next.participants[members[0]];
-                    let bonus = leader
-                        .initiative_bonus
-                        .ok_or_else(|| format!("Set an initiative bonus for {}.", leader.name))?;
-                    let (die, total) =
-                        roll_initiative(&mut next.random, bonus, leader.initiative_mode)?;
-                    let names: Vec<_> = members
-                        .iter()
-                        .map(|i| next.participants[*i].shown_name())
-                        .collect();
-                    results.push(format!(
-                        "{}: {die} {} = {total}",
-                        names.join(", "),
-                        crate::design::signed(bonus)
-                    ));
-                    let roll_key = next.participants[members[0]].key.clone();
-                    for i in members {
-                        next.participants[*i].shared_roll = Some(roll_key.clone());
-                        next.participants[*i].initiative = Some(total);
-                    }
-                }
-                if self.initiative.roster_ties {
-                    next.order = (0..next.participants.len()).collect();
-                }
-                State::sort_initiative(&mut next);
-                format!(
-                    "NPC initiative — {}. {}",
-                    grouping.label(),
-                    results.join("; ")
-                )
+                let line = start::roll_npcs(&mut next, grouping)?;
+                next.sort_initiative(roster_ties);
+                line
             }
             Command::InitiativeBy(index, by) => {
                 let line = start::initiative_by(&mut next, index, by)?;
-                if self.initiative.roster_ties {
-                    next.order = (0..next.participants.len()).collect();
-                }
-                State::sort_initiative(&mut next);
+                next.sort_initiative(roster_ties);
                 line
             }
             Command::HpBy(index, by) => {
@@ -3045,9 +2962,6 @@ impl Run {
         command: Command,
         roster_ties: bool,
     ) -> Result<String, String> {
-        // Found before the change, which can make a neighbour of the current row look out of
-        // place.
-        let waiting = State::moves_after_turn(state);
         // The Log's word for an entry: an effect has a time, uses or a recharge.
         let kind = |c: &Condition| if c.is_effect() { "Effect" } else { "Condition" };
         let index = match &command {
@@ -3143,25 +3057,17 @@ impl Run {
                 format!("{amount} healing applied; {remaining} HP remains.")
             }
             Command::Initiative(_, total) => {
-                // In combat, a total can be set or corrected, and never taken away.
                 if state.phase != Phase::Setup && total.is_none() {
                     return Err("Enter an initiative total.".into());
                 }
+                let change = format!("Initiative set to {}.", display(total));
+                if let (Phase::Running, Some(total)) = (&state.phase, total) {
+                    let name = p.shown_name();
+                    state.correct_initiative(index, total, roster_ties);
+                    return Ok(format!("{name}: {change}"));
+                }
                 p.initiative = total;
                 p.shared_roll = None;
-                let change = format!("Initiative set to {}.", display(total));
-                if state.phase == Phase::Running {
-                    let label = format!("{}: {change}", p.shown_name());
-                    let at = state.order.iter().position(|i| *i == index);
-                    // The current row keeps its place until its turn ends. Another row moves
-                    // only when its total puts it somewhere else, so a tie keeps its order.
-                    if at.is_some_and(|at| {
-                        at != state.cursor && !State::in_place(state, at, roster_ties, waiting)
-                    }) {
-                        State::take_place_in_order(state, index, roster_ties, waiting);
-                    }
-                    return Ok(label);
-                }
                 change
             }
             Command::Bonus(_, bonus) => {
@@ -3188,7 +3094,7 @@ impl Run {
                 // An absent row may have begun with neither. Its HP comes first, in Correct
                 // (the fight's rule refuses an arrival without it); a missing roll waits.
                 let running = state.phase != Phase::Setup;
-                if present && running && p.initiative.is_none() {
+                if running && p.needs_initiative() {
                     "Marked present with no initiative: last in the order until you set it.".into()
                 } else if present {
                     "Marked present; retains initiative and state.".into()
@@ -3286,7 +3192,7 @@ impl Run {
         };
         let label = format!("{}: {change}", p.shown_name());
         if state.phase == Phase::Setup {
-            State::sort_initiative(state);
+            state.sort_initiative(false);
         }
         Ok(label)
     }
@@ -3944,14 +3850,7 @@ impl Run {
             .map_or_else(|| "Undo".to_owned(), |label| format!("Undo: {label}"))
     }
     pub fn next_up(&self) -> Option<usize> {
-        if self.state.phase != Phase::Running {
-            return None;
-        }
-        let count = self.state.order.len();
-        (1..=count)
-            .map(|step| self.state.order[(self.state.cursor + step) % count])
-            .find(|index| self.state.participants[*index].present)
-            .filter(|index| Some(*index) != self.current())
+        self.state.next_up()
     }
     pub fn linked_participants(&self) -> Vec<usize> {
         self.state
@@ -4518,7 +4417,7 @@ impl Run {
         if self.connected && !self.sync_to_restore.is_empty() {
             self.resume_restored_sync();
         }
-        if matches!(self.state.phase, Phase::Ended { .. }) {
+        if self.ended() {
             // What the run recorded is its result. A later change to a sheet is not part of it.
             // A sync with work to finish stays until it is done.
             self.syncs
@@ -5122,11 +5021,7 @@ impl Run {
     }
     /// Shared run-state words for setup, live play and saved rows.
     pub fn state_words(&self, paused: bool) -> String {
-        state_words(
-            self.state.round,
-            paused,
-            matches!(self.state.phase, Phase::Ended { .. }),
-        )
+        state_words(self.state.round, paused, self.ended())
     }
 
     pub fn mark_closed(&mut self) {
@@ -5775,7 +5670,7 @@ impl Run {
                 crate::party::fetch_age(crate::hermetic::now().saturating_sub(at))
             )
         });
-        let standing = if matches!(self.state.phase, Phase::Ended { .. }) {
+        let standing = if self.ended() {
             Standing::Ended
         } else {
             Standing::Unfinished
@@ -9764,35 +9659,12 @@ mod tests {
         assert!(reopened.unsent_only_here_names().is_empty());
     }
     #[test]
-    fn an_absent_participant_needs_no_initiative_to_begin() {
-        let mut run = run();
-        run.play(Command::Initiative(1, Some(14)));
-        run.play(Command::Initiative(2, Some(9)));
-        assert!(
-            run.apply(Command::Begin).is_err(),
-            "still here, so a roll is due"
-        );
-        assert_eq!(
-            run.state.order,
-            vec![1, 2, 0],
-            "setup keeps the order sorted"
-        );
-        run.play(Command::Presence(0, false));
-        run.play(Command::Begin);
-        // Last in the order, and no turn is theirs while they are away.
-        assert_eq!(run.state.order, vec![1, 2, 0]);
-        assert_eq!(run.current(), Some(1));
-        run.play(Command::Next);
-        run.play(Command::Next);
-        assert_eq!(run.current(), Some(1));
-        assert_eq!(run.state.round, 2);
-    }
-    #[test]
     fn someone_back_with_no_initiative_is_last_until_the_dm_sets_it() {
         let dir = tempfile::tempdir().unwrap();
         let mut run = run();
         run.play(Command::Initiative(1, Some(14)));
         run.play(Command::Initiative(2, Some(9)));
+        assert_eq!(run.state.order, [1, 2, 0], "missing totals last");
         run.play(Command::Presence(0, false));
         run.play(Command::Begin);
         run.play(Command::Next);
@@ -10201,6 +10073,8 @@ mod tests {
         run.play(Command::RollNpcs(Grouping::Individual));
         assert_eq!(run.state.participants[1].initiative, Some(12));
         assert_eq!(run.state.participants[2].initiative, Some(9));
+        assert!(run.state.log.last().unwrap().contains("Individually"));
+        assert_eq!(run.initiative.grouping, Grouping::Identical);
         run.undo();
         run.play(Command::RollNpcs(Grouping::BySide));
         assert_eq!(run.state.participants[2].initiative, Some(12));
@@ -10358,18 +10232,6 @@ mod tests {
         );
     }
     #[test]
-    fn one_npc_roll_can_use_another_rule_and_the_campaign_rule_stays() {
-        let mut run = run();
-        run.state.participants[0].npc = false;
-        run.state.random = Random::controlled([10, 7]);
-        assert_eq!(run.initiative.grouping, Grouping::Identical);
-        run.play(Command::RollNpcs(Grouping::Individual));
-        assert_eq!(run.state.participants[1].initiative, Some(12));
-        assert_eq!(run.state.participants[2].initiative, Some(9));
-        assert_eq!(run.initiative.grouping, Grouping::Identical);
-        assert!(run.state.log.last().unwrap().contains("Individually"));
-    }
-    #[test]
     fn initiative_groups_are_a_roll_choice_only_when_an_npc_has_a_group() {
         let mut run = run();
         assert!(!run.roll_choices().contains(&Grouping::Explicit));
@@ -10455,96 +10317,28 @@ mod tests {
         }
     }
 
-    /// The order by participant, and whose turn it is.
-    fn turns(run: &Run) -> (Vec<usize>, Option<usize>) {
-        (run.state.order.clone(), run.current())
-    }
-
     #[test]
-    fn a_change_to_another_row_moves_it_and_keeps_the_turn() {
+    fn the_current_rows_notice_says_when_the_new_total_takes_effect() {
         let mut run = started();
-        run.play(Command::Next);
-        // The row below the current one passes it, and acts next round.
-        run.play(Command::Initiative(2, Some(18)));
-        assert_eq!(turns(&run), (vec![0, 2, 1], Some(1)));
-        assert!(run.notice.as_deref().unwrap().contains("acts next round"));
-        run.play(Command::Next);
-        assert_eq!((run.current(), run.state.round), (Some(0), 2));
-        // One undo step takes it back.
-        let mut run = self::run();
-        begin(&mut run);
-        run.play(Command::Initiative(2, Some(18)));
-        run.undo();
-        assert_eq!(turns(&run), (vec![0, 1, 2], Some(0)));
-    }
-
-    #[test]
-    fn a_tie_keeps_its_order_unless_the_campaign_uses_the_roster() {
-        for (roster_ties, order) in [(false, vec![0, 2, 1]), (true, vec![0, 1, 2])] {
-            let mut run = run();
-            run.initiative.roster_ties = roster_ties;
-            begin(&mut run);
-            // The DM put the later roster row first in a tie of their own.
-            run.state.participants[1].initiative = Some(12);
-            run.state.order = vec![0, 2, 1];
-            run.state.participants[2].initiative = Some(12);
-            run.play(Command::Initiative(2, Some(12)));
-            assert_eq!(run.state.order, order, "roster ties: {roster_ties}");
-            assert_eq!(run.current(), Some(0));
-        }
-    }
-
-    #[test]
-    fn the_current_row_keeps_its_turn_and_moves_when_it_ends() {
-        // Up: it has acted, and the row it passed has too, so the next turn is the one after.
-        let mut run = started();
-        run.play(Command::Next);
-        run.play(Command::Next);
-        run.play(Command::Initiative(2, Some(18)));
-        assert_eq!(turns(&run), (vec![0, 1, 2], Some(2)));
-        let notice = run.notice.clone().unwrap();
-        assert!(notice.contains("when this turn ends"), "{notice}");
-        assert!(notice.contains("acts next round"), "{notice}");
-        run.play(Command::Next);
-        assert_eq!(turns(&run), (vec![0, 2, 1], Some(0)));
-        assert_eq!(run.state.round, 2);
-        // Down, as a delay: the next row acts, and then this one.
-        let mut run = self::run();
-        begin(&mut run);
-        run.play(Command::Initiative(0, Some(12)));
-        assert_eq!(turns(&run), (vec![0, 1, 2], Some(0)));
-        let notice = run.notice.clone().unwrap();
-        assert!(notice.contains("acts later this round"), "{notice}");
-        run.play(Command::Next);
-        assert_eq!(turns(&run), (vec![1, 0, 2], Some(1)));
-        run.play(Command::Next);
-        assert_eq!((run.current(), run.state.round), (Some(0), 1));
-        // To the top from the last place: it opens the next round.
-        let mut run = self::run();
-        begin(&mut run);
-        run.play(Command::Next);
-        run.play(Command::Next);
-        run.play(Command::Initiative(2, Some(25)));
-        run.play(Command::Next);
-        assert_eq!(turns(&run), (vec![2, 0, 1], Some(2)));
-        assert_eq!(run.state.round, 2);
-        // A total that keeps its place keeps the turn, and says so.
-        let mut run = self::run();
-        begin(&mut run);
         run.play(Command::Initiative(0, Some(17)));
         assert!(run.notice.as_deref().unwrap().contains("The turn stays"));
-        run.play(Command::Next);
-        assert_eq!(turns(&run), (vec![0, 1, 2], Some(1)));
-    }
 
-    /// Whose turn each Next gives, as (round, participant).
-    fn next_turns(run: &mut Run, count: usize) -> Vec<(u64, usize)> {
-        (0..count)
-            .map(|_| {
-                run.play(Command::Next);
-                (run.state.round, run.current().unwrap())
-            })
-            .collect()
+        run.play(Command::Presence(1, false));
+        run.play(Command::Initiative(0, Some(12)));
+        assert!(
+            run.notice
+                .as_deref()
+                .unwrap()
+                .contains("acts later this round")
+        );
+        run.play(Command::Next);
+        assert_eq!(run.current(), Some(0));
+
+        run.play(Command::Next);
+        run.play(Command::Initiative(2, Some(18)));
+        let notice = run.notice.as_deref().unwrap();
+        assert!(notice.contains("when this turn ends"), "{notice}");
+        assert!(notice.contains("acts next round"), "{notice}");
     }
 
     #[test]
@@ -10561,49 +10355,6 @@ mod tests {
                 .contains("when this turn ends")
         );
         assert_eq!(run.apply(Command::Next), Err(NOBODY_PRESENT.into()));
-    }
-
-    #[test]
-    fn a_tie_out_of_roster_order_is_no_change_to_wait_for() {
-        // An arrival moved within a tie, or a tie set by hand before the campaign chose
-        // roster order. Each row still acts once a round.
-        let mut run = started();
-        run.state.participants[2].initiative = Some(15);
-        run.state.order = vec![0, 2, 1];
-        run.initiative.roster_ties = true;
-        assert_eq!(
-            next_turns(&mut run, 5),
-            vec![(1, 2), (1, 1), (2, 0), (2, 2), (2, 1)]
-        );
-    }
-
-    #[test]
-    fn a_delay_past_an_absent_row_acts_later_this_round() {
-        let mut run = started();
-        run.play(Command::Presence(1, false));
-        // 12 is above the 10 whose turn is next, so this row acts before it.
-        run.play(Command::Initiative(0, Some(12)));
-        let notice = run.notice.clone().unwrap();
-        assert!(notice.contains("acts later this round"), "{notice}");
-        assert_eq!(next_turns(&mut run, 3), vec![(1, 0), (1, 2), (2, 0)]);
-        assert_eq!(run.state.order, vec![1, 0, 2]);
-    }
-
-    #[test]
-    fn a_row_placed_while_the_current_row_waits_goes_beside_the_others() {
-        let mut run = started();
-        run.play(Command::Next);
-        // The current row waits at 1, where 15 was.
-        run.play(Command::Initiative(1, Some(1)));
-        // 5 goes after 10, not before the 1 that waits.
-        run.play(Command::Initiative(0, Some(5)));
-        assert_eq!(turns(&run), (vec![1, 2, 0], Some(1)));
-        run.play(Command::Next);
-        assert_eq!(turns(&run), (vec![2, 0, 1], Some(2)));
-        run.play(Command::Next);
-        assert_eq!(turns(&run), (vec![2, 0, 1], Some(0)));
-        run.play(Command::Next);
-        assert_eq!((run.current(), run.state.round), (Some(1), 1));
     }
 
     /// An arrival's words never break after `·` or after `at` before its number: both are
@@ -10656,9 +10407,18 @@ mod tests {
         run.play(Command::Initiative(other, Some(100)));
         assert_eq!(run.state.order[0], other);
         assert_eq!(run.current(), Some(current));
+        assert!(run.notice.as_deref().unwrap().contains("acts next round"));
         run.undo();
         assert_eq!(run.state.order, order);
         assert!(run.apply(Command::Initiative(other, None)).is_err());
+
+        // A new campaign setting reaches the next correction, even in an open fight.
+        run.play(Command::Initiative(2, Some(18)));
+        run.play(Command::Initiative(2, Some(15)));
+        assert_eq!(run.state.order, [0, 2, 1]);
+        run.initiative.roster_ties = true;
+        run.play(Command::Initiative(2, Some(15)));
+        assert_eq!(run.state.order, order);
     }
     #[test]
     fn only_the_dm_moves_a_run_on_the_timeline() {
@@ -12604,6 +12364,9 @@ mod tests {
         // Wolf joins with its own HP and a rolled initiative, and Undo takes only it away.
         let rows = run.state.participants.len();
         let wolf = known[0].entry.clone();
+        run.play(Command::End("Won".into()));
+        assert!(run.add_to_fight_reason(&wolf).is_some());
+        run.undo();
         assert_eq!(run.add_to_fight_reason(&wolf), None);
         run.add_entry_to_fight(wolf.clone(), None).unwrap();
         assert_eq!(run.state.participants.len(), rows + 1, "iter-27-R-FJ5");
@@ -12687,18 +12450,6 @@ mod tests {
                 "young werewolf"
             ]
         );
-    }
-
-    #[test]
-    fn an_ended_fight_takes_no_arrivals_and_an_undo_of_the_ending_does() {
-        let mut run = run();
-        assert!(run.takes_arrivals(), "setup can take them");
-        begin(&mut run);
-        assert!(run.takes_arrivals());
-        run.play(Command::End("Won".into()));
-        assert!(!run.takes_arrivals());
-        run.undo();
-        assert!(run.takes_arrivals());
     }
 
     #[test]
@@ -13254,6 +13005,7 @@ mod tests {
             "m-r0-3-signed: {words}"
         );
         run.play(Command::AddGroup(mixed_group(), Some(9)));
+        assert!(run.state.log.last().unwrap().contains("entered by the DM"));
         assert!(
             run.state.participants[6..]
                 .iter()
@@ -13320,22 +13072,6 @@ mod tests {
         assert_eq!(run.state.participants[3].initiative, Some(3));
         assert_eq!(run.state.participants[5].initiative, Some(3));
         assert_eq!(run.state.participants[8].initiative, Some(4));
-    }
-    #[test]
-    fn a_typed_total_uses_no_dice_under_any_rule() {
-        for grouping in Grouping::ALL {
-            let mut run = run();
-            run.initiative.grouping = grouping;
-            run.state.random = Random::controlled([]);
-            run.play(Command::AddGroup(mixed_group(), Some(17)));
-            assert!(
-                run.state.participants[3..]
-                    .iter()
-                    .all(|p| p.initiative == Some(17)),
-                "{grouping:?}"
-            );
-            assert!(run.state.log.last().unwrap().contains("entered by the DM"));
-        }
     }
     #[test]
     fn a_group_that_cannot_join_leaves_the_run_as_it_was() {

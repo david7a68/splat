@@ -782,7 +782,7 @@ fn parts(
             Act::None,
         ));
     }
-    if p.present && p.initiative.is_none() {
+    if p.needs_initiative() {
         parts.push(Part {
             underline: true,
             ..part("No initiative".into(), c.accent, Act::Initiative)
