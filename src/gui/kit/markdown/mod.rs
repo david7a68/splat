@@ -33,7 +33,7 @@ pub(crate) use previews::{Preview, PreviewContent, Previews, Visual};
 mod rows;
 #[cfg(test)]
 pub(crate) use parse::PREPARES;
-pub(crate) use parse::heading_type;
+pub(crate) use parse::{heading_type, relative_note};
 #[cfg(test)]
 pub(crate) use placed::{
     CHECK_EVERY_ROW, FOUND, LAST_PLACED, PlacedReport, ROWS_MEASURED, ROWS_SUMMED, TINTED, VISITED,
@@ -3759,8 +3759,7 @@ impl Draw {
         #[cfg(test)]
         let stop_row = self.stop_row(at);
         let (presses, prepared) = (self.presses.clone(), self.kept.clone());
-        let editable =
-            presses.is_some() && matches!(target, LinkTarget::Note(_) | LinkTarget::Url(_));
+        let editable = presses.is_some() && target.editable();
         let words = words.clone();
         Rc::new(move |lines: &[Bounds<Pixels>]| {
             // The card opens from the link's whole box (every line of a wrapped link), so it
@@ -4447,11 +4446,10 @@ fn follow(
     // bold name, its words.
     match (target, to, &handlers.on_note, &handlers.on_named) {
         (LinkTarget::Note(words), to, Some(on_note), _) => {
-            // No link index to find it in: a link that goes nowhere known.
-            let nothing = Destination::Nothing {
-                words: words.clone(),
-            };
-            on_note(to.unwrap_or(&nothing), window, cx);
+            match to {
+                Some(to) => on_note(to, window, cx),
+                None => on_note(&Destination::from_note(None, words, from.file), window, cx),
+            }
             window.refresh();
             return;
         }
@@ -4472,7 +4470,7 @@ fn follow(
             LinkTarget::Note(note) => Some(format!("{}{note}", crate::markdown_view::NOTE_LINK)),
             LinkTarget::Url(url) => Some(url.clone()),
             LinkTarget::Lookup(words) => Some(words.clone()),
-            LinkTarget::Roll(_) | LinkTarget::Missing(_) => None,
+            LinkTarget::Relative(_) | LinkTarget::Roll(_) | LinkTarget::Missing(_) => None,
         };
         if let Some(destination) = destination {
             on_link(&destination, window, cx);
@@ -4481,6 +4479,11 @@ fn follow(
     }
     match target {
         LinkTarget::Missing(_) => return,
+        LinkTarget::Relative(path) => {
+            if let Some(ctx) = ctx {
+                crate::markdown_view::send_relative_link(ctx, path.clone(), from.file.cloned());
+            }
+        }
         LinkTarget::Url(url) => {
             cx.open_url(url);
             return;
@@ -4565,7 +4568,10 @@ fn hint(target: &LinkTarget) -> Option<String> {
     match target {
         LinkTarget::Url(url) => Some(url.clone()),
         LinkTarget::Roll(link) => Some(crate::rolls::hint(link)),
-        LinkTarget::Missing(_) | LinkTarget::Note(_) | LinkTarget::Lookup(_) => None,
+        LinkTarget::Missing(_)
+        | LinkTarget::Note(_)
+        | LinkTarget::Relative(_)
+        | LinkTarget::Lookup(_) => None,
     }
 }
 
@@ -4586,7 +4592,10 @@ fn destination(
             Some(index()?.note_link(words, from))
         }
         LinkTarget::Lookup(words) => Some(index()?.bold_name(words)),
-        LinkTarget::Missing(_) | LinkTarget::Url(_) | LinkTarget::Roll(_) => None,
+        LinkTarget::Missing(_)
+        | LinkTarget::Relative(_)
+        | LinkTarget::Url(_)
+        | LinkTarget::Roll(_) => None,
     }
 }
 

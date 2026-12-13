@@ -1514,6 +1514,13 @@ pub enum WikiLink {
     Link { destination: String, words: String },
 }
 
+impl WikiLink {
+    /// Read the same target before and after the campaign index arrives.
+    pub fn target(raw: &str) -> String {
+        raw.trim_end_matches('\\').trim().replace(['<', '>'], "")
+    }
+}
+
 /// Add `position` to a list of positions that are added in order, once: compares with the last
 /// one only, so a name that many notes share costs one compare per note, never a walk.
 fn push_once(positions: &mut Vec<usize>, position: usize) {
@@ -1534,6 +1541,22 @@ pub enum RelativeLink {
     Missing(String, String),
     /// No note at that path: the path is read as a name, as a `[[link]]` is.
     Name(String, String),
+}
+
+impl RelativeLink {
+    /// The note and heading to follow, or the path to mark as missing. An
+    /// explicit sibling that does not exist must never become a name search.
+    pub fn target(self, index: &ContentIndex) -> Result<String, String> {
+        match self {
+            Self::Note(at, section) => {
+                let path = index.items[at].entry.path.as_str();
+                let path = path.strip_suffix(".md").unwrap_or(path);
+                Ok(format!("{path}{section}"))
+            }
+            Self::Missing(path, section) => Err(format!("{path}{section}")),
+            Self::Name(path, section) => Ok(format!("{path}{section}")),
+        }
+    }
 }
 
 impl ContentIndex {
@@ -3399,7 +3422,7 @@ impl ContentIndex {
                 found => WikiLink::Words(world::image_words(&found, target, str::to_owned)),
             };
         }
-        let target = target.replace(['<', '>'], "");
+        let target = WikiLink::target(target);
         let resolved = self.resolve_link(&target, from);
         let prefix = if matches!(resolved, Go::Missing(_)) {
             MISSING_LINK
@@ -4249,6 +4272,23 @@ pub enum Host {
     Arranged,
 }
 
+enum WaitingFor {
+    Id(Uuid),
+    Search,
+    Link(card::PendingLink, LinkVisit),
+}
+
+/// Back from a sibling Lookup tab belongs to the entry this press opened.
+/// When the press precedes the first read, the same visit gets its id later.
+#[derive(Clone, Default)]
+pub struct LinkVisit(Arc<std::sync::OnceLock<Uuid>>);
+
+impl LinkVisit {
+    pub fn id(&self) -> Option<Uuid> {
+        self.0.get().copied()
+    }
+}
+
 #[derive(Default)]
 pub struct Lookup {
     /// The side panel is open: the DM opened Lookup beside the page. While Lookup is drawn in a
@@ -4285,7 +4325,7 @@ pub struct Lookup {
     trail: Trail<Shown>,
     /// What is on screen is the best match of the words being typed (`show_typed`).
     typed_shown: bool,
-    waiting_for: Option<Uuid>,
+    waiting_for: Option<WaitingFor>,
     focus_search: SearchFocus,
     results_open: bool,
     /// `Show all` lists every match in place. New words return to five.
@@ -4545,18 +4585,14 @@ impl Lookup {
                             self.current = identity.and_then(|id| index.position(id));
                             // A link's choice names places in the old index.
                             self.reader.drop_choice();
-                            // A read started before New or Save may finish just as the
-                            // new read is queued. Only the latter can open the new file.
-                            if !matches!(self.next, Changed::Everything)
-                                && let Some(id) = self.waiting_for.take()
-                            {
-                                self.current = index.position(id);
-                                self.generated_shown = false;
-                                self.transition(Transition::View);
-                            }
                             self.index = Some(Arc::new(index));
                             self.matches = None;
                             self.error = None;
+                            // A read started before New or Save may finish just as the
+                            // new read is queued. Only the latter can open the new file.
+                            if !matches!(self.next, Changed::Everything) {
+                                self.finish_waiting();
+                            }
                         }
                         Err(error) => self.error = Some(error),
                     }
@@ -4628,6 +4664,17 @@ impl Lookup {
     pub fn current_id(&self) -> Option<Uuid> {
         let index = self.index.as_ref()?;
         Some(index.items.get(self.current?)?.entry.id)
+    }
+
+    pub fn link_visit(&self) -> LinkVisit {
+        if let Some(WaitingFor::Link(_, visit)) = &self.waiting_for {
+            return visit.clone();
+        }
+        let visit = LinkVisit::default();
+        if let Some(id) = self.current_id() {
+            let _ = visit.0.set(id);
+        }
+        visit
     }
 
     /// Is the panel open with old words, or none? The shell then passes them in.
@@ -4715,6 +4762,7 @@ impl Lookup {
     }
 
     pub fn toggle(&mut self) {
+        self.cancel_pending_navigation();
         self.written_stale = true;
         self.open = !self.open;
         // Lookup opens on what it showed last, also on Trackers, whose keys are its own.
@@ -4764,6 +4812,7 @@ impl Lookup {
     /// Lookup's one transition out of a view or a campaign: it ends what the old one held for
     /// the card (`HeldNpc`): its Undos for another view, a Discard's Undo of another campaign.
     fn transition(&mut self, to: Transition) {
+        self.cancel_pending_navigation();
         self.tracker_focus = None;
         match to {
             Transition::View => self.held.card_closed(),
@@ -4794,6 +4843,7 @@ impl Lookup {
     }
 
     pub fn close(&mut self) {
+        self.cancel_pending_navigation();
         self.open = false;
     }
 
@@ -4890,28 +4940,73 @@ impl Lookup {
 
     /// Open one entry from a link somewhere else in the app.
     pub fn open_note_link(&mut self, target: &str, from: Option<&NoteFile>, ctx: &StateContext) {
-        if let Some(index) = &self.index {
-            let to = index.note_link(target, from);
-            self.open_destination(&to);
-        }
+        let to = card::Destination::from_note(self.index.as_deref(), target, from);
+        self.open_destination(&to);
         ctx.request_repaint();
+    }
+
+    fn cancel_pending_navigation(&mut self) {
+        if matches!(
+            self.waiting_for,
+            Some(WaitingFor::Link(..) | WaitingFor::Search)
+        ) {
+            self.waiting_for = None;
+        }
+    }
+
+    fn finish_waiting(&mut self) {
+        match self.waiting_for.take() {
+            Some(WaitingFor::Id(id)) => {
+                self.current = self.index.as_ref().and_then(|index| index.position(id));
+                self.generated_shown = false;
+                self.transition(Transition::View);
+            }
+            Some(WaitingFor::Search) if self.drawn() => self.show_query_matches(),
+            Some(WaitingFor::Link(link, visit)) if self.drawn() => {
+                self.follow_pending(&link, visit);
+            }
+            _ => {}
+        }
+    }
+
+    fn follow_pending(&mut self, link: &card::PendingLink, visit: LinkVisit) {
+        if let Some(index) = &self.index {
+            let to = link.resolve(index);
+            if let card::Destination::Nothing { words } = &to {
+                // Show suggestions without opening a loose match or moving
+                // the keyboard away from the note.
+                self.show_query_without_opening(words);
+                self.results_open = true;
+            } else if self.open_destination(&to)
+                && let Some(id) = to.object()
+            {
+                let _ = visit.0.set(id);
+            }
+        } else {
+            self.show();
+            self.leave_trackers();
+            self.query.clear();
+            self.results_open = false;
+            self.waiting_for = Some(WaitingFor::Link(link.clone(), visit));
+        }
     }
 
     /// Open where a link goes (`card::Destination`, the value its card shows): its object, the
     /// choice between several, or a Timeline event. Whether it went anywhere.
     pub fn open_destination(&mut self, to: &card::Destination) -> bool {
-        let Some(index) = self.index.clone() else {
-            return false;
-        };
         match to {
+            card::Destination::Pending(link) => self.follow_pending(link, LinkVisit::default()),
             card::Destination::Object { id, path, heading } => {
-                let Some(at) = index.place(*id, path) else {
+                let Some(at) = self.index.as_ref().and_then(|index| index.place(*id, path)) else {
                     return false;
                 };
                 self.reader.show_heading(heading.clone());
                 self.open_position(at);
             }
             card::Destination::Several { ids, words } => {
+                let Some(index) = &self.index else {
+                    return false;
+                };
                 let positions: Vec<usize> =
                     ids.iter().filter_map(|&id| index.position(id)).collect();
                 self.show();
@@ -4966,7 +5061,7 @@ impl Lookup {
         self.query.clear();
         match self.index.as_ref().and_then(|index| index.position(id)) {
             Some(position) => self.navigate(position),
-            None => self.waiting_for = Some(id),
+            None => self.waiting_for = Some(WaitingFor::Id(id)),
         }
     }
 
@@ -4979,7 +5074,7 @@ impl Lookup {
             .and_then(|index| index.position(id).map(|at| &index.items[at]))
         {
             let name = item.entry.name.clone();
-            self.name_entry_on_screen(&name);
+            self.show_query_without_opening(&name);
             self.results_open = false;
         }
     }
@@ -5011,7 +5106,7 @@ impl Lookup {
                     .as_ref()
                     .map_or(Changed::Everything, |index| index.changed_note(id));
                 self.files_written(changed);
-                self.waiting_for = Some(id);
+                self.waiting_for = Some(WaitingFor::Id(id));
             }
         }
     }
@@ -5140,6 +5235,7 @@ impl Lookup {
 
     /// Show `landing` in the reader, with no step on the trail.
     fn land(&mut self, landing: Landing) {
+        self.cancel_pending_navigation();
         // Back or another explicit choice wins over a pending search.
         if let Some(job) = &mut self.query.pending {
             job.open_best = false;
@@ -6815,7 +6911,11 @@ mod tests {
         let mut campaigns = Campaigns::at(settings.path().join("settings.json"));
         campaigns.open_for_test(&campaign);
         let ctx = StateContext::new();
-        let mut lookup = Lookup::default();
+        let loading = || Lookup {
+            campaign: Some(campaign.clone()),
+            ..Lookup::default()
+        };
+        let mut lookup = loading();
         let settle = |lookup: &mut Lookup| {
             lookup.poll(&ctx, &campaigns);
             while lookup.wait_for_load() {
@@ -6823,7 +6923,68 @@ mod tests {
             }
             assert_eq!(lookup.next, Changed::Nothing, "nothing is left to take in");
         };
+        // Hold the first read until after the link press. Only the latest
+        // request should open, and a search or closing the panel cancels it.
+        let link = card::Destination::of_link(None, "Place 1");
+        assert_eq!(
+            card::Destination::of_link(None, "Timeline#^dawn|the oath"),
+            card::Destination::Timeline("dawn".into()),
+            "an event does not wait for the index"
+        );
+        assert!(
+            lookup.open_destination(&link),
+            "a link can open before the first read"
+        );
+        assert!(lookup.drawn());
+        let superseded = lookup.link_visit();
+        lookup.open_note_link("Place 2", None, &ctx);
+        let visit = lookup.link_visit();
         settle(&mut lookup);
+        assert_eq!(
+            lookup.current_id(),
+            Some(ids[2]),
+            "open the last requested link"
+        );
+        assert_eq!(visit.id(), Some(ids[2]), "Back follows the resolved link");
+        assert_eq!(superseded.id(), None);
+        let mut sibling = loading();
+        crate::markdown_view::send_relative_link(
+            &ctx,
+            "./Place%204.md".into(),
+            Some(NoteFile::new(ids[0], &path(0))),
+        );
+        sibling.open_destination(&crate::markdown_view::take_destination(&ctx).unwrap());
+        settle(&mut sibling);
+        assert_eq!(
+            sibling.current_id(),
+            Some(ids[4]),
+            "resolve a sibling after loading"
+        );
+        let mut missing = loading();
+        missing.open_note_link("Place", None, &ctx);
+        settle(&mut missing);
+        assert_eq!(
+            missing.take_focus_search(),
+            SearchFocus::Keep,
+            "keep typing in the note"
+        );
+        assert_eq!(missing.current_id(), None, "never open a loose match");
+        assert_eq!(missing.query(), "Place");
+        for close in [false, true] {
+            let mut other = loading();
+            other.open_destination(&link);
+            if close {
+                other.close();
+            } else {
+                other.set_query("Place 3");
+            }
+            settle(&mut other);
+            assert_ne!(other.current_id(), Some(ids[1]), "cancel the pending link");
+            assert_eq!(other.drawn(), !close);
+            if !close {
+                assert_eq!(other.current_id(), Some(ids[3]), "show the new search");
+            }
+        }
         // The read in flight has finished reading, and its result is held until the test lets
         // it land: a write after this is certain to be newer than what the read holds.
         let hold = |lookup: &mut Lookup| {

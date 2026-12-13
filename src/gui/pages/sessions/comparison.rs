@@ -227,11 +227,7 @@ pub(super) fn render(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyEl
             kit::secondary_text("Nothing written yet.").into_any_element()
         }
         Some(text) => {
-            // Lookup indexes a plain note by its path, independent of session_id.
-            let file = root.app.campaigns.active_campaign().map(|campaign| {
-                let path = crate::world::indexed_path(&campaign.path, &note.path);
-                crate::lookup::NoteFile::new(crate::world::note_id(&path), &path)
-            });
+            let file = super::note::document(&root.app.campaigns, &note.path);
             kit::markdown::Markdown::new(
                 ElementId::Name(format!("comparison-{}", note.id).into()),
                 text,

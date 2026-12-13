@@ -69,6 +69,7 @@ impl Lookup {
     /// The field's Clear: the reader empties too. A held NPC is not the search's: it stays held,
     /// and only Save, Discard or a new Generate ends it.
     pub fn clear_search(&mut self) {
+        self.cancel_pending_navigation();
         // The entry or found note it takes off the screen goes on Back's trail, as a search's
         // match would leave it, so Back and the recent entries keep it.
         if let Some(here @ (super::Shown::Entry(_) | super::Shown::Written(..))) = self.shown() {
@@ -476,7 +477,7 @@ impl Lookup {
                 self.query.clear();
                 self.results_open = false;
                 self.refresh();
-                self.waiting_for = Some(id);
+                self.waiting_for = Some(super::WaitingFor::Id(id));
             }
             Err(error) => self.create_error = Some(error),
         }

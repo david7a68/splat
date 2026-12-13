@@ -144,7 +144,7 @@ pub(crate) fn field(
     .handle(&handle)
     .name("Notes on this event")
     .rows(rows)
-    .on_note_link(crate::gui::pages::sessions::note::follow_link(cx))
+    .on_note_link(crate::gui::pages::sessions::note::follow_link(None, cx))
     .on_edit(move |edit, base, _, cx| {
         change(&on_edit, owner, cx, |body| {
             Some(kit::EditAnswer {

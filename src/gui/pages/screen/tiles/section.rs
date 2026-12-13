@@ -1194,13 +1194,15 @@ fn editing(
     let edits = room.key.clone();
     let presentation = super::super::tabs::presentation(root, &room.key).expect("selected editor");
     let steps = presentation.clone();
-    // A world note's draft is of the file the index holds for its id: its links resolve from it.
+    // Resolve relative links from the same file as the full editor.
     let note_file = match draft {
         NoteDraft::World { id, .. } => root.app.lookup.index().and_then(|index| {
             let at = index.position(id)?;
             Some(crate::lookup::NoteFile::of(&index.items[at].entry))
         }),
-        NoteDraft::Session(_) => None,
+        NoteDraft::Session(id) => root.app.sessions.gv_note_of(id).and_then(|note| {
+            crate::gui::pages::sessions::note::document(&root.app.campaigns, &note.path)
+        }),
     };
     let from = note_file.clone();
     let origin = room.key.clone();
@@ -1217,6 +1219,7 @@ fn editing(
         ),
     )
     .handle(&handle)
+    .document(note_file.clone())
     .name(heading.clone())
     .scroll_in(&scroll)
     .on_note_link(super::super::tile::on(
@@ -1260,8 +1263,7 @@ fn editing(
             .ok()
             .flatten()
     });
-    // This session's note: its rolls are the session's, so the next session's note starts with
-    // none (its links resolve from no note).
+    // The next session starts with its own rolls.
     if let NoteDraft::Session(session) = draft {
         editor = editor.rolls_of(session);
     }
@@ -1281,7 +1283,6 @@ fn editing(
     }
     if let (NoteDraft::World { .. }, Some(name)) = (draft, name) {
         editor = editor
-            .document(note_file)
             .entry(name)
             .managed(crate::world::texts::managed_block);
     }

@@ -1482,7 +1482,11 @@ callout titles, session previews and plan lines for Carry over. In written spaci
 lines and use one muted mark, as for an HTML comment. An active formatted paragraph hides
 inline comments. Use source to edit them.
 
-A note link (`[[Name]]`) opens Lookup. Resolve relative Markdown links such as
+A note link (`[[Name]]`) opens Lookup. If the campaign is still loading, open the exact
+match when it is ready. If there is no match, show suggestions. Keep the keyboard in the
+editor. A new search or closing Lookup cancels the request. Timeline links open immediately.
+Keep the source file for heading links and for relative paths while the campaign loads.
+Resolve relative Markdown links such as
 `[door](../Places/Gate%20House.md#Door)` from the folder that holds the link.
 A path starting with `./` or `../` names only that location. A path outside the campaign
 is missing. For any other path with no match there, try the campaign root and then the name.

@@ -592,7 +592,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                 Line::Heading(j) => choose(root, &acted, *j, window, cx),
                 Line::Link(name) => {
                     let index = root.app.lookup.index();
-                    root.app.sessions.gv_open_link(index.as_deref(), name);
+                    root.app.sessions.gv_open_link(index.as_deref(), name, None);
                     cx.notify();
                 }
             }

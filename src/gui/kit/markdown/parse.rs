@@ -981,7 +981,7 @@ fn figures_block(
 enum Wiki {
     /// Literal syntax outside a note with no index, or across a line break.
     Plain,
-    /// The note's own label, before the index can resolve the destination.
+    /// The note's own label, before the index can resolve an embed.
     Label,
     /// A link whose own words are drawn.
     Link,
@@ -1059,8 +1059,17 @@ impl<'a, 'i> ReaderEvents<'a, 'i> {
         match resolved {
             None if single_line && (self.source.written() || self.source == Source::Note) => {
                 // The parser already gives the label and its exact source bytes.
-                // Find must never see an extra match while Lookup loads.
-                self.wiki = Some((range, Wiki::Label));
+                // Keep the link usable while Lookup reads the campaign.
+                if embed {
+                    self.wiki = Some((range, Wiki::Label));
+                } else {
+                    let target = crate::lookup::WikiLink::target(target);
+                    self.start_link(
+                        &range,
+                        format!("{}{target}", crate::markdown_view::NOTE_LINK),
+                    );
+                    self.wiki = Some((range, Wiki::Link));
+                }
             }
             None => {
                 let words = if pothole {
@@ -1080,15 +1089,7 @@ impl<'a, 'i> ReaderEvents<'a, 'i> {
                 self.wiki = Some((range, Wiki::Words));
             }
             Some(crate::lookup::WikiLink::Link { destination, words }) => {
-                self.queued.push_back((
-                    Event::Start(Tag::Link {
-                        link_type: pulldown_cmark::LinkType::Inline,
-                        dest_url: CowStr::from(destination),
-                        title: CowStr::Borrowed(""),
-                        id: CowStr::Borrowed(""),
-                    }),
-                    range.clone(),
-                ));
+                self.start_link(&range, destination);
                 if pothole {
                     self.wiki = Some((range, Wiki::Link));
                 } else {
@@ -1104,6 +1105,18 @@ impl<'a, 'i> ReaderEvents<'a, 'i> {
                 }
             }
         }
+    }
+
+    fn start_link(&mut self, range: &Range<usize>, destination: String) {
+        self.queued.push_back((
+            Event::Start(Tag::Link {
+                link_type: pulldown_cmark::LinkType::Inline,
+                dest_url: CowStr::from(destination),
+                title: CowStr::Borrowed(""),
+                id: CowStr::Borrowed(""),
+            }),
+            range.clone(),
+        ));
     }
 }
 
@@ -1413,25 +1426,17 @@ impl<'a, I: Iterator<Item = (Event<'a>, Range<usize>)>> Iterator for Uncommented
 /// path that names no note there is then read from the campaign's root, and then as a name, as
 /// a `[[link]]` is. None for a link with a scheme (`https:`, `splat-note:`), one to a place in
 /// the same note (`#Door`), and one to a file that is not a note (`map.png`).
-fn relative_note(
+pub(crate) fn relative_note(
     destination: &str,
     index: &crate::lookup::ContentIndex,
     from: Option<&crate::lookup::NoteFile>,
 ) -> Option<String> {
-    use crate::lookup::RelativeLink;
-    Some(match index.relative_link(destination, from)? {
-        RelativeLink::Note(at, section) => {
-            let found = index.items[at].entry.path.as_str();
-            let found = found.strip_suffix(".md").unwrap_or(found);
-            format!("{}{found}{section}", crate::markdown_view::NOTE_LINK)
-        }
-        RelativeLink::Missing(shown, section) => {
-            format!("{}{shown}{section}", crate::lookup::MISSING_LINK)
-        }
-        RelativeLink::Name(path, section) => {
-            format!("{}{path}{section}", crate::markdown_view::NOTE_LINK)
-        }
-    })
+    Some(
+        match index.relative_link(destination, from)?.target(index) {
+            Ok(note) => format!("{}{note}", crate::markdown_view::NOTE_LINK),
+            Err(missing) => format!("{}{missing}", crate::lookup::MISSING_LINK),
+        },
+    )
 }
 
 /// Where an Obsidian block id (` ^id` at the end of a paragraph or a list item) starts in drawn
@@ -2059,7 +2064,16 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                         .map(|control| (words.text.len(), LinkTarget::Missing(name), control));
                     continue;
                 }
-                if let Some(destination) = LinkTarget::from_destination(&dest_url) {
+                let destination = LinkTarget::from_destination(&dest_url).or_else(|| {
+                    if inputs.index.is_none()
+                        && (inputs.source.written() || inputs.source == Source::Note)
+                    {
+                        LinkTarget::relative(&dest_url)
+                    } else {
+                        None
+                    }
+                });
+                if let Some(destination) = destination {
                     link = blocks
                         .control(range.clone())
                         .map(|control| (words.text.len(), destination, control));
@@ -3733,6 +3747,26 @@ mod tests {
         }
         // Without an index, as a reader before its index loads: no bold word resolves.
         let plain = |source: &str| read(source, Mode::Reader);
+        for source in [Source::Note, Source::Written, Source::Visual] {
+            let waiting = prepare("Visit [[Verori|the rookery]].", &Inputs::reader(source));
+            assert_eq!(
+                links_of(&waiting.blocks),
+                [("the rookery".into(), LinkTarget::Note("Verori".into()))],
+                "a written link can be followed while the campaign loads"
+            );
+            let sibling = prepare(
+                "Visit [the ford](./Ferry%20Landing.md).",
+                &Inputs::reader(source),
+            );
+            assert_eq!(
+                links_of(&sibling.blocks),
+                [(
+                    "the ford".into(),
+                    LinkTarget::Relative("./Ferry%20Landing.md".into())
+                )],
+                "keep the relative link active during startup"
+            );
+        }
         let c = colors();
         for (source, words) in [
             ("**Oren** speaks.", "Oren"),

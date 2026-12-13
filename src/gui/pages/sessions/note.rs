@@ -457,6 +457,18 @@ pub(super) fn panel_editor(
     (editor, handle.map(NoteText))
 }
 
+/// Lookup indexes a session note by its file path, independent of session_id.
+pub(crate) fn document(
+    campaigns: &crate::campaigns::Campaigns,
+    file: &std::path::Path,
+) -> Option<crate::lookup::NoteFile> {
+    let path = crate::world::indexed_path(&campaigns.active_campaign()?.path, file);
+    Some(crate::lookup::NoteFile::new(
+        crate::world::note_id(&path),
+        &path,
+    ))
+}
+
 /// The note's editor and its handle, or a message and none when the note cannot be opened.
 fn drawn_editor(
     root: &mut SplatRoot,
@@ -554,6 +566,9 @@ fn drawn_editor(
         let note = root.app.sessions.gv_note_of(session)?;
         Some(std::rc::Rc::<std::path::Path>::from(note.path.as_path()))
     });
+    let from = file
+        .as_deref()
+        .and_then(|file| document(&root.app.campaigns, file));
     let revision = now.revision;
     let editor = kit::NoteEditor::new(
         id,
@@ -564,7 +579,8 @@ fn drawn_editor(
     .name("Note text")
     .typed_here(typed_here)
     .fill()
-    .on_note_link(follow_link(cx))
+    .document(from.clone())
+    .on_note_link(follow_link(from, cx))
     .on_edit(move |edit, base, _, cx| {
         on_edit
             .update(cx, |root, cx| edited(root, &edits, edit, base, cx))
@@ -650,11 +666,14 @@ fn drawn_editor(
 /// routing for the editor's drawn blocks and source, so they cannot differ. Every
 /// other link keeps the Reader's own (a web link opens the browser).
 pub(crate) fn follow_link(
+    from: Option<crate::lookup::NoteFile>,
     cx: &mut Context<SplatRoot>,
 ) -> impl Fn(&str, &mut Window, &mut App) + 'static {
-    kit::on_edit(cx, |root, target: &str| {
+    kit::on_edit(cx, move |root, target: &str| {
         let index = root.app.lookup.index();
-        root.app.sessions.gv_open_link(index.as_deref(), target);
+        root.app
+            .sessions
+            .gv_open_link(index.as_deref(), target, from.as_ref());
     })
 }
 

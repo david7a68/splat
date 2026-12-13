@@ -685,7 +685,6 @@ impl Note {
 
     /// Style the open words in their Markdown context.
     fn restyle(&mut self, text: SharedString, cx: &mut Context<NoteState>) {
-        use crate::gui::kit::markdown::LinkTarget;
         let (source, start) = self.model.style_source();
         let mut style = crate::gui::kit::markdown_source::style_from(source, start);
         // Cache only links the input can follow. The accent colour also
@@ -693,13 +692,9 @@ impl Note {
         self.links.clear();
         if source.contains(['[', '<']) {
             self.links.extend(
-                crate::gui::kit::markdown_source::links(source)
-                    .into_iter()
-                    .filter(|(range, target)| {
-                        range.start >= start
-                            && matches!(target, LinkTarget::Note(_) | LinkTarget::Url(_))
-                    })
-                    .map(|(range, _)| range.start - start..range.end - start),
+                crate::gui::kit::markdown_source::link_ranges(source)
+                    .filter(|range| range.start >= start)
+                    .map(|range| range.start - start..range.end - start),
             );
         }
         if let Some(map) = self.model.projection() {

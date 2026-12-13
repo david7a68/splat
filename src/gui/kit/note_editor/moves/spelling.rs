@@ -7,7 +7,7 @@ use crate::gui::{
     kit::{
         self,
         markdown::{KeyReader, LinkTarget},
-        markdown_source::{self, ToggleEmphasis, ToggleStrong},
+        markdown_source::{ToggleEmphasis, ToggleStrong},
         menu,
         spelling::{self, Mark, Marks},
     },
@@ -170,8 +170,7 @@ impl NoteState {
             let (_, label) = model.link_around(at..at)?;
             Some(Link {
                 label,
-                target: markdown_source::link_at(model.source(), at)
-                    .filter(|t| matches!(t, LinkTarget::Note(_) | LinkTarget::Url(_))),
+                target: self.source_link(at, cx).filter(LinkTarget::editable),
             })
         });
         if selection.is_none() && link.is_none() && mark.is_none() {

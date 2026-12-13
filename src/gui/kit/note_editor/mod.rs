@@ -476,14 +476,13 @@ impl RenderOnce for NoteEditor {
             // Ctrl+click resolves the link against the whole note (a reference defined in
             // another block, or above the Notes panel's window).
             let whole = state.clone();
-            let whole: field::LinkAt = Rc::new(move |at, cx| whole.read(cx).link_at(at));
+            let whole: field::LinkAt = Rc::new(move |at, cx| whole.read(cx).link_at(at, cx));
             let (again, linked, link_whole) = (state.clone(), input.clone(), whole.clone());
             let area = area.capture_any_mouse_down(move |event, window, cx| {
                 // A Ctrl+press on a link is held as the link's: within the click's allowance
                 // its release follows the link (`field::link_press`, the link handler's own
                 // test).
-                let link =
-                    field::link_press(&linked, Some(&link_whole), event, window, cx).is_some();
+                let link = field::link_press(&linked, &link_whole, event, window, cx).is_some();
                 // Taken: the default is prevented, which the text area's own press (and so its
                 // own drag) and the focus transfer of the elements under it respect; Ctrl+click
                 // on a link in the source still sees the press (`follow_links_in`).
@@ -493,7 +492,7 @@ impl RenderOnce for NoteEditor {
                     claim_press(window, cx);
                 }
             });
-            field::follow_links_in(area, &input, &press, self.links.clone(), Some(whole))
+            field::follow_links_in(area, &input, &press, self.links.clone(), whole)
                 .into_any_element()
         });
         let empty = words.is_empty() && seat.is_none();
@@ -678,7 +677,9 @@ impl RenderOnce for NoteEditor {
                 },
             )
             .child(column)
-            .children(state.read(cx).link_hints(cx))
+            .when(menu.is_none(), |area| {
+                area.children(state.read(cx).link_hints(cx))
+            })
             .children(after)
             .children(menu)
             .child(watch);

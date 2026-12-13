@@ -1205,8 +1205,21 @@ impl NoteState {
     }
 
     /// Resolve the displayed character against the whole note, including link definitions.
-    pub(super) fn link_at(&self, byte: usize) -> Option<super::super::markdown::LinkTarget> {
-        super::super::markdown_source::link_at(self.note.read().source(), self.source_byte(byte)?)
+    pub(super) fn link_at(
+        &self,
+        byte: usize,
+        cx: &App,
+    ) -> Option<super::super::markdown::LinkTarget> {
+        self.source_link(self.source_byte(byte)?, cx)
+    }
+
+    fn source_link(&self, at: usize, cx: &App) -> Option<super::super::markdown::LinkTarget> {
+        super::super::markdown_source::link_at(
+            self.note.read().source(),
+            at,
+            self.links.from.as_ref(),
+            cx,
+        )
     }
 
     /// After a paint: the caret's line comes into view. No move of the model happens here
@@ -2404,11 +2417,10 @@ impl NoteState {
     /// Ctrl+Enter: with the caret inside a link's source, follow it (as Ctrl+click does); else
     /// nothing, and no line is added. The link resolves against the whole note.
     fn follow_link_at_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let target = self.dm(window, cx, |model, _, _| {
-            let head = model.selection()?.head.get();
-            super::super::markdown_source::link_at(model.source(), head)
+        let at = self.dm(window, cx, |model, _, _| {
+            model.selection().map(|s| s.head.get())
         });
-        if let Some(target) = target {
+        if let Some(target) = at.and_then(|at| self.source_link(at, cx)) {
             let links = self.links.clone();
             field::follow_link(target, &links, window, cx);
         }

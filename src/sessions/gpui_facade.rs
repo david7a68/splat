@@ -1848,10 +1848,16 @@ impl Sessions {
         self.wants_lookup_id = Some(id);
     }
 
-    /// The note, templates and plan route links through the same rule
-    /// (`Destination::of_link`, then `gv_open_destination`).
-    pub fn gv_open_link(&mut self, index: Option<&crate::lookup::ContentIndex>, target: &str) {
-        self.gv_open_destination(&crate::lookup::card::Destination::of_link(index, target));
+    /// The editor supplies its file. Plans and templates have no enclosing note.
+    pub fn gv_open_link(
+        &mut self,
+        index: Option<&crate::lookup::ContentIndex>,
+        target: &str,
+        from: Option<&crate::lookup::NoteFile>,
+    ) {
+        self.gv_open_destination(&crate::lookup::card::Destination::from_note(
+            index, target, from,
+        ));
     }
 
     /// A note link pressed in an embed, by where it goes (`Destination`), as the reader of its

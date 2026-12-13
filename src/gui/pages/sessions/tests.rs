@@ -671,6 +671,60 @@ fn read_draws_obsidian_constructs() {
             Some("Ferry Landing.md"),
             "the From link opens the embedded note"
         );
+        // From Sessions/, only the parent path names the existing file.
+        // A missing explicit sibling must not fall back to the campaign root.
+        shell.click("Close Lookup");
+        let relative =
+            "See [the guards](../Ferry%20Landing.md#Guards) or [the dock](./Ferry%20Landing.md).";
+        set_note(&mut shell, relative);
+        let focus = |shell: &mut Shell, at| {
+            shell.in_window(|window, cx| {
+                editor.set_caret(at, window, cx);
+                editor.focus(window, cx);
+            });
+        };
+        let guards = relative.find("guards").unwrap() + 2;
+        focus(&mut shell, guards);
+        shell.press("ctrl-enter");
+        assert!(shell.lookup_open(), "Ctrl+Enter follows the relative link");
+        assert_eq!(shell.lookup_entry_name().as_deref(), Some("Ferry Landing"));
+        shell.click("Close Lookup");
+        focus(&mut shell, guards);
+        shell.press("shift-f10");
+        shell.click("Follow link");
+        assert!(shell.lookup_open(), "the menu follows the same link");
+        shell.click("Close Lookup");
+        focus(&mut shell, guards);
+        shell.press("ctrl-e");
+        let point = shell.inspect(|cx| editor.bounds_at(guards, cx).unwrap().center());
+        shell.click_at_with(
+            point,
+            gpui::Modifiers {
+                control: true,
+                ..Default::default()
+            },
+        );
+        assert!(shell.lookup_open(), "Ctrl+click follows the link in Source");
+        shell.click("Close Lookup");
+        focus(&mut shell, relative.find("dock").unwrap() + 2);
+        shell.press("ctrl-enter");
+        assert!(!shell.lookup_open(), "no fallback for a missing sibling");
+        assert_eq!(note_words(&mut shell), relative);
+
+        let own = "See [[#What happened]].\n\n## What happened\n\nWe crossed the river.";
+        set_note(&mut shell, own);
+        shell.press("ctrl-s");
+        let path = crate::world::indexed_path(&folder, &session_file(&mut shell));
+        let id = crate::world::note_id(&path);
+        shell.reload_index(Some(id));
+        for _ in 0..2 {
+            focus(&mut shell, own.find("happened").unwrap());
+            shell.press("ctrl-e ctrl-enter");
+            assert!(shell.lookup_open(), "follow a heading in this session");
+            assert_eq!(shell.read_app(|app| app.lookup.current_id()), Some(id));
+            shell.click("Close Lookup");
+        }
+        assert_eq!(note_words(&mut shell), own);
     }
 }
 

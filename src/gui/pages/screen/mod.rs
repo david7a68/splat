@@ -99,7 +99,7 @@ pub struct State {
     pin_selection: Option<(PinOrigin, String)>,
     drag: Option<placement::Drag>,
     grid_search: Option<grid_search::GridSearch>,
-    lookup_return: Option<(TabKey, Option<uuid::Uuid>)>,
+    lookup_return: Option<(TabKey, crate::lookup::LinkVisit)>,
     pub(crate) loaded: Option<Loaded>,
     /// Each grid dot's keyboard focus, in the grids' order.
     pub(crate) dots: Vec<FocusHandle>,
@@ -672,7 +672,7 @@ pub(crate) fn can_return(root: &SplatRoot) -> bool {
                     root.app.screen.screen().is_ok_and(|screen| {
                         &screen.grids()[root.app.screen_kept.shown(id, screen)].id == key.grid()
                     })
-                }) && root.app.lookup.current_id() == *at
+                }) && root.app.lookup.current_id() == at.id()
                     && root.app.screen.tab(key).is_some()
                     && current_tab(root, key.tile_key()).is_some_and(|tab| {
                         root.app
@@ -712,7 +712,7 @@ pub(super) fn lookup_for_link(
         root.app.notes_give_way();
     }
     if switched {
-        root.pages.screen.lookup_return = Some((from.clone(), root.app.lookup.current_id()));
+        root.pages.screen.lookup_return = Some((from.clone(), root.app.lookup.link_visit()));
         root.app.lookup.take_keyboard();
     }
 }

@@ -916,7 +916,8 @@ impl RenderOnce for TextEditor {
             frame = frame.h_full();
         }
         if let Some(links) = self.links.clone() {
-            frame = follow_links_in(frame, &input, &state.read(cx).press, links, None);
+            let whole = field_link_at(&input, links.from.clone());
+            frame = follow_links_in(frame, &input, &state.read(cx).press, links, whole);
         }
         frame = tab_keys(
             frame,
@@ -1044,7 +1045,7 @@ pub(super) fn follow_links_in(
     input: &Entity<TextareaState>,
     press: &Entity<LinkPress>,
     links: Links,
-    whole: Option<LinkAt>,
+    whole: LinkAt,
 ) -> Div {
     let (down, up) = (press.clone(), press.clone());
     let down_input = input.clone();
@@ -1052,7 +1053,7 @@ pub(super) fn follow_links_in(
         .relative()
         .child(press_watch(press.clone()))
         .on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
-            let link = link_press(&down_input, whole.as_ref(), event, window, cx);
+            let link = link_press(&down_input, &whole, event, window, cx);
             down.update(cx, |press, _| {
                 press.0 = link.map(|target| (event.position, target));
             });
@@ -1072,7 +1073,7 @@ pub(super) fn follow_links_in(
 /// add a caret, or a block selection): they never follow a link.
 pub(super) fn link_press(
     input: &Entity<TextareaState>,
-    whole: Option<&LinkAt>,
+    whole: &LinkAt,
     event: &gpui::MouseDownEvent,
     window: &mut Window,
     cx: &mut App,
@@ -1119,19 +1120,24 @@ fn press_watch(state: Entity<LinkPress>) -> impl IntoElement {
 /// Resolve a displayed byte in the enclosing note.
 pub(super) type LinkAt = Rc<dyn Fn(usize, &App) -> Option<super::markdown::LinkTarget>>;
 
+/// In a plain field the input already holds the whole document.
+fn field_link_at(input: &Entity<TextareaState>, from: Option<crate::lookup::NoteFile>) -> LinkAt {
+    let input = input.clone();
+    Rc::new(move |byte, cx| {
+        super::markdown_source::link_at(&input.read(cx).value(), byte, from.as_ref(), cx)
+    })
+}
+
 /// The link whose characters are under the pointer at `position`, if any.
 fn link_at_point(
     input: &Entity<TextareaState>,
-    whole: Option<&LinkAt>,
+    whole: &LinkAt,
     position: gpui::Point<gpui::Pixels>,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<super::markdown::LinkTarget> {
     let byte = character_at_point(input, position, window, cx)?;
-    match whole {
-        Some(whole) => whole(byte, cx),
-        None => super::markdown_source::link_at(&input.read(cx).value(), byte),
-    }
+    whole(byte, cx)
 }
 
 /// The displayed byte under the pointer, for Ctrl+click and a link's context menu.
@@ -1173,6 +1179,12 @@ pub(super) fn follow_link(
     use super::markdown::LinkTarget;
     match target {
         LinkTarget::Url(url) => cx.open_url(&url),
+        LinkTarget::Relative(path) => {
+            if let Some(host) = cx.try_global::<super::markdown::Host>() {
+                crate::markdown_view::send_relative_link(&host.0, path, links.from.clone());
+                window.refresh();
+            }
+        }
         LinkTarget::Note(note) => {
             let ctx = cx
                 .try_global::<super::markdown::Host>()
@@ -1797,7 +1809,8 @@ mod tests {
         let input = editor.handle.input();
         assert!(
             shell.update(move |_, window, cx| {
-                super::link_at_point(&input, None, first, window, cx).is_some()
+                let whole = super::field_link_at(&input, None);
+                super::link_at_point(&input, &whole, first, window, cx).is_some()
             }),
             "the first letter after the indent still links"
         );

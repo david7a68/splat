@@ -11593,6 +11593,15 @@ fn note_link_and_selection_menus() {
             "{:?}",
             shell.texts()
         );
+        right(&mut shell, home);
+        hover(&mut shell, home);
+        shell.expect_unclipped("Edit label");
+        shell.expect_unclipped("Follow link");
+        assert!(
+            !shell.shows_text("Click to edit. Ctrl+click or Ctrl+Enter to open."),
+            "the link hint must not cover the context menu"
+        );
+        shell.press("escape");
         shell.click_at(home);
         assert!(!shell.lookup_open());
         let caret = pair.note_selection(&mut shell);

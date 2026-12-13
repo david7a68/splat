@@ -42,7 +42,10 @@ pub(super) fn notes(
     .name(label)
     .document(field.file.clone())
     .file(std::path::Path::new(field.file.path()))
-    .on_note_link(crate::gui::pages::sessions::note::follow_link(cx))
+    .on_note_link(crate::gui::pages::sessions::note::follow_link(
+        Some(field.file.clone()),
+        cx,
+    ))
     .on_edit(move |edit, base, _, cx| {
         on_edit
             .update(cx, |root, cx| {
