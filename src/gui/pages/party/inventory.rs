@@ -674,7 +674,6 @@ fn confirm_count(
         }
     }));
     kit::h_flex()
-        .bg(colors().selected)
         .px(S)
         .py(XS)
         .gap(S)
