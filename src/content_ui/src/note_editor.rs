@@ -1022,6 +1022,8 @@ impl std::fmt::Debug for Part {
 pub struct NoteModel {
     source: String,
     presentation: display::Presentation,
+    /// In Source, show literal Markdown in the surrounding rows as well as in the input.
+    whole_source: bool,
     /// A formatting key at a caret belongs to this view until its next input or move.
     pending_style: display::PendingStyle,
     segments: Vec<Segment>,
@@ -1073,6 +1075,7 @@ impl NoteModel {
         Self {
             source,
             presentation: display::Presentation::default(),
+            whole_source: false,
             pending_style: display::PendingStyle::default(),
             segments,
             tasks,
@@ -1579,7 +1582,7 @@ impl NoteModel {
         let previous = self.seat();
         let gap = self.gap().map(|line| NoteByte(line.at));
         self.mode = self.mode.next(to, &self.segments, window, gap);
-        if let Some(table) = table {
+        if let Some(table) = table.filter(|_| !self.is_whole_source()) {
             self.fit_cell(table);
         }
         if self.seat() != previous {
@@ -2142,9 +2145,12 @@ impl NoteModel {
                 kept.push(range.clone());
             }
         }
-        let literal = self.seat().filter(|_| self.is_source());
-        let kept_links =
-            projection::adjust_matches(&self.source, &mut kept, &with, literal.map(Seat::range));
+        let literal = if self.is_whole_source() {
+            Some(0..self.source.len())
+        } else {
+            self.seat().filter(|_| self.is_source()).map(Seat::range)
+        };
+        let kept_links = projection::adjust_matches(&self.source, &mut kept, &with, literal);
         let mut safe = Vec::with_capacity(kept.len());
         let block = |r: &Range<usize>| owner(&self.segments, r.start);
         for group in kept.chunk_by(|a, b| block(a) == block(b)) {
@@ -2377,7 +2383,7 @@ impl NoteModel {
     }
 
     /// The selection from `anchor` to `head` (`head` the caret); when its range reaches past
-    /// `seat`, grown so that it holds both marks of a pair or neither
+    /// `seat` in a formatted row, grown so that it holds both marks of a pair or neither
     /// (`markdown_keys::select_drawn`).
     fn select_drawn(
         &self,
@@ -2385,6 +2391,9 @@ impl NoteModel {
         head: NoteByte,
         seat: Option<Range<usize>>,
     ) -> Selection {
+        if self.is_whole_source() {
+            return Selection { anchor, head };
+        }
         let (anchor, head) = (anchor.0, head.0);
         let mut range = anchor.min(head)..anchor.max(head);
         if let Some(seat) = seat {

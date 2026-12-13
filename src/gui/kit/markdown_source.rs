@@ -17,7 +17,7 @@ use gpui::{HighlightStyle, StrikethroughStyle, px};
 use gpui_component::input::{self as library, TextDecoration, TextareaState};
 use pulldown_cmark::{Event, LinkType, Tag};
 use splat_content::content::source_events;
-use splat_content_ui::markdown_source::{Role, source_looks};
+use splat_content_ui::markdown_source::{Look, Role, source_looks};
 use splat_content_ui::note_editor::history::Replacement;
 use splat_content_ui::note_editor::markdown_keys::{MarkdownKey, markdown_key};
 use std::ops::Range;
@@ -83,9 +83,49 @@ pub(crate) fn style(text: &str) -> SourceStyle {
     style_from(text, 0)
 }
 
+/// Shared by the text input and the surrounding rows in a source view.
+pub(super) fn decoration(look: Look) -> (Option<Type>, HighlightStyle) {
+    let c = colors();
+    let face = match look.role {
+        Role::Prose => None,
+        Role::Strong | Role::StrongItalic | Role::MinorHeading => Some(Type::ProseStrong),
+        Role::Italic => Some(Type::ProseItalic),
+        Role::InlineCode | Role::CodeBlock => Some(Type::Mono),
+        Role::Title => Some(Type::Title),
+        Role::Section => Some(Type::Section),
+    };
+    let color = if look.markup || look.folded {
+        Some(c.faint)
+    } else if look.link {
+        Some(c.accent)
+    } else {
+        None
+    };
+    let style = HighlightStyle {
+        color,
+        font_family: (face == Some(Type::Mono)).then(|| Type::Mono.family_name()),
+        font_weight: face.map(|face| face.weight()),
+        font_style: matches!(look.role, Role::Italic | Role::StrongItalic)
+            .then(|| Type::ProseItalic.style()),
+        background_color: (look.role == Role::InlineCode && !look.markup).then_some(c.hover),
+        strikethrough: (look.struck && !look.markup).then(|| StrikethroughStyle {
+            thickness: px(1.0),
+            color: Some(c.text),
+        }),
+        ..HighlightStyle::default()
+    };
+    (face, style)
+}
+
+pub(super) fn skip_spelling(look: Look) -> bool {
+    look.markup
+        || look.folded
+        || look.destination
+        || matches!(look.role, Role::InlineCode | Role::CodeBlock)
+}
+
 /// Parse the enclosing Markdown, then give the text area only the styles from `start` on.
 pub(crate) fn style_from(text: &str, start: usize) -> SourceStyle {
-    let c = colors();
     let (runs, rules) = source_looks(text);
     let shown = runs.iter().filter(|(range, _)| range.end > start);
     let prose = if text.len() > start && shown.clone().all(|(_, look)| look.role == Role::Italic) {
@@ -95,45 +135,12 @@ pub(crate) fn style_from(text: &str, start: usize) -> SourceStyle {
     };
     let skip_spelling = shown
         .clone()
-        .filter(|(_, look)| {
-            look.markup
-                || look.folded
-                || look.destination
-                || matches!(look.role, Role::InlineCode | Role::CodeBlock)
-        })
+        .filter(|(_, look)| skip_spelling(*look))
         .map(|(range, _)| range.start.saturating_sub(start)..range.end - start)
         .collect();
     let decorations = shown
         .filter_map(|(range, look)| {
-            let face = match look.role {
-                Role::Prose => None,
-                Role::Strong | Role::StrongItalic | Role::MinorHeading => Some(Type::ProseStrong),
-                Role::Italic => Some(Type::ProseItalic),
-                Role::InlineCode | Role::CodeBlock => Some(Type::Mono),
-                Role::Title => Some(Type::Title),
-                Role::Section => Some(Type::Section),
-            };
-            let color = if look.markup || look.folded {
-                Some(c.faint)
-            } else if look.link {
-                Some(c.accent)
-            } else {
-                None
-            };
-            let style = HighlightStyle {
-                color,
-                font_family: (face == Some(Type::Mono)).then(|| Type::Mono.family_name()),
-                font_weight: face.map(|face| face.weight()),
-                font_style: matches!(look.role, Role::Italic | Role::StrongItalic)
-                    .then(|| Type::ProseItalic.style()),
-                background_color: (look.role == Role::InlineCode && !look.markup)
-                    .then_some(c.hover),
-                strikethrough: (look.struck && !look.markup).then(|| StrikethroughStyle {
-                    thickness: px(1.0),
-                    color: Some(c.text),
-                }),
-                ..HighlightStyle::default()
-            };
+            let (_, style) = decoration(*look);
             (style != HighlightStyle::default()).then(|| {
                 TextDecoration::new(range.start.saturating_sub(start)..range.end - start, style)
             })

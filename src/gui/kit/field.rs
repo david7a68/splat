@@ -1415,6 +1415,11 @@ pub fn typing(window: &Window) -> bool {
 /// are one with or without the keyboard: focus moves nothing on the page, and nothing under a
 /// held pointer moves when a press gives it the keyboard.
 pub(super) fn frame(focused: bool, height: gpui::Pixels) -> Div {
+    input_frame(focused, height, false)
+}
+
+/// A large writing surface can mark focus along its bottom edge.
+pub(super) fn input_frame(focused: bool, height: gpui::Pixels, underline: bool) -> Div {
     let c = colors();
     #[cfg(test)]
     let probe = focused.then(super::focus::probe_focused);
@@ -1441,8 +1446,10 @@ pub(super) fn frame(focused: bool, height: gpui::Pixels) -> Div {
                     .bottom(-HAIRLINE_WIDTH)
                     .left(-HAIRLINE_WIDTH)
                     .right(-HAIRLINE_WIDTH)
-                    .rounded(RADIUS_CONTROL)
-                    .border(FOCUS_WIDTH)
+                    .when(underline, |edge| edge.bottom_0().border_b(HAIRLINE_WIDTH))
+                    .when(!underline, |edge| {
+                        edge.rounded(RADIUS_CONTROL).border(FOCUS_WIDTH)
+                    })
                     .border_color(c.focus),
             )
         })
