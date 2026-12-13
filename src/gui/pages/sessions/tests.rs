@@ -721,8 +721,12 @@ fn session_conflict_layout() {
                 let change = shell
                     .text_bounds(|words| words.contains("boatman"))
                     .unwrap();
+                // The sentence wraps in the minimum-width panel. The text probe
+                // can report just its first visible line at the scroll edge.
+                let two_lines = crate::gui::theme::Type::Prose.line_px() * 2.0;
                 assert!(
-                    change.bottom() <= comparison.bottom(),
+                    change.bottom() <= comparison.bottom()
+                        && change.top() + two_lines <= comparison.bottom(),
                     "the first difference fits above the local draft: {change:?} in {comparison:?}"
                 );
                 let editor = shell.expect_unclipped("Note text");
@@ -8408,6 +8412,12 @@ fn find_in_the_note() {
         painted(&mut shell, "Replaced 3. 1 read only."),
         "{:?}",
         shell.texts()
+    );
+    shell.press("ctrl-alt-enter");
+    assert_eq!(
+        note_words(&mut shell),
+        host("sunrise"),
+        "a second Replace all must not enter the table link's destination"
     );
     shell.press("escape ctrl-z");
     assert_eq!(note_words(&mut shell), dawn, "one Undo restores both parts");

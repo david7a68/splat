@@ -2140,6 +2140,15 @@ impl NoteModel {
             before,
             after: Selection::of(caret..caret, false),
         });
+        // Replace can move from prose into a table, or move the table itself.
+        // Keep the destination cell formatted so the next Find sees its label
+        // and cannot turn a hidden link destination into another match.
+        if !self.is_source()
+            && self.active_cell().is_none()
+            && let Some(table) = self.table_at(caret)
+        {
+            self.go_in(ModeMove::Settle, Some(&table));
+        }
         let edit = Edit::Exact(Exact::Replace {
             range: span,
             text,
