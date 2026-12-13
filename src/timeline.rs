@@ -3870,6 +3870,8 @@ mod tests {
             event(LongRest, "2 hours"),
             event(Encounter, ""),
             event(Day, ""),
+            event(Travel, "1 day"),
+            event(Day, ""),
         ];
         assert_eq!(
             event_times(&events),
@@ -3877,13 +3879,15 @@ mod tests {
                 vec![
                     None,
                     Some(0),
+                    Some(0),
                     Some(60),
                     Some(540),
                     Some(660),
-                    Some(660),
-                    Some(DAY)
+                    Some(DAY),
+                    Some(DAY),
+                    Some(3 * DAY)
                 ],
-                Some(DAY)
+                Some(3 * DAY)
             )
         );
         assert_eq!(clock_words(1500), "Day 2, 01:00");
