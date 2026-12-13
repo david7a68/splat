@@ -23,11 +23,7 @@ pub(super) fn render(
     if let Some(run) = root.app.encounters.run_mut() {
         run.refresh_roster_faults();
         if std::mem::take(&mut run.focus_first_missing) && !run.lookup_open {
-            run.focus_field = run
-                .state
-                .participants
-                .iter()
-                .position(|p| p.initiative.is_none() && p.present);
+            run.focus_field = run.first_missing_initiative();
         }
     }
     let side = super::side_width(Side::Setup, room, window_width, cx);
@@ -291,11 +287,7 @@ fn rows(run: &Run, wide: bool, cx: &mut Context<SplatRoot>) -> impl IntoElement 
     // Each row's place in the order, worked out once for the list (`None` until every present
     // row has an initiative): a row never scans the roster, so a frame grows with the roster,
     // not with its square.
-    let everyone_set = run
-        .state
-        .participants
-        .iter()
-        .all(|p| !p.present || p.initiative.is_some());
+    let everyone_set = run.first_missing_initiative().is_none();
     let mut places = vec![None; run.state.participants.len()];
     for (place, &index) in run.state.order.iter().enumerate() {
         if let Some(slot) = places.get_mut(index) {
@@ -475,7 +467,7 @@ fn row(
         .flex_row()
         .children(tie_controls(run, index, place, cx));
     let place = place
-        .filter(|_| everyone_set && p.present && p.initiative.is_some())
+        .filter(|_| everyone_set && p.present)
         .map(|place| view::ordinal(place + 1))
         .unwrap_or_default();
     let (word, hint) = view::presence_action(p.present);

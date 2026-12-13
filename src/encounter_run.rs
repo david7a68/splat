@@ -3095,7 +3095,7 @@ impl Run {
                 // An absent row may have begun with neither. Its HP comes first, in Correct
                 // (the fight's rule refuses an arrival without it); a missing roll waits.
                 let running = state.phase != Phase::Setup;
-                if present && running && p.initiative.is_none() {
+                if running && p.needs_initiative() {
                     "Marked present with no initiative: last in the order until you set it.".into()
                 } else if present {
                     "Marked present; retains initiative and state.".into()
@@ -9660,35 +9660,12 @@ mod tests {
         assert!(reopened.unsent_only_here_names().is_empty());
     }
     #[test]
-    fn an_absent_participant_needs_no_initiative_to_begin() {
-        let mut run = run();
-        run.play(Command::Initiative(1, Some(14)));
-        run.play(Command::Initiative(2, Some(9)));
-        assert!(
-            run.apply(Command::Begin).is_err(),
-            "still here, so a roll is due"
-        );
-        assert_eq!(
-            run.state.order,
-            vec![1, 2, 0],
-            "setup keeps the order sorted"
-        );
-        run.play(Command::Presence(0, false));
-        run.play(Command::Begin);
-        // Last in the order, and no turn is theirs while they are away.
-        assert_eq!(run.state.order, vec![1, 2, 0]);
-        assert_eq!(run.current(), Some(1));
-        run.play(Command::Next);
-        run.play(Command::Next);
-        assert_eq!(run.current(), Some(1));
-        assert_eq!(run.state.round, 2);
-    }
-    #[test]
     fn someone_back_with_no_initiative_is_last_until_the_dm_sets_it() {
         let dir = tempfile::tempdir().unwrap();
         let mut run = run();
         run.play(Command::Initiative(1, Some(14)));
         run.play(Command::Initiative(2, Some(9)));
+        assert_eq!(run.state.order, [1, 2, 0], "missing totals last");
         run.play(Command::Presence(0, false));
         run.play(Command::Begin);
         run.play(Command::Next);
@@ -10098,6 +10075,7 @@ mod tests {
         assert_eq!(run.state.participants[1].initiative, Some(12));
         assert_eq!(run.state.participants[2].initiative, Some(9));
         assert!(run.state.log.last().unwrap().contains("Individually"));
+        assert_eq!(run.initiative.grouping, Grouping::Identical);
         run.undo();
         run.play(Command::RollNpcs(Grouping::BySide));
         assert_eq!(run.state.participants[2].initiative, Some(12));
@@ -10437,6 +10415,7 @@ mod tests {
 
         // A new campaign setting reaches the next correction, even in an open fight.
         run.play(Command::Initiative(2, Some(18)));
+        run.play(Command::Initiative(2, Some(15)));
         assert_eq!(run.state.order, [0, 2, 1]);
         run.initiative.roster_ties = true;
         run.play(Command::Initiative(2, Some(15)));

@@ -581,15 +581,18 @@ impl Run {
         self.use_amount(press);
     }
 
+    pub fn first_missing_initiative(&self) -> Option<usize> {
+        self.state
+            .participants
+            .iter()
+            .position(Participant::needs_initiative)
+    }
+
     /// Roll NPC initiative this way (Roll NPCs, or Ctrl+R for the campaign's way); the
     /// keyboard goes on to the first row still without a total.
     pub fn roll_npcs(&mut self, mode: Grouping) {
         self.run_command(Command::RollNpcs(mode));
-        self.focus_field = self
-            .state
-            .participants
-            .iter()
-            .position(|p| p.initiative.is_none() && p.present);
+        self.focus_field = self.first_missing_initiative();
         if self.focus_field.is_none() {
             self.after_last_initiative();
         }
@@ -599,10 +602,9 @@ impl Run {
     /// to Begin combat, so one more Enter begins.
     pub fn initiative_entered(&mut self, index: usize) {
         let count = self.state.participants.len();
-        self.focus_field = (1..count).map(|step| (index + step) % count).find(|i| {
-            let p = &self.state.participants[*i];
-            p.initiative.is_none() && p.present
-        });
+        self.focus_field = (1..count)
+            .map(|step| (index + step) % count)
+            .find(|&i| self.state.participants[i].needs_initiative());
         if self.focus_field.is_none() {
             self.after_last_initiative();
         }
@@ -1978,10 +1980,7 @@ impl Run {
     pub fn setup_hidden_attention(&self, rows: &[usize]) -> String {
         let missing = rows
             .iter()
-            .filter(|&&i| {
-                self.state.participants[i].present
-                    && self.state.participants[i].initiative.is_none()
-            })
+            .filter(|&&i| self.state.participants[i].needs_initiative())
             .count();
         let tied = self.tied_in(rows.iter().copied());
         let mut words = String::new();

@@ -46,18 +46,10 @@ impl Grouping {
         Self::Explicit,
     ];
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Initiative {
     pub grouping: Grouping,
     pub roster_ties: bool,
-}
-impl Default for Initiative {
-    fn default() -> Self {
-        Self {
-            grouping: Grouping::Identical,
-            roster_ties: false,
-        }
-    }
 }
 
 /// How a creature's row takes its initiative: by a roll (as Roll NPCs does), or by its stat
@@ -608,9 +600,9 @@ impl Participant {
         !self.present || self.health_known()
     }
 
-    /// Ready to begin: fit for combat, and someone here has a roll.
-    pub fn ready(&self) -> bool {
-        self.fit_for_combat() && (!self.present || self.initiative.is_some())
+    /// Absent participants can wait until they join the fight to set a total.
+    pub fn needs_initiative(&self) -> bool {
+        self.present && self.initiative.is_none()
     }
 }
 
@@ -765,7 +757,7 @@ impl<C> State<C> {
             let names: Vec<&str> = self
                 .participants
                 .iter()
-                .filter(|p| p.present && p.initiative.is_none())
+                .filter(|p| p.needs_initiative())
                 .map(|p| p.name.as_str())
                 .collect();
             names_need(&names, "needs initiative", "need initiative")
