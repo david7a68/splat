@@ -23,12 +23,13 @@
 //! method composes, keys are the composition's.
 use super::super::link_source::{BEST, Made, MadeFile, NewImage, NoteKey, NoteLink, NoteLinks};
 use super::{Key, NoteState, field};
-use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::picker::{Detail, Hosted, Pick, PickerRow, PickerSource};
+use crate::gui::kit::tooltip;
 use crate::gui::theme::{self, S, Type, XS, colors};
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::FocusTrapElement as _;
 use splat_content_ui::note_editor::history::LinkEdit;
@@ -468,7 +469,10 @@ impl NoteState {
                         .top(at.y)
                         .w(bounds.size.width)
                         .h(bounds.size.height)
-                        .with_tooltip("Click to edit. Ctrl+click or Ctrl+Enter to open.")
+                        .tooltip(tooltip::line_tip(
+                            "Click to edit. Ctrl+click or Ctrl+Enter to open.".into(),
+                            bounds,
+                        ))
                         .into_any_element(),
                 );
             });

@@ -4,16 +4,21 @@ use crate::gui::theme::{
     HAIRLINE_WIDTH, RADIUS_LAYER, S, TOOLTIP_WIDTH, Type, TypeExt, XS, colors,
 };
 use gpui::{
-    AnyView, App, AppContext, Context, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div,
+    AnyView, App, AppContext, Bounds, Context, IntoElement, ParentElement, Pixels, Render,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _,
 };
 
 /// The hover layer's own view.
-pub struct Tip(SharedString);
+pub struct Tip {
+    words: SharedString,
+    clearance: Option<(Pixels, Pixels)>,
+}
 
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        tip_box(self.0.clone())
+        tip_box(self.words.clone()).when_some(self.clearance, |tip, (below, above)| {
+            div().pt(below).pb(above).child(tip)
+        })
     }
 }
 
@@ -49,7 +54,29 @@ pub fn anchored(id: &'static str, words: SharedString) -> gpui::Div {
 
 /// Build a tooltip view of `words` (for `StatefulInteractiveElement::tooltip`).
 pub fn tip(words: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    move |_, cx| cx.new(|_| Tip(words.clone())).into()
+    move |_, cx| {
+        cx.new(|_| Tip {
+            words: words.clone(),
+            clearance: None,
+        })
+        .into()
+    }
+}
+
+/// GPUI places the tip at the pointer and flips it above near the bottom
+/// edge. Keep the line under the pointer clear in either position.
+pub(super) fn line_tip(
+    words: SharedString,
+    line: Bounds<Pixels>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |window, cx| {
+        let y = window.mouse_position().y;
+        cx.new(|_| Tip {
+            words: words.clone(),
+            clearance: Some((line.bottom() - y + XS, y - line.top() + XS)),
+        })
+        .into()
+    }
 }
 
 /// A keyboard stop whose words show on hover and, the same box, while it holds keyboard focus

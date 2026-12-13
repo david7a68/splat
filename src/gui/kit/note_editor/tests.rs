@@ -11618,10 +11618,12 @@ fn note_link_and_selection_menus() {
         let home = home_line.center();
         hover(&mut shell, home);
         shell.capture(&format!("note-actions__03-active__{width}x1080"));
+        let hint = shell
+            .text_bounds(|text| text == "Click to edit. Ctrl+click or Ctrl+Enter to open.")
+            .expect("the active link's hover hint");
         assert!(
-            shell.shows_text("Click to edit. Ctrl+click or Ctrl+Enter to open."),
-            "{:?}",
-            shell.texts()
+            hint.top() >= home_line.bottom(),
+            "the hint clears the link text"
         );
         right(&mut shell, home);
         hover(&mut shell, home);
