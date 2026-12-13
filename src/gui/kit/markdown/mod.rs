@@ -45,6 +45,8 @@ mod words;
 pub(crate) use words::{GLYPHS, LAYOUTS, MEASURES, ROOTS};
 mod source;
 pub(crate) mod table;
+mod tile;
+pub(crate) use tile::TileProse;
 mod viewer;
 #[cfg(test)]
 pub(crate) use viewer::FULL_SIZE;
@@ -154,8 +156,6 @@ pub struct Markdown {
     id: ElementId,
     source: SharedString,
     mode: Mode,
-    /// The caller chose the prose type independently of the width.
-    chosen: bool,
     /// A Skills row: each link ends an entry and its target covers that entry.
     entries: bool,
     /// The document holds a note's or an entry's sections (`sections`).
@@ -432,7 +432,6 @@ impl Markdown {
             id: id.into(),
             source: source.into(),
             mode: Mode::Reader,
-            chosen: false,
             entries: false,
             sections: None,
             measure: Some(READER_MEASURE),
@@ -474,7 +473,6 @@ impl Markdown {
     /// `ProseCompact` type at any width, for a side panel.
     pub fn compact(mut self) -> Self {
         self.mode = Mode::Compact;
-        self.chosen = true;
         self
     }
 
@@ -482,7 +480,6 @@ impl Markdown {
     /// field rows, headings are `StatLabel`, and code is not set apart.
     pub fn fields(mut self) -> Self {
         self.mode = Mode::Dense;
-        self.chosen = true;
         self
     }
 
@@ -498,7 +495,6 @@ impl Markdown {
     /// line, no space after; `muted` for a done scene (its links keep their underline).
     pub fn row_words(mut self, muted: bool) -> Self {
         self.mode = Mode::Row { muted };
-        self.chosen = true;
         self.measure = None;
         self
     }
@@ -519,7 +515,7 @@ impl Markdown {
     /// Draw no rule under a heading, in a host whose own title rule is the only rule across it
     /// (a DM screen tile): a heading's rule there reads as the head of a second box. A thematic
     /// break keeps its rule, and the heading keeps its room.
-    pub fn unruled_headings(mut self) -> Self {
+    pub(super) fn unruled_headings(mut self) -> Self {
         self.heading_rules = false;
         self
     }
@@ -694,11 +690,6 @@ impl Markdown {
     /// above it.
     pub fn sections(mut self, look: SectionLook, at_top: bool) -> Self {
         self.sections = Some(parse::Sections { look, at_top });
-        if look == SectionLook::Pinned {
-            // Match an editable Section even when the tile is narrow.
-            self.chosen = true;
-            self = self.wide_tables().unruled_headings();
-        }
         self
     }
 
@@ -1379,8 +1370,7 @@ impl Markdown {
         // The prose type follows the column's width unless the caller chose it.
         let mode = match self.mode {
             Mode::Reader
-                if !self.chosen
-                    && !self.written
+                if !self.written
                     && width.is_some_and(|width| {
                         width.min(self.measure.unwrap_or(width)) < READER_MEASURE - px(60.0)
                     }) =>
@@ -1392,7 +1382,7 @@ impl Markdown {
         let on_press_source = self
             .on_press_source
             .clone()
-            .filter(|_| matches!(mode, Mode::Reader | Mode::Compact));
+            .filter(|_| matches!(mode, Mode::Reader | Mode::Compact | Mode::Tile));
         // The find's words, while its bar is open: the document marks their matches.
         let find_words = self.find.as_ref().and_then(super::find::FindHandle::query);
         let selectable = !self.written && !matches!(mode, Mode::Row { .. });
@@ -1417,7 +1407,7 @@ impl Markdown {
         // notes shown around it; Write and the compact rows draw each embed as a link.
         let embeds: Option<Rc<[uuid::Uuid]>> = self
             .note()
-            .filter(|_| matches!(mode, Mode::Reader | Mode::Compact) && !self.written)
+            .filter(|_| matches!(mode, Mode::Reader | Mode::Compact | Mode::Tile) && !self.written)
             .map(|document| self.embedded_in.iter().copied().chain([document]).collect());
         let fold_headings = match &self.heading_folds {
             None => parse::FoldHeadings::Off,
@@ -1826,6 +1816,7 @@ impl Markdown {
                 (control, file, label, words),
                 ready.embeds.clone(),
                 EmbedHost {
+                    mode: ready.mode,
                     on_note: self.on_note.clone(),
                     on_named: self.on_named.clone(),
                     destinations: self.destinations.clone(),
@@ -1900,6 +1891,7 @@ impl RenderOnce for FoldedPart {
 
 /// What an embed's reader takes from the reader around it.
 struct EmbedHost {
+    mode: Mode,
     on_note: Option<OnNote>,
     on_named: Option<OnLink>,
     destinations: Option<Resolve>,
@@ -1941,7 +1933,10 @@ fn embed_reader(
     words.find = host.find;
     words.given = host.given;
     words.kept_in = Some(kept);
-    words
+    match host.mode {
+        Mode::Tile => TileProse::embedded(words),
+        Mode::Compact | Mode::Reader | Mode::Dense | Mode::Row { .. } => words,
+    }
 }
 
 impl RenderOnce for Markdown {
@@ -2083,9 +2078,8 @@ impl RenderOnce for Markdown {
             written: self.written,
             spacing: match mode {
                 Mode::Dense => px(3.0),
-                Mode::Row { .. } => px(0.0),
-                _ if self.sections.is_some_and(|s| s.look == SectionLook::Pinned) => px(0.0),
-                _ => LINE_GAP,
+                Mode::Row { .. } | Mode::Tile => px(0.0),
+                Mode::Reader | Mode::Compact => LINE_GAP,
             },
             prose_measure: if self.wide_tables { self.measure } else { None },
             heading_rules: self.heading_rules,
@@ -3092,7 +3086,10 @@ impl Draw {
                     fold,
                 } if !hidden => {
                     let heading = match look {
-                        SectionLook::Note | SectionLook::Pinned => crate::gui::kit::heading(
+                        _ if self.mode == Mode::Tile => {
+                            TileProse::heading(title, *first || fold.is_some())
+                        }
+                        SectionLook::Note => crate::gui::kit::heading(
                             crate::gui::kit::Heading::Section(title),
                             *first || fold.is_some(),
                         ),
@@ -3292,6 +3289,7 @@ impl Draw {
             (control, file, label, words),
             self.embeds.clone(),
             EmbedHost {
+                mode: self.mode,
                 on_note: self.follow.on_note.clone(),
                 on_named: self.follow.on_named.clone(),
                 destinations: self.destinations.clone(),

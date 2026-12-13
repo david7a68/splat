@@ -2720,6 +2720,124 @@ fn entries_screen(pins: &[serde_json::Value], cols: u16, rows: u32) -> String {
     .to_string()
 }
 
+/// The same prose in a World storyline and a structured rule. Give each enough
+/// work to fill even a tall window. Both use the editable Section’s line height.
+#[test]
+fn pinned_prose_layout() {
+    use crate::gui::theme::{Density, S, UNDERLINE_WIDTH};
+    #[derive(Debug)]
+    struct View {
+        wrapping: Pixels,
+        tasks: usize,
+    }
+    let line = Type::Prose.line_px();
+    let views = crate::gui::harness::layout(
+        "screen-pinned-prose",
+        Seed::World,
+        |shell| {
+            playing(shell);
+            let extra: String = (1..=90)
+                .map(|i| format!("- [ ] Check court record {i}.\n"))
+                .collect();
+            let entries = [
+                (
+                    "The seal",
+                    "world",
+                    "splat_type: storyline\nsplat_status: pursuing",
+                ),
+                ("Court procedure", "rule", "splat_rule: {}"),
+            ];
+            for (name, kind, fields) in entries {
+                let path = format!("{name}.md");
+                let id = splat::character::stable_id(&path);
+                let words = format!(
+                    "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: {kind}\nsplat_name: {name}\n\
+                     {fields}\n---\n\n# {name}\n\nThe party has a writ.\n\n## Party plan\n\n\
+                     - [ ] Find the clerk in [[Verori]].\n- [ ] Get the seal.\n- [ ] Return the writ.\n\n\
+                     ## Waiting for\n\nThe court has two weeks to answer. The party needs a way into \
+                     the city archive before the next hearing at dawn.\n\n## Reminders\n\n\
+                     - [[Verori]]: Ask the clerk who else has a key to the archive.\n{extra}"
+                );
+                fs::write(shell.campaign().path.join(path), words).unwrap();
+            }
+            shell.reload_index(Some(splat::character::stable_id("Court procedure.md")));
+            let tiles = entries.map(|(name, _, _)| {
+                let col = if name == "The seal" { 0 } else { 6 };
+                serde_json::json!({
+                    "id": format!("pin-{col}"), "col": col, "row": 0, "cols": 6, "rows": 26,
+                    "kind": "entries", "pins": [pin_of(shell, name)]
+                })
+            });
+            let grid = serde_json::json!({ "id": "table", "name": "Table", "tiles": tiles });
+            let screen = serde_json::json!({ "version": 1, "grids": [grid] });
+            write_screen(shell, &screen.to_string());
+        },
+        |shell| {
+            let texts = shell.texts();
+            let measure = |shell: &mut Shell, id: &str, name: &str| {
+                let tile = tile_box(shell, id);
+                let rule = tile.top() + Density::Read.row() + UNDERLINE_WIDTH;
+                let within = |bounds: &Bounds<Pixels>| tile.contains(&bounds.center());
+                let at = |words: &str| {
+                    texts
+                        .iter()
+                        .find(|(text, bounds)| within(bounds) && text.contains(words))
+                        .unwrap_or_else(|| panic!("{name} is missing {words}"))
+                        .1
+                };
+                let intro = at("The party has a writ.");
+                let first = at("Find the clerk");
+                let second = at("Get the seal.");
+                let third = at("Return the writ.");
+                let waiting = at("Waiting for");
+                assert_eq!(
+                    [
+                        intro.top() - rule,
+                        intro.size.height,
+                        at("Party plan").top() - intro.bottom(),
+                        second.top() - first.top(),
+                        third.top() - second.top(),
+                        waiting.top() - third.bottom(),
+                    ],
+                    [S, line, line, line, line, line],
+                    "{name} inset, line height, heading gap, two task pitches and next heading gap"
+                );
+                View {
+                    wrapping: at("Reminders").top() - waiting.bottom(),
+                    tasks: texts
+                        .iter()
+                        .filter(|(text, bounds)| {
+                            within(bounds)
+                                && text.contains("Check court record")
+                                && bounds.size.height == line
+                        })
+                        .count(),
+                }
+            };
+            [
+                measure(shell, "pin-0", "The seal"),
+                measure(shell, "pin-6", "Court procedure"),
+            ]
+        },
+    );
+    for pin in 0..2 {
+        assert!(
+            views.narrow[pin].wrapping > views.desktop[pin].wrapping
+                && views.compact[pin].wrapping >= views.desktop[pin].wrapping
+                && views.full_4k[pin].wrapping == views.desktop[pin].wrapping,
+            "wider prose wraps less until it reaches the reader measure: {views:?}"
+        );
+        assert!(
+            views.minimum[pin].tasks > 0
+                && views.compact[pin].tasks > views.minimum[pin].tasks
+                && views.desktop[pin].tasks > views.compact[pin].tasks
+                && views.tall[pin].tasks > views.desktop[pin].tasks
+                && views.full_4k[pin].tasks >= views.tall[pin].tasks,
+            "taller windows show more complete tasks: {views:?}"
+        );
+    }
+}
+
 /// The name of the tab the entry tile `pins` shows, by its kept reference.
 fn tab_shown(shell: &mut Shell) -> Option<String> {
     shell.update(|root, _, _| {
@@ -2743,10 +2861,8 @@ fn tab_shown(shell: &mut Shell) -> Option<String> {
 /// opens the shown entry in Lookup (here the Lookup tile).
 #[test]
 fn entry_tile_shows_its_pins_as_tabs() {
-    use crate::gui::theme::{S, UNDERLINE_WIDTH};
     // Each host's quiet frame, asserted together at the end.
     let mut loud = Vec::new();
-    let mut storylines = Vec::new();
     for window in SIZES {
         let suffix = dims(window);
         let mut shell = world_at(&sized("screen-entries", window), window);
@@ -2843,7 +2959,6 @@ fn entry_tile_shows_its_pins_as_tabs() {
         );
         // One state at each size: the spans come before the steps of one size only.
         spans(&mut shell, &pins, &suffix);
-        storylines.push(pinned_storyline(&mut shell, &suffix));
         if window != SIZES[1] {
             continue;
         }
@@ -2933,55 +3048,6 @@ fn entry_tile_shows_its_pins_as_tabs() {
         shell.capture(&format!("screen-entries__08-closed-narrow__{suffix}"));
     }
     assert_eq!(loud, Vec::<String>::new(), "each host's quiet frame");
-    // As in an editable Section, a blank line stays one line and a link never moves the
-    // next task. Measure both a linked task and a plain one at each tile width.
-    let line = Type::Prose.line_px();
-    assert_eq!(
-        storylines,
-        [[S, line, line, line, line, line]; SIZES.len()],
-        "top gap, line height, gap before plan, two task pitches and gap before next heading"
-    );
-
-    fn pinned_storyline(shell: &mut Shell, suffix: &str) -> [Pixels; 6] {
-        let id = splat::character::stable_id("The seal.md");
-        fs::write(
-            shell.campaign().path.join("The seal.md"),
-            format!(
-                "---\nsplat_schema: 2\nsplat_id: {id}\nsplat_kind: world\nsplat_name: The seal\n\
-                 splat_type: storyline\nsplat_status: pursuing\n---\n\n# The seal\n\n\
-                 The party has a writ.\n\n## Party plan\n\n- [ ] Find the clerk in [[Verori]].\n\
-                 - [ ] Get the seal.\n- [ ] Return the writ.\n\n## Waiting for\n\n\
-                 The court has two weeks to answer. The party needs a way into the archive before the hearing.\n\n\
-                 ## Reminders\n\n- [[Verori]]: Ask the clerk who else has a key to the archive.\n"
-            ),
-        )
-        .unwrap();
-        shell.reload_index(Some(id));
-        let pins = [pin_of(shell, "Setting"), pin_of(shell, "The seal")];
-        write_screen(shell, &entries_screen(&pins, 6, 10));
-        shell.click("tab The seal");
-        shell.capture(&format!("screen-entries__09-storyline__{suffix}"));
-        let rule = shell.expect_bounds("tab The seal", "shown tab").bottom() + UNDERLINE_WIDTH;
-        let mut line = |words: &str| {
-            shell
-                .text_bounds(|text| text.contains(words))
-                .unwrap_or_else(|| panic!("missing {words}"))
-        };
-        let intro = line("The party has a writ.");
-        let plan = line("Party plan");
-        let first = line("Find the clerk");
-        let second = line("Get the seal.");
-        let third = line("Return the writ.");
-        let waiting = line("Waiting for");
-        [
-            intro.top() - rule,
-            intro.size.height,
-            plan.top() - intro.bottom(),
-            second.top() - first.top(),
-            third.top() - second.top(),
-            waiting.top() - third.bottom(),
-        ]
-    }
 
     /// The tile at its least span, at its tallest, and with no pin.
     fn spans(shell: &mut Shell, pins: &[serde_json::Value], suffix: &str) {

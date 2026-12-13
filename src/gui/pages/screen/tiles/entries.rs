@@ -1,6 +1,6 @@
 //! A pinned entry's Reader and Lookup search. The tile container owns the tab list.
 use super::super::tile::{self, Body, Room, View};
-use crate::gui::pages::reader::entry::{EntryLink, EntryView, index_links};
+use crate::gui::pages::reader::entry::{self, EntryLink};
 use crate::gui::theme::{Density, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::lookup::ContentIndex;
@@ -676,8 +676,6 @@ fn reader(
     scroll: &ScrollHandle,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let item = &index.items[at];
-    let id = item.entry.id;
     // A note link by where it goes, as the reader of its words found it; a bold name by its
     // words. Ctrl with the press pins the entry here.
     let follow: crate::gui::pages::reader::entry::OnNote = {
@@ -731,46 +729,15 @@ fn reader(
             cx.notify();
         },
     );
-    // A plain note reads as World and Lookup read it: its sections with their roll tables. An
-    // entry with a kind reads as the Reader shows every entry.
-    let view = if item.is_note() {
-        let name = format!("screen-{}-text", tile.element_name());
-        crate::gui::pages::world::reader::NoteSections::new(
-            ElementId::Name(name.into()),
-            index.clone(),
-            at,
-            scroll,
-            crate::gui::pages::world::reader::Links {
-                on_note: follow,
-                on_named: Some(bold),
-                // A tile keeps the note's words as they are: no table control writes or logs.
-                on_table: None,
-                // A tile does not navigate by heading: no jump lands in it.
-                landing: None,
-                find: None,
-                at_top: true,
-            },
-        )
-        .in_tile()
-        .into_any_element()
-    } else {
-        let view = EntryView::of_item(
-            ElementId::Name(format!("screen-{}-entry-{}", tile.element_name(), id).into()),
-            index.clone(),
-            at,
-            index_links(index.clone()),
-        )
-        .on_open(move |link, window, cx| open(link, window, cx))
-        .on_note(move |note, window, cx| follow(note, window, cx))
-        .on_named(move |words, window, cx| bold(words, window, cx))
-        .jump_in(scroll);
-        if item.entry.kind == "world" {
-            view.pinned_note()
-        } else {
-            view.wide_tables()
-        }
-        .into_any_element()
-    };
+    let view = entry::pinned(
+        &tile.element_name(),
+        index.clone(),
+        at,
+        scroll,
+        Rc::new(open),
+        follow,
+        bold,
+    );
     div()
         .relative()
         .size_full()

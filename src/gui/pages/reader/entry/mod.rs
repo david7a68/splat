@@ -173,9 +173,50 @@ pub struct EntryView {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Layout {
     Reader,
-    WideTables,
-    PinnedNote,
+    Tile,
     Library,
+}
+
+/// A pin owns its layout. The file kind determines which controls and links it has.
+pub(crate) fn pinned(
+    tile: &str,
+    index: Arc<ContentIndex>,
+    at: usize,
+    scroll: &ScrollHandle,
+    open: OnOpen,
+    follow: OnNote,
+    bold: OnNamed,
+) -> AnyElement {
+    let item = &index.items[at];
+    if item.is_note() {
+        let id = ElementId::Name(format!("screen-{tile}-text").into());
+        return crate::gui::pages::world::reader::pinned_note(id, index, at, scroll, follow, bold);
+    }
+    let id = ElementId::Name(format!("screen-{tile}-entry-{}", item.entry.id).into());
+    let links = index_links(index.clone());
+    let mut view = EntryView::of_item(id, index, at, links).jump_in(scroll);
+    view.layout = Layout::Tile;
+    view.on_open = Some(open);
+    view.on_note = Some(follow);
+    view.on_named = Some(bold);
+    view.into_any_element()
+}
+
+impl Layout {
+    fn heading(self, title: SharedString, first: bool) -> gpui::Div {
+        match self {
+            Self::Tile => kit::TileProse::heading(&title, first),
+            Self::Reader | Self::Library => parts::section_heading(title, first),
+        }
+    }
+
+    fn prose(self, document: kit::Markdown) -> AnyElement {
+        match self {
+            Self::Tile => kit::TileProse::from(document).into_any_element(),
+            Self::Reader => document.into_any_element(),
+            Self::Library => document.wide_tables().into_any_element(),
+        }
+    }
 }
 
 impl EntryView {
@@ -255,19 +296,6 @@ impl EntryView {
             move || EntryText::new(&name, entry.as_ref(), &body, source),
             links,
         )
-    }
-
-    /// Let the entry's tables take the parent's whole width while its prose and stat block keep
-    /// the reader's measure.
-    pub fn wide_tables(mut self) -> Self {
-        self.layout = Layout::WideTables;
-        self
-    }
-
-    /// The tile starts the note directly below its tabs, with no value rows above it.
-    pub fn pinned_note(mut self) -> Self {
-        self.layout = Layout::PinnedNote;
-        self
     }
 
     /// At the desk the Library can fit two reading columns beside its lists.
@@ -549,11 +577,6 @@ impl Out<'_> {
     /// (`kit::markdown::push_section`): one placement and one Tab order for all of them.
     pub fn sections(&mut self, text: &SharedString) {
         let at_top = self.items.is_empty();
-        let look = if self.layout == Layout::PinnedNote {
-            kit::markdown::SectionLook::Pinned
-        } else {
-            kit::markdown::SectionLook::Entry
-        };
         let id = self.next_id("sections");
         let markdown = self.document_of(
             kit::Markdown::new(id, text.clone())
@@ -564,7 +587,7 @@ impl Out<'_> {
                         .is_some_and(|entry| entry.kind == "world"),
                     |reader| reader.spelling(Default::default()),
                 )
-                .sections(look, at_top),
+                .sections(kit::markdown::SectionLook::Entry, at_top),
         );
         self.push_prose(markdown);
     }
@@ -587,7 +610,7 @@ impl Out<'_> {
             );
         }
         let first = self.items.is_empty();
-        self.push(parts::section_heading(title, first));
+        self.push(self.layout.heading(title, first));
     }
 
     /// The id of the entry shown.
@@ -610,9 +633,6 @@ impl Out<'_> {
     /// A Markdown document of this entry, in its reader.
     fn document_of(&self, markdown: kit::Markdown) -> AnyElement {
         let mut markdown = self.entry_markdown(markdown);
-        if self.layout != Layout::Reader {
-            markdown = markdown.wide_tables();
-        }
         if let Some(handle) = &self.jump {
             markdown = markdown.jump_in(handle);
         }
@@ -622,7 +642,7 @@ impl Out<'_> {
         if let Some(find) = &self.find {
             markdown = markdown.find(find);
         }
-        self.notes_to_caller(markdown).into_any_element()
+        self.layout.prose(self.notes_to_caller(markdown))
     }
 
     /// The Reader's Markdown as compact field rows.
@@ -778,7 +798,7 @@ impl EntryView {
         };
         // The gap before the prose separates it from what is above. Line warnings need it; an
         // empty value block does not.
-        let lead_gap = (!self.empty_value_block && self.layout != Layout::PinnedNote)
+        let lead_gap = (!self.empty_value_block && self.layout != Layout::Tile)
             || entry.is_some_and(|entry| !entry.flags.is_empty());
         if let Some(entry) = entry
             && !entry.flags.is_empty()

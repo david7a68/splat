@@ -596,6 +596,8 @@ pub(crate) enum Mode {
     /// The Reader's prose: `Prose`, or `ProseCompact` in a side panel.
     #[default]
     Reader,
+    /// DM screen prose keeps the editable Section’s type and list spacing at all widths.
+    Tile,
     /// The Reader's prose one step smaller (`ProseCompact`).
     Compact,
     /// Compact field rows in `Stat` type (`show_compact`, `show_skills`).
@@ -689,8 +691,6 @@ pub enum SectionLook {
     Note,
     /// An entry's: the title over a rule (`kit::ruled_heading`).
     Entry,
-    /// A note pinned to the DM screen. The tile supplies the title and its rule.
-    Pinned,
 }
 
 /// What the words waiting to become a paragraph link to.
@@ -1590,9 +1590,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     PREPARES.with(|prepares| prepares.set(prepares.get() + 1));
     let c = colors();
     let dense = inputs.mode == Mode::Dense;
-    let pinned = inputs
-        .sections
-        .is_some_and(|s| s.look == SectionLook::Pinned);
+    let tile = inputs.mode == Mode::Tile;
     let row = match inputs.mode {
         Mode::Row { muted } => Some(muted),
         _ => None,
@@ -1602,7 +1600,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
         Mode::Dense => Type::Stat,
         Mode::Row { .. } => Type::Body,
         Mode::Compact => Type::ProseCompact,
-        Mode::Reader => Type::Prose,
+        Mode::Reader | Mode::Tile => Type::Prose,
     };
     let line = if row.is_some() { XL } else { prose.line_px() };
     // A done scene's words and links are muted; a link keeps its underline.
@@ -2141,10 +2139,9 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 let Sections { look, at_top } = inputs.sections.expect("a section look");
                 let alone = blocks.prepared.blocks.is_empty();
                 let first = at_top && alone;
-                let note = look == SectionLook::Note;
+                let note = !tile && look == SectionLook::Note;
                 // In a tile the heading itself supplies the whole blank line above it.
-                if pinned
-                    && let Some(Block::Paragraph(previous)) = blocks.prepared.blocks.last_mut()
+                if tile && let Some(Block::Paragraph(previous)) = blocks.prepared.blocks.last_mut()
                 {
                     previous.after = Pixels::ZERO;
                 }
@@ -2364,12 +2361,12 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                 lists.pop();
                 target.depth = depth(lists.len());
                 if lists.is_empty() && !dense {
-                    gap_after_listed(&mut blocks.prepared.blocks, if pinned { S } else { M });
+                    gap_after_listed(&mut blocks.prepared.blocks, if tile { S } else { M });
                 }
             }
             Event::Start(Tag::Item) => {
                 paragraph(&mut blocks, &mut words, &mut target, size);
-                if pinned {
+                if tile {
                     gap_after_listed(&mut blocks.prepared.blocks, Pixels::ZERO);
                 } else if lists.len() > 1 {
                     gap_after_listed(&mut blocks.prepared.blocks, XS);
