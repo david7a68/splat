@@ -95,7 +95,12 @@ pub enum Side {
 }
 
 /// The drag of one column's splitter.
-struct EdgeDrag(&'static str);
+struct EdgeDrag {
+    key: &'static str,
+    // The neighbouring column can shrink as this one grows. Measure the entire
+    // drag from the same edge so that movement is not counted a second time.
+    start: std::cell::OnceCell<gpui::Bounds<Pixels>>,
+}
 
 /// What a drag shows under the pointer: nothing (the column itself follows it).
 struct NoGhost;
@@ -207,13 +212,15 @@ impl EdgeColumn {
             .h_full()
             .w(width)
             .on_drag_move::<EdgeDrag>(move |event, window, cx| {
-                if event.drag(cx).0 != column.key {
+                let drag = event.drag(cx);
+                if drag.key != column.key {
                     return;
                 }
+                let start = drag.start.get_or_init(|| event.bounds);
                 let pointer = event.event.position.x;
                 let wanted = match column.side {
-                    Side::Left => pointer - event.bounds.left(),
-                    Side::Right => event.bounds.right() - pointer,
+                    Side::Left => pointer - start.left(),
+                    Side::Right => start.right() - pointer,
                 };
                 let (min, max) = column.bounds(room);
                 let width = wanted.clamp(min, max.max(min)).min(room).round();
@@ -285,7 +292,13 @@ fn splitter(
         .role(Role::Splitter)
         .aria_label(SharedString::from(format!("Resize {} column", column.name)))
         .aria_description(super::panes::KEY_HELP)
-        .on_drag(EdgeDrag(key), |_, _, _, cx| cx.new(|_| NoGhost))
+        .on_drag(
+            EdgeDrag {
+                key,
+                start: Default::default(),
+            },
+            |_, _, _, cx| cx.new(|_| NoGhost),
+        )
         .on_key_down(move |event, window, cx| {
             let pressed = event.keystroke.key.as_str();
             if event.keystroke.modifiers.modified() {

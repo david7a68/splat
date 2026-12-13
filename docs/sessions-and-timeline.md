@@ -50,6 +50,10 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
   **Alt+Page Down** step through older and newer notes. The reference is
   read-only. It keeps the line breaks you typed. Your draft and the session
   in play stay where you left them.
+- Drag the right edge of the previous session to change its width. Splat
+  remembers your choice. Double-click the edge to fit the window again.
+  With the edge in focus, use **Left** and **Right** to resize or **Home**
+  to restore the default.
 - Use the book button to show or hide the comparison. Open **Lookup** on the
   right with **Ctrl+K**. Use **Ctrl+\** for the full session list.
 - Select **Plan** for completed events and fights still to come.
