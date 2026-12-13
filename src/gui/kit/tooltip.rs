@@ -17,7 +17,9 @@ pub struct Tip {
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         tip_box(self.words.clone()).when_some(self.clearance, |tip, (below, above)| {
-            div().pt(below).pb(above).child(tip)
+            // The line height already pads the words. Fit the hint in the
+            // blank line between paragraphs, including when it flips above.
+            div().pt(below).pb(above).child(tip.py_0())
         })
     }
 }

@@ -4343,7 +4343,8 @@ entry's Splat data call-out or a `<!-- splat: -->` comment) is one muted `Small`
   a run.
 - Click a link in a drawn block to follow it. Inside the active input a click places the caret.
   Ctrl+click or Ctrl+Enter follows the link there, in formatted text and in source. On hover,
-  explain how to edit or follow an active link. Keep the hint clear of the line under the pointer.
+  explain how to edit or follow an active link. Keep the hint clear of the line under the pointer
+  and small enough to fit in the blank line between paragraphs.
   For a drawn link with an editable label,
   show `Right-click for Edit label` on its preview. Resolve references against the whole note.
   Ctrl+Enter elsewhere does nothing and adds no line.

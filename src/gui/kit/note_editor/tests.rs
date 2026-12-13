@@ -11625,6 +11625,10 @@ fn note_link_and_selection_menus() {
             hint.top() >= home_line.bottom(),
             "the hint clears the link text"
         );
+        assert!(
+            hint.bottom() <= home_line.bottom() + home_line.size.height,
+            "the hint fits in the blank line before the next paragraph"
+        );
         right(&mut shell, home);
         hover(&mut shell, home);
         assert!(shell.expect_unclipped("Edit label").top() >= home_line.bottom());
