@@ -153,6 +153,8 @@ codegen-units = 256
 
 # Keep the workspace's incremental builds for tests too. A change to a shared
 # crate would otherwise compile each downstream crate and its tests from scratch.
+# Level 1 limits rebuild time. Keep the content and character code that the
+# GUI fixtures load repeatedly at level 2.
 [profile.test]
 opt-level = 1
 

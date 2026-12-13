@@ -747,8 +747,8 @@ impl LibraryIndex {
         let filtering = !filter.is_empty();
         let parsed = Query::parse(query);
         let typed = Typed::new(&parsed.words);
-        // With no words and no facts, the rule keeps the section's notes (an unreadable kind's,
-        // when nothing is typed): one of the scope's postings.
+        // Words or fact terms search the whole scope. Only browsing uses the selected
+        // section, or a kind of unreadable note when nothing is typed.
         let by_place = parsed.words.is_empty() && !parsed.names_facts();
         let section = if by_place { section } else { Section::All };
         let kind = unreadable_kind.filter(|_| query.is_empty() && section == Section::Unreadable);
@@ -789,7 +789,7 @@ impl LibraryIndex {
             found.dedup();
             Some(found)
         })
-        .expect("the scope is a source");
+        .expect("the selected place is a source");
         let facets = loaded.facets();
         let kept = |i: usize| {
             let place = &self.places[i];
@@ -1330,6 +1330,7 @@ mod tests {
         );
         let (followed, new) = (loaded.index(), fresh.index());
         assert_eq!(followed.rank, new.rank);
+        assert_eq!(followed.facts.postings(), new.facts.postings());
         for &scope in scopes {
             assert_eq!(followed.total(scope), new.total(scope), "{scope:?} total");
             assert_eq!(
@@ -1362,8 +1363,8 @@ mod tests {
             for kind in [Section::Spells, Section::Creatures] {
                 compare(Section::Unreadable, Some(kind), "");
             }
-            // Words search the whole scope. The independent scan above checks that
-            // the answer stays the same when the selected section changes.
+            // Words search the whole scope. the_index_finds_what_testing_every_note_finds
+            // checks each selected section against an independent scan.
             for query in ["wolf", "wlof", "zephyr", "winter wolf", "spells", "fire"] {
                 compare(Section::All, None, query);
             }
