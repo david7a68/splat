@@ -93,6 +93,8 @@ pub struct PlainNote {
     pub name: String,
     pub role: Role,
     pub body: String,
+    /// A change to a session's front matter can change the labels used by links in other notes.
+    pub(crate) session_front: Option<u64>,
     /// A World note's front matter, as Splat read it (`properties`). Other roles keep none.
     pub(crate) properties: Option<Arc<properties::Cached>>,
 }
@@ -394,6 +396,9 @@ pub(crate) fn plain_note(
         name,
         role,
         body: body.to_owned(),
+        session_front: front
+            .filter(|_| role == Role::Session)
+            .map(crate::lookup::text_hash),
         properties,
     })
 }

@@ -1159,12 +1159,15 @@ impl design::outcome::Fault for EmbedGone {
 /// those still used by this session in this scan of the campaign.
 type Embeds = std::collections::HashMap<String, Option<PreviewContent>>;
 type EmbedKey = (Option<Uuid>, Option<u64>, design::memo::Revision);
-type ReadKey = (
-    splat_content_ui::note_editor::history::BodyRevision,
-    EmbedKey,
-    design::memo::Revision,
-    bool,
-);
+
+#[derive(PartialEq)]
+struct ReadKey {
+    revision: splat_content_ui::note_editor::history::BodyRevision,
+    embeds: EmbedKey,
+    fights: design::memo::Revision,
+    beside: bool,
+    playing: bool,
+}
 
 /// The session notes by every end of their paths that a link can name (as Obsidian reads a link): whole
 /// folder names, lower case, without `.md`. Made once for each preparation, in O(notes × the
@@ -1218,7 +1221,13 @@ impl Sessions {
             index.map(crate::lookup::ContentIndex::generation),
             self.notes.revision(),
         );
-        let key = (revision, embed_key, plan.fights_revision, beside);
+        let key = ReadKey {
+            revision,
+            embeds: embed_key,
+            fights: plan.fights_revision,
+            beside,
+            playing: self.selected.is_some() && self.explicit_play() == self.selected,
+        };
         #[cfg(any(test, feature = "test-support"))]
         {
             self.carries.read_counts.reached += 1;
@@ -1253,14 +1262,15 @@ impl Sessions {
         let compact =
             super::compact_plan(body, &found, &plan.targets, &model.scene_lines(), beside)
                 .filter(|(range, _)| range.start >= start);
-        // Keep the template's prompts until the DM writes something outside the
-        // plan. The plan can be hidden beside this note.
+        // Keep every prompt in place during prep. In play, still leave a place
+        // to write if the only words are in the plan beside the note.
         let written = |range| super::has_written_text(body, &found, range);
-        let has_words = match &compact {
-            None => written(start..body.len()),
-            Some((range, _)) => written(start..range.start) || written(range.end..body.len()),
-        };
-        if has_words {
+        let collapse = key.playing
+            && match &compact {
+                None => written(start..body.len()),
+                Some((range, _)) => written(start..range.start) || written(range.end..body.len()),
+            };
+        if collapse {
             for range in crate::sessions::empty_sections(body, &found) {
                 if range.start >= start {
                     items.push(NotePreview {
@@ -1754,10 +1764,18 @@ mod tests {
         page.gv_note_set(prompt);
         assert_eq!(read(&mut page, &index), "## What happened\n\n");
         page.gv_note_set(&format!("{prompt}## Open threads\n\nWho rang the bell?\n"));
+        let prep = "## What happened\n\n## Open threads\n\nWho rang the bell?";
+        assert_eq!(read(&mut page, &index).trim(), prep);
+        assert!(page.gv_start_play(tonight.id));
         assert_eq!(
             read(&mut page, &index).trim(),
             "## Open threads\n\nWho rang the bell?"
         );
+        assert!(page.gv_end_play());
+        assert_eq!(read(&mut page, &index).trim(), prep);
+        assert!(page.gv_start_play(tonight.id));
+        page.gv_note_set(prompt);
+        assert_eq!(read(&mut page, &index), "## What happened\n\n");
     }
 
     /// T18.3: the recap's embed, the plan lines still to come and the open threads, each once,

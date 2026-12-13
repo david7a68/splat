@@ -2243,7 +2243,7 @@ struct Connections {
 impl Connections {
     const SIZE: usize = 24;
 
-    fn new(item: &Item, index: &ContentIndex) -> Self {
+    fn new(item: &Item, index: &ContentIndex, page: usize) -> Self {
         let all = crate::world::related::related_facts(item, index);
         let count = [
             all.linked.len(),
@@ -2266,7 +2266,7 @@ impl Connections {
             page: 0,
             count,
         };
-        view.show(0);
+        view.show(page.min(count.saturating_sub(1)));
         view
     }
 
@@ -2337,7 +2337,14 @@ fn related(
     let cache = &mut host.jump(root).connections;
     let view = match cache {
         Some(view) if view.id == id && view.generation == index.generation() => view,
-        _ => cache.insert(Connections::new(item, index)),
+        _ => {
+            // A session save updates the excerpts while this reader stays on the same note.
+            let page = cache
+                .as_ref()
+                .filter(|view| view.id == id)
+                .map_or(0, |view| view.page);
+            cache.insert(Connections::new(item, index, page))
+        }
     };
     let facts = view.visible.clone();
     let mut empty = view.count == 0 && facts.recent.is_empty();
@@ -2453,7 +2460,12 @@ fn related(
             .into_any_element();
     }
     if !facts.recent.is_empty() {
-        column = column.child(kit::heading(kit::Heading::Section("Recent play"), false));
+        let heading = if root.app.lookup.updating_index() {
+            "Recent play · Updating…"
+        } else {
+            "Recent play"
+        };
+        column = column.child(kit::heading(kit::Heading::Section(heading), false));
         for (at, line) in facts.recent.into_iter().enumerate() {
             let to = index.items[line.source].entry.id;
             column = column

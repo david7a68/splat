@@ -34,9 +34,10 @@ This reference describes how Splat behaves across pages. The
   on Encounters. With no campaign, each page that needs one says what it is
   for and offers **Add campaign** (or **Choose a campaign**) and **Open the
   Library**.
-- **Lookup** (Ctrl+K) opens beside any page. While it is open and the keyboard
-  is outside it, Ctrl+K gives it the keyboard with its search selected; from
-  inside it, Ctrl+K closes it. It keeps up to five results above
+- **Lookup** (Ctrl+K) opens beside any page. With words selected on one line
+  in a note, Ctrl+K opens the link picker for those words. When Lookup is
+  open, Ctrl+K from another pane selects the search text. From inside
+  Lookup, Ctrl+K closes it. It keeps up to five results above
   the reader and marks the open one. **Show all** opens the full list in place.
   Each result marks the search's words, and under its name shows the words
   around them in its text. With no words, Lookup lists the entries you opened
@@ -66,10 +67,15 @@ This reference describes how Splat behaves across pages. The
 - Edit formatted words directly in a note. Splat keeps the Markdown, including
   line breaks and link destinations. The keyboard, mouse and Undo work across
   the whole note. Ctrl+E shows the Markdown for the block at the caret or the
-  selected blocks. Press it again to return with the same selection.
-- On Session, `Source` and `Formatted` do the same as Ctrl+E. The text starts at
-  the left and fits at most 75 characters per line until you widen the column.
-  With text in the note, the editor hides empty headings. When the entire
+  selected blocks. Press it again to return with the same selection. Typing
+  brings the caret back into view after a scroll.
+- Right-click selected words or press Shift+F10 to see Bold, Italic and Link.
+  With no selection in formatted text, Ctrl+B and Ctrl+I wait for you to type
+  before they add Markdown. In Source they add the marks immediately.
+- On Session, `Source` and `Formatted` do the same as Ctrl+E. The `Note` tab
+  opens with the draft and, when space permits, a read-only reference on the
+  left. Empty headings stay visible during prep. In play, Splat can hide
+  unused sections while you work elsewhere in the note. When the entire
   plan section repeats the plan beside the note, the editor hides that
   section. If the plan is out of view, it shows a count. Use `Source` to see
   the original lines in place of previews.
@@ -82,8 +88,10 @@ This reference describes how Splat behaves across pages. The
   Ctrl+F puts the keyboard in the page's search field (or Lookup's, while
   Lookup has the keyboard), its words selected. While a dialog or a menu is
   open, Ctrl+F finds only in it, and does nothing to the page under it.
-- On Session, `Headings` shows the word count and lists all headings. Select
-  one to put the caret there.
+- On Session, `Headings` shows the word count and lists all headings. Both
+  `Headings` and the scene outline put the caret below an empty heading.
+  Ctrl+J opens a fresh line at the end of `What happened` or, without that
+  heading, at the end of the note. Opening the line adds nothing to the file.
 - Ctrl+H in a session note opens the find bar with a `Replace with` row.
   Enter replaces the current match. Ctrl+Alt+Enter or `Replace all` replaces
   every match it can change. Each replace is one Ctrl+Z in the note. Replace
@@ -95,7 +103,9 @@ This reference describes how Splat behaves across pages. The
 - In the reader, a bold phrase opens Lookup when it resolves to an entry.
   Tab reaches each link. Enter or Space opens it. Inside the block you are
   editing, Ctrl+click or Ctrl+Enter follows a Markdown or wiki link.
-  Each link has its own target, at least 24 px square.
+  Use `Edit label` on the link's menu to change its words. For embedded
+  text marked `Read only`, `Edit link` in the draft selects the reference
+  in Source. Each link has its own target, at least 24 px square.
 - In Library, **Create entry**, **Copy to…**, **Choose for this campaign** and
   **Delete entry** (on an entry the campaign owns) each leave a result with
   Undo. Undo refuses, with its reason, when a file or the campaign's choices

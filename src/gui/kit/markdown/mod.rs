@@ -243,6 +243,14 @@ pub struct SourceProbe(
 );
 
 impl SourceProbe {
+    pub(crate) fn context_link(
+        &self,
+        point: Option<gpui::Point<Pixels>>,
+        window: &Window,
+    ) -> Option<(usize, gpui::Point<Pixels>)> {
+        self.0.borrow().as_ref()?.context_link(point, window)
+    }
+
     pub(crate) fn cell(
         &self,
         position: gpui::Point<Pixels>,
@@ -2045,9 +2053,9 @@ impl RenderOnce for Markdown {
             }
         });
         let written = !matches!(self.view, View::Reader);
-        let on_embed = match self.view {
-            View::Formatted(visual) => visual.on_embed,
-            _ => None,
+        let (on_embed, edit_embed) = match self.view {
+            View::Formatted(visual) => (visual.on_embed, visual.edit_embed),
+            _ => (None, None),
         };
         let draw = Rc::new(Draw {
             #[cfg(test)]
@@ -2058,6 +2066,7 @@ impl RenderOnce for Markdown {
             mode,
             written,
             on_embed,
+            edit_embed,
             spacing: match mode {
                 Mode::Dense => px(3.0),
                 Mode::Row { .. } => px(0.0),
@@ -2391,18 +2400,31 @@ impl RenderOnce for Markdown {
     }
 }
 
-/// An embedded note's look, in every reader (`lookup::embed`): its words (`words`) under a
-/// `Type::Small` muted `From` and, one `S` after it, the link to the note (`from`).
-fn embedded(from: impl IntoElement, words: Markdown) -> AnyElement {
+/// The rule ends with the borrowed words. Only the host can edit their reference.
+fn embedded(from: impl IntoElement, edit: Option<super::Button>, words: Markdown) -> AnyElement {
     crate::gui::kit::v_flex()
         .relative()
+        .border_l(HAIRLINE_WIDTH)
+        .border_color(colors().rule)
+        .pl(S)
         .child(select::entry(words.id.clone(), words.file.clone()))
         .gap(XS)
         .child(
-            crate::gui::kit::h_flex()
-                .gap(S)
-                .child(super::text(Type::Small, colors().muted, "From"))
-                .child(from),
+            wrapping_row()
+                .gap_x(M)
+                .child(
+                    crate::gui::kit::h_flex()
+                        .min_w_0()
+                        .gap(S)
+                        .child(super::text(Type::Small, colors().muted, "From").flex_none())
+                        .child(from),
+                )
+                .child(
+                    crate::gui::kit::h_flex()
+                        .gap(XS)
+                        .child(super::text(Type::Small, colors().muted, "Read only"))
+                        .children(edit),
+                ),
         )
         .child(words)
         .child(select::end())
@@ -2781,6 +2803,7 @@ struct Draw {
     /// The note as it is written (`Markdown::written`).
     written: bool,
     on_embed: Option<previews::OnEmbed>,
+    edit_embed: Option<previews::EditEmbed>,
     /// The space after a block that keeps its own.
     spacing: Pixels,
     /// The measure prose keeps while tables take the whole width (`Markdown::wide_tables`).
@@ -3106,9 +3129,10 @@ impl Draw {
                     let element = self.embed(at, embed, cx);
                     // The embedded reader owns its own selection and links. A press in
                     // its words must never place the host note's caret.
-                    let outside = self.presses.clone().filter(|_| {
-                        self.written && matches!(embed.shown, parse::Embedded::Note { .. })
-                    });
+                    let outside = self
+                        .presses
+                        .clone()
+                        .filter(|_| self.written && embed.interactive());
                     Some(
                         div()
                             .w_full()
@@ -3228,6 +3252,22 @@ impl Draw {
     /// compact warning that says why it shows nothing. The words' reader is kept under the
     /// embed's identity, so it keeps its state while the embed stays.
     fn embed(&self, at: usize, embed: &parse::Embed, cx: &mut App) -> AnyElement {
+        if embed.interactive() {
+            self.report_stop_row(at);
+        }
+        let edit = embed
+            .edit
+            .clone()
+            .zip(self.edit_embed.clone())
+            .map(|(range, edit)| {
+                super::Button::quiet(
+                    self.part(Part::EditEmbed(self.id_of(embed.control))),
+                    "Edit link",
+                )
+                .density(Density::Read)
+                .name(format!("Edit link to {}", &self.words[range.clone()]))
+                .on_click(move |_, window, cx| edit(range.clone(), window, cx))
+            });
         let (file, label, words) = match &embed.shown {
             parse::Embedded::Summary(words) => {
                 return super::secondary_text(words.clone()).into_any_element();
@@ -3235,13 +3275,13 @@ impl Draw {
             parse::Embedded::Fault(words) => {
                 return super::Message::new(super::Tone::Warning, words.clone())
                     .small()
+                    .when_some(edit, |message, edit| message.action(edit.line_start()))
                     .into_any_element();
             }
             parse::Embedded::Note { file, label, words } => (file, label, words),
         };
         let id = file.id();
         let control = self.id_of(embed.control);
-        self.report_stop_row(at);
         // The link opens the note it showed, by its id, even when another note takes its name.
         let to = link_index_of(cx).and_then(|index| index.destination_of(id));
         let target = LinkTarget::Note(id.to_string());
@@ -3280,6 +3320,7 @@ impl Draw {
         );
         embedded(
             link,
+            edit,
             words.when(self.spelling.is_some(), |words| {
                 words.spelling(Default::default())
             }),
@@ -3702,13 +3743,15 @@ impl Draw {
         #[cfg(test)]
         let stop_row = self.stop_row(at);
         let (presses, prepared) = (self.presses.clone(), self.kept.clone());
+        let editable =
+            presses.is_some() && matches!(target, LinkTarget::Note(_) | LinkTarget::Url(_));
         let words = words.clone();
         Rc::new(move |lines: &[Bounds<Pixels>]| {
             // The card opens from the link's whole box (every line of a wrapped link), so it
             // covers none of it; it is drawn once, beside the link's boxes.
             let layer = card.as_ref().and_then(|(_, drawn)| {
                 let whole = lines.iter().copied().reduce(|a, b| a.union(&b))?;
-                super::link_card::layer(drawn, Some(whole))
+                super::link_card::layer(drawn, Some(whole), editable)
             });
             lines
                 .iter()
@@ -3728,6 +3771,12 @@ impl Draw {
                         .w(bounds.size.width)
                         .h(height)
                         .cursor_pointer()
+                        .when_some(presses.clone().filter(|_| editable), |element, presses| {
+                            let focus = focus.clone();
+                            element.child(super::on_paint(move |bounds, _, _| {
+                                presses.link(bounds, control.source(), focus);
+                            }))
+                        })
                         .when(ring, |element| {
                             element.child(
                                 div()
@@ -4267,6 +4316,7 @@ enum Part {
     /// An embed's `From` link, and the reader of its words: the reader's state is that note's
     /// (its key holds the note's id), so another note at the embed starts as written.
     From(ControlId),
+    EditEmbed(ControlId),
     Embed(ControlId, uuid::Uuid),
     /// A link's target over one wrapped line of its words.
     Link(ControlId, usize),
@@ -4295,6 +4345,7 @@ fn part_id(view: &Arc<ElementId>, part: Part) -> ElementId {
         Part::Task(id) => format!("task-{id}"),
         Part::Fold(id) => format!("fold-{id}"),
         Part::From(id) => format!("from-{id}"),
+        Part::EditEmbed(id) => format!("edit-embed-{id}"),
         Part::Embed(id, note) => format!("embed-{id}-{note}"),
         Part::Link(id, line) => format!("link-{id}-{line}"),
         Part::Card(id) => format!("card-{id}"),

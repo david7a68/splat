@@ -41,7 +41,7 @@ pub(super) struct Stops {
     pub controls: bool,
     /// A foldable callout's fold control.
     pub folds: bool,
-    /// An embed's `From` link.
+    /// An embed's `From` link or the editor's action to repair it.
     pub embeds: bool,
 }
 
@@ -72,7 +72,7 @@ impl Stops {
                 ..Self::default()
             },
             Block::Embed(embed) => Self {
-                embeds: matches!(embed.shown, super::parse::Embedded::Note { .. }),
+                embeds: embed.interactive(),
                 ..Self::default()
             },
             _ => Self::default(),

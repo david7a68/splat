@@ -254,8 +254,9 @@ fn merge_hits(entries: &[(usize, bool)], written: &[(usize, bool)]) -> Vec<Hit> 
 #[derive(Clone, Debug, PartialEq)]
 enum Source {
     Entry,
-    /// A plain note. It has no file identity of its own.
-    Note(Role),
+    /// A plain note. Session front matter names the session in other notes, so its hash
+    /// is part of the identity a single-file update must preserve.
+    Note(Role, Option<u64>),
     /// A heading in a plain note: the note, and the heading's words.
     Heading(Uuid, String),
 }
@@ -573,7 +574,7 @@ thread_local! {
     static PLACES_WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// A hash of a file's whole text, for comparing a file with the one the index read.
+/// A hash for comparing text with what the index read.
 pub(crate) fn text_hash(text: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -687,7 +688,7 @@ pub struct ContentIndex {
     world: Arc<Vec<usize>>,
     mentions: imbl::HashMap<Uuid, Vec<Mention>>,
     /// The targets' names and keys the mentions were found by, kept so that a changed note's
-    /// mentions are found again from its own text (`world_note_changed`).
+    /// mentions are found again from its own text (`replace_mentions`).
     mention_matcher: Arc<MentionMatcher>,
     /// What each world entry is part of: each group's name as written, and the group when
     /// found.
@@ -912,11 +913,11 @@ impl Item {
     /// Lookup's search finds it. What the DM wrote in a session has its own results, from the
     /// session page (`search_written`).
     fn searched(&self) -> bool {
-        !matches!(self.source, Source::Note(Role::Session | Role::Transcript))
+        !matches!(self.note_role(), Some(Role::Session | Role::Transcript))
     }
 
     pub fn is_note(&self) -> bool {
-        matches!(self.source, Source::Note(_))
+        matches!(self.source, Source::Note(..))
     }
 
     /// A heading of a note, which Lookup finds as its own item: not a file.
@@ -935,7 +936,7 @@ impl Item {
     }
 
     pub fn is_world_note(&self) -> bool {
-        self.source == Source::Note(Role::World)
+        self.note_role() == Some(Role::World)
     }
 
     pub fn is_private(&self) -> bool {
@@ -949,7 +950,7 @@ impl Item {
     /// What a plain note is for. Nothing, for an entry or a heading.
     pub fn note_role(&self) -> Option<Role> {
         match self.source {
-            Source::Note(role) => Some(role),
+            Source::Note(role, _) => Some(role),
             _ => None,
         }
     }
@@ -1218,7 +1219,7 @@ fn link_texts(item: &Item, add: &mut dyn FnMut(&str)) {
 /// What the index does with one changed campaign file (`ContentIndex::follow_step`).
 enum FollowStep {
     /// The file's note, made again by the load's own functions (`entry_item`, `note_items`),
-    /// and the errors the file now gives: every table follows it (`world_note_changed`).
+    /// and the errors the file now gives: every table follows it (`follow_files`).
     Patch {
         at: usize,
         item: Box<Item>,
@@ -1471,7 +1472,7 @@ fn note_items(
         entry,
         subtitle.to_owned(),
         lower_body.to_lowercase(),
-        Source::Note(note.role),
+        Source::Note(note.role, note.session_front),
     );
     main.lines = lines;
     main.properties = note.properties;
@@ -2020,10 +2021,10 @@ impl ContentIndex {
             let item = &items[at];
             if item.searched() {
                 note_words(item, add);
-            } else if matches!(item.source, Source::Note(Role::Session)) {
+            } else if item.note_role() == Some(Role::Session) {
                 // A session note by its name, for the link picker (`search_best`); Lookup's
-                // search leaves it out (`searched`) and finds past play its own way. A patch
-                // never reaches it: a note in the sessions folder is a full load (`follow_step`).
+                // search leaves it out (`searched`) and finds past play its own way.
+                // A session body edit keeps that name (`follow_step`).
                 add(&item.lower);
             }
         });
@@ -2157,13 +2158,18 @@ impl ContentIndex {
                     if item.in_world() {
                         next.world_note_changed(at, *item, errors);
                         changed.push(at);
+                    } else if item.note_role() == Some(Role::Session) {
+                        next.replace_mentions(at, *item);
                     } else {
                         Arc::make_mut(&mut next.bodies).change(at, Some(&item.entry));
                         next.items[at] = Arc::new(*item);
                     }
                     // Only the file read here gets a new stamp: another file that changed
                     // keeps its old one, so the next files check still follows it.
-                    next.files_seen.read(file, stamp);
+                    // External session folders have their own scan, outside `walk_stamps`.
+                    if std::path::Path::new(path).is_relative() {
+                        next.files_seen.read(file, stamp);
+                    }
                 }
                 reload => {
                     if let FollowStep::ReloadNote { at, item, .. } = reload
@@ -2341,7 +2347,31 @@ impl ContentIndex {
         let Some(root) = root else {
             return FullLoad("the owner changed");
         };
-        let Ok(file) = crate::library::note_path(root, path) else {
+        let Some(&at) = self.locations.get(&(owner, path.to_owned())) else {
+            return FullLoad("a file the index has no note for");
+        };
+        let old = &self.items[at];
+        let sessions = self
+            .timeline_folder
+            .clone()
+            .unwrap_or_else(|| root.join(crate::session_notes::DEFAULT_FOLDER));
+        // An external session is indexed by absolute path. Check each component relative
+        // to its registered folder, just as for notes inside the campaign.
+        let session = old.note_role() == Some(Role::Session);
+        let external = session && std::path::Path::new(path).is_absolute();
+        let (folder, relative) = if external {
+            let Some(relative) = std::path::Path::new(path)
+                .strip_prefix(&sessions)
+                .ok()
+                .and_then(|p| p.to_str())
+            else {
+                return FullLoad("the session folder changed");
+            };
+            (&sessions, relative)
+        } else {
+            (root, path)
+        };
+        let Ok(file) = crate::library::note_path(folder, relative) else {
             return FullLoad("the file is no longer inside its registered folder");
         };
         // A nested package or two registrations can put one file under two owners.
@@ -2350,25 +2380,18 @@ impl ContentIndex {
             .iter()
             .map(|c| &c.path)
             .chain(self.modules.iter().map(|m| &m.path))
+            .chain(external.then_some(&sessions))
             .filter(|folder| file.starts_with(folder))
             .nth(1)
             .is_some()
         {
             return FullLoad("the file belongs to more than one folder");
         }
-        let sessions = self
-            .timeline_folder
-            .clone()
-            .unwrap_or_else(|| root.join(crate::session_notes::DEFAULT_FOLDER));
-        if matches!(owner, OwnerKey::Campaign(_)) && file.starts_with(&sessions) {
-            return FullLoad("a note in the sessions folder");
+        if matches!(owner, OwnerKey::Campaign(_)) && file.starts_with(&sessions) && !session {
+            return FullLoad("another file in the sessions folder");
         }
-        let Some(&at) = self.locations.get(&(owner, path.to_owned())) else {
-            return FullLoad("a file the index has no note for");
-        };
-        let old = &self.items[at];
         if old.duplicate_identity
-            || (old.in_world()
+            || ((old.in_world() || session)
                 && (!self.duplicate_world.is_empty()
                     || !self.mention_matcher.shared_ids.is_empty()))
         {
@@ -2432,12 +2455,12 @@ impl ContentIndex {
                 }
                 (item, Vec::new())
             }
-            Source::Note(Role::World) if !splat_note => {
+            Source::Note(role @ (Role::World | Role::Session), _) if !splat_note => {
                 let Some(note) =
                     world::plain_note(root, &sessions, &file, Some(self), || Some(text))
-                        .filter(|note| note.role == Role::World && note.path == path)
+                        .filter(|note| note.role == role && note.path == path)
                 else {
-                    return FullLoad("the file is no longer a plain World note");
+                    return FullLoad("the plain note changed role or path");
                 };
                 let errors = note
                     .properties
@@ -2517,14 +2540,13 @@ impl ContentIndex {
     /// and their counts, its mentions and the histories they make, its link problems, its fault
     /// and its errors.
     fn world_note_changed(&mut self, at: usize, item: Item, errors: Vec<String>) {
-        let old = Arc::clone(&self.items[at]);
         #[allow(
             clippy::expect_used,
-            reason = "follow_step patches only a World note, which is in `world`"
+            reason = "follow_files calls this only for a World note, which is in `world`"
         )]
         let doc = self.world.binary_search(&at).expect("a World note");
         // The words a search and the World list find it by.
-        if old.searched() {
+        if self.items[at].searched() {
             self.words.replace(at, |add| note_words(&item, add));
         }
         self.world_words.replace(doc, |add| world_words(&item, add));
@@ -2546,43 +2568,10 @@ impl ContentIndex {
             self.world_choices = Arc::new(self.world_counts.choices());
             self.world_facets[doc] = facets;
         }
-        // Its mentions of other notes: what its old text made, out; what its new text makes, in.
-        let matcher = Arc::clone(&self.mention_matcher);
-        let before = matcher.of_source(at, &old, &mut HashMap::new());
-        let after = matcher.of_source(at, &item, &mut HashMap::new());
-        let outgoing: Vec<_> = after
-            .iter()
-            .map(|(target, _)| matcher.targets[*target])
-            .collect();
-        let targets: Vec<_> = before
-            .iter()
-            .map(|(target, _)| matcher.targets[*target])
-            .chain(outgoing.iter().copied())
-            .collect();
-        let id_of = |target: usize| self.items[matcher.targets[target]].entry.id;
-        let mut named: Vec<Uuid> = targets.iter().map(|&at| self.items[at].entry.id).collect();
-        named.sort_unstable();
-        named.dedup();
-        for id in &named {
-            if let Some(list) = self.mentions.get_mut(id) {
-                list.retain(|mention| mention.source != at);
-                if list.is_empty() {
-                    self.mentions.remove(id);
-                }
-            }
-        }
-        for (target, mentions) in after {
-            let list = self.mentions.entry(id_of(target)).or_default();
-            let place = list.partition_point(|mention| mention.source < at);
-            list.splice(place..place, mentions);
-        }
         // An event's date stays (`follow_step`), so the histories it is in are those of each
         // note it names or named.
         let event = world::when(&item.entry).is_some();
-        self.items[at] = Arc::new(item);
-        let mut checks = std::mem::take(&mut self.world_checks);
-        Arc::make_mut(&mut checks).changed(self, at, &targets, &outgoing);
-        self.world_checks = checks;
+        let named = self.replace_mentions(at, item);
         let mut stories = std::mem::take(&mut self.stories);
         stories.changed(self, at);
         self.stories = stories;
@@ -2622,6 +2611,45 @@ impl ContentIndex {
             faults.changed(at, self);
             let _ = self.note_faults.set(faults);
         }
+    }
+
+    /// Replace a World or session note together with its outgoing mentions. Even a change
+    /// to one word can move the lines or change the excerpt shown on another note.
+    fn replace_mentions(&mut self, at: usize, item: Item) -> Vec<Uuid> {
+        let matcher = Arc::clone(&self.mention_matcher);
+        let before = matcher.of_source(at, &self.items[at], &mut HashMap::new());
+        let after = matcher.of_source(at, &item, &mut HashMap::new());
+        let outgoing: Vec<_> = after
+            .iter()
+            .map(|(target, _)| matcher.targets[*target])
+            .collect();
+        let targets: Vec<_> = before
+            .iter()
+            .map(|(target, _)| matcher.targets[*target])
+            .chain(outgoing.iter().copied())
+            .collect();
+        let id_of = |target: usize| self.items[matcher.targets[target]].entry.id;
+        let mut named: Vec<Uuid> = targets.iter().map(|&at| self.items[at].entry.id).collect();
+        named.sort_unstable();
+        named.dedup();
+        for id in &named {
+            if let Some(list) = self.mentions.get_mut(id) {
+                list.retain(|mention| mention.source != at);
+                if list.is_empty() {
+                    self.mentions.remove(id);
+                }
+            }
+        }
+        for (target, mentions) in after {
+            let list = self.mentions.entry(id_of(target)).or_default();
+            let place = list.partition_point(|mention| mention.source < at);
+            list.splice(place..place, mentions);
+        }
+        self.items[at] = Arc::new(item);
+        let mut checks = std::mem::take(&mut self.world_checks);
+        Arc::make_mut(&mut checks).changed(self, at, &targets, &outgoing);
+        self.world_checks = checks;
+        named
     }
 
     /// Whether an item has the name `query` (trimmed, in lower case; `exact_names`).
@@ -3999,7 +4027,7 @@ impl ContentIndex {
     pub fn search_best(&self, query: &str, best: usize) -> (Vec<usize>, usize) {
         let typed = Typed::new(query);
         let mut found = self.rank(&typed, query, self.candidates(&typed), |item| {
-            item.searched() || matches!(item.source, Source::Note(Role::Session))
+            item.searched() || item.note_role() == Some(Role::Session)
         });
         let total = found.len();
         if found.len() > best {
@@ -4418,6 +4446,11 @@ impl FilesSeen {
 }
 
 impl Lookup {
+    /// Until the next index lands, Recent play still shows the last snapshot.
+    pub fn updating_index(&self) -> bool {
+        self.pending.is_some() || self.next != Changed::Nothing
+    }
+
     /// Routing can request another read after this frame's poll. A test must also wait
     /// for that read and for the file check requested when the window gets focus.
     #[cfg(any(test, feature = "test-support"))]
@@ -6305,7 +6338,17 @@ mod tests {
             Uuid::new_v4()
         );
         let harbour = |front: &str, body: &str| format!("---\n{front}---\n# Harbour\n\n{body}");
+        let session_id = Uuid::new_v4();
+        let session = |title: &str, words: &str| {
+            format!(
+                "---\nsession_id: {session_id}\nsession_title: {title}\nsession_date: 2026-01-01\nsession_number: 1\n---\n\n## What happened\n\n{words}\n"
+            )
+        };
         let (_dir, campaign) = campaign_with(&[
+            (
+                "Sessions/Session 1.md",
+                &session("Crossing", "[[Rook]] left at dusk."),
+            ),
             (
                 "Locations/Old Mill.md",
                 &mill_file("The smugglers hide crates. See [[Ferry]].\n"),
@@ -6430,6 +6473,30 @@ mod tests {
         let patch = true;
         let load = false;
         for (what, path, text, follows) in [
+            (
+                "a session's words",
+                "Sessions/Session 1.md",
+                session("Crossing", "[[Rook]] left at dawn."),
+                patch,
+            ),
+            (
+                "a session's mentions and tasks",
+                "Sessions/Session 1.md",
+                session("Crossing", "- [ ] Find [[Lost Pier]]."),
+                patch,
+            ),
+            (
+                "a session's restored words",
+                "Sessions/Session 1.md",
+                session("Crossing", "[[Rook]] left at dusk."),
+                patch,
+            ),
+            (
+                "a session's title",
+                "Sessions/Session 1.md",
+                session("Departure", "[[Rook]] left at dusk."),
+                load,
+            ),
             (
                 "body words",
                 "Locations/Old Mill.md",
@@ -7959,7 +8026,7 @@ mod tests {
             section: presentation::Section::World,
             builtin: None,
             from_sheet: false,
-            source: Source::Note(Role::World),
+            source: Source::Note(Role::World, None),
             duplicate_identity: false,
             lower_body,
             lines: Vec::new(),
@@ -9436,7 +9503,7 @@ mod tests {
         for number in 0..4 {
             let name = format!("Session {number}");
             let mut session = note_item(&name, &body(&mut seed, 4));
-            session.source = Source::Note(Role::Session);
+            session.source = Source::Note(Role::Session, None);
             session.lines = world::lines::lines(&session.entry.body, &name, &HashMap::new());
             items.push(session);
         }
@@ -9462,7 +9529,7 @@ mod tests {
             .map(|at| world_item(&format!("Inn {at}/Inn.md"), "Inn", &[], "A room.\n"))
             .collect();
         let mut session = note_item("Session 1", &"Inn [[Inn]] ".repeat(100));
-        session.source = Source::Note(Role::Session);
+        session.source = Source::Note(Role::Session, None);
         session.lines = world::lines::lines(&session.entry.body, "Session 1", &HashMap::new());
         items.push(session);
         let index = index_of(items);

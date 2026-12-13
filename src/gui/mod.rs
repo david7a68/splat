@@ -1138,7 +1138,7 @@ impl Render for SplatRoot {
         let strip = (self.app.encounters.has_run() && self.app.page != Page::Run)
             .then(|| pages::run::render_strip(self, window, cx));
         let party_bar = pages::party::render_bar(self, window, cx);
-        let banner = pages::sessions::render_banner(self, window, cx);
+        pages::sessions::prepare_banner(self);
         // One panel beside the page at a time: Lookup, or the session's notes.
         let side_column = self.side_column(window);
         let (side, note_text) = if self.app.lookup.place() == crate::lookup::Place::Panel {
@@ -1185,7 +1185,7 @@ impl Render for SplatRoot {
                 // pointer parked on it (`Sessions::banner`).
                 .children(pages::screen::pin_footer(self, window, cx))
                 .children(self.file_notice(cx))
-                .children(banner);
+                .children(pages::sessions::render_banner(self, window, cx));
         // After the page drew: its list answered its search, so the place is what was shown.
         places::observe(self);
         let dialogs = [

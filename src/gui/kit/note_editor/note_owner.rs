@@ -120,6 +120,7 @@ pub(super) struct Note {
     /// The text the decorations and section rules were made from.
     styled: SharedString,
     pub(super) skip_spelling: Vec<Range<usize>>,
+    pub(super) links: Vec<Range<usize>>,
     /// The face the text area wraps this prose in, from the same styles as its decorations.
     pub(super) prose: Type,
     /// Where each section heading of the seat's text ends.
@@ -154,6 +155,7 @@ impl Note {
             seated: None,
             styled: SharedString::default(),
             skip_spelling: Vec::new(),
+            links: Vec::new(),
             prose: Type::Prose,
             rules: Rc::default(),
             words: SharedString::default(),
@@ -211,6 +213,11 @@ impl Note {
 
     pub(super) fn revealed(&mut self) {
         self.reveal = None;
+    }
+
+    pub(super) fn reveal_caret(&mut self, cx: &mut Context<NoteState>) {
+        self.reveal = Some(Reveal::Nearest);
+        cx.notify();
     }
 
     /// Whether the input method has marked text in the text area (a composition).
@@ -411,8 +418,7 @@ impl Note {
             cx.notify();
         }
         if self.model.selection() != selection {
-            self.reveal = Some(Reveal::Nearest);
-            cx.notify();
+            self.reveal_caret(cx);
         }
         self.sync(pointer, window, cx);
     }
@@ -609,7 +615,8 @@ impl Note {
             // The text area holds the model's words now; their styles follow in `sync`.
             self.seated = self.model.seat().map(|seat| (seat, self.model.revision()));
             self.words = SharedString::from(self.model.source().to_owned());
-            cx.notify();
+            // Input already moved the selection before `after` takes its snapshot.
+            self.reveal_caret(cx);
             self.edits.push(edit);
         }
     }
@@ -685,11 +692,13 @@ impl Note {
                 .decorations
                 .retain_mut(|decoration| project(&mut decoration.range));
             style.skip_spelling.retain_mut(project);
+            style.links.retain_mut(project);
             for rule in &mut style.rules {
                 *rule = map.shown(*rule);
             }
         }
         self.skip_spelling = style.skip_spelling;
+        self.links = style.links;
         self.styled = text;
         self.prose = style.prose;
         self.rules = Rc::new(style.rules);

@@ -125,11 +125,6 @@ impl NoteRead {
             self.selection.end
         }
     }
-
-    /// The caret, with the revision it is of: `None` while an edit waits for the draft.
-    pub fn whole_caret(&self) -> Option<(BodyRevision, usize)> {
-        Some((self.revision?, self.caret()))
-    }
 }
 
 /// A note editor's state that the caller keeps (`NoteEditor::handle`): it reads the note and
@@ -437,7 +432,7 @@ impl RenderOnce for NoteEditor {
             tables,
             headings,
         } = state.update(cx, |state, cx| state.frame(&snapshot, given, window, cx));
-        let spelling = moves::spell_layer(&state, &tables, window, cx);
+        let menu = moves::context_layer(&state, &tables, window, cx);
         let name = self.name.clone().unwrap_or_default();
         let at_rest = seat.is_none();
         let area = seat.as_ref().map(|_| {
@@ -514,10 +509,19 @@ impl RenderOnce for NoteEditor {
                 .child(super::secondary_text(EMPTY_HINT))
                 .into_any_element()
         } else {
+            let visual = (!state.read(cx).is_source()).then(|| {
+                let mut visual = self.visual.clone().at(state.read(cx).read().revision);
+                let editing = state.clone();
+                visual.edit_embed = Some(Rc::new(move |range, window, cx| {
+                    editing.update(cx, |state, cx| {
+                        state.input(moves::Input::EditEmbed(drawn.map(|()| range)), window, cx);
+                    });
+                }));
+                visual
+            });
             document(
                 &self,
-                (!state.read(cx).is_source())
-                    .then(|| self.visual.clone().at(state.read(cx).read().revision)),
+                visual,
                 (words, window_start..window_end),
                 (
                     seat,
@@ -674,8 +678,9 @@ impl RenderOnce for NoteEditor {
                 },
             )
             .child(column)
+            .children(state.read(cx).link_hints(cx))
             .children(after)
-            .children(spelling)
+            .children(menu)
             .child(watch);
         // Filling its parent, the note scrolls in the kit's column: its bar has a lane of its
         // own, so no word runs under it.
@@ -735,7 +740,7 @@ impl RenderOnce for NoteEditor {
         frame = frame.capture_any_mouse_down(move |event, window, cx| {
             if event.button == gpui::MouseButton::Right
                 && right.update(cx, |state, cx| {
-                    state.spelling_menu(Some(event.position), window, cx)
+                    state.context_menu(Some(event.position), window, cx)
                 })
             {
                 claim_press(window, cx);
@@ -782,6 +787,10 @@ gpui::actions!(
 /// What a key of a note's words does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoteKeyAct {
+    Bold,
+    Italic,
+    Link,
+    Follow,
     Source,
     Fold,
     Open,
@@ -799,9 +808,29 @@ const NOTE_EDITOR: &str = "NoteEditor";
 /// keyboard arrives as { without Shift. Plain Ctrl+[ and Ctrl+] still indent lists.
 pub const KEYS: &[super::KeyRow<NoteKeyAct>] = &[
     super::KeyRow {
+        action: NoteKeyAct::Bold,
+        chords: &[super::Chord::Ctrl("b")],
+        words: "Toggle bold",
+    },
+    super::KeyRow {
+        action: NoteKeyAct::Italic,
+        chords: &[super::Chord::Ctrl("i")],
+        words: "Toggle italic",
+    },
+    super::KeyRow {
+        action: NoteKeyAct::Link,
+        chords: &[super::Chord::Ctrl("k")],
+        words: "Link the selected words to a note",
+    },
+    super::KeyRow {
+        action: NoteKeyAct::Follow,
+        chords: &[super::Chord::Ctrl("enter")],
+        words: "Follow the link at the caret",
+    },
+    super::KeyRow {
         action: NoteKeyAct::Source,
         chords: &[super::Chord::Ctrl("e")],
-        words: "Show or hide Markdown source",
+        words: "Show or hide Markdown for the current block or selection",
     },
     super::KeyRow {
         action: NoteKeyAct::Insert,
@@ -811,7 +840,7 @@ pub const KEYS: &[super::KeyRow<NoteKeyAct>] = &[
     super::KeyRow {
         action: NoteKeyAct::TableMenu,
         chords: &[super::Chord::Shift("f10")],
-        words: "Check spelling or open the cell menu",
+        words: "Format a selection, edit a link label, check spelling or open the cell menu",
     },
     super::KeyRow {
         action: NoteKeyAct::Fold,
@@ -856,7 +885,13 @@ pub fn bindings(cx: &App) -> Vec<gpui::KeyBinding> {
                 NoteKeyAct::TableMenu => Box::new(TableMenu),
                 NoteKeyAct::Fold => Box::new(FoldSection),
                 NoteKeyAct::Open => Box::new(OpenSection),
-                NoteKeyAct::Nest | NoteKeyAct::Unnest => return Vec::new(),
+                // The input and app already bind these. The editor takes their actions.
+                NoteKeyAct::Bold
+                | NoteKeyAct::Italic
+                | NoteKeyAct::Link
+                | NoteKeyAct::Follow
+                | NoteKeyAct::Nest
+                | NoteKeyAct::Unnest => return Vec::new(),
             };
             vec![(action, Some(NOTE_EDITOR))]
         },

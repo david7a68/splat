@@ -311,6 +311,26 @@ pub struct InsertPlace {
     pub then: &'static str,
 }
 
+/// A line to show now and make with the first words typed there. Its anchor
+/// is a byte of the unchanged note, never a position in a temporary copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FreshLine {
+    pub at: usize,
+    pub before: &'static str,
+    pub then: &'static str,
+}
+
+impl FreshLine {
+    /// A heading ending at `at`, with no blank line before the next heading or EOF.
+    pub fn after(at: usize) -> Self {
+        Self {
+            at,
+            before: "\n",
+            then: "",
+        }
+    }
+}
+
 /// What a link would be part of where it is written (`NoteModel::link_context`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkContext {
@@ -987,6 +1007,8 @@ impl std::fmt::Debug for Part {
 pub struct NoteModel {
     source: String,
     presentation: display::Presentation,
+    /// A formatting key at a caret belongs to this view until its next input or move.
+    pending_style: display::PendingStyle,
     segments: Vec<Segment>,
     tasks: Vec<usize>,
     /// A reference link can take its definition from outside the active block.
@@ -1016,6 +1038,8 @@ enum Since {
     Move,
     /// The DM placed a caret at the typing position of a displayed row.
     TypingPosition,
+    /// An empty row that needs line breaks with its first insertion.
+    FreshLine(FreshLine),
 }
 
 impl NoteModel {
@@ -1034,6 +1058,7 @@ impl NoteModel {
         Self {
             source,
             presentation: display::Presentation::default(),
+            pending_style: display::PendingStyle::default(),
             segments,
             tasks,
             references,
@@ -1095,13 +1120,24 @@ impl NoteModel {
         };
     }
 
-    /// The place of the view's part when it has no line (`PartAt::Empty`).
-    fn gap(&self) -> Option<NoteByte> {
+    /// The place of an unwritten line, or a part with no line (`PartAt::Empty`).
+    fn gap(&self) -> Option<FreshLine> {
+        if let Some(line) = self.fresh_line() {
+            return Some(line);
+        }
         match self.part {
             Some(Part {
                 at: PartAt::Empty { at },
                 ..
-            }) => Some(NoteByte(at)),
+            }) => Some(FreshLine {
+                at,
+                before: if at > 0 && !self.source[..at].ends_with('\n') {
+                    "\n"
+                } else {
+                    ""
+                },
+                then: if at < self.source.len() { "\n" } else { "" },
+            }),
             Some(Part {
                 at: PartAt::Blocks { .. },
                 ..
@@ -1230,6 +1266,9 @@ impl NoteModel {
         let Some(seat) = self.seat() else {
             return ("", 0);
         };
+        if matches!(self.since, Since::FreshLine(_)) {
+            return ("", 0);
+        }
         let range = seat.range();
         let start = if seat.cell.is_some() {
             range.start
@@ -1242,6 +1281,7 @@ impl NoteModel {
     /// The words changed: the segments follow, and the revision moves, so nothing kept from
     /// before reads any more.
     fn resplit(&mut self) {
+        self.cancel_style();
         self.presentation.invalidate();
         debug_assert!(!self.source.contains('\r'), "the model’s words hold no \\r");
         let Split {
@@ -1336,29 +1376,19 @@ impl NoteModel {
     /// part), never in another part of the note. The one place for the link insertion, the
     /// paste and the drop.
     pub fn insert_place(&self) -> InsertPlace {
-        if let Some(selection) = self.selection() {
-            return InsertPlace {
-                range: selection.range(),
-                before: "",
-                then: "",
-            };
-        }
-        let at = self.window().end().0;
-        // A part with no line is the place before the next heading: the words go on a line of
-        // their own there.
+        let range = self.selection().map_or_else(
+            || {
+                let at = self.window().end().0;
+                at..at
+            },
+            Selection::range,
+        );
         let (before, then) = match self.gap() {
-            Some(gap) if gap.0 == at => (
-                if at > 0 && !self.source[..at].ends_with('\n') {
-                    "\n"
-                } else {
-                    ""
-                },
-                if at < self.source.len() { "\n" } else { "" },
-            ),
+            Some(line) if range == (line.at..line.at) => (line.before, line.then),
             _ => ("", ""),
         };
         InsertPlace {
-            range: at..at,
+            range,
             before,
             then,
         }
@@ -1523,13 +1553,17 @@ impl NoteModel {
     }
 
     fn go_in(&mut self, to: ModeMove, table: Option<&table::Table>) {
+        if !matches!(to, ModeMove::Settle) {
+            self.cancel_style();
+        }
         let window = self.window();
         let window = (
             owner(&self.segments, window.start.0),
             owner(&self.segments, window.end.0),
         );
         let previous = self.seat();
-        self.mode = self.mode.next(to, &self.segments, window, self.gap());
+        let gap = self.gap().map(|line| NoteByte(line.at));
+        self.mode = self.mode.next(to, &self.segments, window, gap);
         if let Some(table) = table {
             self.fit_cell(table);
         }
@@ -1580,7 +1614,7 @@ impl NoteModel {
         // The bytes of the blocks `range` touches: none at the place of a part with no line.
         let gap = self.gap();
         let blocks = |range: Range<usize>| match gap {
-            Some(at) if range == (at.0..at.0) => (at.0, at.0),
+            Some(line) if range == (line.at..line.at) => (line.at, line.at),
             _ => (block(range.start).start, block(range.end).end),
         };
         match part.rule {
@@ -1697,10 +1731,9 @@ impl NoteModel {
         };
         let at = seat.start.0 + prefix;
         let old_len = old.len() - prefix - suffix;
-        // A seat of no bytes at the place of a part with no line (`PartAt::Empty`): the words
-        // typed there are a new line of the part, so the next heading keeps its own line (and a
-        // note that ends on the heading's line gets a line ending before them).
-        let gap = seat.range().is_empty() && self.gap() == Some(seat.start);
+        // A new line, including a section tile with no line yet. Leave the
+        // preceding and following blocks on their own lines.
+        let gap = self.gap().filter(|line| seat.range() == (line.at..line.at));
         let added = &text[prefix..text.len() - suffix];
         // A bare mark has no separator. Add it in the same edit as the first words,
         // outside the text area, so its own bytes and selection still line up.
@@ -1713,27 +1746,35 @@ impl NoteModel {
                 .mark
                 .as_ref()
                 .is_some_and(|mark| mark.end == at);
-        let (lead, trail) = if let Some(cell) = seat.cell {
-            cell.padding(&self.source, seat, &text)
-        } else {
-            match gap {
-                true if at == self.source.len() => (
-                    if self.source.ends_with('\n') {
-                        ""
-                    } else {
-                        "\n"
-                    },
-                    "",
-                ),
-                true => ("", "\n"),
-                false if needs_separator => (" ", ""),
-                false => ("", ""),
+        let (lead, trail) = if let Some(line) = gap {
+            // A cancelled composition leaves its empty line unwritten.
+            if added.is_empty() {
+                return Taken::Same;
             }
+            (line.before, line.then)
+        } else if let Some(cell) = seat.cell {
+            cell.padding(&self.source, seat, &text)
+        } else if needs_separator {
+            (" ", "")
+        } else {
+            ("", "")
         };
+        let styled = if old_len == 0 {
+            self.pending_style.wrap(added, prefix, &mut selection)
+        } else {
+            None
+        };
+        let added = styled.as_deref().unwrap_or(added);
         let new_part = format!("{lead}{added}{trail}");
-        self.replace_bytes(at..at + old_len, &new_part);
+        let joining = match std::mem::take(&mut self.since) {
+            Since::Edit if styled.is_some() => Joining::AfterMove,
+            Since::Edit => Joining::Continues,
+            Since::FreshLine(_) if !added.contains('\n') => Joining::NewThought,
+            Since::Move | Since::TypingPosition | Since::FreshLine(_) => Joining::AfterMove,
+        };
         let start = NoteByte(seat.start.0 + lead.len());
-        let end = NoteByte(start.0 + text.len());
+        let end = NoteByte(start.0 + prefix + added.len() + suffix);
+        self.replace_bytes(at..at + old_len, &new_part);
         // The view's selection is in its own text, the seat as the edit left it.
         let edited = Seat { start, end, ..seat };
         let after = edited.selection(selection);
@@ -1749,15 +1790,11 @@ impl NoteModel {
             None | Some(PartRule::ToTheEnd(_)) => self.clip(after),
         };
         // The new line has a block now: the seat becomes it.
-        self.go(if gap {
+        self.go(if gap.is_some() {
             ModeMove::Open(after)
         } else {
             ModeMove::Track(after, edited)
         });
-        let joining = match std::mem::take(&mut self.since) {
-            Since::Edit => Joining::Continues,
-            Since::Move | Since::TypingPosition => Joining::AfterMove,
-        };
         Taken::Edited(Edit::Replace {
             range: at..at + old_len,
             text: new_part,
@@ -1772,6 +1809,26 @@ impl NoteModel {
     pub fn set_selection(&mut self, selection: Selection) {
         self.since = Since::Move;
         self.go(ModeMove::Open(self.clip(selection)));
+    }
+
+    /// Open an empty row. A move or a change of the draft cancels the pending breaks.
+    pub fn open_line(&mut self, line: FreshLine) {
+        let caret = self.caret(line.at);
+        if caret.head.0 != line.at || (line.before.is_empty() && line.then.is_empty()) {
+            self.set_selection(caret);
+            return;
+        }
+        self.since = Since::FreshLine(line);
+        self.go(ModeMove::Open(caret));
+    }
+
+    /// A row that is visible but still shares its source position with a
+    /// neighbouring line. A click on the row must keep that distinction.
+    pub fn fresh_line(&self) -> Option<FreshLine> {
+        match self.since {
+            Since::FreshLine(line) => Some(line),
+            _ => None,
+        }
     }
 
     /// A click or plain vertical move to a row's typing position. Starting to type here can
@@ -1878,7 +1935,7 @@ impl NoteModel {
         };
         // A selection the draft's write states (this view's carried or changed edit, Undo, an
         // own write) is no move of the DM's: a typing group goes on when the history lets it.
-        if !stated || self.since == Since::TypingPosition {
+        if !stated || matches!(self.since, Since::TypingPosition | Since::FreshLine(_)) {
             self.since = Since::Move;
         }
         let after = after.unwrap_or_default();
@@ -1922,17 +1979,29 @@ impl NoteModel {
         Some(Edit::Exact(Exact::SetTask { at, done }))
     }
 
-    /// A key that rewrites the Markdown around the selection (`markdown_keys`): its one edit is
-    /// made here and comes back for the draft, and the selection is the one it leaves. `None`,
-    /// and nothing changes, when the key's rule does not apply, when the Reader does not agree
-    /// with its edit (`reader`, the editor's guard: the words and the rule's proposal), or when
-    /// nothing is open. A block the caller manages (`Managed`) is its data: no rule rewrites it.
-    pub fn markdown_key(
-        &mut self,
+    /// The command the menu would run, including the Reader’s checks. Ask once
+    /// when opening the menu and check again when the command runs.
+    pub fn markdown_proposal(
+        &self,
         key: markdown_keys::MarkdownKey,
         reader: impl FnOnce(&str, &markdown_keys::Proposal) -> bool,
-    ) -> Option<Edit> {
+    ) -> Option<markdown_keys::Proposal> {
         let selection = self.selection()?;
+        if let Since::FreshLine(line) = self.since {
+            // A pending line is empty. Enter and Tab must never continue or
+            // indent the preceding list. Style keys act on the new line alone.
+            let mut proposal = markdown_keys::markdown_key(key, "", 0..0, false)?;
+            if !reader("", &proposal) {
+                return None;
+            }
+            let edit = &mut proposal.edit;
+            let after = line.at + line.before.len() + edit.after.head.get();
+            edit.range = selection.range();
+            edit.before = selection;
+            edit.after = Selection::of(after..after, false);
+            edit.text = format!("{}{}{}", line.before, edit.text, line.then);
+            return Some(proposal);
+        }
         if key == markdown_keys::MarkdownKey::Enter
             && self.touches_hidden_comment(&selection.range())
         {
@@ -1962,25 +2031,35 @@ impl NoteModel {
         if !reader(&self.source, &proposal) {
             return None;
         }
-        let pair = selection.range().is_empty()
+        Some(proposal)
+    }
+
+    /// A key that rewrites the Markdown around the selection (`markdown_keys`): its one edit is
+    /// made here and comes back for the draft. At a caret in formatted text, wait for the
+    /// first insertion before writing any marks. Source shows the pair immediately.
+    pub fn markdown_key(
+        &mut self,
+        key: markdown_keys::MarkdownKey,
+        reader: impl FnOnce(&str, &markdown_keys::Proposal) -> bool,
+    ) -> Option<Edit> {
+        let proposal = self.markdown_proposal(key, reader)?;
+        if !self.is_source()
+            && matches!(proposal.declared, markdown_keys::Declared::Pair)
             && proposal.edit.range.is_empty()
-            && matches!(
-                key,
-                markdown_keys::MarkdownKey::Strong | markdown_keys::MarkdownKey::Emphasis
-            );
-        let width = proposal.edit.text.len() / 2;
-        let edit = self.apply_replace(proposal.edit);
-        if pair {
-            self.empty_pair(width);
+        {
+            self.pending_style.toggle(key);
+            return None;
         }
-        Some(edit)
+        Some(self.apply_replace(proposal.edit))
     }
 
     /// Whether the selection starts in a list item (`markdown_keys::in_list_item`): there Tab
     /// is the list's key.
     pub fn in_list_item(&self) -> bool {
-        self.selection()
-            .is_some_and(|selection| markdown_keys::in_list_item(&self.source, selection.range()))
+        !matches!(self.since, Since::FreshLine(_))
+            && self.selection().is_some_and(|selection| {
+                markdown_keys::in_list_item(&self.source, selection.range())
+            })
     }
 
     /// A URL pasted over selected words (`markdown_keys::link_over`): the words become a link
@@ -2135,6 +2214,9 @@ impl NoteModel {
         let Replacement {
             range, text, after, ..
         } = &edit;
+        if self.fresh_line().is_some() {
+            self.since = Since::Move;
+        }
         self.replace_bytes(range.clone(), text);
         let after = Selection {
             anchor: self.in_words(after.anchor.0),
@@ -2149,6 +2231,9 @@ impl NoteModel {
     /// a plain text area. False when the seat starts at its first segment's start (or nothing
     /// is open).
     pub fn widen_by_mark(&mut self) -> bool {
+        if matches!(self.since, Since::FreshLine(_)) {
+            return false;
+        }
         let Some(seat) = self.seat() else {
             return false;
         };
@@ -2191,6 +2276,11 @@ impl NoteModel {
         match toward {
             Toward::Start => {
                 let first = owner(&self.segments, seat.start.0);
+                if matches!(self.since, Since::FreshLine(_))
+                    && self.segments[first].text.start < seat.start.0
+                {
+                    return Some(&self.segments[first]);
+                }
                 (first > owner(&self.segments, self.window().start.0))
                     .then(|| &self.segments[first - 1])
             }

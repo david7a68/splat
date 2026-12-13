@@ -569,7 +569,7 @@ pub fn hook(
 /// The card on the kit's layer, from `over`: the link's whole box in its parent's coordinates
 /// (every line of a wrapped link), or the parent's own box (`None`). Nothing while the link has
 /// no card.
-pub fn layer(drawn: &Drawn, over: Option<Bounds<Pixels>>) -> Option<AnyElement> {
+pub fn layer(drawn: &Drawn, over: Option<Bounds<Pixels>>, editable: bool) -> Option<AnyElement> {
     let (owner, card) = (drawn.owner.clone()?, drawn.card.clone()?);
     let base = div().absolute();
     let base = match over {
@@ -583,7 +583,13 @@ pub fn layer(drawn: &Drawn, over: Option<Bounds<Pixels>>) -> Option<AnyElement> 
     Some(
         base.child(layer::passive(
             &ElementId::Name("link-card".into()),
-            move |widest, tallest| card_box(&card, &owner, widest, tallest).into_any_element(),
+            move |widest, tallest| {
+                card_box(&card, &owner, widest, tallest)
+                    .when(editable, |card| {
+                        card.child(super::secondary_text("Right-click for Edit label"))
+                    })
+                    .into_any_element()
+            },
         ))
         .into_any_element(),
     )

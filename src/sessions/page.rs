@@ -1212,7 +1212,7 @@ pub struct Sessions {
     note_had_focus: bool,
     /// A place the plan wrote to (a rewards block's last line, in characters) for the note's
     /// editor to show once: the session it was written in and the draft's revision after the
-    /// write. Any later change of the note (typing, an Undo, a fresh line) or an explicit request
+    /// write. Any later change of the note (typing, an Undo) or an explicit request
     /// for the keyboard ends it, so it never moves the DM's typing (`gv_take_caret_to_show`).
     caret_to_show: Option<(Uuid, splat_content_ui::note_editor::history::Place)>,
     /// The last look at the disk (`CHECK_DISK_EVERY`).
@@ -1549,12 +1549,6 @@ fn written_prose(body: &str, found: &super::Headings) -> Option<String> {
     prose(words_in(body, found, section.words))
 }
 
-/// What the Last time line reads of the last session: the prose under its `What happened`,
-/// then its processed recap, the one source that carry-over reads too. When neither holds
-/// words, the note's first written line, so the line still shows last week's words: also a
-/// line before any section. `body` comes without the note's own title and date
-/// (`without_own_heading`); the line is never a heading, a line in a code block, the recap of
-/// the session before, or the plan: no section under either heading, however many there are.
 /// The recap's list of what the DM already recorded in `session`: each event in it, a fight
 /// that went on in it too, one per line.
 fn recorded_events(book: &Book, session: Uuid) -> Vec<String> {
@@ -1578,7 +1572,30 @@ fn recording_context(label: &str, body: &str, events: &[String]) -> String {
     )
 }
 
+/// Only the Last time excerpt drops inline Markdown. Carry over still gets the original prose.
 fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {
+    use pulldown_cmark::{Event, TagEnd};
+
+    let words = recap_prose(body, processed)?;
+    let mut shown = String::new();
+    for (event, _) in splat::content::note_events(&words) {
+        match event {
+            Event::Text(text) | Event::Code(text) => shown.push_str(&text),
+            Event::SoftBreak | Event::HardBreak | Event::End(TagEnd::Paragraph | TagEnd::Item)
+                if !shown.ends_with('\n') =>
+            {
+                shown.push('\n')
+            }
+            _ => {}
+        }
+    }
+    let shown = shown.trim();
+    (!shown.is_empty()).then(|| shown.to_owned())
+}
+
+/// Prefer What happened, then the processed recap, then the first line of prose
+/// outside the previous recap and the plan. The caller removes the title and date.
+fn recap_prose(body: &str, processed: impl FnOnce() -> Option<String>) -> Option<String> {
     // Only words that may be shown to players: never the DM's secrets.
     let shared = super::shareable_words(body);
     let body = shared.as_ref();
@@ -1613,7 +1630,7 @@ fn recap_preview(body: &str, processed: impl FnOnce() -> Option<String>) -> Opti
                 return None;
             };
             let line = super::task_parts(line.trim()).map_or(line, |(_, words)| words);
-            prose([line.trim_start_matches(['-', '*', '+', ' '])])
+            prose([line])
         })
 }
 
@@ -2673,6 +2690,24 @@ impl Sessions {
                 EventTarget::Latest
             });
         }
+    }
+
+    /// A changed list can change link targets across the campaign. Otherwise only the files
+    /// with new bytes need to update Lookup's mentions and Recent play.
+    pub fn take_index_change(&mut self) -> crate::lookup::Changed {
+        use crate::lookup::Changed;
+        let files = self.folder_read.take_changed_notes();
+        if std::mem::take(&mut self.wants_index_refresh) {
+            return Changed::Everything;
+        }
+        let mut changed = Changed::Nothing;
+        if let Some(campaign) = &self.campaign {
+            for file in files {
+                let path = crate::world::indexed_path(&campaign.path, &file);
+                changed.add(Changed::note(campaign.id, &path));
+            }
+        }
+        changed
     }
 
     /// Splat's own save of the open note, by whichever act or timer made it: the folder's read
@@ -7601,6 +7636,19 @@ mod tests {
         assert_eq!(
             recap_preview("## What happened\n- [[Bridge]]\n", none),
             None
+        );
+        let marked = "**The last boat** left [port](gate.md) with [[Mara Vale|Mara]] and a *key*.";
+        let expected = Some("The last boat left port with Mara and a key.");
+        assert_eq!(recap_preview(marked, none).as_deref(), expected);
+        assert_eq!(
+            recap_preview("", || Some(marked.to_owned())).as_deref(),
+            expected
+        );
+        let notes = format!("## What happened\n{marked}");
+        assert_eq!(recap_preview(&notes, none).as_deref(), expected);
+        assert_eq!(
+            written_prose(&notes, &crate::sessions::headings(&notes)),
+            Some(plain_links(marked))
         );
         // A secret is the DM's: not the next session's `Last time`, not the outside service's.
         let secret = "## Secrets and clues\n\nThe miller hid the key.\n\n## What happened\n\n";

@@ -503,18 +503,15 @@ fn drawn_editor(
     // The draft's note, now: the editor follows it (by its logged changes, the DM's selection
     // with them) before the reads below. The same catch-up the editor makes when it is drawn.
     handle.follow(&now, window, cx);
-    // A request for the keyboard: a fresh line under What happened, or words typed elsewhere
-    // put in at the caret. Each is the draft's own write; the editor follows it.
+    // Opening a line places the caret only. Words typed elsewhere can use
+    // the same line and spacing as the editor's own first keystroke.
     if root.app.sessions.gv_wants_focus() {
         handle.focus(window, cx);
-        if let Some(caret) = root.app.sessions.gv_take_focus()
-            && let Some(now) = snapshot(root)
-        {
-            handle.follow(&now, window, cx);
-            handle.set_caret(caret, window, cx);
+        if let Some(line) = root.app.sessions.gv_take_focus() {
+            handle.open_line(line, window, cx);
         }
         // The caret the editor shows, of the draft's words now (else the words wait).
-        let caret = handle.read(cx).whole_caret();
+        let caret = handle.at_caret(cx);
         if root.app.sessions.gv_take_words(caret) == Some(true)
             && let Some(now) = snapshot(root)
         {
@@ -706,14 +703,8 @@ fn previews(root: &mut SplatRoot, beside: bool) -> Option<&PreviewRows> {
     }))
 }
 
-/// The file changed on disk during an edit: the draft beside the file, until the DM chooses in
-/// the banner (`Overwrite with my draft`, `Reload and lose my draft`). The note's grouped
-/// comparison (`design::grouped_draft_comparison`, in the note's prose face).
-pub(super) fn conflict(
-    root: &mut SplatRoot,
-    _window: &mut Window,
-    _cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+/// Keep the warning and its choices with the two versions, on the page or in the Notes panel.
+pub(super) fn conflict(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
     let session = root.app.sessions.gv_selected();
     let Some((draft, disk)) = root.app.sessions.gv_conflict_texts() else {
         return div().into_any_element();
@@ -722,8 +713,16 @@ pub(super) fn conflict(
         "session-conflict-{}",
         session.map_or_else(String::new, |id| id.to_string())
     )));
-    div()
+    kit::v_flex()
         .size_full()
-        .child(kit::DraftComparison::new(id, draft, disk))
+        .gap(S)
+        .children(super::banner::take_note_warning(root, cx))
+        .child(kit::target(
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(kit::DraftComparison::new(id, draft, disk)),
+            "Session note comparison",
+        ))
         .into_any_element()
 }

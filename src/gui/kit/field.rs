@@ -1127,6 +1127,20 @@ fn link_at_point(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<super::markdown::LinkTarget> {
+    let byte = character_at_point(input, position, window, cx)?;
+    match whole {
+        Some(whole) => whole(byte, cx),
+        None => super::markdown_source::link_at(&input.read(cx).value(), byte),
+    }
+}
+
+/// The displayed byte under the pointer, for Ctrl+click and a link's context menu.
+pub(super) fn character_at_point(
+    input: &Entity<TextareaState>,
+    position: gpui::Point<gpui::Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<usize> {
     use gpui::EntityInputHandler as _;
     let at = input.update(cx, |input, cx| {
         input.character_index_for_point(position, window, cx)
@@ -1144,10 +1158,7 @@ fn link_at_point(
     if position.x < input.read(cx).range_to_bounds(&(byte..byte))?.left() {
         return None;
     }
-    match whole {
-        Some(whole) => whole(byte, cx),
-        None => super::markdown_source::link_at(&words, byte),
-    }
+    Some(byte)
 }
 
 /// Follow a link clicked in the words: a note link opens (the caller's way, else in Lookup), a web

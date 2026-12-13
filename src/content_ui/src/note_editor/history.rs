@@ -378,9 +378,8 @@ pub enum Joining {
     AfterMove,
     /// A task box pressed: one byte, a step of its own, and the selection stays.
     Task,
-    /// The first key after a step of the run, with the paragraph break the page put before it
-    /// (`sessions` `new_thought`): a typing group of its own, as after a move, that the next
-    /// letters join, as if the DM had typed that key alone.
+    /// The first letters on a fresh line, including the breaks the editor supplied.
+    /// Start a typing group that the next letters can join.
     NewThought,
     /// A key that rewrites the Markdown around the caret (`markdown_keys`: Enter in a list,
     /// Ctrl+B, Ctrl+I): a step of its own, and no edit joins it.
@@ -438,6 +437,13 @@ impl Edit {
     /// The words typed when the edit put words in and took none out.
     pub fn typed(&self) -> Option<&str> {
         match self {
+            // A slash on a new line still opens the command picker.
+            Self::Replace {
+                range,
+                text,
+                joining: Joining::NewThought,
+                ..
+            } if range.is_empty() => Some(text.trim_matches('\n')),
             Self::Replace { range, text, .. } if range.is_empty() && !text.is_empty() => Some(text),
             Self::Replace { .. } | Self::Exact(_) => None,
         }
@@ -531,7 +537,7 @@ struct Step {
 /// Which edit may still join a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Open {
-    /// Typing that goes on at its end.
+    /// Typing at its caret, including just inside a closing mark.
     Typing,
     /// A delete next to it: the next character back (Backspace) or forward (Delete).
     Deleting,
@@ -576,9 +582,8 @@ impl History {
         self.before_pick = None;
         self.undone.clear();
         if let Some(last) = self.done.last_mut()
-            && let Some(joined) = join(last, &step)
+            && join(last, &step)
         {
-            *last = joined;
             return;
         }
         self.done.push(step);
@@ -605,35 +610,33 @@ fn open_of(old: &str, new: &str) -> Open {
     }
 }
 
-/// `last` and `next` as one step, when `next` goes on from `last`: typing at its end, or a
-/// delete of the bytes right before or after it.
-fn join(last: &Step, next: &Step) -> Option<Step> {
+/// Continue typing at the caret, or delete the bytes right before or after the last step.
+/// A formatting command or a fresh line can put closing marks or a line break after the caret.
+fn join(last: &mut Step, next: &Step) -> bool {
     if last.after != next.before {
-        return None;
+        return false;
     }
     match (last.open, next.open) {
         (Open::Typing, Open::Typing)
-            if next.old.is_empty() && next.at == last.at + last.new.len() =>
+            if next.old.is_empty()
+                && next.at >= last.at
+                && last.new.is_char_boundary(next.at - last.at)
+                && (next.at == last.at + last.new.len()
+                    || last
+                        .after
+                        .is_some_and(|at| at.range() == (next.at..next.at))) =>
         {
-            Some(Step {
-                new: format!("{}{}", last.new, next.new),
-                after: next.after,
-                ..last.clone()
-            })
+            last.new.insert_str(next.at - last.at, &next.new);
         }
-        (Open::Deleting, Open::Deleting) if next.at + next.old.len() == last.at => Some(Step {
-            at: next.at,
-            old: format!("{}{}", next.old, last.old),
-            after: next.after,
-            ..last.clone()
-        }),
-        (Open::Deleting, Open::Deleting) if next.at == last.at => Some(Step {
-            old: format!("{}{}", last.old, next.old),
-            after: next.after,
-            ..last.clone()
-        }),
-        _ => None,
+        (Open::Deleting, Open::Deleting) if next.at + next.old.len() == last.at => {
+            last.at = next.at;
+            last.old.insert_str(0, &next.old);
+        }
+        (Open::Deleting, Open::Deleting) if next.at == last.at => last.old.push_str(&next.old),
+        _ => return false,
     }
+    last.after = next.after;
+    true
 }
 
 /// Whether `words` holds `text` at `at`.
@@ -952,18 +955,12 @@ impl Versions {
                 ) {
                     self.history.close();
                 }
-                // The break the page put before a new thought is no line the DM typed: the
-                // group stays open for the letters after it.
-                let typed = match joining {
-                    Joining::NewThought => new.strip_prefix("\n\n").unwrap_or(&new),
-                    _ => &new,
-                };
                 Step {
                     table,
-                    open: if joining == Joining::Alone {
-                        Open::Closed
-                    } else {
-                        open_of(&old, typed)
+                    open: match joining {
+                        Joining::Alone => Open::Closed,
+                        Joining::NewThought => Open::Typing,
+                        _ => open_of(&old, &new),
                     },
                     at: range.start,
                     old,

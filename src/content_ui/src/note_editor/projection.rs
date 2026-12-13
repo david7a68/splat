@@ -13,6 +13,31 @@ pub(super) fn implicit_target(link: LinkType) -> bool {
     )
 }
 
+impl super::NoteModel {
+    /// A label the formatted editor can replace while retaining its destination.
+    /// Read the pairs in the block or individual cell that will open for editing.
+    /// Whole tables stay literal. A bare URL has no separate label.
+    pub fn link_label(&self, at: usize) -> Option<Range<usize>> {
+        let seat = match self.link_context(at)? {
+            super::LinkContext::Prose => self.press_text(self.byte(at)),
+            super::LinkContext::Table => {
+                let table = self.table_at(at)?;
+                table.words(table.at(at)?)?
+            }
+        };
+        let start = seat.start;
+        let at = at.checked_sub(start)?;
+        Projection::in_note(self.source(), seat)
+            .pairs
+            .into_iter()
+            .find(|pair| {
+                pair.outer.contains(&at)
+                    && !matches!(pair.link, None | Some(LinkType::Autolink | LinkType::Email))
+            })
+            .map(|pair| start + pair.inner.start..start + pair.inner.end)
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Gap {
     bytes: Range<usize>,
@@ -68,29 +93,7 @@ impl Projection {
 
     /// A reference link may take its definition from either side of the
     /// active range. Keep only the marks in that range from the whole parse.
-    pub fn in_note(note: &str, seat: Range<usize>) -> Self {
-        Self::build(note, seat, None)
-    }
-
-    /// The empty pair inserted by Ctrl+B or Ctrl+I. Only the command knows
-    /// these stars are a pair. Ordinary stars and thematic breaks stay literal.
-    pub fn empty_pair(context: &str, start: usize, at: usize, width: usize) -> Self {
-        let marks = match width {
-            1 => "**",
-            2 => "****",
-            _ => return Self::new(context, start),
-        };
-        let range = at.saturating_sub(width)..at.saturating_add(width);
-        let pair = (context.get(start..).and_then(|s| s.get(range.clone())) == Some(marks))
-            .then_some(Pair {
-                outer: range,
-                inner: at..at,
-                link: None,
-            });
-        Self::build(context, start..context.len(), pair)
-    }
-
-    fn build(context: &str, seat: Range<usize>, pending: Option<Pair>) -> Self {
+    pub fn in_note(context: &str, seat: Range<usize>) -> Self {
         let end = floor_boundary(context, seat.end);
         let start = floor_boundary(context, seat.start).min(end);
         let source = &context[start..end];
@@ -119,7 +122,7 @@ impl Projection {
                 .get(comments.partition_point(|c| c.end <= r.start))
                 .is_some_and(|c| c.start < r.end)
         };
-        let mut pairs: Vec<_> = parsed
+        let pairs: Vec<_> = parsed
             .pairs
             .into_iter()
             .filter(|p| inside(&p.outer))
@@ -132,9 +135,6 @@ impl Projection {
                 !overlaps(&(p.outer.start..p.inner.start)) && !overlaps(&(p.inner.end..p.outer.end))
             })
             .collect();
-        if let Some(pair) = pending {
-            pairs.push(pair);
-        }
         let mut prefixes: Vec<_> = parsed
             .prefixes
             .into_iter()
@@ -159,20 +159,8 @@ impl Projection {
             .collect();
         marks.extend(escapes.iter().map(|&pos| (pos..pos + 1, pos)));
         for pair in &pairs {
-            let at = if pair.inner.is_empty() {
-                pair.inner.start
-            } else {
-                pair.outer.start
-            };
-            marks.push((pair.outer.start..pair.inner.start, at));
-            marks.push((
-                pair.inner.end..pair.outer.end,
-                if pair.inner.is_empty() {
-                    at
-                } else {
-                    pair.outer.end
-                },
-            ));
+            marks.push((pair.outer.start..pair.inner.start, pair.outer.start));
+            marks.push((pair.inner.end..pair.outer.end, pair.outer.end));
         }
         marks.sort_unstable_by_key(|(r, _)| r.start);
         let mut text = String::with_capacity(source.len());
@@ -315,7 +303,7 @@ impl Projection {
                 // Whitespace against an emphasis mark makes it literal.
                 // Cross only those marks, keeping any enclosing link intact.
                 for pair in &self.pairs {
-                    if pair.emphasis(source) && !pair.inner.is_empty() {
+                    if pair.emphasis(source) {
                         if at == pair.inner.end && added.ends_with(char::is_whitespace) {
                             at = pair.outer.end;
                         } else if at == pair.inner.start && added.starts_with(char::is_whitespace) {
@@ -774,9 +762,6 @@ mod tests {
             assert_eq!(changed, expected, "a space stays in its link or code span");
             assert_eq!(caret, inside + 1);
         }
-        let pair = Projection::empty_pair("****", 0, 2, 2);
-        assert_eq!(pair.text(), "");
-        assert_eq!(pair.edit("****", 0..0, "X", 2..2), (2..2, "X".into(), 3));
         let title = Projection::new("## Title", 0);
         assert_eq!(
             title.edit("## Title", 0..0, "X", 0..0),

@@ -41,8 +41,8 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 
 ## Plan a session
 
-- Open **Session** to write in your chosen template. Select the draft title
-  or press **Ctrl+Shift+O** to find a session.
+- Open **Session** to write on the **Note** tab. Select the draft title or
+  press **Ctrl+Shift+O** to find a session.
 - On a wide screen, the previous session opens to the left. Select its title
   or press **Ctrl+Shift+P** to compare another note. **Alt+Page Up** and
   **Alt+Page Down** step through older and newer notes. The reference is
@@ -66,9 +66,9 @@ Use **Session** to write tonight's notes and plan fights. Use **Timeline** to tr
 **More Add actions** holds **Day**, **Short rest**, **Travel** and **Major event**.
 Timeline uses the same strip without **Group**.
 
-**Last time** opens the previous session. It shows the first line of
-`What happened`, the recording recap, or the first line of the note, in that
-order. Before tonight has any events or runs, select **Carry over** to bring
+**Last time** opens the previous session. It shows a plain text excerpt from
+`What happened`, the recording recap, or the first written line of the note,
+in that order. Before tonight has any events or runs, select **Carry over** to bring
 forward the recap link, unplayed plan lines and open threads. **Undo carry over** restores the
 note. The recap appears under `From <session>`. Select the session name to open
 the original note.
@@ -101,8 +101,9 @@ fight. Splat forgets this when it closes.
 
 Click where you want to write, even in an empty note. Headings, bold text,
 italics, inline code and link labels keep their formatting as you type.
-Splat saves the note as Markdown. You can change a link's label and keep its
-destination.
+Splat saves the note as Markdown and keeps the line you type in view.
+If you scroll away to check something, press **Ctrl+End** to see the end
+of the note again.
 
 Press **Ctrl+E** or select **Source** to edit the Markdown of the block at
 the caret. To see the source of several blocks, select them first. Press
@@ -114,16 +115,21 @@ when the clipboard keeps it. **Ctrl+Shift+V** pastes plain text. **Ctrl+X**
 cuts the Markdown so you can move a sentence with its links. Hidden comments
 stay in the note. To copy the Markdown as text, switch to **Source** first.
 
-On the Session page, **Headings** shows the word count and lets you jump to
-a heading. An empty template shows its headings as prompts. Once you write
-some text, the editor hides unused headings. Use **Headings** or **Source**
-to reach them again. The heading stays visible when you press **Enter**
-to start a paragraph below it.
+Use **Headings** to check the word count or jump to a section. Choosing an
+empty section from **Headings** or **Scene outline** puts the caret below
+its heading. To rename a heading, click its words. Empty sections stay
+visible during prep. In play, Splat can hide unused sections. Choose one
+from **Headings** to write in it or use **Source** to see them all.
 
 If every line under **Plan for tonight** appears in the plan beside the note,
 the editor hides that section. When the plan is out of view, the note shows
-a count instead. The count and any embedded text are read-only. Use **Source**
-to edit the plan lines or the link to an embedded note.
+a count instead. Use **Source** to edit the plan lines.
+
+A vertical line marks the extent of an embedded passage. **Read only** means
+you cannot change that text here. Select the name after **From** to open
+the original note. Choose **Edit link** to change the reference in your
+draft. This also works when Splat cannot find the note. Press **Ctrl+E**
+to see the result.
 
 Splat finds a section, such as **Plan for tonight** or **What happened**, by
 its heading at any level, in any case. Splat skips `#` lines inside code
@@ -141,14 +147,24 @@ to end the list. In a nested list, the item moves out one level.
 In a quote, **Enter** continues the quote. A blank quoted line keeps both
 paragraphs in the quote. Press **Enter** on an empty quote after a bullet
 to keep just the bullet.
-**Shift+Enter** adds a plain line break. Select words and press
-**Ctrl+B** to make them bold, or **Ctrl+I** for italics. Press the key again
-to remove the formatting. With nothing selected, start typing in that style.
+**Shift+Enter** adds a plain line break.
 
-In the block you are editing, **Ctrl**+click a link or put the caret in it
-and press **Ctrl+Enter**. Elsewhere, click a link to follow it or click a
-bold name to open a matching entry in Lookup. Bold words inside a link
-follow that link.
+Select words and right-click them or press **Shift+F10**. The menu shows
+**Bold** (**Ctrl+B**), **Italic** (**Ctrl+I**) and **Link** (**Ctrl+K**).
+Use **Link** with words on one line to search for a note. Press **F1** and
+look under **In a note** for these shortcuts.
+
+Press **Ctrl+B** or **Ctrl+I** again to remove that style. With no selection
+in formatted text, press the key and start typing. If you move the caret
+before you type, the file stays unchanged. In **Source**, the keys insert
+the Markdown marks immediately.
+
+Right-click a link and choose **Edit label** to change its words and keep
+its destination. You can also use **Shift+F10** on the link. In the block
+you are editing, click to place the caret. To follow the link, use
+**Ctrl**+click or press **Ctrl+Enter** with the caret in the link. Elsewhere,
+click the link to follow it or click a bold name to open a matching entry
+in Lookup. Bold words inside a link follow that link.
 
 **Ctrl+Z** also undoes a recording's summary, a fight or group added to the
 plan, or a ticked scene. An action that shows its own **Undo** (rewards, an updated event
@@ -175,8 +191,12 @@ bring it forward: choose again in each prep which secrets stay. Its words are
 never the next session's **Last time**, and never go to the service that
 processes a recording.
 **Page Up** and **Page Down** scroll the note. Open **Templates** from the page header
-and use **← Sessions** to return. Press **Ctrl+J** to open the current note
-beside any page.
+and use **← Sessions** to return.
+
+Press **Ctrl+J** to write at the end of **What happened** in the current
+session. If the heading is missing, you start at the end of the note. On
+other pages this opens the **Notes** panel. Splat adds any needed line
+breaks with your first words. One **Ctrl+Z** undoes both.
 
 Splat saves notes and templates as Markdown in `Sessions` by default. To move
 the folder, open **Campaign → Link and folder**. Splat counts the files that
@@ -239,8 +259,12 @@ When a note or Timeline file changes on disk during an edit, Splat compares
 your draft with the disk version. Use **Next difference** to move between
 groups of changed lines.
 
-- For a session note, use **Overwrite with my draft** to keep your edits or
-  **Reload and lose my draft** to use the disk version. You can still record.
+- For a session note, the choices appear above the two versions. **Copy my
+  draft** copies the draft's Markdown to the clipboard and leaves both
+  versions intact. Use **Overwrite with my draft** to keep your edits or
+  **Reload and lose my draft** to use the disk version. **Undo reload**
+  brings your draft back. If the comparison is closed, look for the warning
+  at the bottom of the window. You can still record.
 - For Timeline, use **Overwrite with my timeline** or **Reload and lose my
   timeline**. **Undo reload Timeline.md** brings back your draft and keeps
   unrelated changes on disk. If the edits still conflict, choose which to keep

@@ -5678,6 +5678,66 @@ fn world_continuity() {
                 .ends_with("- [ ] Who owns the light?\n"),
             "Undo restores the original question"
         );
+        // Keep the second page of Lookup open through a save, a one-word edit and its reversal.
+        // At the narrowest width the session lives outside the campaign folder.
+        let sailor = |shell: &mut Shell, at, fields| {
+            flat_entry(
+                shell,
+                &format!("Crew/Sailor {at}.md"),
+                &format!("Sailor {at}"),
+                fields,
+                "Keeps watch.\n",
+            )
+        };
+        for at in 1..=25 {
+            sailor(
+                &mut shell,
+                at,
+                "splat_type: npc\nsplat_part_of: ['[[Ira]]']",
+            );
+        }
+        shell.reload_index(Some(keeper));
+        shell.update_app(|app| app.lookup.open_id(keeper));
+        shell.click("id:lookup-world-connections-page-1");
+        let (_, body) = crate::sessions::split_note(&saved).unwrap();
+        for when in ["dusk", "dawn", "dusk"] {
+            let note = body.replace(
+                "A gull stole the key.",
+                &format!("[[Ira]] sailed at {when}."),
+            );
+            shell.update_app(|app| {
+                app.sessions.gv_note_set(&note);
+                app.sessions.gv_save_note();
+            });
+            shell.settle();
+            assert!(std::fs::read_to_string(&fourth).unwrap().contains(&note));
+            assert_eq!(shell.lookup_entry_name().as_deref(), Some("Ira"));
+            shell.expect_bounds("id:lookup-world-connections-page-0", "Lookup kept page two");
+            shell.read_app(|app| {
+                let index = app.lookup.index().unwrap();
+                let ira = &index.items[index.position(keeper).unwrap()];
+                let recent = crate::world::related::recent_play(ira, &index);
+                assert!(
+                    recent
+                        .iter()
+                        .any(|line| line.words.contains(&format!("sailed at {when}"))),
+                    "Recent play follows saved words without a window focus change"
+                );
+            });
+        }
+        // Losing the last member on page two brings the first page back into view.
+        sailor(&mut shell, 25, "splat_type: npc");
+        shell.reload_index(Some(keeper));
+        let first_member = shell.read_app(|app| app.lookup.index().unwrap().members(keeper)[0]);
+        shell.expect_bounds(
+            &format!("id:lookup-world-member-{first_member}"),
+            "the last remaining page is visible",
+        );
+        shell.update_app(|app| {
+            app.lookup.close();
+            app.sessions.gv_note_set(body);
+            app.sessions.gv_save_note();
+        });
         // A new draft and a concurrent external change both stay intact on refusal.
         show(&mut shell, pilot);
         let outside = format!("{saved}\nA bell rang.\n");

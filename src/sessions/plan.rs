@@ -7344,10 +7344,11 @@ mod tests {
             "a later write of the note ends the jump"
         );
         // An explicit request for the keyboard (Ctrl+J, Write) owns the caret: it ends a jump.
-        // (The note has its fresh line under What happened first, so the second request
-        // changes no words: only the request itself can end the jump.)
+        // Neither request changes the note. The request itself ends the jump.
+        let revision = page.draft.as_ref().map(Draft::revision);
         page.focus_notes = true;
         let _ = page.gv_take_focus();
+        assert_eq!(page.draft.as_ref().map(Draft::revision), revision);
         add_rewards(&mut page, &mut book, &a, bridge.id);
         let revision = page.draft.as_ref().map(Draft::revision);
         page.focus_notes = true;

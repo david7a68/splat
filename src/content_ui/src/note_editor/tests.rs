@@ -638,25 +638,44 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
     type_at(&mut doc, "h");
     assert_eq!(doc.steps().1, 0, "a new edit ends Redo");
     assert!(!doc.redo());
-    // A Markdown key (`markdown_keys`) is a step of its own: it joins no typing before it, no
-    // edit after it joins it, and its Undo gives back the words and the selection. The second
-    // Ctrl+B takes the empty pair away, a delete that a Backspace next to it could join.
     let before_key = (doc.model.source().to_owned(), doc.model.selection());
     let steps = doc.steps().0;
     let strong = |doc: &mut Doc| {
-        let edit = doc
-            .model
+        doc.model
             .markdown_key(markdown_keys::MarkdownKey::Strong, |_, _| true)
-            .expect("the key acts at the caret");
-        doc.hand(Taken::Edited(edit));
     };
-    strong(&mut doc);
+    // No marks or steps until typing starts. Then the marks and letters are one step,
+    // separate from the word typed just before Ctrl+B.
+    let revision = doc.model.revision();
+    assert!(strong(&mut doc).is_none());
+    assert_eq!(doc.model.revision(), revision);
+    assert_eq!(doc.model.source(), before_key.0);
+    for letter in ["F", "é", "e"] {
+        type_at(&mut doc, letter);
+    }
+    let marked = before_key.0.replace("h.", "h**Fée**.");
+    assert_eq!(doc.model.source(), marked);
+    assert_eq!(doc.steps().0, steps + 1);
+    assert!(doc.undo());
+    assert_eq!(
+        (doc.model.source().to_owned(), doc.model.selection()),
+        before_key
+    );
+    assert!(doc.redo());
+    assert_eq!(doc.model.source(), marked);
+    assert!(doc.undo());
+    // In literal Source each Markdown command has its own step. The second Ctrl+B
+    // removes the empty pair, a delete that a Backspace next to it could join.
+    doc.model.toggle_source();
+    let edit = strong(&mut doc).expect("the key acts at the caret");
+    doc.hand(Taken::Edited(edit));
     assert_eq!(
         doc.steps().0,
         steps + 1,
         "a Markdown key after typing is a step of its own"
     );
-    strong(&mut doc);
+    let edit = strong(&mut doc).expect("the key removes the pair");
+    doc.hand(Taken::Edited(edit));
     assert_eq!(doc.model.source(), before_key.0, "the empty pair went");
     backspace(&mut doc);
     assert_eq!(
@@ -665,6 +684,7 @@ fn typing_joins_and_a_move_or_newline_starts_a_step() {
         "a delete after a Markdown key is a step of its own"
     );
     assert!(doc.undo() && doc.undo() && doc.undo());
+    doc.model.toggle_source();
     assert_eq!(
         (doc.model.source().to_owned(), doc.model.selection()),
         before_key,

@@ -1939,8 +1939,10 @@ impl Splat {
             self.lookup.refresh();
             self.lookup.files_changed = true;
         }
-        if std::mem::take(&mut self.sessions.wants_index_refresh) {
-            self.lookup.refresh();
+        let sessions = self.sessions.take_index_change();
+        if sessions != lookup::Changed::Nothing {
+            self.lookup.files_written(sessions);
+            ctx.request_repaint();
         }
         if let Some(id) = self.sessions.wants_lookup_id.take() {
             self.notes_give_way();

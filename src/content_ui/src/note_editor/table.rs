@@ -221,7 +221,7 @@ impl Table {
         }
         Some(self.row(cell.row)?.slots.get(cell.column)?.words.clone())
     }
-    fn at(&self, at: usize) -> Option<Cell> {
+    pub(super) fn at(&self, at: usize) -> Option<Cell> {
         let line = self.lines.partition_point(|row| row.line.end < at);
         if line == 1 {
             return None;

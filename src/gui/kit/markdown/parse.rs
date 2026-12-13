@@ -454,7 +454,15 @@ pub(crate) enum Block {
 pub(crate) struct Embed {
     /// The embed's own bytes: its identity, which keys the embedded words' reader.
     pub control: Control,
+    /// The reference in the host editor. A borrowed note cannot edit its own embeds.
+    pub edit: Option<Range<usize>>,
     pub shown: Embedded,
+}
+
+impl Embed {
+    pub(super) fn interactive(&self) -> bool {
+        self.edit.is_some() || matches!(self.shown, Embedded::Note { .. })
+    }
 }
 
 /// What an embed draws.
@@ -569,7 +577,9 @@ impl Block {
                     && *implied == b.implied
             }
             (Block::Fields(a), Block::Fields(b)) => a == b,
-            (Block::Embed(a), Block::Embed(b)) => a.shown == b.shown,
+            (Block::Embed(a), Block::Embed(b)) => {
+                a.shown == b.shown && a.edit.is_some() == b.edit.is_some()
+            }
             (
                 Block::Gap(_)
                 | Block::Blank
@@ -1485,7 +1495,7 @@ impl Parsed {
     /// Merge the page's previews with the blocks in one walk before measuring
     /// rows or collecting controls. The parse still sees the entire file, so a
     /// reference definition and all positions outside a preview stay intact.
-    fn previews(self, items: Option<&super::Previews>, spans: &mut Spans) -> Self {
+    fn previews(self, items: Option<&super::Previews>, spans: &mut Spans, markdown: &str) -> Self {
         use super::PreviewContent;
         let mut pending = items
             .into_iter()
@@ -1533,6 +1543,10 @@ impl Parsed {
             out.push(
                 Block::Embed(Box::new(Embed {
                     control: Control(at),
+                    edit: match &shown {
+                        Embedded::Summary(_) => None,
+                        _ => crate::lookup::embed::reference(markdown, start..covered),
+                    },
                     shown,
                 })),
                 Some(BlockSource {
@@ -1907,6 +1921,11 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
                     blocks.push_at(
                         Block::Embed(Box::new(Embed {
                             control,
+                            edit: if inputs.source == Source::Visual {
+                                crate::lookup::embed::reference(markdown, range.clone())
+                            } else {
+                                None
+                            },
                             shown: embed,
                         })),
                         Some(range.clone()),
@@ -2596,7 +2615,7 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     let mut spans = Spans(blocks.controls.0);
     let mut prepared = if inputs.source.written() {
         fill_source_lines(blocks.prepared, markdown, &blocks.lines, inputs.managed)
-            .previews(inputs.previews, &mut spans)
+            .previews(inputs.previews, &mut spans, markdown)
             .rows()
     } else {
         blocks.prepared.rows()
@@ -3502,21 +3521,34 @@ mod tests {
             kinds(&blocks).join(" | ")
         };
         let top = [looped];
-        let editor = |text: &str, source| {
-            kinds(
-                &prepare(
-                    text,
-                    &Inputs {
-                        index: Some(&index),
-                        embeds: Some(&top),
-                        ..Inputs::reader(source)
-                    },
-                )
-                .blocks,
+        let prepared = |text: &str, source| {
+            prepare(
+                text,
+                &Inputs {
+                    index: Some(&index),
+                    embeds: Some(&top),
+                    ..Inputs::reader(source)
+                },
             )
         };
+        let editor = |text: &str, source| kinds(&prepared(text, source).blocks);
         let ferry = "![[Ferry]]";
         assert_eq!(editor(ferry, Source::Visual), [embeds(ferry, Some(&top))]);
+        let alias = "A toll.\n\n  ![[ Ferry#Guards |the guards]]\n";
+        for source in [Source::Visual, Source::Tracked] {
+            let parsed = prepared(alias, source);
+            let Some(Block::Embed(embed)) = parsed
+                .blocks
+                .iter()
+                .find(|block| matches!(block, Block::Embed(_)))
+            else {
+                panic!("the heading is embedded in {source:?}");
+            };
+            assert_eq!(
+                embed.edit.clone().map(|range| &alias[range]),
+                (source == Source::Visual).then_some("Ferry#Guards")
+            );
+        }
         assert!(!editor(ferry, Source::Written)[0].starts_with("embed "));
         let hidden = editor("%%\n\n![[Ferry]]\n\n%%", Source::Visual).join("|");
         assert!(

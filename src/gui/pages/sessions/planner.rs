@@ -10,7 +10,10 @@ use crate::sessions::{
     page::play::{Resume, Section},
 };
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
-use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
+use splat_content_ui::note_editor::{
+    FreshLine,
+    history::{BodyRevision, Snapshot},
+};
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 use uuid::Uuid;
 
@@ -335,18 +338,62 @@ fn change(
     cx.notify();
 }
 
-fn choose(root: &mut SplatRoot, model: &Outline, at: usize, cx: &mut Context<SplatRoot>) {
+/// The outline and the Headings menu put the DM below an empty prompt. When
+/// two headings touch, wait for the first words to make room between them.
+pub(super) fn jump_to_heading(
+    root: &mut SplatRoot,
+    base: BodyRevision,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
+    let Some((s, headings)) = root.app.sessions.gv_note_headings() else {
+        return;
+    };
+    if s.revision != base || root.app.sessions.gv_conflict() {
+        return;
+    }
+    let Some(editor) = super::note::page_editor(root) else {
+        return;
+    };
+    if !root.pages.sessions.note.page_visible {
+        root.app.sessions.gv_set_tab(1);
+    }
+    root.app.sessions.gv_cancel_note_jump();
+    editor.follow(&s, window, cx);
+    let heading = &headings.as_slice()[at];
+    let end = heading.lines.end;
+    if let Some(empty) = sessions::empty_sections(&s.words, &headings)
+        .into_iter()
+        .find(|range| range.start == heading.lines.start)
+    {
+        let terminated = s.words[..end].ends_with('\n');
+        if terminated && (end < empty.end || end == s.words.len()) {
+            editor.set_caret(end, window, cx);
+        } else {
+            editor.open_line(FreshLine::after(end - usize::from(terminated)), window, cx);
+        }
+    } else {
+        editor.set_caret(heading.text.start, window, cx);
+    }
+    editor.focus(window, cx);
+    cx.notify();
+}
+
+fn choose(
+    root: &mut SplatRoot,
+    model: &Outline,
+    at: usize,
+    window: &mut Window,
+    cx: &mut Context<SplatRoot>,
+) {
     let state = &mut root.pages.sessions.planner;
     state.chosen = Some(model.scene(at));
     state.error = None;
     if !root.pages.lookup.keep_open {
         root.app.lookup.close();
     }
-    root.app.sessions.gv_set_tab(1);
-    root.app
-        .sessions
-        .gv_show_in_note(model.headings.as_slice()[at].text.start);
-    cx.notify();
+    jump_to_heading(root, model.revision, at, window, cx);
 }
 
 /// The empty DM screen names a prepared session. Never follow a later change of destination.
@@ -541,7 +588,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
         model.rows.len(),
         8,
         |root: &mut SplatRoot| &mut root.pages.sessions.planner.outline,
-        move |root, row, _, cx| {
+        move |root, row, window, cx| {
             if root
                 .app
                 .sessions
@@ -551,7 +598,7 @@ pub(super) fn outline(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyE
                 return;
             }
             match &acted.rows[row] {
-                Line::Heading(j) => choose(root, &acted, *j, cx),
+                Line::Heading(j) => choose(root, &acted, *j, window, cx),
                 Line::Link(name) => {
                     let index = root.app.lookup.index();
                     root.app.sessions.gv_open_link(index.as_deref(), name);

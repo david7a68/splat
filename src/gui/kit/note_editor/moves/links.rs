@@ -22,7 +22,8 @@
 //! link (else the step is taken back). One Ctrl+Z takes a written link back. While an input
 //! method composes, keys are the composition's.
 use super::super::link_source::{BEST, Made, MadeFile, NewImage, NoteKey, NoteLink, NoteLinks};
-use super::{Key, NoteState};
+use super::{Key, NoteState, field};
+use crate::gui::kit::WithTooltip as _;
 use crate::gui::kit::picker::{Detail, Hosted, Pick, PickerRow, PickerSource};
 use crate::gui::theme::{self, S, Type, XS, colors};
 use gpui::{
@@ -88,6 +89,11 @@ fn chosen(model: &NoteModel) -> Option<Chosen> {
         shown,
         selected,
     })
+}
+
+/// Use the same selection and context checks as Ctrl+K for the menu.
+pub(super) fn can_link(model: &NoteModel) -> bool {
+    chosen(model).is_some_and(|words| model.link_context_for(&words.range).is_some())
 }
 
 /// A `/` command.
@@ -414,6 +420,44 @@ impl Links {
 }
 
 impl NoteState {
+    /// Tooltip hit boxes only. The text area and the note keep their normal
+    /// pointer gestures. A wrapped link has one box per visible line.
+    pub(in crate::gui::kit::note_editor) fn link_hints(&self, cx: &App) -> Vec<AnyElement> {
+        let mut hints = Vec::new();
+        let links = &self.note.links;
+        if links.is_empty() || self.note.read().seat().is_none() {
+            return hints;
+        }
+        let input = self.note.input().read(cx);
+        let Some(lines) =
+            field::AreaLines::visible(input, self.scroll.bounds(), input.value().len())
+        else {
+            return hints;
+        };
+        let first = links.partition_point(|range| range.end <= lines.shown.start);
+        for range in &links[first..] {
+            if range.start >= lines.shown.end {
+                break;
+            }
+            let visible = range.start.max(lines.shown.start)..range.end.min(lines.shown.end);
+            lines.each(input, &visible, |bounds| {
+                let at = bounds.origin - self.place.origin;
+                hints.push(
+                    div()
+                        .id(("note-link-hint", hints.len()))
+                        .absolute()
+                        .left(at.x)
+                        .top(at.y)
+                        .w(bounds.size.width)
+                        .h(bounds.size.height)
+                        .with_tooltip("Click to edit. Ctrl+click or Ctrl+Enter to open.")
+                        .into_any_element(),
+                );
+            });
+        }
+        hints
+    }
+
     /// The host's link source for this frame (`NoteEditor::new`), then the check.
     pub(super) fn links_given(&mut self, links: NoteLinks, cx: &mut Context<Self>) {
         match &self.links_state.view {

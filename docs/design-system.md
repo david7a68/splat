@@ -1384,7 +1384,12 @@ row that holds an id is the same row whatever form its link takes. The compariso
 
 Session conflicts call the item a note in the warning. Keep Record available because audio uses its own file.
 Show draft and disk text side by side in the note's prose face. Hide the plan and use the whole session
-body, with choices above the comparison. Library uses its editor's monospace face and line height. Only a
+body. On Session and in the Notes panel, put the warning and its choices above the comparison.
+Show `Copy my draft` before Overwrite and Reload. Copy the whole draft's Markdown only if the
+revision still matches. Leave both versions intact and show a check mark on Copy for two seconds
+for that revision. If the comparison is out of view, keep the warning and choices in the bottom banner.
+
+Library uses its editor's monospace face and line height. Only a
 side-by-side draft and disk comparison takes the full pane width; when the file is deleted, the lone draft
 keeps the 720 px source editor width. Text wraps
 at word boundaries. Selected fill and a line mark show differences. Open at the first difference with two
@@ -1436,6 +1441,8 @@ closes or the DM presses the control.
 In World, Lookup or an entry reader, a paragraph that contains only `![[Note]]` or
 `![[Note#Heading]]` outside lists and quotes shows a read-only preview (`kit::markdown::embedded`).
 Show the words below `From` and a link to the note (`kit::Link::object`, with its card).
+Mark the preview `Read only`. Inset its header and text by `S` from a hairline in `rule` that
+ends with the last line of the preview. Use the same boundary for a session recap.
 Use `lookup::embed` to resolve the note and heading. These readers use the words in the index
 and refresh when it changes. Warn when the note or heading is missing, the name is ambiguous,
 or the note already appears around the preview. Expand up to three levels (`embed::DEPTH`).
@@ -2487,7 +2494,10 @@ takes their place. The task keeps its checkbox and any block ID that links to th
 The reader keeps the note in the centre. **Connections** sits to its right when there is room and
 follows the note in Directory or a narrow window. The DM can hide it. Here, Residents, Members,
 History and From other notes have separate sources. Recent play links to the session or Log that
-holds each line. Open threads belongs to the played session. A tick or addition has one Undo on
+holds each line. When a session note saves, update that file's index entry and refresh its
+excerpts in World and Lookup. Keep the open entry and scroll position. While an index update
+waits or runs, show `Recent play · Updating…` above the previous excerpts.
+Open threads belongs to the played session. A tick or addition has one Undo on
 that session, available on each linked entry until the session note changes. **Back** (Alt+Left)
 returns to the previous note or list of questions with its search and filters.
 
@@ -4032,7 +4042,10 @@ on request. Stack it above the draft if two readable columns cannot fit.
 replaces the reference with the plan, or takes the whole body at narrow widths.
 Each heading comes from the draft's Markdown parse. Its linked notes sit
 under it. Ignore links in comments and code examples in the outline and live reminders.
-Selecting a heading puts the caret there, even at a hidden heading. **Heading** inserts a sibling
+The outline and **Headings** menu use the same jump. For an empty section, show its
+heading and put the caret on the first line below it. If the next heading follows immediately
+or the file ends here, make room only when the DM writes. For a section with content, put
+the caret at the start of the heading text. **Heading** inserts a sibling
 after the selected heading and its children. Without a selection it adds a heading at the end.
 The up and down buttons exchange whole sibling sections. After an insert or move, the editor
 selects the heading. Tab back to the outline and the keyboard follows that same heading, even
@@ -4089,7 +4102,8 @@ is open or a recording is live, block End play and a switch to another session. 
 session available. Tell the DM to pause or close the fight, stop recording, or do both.
 
 Show `Source` in the tab row while the draft is visible, even for an empty note. Hide it
-during a conflict. The button does the same as Ctrl+E. In source it says `Formatted`.
+during a conflict. The button does the same as Ctrl+E. Its hint names the current block or
+selection and explains that Source reveals hidden sections. In source it says `Formatted`.
 
 The full session list starts closed. In a wide page with a session open, the page header
 (the shared title line, `TitleLine::page`) has its view toggle at its right end (`TitleLine::toggle`,
@@ -4247,10 +4261,18 @@ entry's Splat data call-out or a `<!-- splat: -->` comment) is one muted `Small`
   last line the caret stays (Shift: the start or end). That fallback keeps no x: the next key starts
   a run.
 - Click a link in a drawn block to follow it. Inside the active input a click places the caret.
-  Ctrl+click or Ctrl+Enter follows the link there, in formatted text and in source. Resolve
-  references against the whole note. Ctrl+Enter elsewhere does nothing and adds no line.
-  The note's keys act only while its input has the keyboard. Controls such as a typed roll
-  keep their own keys.
+  Ctrl+click or Ctrl+Enter follows the link there, in formatted text and in source. On hover,
+  explain how to edit or follow an active link. For a drawn link with an editable label,
+  show `Right-click for Edit label` on its preview. Resolve references against the whole note.
+  Ctrl+Enter elsewhere does nothing and adds no line.
+  The note's editing keys act while its input has the keyboard. Shift+F10 also acts on a
+  focused link. Controls such as a typed roll keep their own keys.
+- Right-click and Shift+F10 open the same menu on selected words or a link. Show **Edit label**
+  for an editable link and **Follow link** for a destination the editor can open. **Edit label**
+  selects the label in formatted text so typing preserves the destination. For selected text,
+  show **Bold**, **Italic** and **Link** with their keys and check marks before the clipboard
+  commands. Use the shortcut's rules to decide if a command is available. Keep any spelling
+  and cell actions in that menu. Show the shortcuts under **In a note** in F1.
 - Give each key one row in the note's key table. Finish any input method composition first,
   keeping its letters where the DM typed them. Take the replacement range and the new text
   from the input. Pasting identical text still counts as an edit. Map the range back to the
@@ -4304,10 +4326,12 @@ entry's Splat data call-out or a `<!-- splat: -->` comment) is one muted `Small`
   `**word**` gives `***word***`. The style must happen on words the Reader shows: every selected word has
   the mark after the key (or loses it, but where a mark of its own holds it), so marks in a link's
   destination or title do nothing. Blanks at the selection's ends and a line's marks stay outside the
-  marks, and the selection stays on its words. With no selection the key puts in a pair, the caret
-  between; between an empty pair, it takes the pair away. The pair's own stars, and a rule or a
-  paragraph of stars alone that it makes on a blank line, are its declared change; anything else it
-  would change makes the key do nothing. The same key again gives back the words. Tab or Ctrl+]
+  marks, and the selection stays on its words. With no selection in formatted text, keep
+  the chosen style in this editor only. Ctrl+B and Ctrl+I can combine. Wait for the first
+  words to add the marks in the same Undo step. Moving the caret, leaving the field,
+  Escape, Undo or switching to Source cancels an unused style. In Source and plain Markdown
+  fields, put the caret between the new marks immediately. The same key inside an empty pair
+  removes it. Tab or Ctrl+]
   in a list item nests the items the selection is on under the item above them, with everything in
   them: the first one's marker lines up with the items already nested there, or goes one level
   deeper: blanks to the words of the item above, or a tab where a line of the items is indented with
@@ -4425,8 +4449,8 @@ entry's Splat data call-out or a `<!-- splat: -->` comment) is one muted `Small`
   and allowance, `field::past_slop`). The keyboard leaving the editor ends a press; a move of the keyboard
   inside the editor does not. Of the text area's press the editor keeps: the end of the typing group, the
   end of a composition the input method left empty (Esc), and the window's own text selection held back.
-  The right button stays the text area's: a right press outside the selection moves the caret, and the
-  menu opens at the release. A press in the room the text area keeps right of its rows (which the column
+  Outside the note's context menu targets, a right press in the text area moves the caret, and the
+  text area's menu opens at release. A press in the room the text area keeps right of its rows (which the column
   clips) is the text area's press, as on its rows; a press in the host around that (the frame's padding,
   the scroll bar's lane) keeps the caret.
 - The gesture walk compares clicks and drags in the note with the same gestures in
@@ -4434,7 +4458,9 @@ entry's Splat data call-out or a `<!-- splat: -->` comment) is one muted `Small`
   joined emoji, combining marks, Indic conjuncts, right-to-left text and both sides of a soft wrap.
   The note omits Alt+press (a second caret), Alt+Shift+press (a column selection), touch and
   inline completion.
-- Keep a line of room above and below the caret's line.
+- After typing or a move, use the new line positions to bring the whole caret line into view.
+  Leave one line above and below it where possible. Respect a deliberate scroll until the next
+  edit or caret move. Ctrl+Home and Ctrl+End reveal their destination even at the same byte.
 
 Align the note to the left. Use `READER_MEASURE` (at most 75 characters per line) plus the
 frame's padding. Beside the plan, let the DM drag `Resize note column` into the spare width
@@ -4457,10 +4483,11 @@ A saved note is the calm, usual state. `✓ Saved` is muted
 (`document.clean`) on the session page and in the Notes panel, also just after a write. Before the note's
 state, the `Headings` icon button (`icons::OUTLINE`) opens a menu headed by the note's word
 count (`623 words`, `NoteBody::word_count`: the words the parse shows, marks and link targets left out), and
-its items are the note's headings (`NoteBody::headings`); a choice puts the caret on one. Both are read once
+its items are the note's headings (`NoteBody::headings`). Use the [outline's jump](#preparing-a-session). Both are read once
 per revision of the words, never on a frame that changes nothing. One icon wide, it keeps the tab row on one
 line at 960 px. Last time is one line linking the previous session and recap, with full recap
-on hover. When another note shares that session's title, the link adds its file name
+on hover. Show the words and link labels without Markdown formatting marks. Keep the source
+unchanged for Carry over. When another note shares that session's title, the link adds its file name
 (`Session 1: The Bridge (Session 1 - The Bridge.md)`), as the list's second line does. The preview is the
 prose under the last note's What happened, omitting link-only lines; then its newest processed recording's
 Recap, the one source that carry-over reads too; then the note's first written line outside its title, date,
@@ -4499,7 +4526,10 @@ the draft revision they came from. Refresh them when the draft, index, folder, p
 changes. Reuse the result on quiet frames.
 
 For a line that holds only `![[Note]]` or `![[Note#Heading]]`, show the note or section under a
-muted `Small` line. Put a link to the source one `S` after `From`. It opens the session or note.
+muted `Small` line. Use the [Reader's boundary](#reader-parts) and put a link to the source one
+`S` after `From`. It opens the session or note. In the editor, put **Edit link** beside
+**Read only** or with the warning for a broken reference. It switches to Source and selects
+the path and optional heading. Keep the embed marks, any alias and the original file intact.
 Resolve the target with `ContentIndex::resolve_link` and read the words from the file. Show
 one level of embeds. Keep deeper embeds as links. Also keep links for embeds in lists and
 callouts, block targets (`#^id`), other file types and Library entries.
@@ -4527,9 +4557,10 @@ Keep the note's date, draft and any open recording consent step. Stop showing th
 for the session the DM chose to play. Change the date only in Details.
 
 Show Obsidian links inline. Use the [Reader's label](#reader-parts) for a bare creature ID.
-Hide the note's own title when it repeats the page title. In a fresh template keep empty headings
-as prompts. Once the DM writes text, hide unused headings. Show a heading while the DM edits
-it or a blank line below it. Keep all headings in the outline and
+Hide the note's own title when it repeats the page title. Keep empty headings as prompts
+throughout prep. Only in the session the DM chose to play, hide unused sections once the
+note has words outside the compact plan. Show a heading while the DM edits it or a blank
+line below it. Keep all headings in the outline and
 `Headings` menu. Hide `Plan for tonight` when all its lines already appear in the plan beside
 the note. With the plan out of view, show a muted `Small` count. Keep the Markdown intact and show the
 original lines in source. An empty note accepts typing immediately. Readers hide untouched
@@ -5168,12 +5199,12 @@ is only for a note with no new place; Discard says `Draft discarded.` with `Undo
 `Reload and lose my draft`, a note says `Reloaded from disk.` with `Undo reload <note>`, as World does; each Undo
 names the note (or template) whose draft it brings back, as its warnings name it. Missing session and run folders offer Choose folder.
 
-A session notice that arrives on its own, not as the result of the DM's action on this page, sits in the bottom
-banner where the recording banners sit, never above the tabs or the note: processing finished (`“<session>” is
-processed. …`, with the close icon named `Dismiss`), a copy that claims the session, notes whose properties cannot
-be read, and a note or template draft whose file changed on disk, went, moved or could not be saved, with their
-choices. The session note's warning and its choices stand in the banner on every page, not only beside the note,
-and they name the note, with each cause and its tone: `The note of <session> changed on disk. …`, `… is gone from
+A session notice that arrives on its own normally sits in the bottom banner. Include processing
+results (`“<session>” is processed. …`, with the close icon named `Dismiss`), a copy that claims the
+session, notes whose properties cannot be read, and warnings about a note or template draft.
+When the [session note comparison](#keeping-a-draft) is visible, move just that note's warning
+and choices to the comparison. Keep each cause and its tone. Name the note in the warning,
+such as `The note of <session> changed on disk. …`, `… is gone from
 the folder. …`, `… was moved or renamed. …`, `… was not saved. <reason>` (an error). A template's warning keeps
 `This note`. In the banner they follow the recording alerts, whose order and one primary stay as they are, and each
 wraps at `LIST_MEASURE`. A recording alert is a typed fault with its choices and its close icon; it holds at most
@@ -5207,10 +5238,16 @@ recording alerts at its top, and a choice that gains keyboard focus comes whole 
 
 ### Notes panel
 
-Notes (Ctrl+J) opens the played session beside any page, using the same title, date and save words. Its editor
-is a window on the whole note: it shows the note from its `## What happened` on (the part before it, the title,
-the recap and the plan, stays as it is in the note and is whole on the Sessions page), with the caret on a fresh
-line below that heading. Words typed or pasted while the keyboard is with the page (a press on blank page
+Ctrl+J opens the current session's note. On Session it focuses the page editor. Elsewhere it
+toggles the Notes panel, with the same title, date and save words. The panel shows the note
+from `## What happened` onwards. The Session page still shows the earlier sections.
+
+Place the caret on a fresh line at the end of that section, or at the end of the note if
+the heading is missing. Reuse existing line breaks. Keep any missing breaks in this view
+(`FreshLine`) until the first insertion. Save them with that text in one Undo step. Opening
+and leaving the line alone changes neither the file nor the draft's history.
+
+Words typed or pasted while the keyboard is with the page (a press on blank page
 room, no control holding it) go into the panel's note; while that is so, the panel's editor shows the focus
 ring (`NoteEditor::typed_here`), so the DM sees where the words go. The editor holds the whole note and keeps
 its caret in bytes of the whole note; the window only says where the shown part starts. Nothing stores or moves the window. Each time the words or the
@@ -5250,11 +5287,22 @@ caret change, it is read again from them:
 - Undo puts back the selection it states in each view of the note. When that selection is above the part,
   the panel shows from its block.
 
-The Reader parses the whole note and draws it from the window on, so a link below the window resolves against
-a reference defined above it, drawn or in source. No key takes the caret above the window as it is before the
-key: Up on its first row and Left at its first byte stay, and Ctrl+Home and Ctrl+A act on its start. A link
-resolves against the whole note, a reference above the window too. The panel's editor is its pane's editor region (`Messages::pane_editor`, layout step 11c, ruling M23): its frame grows with the text up to the room above the panel's footer, then the text scrolls inside it. Each write to the note has exactly one Undo owner, and the write's kind decides which (`NoteBody`): the note's own writes (a recording's summary, a picker's plan line, a scene's tick, a renamed group link, a fresh line, the DM's typing on the page or in the panel) are steps of the note's one text history, kept by the note's draft whether or not an editor is drawn, and Ctrl+Z takes them back in the page or in the panel alike; an act with its own result line and `Undo …` (rewards, an event's link update, a removed scene, fight or group, a carried-over line) ends the text history and only its own Undo takes it back; words from the file (a load, a reload of an edit made outside the app, a discard) end the text history and have no Undo, so Ctrl+Z never takes out words that came from outside. Opening an older note closes the panel; it never
-follows the page. On Sessions, Ctrl+J goes to that page's editor. Lookup replaces Notes, which returns when
+The Reader parses the whole note and draws it from the window on. A link in the panel
+can use a reference defined above the window in either mode. Up on the first row and Left
+at the first byte stay there. Ctrl+Home and Ctrl+A start at the window's first byte. The panel's editor
+(`Messages::pane_editor`) grows with the text up to the space above the panel's footer.
+Then the text scrolls inside it.
+
+Keep one Undo owner for each write to the note (`NoteBody`).
+
+- Ctrl+Z on the page and in the panel uses the same draft history. It covers typing,
+  a recording's summary, a plan line from the picker, a scene's tick and a renamed group link.
+- An action with its own result and Undo ends the text history. Only its own Undo takes back
+  rewards, an event's link update, a removed scene, fight or group, or a carried-over line.
+- Loading, reloading or discarding ends the text history. Ctrl+Z in the editor cannot remove
+  changes from disk. The result of Reload or Discard has its own Undo for the draft.
+
+Opening an older note closes the panel. Lookup replaces Notes, which returns when
 Lookup closes. A run-side task such as Conditions replaces Notes when both cannot fit. Escape closes Notes;
 Tab indents inside it and cannot reach Next turn.
 

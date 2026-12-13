@@ -78,11 +78,13 @@ impl Previews {
 }
 
 pub(crate) type OnEmbed = Rc<dyn Fn(&NoteFile, &mut Window, &mut App)>;
+pub(crate) type EditEmbed = Rc<dyn Fn(Range<usize>, &mut Window, &mut App)>;
 
 #[derive(Clone, Default)]
 pub(crate) struct Visual {
     pub previews: Option<Previews>,
     pub on_embed: Option<OnEmbed>,
+    pub edit_embed: Option<EditEmbed>,
     pub on_destination: Option<super::OnNote>,
 }
 

@@ -36,7 +36,7 @@ use crate::{
 };
 use serde_yaml_ng::Value;
 use splat::content::{Entry, links};
-use splat_content_ui::note_editor::normalise_line_endings;
+use splat_content_ui::note_editor::{FreshLine, normalise_line_endings};
 // A note's headings are read next to its words (`note_draft::headings`), which keep them per
 // revision (`NoteBody::headings`).
 pub use splat_content_ui::note_draft::headings::{
@@ -1399,20 +1399,26 @@ pub fn insert_in_note(body: &mut String, words: &str) {
     body.push_str(&rest);
 }
 
-/// Open a fresh line at the same place, for typing during play. Returns the caret, in
-/// characters, and whether the text had to change to make the line.
-pub fn fresh_line_in_note(body: &mut String) -> (usize, bool) {
+/// Where to type during play. Use a blank line when one exists. Otherwise
+/// show a new row at the preceding line's end, before the next heading.
+fn fresh_line_in_note(body: &str) -> FreshLine {
     let end = what_happened_end(body).unwrap_or(body.len());
-    let kept = body[..end].trim_end().len();
-    let blank = body[kept..].chars().take_while(|c| *c == '\n').count();
-    let before = if kept == 0 { 0 } else { 2 };
-    // What follows stays a line of its own, or the DM's words would join a heading.
-    let after = if body[kept..].trim().is_empty() { 0 } else { 2 };
-    let changed = blank < before + after;
-    if changed {
-        body.insert_str(kept, &"\n".repeat(before + after - blank));
+    let words = body[..end].trim_end().len();
+    // Trailing spaces can mark a Markdown hard break. Leave them on their line.
+    let kept = body[words..end].find('\n').map_or(end, |n| words + n);
+    let before = if words == 0 { "" } else { "\n\n" };
+    // The next heading's own line ending is outside the section. Keep it.
+    let blank = body[kept..end].bytes().take_while(|&b| b == b'\n').count();
+    let used = before.len().min(blank);
+    FreshLine {
+        at: kept + used,
+        before: &before[used..],
+        then: if end < body.len() && blank == used {
+            "\n"
+        } else {
+            ""
+        },
     }
-    (body[..kept + before].chars().count(), changed)
 }
 
 /// A text's headings (`headings`), one level down, so that it sits inside a section of a note.
@@ -1456,7 +1462,7 @@ pub fn without_own_heading<'a>(body: &'a str, note: &Note) -> &'a str {
 }
 
 /// Each empty heading and its following blank lines, in source order.
-fn empty_sections(text: &str, found: &Headings) -> Vec<Range<usize>> {
+pub fn empty_sections(text: &str, found: &Headings) -> Vec<Range<usize>> {
     let list = found.as_slice();
     // From the last heading up: a heading is empty when only blanks lie between it and the
     // next heading, and the next heading kept is of its level or higher, or there is none. A
@@ -5047,51 +5053,53 @@ mod tests {
 
     #[test]
     fn a_table_note_starts_on_a_fresh_line_under_what_happened() {
+        use splat_content_ui::note_editor::{NoteModel, Taken, ViewSelection};
+
+        let write = |body: &str, words: &str| {
+            let mut note = NoteModel::new(body);
+            let revision = note.revision();
+            note.open_line(fresh_line_in_note(body));
+            note.settle();
+            assert_eq!(note.source(), body);
+            assert_eq!(note.revision(), revision);
+            let view = note.display().unwrap();
+            let range = view.selection.range();
+            let after = range.start + words.len();
+            let mut text = view.text.to_owned();
+            text.replace_range(range.clone(), words);
+            assert!(matches!(
+                note.take_display(&text, ViewSelection::of(after..after, false), Some(range)),
+                Taken::Edited(_)
+            ));
+            let caret = note.selection().unwrap().head.get();
+            assert!(note.source()[..caret].ends_with(words));
+            note.source().to_owned()
+        };
         let example = "## What happened\n\nA puzzle read:\n\n```python\n# Read the dial\nturn = 2\n```\n\nThe dial broke.\n\n## Open threads\n";
-        let mut journal = example.to_owned();
-        let (caret, _) = fresh_line_in_note(&mut journal);
-        journal.insert_str(caret, "A kite rose.");
+        let journal = write(example, "A kite rose.");
         assert!(
             journal.contains("The dial broke.\n\nA kite rose."),
             "the fresh line opens after the code block: {journal}"
         );
         let template = "# Title\n\n## What happened\n\n\n\n## Open threads\n\n";
-        let mut body = template.to_owned();
-        let (caret, changed) = fresh_line_in_note(&mut body);
-        assert!(!changed);
-        assert_eq!(body, template);
-        assert_eq!(
-            body.chars().take(caret).collect::<String>(),
-            "# Title\n\n## What happened\n\n"
-        );
+        let line = fresh_line_in_note(template);
+        assert_eq!((line.before, line.then), ("", ""));
+        assert_eq!(&template[..line.at], "# Title\n\n## What happened\n\n");
 
-        let mut tight = "## What happened\n## Next\n".to_owned();
-        let (caret, changed) = fresh_line_in_note(&mut tight);
-        assert!(changed);
-        assert_eq!(tight, "## What happened\n\n\n\n## Next\n");
-        assert_eq!(
-            tight.chars().take(caret).collect::<String>(),
-            "## What happened\n\n"
-        );
-
-        // Accented text counts in characters, which is what the caret counts.
-        let mut plain = "Été".to_owned();
-        let (caret, _) = fresh_line_in_note(&mut plain);
-        assert_eq!(caret, 5);
-        assert_eq!(plain, "Été\n\n");
-
-        let mut empty = String::new();
-        assert_eq!(fresh_line_in_note(&mut empty), (0, false));
+        for blanks in ["\n", "\n\n", "\n\n\n", "\n\n\n\n"] {
+            let tight = format!("## What happened{blanks}## Next\n");
+            assert_eq!(write(&tight, "Été"), "## What happened\n\nÉté\n\n## Next\n");
+        }
+        for plain in ["Été", "Été\n", "Été\n\n"] {
+            assert_eq!(write(plain, "水"), "Été\n\n水");
+        }
+        assert_eq!(write("Été  \n", "A"), "Été  \n\nA");
+        assert_eq!(write("", "A"), "A");
 
         // A second note, and a third, never join the heading that follows.
         let mut note = template.to_owned();
         for words in ["First note.", "Second note.", "Third note."] {
-            let (caret, _) = fresh_line_in_note(&mut note);
-            let at = note
-                .char_indices()
-                .nth(caret)
-                .map_or(note.len(), |(at, _)| at);
-            note.insert_str(at, words);
+            note = write(&note, words);
         }
         assert_eq!(
             note,
@@ -5111,8 +5119,8 @@ mod tests {
             "## What happened\n\nWe met.\n\n> A draft.\n\n### Recap\n\nA rest.\n\n## Open threads\n\n"
         );
         // A later note still finds the end of the section, after the nested heading.
-        let (caret, _) = fresh_line_in_note(&mut note);
-        let before: String = note.chars().take(caret).collect();
+        let line = fresh_line_in_note(&note);
+        let before = format!("{}{}", &note[..line.at], line.before);
         assert!(before.ends_with("A rest.\n\n"), "{before}");
     }
 
@@ -5326,8 +5334,7 @@ mod tests {
             if insert_in_plan(&mut inserted, "- [ ] A scene").is_err() {
                 proptest::prop_assert_eq!(&inserted, &body);
             }
-            let mut fresh = body.clone();
-            let _ = fresh_line_in_note(&mut fresh);
+            let _ = fresh_line_in_note(&body);
             // Read's plan summary: every plan line counts as planned, so it cuts and replaces
             // the plan's ranges without a panic (`compact_plan_for_reading`).
             let planned = section_text(&body, PLAN).unwrap_or_default();

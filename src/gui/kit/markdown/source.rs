@@ -349,6 +349,9 @@ pub(super) enum Pressed {
 #[derive(Default)]
 pub(super) struct Presses {
     hits: RefCell<Vec<Hit>>,
+    /// A drawn link can map to a single source position. Keep its exact hit box
+    /// so a context click on either half opens the same label.
+    links: RefCell<Vec<(Bounds<Pixels>, SourceByte, gpui::FocusHandle)>>,
     /// The table cells drawn, by block, row and shown column: a find's match in a cell is marked
     /// on it (`tint_found`).
     cells: RefCell<Vec<CellHit>>,
@@ -380,6 +383,21 @@ pub(super) struct Editable {
 }
 
 impl Presses {
+    pub fn link(&self, bounds: Bounds<Pixels>, at: SourceByte, focus: gpui::FocusHandle) {
+        self.links.borrow_mut().push((bounds, at, focus));
+    }
+
+    pub fn context_link(
+        &self,
+        point: Option<Point<Pixels>>,
+        window: &gpui::Window,
+    ) -> Option<(usize, Point<Pixels>)> {
+        self.links.borrow().iter().find_map(|(bounds, at, focus)| {
+            let hit = point.map_or_else(|| focus.is_focused(window), |p| bounds.contains(&p));
+            hit.then(|| (at.0, point.unwrap_or_else(|| bounds.bottom_left())))
+        })
+    }
+
     pub fn cell_at(
         &self,
         position: Point<Pixels>,

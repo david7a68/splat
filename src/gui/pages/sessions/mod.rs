@@ -5,6 +5,7 @@
 //! it through `Sessions::gv_*` (`src/sessions/gpui_facade.rs`) and acts through its methods; this
 //! folder keeps only GPUI state.
 mod banner;
+pub(crate) use banner::{prepare as prepare_banner, render as render_banner};
 mod comparison;
 mod footer;
 mod form;
@@ -52,6 +53,13 @@ const PLAN_MAX_WIDTH: Pixels = px(480.0);
 pub struct State {
     pub(crate) planner: planner::State,
     comparison: comparison::State,
+    /// Prepared before the panes draw and consumed by the footer in the same frame.
+    banner: Option<crate::sessions::page::gpui_facade::Banner>,
+    /// Brief confirmation on the Copy button, only for the words actually copied.
+    copied_draft: Option<(
+        splat_content_ui::note_editor::history::BodyRevision,
+        std::time::Instant,
+    )>,
     /// The note editor's last words as the editor sent them, by session, so a change the
     /// program made (a load, an act) replaces the editor's words and the DM's typing never does.
     pub(super) note: note::State,
@@ -623,14 +631,4 @@ pub(crate) fn render_notes_panel(
     cx: &mut Context<SplatRoot>,
 ) -> (AnyElement, Option<note::NoteText>) {
     panel::render(root, window, cx)
-}
-
-/// The session banner above every page (`Sessions::banner`: recording and processing notices),
-/// or `None` when it has nothing to say.
-pub(crate) fn render_banner(
-    root: &mut SplatRoot,
-    window: &mut Window,
-    cx: &mut Context<SplatRoot>,
-) -> Option<AnyElement> {
-    banner::render(root, window, cx)
 }

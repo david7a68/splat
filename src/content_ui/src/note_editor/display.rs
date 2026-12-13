@@ -1,9 +1,66 @@
 //! Only the input field uses offsets in displayed text. Everything the draft, the
 //! clipboard commands and other views keep is a position in the original Markdown.
+use super::markdown_keys::MarkdownKey;
 use super::projection::Projection;
 use super::{BlockKind, NoteModel, SeatByte, Taken, View, ViewSelection};
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) enum PendingStyle {
+    #[default]
+    Plain,
+    Bold,
+    Italic,
+    Both,
+}
+
+impl PendingStyle {
+    pub(super) fn toggle(&mut self, key: MarkdownKey) {
+        use MarkdownKey::{Emphasis, Strong};
+        use PendingStyle::{Bold, Both, Italic, Plain};
+        *self = match (*self, key) {
+            (Plain, Strong) | (Both, Emphasis) => Bold,
+            (Plain, Emphasis) | (Both, Strong) => Italic,
+            (Bold, Emphasis) | (Italic, Strong) => Both,
+            _ => Plain,
+        };
+    }
+
+    /// Keep blanks outside the pair and a caret at the end of a word inside it.
+    /// An inline style cannot cross a paragraph break or wrap an empty line.
+    pub(super) fn wrap(
+        self,
+        added: &str,
+        prefix: usize,
+        selection: &mut ViewSelection,
+    ) -> Option<String> {
+        let marks = match self {
+            Self::Plain => return None,
+            Self::Bold => "**",
+            Self::Italic => "*",
+            Self::Both => "***",
+        };
+        let words = added.trim();
+        if words.is_empty() || words.contains('\n') {
+            return None;
+        }
+        let start = added.len() - added.trim_start().len();
+        let end = start + words.len();
+        let moved = |at: SeatByte| {
+            let open = usize::from(at.get() >= prefix + start);
+            let close = usize::from(at.get() > prefix + end);
+            SeatByte::new(at.get() + (open + close) * marks.len())
+        };
+        selection.anchor = moved(selection.anchor);
+        selection.head = moved(selection.head);
+        Some(format!(
+            "{}{marks}{words}{marks}{}",
+            &added[..start],
+            &added[end..]
+        ))
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(super) enum Presentation {
@@ -32,6 +89,7 @@ impl NoteModel {
 
     /// An explicit view change does not move either end of the selection.
     pub fn toggle_source(&mut self) {
+        self.cancel_style();
         self.presentation = match self.presentation {
             Presentation::Source => Presentation::default(),
             Presentation::Formatted(_) => Presentation::Source,
@@ -69,16 +127,9 @@ impl NoteModel {
         .as_ref()
     }
 
-    /// Empty emphasis delimiters are syntax only when the formatting command
-    /// just made them. A hand-written row of stars can be a horizontal rule.
-    pub(super) fn empty_pair(&mut self, width: usize) {
-        if !self.is_source()
-            && let Some(view) = self.view()
-        {
-            let (context, start) = self.style_source();
-            let map = Projection::empty_pair(context, start, view.selection.head.get(), width);
-            self.presentation = Presentation::Formatted(OnceLock::from(Some(Arc::new(map))));
-        }
+    /// Drop the untyped style on Escape, blur, Undo or a move of the caret.
+    pub fn cancel_style(&mut self) {
+        self.pending_style = PendingStyle::Plain;
     }
 
     /// Map a byte in the active Markdown to the text input and back.
