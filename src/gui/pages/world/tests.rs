@@ -1321,6 +1321,50 @@ fn world_edit_round_trip() {
     assert!(editing(&mut shell), "the form stays with its words");
 }
 
+/// A long plain note uses the reader's width and shows more of the route in a taller pane.
+#[test]
+fn plain_world_editor_layout() {
+    let views = crate::gui::harness::layout(
+        "world-plain-editor",
+        Seed::World,
+        |shell| {
+            let mut route = String::from(
+                "---\ntags: [travel]\n---\n# Coast road\n\n## The crossing\n\nMeet **the ferryman** at dawn.\n\n",
+            );
+            for n in 1..=70 {
+                route.push_str(&format!(
+                    "Mile {n} · Follow the river to the next marker.\n\n"
+                ));
+            }
+            std::fs::write(shell.campaign().path.join("Coast road.md"), route).unwrap();
+            shell.show_page(Page::World);
+            let id = crate::world::note_id("Coast road.md");
+            shell.reload_index(Some(id));
+            shell.update_app(move |app| app.world_page.press_note(id));
+        },
+        |shell| {
+            let width = shell.expect_bounds("Text", "plain World editor").size.width;
+            let rows = shell
+                .visible_words()
+                .filter(|words| words.starts_with("Mile "))
+                .count();
+            (width, rows)
+        },
+    );
+    assert!(
+        views.minimum.1 > 0
+            && views.narrow.1 > views.minimum.1
+            && views.desktop.1 > views.compact.1
+            && views.tall.1 > views.desktop.1
+            && views.full_4k.1 >= views.tall.1,
+        "more of the route: {views:?}"
+    );
+    assert!(
+        views.desktop.0 > views.narrow.0 && views.full_4k.0 >= views.tall.0,
+        "more room to write: {views:?}"
+    );
+}
+
 /// A world entry's text is written where it is read (`world::texts`, `NoteEditor` in the reader):
 /// a walk changes no byte; typed words stay in the draft until Ctrl+S, `Edit in Obsidian` or
 /// leaving the note saves them, and only the text's bytes change; Escape leaves the text; a file
@@ -1730,8 +1774,8 @@ fn world_text_is_written_where_it_is_read() {
         "X6: PageDown scrolls the pane down: {up} then {down}"
     );
     shell.press("escape");
-    // 13. Sections in written spacing beside the drawn reader of the same words (a plain note,
-    // which keeps today's reader), and a Splat data call-out as one muted line.
+    // 13. The same words in a typed entry and a plain note. Only the typed entry owns
+    // the Splat data callout.
     let body = "The ferry keeper at Ashford.\n\n## History\n\nCame upriver ten years ago.\n\n## Wants\n\nA new rope for the ferry.\n\n> [!note]- Splat data\n> - ferry: 2 silver\n> - rope: 40 ft\n";
     let keeper = flat_entry(
         &mut shell,
@@ -1754,6 +1798,34 @@ fn world_text_is_written_where_it_is_read() {
     shell.capture("world-text__03-sections-written__1200x800");
     shell.click_starting("Ferry notes");
     shell.capture("world-text__04-sections-in-a-plain-note__1200x800");
+    let ferry = crate::world::note_id("Ferry notes.md");
+    assert_eq!(
+        draft(&mut shell, ferry).as_deref(),
+        Some(body),
+        "plain World draft"
+    );
+    shell.click("Text");
+    shell.press("ctrl-home ctrl-shift-right ctrl-b ctrl-s escape");
+    let plain = shell.campaign().path.join("Ferry notes.md");
+    let saved = std::fs::read_to_string(&plain).unwrap();
+    assert_eq!(
+        saved,
+        format!("# Ferry notes\n\n{}", body.replacen("The", "**The**", 1))
+    );
+    shell.click("Timeline");
+    look_up(&mut shell, "Ferry notes");
+    shell.click("Text");
+    shell.press("ctrl-home ctrl-e");
+    shell.insert_text("Old ");
+    shell.press("ctrl-e ctrl-s");
+    assert_eq!(
+        std::fs::read_to_string(&plain).unwrap(),
+        saved.replacen("**The", "Old **The", 1)
+    );
+    shell.press("ctrl-z ctrl-s escape");
+    assert_eq!(std::fs::read_to_string(&plain).unwrap(), saved);
+    shell.update_app(|app| app.lookup.open = false);
+    shell.click("World");
     // Dragging in an embedded note selects its own words inside the editor.
     let host = flat_entry(
         &mut shell,

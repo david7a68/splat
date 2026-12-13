@@ -203,7 +203,7 @@ The fictional setting of a campaign, as notes and entries.
 _Avoid_: Setting, which is confused with app settings.
 
 **World note**:
-A plain Markdown file in a campaign that Splat reads and does not own. Its path is its identity.
+A plain Markdown file in a campaign. Its path is its identity. Editing its text adds no Splat fields.
 
 **World entry**:
 A note with a Splat identity that represents something in the world.

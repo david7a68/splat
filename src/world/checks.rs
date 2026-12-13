@@ -456,13 +456,6 @@ pub fn decide_file(
         .then_some(out)
 }
 
-/// A plain World note has its path for identity. A typed or session note replacing it
-/// must never receive a pending answer, even if a task happens to have the same words.
-pub fn still_plain(text: &str) -> bool {
-    let front = crate::session_notes::split_note(text).map(|(front, _)| front);
-    super::role_of(front, None) == Some(super::Role::World)
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(

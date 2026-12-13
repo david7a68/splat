@@ -66,38 +66,45 @@ pub fn managed_block(block: &str) -> Option<String> {
 pub const CHANGED_AGAIN: &str =
     "The file changed again. Nothing was written. Look at its words below, then choose.";
 
-/// A world entry's file: its properties and its title line are the head (`edit::split_text`),
-/// and its `splat_id` is its identity.
+/// An entry keeps its ID through a move. A plain World note has the ID of its
+/// campaign-relative path only while the file is still a plain World note.
+fn file_id(relative: &str, text: &str) -> Option<Uuid> {
+    splat::content::file_id(text).whole().or_else(|| {
+        let front = crate::session_notes::split_note(text).map(|(front, _)| front);
+        (super::role_of(relative, front, None) == Some(super::Role::World))
+            .then(|| super::note_id(relative))
+    })
+}
+
+/// A World note's properties (if any) and matching title stay outside the editor.
 #[derive(Clone, Debug)]
 pub struct WorldFile {
+    root: std::path::PathBuf,
     /// The note's name: a first `# <name>` line is the title, part of the head.
     name: String,
 }
 
 impl NoteFile for WorldFile {
     type Record = ();
-    /// The title line is the one that names the note in THESE bytes' front matter
-    /// (`splat_name`), never a name from the index or an older read: a rename made elsewhere
-    /// splits by its own name.
     fn split<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str)> {
-        split_world(text, &self.name)
+        super::edit::split_text(text, &self.name)
     }
 
-    fn note_id(&self, _: &Path, text: &str) -> Option<Uuid> {
-        splat::content::file_id(text).whole()
+    fn join(&self, head: &str, text: &str) -> String {
+        // A byte order mark belongs to the file, but does not end a line.
+        if head == "\u{feff}" {
+            format!("{head}{text}")
+        } else {
+            crate::note_draft::join_lines(head, text)
+        }
+    }
+
+    fn note_id(&self, path: &Path, text: &str) -> Option<Uuid> {
+        file_id(&super::indexed_path(&self.root, path), text)
     }
 }
 
-/// A world file's head and the words its text editor shows. The title line is the one that
-/// names the note in these bytes' front matter (`splat_name`), else `name`.
-pub(super) fn split_world<'a>(text: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
-    let name = splat::content::Entry::parse("note.md", text)
-        .map_or_else(|_| name.to_owned(), |entry| entry.name.clone());
-    super::edit::split_text(text, &name)
-}
-
-/// Which reader an editor of the text is in. Each keeps its own text history: a write from the
-/// other place ends it (`Text::load`).
+/// The reader that last edited the shared draft. It shows any notices about the draft.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Place {
     World,
@@ -156,6 +163,7 @@ impl Text {
         let draft = FileDraft::of_text(
             &campaign.path.join(&item.entry.path),
             WorldFile {
+                root: campaign.path.clone(),
                 name: item.entry.name.clone(),
             },
             Some(item.entry.id),
@@ -352,7 +360,10 @@ impl Texts {
             });
             for (id, item) in saved {
                 let path = campaign.path.join(&item.relative);
-                let file = WorldFile { name: item.name };
+                let file = WorldFile {
+                    root: campaign.path.clone(),
+                    name: item.name,
+                };
                 if let Ok(draft) = FileDraft::recover(&path, file, Some(id), item.backup) {
                     store.texts.push(Text::with_draft(
                         campaign,
@@ -897,7 +908,7 @@ impl Texts {
     ///
     /// `note` is the note the act is for: the write is bound to it, whatever path it is at now.
     /// A file at the path that holds another note is not this note, and nothing is written.
-    /// `None` for a plain note with a path for identity, or a file that needs repair.
+    /// A plain note uses its path ID. Only a repair can take the file as found (`None`).
     pub fn write(
         &self,
         campaign: &Campaign,
@@ -912,12 +923,12 @@ impl Texts {
             Some(note) => Some(note),
             None => super::file_fault::read_note(&campaign.path, relative)
                 .ok()
-                .and_then(|bytes| splat::content::file_id(&bytes).whole()),
+                .and_then(|bytes| file_id(relative, &bytes)),
         };
         self.save_first(campaign, note)?;
         let before = super::file_fault::read_note(&campaign.path, relative)?;
         if let Some(note) = note
-            && splat::content::file_id(&before).whole() != Some(note)
+            && file_id(relative, &before) != Some(note)
         {
             return Err(other());
         }
@@ -960,7 +971,7 @@ impl Texts {
         let mut store = self.store.borrow_mut();
         // The draft of the note the write wrote (its id in the written bytes), never one found by
         // the path: a draft whose note left the path is not this file's.
-        let note = splat::content::file_id(undo.written()).whole();
+        let note = file_id(relative, undo.written());
         if let Some(text) = note.and_then(|note| store.find(campaign.id, note)) {
             if text.draft.state.is_conflict() {
                 return Err(CHOOSE_FIRST.to_owned());
@@ -1094,6 +1105,72 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test writes fixtures and outside changes in a temporary folder"
+    )]
+    fn plain_words_keep_their_file_and_recover_against_its_original_bytes() {
+        use std::fs;
+        let dir = tempfile::tempdir().unwrap();
+        let campaign = Campaign::local(Uuid::new_v4(), "Sample", dir.path());
+        let relative = "Notes/Ash Cove.md";
+        let path = dir.path().join(relative);
+        fs::create_dir(path.parent().unwrap()).unwrap();
+        let words = "**Deep** water by [[North Tower|the tower]].\n";
+        fs::write(&path, format!("\u{feff}{words}")).unwrap();
+        let id = crate::world::note_id(relative);
+        let index = crate::lookup::ContentIndex::load(&[], Some(&campaign)).unwrap();
+        let item = &index.items[index.position(id).unwrap()];
+        let texts = Texts::new();
+        let view = texts.view(&campaign, item, Place::World).unwrap();
+        assert_eq!(
+            &*view.words, words,
+            "the editor starts with the raw Markdown"
+        );
+        let edited = format!("{words}At low tide.");
+        texts.edited(campaign.id, id, Place::Lookup, &edited);
+        texts.save_pending();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("\u{feff}{edited}")
+        );
+
+        texts.edited(campaign.id, id, Place::World, "My draft.");
+        let mut drafts = splat_content::recovery::Drafts::new(Some(campaign.id));
+        texts.recover(&mut drafts, &campaign);
+        let head = "---\ntags: [coast]\n---\n\n# Ash Cove\n\n";
+        let outside = format!("{head}From disk.");
+        fs::write(&path, &outside).unwrap();
+        drafts.restart();
+        let restored = Texts::new();
+        restored.recover(&mut drafts, &campaign);
+        let view = restored.view(&campaign, item, Place::Lookup).unwrap();
+        assert_eq!(&*view.words, "My draft.");
+        assert!(matches!(view.state, TextState::Conflict { disk } if &*disk == "From disk."));
+        assert_eq!(fs::read_to_string(&path).unwrap(), outside);
+        let change = restored.overwrite(&campaign, id).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{head}My draft.")
+        );
+        change.undo(&restored, &campaign).unwrap();
+        assert_eq!(
+            restored.words(campaign.id, id).as_deref(),
+            Some("From disk.")
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), outside);
+
+        // Another kind of note at the same path must never get the draft.
+        restored.edited(campaign.id, id, Place::World, "Later.");
+        let session = format!("---\n\"session_id\": {}\n---\nSession.", Uuid::new_v4());
+        fs::write(&path, &session).unwrap();
+        restored.save_pending();
+        assert!(restored.overwrite(&campaign, id).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), session);
+        assert_eq!(restored.words(campaign.id, id).as_deref(), Some("Later."));
+    }
+
     /// A world entry's head as a DM's or a sync tool's file can end: the front matter, maybe a
     /// title line, blank lines or none, a last line break or none. The flag: it has a title.
     fn head() -> impl Strategy<Value = (String, Uuid, bool)> {
@@ -1167,7 +1244,7 @@ mod tests {
         /// (`read_back`), and the result still parses as the same entry.
         #[test]
         fn join_keeps_the_head_and_split_gives_the_words_back((head, id, titled) in head(), words in text()) {
-            let file = WorldFile { name: "Ash Cove".into() };
+            let file = WorldFile { root: Default::default(), name: "Ash Cove".into() };
             let joined = file.join(&head, &words);
             prop_assert!(joined.starts_with(&head), "the head’s bytes: {joined:?}");
             prop_assert!(joined.ends_with(&words), "the words’ bytes: {joined:?}");

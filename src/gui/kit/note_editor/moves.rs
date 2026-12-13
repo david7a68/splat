@@ -1320,9 +1320,25 @@ impl NoteState {
         }
     }
 
-    /// Open at byte 0 when at rest, and give the text area the keyboard.
+    /// Tab opens at the start. Keep a leading callout's fold button in the Tab
+    /// order by offering a line before it. Only typing inserts that line.
     fn open_with_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dm(window, cx, |model, _, _| model.open());
+        use splat_content_ui::note_editor::callout::{Fold, callout};
+        self.dm(window, cx, |model, _, _| {
+            let at = model.window().start().get();
+            if model.selection().is_none()
+                && !model.is_source()
+                && callout(&model.source()[at..]).is_some_and(|first| first.fold != Fold::None)
+            {
+                model.open_line(FreshLine {
+                    at,
+                    before: "",
+                    then: "\n\n",
+                });
+            } else {
+                model.open();
+            }
+        });
         self.keyboard_to_note(window, cx);
     }
 
@@ -1941,6 +1957,7 @@ impl NoteState {
             return false;
         }
         self.dm(window, cx, |_, _, _| ());
+        self.remember_drag_folds();
         true
     }
 
@@ -2247,7 +2264,15 @@ impl NoteState {
             Key::Swallow => true,
             Key::Copy { cut } => {
                 self.dm(window, cx, |_, _, _| ());
-                let Some((text, markdown)) = self.note.read().copied() else {
+                let model = self.note.read();
+                // Copy takes what was visible during the drag. Cut must keep
+                // everything it removes, including the sections now open.
+                let hidden = self
+                    .drag_folds()
+                    .filter(|_| !cut)
+                    .into_iter()
+                    .flat_map(|sections| sections.iter().map(|(_, body)| body.clone()));
+                let Some((text, markdown)) = model.copied(hidden) else {
                     return false;
                 };
                 if cut {
@@ -2257,7 +2282,7 @@ impl NoteState {
                     self.note.paste("", window, cx)
                 } else {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string_with_metadata(
-                        text.to_owned(),
+                        text,
                         format!("{NOTE_CLIPBOARD}{markdown}"),
                     ));
                     true
@@ -2311,7 +2336,7 @@ impl NoteState {
                 .and_then(|data| data.strip_prefix(NOTE_CLIPBOARD))
             {
                 self.dm(window, cx, |_, _, _| ());
-                let words = match (text.as_deref(), self.note.read().copied()) {
+                let words = match (text.as_deref(), self.note.read().copied(std::iter::empty())) {
                     (Some(text), Some((old, _))) if old == text => text,
                     _ => words,
                 };

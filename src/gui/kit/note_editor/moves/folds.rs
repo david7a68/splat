@@ -17,9 +17,9 @@ use super::NoteState;
 use crate::design::memo::Revised;
 use crate::gui::kit::markdown::{HeadingFolds, HiddenSections};
 use gpui::{Context, Window};
-use splat_content_ui::note_editor::Selection;
 use splat_content_ui::note_editor::folds::NoteFolds;
 use splat_content_ui::note_editor::history::{BodyRevision, Snapshot};
+use splat_content_ui::note_editor::{Selection, Stamped};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -32,6 +32,8 @@ pub(in crate::gui::kit::note_editor) struct Kept {
     hidden: Option<(HiddenFor, HiddenSections)>,
     /// The words, the folds and the selection the last check was of (`check_selection`).
     checked: Option<Checked>,
+    /// The folds crossed by the last drag, before its release opened them.
+    drag: Option<(Stamped<Selection>, HiddenSections)>,
 }
 
 /// The words' revision, the folds' revision and the window a view's hidden sections are of.
@@ -56,8 +58,13 @@ impl NoteState {
         snapshot.folds.update(|folds| folds.follow(snapshot));
         self.folded.snapshot = Some(snapshot.clone());
         let same = self.same_words(snapshot);
-        if same {
+        // Moving a fold during a drag would move the words under the pointer.
+        // The final selection opens the folds on release, just like a key.
+        if same && !self.note.read().holding() {
             self.check_selection(window, cx);
+        }
+        if self.drag_folds().is_none() {
+            self.folded.drag = None;
         }
         let state = cx.entity();
         let opens = cx.entity();
@@ -73,6 +80,23 @@ impl NoteState {
                 });
             }),
         }
+    }
+
+    /// Keep the ranges that were hidden when the DM dragged across them.
+    pub(super) fn remember_drag_folds(&mut self) {
+        let model = self.note.read();
+        self.folded.drag = self.folded.hidden.as_ref().and_then(|(_, hidden)| {
+            if hidden.is_empty() {
+                return None;
+            }
+            Some((model.stamp(model.selection()?), hidden.clone()))
+        });
+    }
+
+    pub(super) fn drag_folds(&self) -> Option<&HiddenSections> {
+        let (selected, hidden) = self.folded.drag.as_ref()?;
+        let model = self.note.read();
+        (*model.read(selected)? == model.selection()?).then_some(hidden)
     }
 
     /// Whether the model holds the words of `snapshot`, the words the folds are of: else (an

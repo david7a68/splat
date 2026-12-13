@@ -183,9 +183,9 @@ pub(crate) struct Jump {
     /// the edit form's Status, the entry's text), each in a box that tracks this focus handle:
     /// the reader asks whether one of them holds the keyboard.
     fields: Vec<(Field, gpui::FocusHandle)>,
-    /// The editor of the world entry's text on show, by its campaign and note: its caret and
-    /// its text history are this window's and this reader's. Another note's goes.
-    editor: Option<(Uuid, Uuid, kit::NoteHandle)>,
+    /// Keep the caret when following a link back from another note. Only the
+    /// current editor (last) can own the reader's keys. History belongs to the draft.
+    editors: Vec<((Uuid, Uuid), kit::NoteHandle)>,
 }
 
 /// A field of the reader that owns Escape while it has the keyboard.
@@ -197,8 +197,28 @@ pub(crate) enum Field {
     Text,
 }
 
-/// How many notes keep their place in a reader.
-const KEPT_SCROLLS: usize = 32;
+/// The last item is the one on screen. A quiet frame leaves it in place.
+fn recent<K: Eq, V: Clone>(
+    items: &mut Vec<(K, V)>,
+    key: K,
+    limit: usize,
+    new: impl FnOnce() -> V,
+) -> V {
+    if let Some((_, value)) = items.last().filter(|(k, _)| *k == key) {
+        return value.clone();
+    }
+    let value = match items.iter().position(|(k, _)| *k == key) {
+        Some(at) => items.remove(at).1,
+        None => {
+            if items.len() == limit {
+                items.remove(0);
+            }
+            new()
+        }
+    };
+    items.push((key, value.clone()));
+    value
+}
 
 impl Jump {
     /// Both readers keep the full name on a narrow Undo's hint and key path.
@@ -212,20 +232,7 @@ impl Jump {
 
     /// The scroll column of note `id`, made at its top when the note has none.
     pub(crate) fn scroll(&mut self, id: Uuid) -> gpui::ScrollHandle {
-        if let Some(at) = self.scrolls.iter().position(|(note, _)| *note == id) {
-            // The last read goes to the end, unless it is there already (a quiet frame moves
-            // nothing).
-            if at + 1 != self.scrolls.len() {
-                let kept = self.scrolls.remove(at);
-                self.scrolls.push(kept);
-            }
-        } else {
-            if self.scrolls.len() == KEPT_SCROLLS {
-                self.scrolls.remove(0);
-            }
-            self.scrolls.push((id, gpui::ScrollHandle::new()));
-        }
-        self.scrolls.last().expect("just pushed").1.clone()
+        recent(&mut self.scrolls, id, 32, gpui::ScrollHandle::new)
     }
 
     /// The focus handle of `field`'s box, made once.
@@ -246,26 +253,17 @@ impl Jump {
         window: &mut Window,
         cx: &mut gpui::App,
     ) -> kit::NoteHandle {
-        match &self.editor {
-            Some((kept_campaign, kept_id, handle))
-                if *kept_campaign == campaign && *kept_id == id =>
-            {
-                handle.clone()
-            }
-            _ => {
-                let handle = kit::NoteHandle::new("", window, cx);
-                self.editor = Some((campaign, id, handle.clone()));
-                handle
-            }
-        }
+        recent(&mut self.editors, (campaign, id), 2, || {
+            kit::NoteHandle::new("", window, cx)
+        })
     }
 
     /// The campaign and note whose text editor has the keyboard, if one does.
     pub(crate) fn writing(&self, window: &Window, cx: &gpui::App) -> Option<(Uuid, Uuid)> {
-        self.editor
-            .as_ref()
-            .filter(|(_, _, handle)| handle.focused(window, cx))
-            .map(|(campaign, id, _)| (*campaign, *id))
+        self.editors
+            .last()
+            .filter(|(_, handle)| handle.focused(window, cx))
+            .map(|(key, _)| *key)
     }
 
     /// Whether one of `fields` had the keyboard in the last frame drawn.
@@ -408,7 +406,7 @@ pub(crate) fn render_reader(
     // While a field of the reader has the keyboard, Escape is the field's, not Lookup's. A
     // field that this frame does not draw holds nothing, wherever the focus was left.
     // A world entry the DM can edit: its text is written where it is read.
-    let writable = crate::world::edit::editable(item, index);
+    let writable = crate::world::edit::editable_text(item, index);
     host.reader(root).set_fields_focused(
         (log.is_some() && log_focused) || (editing && form_focused) || (writable && text_focused),
     );
@@ -457,12 +455,29 @@ pub(crate) fn render_reader(
         .map(|shared| (shared, at));
     let inline = host != Host::World
         || (!root.pages.world.separate_connections && !root.pages.world.hide_connections);
+    let text = writable.then(|| {
+        text_editor(
+            root,
+            host,
+            item,
+            campaign,
+            (&scroll, &landing, &find),
+            window,
+            cx,
+        )
+    });
     if facts.plain_note {
         column = column.children(properties(host, item));
-        column =
-            column.children(shared.map(|shown| {
-                note_text(host, shown, &facts, compact, (&scroll, &landing, &find), cx)
-            }));
+        column = column.children(shared.map(|shown| {
+            note_text(
+                host,
+                shown,
+                text,
+                compact && facts.has_prose,
+                (&scroll, &landing, &find),
+                cx,
+            )
+        }));
         column = column.when(inline, |col| {
             col.child(related(root, host, item, index, cx))
         });
@@ -479,17 +494,6 @@ pub(crate) fn render_reader(
             Some(index) => crate::gui::pages::reader::entry::index_links(index),
             None => std::rc::Rc::new(crate::library::view::NoLinks),
         };
-        let text = writable.then(|| {
-            text_editor(
-                root,
-                host,
-                item,
-                campaign,
-                (&scroll, &landing, &find),
-                window,
-                cx,
-            )
-        });
         column = column.children(shared.map(|shown| {
             entry_text(
                 host,
@@ -551,13 +555,7 @@ fn entry_text(
             }
         },
     );
-    let follow = kit::on_edit(cx, move |root, to: &Destination| {
-        if let Some((_, index)) = super::world(root)
-            && let Some(nav) = host.reader(root).follow_to(&index, to)
-        {
-            host.take_nav(root, nav, &index);
-        }
-    });
+    let follow = follow_destination(host, cx);
     let view_id = host.id(("world-entry", id.as_u128() as u64));
     crate::gui::pages::reader::entry::EntryView::new(
         view_id,
@@ -606,8 +604,21 @@ pub(super) fn edit_in_obsidian(
     })
 }
 
-/// A world entry's text where it is read (`NoteEditor`, `world::texts`): its words as one
-/// document, the block with the caret as source, saved a moment after the DM stops. While the
+/// Resolve each link from the note it belongs to, including links inside embeds.
+fn follow_destination(
+    host: Host,
+    cx: &Context<SplatRoot>,
+) -> impl Fn(&Destination, &mut Window, &mut gpui::App) + 'static {
+    kit::on_edit(cx, move |root, to: &Destination| {
+        if let Some((_, index)) = super::world(root)
+            && let Some(nav) = host.reader(root).follow_to(&index, to)
+        {
+            host.take_nav(root, nav, &index);
+        }
+    })
+}
+
+/// A World note's formatted text where it is read, saved a moment after the DM stops. While the
 /// file changed on disk under unsaved words, the DM's choice and the two texts take its place.
 fn text_editor(
     root: &mut SplatRoot,
@@ -667,7 +678,7 @@ fn text_editor(
             host.take_nav(root, nav, &index);
         }
     });
-    let on_table = table_acts(host, id, cx);
+
     // One note, one history: World's editor and Lookup's report the DM's edits and steps to
     // the note's one draft (`world::texts`), and each follows the draft's logged changes.
     let snapshot = move |root: &mut SplatRoot| host.reader(root).texts().snapshot(campaign_id, id);
@@ -682,12 +693,17 @@ fn text_editor(
     .document(file)
     .file(std::path::Path::new(&item.entry.path))
     .entry(item.entry.name.clone())
-    .managed(crate::world::texts::managed_block)
+    .when(!item.is_world_note(), |editor| {
+        let on_table = table_acts(host, id, cx);
+        editor
+            .managed(crate::world::texts::managed_block)
+            .on_table(move |act, window, cx| on_table(&act, window, cx))
+    })
     .scroll_in(scroll)
     .lands(landing)
     .find(find)
     .on_note_link(follow)
-    .on_table(move |act, window, cx| on_table(&act, window, cx))
+    .on_destination(follow_destination(host, cx))
     .on_edit(move |edit, base, _, cx| {
         on_edit
             .update(cx, |root, cx| {
@@ -1943,8 +1959,8 @@ fn duplicate_values(
 fn note_text(
     host: Host,
     shown: (std::sync::Arc<ContentIndex>, usize),
-    facts: &BodyFacts,
-    compact: bool,
+    editor: Option<AnyElement>,
+    reader_gap: bool,
     (scroll, landing, find): (
         &gpui::ScrollHandle,
         &kit::markdown::Landing,
@@ -1956,18 +1972,11 @@ fn note_text(
     // entry's has. World's follows its file line.
     let column = kit::v_flex()
         .gap(theme::S)
-        .pt(if compact && facts.has_prose {
-            theme::L
-        } else {
-            theme::S
-        });
-    let follow = kit::on_edit(cx, move |root, to: &Destination| {
-        if let Some((_, index)) = super::world(root)
-            && let Some(nav) = host.reader(root).follow_to(&index, to)
-        {
-            host.take_nav(root, nav, &index);
-        }
-    });
+        .pt(if reader_gap { theme::L } else { theme::S });
+    if let Some(editor) = editor {
+        return column.child(editor).into_any_element();
+    }
+    let follow = follow_destination(host, cx);
     // Each host's own id: a table's typed roll and result belong to the reader that asked
     // (`roll_table::roll_state`), so Lookup never shows World's.
     let name = match host {
@@ -2026,7 +2035,7 @@ enum NoteHost {
     },
 }
 
-/// A plain note's words as every reader shows them, read only: one document of all its sections,
+/// A read-only note or pinned copy shows one document of all its sections,
 /// each under its heading (where a followed link's jump lands), with its dice, roll tables and
 /// note links. One document has one placement and one Tab order, so a note of many sections
 /// builds only the rows near the view. Its words are made once for each version of the note
@@ -2077,7 +2086,7 @@ fn note_words(item: &Item) -> SharedString {
     words.into()
 }
 
-/// Plain notes have no editable draft. Keep a snapshot of exactly the
+/// Read-only notes and pins keep a snapshot of exactly the
 /// reader's Markdown for this reader and item revision. Its byte positions
 /// include the rewritten links and section titles.
 struct ReadNote {
