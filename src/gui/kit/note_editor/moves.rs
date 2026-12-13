@@ -585,6 +585,8 @@ pub(super) struct Frame {
     pub focus: FocusHandle,
     pub probe: SourceProbe,
     pub reveal: bool,
+    pub keep: Option<Pixels>,
+    pub literal: bool,
     /// The words this frame draws (`words`), stamped: a replace made from the matches drawn
     /// on them is refused once they change (`NoteState::replace`).
     pub drawn: Stamped<()>,
@@ -690,7 +692,7 @@ impl NoteState {
 
     pub(super) fn new(
         placeholder: SharedString,
-        part: Option<PartRule>,
+        model: NoteModel,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -743,7 +745,7 @@ impl NoteState {
             }),
         ];
         Self {
-            note: Note::new(input, placeholder, part),
+            note: Note::new(input, placeholder, model),
             focus,
             press: cx.new(|_| LinkPress::default()),
             cache: None,
@@ -1050,6 +1052,18 @@ impl NoteState {
             focus: self.focus.clone(),
             probe: self.probe.clone(),
             reveal: self.note.reveal().is_some(),
+            keep: match self.note.reveal() {
+                Some(note::Reveal::Keep(top)) => {
+                    let input = self.note.input().read(cx);
+                    model.display().map(|view| {
+                        let row =
+                            display_row(input.display_map(), view.text, view.selection.head.get());
+                        top - line * row as f32
+                    })
+                }
+                _ => None,
+            },
+            literal: model.is_whole_source(),
             drawn: model.stamp(()),
             tables: {
                 let state = cx.entity();
@@ -3505,7 +3519,13 @@ impl NoteHandle {
     /// A note editor's state. `placeholder` shows in the text area while the note is empty.
     pub fn new(placeholder: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> Self {
         let placeholder = placeholder.into();
-        Self(cx.new(|cx| NoteState::new(placeholder, None, window, cx)))
+        Self(cx.new(|cx| NoteState::new(placeholder, NoteModel::new(""), window, cx)))
+    }
+
+    /// Source shows all Markdown in this view, even outside the active input.
+    pub fn whole_source(window: &mut Window, cx: &mut App) -> Self {
+        let model = NoteModel::new("").with_whole_source();
+        Self(cx.new(|cx| NoteState::new(SharedString::default(), model, window, cx)))
     }
 
     /// The state of an editor that shows the note's part (the Notes panel, a section tile):
@@ -3519,7 +3539,11 @@ impl NoteHandle {
         cx: &mut App,
     ) -> Self {
         let placeholder = placeholder.into();
-        Self(cx.new(|cx| NoteState::new(placeholder, Some(rule), window, cx)))
+        Self(
+            cx.new(|cx| {
+                NoteState::new(placeholder, NoteModel::new("").with_part(rule), window, cx)
+            }),
+        )
     }
 
     /// The words shown and the selection, from one revision of the model, with the draft's
@@ -3588,7 +3612,7 @@ impl NoteHandle {
         self.0.update(cx, |state, cx| state.note.reveal_caret(cx));
     }
 
-    /// Toggle Markdown for the active block in this view only.
+    /// Toggle Markdown in this view only.
     pub fn toggle_source(&self, window: &mut Window, cx: &mut App) {
         self.0
             .update(cx, |state, cx| state.toggle_source(window, cx));

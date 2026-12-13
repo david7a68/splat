@@ -1545,6 +1545,20 @@ fn a_hold_ends_with_whole_pairs() {
         model.selection(),
         Some(Selection::of(link..source.find("now").unwrap(), true))
     );
+    // In whole-note Source the destination itself is visible and selectable,
+    // even when the input is still on a different paragraph.
+    let words = format!("Start here.\n\n{source}");
+    let mut model = NoteModel::new(&words).with_whole_source();
+    model.open();
+    model.toggle_source();
+    let path = words.find("ford.md").unwrap();
+    model.hold(model.byte(path + 4), model.byte(path));
+    model.end_hold(None);
+    assert_eq!(
+        model.selection(),
+        Some(Selection::of(path..path + 4, true)),
+        "Source keeps the exact bytes dragged in another paragraph"
+    );
 }
 
 /// A hold that stays inside the seat is the source's own selection, as the text area makes it:

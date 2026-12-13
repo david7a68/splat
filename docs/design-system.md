@@ -4183,8 +4183,11 @@ is open or a recording is live, block End play and a switch to another session. 
 session available. Tell the DM to pause or close the fight, stop recording, or do both.
 
 Show `Source` in the tab row while the draft is visible, even for an empty note. Hide it
-during a conflict. The button does the same as Ctrl+E. Its hint names the current block or
-selection and explains that Source reveals hidden sections. In source it says `Formatted`.
+during a conflict. The button does the same as Ctrl+E. Source shows Markdown throughout
+the session note, including the plan, comments and embed references. Keep the DM's heading
+folds. In source the button says `Formatted`. Reserve room for the longer label in both views.
+Keep the visible caret in place from the first frame, as far as the new scroll range allows.
+Mark keyboard focus with a thin line below the session note. Keep the ring for a file drop.
 
 The full session list starts closed. In a wide page with a session open, the page header
 (the shared title line, `TitleLine::page`) has its view toggle at its right end (`TitleLine::toggle`,
@@ -4257,8 +4260,9 @@ start a new step at the next space after 80 bytes of Markdown, or before joining
 would take the step past 128 bytes. Never split a single paste or input method commit.
 
 Ctrl+E switches between formatted text and Markdown in this editor. Keep the caret, both ends
-of the selection, its direction and the draft's history. Show source for the active blocks and
-keep the Reader on the other blocks. Turn off previews and show callout markers. Use the
+of the selection, its direction and the draft's history. On the Session page,
+`NoteHandle::whole_source` shows Markdown in every block. Other editors show source for the
+active blocks and keep the Reader on the rest. Turn off previews and show callout markers. Use the
 Reader's type with faint markup. Code blocks, managed data, HTML and rules open as source
 even in a formatted note. Keep syntax visible when there is no reliable map to the words.
 

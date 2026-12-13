@@ -83,6 +83,16 @@ impl Presentation {
 }
 
 impl NoteModel {
+    /// Configure a view whose Source command shows the entire document.
+    pub fn with_whole_source(mut self) -> Self {
+        self.whole_source = true;
+        self
+    }
+
+    pub fn is_whole_source(&self) -> bool {
+        self.whole_source && self.is_source()
+    }
+
     pub fn is_source(&self) -> bool {
         matches!(self.presentation, Presentation::Source)
     }
@@ -94,6 +104,12 @@ impl NoteModel {
             Presentation::Source => Presentation::default(),
             Presentation::Formatted(_) => Presentation::Source,
         };
+        if self.whole_source {
+            self.settle();
+            if !self.is_source() {
+                self.resume_cell();
+            }
+        }
     }
 
     /// Per seat, rebuilt only when its range, words or presentation change.

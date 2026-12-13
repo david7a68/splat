@@ -280,21 +280,29 @@ pub(super) fn render(
         } else {
             (
                 "Source",
-                "Show Markdown for the current block or selection and reveal hidden sections (Ctrl+E)",
+                "Show Markdown for the whole session note (Ctrl+E)",
             )
         };
-        kit::Button::quiet("session-source", label)
-            .hint(hint)
-            .density(Density::Read)
-            .on_click(cx.listener(|root, _, window, cx| {
-                super::note::toggle_note_source(root, window, cx);
-                cx.notify();
-            }))
+        // Reserve the longer label in both views so the tabs stay still.
+        let button =
+            |text: &'static str| kit::Button::quiet("session-source", text).density(Density::Read);
+        let width = button("Formatted").width(window);
+        div()
+            .flex_none()
+            .w(width)
+            .child(button(label).hint(hint).full_width().on_click(cx.listener(
+                |root, _, window, cx| {
+                    super::note::toggle_note_source(root, window, cx);
+                    cx.notify();
+                },
+            )))
     });
     let narrow_details = title_on_own_line.then(|| details(root, window, cx));
     let tab_row = (!conflict).then(|| {
         kit::wrapping_row()
-            .gap(S)
+            // Beside Lookup at minimum width, use the controls' own padding
+            // so Recordings still fits on the same line in both views.
+            .when(edge >= READER_MEASURE, |row| row.gap(S))
             .child(div().flex_1().child(tabs))
             .children(compare)
             .child(

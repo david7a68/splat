@@ -1,5 +1,6 @@
 //! Markdown made into the reader's blocks: the links resolved, the figures found, each
 //! paragraph's words styled. Nothing here lays out or draws; `super` draws the blocks.
+mod literal;
 use super::rows::{self, Row};
 use super::source::{self, BlockSource, Lines, Map, ShownByte, SourceByte};
 use crate::gui::icons;
@@ -670,6 +671,8 @@ pub(crate) enum Source {
     Note,
     /// The ranges, and every source line keeps its line (`Markdown::written`).
     Written,
+    /// The editor shows the Markdown of every segment, including the ones outside the input.
+    Literal,
     /// The editor's formatted view. Lines keep their source positions and
     /// callouts can fold, as in a read-only document.
     Visual,
@@ -1724,6 +1727,16 @@ fn embedded(words: &str, inputs: &Inputs<'_>) -> Option<Embedded> {
 pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     #[cfg(test)]
     PREPARES.with(|prepares| prepares.set(prepares.get() + 1));
+    // Literal rows keep the same controls and folds as written rows. Only their text changes.
+    let literal = inputs.source == Source::Literal;
+    let inputs = &Inputs {
+        source: if literal {
+            Source::Written
+        } else {
+            inputs.source
+        },
+        ..*inputs
+    };
     let c = colors();
     let dense = inputs.mode == Mode::Dense;
     let tile = inputs.mode == Mode::Tile;
@@ -2723,7 +2736,9 @@ pub(super) fn prepare(markdown: &str, inputs: &Inputs<'_>) -> PreparedBlocks {
     paragraph(&mut blocks, &mut words, &mut target, size);
     sections.end(markdown.len(), parsed, &mut blocks);
     let mut spans = Spans(blocks.controls.0);
-    let mut prepared = if inputs.source.written() {
+    let mut prepared = if literal {
+        literal::rows(blocks.prepared, markdown, &blocks.lines, inputs.managed)
+    } else if inputs.source.written() {
         fill_source_lines(blocks.prepared, markdown, &blocks.lines, inputs.managed)
             .previews(inputs.previews, &mut spans, markdown)
             .rows()

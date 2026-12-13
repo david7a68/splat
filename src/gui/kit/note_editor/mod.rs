@@ -1,6 +1,6 @@
 //! The note editor draws one document. The Reader draws the blocks outside the selection.
 //! A text area draws the selected blocks (the seat) with their styles. The model maps edits
-//! back to the original Markdown. Ctrl+E shows the source in the seat.
+//! back to the original Markdown. Ctrl+E shows Markdown in the input and, on the Session page, in every row.
 //!
 //! ```ignore
 //! kit::NoteEditor::new(("note", id), draft.snapshot())
@@ -164,6 +164,7 @@ pub struct NoteEditor {
     managed: Option<splat_content_ui::note_editor::Managed>,
     /// The caller marks the keyboard, not the editor's ring (`marked_by_caller`).
     marked_by_caller: bool,
+    focus_line: bool,
     /// Words typed on the page come here (`typed_here`): the ring shows.
     typed_here: bool,
     /// A heading draws its rule (`unruled_headings` leaves it out).
@@ -211,6 +212,7 @@ impl NoteEditor {
             entry: None,
             managed: None,
             marked_by_caller: false,
+            focus_line: false,
             typed_here: false,
             heading_rules: true,
             landing: None,
@@ -233,6 +235,8 @@ impl NoteEditor {
         /// (the Notes panel's). It shows the focus ring as if it had the keyboard, so the DM sees
         /// where the words go.
         typed_here(bool),
+        /// Mark keyboard focus with a line below the note.
+        focus_line(bool),
     }
 
     /// The editor fills its parent and scrolls inside it.
@@ -398,7 +402,7 @@ impl RenderOnce for NoteEditor {
         let state = match &self.handle {
             Some(handle) => handle.0.clone(),
             None => window.use_keyed_state(self.id.clone(), cx, |window, cx| {
-                NoteState::new(SharedString::default(), None, window, cx)
+                NoteState::new(SharedString::default(), NoteModel::new(""), window, cx)
             }),
         };
         let given = Given {
@@ -429,6 +433,8 @@ impl RenderOnce for NoteEditor {
             focus,
             probe,
             reveal,
+            keep,
+            literal,
             drawn,
             tables,
             headings,
@@ -507,6 +513,21 @@ impl RenderOnce for NoteEditor {
                 })
                 .into_any_element()
         });
+        let scrolls = self.height != Height::Content;
+        let anchor = keep.filter(|_| scrolls).map(|top| {
+            let layout = super::markdown::HoleLayout::default();
+            let (node, column) = (layout.clone(), scroll.clone());
+            // Prepaint runs in child order. Read the new block's unscrolled
+            // position before the scroll column clips and places its children.
+            // GPUI clamps the offset to the new document height in this pass.
+            let before = super::on_prepaint(move |_, window, _| {
+                if let Some(id) = node.get() {
+                    let y = column.bounds().top() + top - window.layout_bounds(id).top();
+                    column.set_offset(point(column.offset().x, y));
+                }
+            });
+            (layout, before)
+        });
         let empty = words.is_empty() && seat.is_none();
         let column = if empty {
             // An empty note at rest: one muted line; a press opens it.
@@ -533,7 +554,7 @@ impl RenderOnce for NoteEditor {
             document(
                 &self,
                 visual,
-                (words, window_start..window_end),
+                (words, window_start..window_end, literal),
                 (
                     // A fresh line before the first block replaces no row.
                     // An existing empty line still needs its own hole.
@@ -547,7 +568,7 @@ impl RenderOnce for NoteEditor {
                     tables,
                     state.read(cx).spelling_marks(),
                 ),
-                area,
+                (area, anchor.as_ref().map(|(layout, _)| layout.clone())),
                 (
                     &state,
                     &probe,
@@ -561,7 +582,6 @@ impl RenderOnce for NoteEditor {
         };
         // In the caller's page (`scroll_in`) the note is part of the page: no box, no fill, its
         // words at the page's text edge, and no room below its last block.
-        let scrolls = self.height != Height::Content;
         let in_page = self.scroll.is_some() && !scrolls;
         // The room below the last block: a press puts the caret at the note's end.
         let below = {
@@ -721,9 +741,13 @@ impl RenderOnce for NoteEditor {
             page_frame(marked && !self.marked_by_caller)
         } else {
             // The open block's text area stays clear of the focus edge drawn over the frame's.
-            field::frame(marked, Type::Prose.line_px())
-                .px(XS + FOCUS_WIDTH - HAIRLINE_WIDTH)
-                .py(FOCUS_WIDTH - HAIRLINE_WIDTH)
+            field::input_frame(
+                marked,
+                Type::Prose.line_px(),
+                self.focus_line && !state.read(cx).holds_drop(),
+            )
+            .px(XS + FOCUS_WIDTH - HAIRLINE_WIDTH)
+            .py(FOCUS_WIDTH - HAIRLINE_WIDTH)
         }
         .key_context(if moves::link_open(&state, cx) {
             "NoteEditor LinkPicker"
@@ -735,6 +759,7 @@ impl RenderOnce for NoteEditor {
         .w_full()
         .ty(Type::Prose)
         .text_color(colors().text)
+        .children(anchor.map(|(_, before)| before))
         .child(column);
         frame = match self.height {
             Height::Content => frame,
@@ -849,7 +874,7 @@ pub const KEYS: &[super::KeyRow<NoteKeyAct>] = &[
     super::KeyRow {
         action: NoteKeyAct::Source,
         chords: &[super::Chord::Ctrl("e")],
-        words: "Show or hide Markdown for the current block or selection",
+        words: "Show or hide Markdown",
     },
     super::KeyRow {
         action: NoteKeyAct::Insert,
@@ -974,7 +999,7 @@ type DrawnFind<'a> = (
 fn document(
     editor: &NoteEditor,
     visual: Option<Visual>,
-    (words, window): (SharedString, Range<usize>),
+    (words, window, literal): (SharedString, Range<usize>, bool),
     (seat, selection, headings, tables, marks): (
         Option<Range<usize>>,
         Vec<Range<usize>>,
@@ -982,7 +1007,7 @@ fn document(
         super::markdown::table::Editor,
         super::spelling::Marks,
     ),
-    area: Option<AnyElement>,
+    (area, anchor): (Option<AnyElement>, Option<super::markdown::HoleLayout>),
     (state, probe, scroll, landing, find): (
         &Entity<NoteState>,
         &SourceProbe,
@@ -997,6 +1022,7 @@ fn document(
         .start(window.start)
         .end(window.end)
         .editor(visual)
+        .when(literal, Markdown::literal)
         .full_width()
         .document(editor.document.clone())
         .rolls_of(editor.rolls)
@@ -1069,7 +1095,7 @@ fn document(
                 .child(reader)
                 .into_any_element();
         }
-        (Some(seat), Some(area)) => reader.hole(seat, area),
+        (Some(seat), Some(area)) => reader.hole(seat, area).track_hole(anchor),
         _ => reader,
     }
     .into_any_element()
