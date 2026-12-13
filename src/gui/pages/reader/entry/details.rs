@@ -339,7 +339,8 @@ fn structured_value(out: &Out<'_>, value: &serde_yaml_ng::Value, body: &mut Vec<
             let key = reader::display_value(key);
             if value.is_mapping() || value.is_sequence() {
                 body.push(
-                    super::parts::section_heading(crate::design::reader::human_label(&key), false)
+                    out.layout
+                        .heading(crate::design::reader::human_label(&key).into(), false)
                         .into_any_element(),
                 );
                 structured_value(out, value, body);

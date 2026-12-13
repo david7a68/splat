@@ -1976,22 +1976,17 @@ fn note_text(
     };
     let (index, at) = shown;
     column
-        .child(NoteSections::new(
-            name,
+        .child(NoteSections {
+            id: name.into(),
             index,
             at,
-            scroll,
-            Links {
-                on_note: std::rc::Rc::new(follow),
-                on_named: None,
-                // The read-only words are rebuilt by section: only the text editor, whose
-                // words are the file's, offers a table's acts (`table_acts`).
-                on_table: None,
-                at_top: false,
-                landing: Some(landing.clone()),
-                find: Some(find.clone()),
+            scroll: scroll.clone(),
+            on_note: std::rc::Rc::new(follow),
+            host: NoteHost::Pane {
+                landing: landing.clone(),
+                find: find.clone(),
             },
-        ))
+        })
         .into_any_element()
 }
 
@@ -2020,23 +2015,15 @@ fn table_acts(host: Host, id: Uuid, cx: &mut Context<SplatRoot>) -> OnTable {
 pub(crate) type OnTable =
     std::rc::Rc<dyn Fn(&crate::roll_table::TableAct, &mut Window, &mut gpui::App)>;
 
-/// What a plain note's links do in one reader, and where its words start.
-pub(crate) struct Links {
-    /// Follows a note link.
-    pub on_note: crate::gui::pages::reader::entry::OnNote,
-    /// Takes a bold name, when given (else it goes to Lookup).
-    pub on_named: Option<crate::gui::pages::reader::entry::OnNamed>,
-    /// Acts on a press under a roll table, when given (`Markdown::on_table`): with none, a
-    /// table offers neither `Add to roll tables` nor `Add to Log`.
-    pub on_table: Option<OnTable>,
-    /// The pane's side of its typed jump to a heading, when the reader is a pane's that
-    /// navigates (World's, Lookup's): only its own jump lands here.
-    pub landing: Option<kit::markdown::Landing>,
-    /// The pane's find, whose matches the note's words mark (`kit::find`).
-    pub find: Option<kit::FindHandle>,
-    /// The words start the reader's body (no title above them): the first heading takes no
-    /// room above it, so the body's first line stands at the body's top gap.
-    pub at_top: bool,
+/// A pane navigates to headings and searches. A pinned note follows names through its tile.
+enum NoteHost {
+    Pane {
+        landing: kit::markdown::Landing,
+        find: kit::FindHandle,
+    },
+    Tile {
+        on_named: crate::gui::pages::reader::entry::OnNamed,
+    },
 }
 
 /// A plain note's words as every reader shows them, read only: one document of all its sections,
@@ -2044,44 +2031,35 @@ pub(crate) struct Links {
 /// note links. One document has one placement and one Tab order, so a note of many sections
 /// builds only the rows near the view. Its words are made once for each version of the note
 /// (`Item::revision`) and given to the document as one shared string, so a quiet frame makes no
-/// text and compares none. `id` names the document: each reader its own, so a table's roll is
-/// the reader's that asked. `links` says what a link does and where the words start.
+/// text and compares none. Each reader has its own id so its table rolls stay with it.
 #[derive(IntoElement)]
-pub(crate) struct NoteSections {
+struct NoteSections {
     id: gpui::ElementId,
     index: std::sync::Arc<ContentIndex>,
     at: usize,
     scroll: gpui::ScrollHandle,
-    links: Links,
-    /// Drawn in a DM screen tile (`in_tile`).
-    tile: bool,
+    on_note: crate::gui::pages::reader::entry::OnNote,
+    host: NoteHost,
 }
 
-impl NoteSections {
-    /// The note at place `at` of `index`.
-    pub(crate) fn new(
-        id: impl Into<gpui::ElementId>,
-        index: std::sync::Arc<ContentIndex>,
-        at: usize,
-        scroll: &gpui::ScrollHandle,
-        links: Links,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            index,
-            at,
-            scroll: scroll.clone(),
-            links,
-            tile: false,
-        }
+/// The read-only note in a pin keeps its folds and roll tables. It has no write or log action.
+pub(crate) fn pinned_note(
+    id: gpui::ElementId,
+    index: Arc<ContentIndex>,
+    at: usize,
+    scroll: &gpui::ScrollHandle,
+    on_note: crate::gui::pages::reader::entry::OnNote,
+    on_named: crate::gui::pages::reader::entry::OnNamed,
+) -> AnyElement {
+    NoteSections {
+        id,
+        index,
+        at,
+        scroll: scroll.clone(),
+        on_note,
+        host: NoteHost::Tile { on_named },
     }
-
-    /// In a DM screen tile: its tables run to the text width, and its headings draw no rule, as
-    /// the tile's title rule is the only rule across it (`Markdown::unruled_headings`).
-    pub(crate) fn in_tile(mut self) -> Self {
-        self.tile = true;
-        self
-    }
+    .into_any_element()
 }
 
 /// A note's sections as one document's words (`kit::markdown::push_section`). The index wrote
@@ -2148,16 +2126,8 @@ impl RenderOnce for NoteSections {
             index,
             at,
             scroll,
-            links:
-                Links {
-                    on_note,
-                    on_named,
-                    on_table,
-                    landing,
-                    find,
-                    at_top,
-                },
-            tile,
+            on_note,
+            host,
         } = self;
         let Some(item) = index.items.get(at) else {
             return div().into_any_element();
@@ -2179,28 +2149,25 @@ impl RenderOnce for NoteSections {
         if words.is_empty() {
             return div().into_any_element();
         }
-        let mut markdown = kit::markdown::Markdown::new(id, words)
+        let markdown = kit::Markdown::new(id, words)
             .entry(item.entry.name.clone())
             .spelling(Default::default())
-            .sections(kit::markdown::SectionLook::Note, at_top)
             .heading_folds(folds)
             .document(crate::lookup::NoteFile::of(&item.entry))
             .jump_in(&scroll)
-            .when_some(landing.as_ref(), |markdown, landing| {
-                markdown.lands(landing)
-            })
-            .when_some(find.as_ref(), |markdown, find| markdown.find(find))
             .on_note(move |note, window, cx| on_note(note, window, cx));
-        if tile {
-            markdown = markdown.wide_tables().unruled_headings();
+        match host {
+            NoteHost::Pane { landing, find } => markdown
+                .sections(kit::markdown::SectionLook::Note, false)
+                .lands(&landing)
+                .find(&find)
+                .into_any_element(),
+            NoteHost::Tile { on_named } => kit::TileProse::show(
+                markdown
+                    .sections(kit::markdown::SectionLook::Note, true)
+                    .on_named(move |words, window, cx| on_named(words, window, cx)),
+            ),
         }
-        if let Some(on_named) = on_named {
-            markdown = markdown.on_named(move |words, window, cx| on_named(words, window, cx));
-        }
-        if let Some(on_table) = on_table {
-            markdown = markdown.on_table(move |act, window, cx| on_table(&act, window, cx));
-        }
-        markdown.into_any_element()
     }
 }
 

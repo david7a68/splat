@@ -5512,11 +5512,16 @@ a change it did not see.
   hover and its accessible name.
 - **Focus.** The tile that holds the keyboard has its title in the text colour and a 2 px accent rule under the
   title line in place of the hairline; the others have a muted title. Nothing changes size.
-- **A note in a tile.** Its tables run to the text width, the tile less its scroll lane
-  (`Markdown::wide_tables`), so a table makes no second right edge. Its headings draw no rule, open or drawn
-  (`Markdown::unruled_headings`, `NoteEditor::unruled_headings`; the heading keeps its room): the title rule is
-  the only rule across a tile, and a heading's own would read as the head of a second tile. A thematic break
-  keeps its rule. Current scene, Section and a note in the entries tile do this.
+- **Prose in a tile.** Current scene, Section and pinned entries share `kit::TileProse`.
+  Use `TileProse::new` for a read-only section, `TileProse::editor` for the Section editor and
+  `reader::entry::pinned` for a pin. The design lint rejects direct use of general readers,
+  editors and prose type in DM screen code. The host sets the appearance. The content decides
+  which links, rolls and editing actions are available.
+  - Use `Prose` at every width. Consecutive list items have no extra gap, even when one has a link.
+    A reader starts at the tile’s own inset, keeps the reader measure and leaves `S` between paragraphs.
+    Its section headings have `XL` above unless first, and `XS` below. An editor keeps source lines.
+  - The title rule is the only heading rule. A thematic break keeps its line. Tables run to the
+    text width, clear of the scroll lane. Stat fields, skill rows and roll controls keep their own type.
 - **Body.** A tile is a `Pane`: its body scrolls inside the tile beside the scroll bar's lane.
   Its kept results and write refusals show in the shared page footer.
   While the body can scroll further down, a hairline lies at its foot; once the content ends there, none
@@ -5806,7 +5811,9 @@ each tile fits the other's space. The swap menu explains when a tile needs more 
   A blocked choice keeps the search text, focus and selection. Enter again leaves the same reason
   in view. Move with the arrows or edit the search to choose a different entry. Arrange closes the search.
 - The body is the Reader, read only, with its live parts: dice, roll tables, links. A plain note reads as
-  World reads it, every section with its roll tables. A plain press on a link opens it in Lookup, at
+  World reads it, every section with its roll tables. Plain notes, storylines and structured entries
+  all use [tile prose](#the-tile), including summaries and embedded notes.
+  A plain press on a link opens it in Lookup, at
   the link's heading when it names one. Ctrl with the press pins it as a new tab here. `Edit in Lookup` in the title line opens the shown entry in Lookup.
 - With no tabs the tile says `No tabs` and offers `Add tab`.
 

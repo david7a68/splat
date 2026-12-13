@@ -1589,6 +1589,51 @@ fn list_row_rules(key: &str, file: &syn::File, last_line: usize) -> Vec<&'static
     vec!["list-row-by-hand"; rows.found]
 }
 
+/// A tile takes its prose from TileProse or the pinned readers. Reject the general
+/// constructors even when a tile imports one under another name.
+fn tile_prose_rules(key: &str, file: &syn::File) -> Vec<&'static str> {
+    use proc_macro2::{TokenStream, TokenTree};
+    use quote::ToTokens;
+    if !key.starts_with("src/gui/pages/screen/") {
+        return Vec::new();
+    }
+    // Walk groups too. A constructor in vec![…] is opaque to a syntax visitor.
+    fn count(tokens: TokenStream) -> usize {
+        let mut tokens = tokens.into_iter().peekable();
+        let mut found = 0;
+        let mut owner = String::new();
+        while let Some(token) = tokens.next() {
+            match token {
+                TokenTree::Group(group) => found += count(group.stream()),
+                TokenTree::Ident(ident) => {
+                    let name = ident.to_string();
+                    let banned = match name.as_str() {
+                        "Markdown" | "NoteEditor" | "NoteSections" | "EntryView"
+                        | "SectionLook" | "source_prose" | "ruled_heading" | "section_heading"
+                        | "Prose" | "ProseCompact" | "ProseStrong" | "ProseItalic" => true,
+                        // Keep the two owners visible so a renamed import cannot hide Section.
+                        "Section" | "as" => matches!(owner.as_str(), "Type" | "Heading"),
+                        // kit::markdown(...) also constructs a document. Keep access to
+                        // the module’s helpers, such as markdown::link_index_of.
+                        "markdown" => {
+                            !matches!(tokens.peek(), Some(TokenTree::Punct(p)) if p.as_char() == ':')
+                        }
+                        _ => false,
+                    };
+                    found += usize::from(banned);
+                    owner = name;
+                    continue;
+                }
+                TokenTree::Punct(p) if p.as_char() == ':' => continue,
+                _ => {}
+            }
+            owner.clear();
+        }
+        found
+    }
+    vec!["tile-prose"; count(file.to_token_stream())]
+}
+
 fn scan(key: &str, text: &str, counts: &mut BTreeMap<String, usize>) {
     // A file of unit tests, such as `formats_tests.rs`, does not ship either.
     if key.ends_with("tests.rs") {
@@ -1646,6 +1691,7 @@ fn scan(key: &str, text: &str, counts: &mut BTreeMap<String, usize>) {
         count("undo-by-hand", undo_by_hand(key, line));
     }
     let rules = [
+        tile_prose_rules(key, &file),
         message_rules(key, text, &file, last_line),
         format_rules(key, &file, last_line),
         list_row_rules(key, &file, last_line),
@@ -1687,6 +1733,7 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
         if *count > limit {
             let fix = match key.rsplit_once(' ').map_or("", |(_, rule)| rule) {
                 "straight-apostrophe" => "Use ’ in UI words",
+                "tile-prose" => "Use kit::TileProse or the pinned reader for DM screen prose",
                 "reason-end-mark" => "End a blocked reason with `.`, `?` or `!`",
                 "hand-create-reasons" => "Declare a form's reasons with `create_reasons!`",
                 "hand-view-state" => {
@@ -1756,6 +1803,27 @@ fn raw_colours_and_sizes_stay_inside_the_design_system() {
 
 fn syntax(code: &str) -> syn::File {
     syn::parse_file(code).expect("lint fixture parses")
+}
+
+#[test]
+fn tile_prose_has_one_owner() {
+    let rules = |code: &str| tile_prose_rules("src/gui/pages/screen/tiles/test.rs", &syntax(code));
+    for code in [
+        "fn f() { vec![kit::Markdown::new(id, words)]; }",
+        "use kit::NoteEditor as Editor;",
+        "use kit::markdown as read;",
+        "fn f() { entry::EntryView::of_item(id, index, at, links); }",
+        "fn f() { kit::markdown(id, text); }",
+        "fn f() { kit::text(Type::ProseCompact, c, words); }",
+        "fn f() { kit::heading(Heading::Section(title), first); }",
+        "use kit::Heading as H; fn f() { kit::heading(H::Section(title), first); }",
+    ] {
+        assert!(!rules(code).is_empty(), "unprotected tile prose: {code}");
+    }
+    assert!(
+        rules("fn f() { kit::TileProse::new(id, words); kit::markdown::link_index_of(cx); }")
+            .is_empty()
+    );
 }
 
 #[test]

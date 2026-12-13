@@ -139,6 +139,7 @@ pub use list_input::{
     ListCommand, ListCursor, ListEffect, clear_search, handle_list_key, search_line,
 };
 pub use list_place::{ListPlace, ListPlaces, PlaceKey, RowKey, kept_column};
+pub(crate) use markdown::TileProse;
 pub use markdown::{Markdown, markdown};
 pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, Popover, StatusMenu, raised};
 pub use nav::{NavItem, NavToggle};

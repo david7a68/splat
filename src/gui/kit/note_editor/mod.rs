@@ -356,7 +356,7 @@ impl NoteEditor {
 
     /// No rule under a heading, drawn or open, in a host whose own title rule is the only rule
     /// across it (a DM screen tile: `Markdown::unruled_headings`).
-    pub fn unruled_headings(mut self) -> Self {
+    pub(super) fn unruled_headings(mut self) -> Self {
         self.heading_rules = false;
         self
     }
