@@ -60,6 +60,9 @@ pub(super) fn render(
                 .min_w_0()
                 .justify_end()
                 .gap(S)
+                .when(!stacked && !root.app.encounters.has_run(), |end| {
+                    end.children(crate::gui::live_rolls::latest(&root.app.party.reader, cx))
+                })
                 // A blocked `Arrange` says why without a hover, whole: the end takes its width, and
                 // the dots give up the centre.
                 .when(stacked && !empty, |end| {

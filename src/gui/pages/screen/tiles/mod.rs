@@ -33,12 +33,17 @@ pub(crate) use party::PARTY_WORK;
 #[cfg(test)]
 pub(crate) use quick::NONE_CHOSEN;
 
+// Each scrolled tab pins its own read-only list. A change of campaign, account or played
+// session invalidates that snapshot by revision. Only the reader can receive or clear a roll.
+impl super::ViewState for splat_party::party_sync::live_rolls::Reading {}
+
 crate::view_state! {
     /// What each kind keeps from frame to frame, in its tab's window state (`TabState`). Each
     /// kind declares its own with `view_state!`, so one declared another way does not fit here.
     #[derive(Default)]
     pub(crate) struct Kept {
         pub(crate) party: party::Kept,
+        pub(crate) rolls: splat_party::party_sync::live_rolls::Reading,
         pub(crate) quick: quick::Kept,
         pub(crate) due: due::Kept,
         pub(crate) encounters: encounters::Kept,
@@ -92,6 +97,7 @@ pub(super) fn footer<'f>(
         Kind::QuickActions(_)
         | Kind::Encounters
         | Kind::Run
+        | Kind::Rolls
         | Kind::CurrentScene
         | Kind::Section(_)
         | Kind::Lookup
@@ -176,6 +182,7 @@ pub(super) fn press(
         // The entry tile's pin results are the DM screen file's own (`screen::DmScreen::footer`).
         Kind::Encounters
         | Kind::Run
+        | Kind::Rolls
         | Kind::CurrentScene
         | Kind::Section(_)
         | Kind::Lookup
@@ -198,6 +205,16 @@ pub(super) fn view(
         Kind::Run => run::view(root, room, cx),
         Kind::QuickActions(quick) => quick::view(root, quick, room, window, cx),
         Kind::Due => due::view(root, room, window, cx),
+        Kind::Rolls => {
+            let tab = root.pages.screen.tab(&room.key, cx);
+            let top = tab.body.offset().y >= gpui::px(0.0);
+            View::body(Body::Content(crate::gui::live_rolls::history(
+                &root.app.party.reader,
+                &mut tab.kind.rolls,
+                top,
+                cx,
+            )))
+        }
         Kind::CurrentScene => section::current_scene(root, room, cx),
         Kind::Section(section) => section::view(root, section, room, window, cx),
         Kind::Lookup => lookup::view(root, room, window, cx),
@@ -230,7 +247,7 @@ pub(super) fn key(
         Kind::Run => run::key(root, key, own, cx),
         Kind::QuickActions(quick) => quick::key(root, held, quick, key, cx),
         Kind::Section(section) => section::key(root, held, section, key, own, window, cx),
-        Kind::CurrentScene => {
+        Kind::CurrentScene | Kind::Rolls => {
             own && crate::gui::kit::scroll::key_step(
                 &root.pages.screen.tab(held, cx).body,
                 key,

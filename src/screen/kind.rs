@@ -44,6 +44,8 @@ pub enum Kind {
     QuickActions(QuickActions),
     /// The Due list of the trackers.
     Due,
+    /// Recent rolls received from the campaign's D&D Beyond stream.
+    Rolls,
     /// The live section selected in the play bar, read from the session draft.
     CurrentScene,
     /// The words under one heading of a note (`Section`).
@@ -367,6 +369,12 @@ impl Kind {
                 least: span(3, 2),
                 default: span(3, 3),
             },
+            Self::Rolls => Spec {
+                title: "Rolls",
+                about: "Recent dice rolls from D&D Beyond.",
+                least: span(3, 2),
+                default: span(4, 4),
+            },
             Self::CurrentScene => Spec {
                 title: "Current scene",
                 about: "The section you choose in the play bar.",
@@ -417,6 +425,7 @@ impl Kind {
             | Self::Run
             | Self::QuickActions(_)
             | Self::Due
+            | Self::Rolls
             | Self::CurrentScene
             | Self::Lookup => Title::Kind(self.spec().title.to_owned()),
         }
@@ -432,6 +441,7 @@ impl Kind {
             | Self::Encounters
             | Self::Run
             | Self::Due
+            | Self::Rolls
             | Self::CurrentScene
             | Self::Lookup => None,
             Self::QuickActions(quick) => Some(match quick.held().as_slice().len() {
@@ -463,6 +473,7 @@ impl Kind {
             Some("encounters") => Self::Encounters,
             Some("run") => Self::Run,
             Some("due") => Self::Due,
+            Some("rolls") => Self::Rolls,
             Some(CURRENT_SCENE) => Self::CurrentScene,
             // Settings that do not read keep the whole tile, and say why.
             Some(QUICK_ACTIONS) => match tile
@@ -533,6 +544,7 @@ impl Kind {
             Self::Encounters => word("encounters"),
             Self::Run => word("run"),
             Self::Due => word("due"),
+            Self::Rolls => word("rolls"),
             Self::CurrentScene => word(CURRENT_SCENE),
             Self::QuickActions(quick) => {
                 let mut fields = word(QUICK_ACTIONS);

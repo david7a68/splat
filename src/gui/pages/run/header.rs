@@ -333,6 +333,7 @@ pub(super) fn path(run: &Run, cx: &mut Context<SplatRoot>) -> gpui::Div {
 /// The header of the live view.
 pub(super) fn live(
     run: &Run,
+    reader: &splat_party::party_sync::Reader,
     width: gpui::Pixels,
     window: &Window,
     cx: &mut Context<SplatRoot>,
@@ -454,7 +455,7 @@ pub(super) fn live(
 
     kit::v_flex()
         .flex_none()
-        .child(path(run, cx))
+        .child(path(run, cx).child(crate::gui::live_rolls::space(reader, cx)))
         .child(first)
         .child(kit::gap(px(2.0)))
         .child(actions.when(!separate, |bar| {

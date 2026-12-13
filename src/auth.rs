@@ -51,10 +51,11 @@ impl Session {
 
 /// The official message broker carries the short-term token in the handshake URL.
 /// Keep this request private and never log the URL or websocket errors.
+/// Return the same account ID for checking the audience of private events.
 pub fn stream_request(
     session: &Session,
     campaign: &str,
-) -> Result<tungstenite::http::Request<()>, String> {
+) -> Result<(tungstenite::http::Request<()>, String), String> {
     use base64::Engine;
     use tungstenite::client::IntoClientRequest;
     if campaign.parse::<u64>().ok().is_none_or(|n| n == 0)
@@ -84,9 +85,11 @@ pub fn stream_request(
         .append_pair("gameId", campaign)
         .append_pair("userId", user)
         .append_pair("stt", session.token.as_str());
-    url.as_str()
+    let request = url
+        .as_str()
         .into_client_request()
-        .map_err(|_| "Could not build the event connection.".into())
+        .map_err(|_| "Could not build the event connection.".to_owned())?;
+    Ok((request, user.to_owned()))
 }
 
 pub fn website_request(

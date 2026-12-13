@@ -75,7 +75,7 @@ impl PartyHeader {
             (icons::ONLINE, "Connected · Sync reads this sheet")
         } else if !checked {
             (icons::ONLINE, "Connected")
-        } else if reader.stream_open {
+        } else if reader.stream_open() {
             (icons::ONLINE, "Live updates")
         } else {
             (icons::ONLINE, "Connected · Checking for updates")
