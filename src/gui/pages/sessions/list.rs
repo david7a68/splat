@@ -234,6 +234,9 @@ pub(super) fn render(
         });
         let rows_model = std::rc::Rc::clone(&model);
         let row_keys = keys.clone();
+        // GPUI measures the first row twice, then may draw it. Resolve its
+        // title and recording state just once for this frame.
+        let first = sessions.gv_list_row(&model, 0, current);
         let list = keys.fill(
             "session-list",
             "Sessions",
@@ -242,7 +245,11 @@ pub(super) fn render(
                 move |root: &mut SplatRoot, range: std::ops::Range<usize>, _, cx| {
                     range
                         .filter_map(|at| {
-                            let shown = root.app.sessions.gv_list_row(&rows_model, at, current)?;
+                            let shown = if at == 0 {
+                                first.clone()
+                            } else {
+                                root.app.sessions.gv_list_row(&rows_model, at, current)
+                            }?;
                             Some(row(shown, (&row_keys, at), locked, playing, cx))
                         })
                         .collect::<Vec<_>>()

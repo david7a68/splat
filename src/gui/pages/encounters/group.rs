@@ -4,8 +4,8 @@
 //! takes the editor's place. An encounter's own groups draw their fields here too (`fields`).
 use super::changes;
 use super::common::{editor_frame, narrow_panes, on_page, reason, row_menu, with_page};
-use super::editor::{NARROW, add_column_with, back_line, filter};
-use crate::gui::theme::{Density, LIST_MEASURE, M, PANEL_MIN_WIDTH, S, Type, XS, colors};
+use super::editor::{self, Layout, add_column_with, back_line, filter};
+use crate::gui::theme::{Density, M, S, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use gpui::{
     AnyElement, Context, Div, ElementId, IntoElement, ParentElement, Styled, Window, div, px,
@@ -48,92 +48,59 @@ pub(super) fn render(
         .then(|| root.app.encounters.filter_choices(Roster::Group));
     let focus_name = root.app.encounters.take_focus_name();
     let focus_search = root.app.encounters.take_focus_search();
-    // The room the editor is laid out in (beside Lookup, in the session plan), never more than
-    // the window gives the page: content wider than the room must not widen it.
-    let page = root.page_width(window, cx);
-    let content = root
-        .pages
-        .encounters
-        .room
-        .get()
-        .map_or(page, |room| room.min(page));
-    let narrow = content < NARROW;
-    // The Add creatures column keeps its own width here: the group editor does not drag it.
-    let add_width = super::editor::natural_add_width(content, window);
-    let members_width = (content - add_width).clamp(PANEL_MIN_WIDTH, LIST_MEASURE);
-    let head = head(
-        root,
-        &view,
-        if narrow { content } else { members_width },
-        focus_name,
-        cx,
-    );
+    let (content, add_width) = editor::widths(root, window, cx);
+    let layout = Layout::new(content, add_width, window);
+    let narrow = matches!(layout, Layout::Tabs(_));
+    let head = head(root, &view, layout, focus_name, cx);
     let repairs = {
         let ctx = root.ctx.clone();
         root.app.encounters.duplicate_repairs(&ctx)
     };
-    let body: AnyElement =
-        match add {
-            Some(add) if !view.reading => {
-                super::common::scroll_owner(root, true, view.id.as_u128());
-                let members = kit::Pane::new(("group-members", view.id.as_u128() as u64))
-                    .flush()
-                    .scroll(&root.pages.encounters.roster_scroll.clone())
-                    .child(kit::scroll_column(
-                        ("group-members-scroll", view.id.as_u128() as u64),
-                        fields(root, GroupAt::Open, &view.fields, cx).max_w(LIST_MEASURE),
-                    ));
-                let members =
-                    super::editor::roster_drop("group-members-drop", Roster::Group, members, cx);
-                super::common::reveal_drawn(root);
-                let room = if narrow { content } else { add_width - M };
-                let columns = super::editor::results_columns(root, &add, room, window);
-                if narrow {
-                    let summary = view.summary.clone();
-                    let side = add_column_with(
-                        &add,
-                        (&[], &repairs),
-                        choices.as_ref(),
-                        (focus_search, false, Some(&summary)),
-                        (root, columns),
-                        window,
-                        cx,
-                    );
-                    narrow_panes(
-                        root,
-                        ("group-narrow-tabs", "Members", "Add creatures"),
-                        view.fields.count,
-                        (members, side.into_any_element()),
-                        None,
-                        cx,
-                    )
-                } else {
-                    kit::flex_row()
-                        .size_full()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .max_w(LIST_MEASURE)
-                                .pr(S)
-                                .child(members),
-                        )
-                        .child(div().flex_none().w(add_width).h_full().pl(M).child(
-                            add_column_with(
-                                &add,
-                                (&[], &repairs),
-                                choices.as_ref(),
-                                (focus_search, true, None),
-                                (root, columns),
-                                window,
-                                cx,
-                            ),
-                        ))
-                        .into_any_element()
-                }
+    let body: AnyElement = match add {
+        Some(add) if !view.reading => {
+            super::common::scroll_owner(root, true, view.id.as_u128());
+            let members = kit::Pane::new(("group-members", view.id.as_u128() as u64))
+                .flush()
+                .scroll(&root.pages.encounters.roster_scroll)
+                .child(fields(
+                    root,
+                    GroupAt::Open,
+                    &view.fields,
+                    layout.writing(),
+                    cx,
+                ));
+            let members = editor::roster_drop("group-members-drop", Roster::Group, members, cx);
+            super::common::reveal_drawn(root);
+            let room = if narrow { content } else { add_width - M };
+            let columns = editor::results_columns(root, &add, room, window);
+            let side = add_column_with(
+                &add,
+                (&[], &repairs),
+                choices.as_ref(),
+                (
+                    focus_search,
+                    !narrow,
+                    narrow.then_some(view.summary.as_str()),
+                ),
+                (root, columns),
+                window,
+                cx,
+            );
+            if narrow {
+                narrow_panes(
+                    root,
+                    ("group-narrow-tabs", "Members", "Add creatures"),
+                    view.fields.count,
+                    (members, side.into_any_element()),
+                    None,
+                    cx,
+                )
+            } else {
+                editor::panes(members, editor::search_pane(side).flex_none().w(add_width))
             }
-            _ => super::editor::reading(),
-        };
+        }
+        _ => editor::reading(),
+    };
     editor_frame(
         ("group-editor", "group-editor-footer"),
         root,
@@ -147,7 +114,7 @@ pub(super) fn render(
 fn head(
     root: &SplatRoot,
     view: &GroupView,
-    column: gpui::Pixels,
+    layout: Layout,
     focus: bool,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
@@ -166,19 +133,17 @@ fn head(
             .on_click(on_page(cx, |page, ctx, active, campaigns| {
                 page.group_head_act(ctx, active, campaigns.modules(), HeadAct::Save);
             }));
-    let name = super::editor::head_name(column).child(
-        kit::TextField::new(
-            ElementId::Name(format!("group-name:{}", view.id).into()),
-            view.name.clone(),
-        )
-        .name("Group name")
-        .placeholder("Group name")
-        .text_type(Type::Title)
-        .focus_selected(focus)
-        .on_change(kit::on_edit(cx, |root, words: &str| {
-            root.app.encounters.edit_group(|group| group.name(words));
-        })),
-    );
+    let name = kit::TextField::new(
+        ElementId::Name(format!("group-name:{}", view.id).into()),
+        view.name.clone(),
+    )
+    .name("Group name")
+    .placeholder("Group name")
+    .text_type(Type::Title)
+    .focus_selected(focus)
+    .on_change(kit::on_edit(cx, |root, words: &str| {
+        root.app.encounters.edit_group(|group| group.name(words));
+    }));
 
     let (icon, word, color) = &view.state;
     let mut row = kit::wrapping_row()
@@ -205,11 +170,7 @@ fn head(
     {
         row = row.child(reason(words).whitespace_nowrap().ml(S));
     }
-    kit::v_flex()
-        .gap(XS)
-        .pb(S)
-        .child(super::editor::toolbar(back, save))
-        .child(super::editor::head_row(name, row))
+    layout.header(back, name, row, save)
 }
 
 /// Default side, Belongs to, the members and the notes (`group_fields`), for the group editor
@@ -218,6 +179,7 @@ pub(super) fn fields(
     root: &SplatRoot,
     at: GroupAt,
     view: &GroupFields,
+    writing: Option<editor::Writing>,
     cx: &mut Context<SplatRoot>,
 ) -> Div {
     let key = format!("{at:?}:{}", view.id);
@@ -291,10 +253,8 @@ pub(super) fn fields(
     for member in &view.members {
         column = column.child(member_row(root, at, member, cx));
     }
-    column.child(kit::gap(M)).child(kit::field(
+    let notes = editor::notes_field(
         "Group notes",
-        None,
-        None,
         kit::TextEditor::new(
             ElementId::Name(format!("group-notes:{key}").into()),
             view.notes.clone(),
@@ -307,7 +267,12 @@ pub(super) fn fields(
                 .encounters
                 .edit_group_at(at, |group| group.notes(words));
         })),
-    ))
+        writing,
+    );
+    match writing {
+        Some(writing) => writing.columns(notes, column),
+        None => column.child(notes),
+    }
 }
 
 /// The element of Belongs to's picker for the group at `at` (its id `group`): the encounter's

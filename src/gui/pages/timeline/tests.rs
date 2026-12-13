@@ -45,6 +45,7 @@ fn session_notes_timeline_steps() {
     // `Processed` on every page.
     shell.update_and_notify(|root| root.app.sessions.simulate_job_finished());
     shell.click_through(&[
+        "id:session-tabs-Plan",
         "Long rest",
         "id:plan-add-more-button",
         "Travel",

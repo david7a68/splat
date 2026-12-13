@@ -28,6 +28,23 @@ It is not a dashboard, and it is not parchment.
 - **Two voices.** A sans for working UI. A serif for what the books say: entry titles, rules prose, and stat
   blocks. The change of voice tells the DM "this is reference".
 
+## Use the available space
+
+Start with a populated page at 1920 × 1080. The default window is 1200 × 800 and the minimum is
+960 × 640. Both are compact layouts. Base the layout on the room in the pane, including when Lookup opens
+or the DM moves a splitter. A test window size is never a reason to cap a page.
+
+- With more height, show more complete rows or more of the note being read or edited. Hide
+  the scroll bar when the content fits.
+- With more width, show more of a table, restore useful columns, put related panes side by side
+  or bring frequent actions out of a menu. Choose the change that helps the DM do the task.
+- Keep prose readable and related actions near their subject. Apply a limit to the part that
+  needs it. For example, a wide table can use space beyond the prose beside it. Leave space
+  free once there is no useful content to show. Document the reason for a fixed or maximum size.
+
+If a larger pane could remove scrolling, cut-off text or a trip to another tab, use that room.
+Check width and height separately with [the same content at six sizes](development.md#test-a-layout).
+
 ## Type
 
 Fonts are in `assets/fonts/` with their licences. All are OFL, except Hack and Phosphor (MIT). They are static files, one
@@ -76,6 +93,7 @@ checks every role's font in its order; the design lint finds a font made by hand
 | `Mono` | Monospace 13 | Markdown source |
 
 **Measure.** Lists of rows with actions use `LIST_MEASURE` (880 px), so actions stay near the names.
+The encounter and group editors fill their panes and keep row actions beside the facts.
 `READER_MEASURE` is 488 px at `Prose`, about 62 characters on average and at most 75 (T6.1). Prose never fills
 a wide window. Every reader starts at the pane’s left edge, including Library; its text keeps
 `READER_MEASURE`. A Markdown table in the Library or World reader is not prose: it takes its natural width,
@@ -468,9 +486,9 @@ window's state does not go in one.
   starts a line holds its word at the text edge, then a return arrow `XS` after the word, with an
   optional muted context after it (`Back to recordings  2026-01-01 19:00`, `All events`). The word is
   always shown and is the accessible name. The arrow never hangs left of the word.
-- An Encounters editor's back (R38) is a line of its own above the editor's name row: one 28 px row in
-  every state, with the destination's word (Encounters, Plan, Session; also the accessible name) at the
-  text edge and the arrow after it. While a draft holds the editor, that draft's reason follows the link
+- The back link starts the Encounters editor's toolbar (R38). The arrow precedes the destination's
+  name (Encounters, Plan or Session), which is also the accessible name.
+  While a draft holds the editor, that draft's reason follows the link
   in muted `Small` words (R35): its long form when it fits, else its whole short form, never wrapped or
   cut. Both forms fit from the narrowest pane (316 px, `PANEL_MIN_WIDTH - 2·M`) up. The drafts that hold
   it are a fixed recipe for each editor: the group, or the encounter, then a creature open beside it.
@@ -764,6 +782,7 @@ copy in Manage packages.
   help. A column keeps the page's room (`page_keeps`, `RUN_LIST_KEEPS`). Content next to it
   reaches the column's edge, with its text measured inside it.
 - Lookup, Notes and the run's panels share one width rule, with separate participant and fight tabs.
+  The Encounters editors give Lookup a smaller default when it shares the page with creature search.
 - A pane that can hold an action at its text edge keeps a gutter at least `L` wide, so the target never
   reaches a column splitter. The World page's centre has an `L` left gutter for this.
 
@@ -1096,8 +1115,9 @@ The GPUI app does not yet meet these rules:
 ### General rules
 
 All form labels use sentence-case muted `Small`. Use `Label` capitals for group and column headings. A
-heading over one input is a field label, including `Group notes` and `Read-aloud and notes`. These two notes
-fields come from one builder: an `S` inner margin, and the frame ends at the column's right edge. An empty
+heading over one input is a field label. When `Group notes` or `Read-aloud and notes` starts a separate
+column, its label becomes the section heading. Both notes fields use the same builder and end at the
+column's right edge. An empty
 section inside a list page has one muted line below its heading, with no zero count or full empty state.
 Tabs and page headers omit zero counts. Roster, Members and Recordings use an underlined tab with a muted,
 nonzero count. Overflow tabs use a quiet caret menu without a button border; it names and underlines the
@@ -1268,6 +1288,10 @@ Library keeps early name and fact matches available. Wait for the text results b
 a result count, suggesting a spelling change or offering to widen an empty search.
 Back remembers an entry opened from an early result. It keeps the previous entry with its
 own search while that entry has no row in the new results.
+
+In Library, give the results list the height below its controls. Let the rows widen so the DM can
+read longer names and paths. The default column stops at 420 px to keep the open entry near the
+results and give its tables the remaining width. The DM can move the splitter.
 
 Library, Lookup and encounter search rank equal names in this order: campaign entries, book and package
 entries, then character sheet copies. The creature searches (Lookup, Library's entry search, World's creature
@@ -3030,8 +3054,7 @@ Count Enemies and custom sides hostile to Party for difficulty and XP, including
 A neutral creature keeps its row and turn. The group’s own XP still describes all its creatures.
 If there is a third side,
 use Other participants for the total outside the party. Each creature keeps its own row, count and
-changes even when two rows have the same name. Put read-aloud text and notes together below the rows,
-then sync and repeat options, loot and the encounter’s groups.
+changes even when two rows have the same name. Keep read-aloud text and notes in one field.
 
 The Add participants pane has three tabs. Creatures keeps the search, filters (including Habitat),
 sorting and the repair actions. Groups searches saved groups available to any encounter.
@@ -3145,11 +3168,29 @@ the stats: no item spacing is added around it.
 
 An unread roster row stays visible by participant name and line, with its file line (path, Edit in Obsidian and Show file). The roster also shows that row in its place among the rows that read: its name with no number (the run will not add it) and `⚠ Line 20 not read` in the warning tone, so two rows of one name stay apart. The warning is a reason in the editor's footer, so a fault that comes or goes moves no roster row, field, Save encounter or Start fight. The last warning ends with what to do, and its file line starts at its words. Start fight is blocked until the DM repairs or explicitly removes that row. Plan starts use the same check. A resumed setup keeps the warning and blocks Begin combat while its source has unread rows. Saved run participants stay intact.
 
-The encounter editor keeps roster rows, loot and notes within `LIST_MEASURE`, including the scroll content
-and row actions. Add participants sits directly beside that column; extra space stays at the far right.
+The encounter and group editors fill the page. The toolbar and the search pane end at the right margin.
+Search follows the usual side panel width up to `READER_MEASURE` (488 px). The DM can drag the
+encounter's search from 340 to 640 px. Below 760 px of page width, search and roster take turns under tabs.
+
+When the Encounters page can fit the roster, creature search and Lookup together, give Lookup 30%
+of the width after the rail, up to 440 px. Leave at least 760 px for the editor. Give creature search
+30% of the remaining editor width, up to 488 px. Both start at 340 px or wider. A saved width takes
+priority. Keep the usual Lookup width when the page needs tabs even at the narrowest Lookup width.
+Closing Lookup restores the editor's usual layout.
+
+When the space left after search and the scroll lane fits a 488 px roster, a 32 px gutter and a 340 px
+writing column, put notes on the left and the roster directly beside search. Notes take 45% of the
+space for both columns, up to `FORM_WIDTH` (560 px). Show at least 14 lines of notes and use a quarter
+of the window height on taller screens. Fight options follow the notes.
+The roster grows up to `LIST_MEASURE` (880 px) to keep actions near names. Keep groups and loot below
+it, close to their pickers. Once both columns reach their limits, leave any extra space between notes
+and the roster. Both columns scroll together. An open group uses the same layout for its members
+and notes. Inside an encounter, a group's notes stay with its members.
+
+With less space, show notes under the roster, followed by sync and repeat options, loot and groups.
 The Party tab says where party members come from in the DM's words: `Party members come from the sheets Splat
 saved last.`
-Notes retain their own width cap. Resizing keeps unsent notes, focus and scroll. Beside the roster, `This campaign’s
+Resizing keeps unsent notes, focus and scroll. Beside the roster, `This campaign’s
 creature` ends its Name field where Save creature ends. Its save row follows the save row rule (`save_row`): the
 word and Discard (which also closes the pane) at the left, Save creature at the right, secondary, since the encounter
 beside it owns the primary; `Done` sits at the right of its heading line while nothing is changed, and that line keeps
@@ -3165,7 +3206,8 @@ offers `Keep my changes` (Discard takes the file's).
 Both builders start with a back arrow and the destination name. Put Save and the encounter’s Start or
 Resume together at the right of that toolbar. Show Ctrl+S only on the Save it activates. A changed
 creature takes priority even with its pane hidden, followed by the open group or encounter.
-The editable name uses Title on the next line. Keep the
+The editable name uses Title. When notes have their own column, the name shares the toolbar and
+stops at `READER_MEASURE`. Otherwise it starts the next line and ends at the roster's edge. Keep the
 save state and Discard beside it where they fit. Wrap at narrow widths. While Save would refuse a
 changed draft (a roster row with no creature, or the refusal of the last Save while it still holds), the save row
 says `Invalid` and Save and Ctrl+S are blocked with the cause; otherwise a changed draft says `Unsaved`. A draft whose
@@ -3178,11 +3220,10 @@ open run (the same file and run id), Resume is `Go to the run`, or `Save and go 
 which it saves first. Blocked Start fight says `Pause or close the open fight first.` beside it. Only a fight that goes on
 blocks it (`Encounters::open_fight`): an open fight that has ended, with nothing to ask before it closes, does not,
 and Start fight (or Resume of another run) closes it first, History keeps it, and its hint says so. The actions are measured as they are drawn, in their widest
-weight, and the place is planned from the widths only, so nothing moves while the DM types. The roster and Add
-participants are one composite (`PaneColumns`: the roster has the rest of the room, Add participants trails at the
-right at its own or dragged width); the head resolves their edges before it paints, so the name ends at the
-roster's edge (its rows' and rules' end, less the scroll bar's lane) in the same pass as the roster, a drag
-included, never at an edge from an earlier frame. The save row's reasons follow the draft head plan and ruling M24:
+weight, and the place is planned from the widths only, so nothing moves while the DM types. Add participants
+uses an `EdgeColumn` at the right. It keeps its natural or chosen width and leaves at least one minimum pane
+width for the roster. The header and the roster use the same layout decision during a drag.
+The save row's reasons follow the draft head plan and ruling M24:
 the campaign-switch reason, then the row's other reason (the creature's open changes, a read in progress, no
 participants), each on the row in full where it fits beside the widest state word and Discard (and the paused run's
 state), else in its short form in every state (`Save or discard to switch.`, `Save or discard the creature first.`,
@@ -3198,8 +3239,7 @@ says so below Belongs to as a warning `small_message`, not as muted field help.
 
 ### Groups and changes
 
-Member rows and Group notes end at the members column's right edge (at most `LIST_MEASURE`), inside the scroll
-content and anchored left. The column keeps the scroll bar's lane whether or not the bar shows, so no field or
+The members column keeps the scroll bar's lane whether or not the bar shows, so no field or
 action moves when a long list starts to scroll. The group editor shares the encounter toolbar, editable title and save state.
 The toolbar ends with Save group. The save state, Discard and reasons use one plan for every reachable state at that width: each reason is measured beside the
 widest state word and Discard, whether or not they show, so a reason takes the row or its reserved line below in
@@ -3317,7 +3357,7 @@ one is part of the words (`2× A pearl`) or the visible name of a wiki link. The
 
 The selected encounter and group show prepared loot in the detail pane. Item names open the same source
 in Lookup as they do in the editor and the fight. A pending roll shows the table and count.
-In a two-column editor, the encounter’s item and table pickers take the place of Add participants.
+When search has its own pane, the encounter’s item and table pickers take the place of Add participants.
 The list and Undo stay beside the picker. Participants restores the search. If the panes stack or the
 creature editor occupies the second column, the picker opens below the list. A creature’s own loot
 stays in Changes.
@@ -3989,10 +4029,16 @@ characters.
 
 ### Preparing a session
 
-The Session page keeps the plan and the note together. **Scene outline** gives the outline the
-plan's column, or a scroll above the note in a narrow pane. At full height the outline can also
-sit above the plan. When the expanded outline and note leave enough room, the plan sits on the
-right. Each heading comes from the draft's Markdown parse. Its linked notes sit
+The Session page opens on **Note**. Keep the draft in the centre of the available
+space, with the comparison on its left and Lookup on its right. When the three
+fit, reserve Lookup’s width, including its saved drag, so opening a link keeps
+the draft in place. At intermediate widths the comparison gives way to Lookup.
+On a small page start with the draft alone. The book button opens the comparison
+on request. Stack it above the draft if two readable columns cannot fit.
+
+**Scene outline** uses the reference column or a scroll above the note. **Plan**
+replaces the reference with the plan, or takes the whole body at narrow widths.
+Each heading comes from the draft's Markdown parse. Its linked notes sit
 under it. Ignore links in comments and code examples in the outline and live reminders.
 Selecting a heading brings that point into Read or Write. **Heading** inserts a sibling
 after the selected heading and its children. Without a selection it adds a heading at the end.
@@ -4008,10 +4054,13 @@ keeps the panel in place when the DM changes sections. Closing the panel release
 **Pin** saves a reference on the DM screen. The heading must be unique in its note so the
 reference can find it again.
 
-The book icon beside Last time opens **Notes and last time**. Name both notes. Keep Read or
-Write on the current draft and mark the previous note `Read only` with its own close button.
-Show the two panes side by side when they fit, stacked otherwise. Each scrolls separately.
-The session link still opens that session and Carry over still acts on the current draft.
+Both titles are searchable by session number, date, title and note text.
+**Ctrl+Shift+O** chooses the draft. **Ctrl+Shift+P** chooses a read-only reference.
+Start with the preceding session, or its nearest neighbour for the oldest note.
+**Alt+Page Up** and **Alt+Page Down** move to an older or newer reference and skip
+the draft. Keep the comparison choice for each draft and the scroll position
+for each reference. Switching references leaves the draft, event destination
+and session in play alone. Last time and Carry over still use the preceding session.
 
 Use quiet header actions for **Play session** and **Return to play**. Keep the accent fill
 for the main fight or recording action.
@@ -4046,17 +4095,16 @@ section's words and reminders appear only in a [Current scene tile](#current-sce
 is open or a recording is live, block End play and a switch to another session. Keep the current
 session available. Tell the DM to pause or close the fight, stop recording, or do both.
 
-Show Read or Write in the tab row when the note is visible. In Notes and last time the
-control stays with the draft. An empty reader offers Write inline.
+Show Read or Write in the draft’s tab row while the note is visible.
+An empty reader offers Write inline.
 
-The DM can hide the session list to give the session its room. In a wide page with a session open, the page header
+The full session list starts closed. In a wide page with a session open, the page header
 (the shared title line, `TitleLine::page`) has its view toggle at its right end (`TitleLine::toggle`,
 `SIDEBAR_SIMPLE`), named `Session list` in both states and pressed while the list shows; its hover says
 `Hide the session list (Ctrl+\)` or `Show the session list (Ctrl+\)`, and `Ctrl+\` does the same on the notes view. The header's actions (`New session` or `New template`, `Stop recording`, `Templates`,
 `Show party`) follow the title and come and go there, so they never move it, and it is one size in both states.
 The Notes panel's header is a title line too: the note's title, its date after it, and the close icon. The
-choice is the DM's for the app, saved with the window's state, and only the toggle changes it. With the list
-hidden, the session pane starts at the page's left edge. The list still shows when no session is open (none is
+choice is the DM's for the app, saved with the window's state, and only the toggle changes it. The list still shows when no session is open (none is
 chosen, or its file went), and the narrow page keeps its own `All sessions` link. Show the count there on a narrow page, and use
 Small tabs when the title has its own line. The list's dragged width
 stays for when it shows again. Nothing is only in the list: another session's recording, processing and
@@ -4396,12 +4444,9 @@ with warning status in header (the rail says Notes not saved), the tone of their
 A failed write stays an error. Rail conflicts say Notes changed, with Notes changed on disk on hover
 and for accessibility.
 
-Session title and muted date wrap together, with Record on the title line. The title line and the tab row end at the
-session's content edge, never at the window's: beside the plan, at the note column's right edge (the plan, an `L`
-gutter and the note's column, whose edge the DM drags); otherwise at the note frame's edge (the narrow Plan and Note
-tabs, a conflict) or the whole room (Recordings, a group being edited in the narrow Plan tab). One `PaneEdges`, made
-before the title line paints, gives the title line, the tab row and the plan and note columns the same edges, a
-dragged edge included. When that edge leaves less than 640 px, save state and
+The draft title picker shares a line with Record. Show the muted date when it
+fits. The title line and tabs end at the right edge of the note, including a
+saved drag, or use the full width for Recordings and the plan alone. When that edge leaves less than 640 px, save state and
 Details sit beside Read on the content tab row. Read and Write sit there while notes are visible. An empty
 Read view keeps only its inline Write link; hide tab-row Write until the note has content. Ctrl+E is that
 button's key (a row of the Session page's key table), and both keep the place: Read's jump puts Read's line of the
@@ -4490,10 +4535,9 @@ then, for a new session, the Template drop-down; `Create session` and quiet `Can
 as fields change (`File: Sessions/…`, one line). Enter in a field creates, Escape cancels. A press reads the
 chosen template from the folder, so one changed or removed outside Splat is never made from an old copy. The
 Template drop-down starts at the template the last session made in this run of the app used, while it is still
-in the folder, else at `Standard session` (the app does not save that choice). A new session is for prep: after
-`Create session`, the session opens on its plan (at a narrow width, the Plan tab), and the plan's Add strip
-`Fight` has the keyboard (with its focus ring); the Scene field takes
-the keyboard when it opens.
+in the folder, else at `Standard session` (the app does not save that choice). After **Create session**, focus the editor.
+Keep the template’s headings and order. Opening a note adds no heading or blank line.
+Selecting **Plan** gives **Fight** the keyboard. The Scene field takes it when it opens.
 
 Templates is a quiet header action. Its page names Templates and Campaign as owner, starts with the shared
 quiet Sessions back action and puts New template in the header. Hide New template and clear list selection
@@ -4640,8 +4684,7 @@ Timeline work.
 
 ### The session's plan
 
-The plan takes 40% of page width beside notes, between 330 and 480 px. Below 720 px, plan and note have
-separate tabs; stacked Timeline says All events. Each row has an icon, link and second line, with a main
+The Plan tab uses 40% of the pane beside the draft, between 330 and 480 px. Below 720 px, show the plan alone. Stacked Timeline says All events. Each row has an icon, link and second line, with a main
 action on the name line, fixed right-aligned action slot and separate menu slot. Row fields open in place,
 align with the name and use Timeline form parts. A caret and accessible expanded state mark open rows; a
 hairline follows details after `S`. New events stay closed with kind as title. Open rows show Title and Notes;
@@ -5413,11 +5456,16 @@ a change it did not see.
   hover and its accessible name.
 - **Focus.** The tile that holds the keyboard has its title in the text colour and a 2 px accent rule under the
   title line in place of the hairline; the others have a muted title. Nothing changes size.
-- **A note in a tile.** Its tables run to the text width, the tile less its scroll lane
-  (`Markdown::wide_tables`), so a table makes no second right edge. Its headings draw no rule, open or drawn
-  (`Markdown::unruled_headings`, `NoteEditor::unruled_headings`; the heading keeps its room): the title rule is
-  the only rule across a tile, and a heading's own would read as the head of a second tile. A thematic break
-  keeps its rule. Current scene, Section and a note in the entries tile do this.
+- **Prose in a tile.** Current scene, Section and pinned entries share `kit::TileProse`.
+  Use `TileProse::new` for a read-only section, `TileProse::editor` for the Section editor and
+  `reader::entry::pinned` for a pin. The design lint rejects direct use of general readers,
+  editors and prose type in DM screen code. The host sets the appearance. The content decides
+  which links, rolls and editing actions are available.
+  - Use `Prose` at every width. Consecutive list items have no extra gap, even when one has a link.
+    A reader starts at the tile’s own inset, keeps the reader measure and leaves `S` between paragraphs.
+    Its section headings have `XL` above unless first, and `XS` below. An editor keeps source lines.
+  - The title rule is the only heading rule. A thematic break keeps its line. Tables run to the
+    text width, clear of the scroll lane. Stat fields, skill rows and roll controls keep their own type.
 - **Body.** A tile is a `Pane`: its body scrolls inside the tile beside the scroll bar's lane.
   Its kept results and write refusals show in the shared page footer.
   While the body can scroll further down, a hairline lies at its foot; once the content ends there, none
@@ -5707,7 +5755,9 @@ each tile fits the other's space. The swap menu explains when a tile needs more 
   A blocked choice keeps the search text, focus and selection. Enter again leaves the same reason
   in view. Move with the arrows or edit the search to choose a different entry. Arrange closes the search.
 - The body is the Reader, read only, with its live parts: dice, roll tables, links. A plain note reads as
-  World reads it, every section with its roll tables. A plain press on a link opens it in Lookup, at
+  World reads it, every section with its roll tables. Plain notes, storylines and structured entries
+  all use [tile prose](#the-tile), including summaries and embedded notes.
+  A plain press on a link opens it in Lookup, at
   the link's heading when it names one. Ctrl with the press pins it as a new tab here. `Edit in Lookup` in the title line opens the shown entry in Lookup.
 - With no tabs the tile says `No tabs` and offers `Add tab`.
 

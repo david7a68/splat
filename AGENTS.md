@@ -59,8 +59,10 @@ creatures in one fight) is exempt, and needs no test for it.
   by a clean-up. Nothing depends on one being there, and no design has to scale with their number.
 - **Input.** English first. Text in other scripts through an input method comes second: composed text lands
   where the DM composed it and is saved, and nothing more is required.
-- **Screen.** One window for now; more will come, so keep a window's state out of process-wide state. Mouse
-  and keyboard. A window is half or all of a 1080p or a 4K screen: 960 × 1080 px at the smallest.
+- **Screen.** One window for now. Keep its state out of process-wide state. Support mouse and keyboard.
+  Design at 1920 × 1080. Support the 960 × 640 minimum, the 1200 × 800 default, and half or all of
+  a 1080p or 4K screen. [Use the available space](docs/design-system.md#use-the-available-space)
+  to show more useful content and reduce scrolling as the window grows.
 - **Keyboard.** The more often the DM touches a surface during play, the more it needs: on the run page,
   Lookup and the note editor, every action has a key path and the common ones a shortcut. Everywhere else
   each control is reached by Tab and acts on Enter or Space, or by the keys its context gives (arrows in a
@@ -110,6 +112,10 @@ enum for its states and one function for its moves, in place of flags that can d
 
 Apply the rules below to the code and checks your trace reaches.
 
+- **Layout changes.** For each changed layout, use [the six window sizes](docs/development.md#test-a-layout)
+  for the same populated state. Assert what improves as width and height increase. Compare the captures
+  side by side. In the PR, say what the DM gains from 1200 × 800 to 1920 × 1080 and then to 3840 × 2160.
+  Explain any point where the benefit stops. An interaction test can run at one size.
 - **Captures are not a gate.** `devenv shell -- gui-test` writes the GPUI pages' captures to
   `artifacts/screenshots/gpui/`, and no test compares them. Look at every capture your change can affect, at
   each size it is taken. An app control or text over a splitter or scroll bar is an app fault; fix the

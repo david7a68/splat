@@ -293,6 +293,34 @@ For a full run on an idle machine, you can set the worker count to match the ava
 cores. For example, use `devenv shell -- gui-test gui:: -- --test-threads 16` on a machine
 with 16 free cores. Keep the assigned worker count when other jobs share the machine.
 
+### Test a layout
+
+Use [`gui::harness::layout`](../src/gui/harness.rs) for each changed layout. The first closure
+opens the same populated state at six sizes. The harness settles and captures each window,
+then calls the second closure to measure it. Keep the data, selection and open panels the same.
+
+| Measurement | Window in pixels | Purpose |
+| --- | --- | --- |
+| `desktop` | 1920 × 1080 | Design reference, full 1080p |
+| `minimum` | 960 × 640 | Smallest app window |
+| `narrow` | 960 × 1080 | Half of 1080p |
+| `compact` | 1200 × 800 | App default |
+| `tall` | 1920 × 2160 | Half of 4K |
+| `full_4k` | 3840 × 2160 | Full 4K |
+
+Compare `narrow` with `desktop` for width and `desktop` with `tall` for height. Measure useful
+content such as complete rows, visible table columns or an editor's usable height. Explain any
+[limit](design-system.md#use-the-available-space). Temporarily cap each dimension to check that
+the test fails.
+
+For an example, see [`library_search_layout`](../src/gui/pages/library/tests.rs). To compare
+its six captures side by side, run
+
+```sh
+devenv shell -- gui-test library_search_layout
+python3 scripts/gui_review.py artifacts/screenshots/gpui --filter library-search__layout__ --columns 3 --out /tmp/library-layout
+```
+
 ### Review captures together
 
 `scripts/gui_review.py` makes labeled sheets for a set of captures. It needs Python 3 with
@@ -352,6 +380,9 @@ the narrowest size. An identical image can still contain a layout fault.
 monospace (`splat_assets::MONO`). It uses the real Vulkan renderer at scale 1. On Linux each open window has its
 own renderer. When the last window handle releases it, another test can reuse its
 pipelines and buffers. The harness clears every glyph and image first.
+
+For an interaction that only needs one window size, use `Shell::new`. For layout changes,
+also [test the layout](#test-a-layout).
 
 ```rust
 use crate::gui::harness::Shell;

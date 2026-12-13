@@ -22,12 +22,13 @@ pub(crate) struct Scene {
     occurrence: Option<usize>,
 }
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Pane {
     #[default]
-    Plan,
+    Auto,
+    Draft,
     Outline,
-    Previous(Uuid),
+    Previous,
 }
 
 #[derive(Default)]

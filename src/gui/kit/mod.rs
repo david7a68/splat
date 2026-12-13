@@ -139,6 +139,7 @@ pub use list_input::{
     ListCommand, ListCursor, ListEffect, clear_search, handle_list_key, search_line,
 };
 pub use list_place::{ListPlace, ListPlaces, PlaceKey, RowKey, kept_column};
+pub(crate) use markdown::TileProse;
 pub use markdown::{Markdown, markdown};
 pub use menu::{Dropdown, LayerMenu, MenuButton, MenuItem, Popover, StatusMenu, raised};
 pub use nav::{NavItem, NavToggle};
@@ -569,6 +570,18 @@ pub(crate) mod probe {
                 .rev()
                 .find(|target| target.name.as_ref() == name)
                 .map(|target| (target.bounds, target.view))
+        })
+    }
+
+    pub(crate) fn whole_targets(prefix: &str, window: Bounds<Pixels>) -> usize {
+        TARGETS.with_borrow(|targets| {
+            targets
+                .iter()
+                .filter(|target| {
+                    target.name.starts_with(prefix)
+                        && layout::unclipped(target.bounds, target.view.intersect(&window))
+                })
+                .count()
         })
     }
 
