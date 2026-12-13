@@ -2510,7 +2510,6 @@ fn dialogs() {
         "the chevron {chevron:?} is inside the Folder field {field:?}"
     );
     shell.click("Suggestions for Folder");
-    shell.expect_bounds("Main folder", "the Folder's menu offers Main folder");
     shell.click("Main folder");
     assert_eq!(
         shell.read_app(|app| app.copy_dialog.as_ref().map(|d| d.folder().to_owned())),

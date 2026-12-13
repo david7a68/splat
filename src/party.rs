@@ -579,14 +579,15 @@ mod tests {
         let mut page = PartyPage::default();
         const REPLACE: &str = "Replace with D&D Beyond sheet";
         fn replaces(lines: &[PlainLine<PartyPress>]) -> Vec<&PlainLine<PartyPress>> {
-            lines
+            let warnings: Vec<_> = lines
                 .iter()
                 .filter(|line| line.choices.iter().any(|choice| choice.words == REPLACE))
-                .collect()
+                .collect();
+            assert_eq!(warnings.len(), 2, "each local-edit notice has its Replace");
+            warnings
         }
         let lines = page.footer_lines(&mut party, true, true);
         let warnings = replaces(&lines);
-        assert_eq!(warnings.len(), 2, "each local-edit notice has its Replace");
         // Review of PR 330: safe first. Each warning has Show file, then Replace (the
         // destructive choice, which the kit puts `L` after it).
         for line in warnings.iter().copied() {
@@ -603,10 +604,8 @@ mod tests {
         );
         // While the forced read waits, Replace is locked with its reason: it takes no press.
         let lines = page.footer_lines(&mut party, true, true);
-        let warnings = replaces(&lines);
-        assert_eq!(warnings.len(), 2);
         assert!(
-            warnings
+            replaces(&lines)
                 .iter()
                 .all(|line| line.choices[1].lock.reason().is_some()
                     && line.press_choice(1).is_none()),
@@ -614,10 +613,8 @@ mod tests {
         );
         party.reader.end_forced_read();
         let lines = page.footer_lines(&mut party, true, true);
-        let warnings = replaces(&lines);
-        assert_eq!(warnings.len(), 2);
         assert!(
-            warnings
+            replaces(&lines)
                 .iter()
                 .all(|line| line.choices[1].lock.reason().is_none())
         );
