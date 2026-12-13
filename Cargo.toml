@@ -151,16 +151,12 @@ incremental = false
 [profile.dev.package.splat]
 codegen-units = 256
 
-# Level 1 saves time compiling the test binaries. The GUI suite draws
-# thousands of frames and loads content and characters on many pages.
-# Keep that work at level 2 and cache the desktop build for page edits.
+# Keep the workspace's incremental builds for tests too. A change to a shared
+# crate would otherwise compile each downstream crate and its tests from scratch.
+# Level 1 limits rebuild time. Keep the content and character code that the
+# GUI fixtures load repeatedly at level 2.
 [profile.test]
 opt-level = 1
-incremental = false
-
-[profile.test.package.splat]
-opt-level = 2
-incremental = true
 
 [profile.test.package.splat-content]
 opt-level = 2
