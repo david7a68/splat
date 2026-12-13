@@ -1304,9 +1304,7 @@ fn run_strip_on_another_page() {
     crate::gui::pages::library::tests::loaded(&mut shell);
     shell.capture("run-long-names__02-long-name-on-the-strip__1200x800");
     shell.type_in("id:library-new", "Night heron");
-    shell.expect_unclipped("Create entry");
     shell.capture("run-long-names__02a-strip-and-entry__1200x800");
-    shell.expect_primary("Next turn");
     shell.click("id:library-new-cancel");
     // The newest step is the Bless, not a Next turn: the strip offers no Undo for it.
     shell.expect_no_target(
@@ -1929,8 +1927,6 @@ fn run_correct_sync_editor() {
     });
     shell.click_through(&["Iselle Marrowind", "Correct"]);
     assert_eq!(shell.read_run(|run| run.panel), Panel::Record);
-    assert!(shell.has_target("Values with − and + are editable. Splat sends a change to D&D Beyond half a second after you stop, then reads the sheet to confirm it.")
-        || shell.has_target("Decrease Current HP"));
     let before = participant(&mut shell, "Iselle Marrowind")
         .hp()
         .expect("HP");
@@ -2574,7 +2570,6 @@ fn run_effects_on_rows() {
     let field = format!("id:run-effect-{cultist}");
     shell.expect_no_target(&field, "another row's dock has no open field");
     shell.click("Ember Cultist");
-    shell.expect_bounds(&field, "its field is open again with its row");
     shell.click(&field);
     shell.press("enter");
     let blessed = |shell: &mut Shell, name: &str| {

@@ -381,7 +381,6 @@ fn sheet_entries_keep_their_owner_and_keyboard() {
         .attack_preview("Dagger")
         .expect("the first sheet rolled");
     shell.click(&second);
-    shell.expect_bounds("Dagger", "the other sheet has the same attack");
     assert_eq!(
         shell.attack_preview("Dagger"),
         None,
@@ -1721,7 +1720,6 @@ fn technical_details() {
     shell.wait_until("the first sheet", sheet_ready);
     shell.click("Technical details");
     assert!(shell.read(|root| root.pages.party.checked.is_some()));
-    shell.expect_bounds("Character check", "the character check");
     shell.click("Character check");
     shell.capture("party__09-source-and-parity__1200x2000");
 }

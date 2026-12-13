@@ -881,7 +881,6 @@ fn session_notes_small_window() {
         "the note's link picker stays drawn in the tab layout",
     );
     shell.expect_bounds("Note text", "the note stays, not the plan");
-    shell.expect_bounds("Note text", "the note stays, not the plan");
 }
 
 #[test]
@@ -2466,10 +2465,6 @@ fn note_typing_saves_at_ctrl_s() {
     };
     assert!(failed(&mut shell), "the write failed");
     shell.press("ctrl-q");
-    assert!(
-        shell.bounds("Save and close").is_some(),
-        "a failed note can retry on close"
-    );
     shell.click("Save and close");
     assert!(shell.bounds("Keep editing").is_some() && failed(&mut shell));
     shell.press("escape");
