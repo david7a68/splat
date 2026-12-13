@@ -5,9 +5,10 @@
 - Open **World** to browse campaign notes. Press Ctrl+K to search from any page.
   Follow Markdown and Obsidian links in the reader. If several files match a
   link, choose one. If none match, Splat offers to create a note.
-- Write a typed entry's text where you read it, in World or in Lookup. Click a
-  line or press Tab to edit the formatted words. Press Ctrl+E to edit the
-  Markdown for the current block or selection and Ctrl+E again to return.
+- Edit plain notes and typed entries in World or Lookup. Click a line or
+  press Tab to edit the formatted words. For an empty note, select **Write**.
+  Editing a plain note keeps its properties and adds no Splat fields.
+  Press Ctrl+E to edit the Markdown for the current block or selection and Ctrl+E again to return.
   See how to [edit link labels and format text](sessions-and-timeline.md#edit-notes-and-templates).
   Splat saves the text
   2 seconds after you stop, when you press Ctrl+S and when you leave the note.

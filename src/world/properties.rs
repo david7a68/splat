@@ -1,4 +1,4 @@
-//! A plain note's properties: the front matter of a note Splat did not write. Splat reads them
+//! A plain note's properties stay outside the text editor. Splat reads them
 //! once, when the index reads the note, and writes none of them. Its `aliases` (or `alias`)
 //! resolve links and feed the search; its `tags` (or `tag`) feed the search; Read shows them all
 //! in a closed `Properties` section. Front matter that does not parse is an ordinary state: the

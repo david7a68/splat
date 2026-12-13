@@ -964,7 +964,7 @@ impl WorldPage {
         }) {
             return None;
         }
-        (item.is_world_note() || crate::world::edit::editable(item, index)).then(|| Tick {
+        crate::world::edit::editable_text(item, index).then(|| Tick {
             campaign,
             note: item.entry.id,
             at,
@@ -1086,18 +1086,14 @@ impl WorldPage {
         {
             return Err(format!("Save or discard your edit of {name} first."));
         }
-        if !item.is_world_note() && !crate::world::edit::editable(item, index) {
+        if !crate::world::edit::editable_text(item, index) {
             return Err(format!(
                 "Check the copies of {name} first. Nothing was written."
             ));
         }
-        let typed = (!item.is_world_note()).then_some(item.entry.id);
         reader
             .texts()
-            .write(campaign, &item.entry.path, typed, |before| {
-                if typed.is_none() && !crate::world::checks::still_plain(before) {
-                    return Err(format!("{name} changed on disk. Nothing was written."));
-                }
+            .write(campaign, &item.entry.path, Some(item.entry.id), |before| {
                 decide_file(before, tick.at, &tick.line, &tick.answer, done)
                     .ok_or_else(|| format!("This question changed in {name}. Nothing was written."))
             })

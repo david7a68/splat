@@ -1,7 +1,7 @@
 //! Only the input field uses offsets in displayed text. Everything the draft, the
 //! clipboard commands and other views keep is a position in the original Markdown.
 use super::markdown_keys::MarkdownKey;
-use super::projection::Projection;
+use super::projection::{Projection, copy_except};
 use super::{BlockKind, NoteModel, SeatByte, Taken, View, ViewSelection};
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
@@ -169,17 +169,28 @@ impl NoteModel {
         })
     }
 
-    /// The plain clipboard text and its Markdown when the two differ.
-    pub fn copied(&self) -> Option<(&str, String)> {
+    /// Copy the selection as plain text and Markdown. Skip sections hidden
+    /// during the drag in both copies. Leave ordinary text to the native input.
+    pub fn copied(&self, hidden: impl Iterator<Item = Range<usize>>) -> Option<(String, String)> {
         let view = self.view()?;
-        let map = self.projection()?;
         let range = view.selection.range();
-        let text = &map.text()[map.shown(range.start)..map.shown(range.end)];
-        if text.is_empty() {
-            return None;
-        }
-        let markdown = map.copied(view.text, range);
-        (markdown != text).then_some((text, markdown))
+        let start = self.seat()?.start().get();
+        let omit: Vec<_> = hidden
+            .map(|body| body.start.saturating_sub(start)..body.end.saturating_sub(start))
+            .filter(|body| body.start < range.end && range.start < body.end)
+            .collect();
+        let Some(map) = self.projection() else {
+            if omit.is_empty() {
+                return None;
+            }
+            let text = copy_except(view.text, range, omit);
+            return Some((text.clone(), text));
+        };
+        let shown = |r: &Range<usize>| map.shown(r.start)..map.shown(r.end);
+        let text = copy_except(map.text(), shown(&range), omit.iter().map(shown));
+        let folded = !omit.is_empty();
+        let markdown = map.copied(view.text, range, omit);
+        (folded || (!text.is_empty() && markdown != text)).then_some((text, markdown))
     }
 
     /// Map one input report back to a source edit. Never replace a Markdown

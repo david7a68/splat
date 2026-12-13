@@ -535,7 +535,13 @@ impl RenderOnce for NoteEditor {
                 visual,
                 (words, window_start..window_end),
                 (
-                    seat,
+                    // A fresh line before the first block replaces no row.
+                    // An existing empty line still needs its own hole.
+                    seat.filter(|_| {
+                        !fresh_line.is_some_and(|line| {
+                            line.at == window_start && window_start < window_end
+                        })
+                    }),
                     selection,
                     headings,
                     tables,
@@ -1056,6 +1062,13 @@ fn document(
         .map_or(selection, |shown| vec![shown]);
     let reader = reader.selections(selection);
     match (seat, area) {
+        (None, Some(area)) => {
+            return super::v_flex()
+                .w_full()
+                .child(area)
+                .child(reader)
+                .into_any_element();
+        }
         (Some(seat), Some(area)) => reader.hole(seat, area),
         _ => reader,
     }

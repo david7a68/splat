@@ -519,7 +519,10 @@ impl Reader {
             values: item.entry.kind == "world" && !duplicate,
             duplicate_values: item.entry.kind == "world" && duplicate,
             has_prose,
-            make_type: !self.compact && item.is_world_note() && campaign.is_some(),
+            make_type: !self.compact
+                && item.is_world_note()
+                && campaign.is_some()
+                && edit::editable_text(item, index),
             plain_note: item.is_note(),
         }
     }

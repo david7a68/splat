@@ -6,6 +6,26 @@ use super::{comments, floor_boundary, parse};
 use pulldown_cmark::{Event, LinkType, Tag, TagEnd};
 use std::ops::Range;
 
+/// Copy the selected bytes except for hidden ranges in source order.
+pub(super) fn copy_except(
+    source: &str,
+    range: Range<usize>,
+    omit: impl IntoIterator<Item = Range<usize>>,
+) -> String {
+    let mut copied = String::with_capacity(range.len());
+    let mut at = range.start;
+    for piece in omit {
+        if piece.start < range.end && piece.end > at {
+            if at < piece.start {
+                copied.push_str(&source[at..piece.start]);
+            }
+            at = piece.end.min(range.end);
+        }
+    }
+    copied.push_str(&source[at..range.end]);
+    copied
+}
+
 pub(super) fn implicit_target(link: LinkType) -> bool {
     matches!(
         link,
@@ -269,8 +289,13 @@ impl Projection {
 
     /// Carry complete spans verbatim. A partial span contributes its selected
     /// words without an unmatched opener or closer. Never copy a hidden comment.
-    pub(super) fn copied(&self, source: &str, mut range: Range<usize>) -> String {
-        let mut omit = self.comments.clone();
+    pub(super) fn copied(
+        &self,
+        source: &str,
+        mut range: Range<usize>,
+        mut omit: Vec<Range<usize>>,
+    ) -> String {
+        omit.extend_from_slice(&self.comments);
         // The parser closes children before parents, so selecting the whole
         // label in [**Gate**](path) takes both surrounds.
         for pair in &self.pairs {
@@ -283,18 +308,7 @@ impl Projection {
             }
         }
         omit.sort_unstable_by_key(|piece| piece.start);
-        let mut copied = String::with_capacity(range.len());
-        let mut at = range.start;
-        for piece in omit {
-            if piece.start < range.end && piece.end > at {
-                if at < piece.start {
-                    copied.push_str(&source[at..piece.start]);
-                }
-                at = piece.end.min(range.end);
-            }
-        }
-        copied.push_str(&source[at..range.end]);
-        copied
+        copy_except(source, range, omit)
     }
 
     /// Translate the text area's replacement into one edit of the note. The

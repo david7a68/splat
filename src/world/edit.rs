@@ -29,10 +29,28 @@ pub fn editable(item: &Item, index: &ContentIndex) -> bool {
         && !index.duplicate_world.contains_key(&item.entry.path)
 }
 
+/// Plain notes in the campaign share the body editor, but have no structured fields.
+/// A separate sessions folder can also supply notes from outside the campaign.
+pub fn editable_text(item: &Item, index: &ContentIndex) -> bool {
+    editable(item, index)
+        || (item.is_world_note()
+            && item.is_campaign_file()
+            && crate::library::note_path_rule(&item.entry.path).is_none())
+}
+
 /// The front matter, and the title line that the reader shows as the entry's name, with the
 /// blank lines around them. The rest is the text the DM edits.
 pub fn split_text<'a>(file: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
-    let (_, body) = sessions::split_note(file)?;
+    let (front, body) =
+        sessions::split_note(file).unwrap_or(("", file.trim_start_matches('\u{feff}')));
+    // Use the name in these bytes after an outside rename. Plain notes
+    // take their name from the file path and need no entry parse.
+    let entry = if front.contains("splat_name") {
+        Entry::parse("note.md", file).ok()
+    } else {
+        None
+    };
+    let name = entry.as_ref().map_or(name, |entry| entry.name.as_str());
     let mut text = body.trim_start_matches(['\r', '\n']);
     let end = text.find('\n').map_or(text.len(), |at| at + 1);
     if text[..end]
@@ -1033,7 +1051,7 @@ impl Reader {
         let writable = |id: Uuid| {
             index
                 .position(id)
-                .is_some_and(|at| editable(&index.items[at], index))
+                .is_some_and(|at| editable_text(&index.items[at], index))
         };
         for (id, name, gone) in self.held.texts.waiting(here, place, writable) {
             let words = if gone {

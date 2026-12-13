@@ -1,6 +1,6 @@
-//! The campaign's world: plain notes Splat reads and does not own, and the NPCs and locations
-//! made from them. Obsidian stays a plain note's editor; an entry also has Edit here. A plain
-//! note becomes a Lookup item, not an entry, so nothing depends on it.
+//! Plain notes and typed entries in the campaign's World share one text editor.
+//! Plain notes use their path for identity. Giving a note a type adds an ID and
+//! makes its structured fields available in Edit.
 //! See `docs/design/world-and-house-rules.md`.
 #[path = "world/attach.rs"]
 pub mod attach;
@@ -304,16 +304,24 @@ fn walk(root: &Path, files: &mut Vec<PathBuf>) {
 
 /// What a note is for. The test is its role and not its folder, because a session folder can be
 /// the campaign root, and a DM can keep world notes beside sessions.
-fn role_of(front: Option<&str>, inside_sessions: Option<&Path>) -> Option<Role> {
+fn role_of(relative: &str, front: Option<&str>, inside_sessions: Option<&Path>) -> Option<Role> {
     let has = |name: &str| front.is_some_and(|front| front.lines().any(|l| l.starts_with(name)));
     if has("splat_")
         || has("timeline_version:")
         || has("trackers_version:")
         || has(crate::sheet_writer::KEY)
+        // Only the root ledger has this exact campaign-relative path.
+        || splat_campaign::trackers::ledger::is_ledger(relative, front)
     {
         return None;
     }
-    if has("session_id:") {
+    // Keep a broken session out of World, and recognise valid YAML spellings
+    // such as a quoted key that the session editor also accepts.
+    if has("session_id:")
+        || front.is_some_and(|yaml| {
+            yaml.contains("session_id") && sessions::parse_note(Path::new(""), yaml).is_some()
+        })
+    {
         return Some(Role::Session);
     }
     if let Some(inside) = inside_sessions
@@ -368,16 +376,11 @@ pub(crate) fn plain_note(
     let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
     let (front, body) =
         sessions::split_note(&text).map_or((None, text.as_str()), |(f, b)| (Some(f), b));
-    // The tracker ledger is Splat's own file, not a world note. A note of the DM's that has
-    // that name and is no ledger stays a world note.
-    if path.parent() == Some(root) && splat_campaign::trackers::ledger::is_ledger(&file_name, front)
-    {
-        return None;
-    }
+    let relative = indexed_path(root, path);
     let (name, role) = match transcript {
         Some(name) => (name, Role::Transcript),
         None => {
-            let role = role_of(front, path.strip_prefix(sessions_folder).ok())?;
+            let role = role_of(&relative, front, path.strip_prefix(sessions_folder).ok())?;
             let stem = path
                 .file_stem()
                 .unwrap_or_default()
@@ -386,7 +389,7 @@ pub(crate) fn plain_note(
             (stem, role)
         }
     };
-    let path = indexed_path(root, path);
+    let path = relative;
     let properties = front.filter(|_| role == Role::World).map(|front| {
         let previous = before.and_then(|index| index.plain_properties(&path));
         properties::Cached::read(front, previous)
@@ -1969,8 +1972,8 @@ pub fn make_entry(
     let relative = &item.entry.path;
     let id = crate::hermetic::new_uuid();
     let name = &item.entry.name;
-    // The plain note has no identity yet: this act gives it one.
-    texts.write(campaign, relative, None, |text| {
+    // Save the plain note's draft under its path ID before giving it a permanent ID.
+    texts.write(campaign, relative, Some(item.entry.id), |text| {
         if let Some((front, _)) = sessions::split_note(text) {
             // Splat writes nothing over properties it cannot read.
             if let Some(words) = properties::Properties::read(Some(front)).unread_words() {
@@ -4434,7 +4437,7 @@ impl Reader {
                 |before| {
                     // The choice's bytes are in the words the text editor showed: the file
                     // without its head.
-                    let (head, words) = texts::split_world(before, &item.entry.name)
+                    let (head, words) = edit::split_text(before, &item.entry.name)
                         .ok_or_else(|| crate::roll_table::MARK_STALE.to_owned())?;
                     Ok(format!(
                         "{head}{}",
@@ -6228,6 +6231,25 @@ mod tests {
                 .unwrap()
                 .ends_with("---\n\n# Gate\n")
         );
+
+        let plain = &index.items[index.position(id).unwrap()];
+        let texts = texts::Texts::new();
+        let place = texts::Place::World;
+        assert!(
+            texts
+                .view(&campaign, plain, place)
+                .unwrap()
+                .words
+                .is_empty()
+        );
+        texts.edited(campaign.id, id, place, "Watch **the gate**.");
+        let typed = make_entry(&texts, &campaign, plain, &WorldType::LOCATION).unwrap();
+        let converted = fs::read_to_string(&path).unwrap();
+        assert!(converted.ends_with("# Watch notes\nWatch **the gate**."));
+        assert_eq!(splat::content::file_id(&converted).whole(), Some(typed));
+        assert!(!texts.any_unsaved());
+        assert!(make_entry(&texts, &campaign, plain, &WorldType::NPC).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), converted);
     }
 
     #[test]

@@ -1510,9 +1510,9 @@ to a hidden heading opens the sections above it.
 
 The draft owns the editor's heading folds. A section can include an embed, a warning or
 the plan count. Each preview keeps the source range it replaces. A hidden title cannot
-fold away the whole note. Plain notes have no editor draft. Each
-reader keeps folds for its own copy of the displayed Markdown until it closes or the indexed note
-changes. Folding never writes the file.
+fold away the whole note. Each read-only view keeps its own folds until it closes or the indexed
+note changes. Folding never writes the file. When the first block is a foldable callout, Tab
+offers a line before it so the next Tab can reach the arrow. Only typing adds the line to the file.
 
 Drag across Reader text to select it. Ctrl+C copies the selected words in reading order. A table or
 field row uses a tab between cells and a line break between rows. Copy includes the words of links
@@ -2586,8 +2586,8 @@ The index reuses the parse while the note's front matter stays the same. Propert
 the line, and the note's text still shows. Help
 text states the purpose in the DM's words; file formats and field names go to Technical details. Typed names that match show each filename on the second line. Copied typed notes remain
 visible with duplicate warnings. A duplicate NPC still has its existing name-only roster override; its
-warning does not imply changed stats. Encounter repair opens World for World notes. A note with no
-readable body says `Nothing written yet.` only. The file line keeps the one `Edit in Obsidian` link.
+warning does not imply changed stats. Encounter repair opens World for World notes. An empty editable note offers
+`Write`. An empty read-only note shows `Nothing written yet.` The file line keeps the one `Edit in Obsidian` link.
 A History list gives its dates one column, as wide as the widest date in the list plus an `S` gap, so event
 names share one left edge and a wrapped summary stays right of the dates. The column takes at most a third of
 the width; a longer date wraps in it, with its first line on the name's line. A row without a date keeps the
@@ -2864,15 +2864,16 @@ each drawn row), else its detail; the search's words are marked as in Lookup (`k
 A note row has selected fill only while its reader is open. Open questions, Things to check, creation and repair
 keep the remembered note without selected fill. Open questions answers "which questions are open?": each question is
 `Body` first and opens its note at its heading; `In <note>` follows in `Small`. Dates outside events use the same form.
-A world entry the DM can edit (`world::edit::editable`: the campaign's own entry, not a second copy) shows its text
-as one document where it is read, in World's reader and in Lookup's (`NoteEditor` with `scroll_in`, `world::texts`):
-use written spacing, edit formatted words in place and draw `##` headings as section headings.
-It shows the words after the
-properties and the title line (`edit::split_text`), and never writes those. The bytes alone cannot tell a typed
-first line `# <name>` from a title line made with the note, so a first line that is the note's name, after the
-properties, is the title line when the note is read again; blank lines at the start of the words are the head's. No
-byte is lost. A package or Library entry, a plain
-note, a second copy and a note that cannot be read keep the drawn reader. The note open in World and in Lookup is one
+Plain notes in the campaign folder and the campaign’s own typed World entries use the same editor
+in World and Lookup (`world::edit::editable_text`, `NoteEditor` with `scroll_in`, `world::texts`).
+Use written spacing, edit formatted words in place and draw `##` headings as section headings.
+The editor reads the file’s Markdown. It keeps the properties and a matching first `# <name>` title
+outside the editable text (`edit::split_text`). On reopening, blank lines around that title and
+at the start of the body belong to the file header. The original bytes stay in the file.
+A plain note uses its campaign-relative path for identity. Editing its text adds no fields.
+Giving it a type saves the text before assigning an ID. Typed entries keep their ID through a move.
+Package and Library entries, notes outside the campaign folder, duplicate entries and unreadable
+notes keep their read-only views. The note open in World and in Lookup is one
 text with two editors and one history: Ctrl+Z and Ctrl+Y in either step the note's one history, and the
 other editor follows the change and keeps its caret on the same words: only the editor that asked for the step
 takes the step's selection. The words follow the [autosave deadlines](#keeping-a-draft) (`FileDraft::deadline`).
@@ -2896,7 +2897,7 @@ one guarded writer (`note_draft::write_guarded`): a read-only file keeps its byt
 `This file is read only. Make it writable, then Save again.`. Every World write names its note and writes only while
 the file is that note: a file at the path that holds another note is not this one (`<file> now holds another note.
 Nothing was written.`), also for the edit form. A note that went comes back, at its path or another, and its waiting
-words save again. Escape leaves the text (Lookup stays open). A moved note keeps its words. Words whose note is gone or cannot be read wait in the footer of the reader where
+words save again. Escape leaves the text (Lookup stays open). A moved typed entry keeps its words. Words whose note is gone or cannot be read wait in the footer of the reader where
 the DM wrote them, whatever note is open: `The note for your unsaved text of <name> is gone from its folder. It was
 deleted or moved out of the campaign.` or `Your unsaved text of <name> waits: its note changed on disk and cannot be
 written now. Copy the text, or repair the note.`, with `Copy draft text` and `Discard draft`; `<name> draft discarded.`
@@ -4771,7 +4772,10 @@ Timeline work.
   note (its blocks, controls and their state, the find and the jumps), and the hidden rows take no room
   and are no Tab stop. A view hides a folded section only when it draws its heading, so a tile on that
   section still shows its words. Each view checks its selection against the folds when the words, the
-  folds or the selection change: a selection in folded words opens the fold, in any view. Only the act
+  folds or the selection change. A selection in folded words opens the fold in any view. During a
+  drag, the fold stays closed until release so the words stay under the pointer. Copy skips the words
+  that were hidden during the drag, including in the Markdown copy. Cut keeps all the words it removes.
+  Only the act
   that folds over a caret moves that caret, to the end of the heading line, so no typed word goes into
   hidden words. An edit, Undo or Redo that touches the heading line or the words opens it; words from
   the file keep a fold only where its heading line is found with the same words under it. The find opens
@@ -5802,8 +5806,8 @@ identified, ask the DM to choose a section in the play bar.
   step, when there is no line). Enter on the tile acts as the link. An old session's words are never shown.
 - The body's scroll place belongs to the note and heading it shows: another session or heading starts at
   the top.
-- A note Splat does not write (a plain note, a package's entry) is read in the tile: the words under the
-  heading by the Reader, with no caret. Splat writes only the DM's own world notes.
+- Plain notes and package entries stay read-only in a section tile. The Reader shows the words under the
+  heading without a caret. Edit a plain campaign note in World or Lookup.
 - A missing file stops only this tile. Name its path and suggest Change section. When an unsaved
   draft blocks the session note, say `The note open in Session has unsaved changes.` and offer
   `Open Session`. Keep that draft open. When the file changes under unsaved words, name the note.

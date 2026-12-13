@@ -9,8 +9,8 @@ Splat keeps no version history for a note. To find an earlier version, check
 
 ## Plain notes
 
-A plain note is a note Splat did not write. Splat never changes its
-properties. The reader shows them in a closed **Properties** section. Its `aliases`
+A plain note is a Markdown file without a Splat entry type. You can edit its
+text in World or Lookup. Splat keeps its properties when it saves the text. The reader shows them in a closed **Properties** section. Its `aliases`
 (or `alias`), as one name or a list, are names that links and the search
 find. Its `tags` (or `tag`) are words the search finds. If the properties do
 not parse, the note still opens, and the reader names the line.
