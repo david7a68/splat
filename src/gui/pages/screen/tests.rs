@@ -6164,7 +6164,7 @@ fn arrange_mode_grids_tiles_and_row_height() {
     let inside = shell
         .texts()
         .into_iter()
-        .find(|(words, _)| words == "Show or hide these keys")
+        .find(|(words, _)| words == "Toggle bold")
         .map(|(_, bounds)| bounds.center())
         .expect("the Keys panel paints its rows");
     shell.scroll(
