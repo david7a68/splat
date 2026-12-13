@@ -12,6 +12,8 @@ use splat_content_ui::{
 
 #[path = "../../combat_sync.rs"]
 pub mod combat_sync;
+#[path = "../inventory.rs"]
+pub mod inventory;
 #[path = "../members.rs"]
 pub mod members;
 #[path = "../sheets.rs"]

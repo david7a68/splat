@@ -6140,6 +6140,22 @@ the full names of passive scores and spell save DC in the row's accessible text.
 mark at the end of the name cell so the values stay aligned. In a mixed party, mark manual
 characters `Made by hand`.
 
+While connected to a linked campaign, the last row of the Party list opens **Party inventory**.
+Give it the loot icon in the portrait slot and the number of stacks after the first read.
+When there are no members, offer it in the empty state. It uses the sheet pane and its narrow
+Back control. Leaving an edited character for the inventory uses the same guard as opening a sheet.
+Keep the member list visible when the pane fits. **Refresh party** reads the open inventory too.
+
+In that pane, **Add item** opens the campaign’s D&D Beyond catalogue. Use a searchable key list
+for the catalogue and the shared inventory. Show the inventory filter above eight rows.
+Keep the quantity, item and action together. Put the kind or container under the name in a narrow
+pane and beside it when it fits. A click or Enter opens the quantity and confirmation dialog.
+Cancel has initial focus. Show the count on the action and offer **Whole stack** for a partial removal.
+Keep the search after a confirmed add. Escape cancels a question, leaves the catalogue or returns
+to the roster. Explain why an item in use cannot be removed.
+Keep the last action result in the Party footer until dismissal, the next inventory action,
+a change of campaign or a change of sign-in.
+
 The Party page's notices and results that come and go sit in the page's one footer, below the list and the
 sheet: the errors first (the party's read, a character's read beside its kept edits), then a replaced sheet's
 result, the local-edit notices with their actions, the storage warnings and the stopped-sync notice. So a notice

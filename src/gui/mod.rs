@@ -862,7 +862,7 @@ impl SplatRoot {
             cx.notify();
             return true;
         }
-        false
+        app.page == Page::Party && !view_takes_escape && pages::party::escape(self, window, cx)
     }
 
     /// The page area: the shell's one focusable wrapper around the page shown. It holds the

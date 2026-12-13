@@ -96,7 +96,7 @@ fn response(response: Response) -> Result<Vec<u8>, Failure> {
     }
     Ok(bytes)
 }
-fn client() -> Result<Client, Failure> {
+pub(crate) fn client() -> Result<Client, Failure> {
     Client::builder()
         .timeout(Duration::from_secs(20))
         .redirect(Policy::none())
@@ -445,10 +445,11 @@ impl std::ops::Deref for StoredSheet {
 
 #[derive(Default)]
 pub struct Reader {
+    pub inventory: crate::inventory::Inventory,
     portrait_failures: Arc<Mutex<BTreeMap<String, Instant>>>,
     scope: Option<Scope>,
     pending: Option<Receiver<Event>>,
-    gate: Arc<Mutex<bool>>,
+    pub(crate) gate: Arc<Mutex<bool>>,
     pub members: Vec<Member>,
     pub sheets: BTreeMap<String, StoredSheet>,
     pub errors: BTreeMap<String, String>,
@@ -645,6 +646,7 @@ impl Reader {
                 match event {
                     crate::party_stream::Event::Open => {
                         self.stream_open = true;
+                        self.inventory.invalidate();
                         self.stream_failures = 0;
                         self.refresh_requested = true;
                         self.next = None;
@@ -661,6 +663,7 @@ impl Reader {
                     crate::party_stream::Event::Changed(id) => self.note_change(&id),
                 }
             }
+            self.tick_inventory(session, ctx);
             if closed {
                 self.stream = None;
             }
@@ -685,6 +688,10 @@ impl Reader {
     /// is read, because a page other than Party may be showing that member.
     fn note_change(&mut self, id: &str) {
         let everyone = id == "*";
+        if everyone {
+            self.inventory.invalidate();
+        }
+
         if everyone || self.members.iter().any(|m| m.id == id) {
             for member in &self.members {
                 if everyone || member.id == id {
@@ -997,6 +1004,7 @@ impl Reader {
     /// The DM asked to read the party now. This read saves the sheets on this computer, even when
     /// another computer saves the automatic reads.
     pub fn refresh_by_hand(&mut self, session: Session, ctx: &StateContext) {
+        self.inventory.invalidate();
         self.by_hand = true;
         self.refresh(session, ctx, true);
     }
@@ -1264,7 +1272,30 @@ mod tests {
         assert_eq!(reader.take_changed(), ["13"]);
         assert_eq!(reader.take_changed(), ["13"]);
         assert!(reader.take_changed().is_empty());
+        let ctx = StateContext::new();
+        let session = Session::for_test(INTERVAL, SAFETY_READ);
+        reader.scope = Some(Scope {
+            epoch: 1,
+            local: Uuid::new_v4(),
+            remote: "12".into(),
+            path: "/unused".into(),
+            connected: true,
+        });
+        reader.on_page = true;
+        reader.inventory.simulate(&["Rope"]);
+        reader.inventory.show(crate::inventory::Pane::Items);
+        reader.tick_inventory(&session, &ctx);
+        reader.tick_inventory(&session, &ctx);
+        assert_eq!(reader.inventory.count(), Some(1));
+        reader.inventory.simulate(&["Rope", "Chalk"]);
         reader.note_change("*");
+        reader.tick_inventory(&session, &ctx);
+        reader.tick_inventory(&session, &ctx);
+        assert_eq!(
+            reader.inventory.count(),
+            Some(2),
+            "item sharing refreshes the open inventory"
+        );
         assert_eq!(reader.take_changed(), ["12", "13", "14"]);
         // Someone new: the roster is read, and no sheet is owed yet.
         reader.take_changed();

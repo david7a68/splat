@@ -1946,3 +1946,139 @@ fn party_bar_more_takes_keyboard_focus() {
     assert_eq!(shell.page(), Page::Party);
     assert!(shell.shows_text("Oren Thistlewick"));
 }
+
+fn shared_inventory(shell: &mut Shell) {
+    shell.update_app(|app| app.settings.simulate(crate::settings::Account::Connected));
+    shell.click("Party");
+    shell.wait_until("a linked party", sheet_ready);
+    shell.update_app(|app| {
+        let mut names = vec![
+            "Chalk",
+            "Hempen rope",
+            "Lantern",
+            "Piton",
+            "Potion of Healing",
+            "Rations",
+            "Tinderbox",
+        ];
+        let scrolls = (1..=80)
+            .map(|n| format!("Spell scroll {n}"))
+            .collect::<Vec<_>>();
+        names.extend(scrolls.iter().map(String::as_str));
+        app.party.reader.inventory.simulate(&names);
+    });
+    shell.click("Party inventory");
+    shell.settle();
+}
+
+#[test]
+fn shared_inventory_layout() {
+    for (name, adding) in [
+        ("party-inventory", false),
+        ("party-inventory-catalog", true),
+    ] {
+        let sizes = crate::gui::harness::layout(
+            name,
+            Seed::Campaign,
+            |shell| {
+                shared_inventory(shell);
+                if adding {
+                    shell.click("Add item");
+                }
+            },
+            |shell| {
+                let first = if adding {
+                    shell.expect_unclipped("Back to inventory");
+                    shell.expect_unclipped("Search D&D Beyond items");
+                    "id:inventory-row-definition-2-1"
+                } else {
+                    shell.expect_unclipped("Add item");
+                    shell.expect_unclipped("Filter party inventory");
+                    "id:inventory-row-10"
+                };
+                (
+                    shell.whole_rows("inventory-row-"),
+                    shell.expect_unclipped(first).size.width,
+                )
+            },
+        );
+        assert!(
+            sizes.minimum.0 > 0
+                && sizes.narrow.0 > sizes.minimum.0
+                && sizes.compact.0 > sizes.minimum.0
+                && sizes.desktop.0 > sizes.compact.0
+                && sizes.tall.0 > sizes.desktop.0
+                && sizes.full_4k.0 >= sizes.tall.0,
+            "a taller inventory shows more complete rows: {sizes:?}"
+        );
+        assert!(
+            sizes.desktop.1 > sizes.narrow.1
+                && sizes.desktop.1 > sizes.compact.1
+                && sizes.full_4k.1 >= sizes.tall.1,
+            "a wider inventory gives item details more room: {sizes:?}"
+        );
+    }
+}
+
+#[test]
+fn shared_inventory_changes() {
+    let mut shell = Shell::new("party-inventory-changes", Seed::Campaign);
+    shared_inventory(&mut shell);
+    shell.click("Add item");
+    shell.type_in("Search D&D Beyond items", "rope");
+    shell.capture("party-inventory__catalog__1200x800");
+    shell.press("down enter");
+    shell.expect_unclipped("Add 1");
+    shell.press("escape");
+    shell.expect_no_target("Add 1", "Escape cancels the add");
+    shell.click("id:inventory-row-definition-2-2");
+    shell.click("Increase Quantity");
+    shell.click("Add 2");
+    shell.settle();
+    assert!(
+        shell.shows_text("Added 2 × Hempen rope."),
+        "the add was confirmed"
+    );
+    shell.expect_unclipped("Back to inventory");
+    shell.press("escape");
+    shell.type_in("Filter party inventory", "rope");
+    shell.press("down enter");
+    shell.expect_unclipped("Remove 1 of 5");
+    shell.capture("party-inventory__remove__1200x800");
+    shell.press("enter");
+    shell.expect_no_target("Remove 1 of 5", "Enter starts on Cancel");
+    shell.click("id:inventory-row-11");
+    shell.click("Remove 1 of 5");
+    shell.settle();
+    assert!(
+        shell.shows_text("Removed 1 × Hempen rope."),
+        "removed one copy"
+    );
+    assert_eq!(
+        shell.read_app(|app| app.party.reader.inventory.row(0).unwrap().limit()),
+        4
+    );
+    shell.click("Refresh party");
+    shell.settle();
+    assert_eq!(
+        shell.read_app(|app| app.party.reader.inventory.row(0).unwrap().limit()),
+        4
+    );
+    shell.click_through(&["id:inventory-row-11", "Whole stack", "Remove 4 of 4"]);
+    shell.settle();
+    assert!(
+        shell.shows_text("Removed 4 × Hempen rope."),
+        "the whole stack was removed"
+    );
+    shell.press("escape");
+    shell.expect_no_target("Add item", "Escape returns to the roster");
+    shell.update_app(|app| {
+        app.settings
+            .simulate(crate::settings::Account::NotConnected)
+    });
+    shell.settle();
+    assert!(
+        shell.read_app(|app| app.party.reader.inventory.count().is_none()),
+        "a sign-out clears the list"
+    );
+}

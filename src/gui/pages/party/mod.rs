@@ -2,6 +2,7 @@
 //! `src/party_support/sheets.rs`, `src/party_bar.rs`, `Splat::party_bar`).
 pub(crate) mod bar;
 mod by_hand;
+mod inventory;
 mod list;
 mod pending;
 use pending::Review;
@@ -17,6 +18,7 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div,
 use splat_party_page::PartyHeader;
 
 pub(crate) use by_hand::save_key;
+pub(crate) use inventory::escape;
 
 /// This area's GPUI-only state, kept in `root.pages.party`.
 #[derive(Default)]
@@ -45,12 +47,17 @@ pub struct State {
     pub(crate) sheet_open: bool,
     /// The member list's keys and scroll (`kit::KeyList`).
     pub(crate) members: crate::gui::kit::KeyList,
+    inventory: kit::KeyList,
+    focus_inventory: bool,
 }
 
 /// Once per frame, before anything draws.
 pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context<SplatRoot>) {
     root.app.party_page.run_open = root.app.run_fact.is_some();
     // Follow the actual selection. A refresh can also replace the selected character.
+    if root.app.page != crate::Page::Party || root.app.party.wants_combat_sync {
+        inventory::close(root);
+    }
     let party = &root.app.party;
     let selected = party.selected_sheet().and_then(|_| party.selected_owner());
     let state = &mut root.pages.party;
@@ -72,6 +79,7 @@ pub(crate) fn poll(root: &mut SplatRoot, _window: &mut Window, _cx: &mut Context
 /// takes the DM to the form that needs saving, with its words and the previous sheet intact.
 pub(crate) fn open_member(root: &mut SplatRoot, id: String, cx: &mut Context<SplatRoot>) {
     root.pages.party.review = Review::Closed;
+    inventory::close(root);
     root.app.party.choose(id);
     root.pages.party.sheet_open = root.app.party.by_hand.form.is_none();
     if root.app.page == crate::Page::Party {
@@ -84,6 +92,7 @@ pub(crate) fn open_member(root: &mut SplatRoot, id: String, cx: &mut Context<Spl
 
 pub(crate) fn review_changes(root: &mut SplatRoot) {
     root.app.page = crate::Page::Party;
+    inventory::close(root);
     root.pages.party.review = Review::Open;
 }
 
@@ -108,7 +117,8 @@ pub(crate) fn render(
         &root.app.party,
         connected,
         linked,
-        !widths.narrow() || root.pages.party.sheet_open,
+        !root.app.party.reader.inventory.open()
+            && (!widths.narrow() || root.pages.party.sheet_open),
     );
     let words = header
         .context
@@ -145,6 +155,7 @@ pub(crate) fn render(
         Button::quiet("party-add", "Add a character")
             .icon(icons::ADD)
             .on_click(kit::clicked(cx, |root| {
+                inventory::close(root);
                 root.app.party.by_hand.add();
             }))
             .into_any_element(),
@@ -210,6 +221,7 @@ pub(crate) fn render(
                         .on_click(kit::clicked(cx, review_changes)),
                 )
             }))
+            .children(inventory::footer(root, cx))
             .children(footer),
     )
     .into_any_element()
@@ -262,12 +274,14 @@ fn body(
         }
     };
     let narrow = widths.narrow();
+    let inventory_open = root.app.party.reader.inventory.open();
     let by_hand = &mut root.app.party.by_hand;
     let hand_members = !by_hand.members().is_empty();
     let hand_open = by_hand.form.is_some();
     // With no linked sheet open, the first member made by hand opens, where it has room beside
     // the list.
     if !narrow
+        && !inventory_open
         && !hand_open
         && hand_members
         && (root.app.party.reader.selected.is_none() || root.app.party.reader.members.is_empty())
@@ -307,7 +321,8 @@ fn body(
         .into_any_element();
     }
     let reader = &root.app.party.reader;
-    if reader.members.is_empty() && !hand {
+    let empty = reader.members.is_empty() && !hand;
+    if empty && !inventory_open {
         if reader.loading() && !reader.loaded {
             return div().into_any_element();
         }
@@ -323,7 +338,11 @@ fn body(
                     "No characters yet"
                 },
                 Some("Add characters to the campaign in D&D Beyond, then select Refresh party."),
-                None::<AnyElement>,
+                Some(
+                    Button::secondary("party-empty-inventory", "Party inventory")
+                        .on_click(kit::clicked(cx, inventory::open))
+                        .into_any_element(),
+                ),
             )
             .into_any_element();
         }
@@ -361,7 +380,9 @@ fn body(
     let tonight = splat_party_page::tonight_words(&root.app.party).map(kit::help);
     // Too narrow for a pane beside the list: the open form, or the chosen linked sheet, takes
     // the list's place.
-    let alone = if narrow {
+    let alone = if inventory_open && (narrow || empty) {
+        Some(inventory::pane(root, widths.room, window, cx))
+    } else if narrow {
         by_hand::pane(root, cx).or_else(|| {
             (root.pages.party.sheet_open && root.app.party.selected_sheet().is_some())
                 .then(|| sheet::view(root, connected, widths.room, window, cx))
@@ -373,6 +394,7 @@ fn body(
         let back = kit::Button::quiet("party-hand-back", "Back to the party")
             .icon(icons::HISTORY_BACK)
             .on_click(kit::clicked(cx, |root| {
+                inventory::close(root);
                 root.app.party.by_hand.leave();
                 if root.app.party.by_hand.form.is_none() {
                     root.pages.party.sheet_open = false;
@@ -396,9 +418,11 @@ fn body(
             .into_any_element();
     }
     let list = list::list(root, widths.drawn, window, cx);
-    let sheet = match by_hand::pane(root, cx) {
-        Some(pane) => pane,
-        None => sheet::view(root, connected, widths.sheet_room, window, cx),
+    let sheet = if inventory_open {
+        inventory::pane(root, widths.sheet_room, window, cx)
+    } else {
+        by_hand::pane(root, cx)
+            .unwrap_or_else(|| sheet::view(root, connected, widths.sheet_room, window, cx))
     };
     kit::v_flex()
         .size_full()

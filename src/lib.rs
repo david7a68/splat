@@ -860,6 +860,8 @@ impl Splat {
             Some(
                 "Review your sheet changes in Party before changing campaigns. Splat cannot keep a local copy.",
             )
+        } else if self.party.reader.inventory.writing() {
+            Some("Wait for D&D Beyond to confirm the inventory change before changing campaigns.")
         } else if self.party.sheet_actions().next().is_some() {
             Some("Wait for D&D Beyond to confirm the sheet action before changing campaigns.")
         } else if self.rests.waiting() {
@@ -978,6 +980,9 @@ impl Splat {
                 "A character on the Party page has unsaved changes.".to_owned(),
                 CloseWork::Page(Page::Party),
             ));
+        }
+        if self.party.reader.inventory.writing() {
+            items.push(("D&D Beyond has not confirmed the party inventory change. If you close now, check the inventory before trying again.".to_owned(), CloseWork::Page(Page::Party)));
         }
         for name in self.party.sheet_actions() {
             items.push((

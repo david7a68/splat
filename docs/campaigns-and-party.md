@@ -39,6 +39,31 @@ connect for the current app session. Splat tells you if it could not save the co
 **Disconnect** removes local credentials and leaves your browser sign-in active.
 If keyring removal fails, retry from the error.
 
+## Change the party inventory
+
+Connect to D&D Beyond and open a linked campaign. In **Party**, choose **Party inventory**
+below the characters. The list follows changes while it is open. **Refresh party** checks
+again. Splat keeps this list in memory until you disconnect or change campaigns.
+
+To change the shared items, you need permission to edit at least one character in the
+campaign. You can leave combat sync off.
+
+- To add equipment, select **Add item**. Search the D&D Beyond catalogue, then choose
+  a result. Set the quantity and check the count on **Add**. For bundles, this count
+  includes all the items in the bundles. After adding, you can search for another
+  item or select **Back to inventory**.
+- To remove equipment, select its row. Check the container and quantity, then select
+  **Remove**. To remove all copies, select **Whole stack** before you confirm.
+  You can only remove a custom item as a whole stack. Empty containers and release
+  items in use on D&D Beyond first.
+- In either search field, use the arrow keys to choose a row and Enter to review it.
+  Escape cancels the question, leaves the catalogue or returns to the roster.
+
+These actions change D&D Beyond immediately after confirmation. Splat cannot undo them.
+If the reply is lost, check the quantity before trying again. Splat never resends a change
+on its own. Players may need to refresh an open D&D Beyond tab to see the change.
+Manage coins and create custom items on D&D Beyond.
+
 ## Read or refresh character sheets
 
 1. Open **Party** and select a character.
