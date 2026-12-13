@@ -136,7 +136,7 @@ pub fn connect(_: Zeroizing<String>) -> Result<Session, String> {
     Err("Could not reach D&D Beyond. Check your connection.".into())
 }
 
-/// For the `#[ignore]`d live tests only, which a person runs on purpose.
+/// The live party example links the test-support version of this crate.
 #[cfg(any(test, feature = "test-support"))]
 pub fn connect_live(cookie: Zeroizing<String>) -> Result<Session, String> {
     exchange(AUTH_URL, cookie)

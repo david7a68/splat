@@ -3,7 +3,7 @@
 
 Splat first writes one JSON file per creature: its note, its action tiles, its Spellcasting
 lists with each spell's tile, roll and rules text, and the order a run arms them in
-(`library::spells::tests::dump_creatures`, an ignored test). Then this script gives each file
+(`dump-creatures` in `splat-content-ui`). Then this script gives each file
 to `codex exec` in a read-only sandbox and asks for a verdict in a fixed JSON shape. At the
 end it writes `report.md` and `verdicts.jsonl` beside the verdicts.
 
@@ -12,7 +12,7 @@ Run from the repository root:
     scripts/check_creatures.py --packages "<PHB folder>:<MM folder>" --out artifacts/screenshots/creature-check
 
 Book packages are copyrighted: keep `--out` under `artifacts/screenshots/`, which git ignores.
-A second run skips creatures that already have a verdict, so an interrupted run resumes.
+To resume, add `--no-dump`. This reuses the export and skips creatures with a verdict.
 Standard library only.
 """
 
@@ -125,27 +125,19 @@ Creature JSON:
 
 def dump(packages: str, dump_dir: Path) -> None:
     """Write Splat's reading of every creature, one JSON file each."""
-    env = dict(os.environ)
-    env["SPLAT_CREATURE_PACKAGES"] = packages
-    env["SPLAT_CREATURE_DUMP"] = str(dump_dir.resolve())
-    subprocess.run(
-        [
-            "devenv",
-            "shell",
-            "--",
-            "cargo",
-            "test",
-            "--lib",
-            "-p",
-            "splat",
-            "--",
-            "--ignored",
-            "--exact",
-            "library::spells::tests::dump_creatures",
-        ],
-        env=env,
-        check=True,
-    )
+    with tempfile.TemporaryDirectory(dir=dump_dir.parent) as temp:
+        fresh = Path(temp) / "dump"
+        subprocess.run(
+            [
+                "devenv", "shell", "--", "cargo", "run", "--locked",
+                "-p", "splat-content-ui", "--bin", "dump-creatures", "--",
+                str(fresh.resolve()), *filter(None, packages.split(":")),
+            ],
+            check=True,
+        )
+        if not any(fresh.glob("*.json")):
+            sys.exit("The export produced no creatures.")
+        fresh.rename(dump_dir)
 
 
 def check(
@@ -266,7 +258,8 @@ def main() -> int:
     verdicts = args.out / "verdicts"
     verdicts.mkdir(parents=True, exist_ok=True)
     if not (args.no_dump or args.report_only):
-        dump_dir.mkdir(parents=True, exist_ok=True)
+        if dump_dir.exists() or any(verdicts.iterdir()):
+            parser.error("Choose a new --out folder or use --no-dump to resume.")
         dump(args.packages, dump_dir)
     if not args.report_only:
         schema = args.out / "schema.json"
@@ -280,6 +273,8 @@ def main() -> int:
                 continue
             records.append(path)
         records = records[: args.limit] if args.limit else records
+        if not records:
+            parser.error("No creatures match. Check the dump and filters.")
         print(f"Checking {len(records)} creatures with {args.model}, {args.jobs} at once.")
         done = 0
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
@@ -301,7 +296,7 @@ def main() -> int:
                 print(f"[{done}/{len(records)}] {futures[future].stem}: {status}", flush=True)
     checked, faulty, failed = report(dump_dir, verdicts, args.out)
     print(f"{checked} checked, {faulty} with problems, {failed} not checked: {args.out / 'report.md'}")
-    return 0
+    return 1 if failed or not checked else 0
 
 
 if __name__ == "__main__":

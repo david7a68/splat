@@ -612,7 +612,6 @@ fn wav_header(data_length: u32, rate: u32, channels: u16, bits: u16) -> [u8; WAV
     header
 }
 
-#[cfg(any(test, feature = "test-support"))]
 pub fn wav_bytes(samples: &[i16]) -> Vec<u8> {
     let data: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
     let mut bytes = wav_header(data.len() as u32, SAMPLE_RATE, 1, 16).to_vec();
@@ -629,7 +628,7 @@ pub struct Layout {
     pub channels: u16,
     pub bits: u16,
     /// The header gave the length as zero or past the file's end.
-    header_wrong: bool,
+    pub header_wrong: bool,
     data_length_offset: u64,
 }
 
@@ -1215,38 +1214,6 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         drop(recorder);
         assert!(marker.exists());
-    }
-
-    /// The real `pw-record`, with no microphone: the person names a silent virtual source
-    /// that exists. `pactl load-module module-null-sink media.class=Audio/Source/Virtual
-    /// sink_name=silent channel_map=mono`, then
-    /// `SPLAT_TEST_SOURCE=silent cargo test --bin splat live_pw_record -- --ignored`
-    #[test]
-    #[ignore]
-    fn live_pw_record_writes_a_finished_file() {
-        let source = std::env::var("SPLAT_TEST_SOURCE").expect("a silent source to record");
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("live.wav");
-        let mut recorder = Recorder::start(Tool::PwRecord, Some(&source), path.clone()).unwrap();
-        // Let it settle, because the stream takes a moment to open.
-        std::thread::sleep(Duration::from_secs(1));
-        for _ in 0..30 {
-            std::thread::sleep(Duration::from_millis(100));
-            recorder.checked = Instant::now() - CHECK_EVERY;
-            recorder.poll();
-        }
-        let health = recorder.health().clone();
-        recorder.stop();
-        let layout = Layout::read(&path).unwrap();
-        println!("{health:?} {layout:?}");
-        assert_eq!(
-            health,
-            Health::Starting,
-            "Silence, and not long enough to warn"
-        );
-        assert_eq!((layout.rate, layout.channels, layout.bits), (16_000, 1, 16));
-        assert!(layout.seconds() >= 1, "{layout:?}");
-        assert!(!layout.header_wrong);
     }
 
     #[test]

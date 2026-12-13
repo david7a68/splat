@@ -7,6 +7,10 @@ rust-version = "1.100"
 publish = false
 default-run = "splat"
 
+[[bench]]
+name = "load"
+harness = false
+
 [workspace]
 exclude = [".devenv/gpui", ".devenv/gpui-kit"]
 members = [

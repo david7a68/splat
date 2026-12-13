@@ -2077,55 +2077,6 @@ fn ctrl_s_saves_only_the_page_shown() {
     );
 }
 
-/// Report only (run by hand with `--ignored --nocapture`): what a quiet frame costs on the
-/// heaviest pages, and whether it grows with the content. World with a few notes and with 2,000
-/// more; the Library browsing the SRD.
-#[test]
-#[ignore = "a timing report, not a check: run by hand"]
-fn frame_cost_report() {
-    let mut shell = Shell::new("gpui-frame-cost", Seed::Campaign);
-    let quiet = shell.frame_cost(20);
-    shell.click("World");
-    let world_few = shell.frame_cost(20);
-    let notes = shell.read_app(|app| {
-        app.lookup.index().map_or(0, |i| {
-            i.world_groups("").values().map(Vec::len).sum::<usize>()
-        })
-    });
-    let folder = shell.campaign().path;
-    for at in 0..2000 {
-        let path = format!("World/Many/Note {at}.md");
-        let id = crate::character::stable_id(&path);
-        let file = folder.join(&path);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(
-            file,
-            crate::content::formats::fixture(
-                "World.md",
-                &format!(
-                    "splat_id: {id}\nsplat_kind: world\nsplat_name: Note {at}\nsplat_world:\n  type: npc\n"
-                ),
-                &format!("\n# Note {at}\n\nA note for tonight, with words to search through.\n"),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-    }
-    shell.reload_index(None);
-    let many = shell.read_app(|app| {
-        app.lookup.index().map_or(0, |i| {
-            i.world_groups("").values().map(Vec::len).sum::<usize>()
-        })
-    });
-    let world_many = shell.frame_cost(20);
-    shell.click("Library");
-    super::pages::library::tests::loaded(&mut shell);
-    let library = shell.frame_cost(20);
-    println!(
-        "frame cost: Encounters list {quiet:?}; World with {notes} notes {world_few:?}, with {many} notes {world_many:?}; Library browse {library:?}"
-    );
-}
-
 #[test]
 fn message_choices_keep_their_help_and_room() {
     use super::kit;

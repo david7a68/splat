@@ -26,8 +26,6 @@ static TEST_ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc
 
 use splat_content_ui::art;
 pub mod auth {
-    #[cfg(test)]
-    pub use splat_content_ui::auth::connect_live;
     pub use splat_content_ui::auth::{Session, connect};
 }
 use splat_campaign_packages::campaign_content;
@@ -81,15 +79,6 @@ pub mod ownership {
 use splat_content_ui::dndbeyond;
 use splat_content_ui::hermetic;
 use splat_content_ui::history;
-pub use splat_design::state_context;
-use splat_encounters_ui::encounter_run;
-#[cfg(test)]
-use splat_encounters_ui::encounter_settings;
-use splat_encounters_ui::encounter_settings::CombatFolder;
-use splat_encounters_ui::encounters;
-use splat_library_page::library;
-#[cfg(test)]
-mod load_bench;
 use splat_content_ui::lookup;
 use splat_content_ui::markdown_view;
 use splat_content_ui::matching;
@@ -97,6 +86,13 @@ use splat_content_ui::persistence;
 use splat_content_ui::requests;
 use splat_content_ui::roll_table;
 use splat_content_ui::rolls;
+pub use splat_design::state_context;
+use splat_encounters_ui::encounter_run;
+#[cfg(test)]
+use splat_encounters_ui::encounter_settings;
+use splat_encounters_ui::encounter_settings::CombatFolder;
+use splat_encounters_ui::encounters;
+use splat_library_page::library;
 use splat_party::party;
 use splat_sessions_ui::processing;
 #[cfg(test)]

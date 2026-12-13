@@ -2305,50 +2305,6 @@ mod tests {
         );
     }
 
-    /// A real run of both passes with the real `codex` command, on invented words. It costs
-    /// a little of the DM's quota, so a person runs it on purpose:
-    /// `cargo test --bin splat live_two_passes -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn live_two_passes_with_the_real_codex_command() {
-        let dir = tempfile::tempdir().unwrap();
-        let heard = "um so the the wolfs come out of the ash at dusk and uh Mira rolls a nineteen to hit and does eleven damage. ok everyone we long rest at the old mill for eight hours. next morning we walk to Emberfall which takes uh two days";
-        let (url, _) = serve(vec![(200, json!({"text": heard}).to_string())]);
-        let mut request = request(dir.path(), &url, "", Provider::CodexCli, 1);
-        request.config = Config {
-            speech_url: url,
-            speech_model: "speech-model".into(),
-            ..Config::default()
-        };
-        request.context = "Session 3. Mira is a character. Emberfall is a town.".into();
-        request.codex_program = "codex".into();
-        let result = go(&request);
-        for path in [
-            cleaned_path(&request.recording),
-            review_path(&request.recording),
-            marked_path(&request.recording),
-            summary_path(&request.recording),
-        ] {
-            println!(
-                "--- {}\n{}",
-                path.display(),
-                fs::read_to_string(&path).unwrap_or_default()
-            );
-        }
-        assert_eq!(result, Ok(None));
-        let marked = fs::read_to_string(marked_path(&request.recording)).unwrap();
-        let kinds: Vec<_> = crate::timeline::parse_markers(&marked)
-            .into_iter()
-            .map(|marker| marker.kind)
-            .collect();
-        println!("{kinds:?}");
-        assert!(kinds.contains(&crate::timeline::Kind::LongRest), "{marked}");
-        assert!(
-            marked.contains("nineteen") || marked.contains("19"),
-            "{marked}"
-        );
-    }
-
     #[test]
     fn a_local_service_needs_no_key() {
         let dir = tempfile::tempdir().unwrap();
