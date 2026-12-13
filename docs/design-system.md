@@ -28,6 +28,23 @@ It is not a dashboard, and it is not parchment.
 - **Two voices.** A sans for working UI. A serif for what the books say: entry titles, rules prose, and stat
   blocks. The change of voice tells the DM "this is reference".
 
+## Use the available space
+
+Start with a populated page at 1920 × 1080. The default window is 1200 × 800 and the minimum is
+960 × 640. Both are compact layouts. Base the layout on the room in the pane, including when Lookup opens
+or the DM moves a splitter. A test window size is never a reason to cap a page.
+
+- With more height, show more complete rows or more of the note being read or edited. Hide
+  the scroll bar when the content fits.
+- With more width, show more of a table, restore useful columns, put related panes side by side
+  or bring frequent actions out of a menu. Choose the change that helps the DM do the task.
+- Keep prose readable and related actions near their subject. Apply a limit to the part that
+  needs it. For example, a wide table can use space beyond the prose beside it. Leave space
+  free once there is no useful content to show. Document the reason for a fixed or maximum size.
+
+If a larger pane could remove scrolling, cut-off text or a trip to another tab, use that room.
+Check width and height separately with [the same content at six sizes](development.md#test-a-layout).
+
 ## Type
 
 Fonts are in `assets/fonts/` with their licences. All are OFL, except Hack and Phosphor (MIT). They are static files, one
@@ -1258,6 +1275,10 @@ Library keeps early name and fact matches available. Wait for the text results b
 a result count, suggesting a spelling change or offering to widen an empty search.
 Back remembers an entry opened from an early result. It keeps the previous entry with its
 own search while that entry has no row in the new results.
+
+In Library, give the results list the height below its controls. Let the rows widen so the DM can
+read longer names and paths. The default column stops at 420 px to keep the open entry near the
+results and give its tables the remaining width. The DM can move the splitter.
 
 Library, Lookup and encounter search rank equal names in this order: campaign entries, book and package
 entries, then character sheet copies. The creature searches (Lookup, Library's entry search, World's creature
