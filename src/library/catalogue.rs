@@ -283,6 +283,8 @@ pub struct DuplicateEntry {
     row: NoteAt,
     revision: design::memo::Revision,
     copy: DuplicateCopy,
+    // A key alone can make a duplicate. Sync can fix it without changing the ID.
+    pub(crate) original: SharedText,
 }
 
 impl DuplicateEntry {
@@ -1679,6 +1681,7 @@ impl Loaded {
             row: self.note_at(at),
             revision: note.text.revision(),
             copy: DuplicateCopy::library(note)?,
+            original: (*note.text).clone(),
         })
     }
 

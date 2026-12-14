@@ -238,14 +238,10 @@ impl DuplicateCopy {
         if self.owner != OwnerKey::Campaign(campaign.id) || self.root != campaign.path {
             return Err(self.changed());
         }
-        self.read()?;
+        self.entry(&crate::world::file_fault::read_note(
+            &self.root, &self.path,
+        )?)?;
         Ok(self.expected)
-    }
-
-    fn read(&self) -> Result<(String, Entry), String> {
-        let before = crate::world::file_fault::read_note(&self.root, &self.path)?;
-        let entry = self.entry(&before)?;
-        Ok((before, entry))
     }
 
     fn entry(&self, text: &str) -> Result<Entry, String> {
@@ -522,22 +518,27 @@ impl ContentEdits {
             .collect()
     }
 
-    pub fn new_identities<'a>(
-        copies: impl IntoIterator<Item = &'a DuplicateCopy>,
-    ) -> Result<Self, String> {
+    pub fn new_identities(copies: &[crate::library::DuplicateEntry]) -> Result<Self, String> {
         let entries = copies
-            .into_iter()
-            .map(|copy| {
-                let (before, entry) = copy.read()?;
+            .iter()
+            .map(|shown| {
+                let copy = shown.target();
+                let before = shown.original.as_str();
+                let entry = copy.entry(before)?;
                 Ok((copy, before, entry, crate::hermetic::new_uuid()))
             })
             .collect::<Result<Vec<_>, String>>()?;
         let redirects = Redirects::new(entries.iter().map(|(_, _, entry, id)| (entry, *id)));
         let mut files = Vec::new();
-        for (copy, before, entry, id) in &entries {
+        for (copy, before, entry, id) in entries {
             // A self-reference takes priority over another copy with the same name.
-            let after = redirects.apply(&separate_text(before, entry, *id)?)?;
-            files.push((copy.root.clone(), copy.path.clone(), before.clone(), after));
+            let after = redirects.apply(&separate_text(before, &entry, id)?)?;
+            files.push((
+                copy.root.clone(),
+                copy.path.clone(),
+                before.to_owned(),
+                after,
+            ));
         }
         Self::write(files)
     }
@@ -3531,19 +3532,32 @@ mod tests {
         let second = temp.path().join("Rule.md");
         fs::write(&second, &rule).unwrap();
         let campaign = Campaign::local(Uuid::new_v4(), "Test", temp.path());
-        let copies = [
-            DuplicateCopy::campaign(&campaign, &old),
-            DuplicateCopy::campaign(&campaign, &Entry::parse("Rule.md", &rule).unwrap()),
-        ];
-        let repair = || ContentEdits::new_identities(&copies);
-        let other = note_text("Other", "rule", None);
-        fs::write(&second, &other).unwrap();
-        assert!(
-            repair().is_err_and(|why| why.contains("Rule.md"))
-                && fs::read_to_string(temp.path().join("Wolf.md")).unwrap() == wolf
-                && fs::read_to_string(&second).unwrap() == other,
-            "duplicate-folder-replaced: check the second file before writing the first"
+        let shown = crate::library::Loaded::fixture(
+            [("Wolf.md", &wolf), ("Rule.md", &rule)]
+                .into_iter()
+                .map(|(path, text)| {
+                    crate::library::Note::from_entry(
+                        Entry::parse(path, text).unwrap(),
+                        text.clone(),
+                        crate::library::Owner::Campaign(campaign.clone()),
+                    )
+                })
+                .collect(),
         );
+        let copies = [0, 1].map(|at| shown.duplicate_entry(at).unwrap());
+        let repair = || ContentEdits::new_identities(&copies);
+        for other in [
+            note_text("Other", "rule", None),
+            patch_fields(&rule, &[("splat_key", Some("test:corrected".into()))]).unwrap(),
+        ] {
+            fs::write(&second, &other).unwrap();
+            assert!(
+                repair().is_err_and(|why| why.contains("Rule.md"))
+                    && fs::read_to_string(temp.path().join("Wolf.md")).unwrap() == wolf
+                    && fs::read_to_string(&second).unwrap() == other,
+                "duplicate-folder-replaced: check the second file before writing the first"
+            );
+        }
         fs::write(&second, &rule).unwrap();
         let edits = repair().unwrap();
         let (entries, errors) = content::read_directory(temp.path()).unwrap();

@@ -1296,9 +1296,7 @@ impl Library {
             self.check_copy(copy, campaigns)?;
         }
         let root = first.target().root().to_owned();
-        let edits = crate::content_workspace::ContentEdits::new_identities(
-            copies.iter().map(DuplicateEntry::target),
-        )?;
+        let edits = crate::content_workspace::ContentEdits::new_identities(copies)?;
         let folder = root.file_name().unwrap_or_default().to_string_lossy();
         self.kept.set_identities(kept::FolderRepair {
             key: kept::RepairKey {
