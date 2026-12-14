@@ -1,60 +1,152 @@
 #!/usr/bin/env python3
-"""One red run, the same way in every lane (Sol 2-006).
+"""Prove a specific Rust assertion by running the same test before, during and after a fault.
 
-A red run proves a check can fail: a mutation patch breaks the code under test, the check runs,
-and it must fail at the assertion it was written for. This command:
-
-1. makes an isolated copy of the proved head (a scratch git worktree under
-   `artifacts/screenshots/red/<label>`, which git ignores, seeded with a reflinked copy of this
-   checkout's `target/`, so only the crates the patch touches compile again);
-2. applies the mutation patch there;
-3. runs the focused command there (a test filter, `gui-test <filter>`, any command);
-4. REJECTS the run when the patch does not apply, the mutant does not compile, the command
-   passes, or it fails without the expected assertion text or check id in a failure message;
-5. keeps the log in `artifacts/screenshots/red-<label>.log`, removes the copy, and prints one
-   PR-ready evidence row: `| patch summary | command | failed assertion | log path |`.
-
-Usage (from the repository root):
-  scripts/red_run.py --patch mutant.diff --expect "a day notice is worked out" \\
-      -- devenv shell -- cargo test --locked --lib -p splat-trackers -- day_marks_follow_the_campaigns_day_count
-  scripts/red_run.py --patch mutant.diff --expect "the tracker's row moves down" -- devenv shell -- gui-test gui::pages::trackers
-
-Options:
-  --patch FILE     the mutation, as `git diff` writes it (required)
-  --expect TEXT    the assertion's message or its words (required)
-  --head REF       the proved head (default: HEAD)
-  --label NAME     names the copy and the log (default: from the patch's file name)
-  --summary TEXT   the row's patch summary (default: the patch's first changed file and line)
-  --keep           keep the copy for a look
-Exit status: 0 for a good red run; 1 for a rejected one; 2 for a usage fault.
+Run in a checkout under the normal build lease. See docs/development.md for examples.
 """
 import argparse
+from collections import Counter
+import hashlib
 import os
+from pathlib import Path
 import re
-import shutil
+import shlex
+import signal
+import socket
 import subprocess
 import sys
+import tempfile
 
-COMPILE = re.compile(r"^error(\[E\d+\])?: |^error: could not compile ", re.M)
-
-
-def run(cmd, cwd, **kw):
-    return subprocess.run(cmd, cwd=cwd, text=True, capture_output=True, **kw)
+TEST = re.compile(r"^test (\S+) \.\.\. (ok|FAILED)$", re.M)
+EXECUTABLE = re.compile(r"^EXECUTABLE ([0-9a-f]{64})$", re.M)
 
 
-def failures(log):
-    """Each failure message in the log: a test's panic (its lines up to a blank line)."""
-    blocks = []
-    lines = log.splitlines()
-    for at, line in enumerate(lines):
-        if "panicked at" in line:
-            block = [line]
-            for follow in lines[at + 1:]:
-                if not follow.strip() or follow.startswith("note: run with"):
-                    break
-                block.append(follow)
-            blocks.append("\n".join(block))
-    return blocks
+class Rejected(Exception):
+    """A run that cannot be cited as proof."""
+
+
+def output(*args, cwd, **kwargs):
+    done = subprocess.run(args, cwd=cwd, capture_output=True, text=True, **kwargs)
+    if done.returncode:
+        raise Rejected(f"{args[0]} {args[1]}: {done.stderr.strip() or done.stdout.strip()}")
+    return done.stdout.strip()
+
+
+def record_executable(executable):
+    # Cargo's target runner is invoked with the actual executable and its test arguments.
+    path = Path(executable).resolve()
+    if not path.is_relative_to(Path(os.environ["SPLAT_PROOF_TARGET"])):
+        sys.exit(f"refusing an executable outside the isolated target: {path}")
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    print("EXECUTABLE", digest, flush=True)
+    os.execv(path, sys.argv[2:])
+
+
+def verify(text, status, phase, name, expected, baseline):
+    tests = TEST.findall(text)
+    passed = Counter(test for test, state in tests if state == "ok")
+    failed = [test for test, state in tests if state == "FAILED"]
+    binaries = sorted(EXECUTABLE.findall(text))
+    if phase != "mutant":
+        if status or failed:
+            raise Rejected(f"{phase} failed with status {status}")
+        if not passed:
+            raise Rejected(f"{phase}: no passing test")
+        if name is None and passed.total() == 1:
+            name = next(iter(passed))
+        if passed[name] != 1:
+            raise Rejected("select exactly one passing test by full name with --test")
+        if not binaries:
+            raise Rejected(f"{phase}: no executable receipt")
+        if baseline and (passed, binaries) != baseline:
+            raise Rejected("restored run changed its tests or executable")
+        return name, (passed, binaries)
+    if not status:
+        raise Rejected("mutant passed")
+    if re.search(r"^error(?:\[E\d+\]:|: could not compile)", text, re.M):
+        raise Rejected("mutant did not compile")
+    if failed != [name] or passed + Counter(failed) != baseline[0]:
+        raise Rejected(f"expected only {name} to fail on the same tests, got {failed}")
+    if not binaries or binaries == baseline[1]:
+        raise Rejected("no distinct mutant executable")
+    # Only accept the named test's panic. The footer, a build warning and other
+    # tests' captured output can all repeat the assertion's words.
+    panics = re.findall(
+        r"^thread '([^']+)'(?: \(\d+\))? panicked at [^\n]*\n"
+        r"([^\n]*(?:\n(?!\n|note: |stack backtrace:|failures:)[^\n]+)*)", text, re.M)
+    if len(panics) != 1 or panics[0][0] != name or expected not in panics[0][1]:
+        raise Rejected(f"{name} did not panic at the expected assertion")
+    return name, baseline
+
+
+def run_test(command, copy, env, log, timeout):
+    with subprocess.Popen(command, cwd=copy, env=env, stdout=log, stderr=subprocess.STDOUT,
+                          start_new_session=True) as process:
+        try:
+            return process.wait(timeout)
+        except subprocess.TimeoutExpired:
+            # Stop Cargo and its children before removing their worktree.
+            os.killpg(process.pid, signal.SIGKILL)
+            raise
+
+
+def prove(root, copy, head, patch, args, command, log, launcher):
+    shell = ["devenv", "shell", "--"] if command[:3] == ["devenv", "shell", "--"] else []
+    env = os.environ.copy()
+    # The outer checkout's offload receipt does not describe this scratch worktree.
+    for key in ("OFFLOAD_INPUT_SHA256", "OFFLOAD_INPUT_LIST", "CARGO_BUILD_BUILD_DIR",
+                "CARGO_BUILD_TARGET_DIR", "CARGO_TARGET_DIR"):
+        env.pop(key, None)
+    rustc = output(*shell, "rustc", "-vV", cwd=copy, env=env)
+    host = next(line.split()[1] for line in rustc.splitlines() if line.startswith("host: "))
+    runner = "CARGO_TARGET_" + host.upper().replace("-", "_") + "_RUNNER"
+    # Cargo splits runner arguments at spaces, including spaces in checkout paths.
+    launcher.symlink_to(Path(__file__).resolve())
+    env[runner] = f"{launcher} --record-exec"
+    print("HEAD", head, "PATCH", hashlib.sha256(patch.encode()).hexdigest(), file=log)
+    print("HOST", socket.gethostname(), rustc, file=log)
+    print("COMMAND", shlex.join(command), file=log)
+    for key in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_TARGET"):
+        if key in env:
+            print(key, repr(env[key]), file=log)
+    clean = copy / "target" / "base"
+    mutant = copy / "target" / "mutant"
+    # Keep external dependencies. Never trust a copied workspace fingerprint,
+    # including a binary built with timestamps newer than the source checkout.
+    seed = root / "target"
+    def seed_dependencies(source, destination):
+        output("cp", "-a", "--reflink=auto", source, destination, cwd=copy)
+        output(*shell, "cargo", "clean", "--locked", "--workspace", "--target-dir", destination,
+               cwd=copy, env=dict(env, CARGO_BUILD_BUILD_DIR=str(destination)))
+
+    if seed.is_dir() and not seed.is_symlink():
+        clean.parent.mkdir(exist_ok=True)
+        seed_dependencies(seed, clean)
+
+    name, baseline = args.test, None
+    for phase, target in (("base", clean), ("mutant", mutant), ("restored", clean)):
+        if phase == "mutant":
+            seed_dependencies(clean, mutant)
+        if phase != "base":
+            reverse = ["--reverse"] if phase == "restored" else []
+            output("git", "apply", "--index", *reverse, "-", cwd=copy, input=patch)
+        tree = output("git", "write-tree", cwd=copy)
+        original = output("git", "rev-parse", "HEAD^{tree}", cwd=copy)
+        if (tree == original) != (phase != "mutant"):
+            raise Rejected(f"{phase}: unexpected source tree")
+        env["CARGO_TARGET_DIR"] = env["CARGO_BUILD_BUILD_DIR"] = env["SPLAT_PROOF_TARGET"] = str(target)
+        print("PROOF", phase, "tree", tree, "target", target, file=log, flush=True)
+        offset = log.tell()
+        status = run_test(command, copy, env, log, args.timeout)
+        log.seek(offset)
+        text = log.read()
+        print("STATUS", status, file=log)
+        if (output("git", "diff", "--name-only", cwd=copy)
+                or output("git", "ls-files", "--others", "--exclude-standard", cwd=copy)
+                or tree != output("git", "write-tree", cwd=copy)):
+            raise Rejected(f"{phase}: source changed during test")
+        name, baseline = verify(text, status, phase, name, args.expect, baseline)
+    return name
 
 
 def summary_of(patch_text):
@@ -101,66 +193,48 @@ def main():
     parser.add_argument("--summary")
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("command", nargs=argparse.REMAINDER)
+    parser.add_argument("--test", help="full Rust test name (optional when the filter selects just one)")
+    parser.add_argument("--timeout", type=int, default=900, help="maximum seconds per test run")
     args = parser.parse_args()
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
         print("Give the focused command after `--`.", file=sys.stderr)
         return 2
-    root = run(["git", "rev-parse", "--show-toplevel"], ".").stdout.strip()
-    head = run(["git", "rev-parse", args.head], root).stdout.strip()
-    if not head:
-        print(f"No such head: {args.head}", file=sys.stderr)
-        return 2
-    patch = os.path.abspath(args.patch)
-    patch_text = open(patch).read()
-    label = args.label or re.sub(r"[^A-Za-z0-9_-]", "-", os.path.splitext(os.path.basename(patch))[0])
-    copy = os.path.join(root, "artifacts", "screenshots", "red", label)
-    log_path = os.path.join(root, "artifacts", "screenshots", f"red-{label}.log")
-    os.makedirs(os.path.dirname(log_path), exist_ok=True)
-    if os.path.exists(copy):
-        print(f"REJECTED: {copy} is in use; give another --label", file=sys.stderr)
-        return 1
-    made = run(["git", "worktree", "add", "--detach", copy, head], root)
-    if made.returncode:
-        print(f"REJECTED: no copy of {head}: {made.stderr.strip()}", file=sys.stderr)
-        return 1
-    verdict, failed_at = None, ""
+    if not args.expect or args.timeout <= 0:
+        parser.error("give a nonempty assertion and a positive timeout")
+    patch_path = Path(args.patch)
+    label = args.label or re.sub(r"[^A-Za-z0-9_-]", "-", patch_path.stem)
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", label):
+        parser.error("labels may contain letters, digits, underscores and hyphens")
+    log_path = None
     try:
-        target = os.path.join(root, "target")
-        if os.path.isdir(target):
-            subprocess.run(["cp", "-a", "--reflink=auto", target, os.path.join(copy, "target")], check=False)
-        applied = run(["git", "apply", patch], copy)
-        if applied.returncode:
-            verdict = f"the patch does not apply to {head[:9]}: {applied.stderr.strip()}"
-        else:
-            with open(log_path, "w") as log:
-                log.write(f"RED_RUN head {head} patch {patch}\nCOMMAND {' '.join(command)}\n")
-                log.flush()
-                done = subprocess.run(command, cwd=copy, stdout=log, stderr=subprocess.STDOUT, text=True)
-            text = open(log_path).read()
-            blocks = failures(text)
-            matched = [block for block in blocks if args.expect in block]
-            if done.returncode == 0:
-                verdict = "the mutant passed: this check cannot fail on it"
-            elif COMPILE.search(text) and not blocks:
-                verdict = "the mutant does not compile; a red run must fail at its assertion"
-            elif not matched:
-                first = blocks[0].splitlines()[:3] if blocks else ["no failure message in the log"]
-                verdict = "it failed elsewhere, not at the expected check: " + " / ".join(first)
-            else:
-                lines = matched[0].splitlines()
-                failed_at = next((l.strip() for l in lines if args.expect in l), lines[0].strip())
-    finally:
-        if not args.keep:
-            run(["git", "worktree", "remove", "--force", copy], root)
-            shutil.rmtree(copy, ignore_errors=True)
-    if verdict:
-        print(f"REJECTED red run ({label}): {verdict}\nLog: {log_path}")
+        root = Path(output("git", "rev-parse", "--show-toplevel", cwd="."))
+        head = output("git", "rev-parse", "--verify", "--end-of-options", args.head + "^{commit}", cwd=root)
+        patch = patch_path.read_text()
+        folder = root / "artifacts/screenshots"
+        copy = folder / "red" / label
+        log_path = folder / f"red-{label}.log"
+        folder.mkdir(parents=True, exist_ok=True)
+        if copy.exists():
+            raise Rejected(f"{copy} is in use")
+        output("git", "worktree", "add", "--detach", copy, head, cwd=root)
+        try:
+            with tempfile.TemporaryDirectory(dir="/tmp") as tmp, log_path.open("w+", errors="replace") as log:
+                name = prove(root, copy, head, patch, args, command, log, Path(tmp) / "runner")
+        finally:
+            if not args.keep:
+                output("git", "worktree", "remove", "--force", copy, cwd=root)
+    except (Rejected, OSError, subprocess.TimeoutExpired) as error:
+        print(f"REJECTED red run ({label}): {error}", file=sys.stderr)
+        if log_path is not None:
+            print(f"Log: {log_path}", file=sys.stderr)
         return 1
-    summary = args.summary or summary_of(patch_text)
-    print(f"| {cell(summary)} | `{cell(' '.join(command))}` | {cell(failed_at)} | `{log_path}` |")
+    summary = args.summary or summary_of(patch)
+    print(f"| {cell(summary)} | `{cell(shlex.join(command))}` | {cell(name)}: {cell(args.expect)} | `{log_path}` |")
     return 0
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--record-exec"]:
+        record_executable(sys.argv[2])
     sys.exit(main())

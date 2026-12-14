@@ -105,25 +105,38 @@ devenv shell -- cargo run --locked -p splat-content-ui --bin dump-creatures -- a
 
 ### Red runs
 
-A red run proves a new or changed check can fail: a mutation breaks the code it checks, and the
-check fails at its own assertion. `scripts/red_run.py` does it the same way in every lane. It
-takes the mutation as a patch (`git diff > mutant.diff` on a scratch edit, then undo the edit),
-the expected assertion's words, and the focused command after `--`:
+A red run proves a changed assertion can detect its fault. Commit the working source.
+Make the fault on a scratch edit, save it with `git diff > mutant.diff`, then undo that
+edit. Run one Rust test under the usual build lease. With offload use
+`offload.sh slot -- scripts/red_run.py …` so the command can use this checkout's Git data.
 
 ```sh
 scripts/red_run.py --patch mutant.diff --expect "a day notice is worked out" \
   -- devenv shell -- cargo test --locked --lib -p splat-trackers -- day_marks_follow_the_campaigns_day_count
-scripts/red_run.py --patch t19.diff --expect "the tracker's row moves down" \
-  -- devenv shell -- gui-test gui::pages::trackers
+scripts/red_run.py --patch t19.diff --expect "future day marks show their schedule" \
+  --test gui::pages::trackers::tests::tracker_panel_layout \
+  -- devenv shell -- gui-test tracker_panel_layout
 ```
 
-It applies the patch in a scratch copy of the proved head (`--head`, default `HEAD`) under
-`artifacts/screenshots/red/`, runs the command there, and keeps the log in
-`artifacts/screenshots/red-<label>.log`. It rejects the run (exit 1) when the patch does not
-apply, the mutant does not compile, the command passes, or it fails without the expected words in
-a failure message (another assertion). Otherwise it prints one row for the PR:
-`| patch summary | command | failed assertion | log path |`. Put the command under your build
-lease as for any other build (`local-compile.sh <label> -- …`).
+The runner checks out `--head` (default `HEAD`) under `artifacts/screenshots/red/`.
+It runs the clean source, applies the patch in a separate build directory, then reverses
+the patch and runs the clean source again. It can copy dependencies from a warm build.
+It clears the workspace outputs in each copy before use. Each command has a 900 second
+limit. Set `--timeout` in seconds to change it. Use `--keep` to retain the scratch worktree.
+
+Use the default Rust test output. If the filter matches several tests, give the full name
+with `--test`. Both clean runs must pass the same tests with the same executables. Only
+the named test may fail on the changed build. Its panic must contain the words given to
+`--expect`. A missing test, a compiler error or a failure elsewhere rejects the run.
+On success the command prints a row for the PR. The log in
+`artifacts/screenshots/red-<label>.log` records the host, compiler, command, commit,
+patch digest, source trees, executables and exit codes. The label defaults to the patch name.
+
+On a verified offload run the scheduler compares the input digests before the command.
+The shell checks the listed files against the checkout's Cargo cache. It discards workspace
+outputs if a file disappeared, a changed input has an old timestamp, or the cache lacks a
+record. Use the checkout's default target directory. Test both checks with
+`devenv shell -- python3 scripts/test_red_run.py`.
 
 ## Build layout
 
