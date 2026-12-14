@@ -7759,6 +7759,7 @@ mod tests {
             .next()
             .unwrap();
         let template = deleted.ticket_for_caller_test();
+        let offline = deleted.ticket_for_caller_test();
         let stale = deleted.ticket_for_caller_test();
         splat_campaign::file_batch::fail_read(Some(&path));
         sessions.poll(&ctx, Some(&b), &mut book);
@@ -7774,6 +7775,15 @@ mod tests {
             "A stale template press leaves the file absent and its ticket live"
         );
         sessions.poll(&ctx, Some(&a), &mut book);
+        let folder = path.parent().unwrap();
+        let away = folder.with_file_name("Offline");
+        fs::rename(folder, &away).unwrap();
+        sessions.undo_delete_template(offline);
+        assert!(
+            !folder.exists() && sessions.deleted_templates.get_by(&template).is_some(),
+            "Undo waits for the template folder to return"
+        );
+        fs::rename(away, folder).unwrap();
         sessions.undo_delete_template(template);
         assert_eq!(
             fs::read_to_string(path).unwrap(),

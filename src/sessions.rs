@@ -885,6 +885,10 @@ fn restore_template(act: &file_batch::FileAct, name: &str) -> Result<Option<Stri
     if let Some(code) = FAILING_WRITES.with(std::cell::Cell::get) {
         return Err(not_created(&std::io::Error::from_raw_os_error(code)));
     }
+    // A template belongs in its existing folder. A missing folder may be offline.
+    for folder in act.files().iter().filter_map(|file| file.path.parent()) {
+        fs::metadata(folder).map_err(|error| not_created(&error))?;
+    }
     act.undo_with(|_, refusal, _| {
         refusal.error().map_or_else(
             || format!("A template named “{name}” already exists."),
