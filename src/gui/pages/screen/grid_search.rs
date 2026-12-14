@@ -158,7 +158,6 @@ pub(super) fn grid_dialog(
                     ("arrange-entry-row", i),
                     format!("{} · {}", item.name, index.result_detail(*at)),
                 )
-                .line_start()
                 .full_width()
                 .fit()
                 .plain()

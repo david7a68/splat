@@ -616,9 +616,10 @@ fn item(
         Rest::BOTH
             .into_iter()
             .map(|rest| Aside {
-                label: "",
-                icon: Some(rest.icon()),
-                name: format!("{} for {first}", rest.title()),
+                control: tile::AsideControl::Icon {
+                    icon: rest.icon(),
+                    name: format!("{} for {first}", rest.title()),
+                },
                 key: None,
                 blocked: for_one.clone(),
                 act: ask(rest, one.clone(), asked_in),

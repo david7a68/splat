@@ -1,7 +1,7 @@
 //! The draft picker stays above the panes, even when the left pane is closed.
 use super::{comparison, planner, session};
 use crate::gui::kit::WithTooltip as _;
-use crate::gui::theme::{Density, L, LINE_GAP, S, Type, XS, colors};
+use crate::gui::theme::{Density, Type, XS, colors};
 use crate::gui::{SplatRoot, icons, kit};
 use crate::sessions::Note;
 use gpui::{
@@ -58,13 +58,10 @@ fn action_menu(root: &mut SplatRoot, id: Uuid, cx: &mut Context<SplatRoot>) -> k
     } else {
         None
     };
-    let mut menu = kit::MenuButton::icon(
+    let mut menu = kit::MenuButton::more(
         gpui::ElementId::Name(format!("session-actions-{id}").into()),
-        kit::IconButton::new(
-            "session-actions-button",
-            icons::EXPAND,
-            "More actions for this session",
-        ),
+        "session-actions-button",
+        "this session",
     );
     if root
         .app
@@ -153,7 +150,7 @@ pub(super) fn render(
                 .opens_form()
                 .icon(icons::ADD)
                 .on_click(kit::clicked(cx, super::new_item))
-                .into_any_element(),
+                .into(),
         );
     }
     if !templates {
@@ -163,7 +160,7 @@ pub(super) fn render(
                 .on_click(kit::clicked(cx, |root| {
                     root.app.sessions.gv_show_templates();
                 }))
-                .into_any_element(),
+                .into(),
         );
     }
     if sessions.party_hidden {
@@ -174,11 +171,13 @@ pub(super) fn render(
                 .on_click(kit::clicked(cx, |root| {
                     root.app.sessions.party_bar = Some(true);
                 }))
-                .into_any_element(),
+                .into(),
         );
     }
     let record = if sessions.recording() || (browsing && id.is_some()) {
-        Some(session::record_control(root, window, cx))
+        Some(kit::title::Action::from(session::record_control(
+            root, window, cx,
+        )))
     } else {
         None
     };
@@ -193,13 +192,13 @@ pub(super) fn render(
         actions.push(
             planner::play_button(root, id, cx)
                 .when(compact, |button| button.compact())
-                .into_any_element(),
+                .into(),
         );
     }
     actions.extend(record);
     let editable = id.filter(|_| browsing);
     if let Some(id) = editable {
-        actions.push(action_menu(root, id, cx).into_any_element());
+        actions.push(action_menu(root, id, cx).into());
     }
 
     let title = if title_edit {
@@ -215,12 +214,6 @@ pub(super) fn render(
             .with_tooltip(words)
             .into_any_element()
     };
-    let actions = kit::wrapping_row()
-        .max_w(width)
-        .flex_none()
-        .justify_end()
-        .gap(if compact { XS } else { S })
-        .children(actions);
     let heading = kit::h_flex()
         .min_h(Density::Glance.control())
         .min_w_0()
@@ -237,25 +230,12 @@ pub(super) fn render(
                 .blocked(locked.then_some(super::SWITCH_BLOCKED))
                 .on_click(kit::clicked(cx, |root| root.app.sessions.gv_edit_details()))
         }))
-        .children(new);
-    let row = kit::wrapping_row()
-        .min_h(Density::Scan.control())
-        .gap_x(S)
-        .child(
-            heading
-                .when(split, |line| line.w_full())
-                .when(title_edit, |line| {
-                    line.flex_1()
-                        .min_w(crate::gui::theme::PANEL_MIN_WIDTH.min(width))
-                })
-                .max_w(width),
-        )
-        .child(actions);
-    kit::v_flex()
-        .w_full()
-        .flex_none()
-        .child(row)
-        .child(kit::rule().mt(LINE_GAP))
-        .child(kit::gap(L))
-        .into_any_element()
+        .children(new)
+        .when(split, |line| line.w_full())
+        .when(title_edit, |line| {
+            line.flex_1()
+                .min_w(crate::gui::theme::PANEL_MIN_WIDTH.min(width))
+        })
+        .max_w(width);
+    kit::title::page_header_for(heading, actions).into_any_element()
 }

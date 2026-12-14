@@ -150,7 +150,7 @@ pub use note_editor::{
     NoteHandle, NoteKey, NoteLink, NoteLinks, NoteRead,
 };
 pub use outcome::{Message, Tone};
-pub use panes::{Columns, Pane};
+pub use panes::{FormLayout, ListDetail, ListSize, Pane};
 pub use picker::{Answer, Pick, Picker, PickerRow, PickerSource};
 pub use portrait::portrait;
 pub use quiet_section::QuietSection;

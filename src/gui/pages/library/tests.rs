@@ -217,6 +217,7 @@ fn library_form_layout() {
                     "the way out sits below the fields",
                 );
                 assert!(close.top() > name.bottom());
+                let visible = shell.visible_words().count();
                 if packages {
                     let clear = shell
                         .expect_bounds("id:library-package-clear", "the new package has a name");
@@ -227,8 +228,21 @@ fn library_form_layout() {
                             && clear.bottom() > create.top()
                             && folder.bottom() < create.top()
                     );
+                    shell.press("enter");
+                    loaded(shell);
+                    let size = shell.size();
+                    shell.capture(&format!(
+                        "library-package-form__first-entry__{}x{}",
+                        f32::from(size.width),
+                        f32::from(size.height)
+                    ));
+                    shell.expect_unclipped("id:library-new-name");
+                    assert!(shell.shows_text("No entries in Grey hills yet"));
+                    shell.expect_no_target(
+                        "id:library-empty-new",
+                        "the open form already creates the first package entry",
+                    );
                 }
-                let visible = shell.visible_words().count();
                 (name.size.width, visible)
             },
         );
@@ -252,6 +266,29 @@ fn library_draft_in_empty_scope() {
         |shell| {
             shell.click_through(&["id:active-campaign", "Hollow Keep"]);
             library(shell);
+            scope(shell, "Campaign only");
+            let size = shell.size();
+            shell.capture(&format!(
+                "library-draft-empty-scope__before-edit__{}x{}",
+                f32::from(size.width),
+                f32::from(size.height)
+            ));
+            let title = shell
+                .text_bounds(|words| words == "No entries of your own yet")
+                .expect("the empty scope names what is missing");
+            let link = shell.expect_unclipped("entry you can use");
+            let new = shell.expect_unclipped("id:library-empty-scope-new");
+            assert_eq!(title.left(), new.left());
+            assert_eq!(
+                new.top() - link.bottom(),
+                crate::gui::theme::S + crate::gui::theme::XS,
+                "the empty scope leaves the kit's action gap after its link"
+            );
+            shell.click("entry you can use");
+            assert_eq!(
+                shell.read_app(|app| app.library.scope()),
+                crate::library::Scope::Uses
+            );
             scope(shell, "Ashen Marches");
             shell.click("Ash Exposure · Rule");
             reader_action(shell, "Source");

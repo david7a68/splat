@@ -122,13 +122,9 @@ pub(crate) fn render(
     let more = part(id, "more");
     let menu_focus = kit::focus::own_handle(&more, window, cx);
     root.pages.timeline.menu_focus = Some(menu_focus.clone());
-    let mut menu = kit::MenuButton::new(
+    let mut menu = kit::MenuButton::icon(
         part(id, "menu"),
-        kit::Button::quiet(more, "")
-            .icon(icons::EXPAND)
-            .name(format!("More actions for {title}"))
-            .track(&menu_focus)
-            .density(Density::Read),
+        kit::IconButton::more(more, &title).track(&menu_focus),
     );
     menu = menu.item(copy);
     if crate::timeline::checks::shown(event) && !root.pages.timeline.checks_visible.get() {

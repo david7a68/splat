@@ -38,13 +38,9 @@ pub(super) fn pane(
         // A form has no reader: the page's results sit in the pane's message footer.
         let lines = root.app.library.form_footer(&root.app.campaigns);
         let scope = footer::reader_scope();
-        let mut pane = kit::Pane::new("library-form")
-            .flush()
-            .scope(&scope)
-            .child(body);
-        for line in footer::render(&scope, lines, cx) {
-            pane = pane.footer(line);
-        }
+        let pane = kit::Pane::form("library-form", &scope)
+            .child(body)
+            .messages(footer::render(&scope, lines, cx));
         return div()
             .size_full()
             .max_w(measure())
@@ -108,19 +104,15 @@ fn empty_reader(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement
     };
     let lines = root.app.library.empty_reader_footer(&root.app.campaigns);
     let scope = footer::reader_scope();
-    let mut pane = kit::Pane::new("library-empty-reader")
-        .flush()
-        .scope(&scope)
+    kit::Pane::form("library-empty-reader", &scope)
         .child(kit::empty_state(
             icons::LIBRARY,
             "No entry open",
             body,
             None::<AnyElement>,
-        ));
-    for line in footer::render(&scope, lines, cx) {
-        pane = pane.footer(line);
-    }
-    pane.into_any_element()
+        ))
+        .messages(footer::render(&scope, lines, cx))
+        .into_any_element()
 }
 
 fn more_id(owner: &ToolbarOwner) -> ElementId {
@@ -359,11 +351,7 @@ fn toolbar(
     let width = window.use_keyed_state("library-toolbar-width", cx, |_, _| px(0.));
     let mut room = *width.read(cx);
     let owner = root.app.library.toolbar_owner().expect("an open note");
-    let more = kit::Button::quiet("library-more", "")
-        .icon(icons::EXPAND)
-        .name("More actions for this entry")
-        .density(Density::Read);
-    let reserve = more.width(window) + S;
+    let reserve = kit::IconButton::SIZE + S;
     let mut items = Vec::new();
     let pin = view.entry().and_then(|entry| {
         crate::gui::pages::screen::placement::pin_controls(root, entry.id, "library-pin", cx)
@@ -479,7 +467,7 @@ fn toolbar(
     }
     if !items.is_empty() {
         let menu = items.into_iter().fold(
-            kit::MenuButton::new(more_id(&owner), more),
+            kit::MenuButton::more(more_id(&owner), "library-more", "this entry"),
             kit::MenuButton::item,
         );
         line = line.child(div().flex_1().min_w_0().flex().justify_end().child(menu));
@@ -856,11 +844,10 @@ fn entry(
         }
         line
     });
-    let mut pane = kit::Pane::new(ElementId::Name(
-        format!("library-reader-{:?}-{}", view.key.0, view.key.1).into(),
-    ))
-    .flush()
-    .scope(&footer::reader_scope())
+    let mut pane = kit::Pane::form(
+        ElementId::Name(format!("library-reader-{:?}-{}", view.key.0, view.key.1).into()),
+        &footer::reader_scope(),
+    )
     .header(head)
     .children(choices)
     // The footer can restore a removed entry. Pressing Undo must not first pick
@@ -880,10 +867,9 @@ fn entry(
     } else {
         pane.scroll(&root.pages.library.reader_scroll)
     };
-    pane = pane.find_in_header(&root.pages.library.find);
-    for line in footer {
-        pane = pane.footer(line);
-    }
+    pane = pane
+        .find_in_header(&root.pages.library.find)
+        .messages(footer);
     // The mode row heads the whole entry: Ctrl+Tab from the editor or the prose steps it.
     // Keep the scroll bar next to the last column, unless a wide table needs the room.
     kit::tabs::scope(div(), "library-mode")

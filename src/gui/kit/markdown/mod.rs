@@ -3407,7 +3407,7 @@ impl Draw {
             parse::Embedded::Fault(words) => {
                 return super::Message::new(super::Tone::Warning, words.clone())
                     .small()
-                    .when_some(edit, |message, edit| message.action(edit.line_start()))
+                    .when_some(edit, |message, edit| message.action(edit))
                     .into_any_element();
             }
             parse::Embedded::Note {

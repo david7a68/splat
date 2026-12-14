@@ -138,7 +138,6 @@ pub(super) fn pane(
         .then_some("Confirm or cancel the count first.");
     let action = if adding {
         Button::quiet("inventory-back", "Inventory")
-            .flush_start()
             .name("Back to inventory")
             .icon(icons::HISTORY_BACK)
             .on_click(cx.listener(|root, _, window, cx| {
@@ -280,7 +279,7 @@ pub(super) fn pane(
     };
     let mut header = kit::wrapping_row()
         .gap(S)
-        .child(div().w(px(120.0)).flex_none().child(action));
+        .child(kit::button::flush_line([action]).w(px(120.0)).flex_none());
     if wide || search.is_none() {
         header = header.child(div().w(px(180.0)).flex_none().child(heading));
     }
@@ -787,12 +786,7 @@ fn confirm_count(
         } else {
             format!("{} in {place} · {} → {target}", item.name, item.quantity)
         }))
-        .child(
-            kit::h_flex()
-                .gap(if target == 0 { L } else { S })
-                .child(cancel)
-                .child(action),
-        );
+        .child(kit::button::inline_form_actions(cancel, action));
     kit::v_flex()
         .child(kit::rule())
         .when(target == 0, |column| column.child(kit::help(WARNING)))
@@ -995,7 +989,7 @@ fn question(
             .on_click(send),
         )
     } else {
-        dialog.destructive(
+        dialog.action(
             Button::destructive(
                 "inventory-send",
                 if change.limit() == 1 || rejected.is_some() {

@@ -659,9 +659,7 @@ pub(in crate::gui::kit::note_editor) fn spell_result(
         let scope = kit::UndoScope::new(id.clone());
         let label = UndoStep::of(Verb::Add, format!("“{word}”")).label();
         let button = kit::undo_key::look(
-            kit::Button::quiet(("undo-word", owner), label)
-                .density(Density::Read)
-                .line_start(),
+            kit::Button::quiet(("undo-word", owner), label).density(Density::Read),
         );
         column = column.child(
             kit::Message::new(

@@ -96,15 +96,15 @@ pub(super) fn render(
     );
     let body = render_reader(root, Host::World, (item, at), index, campaign, window, cx);
     let find = root.pages.world.jump.find.clone();
-    let mut pane = kit::Pane::new(("world-reader", item.entry.id.as_u128() as u64))
-        .flush()
-        .scope(&super::detail_scope())
-        .scroll(&scroll)
-        .find(&find, "Find in note");
-    for line in footer {
-        pane = pane.footer(line);
-    }
-    pane.child(body).into_any_element()
+    kit::Pane::form(
+        ("world-reader", item.entry.id.as_u128() as u64),
+        &super::detail_scope(),
+    )
+    .scroll(&scroll)
+    .find(&find, "Find in note")
+    .messages(footer)
+    .child(body)
+    .into_any_element()
 }
 
 /// Whose note reader a view draws (one `world::Reader` each): the World page's, or
@@ -248,7 +248,7 @@ impl Jump {
     pub(crate) fn footer_room(&mut self, width: gpui::Pixels) -> kit::messages::Room<'_> {
         self.undo_widths.frame();
         kit::messages::Room {
-            width,
+            width: kit::panes::footer_width(width),
             widths: &mut self.undo_widths,
         }
     }
@@ -431,14 +431,14 @@ pub(crate) fn link_choices(
     }
     Some(
         column
-            .child(
-                kit::Button::quiet(host.id("world-many-cancel"), "Cancel")
-                    .density(theme::Density::Read)
-                    .flush_start()
-                    .on_click(kit::clicked(cx, move |root| {
-                        host.reader(root).drop_choice()
-                    })),
+            .child(kit::button::flush_line([kit::Button::quiet(
+                host.id("world-many-cancel"),
+                "Cancel",
             )
+            .density(theme::Density::Read)
+            .on_click(kit::clicked(cx, move |root| {
+                host.reader(root).drop_choice()
+            }))]))
             .into_any_element(),
     )
 }
@@ -1061,7 +1061,6 @@ fn log_field(
             .on_click(kit::clicked(cx, move |root| {
                 host.reader(root).discard_log(campaign_id, id, "");
             }))
-            .into_any_element()
     } else {
         let expected = view.words.clone();
         kit::Button::quiet(host.id("world-log-discard"), "Discard")
@@ -1070,7 +1069,6 @@ fn log_field(
             .on_click(kit::clicked(cx, move |root| {
                 host.reader(root).discard_log(campaign_id, id, &expected)
             }))
-            .into_any_element()
     };
     let empty = view.words.trim().is_empty();
     let field = kit::TextField::new(host.id(("world-log", id.as_u128() as u64)), view.words)
@@ -1120,7 +1118,7 @@ fn log_field(
             )
             // Keep both choices together when Lookup is narrow. Opening a Log
             // line must bring the choices into view along with its field.
-            .child(kit::button::form_actions(cancel, add).flex_none())
+            .child(kit::button::inline_form_actions(cancel, add))
             .relative()
             .children(
                 (view.focus || view.select).then(|| kit::reveal::reveal(kit::reveal::Align::Least)),
@@ -1711,11 +1709,11 @@ fn picker(
         .child(part);
     if key == "part_of" {
         for (at, name) in removes.into_iter().enumerate() {
-            column = column.child(
-                kit::Button::quiet(host.id(("world-pick-remove", at)), name)
-                    .line_start()
-                    .on_click(pick(cx, PickAct::Remove(at))),
-            );
+            column = column.child(kit::button::line([kit::Button::quiet(
+                host.id(("world-pick-remove", at)),
+                name,
+            )
+            .on_click(pick(cx, PickAct::Remove(at)))]));
         }
         column = column.child(kit::button::line(vec![
             kit::Button::quiet(host.id("world-pick-cancel"), "Cancel")
@@ -1868,23 +1866,19 @@ fn status_field(
     let cancel = if unsaved {
         let expected = words.clone();
         kit::Button::quiet(host.id("world-status-discard"), "Discard")
-            .line_start()
             .reserve_label("Discard")
             .name("Discard status")
             .on_click(on_item(cx, host, id, move |reader, _, _, campaign| {
                 reader.discard_status(campaign.id, id, &expected);
                 None
             }))
-            .into_any_element()
     } else {
         kit::Button::quiet(host.id("world-status-cancel"), "Cancel")
-            .line_start()
             .reserve_label("Discard")
             .name("Cancel status")
             .on_click(kit::clicked(cx, move |root| {
                 host.reader(root).close_status(id)
             }))
-            .into_any_element()
     };
     let label = crate::world::status_label(item);
     let field = kit::TextField::new(host.id(("world-status", id.as_u128() as u64)), words)
@@ -2071,7 +2065,6 @@ fn join_form(
     form = form.child(kit::button::form_actions(
         kit::Button::quiet(host.id("world-join-cancel"), "Cancel")
             .density(theme::Density::Read)
-            .line_start()
             .on_click(join(cx, JoinAct::Cancel)),
         kit::Button::secondary(host.id("world-join-add"), "Add to fight")
             .density(theme::Density::Read)
@@ -2542,15 +2535,15 @@ fn note_questions(
         ));
     }
     if questions.len() > 8 || page.answer().is_some() {
-        section = section.child(
-            kit::Button::quiet("world-see-questions", "All questions")
-                .line_start()
-                .on_click(kit::clicked(cx, |root| {
-                    root.app
-                        .world_page
-                        .press_check_row(crate::world::page::View::Questions)
-                })),
-        );
+        section = section.child(kit::button::line([kit::Button::quiet(
+            "world-see-questions",
+            "All questions",
+        )
+        .on_click(kit::clicked(cx, |root| {
+            root.app
+                .world_page
+                .press_check_row(crate::world::page::View::Questions)
+        }))]));
     }
     Some(section)
 }

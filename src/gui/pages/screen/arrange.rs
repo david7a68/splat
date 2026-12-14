@@ -457,13 +457,10 @@ pub(super) fn band(
     let name = shown.label();
     let last = shown.grids.len() == 1;
     let rename_grid = grid.clone();
-    let more = kit::MenuButton::icon(
+    let more = kit::MenuButton::more(
         "screen-grid-more",
-        kit::IconButton::new(
-            "screen-grid-more-button",
-            icons::EXPAND,
-            format!("More actions for grid “{name}”"),
-        ),
+        "screen-grid-more-button",
+        &format!("grid “{name}”"),
     )
     .undo_in(super::page_scope())
     .item(
@@ -534,7 +531,7 @@ pub(super) fn band(
     let fixed = add_grid.width(window)
         + add_width
         + done.width(window)
-        + Density::Read.control() * 3.0
+        + kit::IconButton::SIZE * 3.0
         + well
         + kit::measure::width(window, Type::Small, "Row height")
         + kit::measure::width(window, Type::Small, "px")
@@ -542,7 +539,7 @@ pub(super) fn band(
         + XS * 3.0;
     let split = grid_width < fixed + theme::MIN_TARGET * 4.0;
     let name_room = if split {
-        grid_width - add_grid.width(window) - theme::MIN_TARGET - S * 2.0
+        grid_width - add_grid.width(window) - kit::IconButton::SIZE - S * 2.0
     } else {
         grid_width - fixed
     };
@@ -999,9 +996,8 @@ pub(super) fn tile_actions(
         let entity = cx.entity().downgrade();
         let swap = kit::MenuButton::icon(
             ElementId::Name(format!("swap-{name}").into()),
-            kit::IconButton::new(
+            kit::IconButton::overflow(
                 ElementId::Name(format!("swap-button-{name}").into()),
-                icons::EXPAND,
                 format!("Tile actions for “{title}”"),
             ),
         )

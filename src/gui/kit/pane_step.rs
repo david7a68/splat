@@ -1,7 +1,7 @@
 //! F6 and Shift+F6: the keyboard to the next or the previous pane, on every page.
 //!
 //! **The panes are the ones the frame drew.** Every `kit::Pane`, every column of a split part
-//! (`kit::Columns` and `kit::EdgeColumn` mark theirs through [`column`]), and every focus
+//! (`kit::ListDetail` and `kit::EdgeColumn` mark theirs through [`column`]), and every focus
 //! surface of an [`UndoScope`](super::UndoScope) (a side panel, a tile, a form, the run strip):
 //! a surface is a pane by its scope's name, the others by their own ([`stop`]). The keyboard is in
 //! the innermost pane on its key-context path.
@@ -99,7 +99,7 @@ pub fn stop<E: InteractiveElement + ParentElement + Styled>(
     element.key_context(context).relative().child(region(name))
 }
 
-/// A column of a split part (`kit::Columns`, `kit::EdgeColumn`), holding `content`: a pane named
+/// A column of a split part (`kit::ListDetail`, `kit::EdgeColumn`), holding `content`: a pane named
 /// `name`. Every part that splits a page into columns marks each column's content with this.
 pub fn column(name: impl Into<SharedString>, content: impl IntoElement) -> AnyElement {
     stop(name, div().size_full())

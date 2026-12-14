@@ -169,10 +169,7 @@ fn connect(id: &'static str, cx: &Context<SplatRoot>) -> Link {
 }
 
 /// The same read, lock and reason in the header, in an empty party and in review.
-fn refresh_party(header: &PartyHeader, cx: &mut Context<SplatRoot>) -> AnyElement {
-    if header.connect {
-        return connect("party-connect-to-refresh", cx).into_any_element();
-    }
+fn refresh_party(header: &PartyHeader, cx: &mut Context<SplatRoot>) -> Button {
     Button::quiet("party-refresh", "Refresh party")
         .icon(icons::REFRESH)
         .blocked(header.refresh_reason.clone())
@@ -181,7 +178,6 @@ fn refresh_party(header: &PartyHeader, cx: &mut Context<SplatRoot>) -> AnyElemen
                 root.app.party.reader.refresh_by_hand(session, &root.ctx);
             }
         }))
-        .into_any_element()
 }
 
 /// The page.
@@ -220,8 +216,7 @@ pub(crate) fn render(
         header.icon,
         header.context.clone(),
         color,
-    ))
-    .into_any_element();
+    ));
     let empty = !root.app.party.has_members()
         && !root.app.party.reader.inventory.open()
         && root.app.party.by_hand.form.is_none();
@@ -245,22 +240,24 @@ pub(crate) fn render(
                     party.request_combat_sync(!live);
                 }
             }))
-            .into_any_element(),
+            .into(),
         );
     }
     if !reviewing && !empty {
-        if header.refresh || header.connect {
-            actions.push(refresh_party(&header, cx));
+        if header.connect {
+            actions.push(connect("party-connect-to-refresh", cx).into());
+        } else if header.refresh {
+            actions.push(refresh_party(&header, cx).into());
         }
         if root.app.party.has_members() {
             actions.push(
                 new_character("party-add", false, cx)
                     .icon(icons::ADD)
-                    .into_any_element(),
+                    .into(),
             );
         }
     }
-    actions.push(div().flex_1().min_w_0().child(context).into_any_element());
+    actions.push(context.into());
     let page = kit::v_flex()
         .size_full()
         .child(kit::page_header("Party", None, actions));
@@ -310,13 +307,10 @@ pub(crate) fn render(
             icons::ERROR,
             "Could not read the party",
             format!("{error} {retry}"),
-            Some(
-                kit::wrapping_row()
-                    .gap(crate::gui::theme::L)
-                    .child(refresh_party(&header, cx))
-                    .child(new_character("party-retry-add", false, cx))
-                    .into_any_element(),
-            ),
+            Some(kit::empty::steps([
+                refresh_party(&header, cx),
+                new_character("party-retry-add", false, cx),
+            ])),
         )
         .into_any_element()
     } else {
@@ -335,28 +329,30 @@ pub(crate) fn render(
         }
         message.into_any_element()
     });
+    // Keep the page's results in one bounded area. The Undo on a discarded
+    // draft still belongs to the draft's own form.
+    let mut results: Vec<_> = faults.collect();
+    if !reviewing && root.app.party.needs_sheet_review() {
+        results.push(
+            kit::button::flush_line([Button::quiet(
+                "party-review",
+                splat_party::combat_sync::UNSENT_SHEET_CHANGES,
+            )
+            .icon(icons::DRAFT)
+            .on_click(kit::clicked(cx, review_changes))])
+            .into_any_element(),
+        );
+    }
+    results.extend(inventory::footer(root, cx));
+    results.extend(by_hand::discarded(root, cx));
+    results.extend(footer);
     page.child(
         scope
             .column()
             .flex_1()
             .min_h_0()
             .child(div().flex_1().min_h_0().child(body))
-            .children(faults.collect::<Vec<_>>())
-            .children(
-                (!reviewing && root.app.party.needs_sheet_review()).then(|| {
-                    kit::h_flex().child(
-                        Button::quiet(
-                            "party-review",
-                            splat_party::combat_sync::UNSENT_SHEET_CHANGES,
-                        )
-                        .icon(icons::DRAFT)
-                        .on_click(kit::clicked(cx, review_changes)),
-                    )
-                }),
-            )
-            .children(inventory::footer(root, cx))
-            .children(by_hand::discarded(root, cx))
-            .children(footer),
+            .children(kit::panes::message_footer("party-page", results)),
     )
     .children(root.app.party.stopping.as_ref().map(|pending| {
         sync_editor::stop_dialog(
@@ -374,26 +370,24 @@ const ROSTER: std::ops::Range<gpui::Pixels> = px(384.0)..px(694.0);
 
 struct Widths {
     room: gpui::Pixels,
-    limit: gpui::Pixels,
-    list_width: gpui::Pixels,
-    drawn: gpui::Pixels,
+    roster: kit::ListSize,
+    list_room: gpui::Pixels,
     sheet_room: gpui::Pixels,
 }
 
 impl Widths {
     fn new(room: gpui::Pixels, cx: &gpui::App) -> Self {
         // The roster takes about half the page unless the DM has dragged its edge.
-        let limit = (room - crate::gui::theme::M - FORM_LEAST).clamp(ROSTER.start, ROSTER.end);
+        let limit =
+            (room - kit::ListDetail::DETAIL_GUTTER - FORM_LEAST).clamp(ROSTER.start, ROSTER.end);
         let list_width = (room * 0.4 + px(96.0)).clamp(ROSTER.start, limit);
-        let drawn = kit::edge::column_width(kit::edge::MEMBERS.key(), cx)
-            .map_or(list_width, px)
-            .clamp(ROSTER.start, limit);
+        let roster = kit::ListSize::new(kit::edge::MEMBERS, list_width, ROSTER.start..limit);
+        let drawn = roster.width(cx);
         Self {
             room,
-            limit,
-            list_width,
-            drawn,
-            sheet_room: room - drawn - crate::gui::theme::M,
+            roster,
+            list_room: drawn - kit::ListDetail::LIST_GUTTER,
+            sheet_room: room - drawn - kit::ListDetail::DETAIL_GUTTER,
         }
     }
 
@@ -437,28 +431,30 @@ fn body(
         if let Some(form) = by_hand::pane(root, cx) {
             return form;
         }
-        let mut actions = kit::wrapping_row()
-            .gap(crate::gui::theme::L)
-            .child(new_character("party-empty-add", true, cx));
-        let help = if !connected {
-            actions = actions.child(connect("party-connect", cx));
-            "Add a character by hand, or connect to D&D Beyond to read the party’s sheets."
+        let add = new_character("party-empty-add", true, cx);
+        let (help, actions) = if !connected {
+            (
+                "Add a character by hand, or connect to D&D Beyond to read the party’s sheets.",
+                kit::empty::steps([add]).child(connect("party-connect", cx)),
+            )
         } else if !linked {
-            actions = actions.child(
-                Link::new("party-link", "Open Link and folder")
-                    .hint("Open Campaign to link this party. Press Alt+Left to return.")
-                    .on_click(kit::clicked(cx, |root| {
-                        root.app.party_page.wants_link_page = true
-                    })),
-            );
-            "Add a character by hand, or link this campaign to D&D Beyond to read the party’s sheets."
+            let link = Link::new("party-link", "Open Link and folder")
+                .hint("Open Campaign to link this party. Press Alt+Left to return.")
+                .on_click(kit::clicked(cx, |root| {
+                    root.app.party_page.wants_link_page = true
+                }));
+            (
+                "Add a character by hand, or link this campaign to D&D Beyond to read the party’s sheets.",
+                kit::empty::steps([add]).child(link),
+            )
         } else {
             let header = PartyHeader::of(&root.app.party, connected, linked, false);
-            actions = actions.child(refresh_party(&header, cx)).child(
-                Button::secondary("party-empty-inventory", "Party inventory")
-                    .on_click(kit::clicked(cx, inventory::open)),
-            );
-            "Add a character by hand, or add one on D&D Beyond and choose Refresh party."
+            let inventory = Button::secondary("party-empty-inventory", "Party inventory")
+                .on_click(kit::clicked(cx, inventory::open));
+            (
+                "Add a character by hand, or add one on D&D Beyond and choose Refresh party.",
+                kit::empty::steps([add, refresh_party(&header, cx), inventory]),
+            )
         };
         return super::page_empty(
             crate::Page::Party,
@@ -498,7 +494,7 @@ fn body(
         return kit::v_flex()
             .size_full()
             .children(tonight)
-            .child(div().pb(crate::gui::theme::M).child(back))
+            .child(kit::button::flush_line([back]).pb(crate::gui::theme::M))
             .child(div().flex_1().min_h_0().child(pane))
             .into_any_element();
     }
@@ -512,7 +508,7 @@ fn body(
             .child(div().flex_1().min_h_0().child(list))
             .into_any_element();
     }
-    let list = list::list(root, widths.drawn, window, cx);
+    let list = list::list(root, widths.list_room, window, cx);
     let sheet = if inventory_open {
         if widths.beside_inventory() && root.app.party.selected_sheet().is_some() {
             use crate::gui::theme::{L, LIST_MEASURE};
@@ -543,12 +539,7 @@ fn body(
     kit::v_flex()
         .size_full()
         .children(tonight)
-        .child(
-            kit::Columns::new("party-columns")
-                .column(widths.list_width, ROSTER.start..widths.limit, list)
-                .saved(kit::edge::MEMBERS)
-                .rest(div().size_full().pl(crate::gui::theme::M).child(sheet)),
-        )
+        .child(kit::ListDetail::new("party-columns", widths.roster, list).detail(sheet))
         .into_any_element()
 }
 

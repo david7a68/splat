@@ -33,18 +33,18 @@ pub(super) fn pane(
             .child(kit::text(Type::Heading, colors().text, sheet.name.clone()))
             .children(sheet.values.into_iter().map(kit::body_text))
             .child(kit::help(sheet.advice));
-        let mut actions = kit::wrapping_row().gap(S);
+        let mut actions = Vec::new();
         // Refresh and Start apply to the whole party, so offer each only once.
         match sheet.step {
             SheetStep::Link => {
-                actions = actions.child(
+                actions.push(
                     kit::Button::secondary(id("link"), "Open Link and folder").on_click(
                         kit::clicked(cx, |root| root.app.party_page.wants_link_page = true),
                     ),
                 );
             }
             SheetStep::Start if std::mem::take(&mut start) => {
-                actions = actions.child(
+                actions.push(
                     kit::Button::secondary(id("start"), "Turn on Combat sync").on_click(
                         kit::clicked(cx, move |root| {
                             if root.app.party.can_open(owner) {
@@ -55,12 +55,12 @@ pub(super) fn pane(
                 );
             }
             SheetStep::Refresh if std::mem::take(&mut refresh) => {
-                actions = actions.child(super::refresh_party(header, cx));
+                actions.push(super::refresh_party(header, cx));
             }
             _ => {}
         }
         if can_open {
-            actions = actions.child(
+            actions.push(
                 kit::Button::secondary(id("open"), "Open Sync")
                     .name(format!("Open Sync for {}", sheet.name))
                     .on_click(cx.listener(move |root, _, _, cx| {
@@ -79,7 +79,7 @@ pub(super) fn pane(
                     .actions_under()
                     .action(kit::Button::secondary(id("keep"), "Keep the changes")
                         .on_click(kit::clicked(cx, |root| root.pages.party.review = Review::Open)))
-                    .destructive(kit::Button::destructive(id("confirm"), "Discard changes")
+                    .action(kit::Button::destructive(id("confirm"), "Discard changes")
                         .on_click(kit::clicked(cx, move |root| {
                             if root.pages.party.review == Review::Discard(owner) {
                                 root.app.party.discard_edits(owner);
@@ -87,7 +87,7 @@ pub(super) fn pane(
                             }
                         }))));
             } else {
-                actions = actions.child(
+                actions.push(
                     kit::Button::secondary(id("discard"), "Discard…")
                         .name(format!("Discard changes to {}", sheet.name))
                         .on_click(kit::clicked(cx, move |root| {
@@ -96,27 +96,26 @@ pub(super) fn pane(
                 );
             }
         }
-        changes = changes.child(row.child(actions));
+        changes = changes.child(row.child(kit::button::line(actions)));
     }
     kit::v_flex()
         .size_full()
         .child(
-            kit::wrapping_row()
-                .gap(S)
-                .child(
-                    kit::Button::quiet("party-review-back", "Party")
-                        .name("Back to the party")
-                        .icon(super::icons::HISTORY_BACK)
-                        .on_click(kit::clicked(cx, |root| {
-                            root.pages.party.review = Review::Closed
-                        })),
-                )
-                .children(refresh.then(|| super::refresh_party(header, cx)))
-                .children(
-                    header
-                        .connect
-                        .then(|| super::connect("party-review-connect", cx)),
-                ),
+            kit::button::inset_toolbar(
+                kit::Button::quiet("party-review-back", "Party")
+                    .name("Back to the party")
+                    .icon(super::icons::HISTORY_BACK)
+                    .on_click(kit::clicked(cx, |root| {
+                        root.pages.party.review = Review::Closed
+                    })),
+            )
+            .flex_wrap()
+            .children(refresh.then(|| super::refresh_party(header, cx)))
+            .children(
+                header
+                    .connect
+                    .then(|| super::connect("party-review-connect", cx)),
+            ),
         )
         .child(kit::text(
             Type::Section,

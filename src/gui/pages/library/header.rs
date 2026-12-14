@@ -37,7 +37,7 @@ pub(super) fn render(
                 .icon(icons::ADD)
                 .blocked(blocked)
                 .on_click(kit::clicked(cx, super::new_item))
-                .into_any_element(),
+                .into(),
         );
     }
     let reload = kit::title::Reload::new(
@@ -56,7 +56,7 @@ pub(super) fn render(
             .on_click(kit::clicked(cx, |root| {
                 root.app.library.toggle_package_form();
             }))
-            .into_any_element(),
+            .into(),
     );
     if defer_new {
         actions.rotate_left(1);
@@ -144,7 +144,7 @@ pub(super) fn render(
                 ),
                 menu,
             )
-            .into_any_element(),
+            .into(),
         );
     }
     let mut column = kit::title::with_reload(
@@ -165,9 +165,8 @@ pub(super) fn render(
                     "Open a campaign to make NPC notes or use entries in a fight."
                 }))
                 .child(
-                    kit::Button::quiet("library-no-campaign", action)
+                    kit::button::line([kit::Button::quiet("library-no-campaign", action)
                         .density(Density::Read)
-                        .line_start()
                         .on_click(cx.listener(|root, _, window, cx| {
                             if root.app.campaigns.all().is_empty() {
                                 root.app.library.ask_for_settings();
@@ -175,7 +174,7 @@ pub(super) fn render(
                             } else {
                                 kit::menu::open_popup("active-campaign", window, cx);
                             }
-                        })),
+                        }))]),
                 ),
         );
     }

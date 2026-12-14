@@ -114,12 +114,10 @@ fn row(
         markers,
     } = row;
     let key = path.display().to_string();
-    let mut menu = kit::MenuButton::new(
+    let mut menu = kit::MenuButton::more(
         id(format!("recording-menu-{key}")),
-        kit::Button::quiet(id(format!("recording-menu-button-{key}")), "")
-            .icon(icons::EXPAND)
-            .name(format!("More actions for {title}"))
-            .density(Density::Read),
+        id(format!("recording-menu-button-{key}")),
+        &title,
     );
     if delete_blocked.is_none() {
         let audio = path.clone();
@@ -174,11 +172,11 @@ fn row(
                 kit::secondary_text("Cancelling. This ends after the current step.")
                     .into_any_element()
             } else {
-                kit::Button::quiet(id(format!("recording-cancel-{key}")), "Cancel")
+                let cancel = kit::Button::quiet(id(format!("recording-cancel-{key}")), "Cancel")
                     .name("Cancel processing")
                     .density(Density::Read)
-                    .on_click(on(cx, path.clone(), RecordingAct::Cancel))
-                    .into_any_element()
+                    .on_click(on(cx, path.clone(), RecordingAct::Cancel));
+                kit::button::flush_line([cancel]).into_any_element()
             });
         }
         RecordingState::Finished(status) => {
@@ -282,7 +280,7 @@ fn row(
                             .density(Density::Read)
                             .on_click(on(cx, path.clone(), RecordingAct::AgainNotNow)),
                     )
-                    .destructive(
+                    .action(
                         kit::Button::destructive(
                             id(format!("recording-replace-{key}")),
                             "Replace the results",
@@ -482,10 +480,9 @@ fn reading(
         }
     });
     let owner = id(format!("reading-{name}-{made}-{part}"));
-    let head = kit::wrapping_row()
-        .gap(S)
+    let head = kit::button::inset_toolbar(back)
+        .flex_wrap()
         .max_w(READER_MEASURE)
-        .child(back)
         .child(kit::secondary_text(name).min_w_0().flex_grow(1.0))
         .children(notes);
     let chosen = views
@@ -708,7 +705,7 @@ pub(super) fn delete_dialog(
             format!("Delete the recording of “{title}”?"),
         )
         .child(kit::body_text(words))
-        .destructive(
+        .action(
             kit::Button::destructive("delete-recording-confirm", confirm).on_click(kit::clicked(
                 cx,
                 |root| {

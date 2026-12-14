@@ -47,7 +47,7 @@ use gpui::{
 
 /// What a kind gives its tile.
 pub(super) struct View {
-    /// Its own actions at the title line's end: 24 px icon buttons or a short status.
+    /// Its own actions at the title line's end: icon buttons or a short status.
     pub actions: Vec<AnyElement>,
     /// A wrong reference beside a body that still shows (a section's heading gone, a quick
     /// action not in play, a pinned entry no package gives): what is wrong, by name. The title
@@ -584,20 +584,40 @@ impl InRow for kit::Button {
     }
 }
 
+impl InRow for kit::IconButton {
+    fn pressed(
+        self,
+        handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> Self {
+        self.on_click(handler)
+    }
+}
+
 /// The one way a control inside a row gets its press: it owns the press from mouse down. The
 /// down stops at the control, so the row never starts a press of its own under it; a release
 /// over the control runs `act` (and the click stops there too), and a release anywhere else
 /// runs neither the control's act nor the row's.
 fn own_press<C: InRow>(control: C, act: RowAct, cx: &mut Context<SplatRoot>) -> gpui::Div {
+    own_press_as(control, act, cx, std::convert::identity)
+}
+
+fn own_press_as<C: InRow, E: IntoElement>(
+    control: C,
+    act: RowAct,
+    cx: &mut Context<SplatRoot>,
+    draw: impl FnOnce(C) -> E,
+) -> gpui::Div {
     div()
         .flex()
         .min_w_0()
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(control.pressed(cx.listener(move |root, _, window, cx| {
-            cx.stop_propagation();
-            act(root, window, cx);
-            cx.notify();
-        })))
+        .child(draw(control.pressed(cx.listener(
+            move |root, _, window, cx| {
+                cx.stop_propagation();
+                act(root, window, cx);
+                cx.notify();
+            },
+        ))))
 }
 
 /// An empty target that keeps a declared part's focus handle in the row when the kind's
@@ -826,9 +846,9 @@ pub(super) fn render(
         }
     };
     let header_width = if has_strip {
-        tabs::preferred_width(tile.tabs(), window) + (Density::Read.control() + S) * 4.0
+        tabs::preferred_width(tile.tabs(), window) + (kit::IconButton::SIZE + S) * 4.0
     } else {
-        title_width + (Density::Read.control() + S) * 3.0
+        title_width + (kit::IconButton::SIZE + S) * 3.0
     };
     let (settings_button, settings_room) = active
         .as_ref()
@@ -836,16 +856,15 @@ pub(super) fn render(
             !arranging
                 && !root.app.screen.temporary()
                 && matches!(kind, Kind::Section(_))
-                && (!has_strip
-                    || title_room >= tabs::minimum_width() + Density::Read.control() * 4.)
+                && (!has_strip || title_room >= tabs::minimum_width() + kit::IconButton::SIZE * 4.)
         })
         .map_or((None, px(0.0)), |(tab, _)| {
             (
                 Some(super::settings::section_button(root, tab, cx)),
-                Density::Read.control() + S,
+                kit::IconButton::SIZE + S,
             )
         });
-    let compact = title_room < tabs::minimum_width() + (Density::Read.control() + S) * 5.0;
+    let compact = title_room < tabs::minimum_width() + (kit::IconButton::SIZE + S) * 5.0;
     let compact_entry =
         compact && has_strip && !arranging && matches!(active, Some((_, Kind::Entry(_))));
     let picker = (!arranging)
@@ -862,7 +881,7 @@ pub(super) fn render(
                 tile.tabs(),
                 selected.map(|tab| tab.id()),
                 (
-                    title_room - theme::MIN_TARGET - S - settings_room,
+                    title_room - kit::IconButton::SIZE - S - settings_room,
                     arranging,
                 ),
                 window,
@@ -891,7 +910,7 @@ pub(super) fn render(
             },
             actions: (title_room
                 - title_width
-                - (Density::Read.control() + S) * 2.
+                - (kit::IconButton::SIZE + S) * 2.
                 - settings_room
                 - S)
                 .max(px(0.0)),
@@ -917,7 +936,7 @@ pub(super) fn render(
             (key, tile),
             active.as_ref(),
             has_lookup,
-            title_room < (Density::Read.control() + XS) * 5.,
+            title_room < (kit::IconButton::SIZE + XS) * 5.,
             cx,
         );
         if let Body::Empty { action, .. } = &mut view.body {
@@ -982,7 +1001,7 @@ pub(super) fn render(
             let compact = match &active {
                 Some((_, Kind::QuickActions(_))) if !arranging && title_room < header_width => {
                     // The two tab controls keep their room even while quiet.
-                    let available = title_room - Density::Read.control() * controls.len() as f32;
+                    let available = title_room - kit::IconButton::SIZE * controls.len() as f32;
                     let short =
                         if kit::measure::width(window, Type::Label, "ACTIONS") + S <= available {
                             "Actions"
@@ -998,7 +1017,7 @@ pub(super) fn render(
                     } else {
                         format!("{count} actions")
                     };
-                    let controls = (Density::Read.control() + XS) * view.actions.len() as f32;
+                    let controls = (kit::IconButton::SIZE + XS) * view.actions.len() as f32;
                     let fits = kit::measure::width(window, Type::Label, &words.to_uppercase())
                         + controls
                         <= title_room;
@@ -1113,7 +1132,7 @@ pub(super) fn render(
         })
         .collect();
     let title_gap = if compact
-        || title_room < title_width + (Density::Read.control() + S) * 3.0 + settings_room
+        || title_room < title_width + (kit::IconButton::SIZE + S) * 3.0 + settings_room
     {
         px(0.0)
     } else {
@@ -1427,16 +1446,20 @@ pub(super) struct RowButton {
 /// tile (`Room::narrow`). Tab reaches it after the row, its press is its own (never the row's
 /// act), and a plain key runs it while the row or that button has the keyboard.
 pub(super) struct Aside {
-    /// Its words; empty for an icon alone (`icon`), whose name is then its words on hover.
-    pub label: &'static str,
-    pub icon: Option<&'static str>,
-    /// Its accessible name: the label with what it acts on (`Dismiss: Bell`).
-    pub name: String,
+    pub control: AsideControl,
     /// Its key, as GPUI names it (`delete`).
     pub key: Option<&'static str>,
     /// Why it cannot act now: it is drawn off, with the reason on hover.
     pub blocked: Option<String>,
     pub act: RowAct,
+}
+
+/// Opening the row menu is distinct from pressing a command such as Dismiss.
+/// In either case the row's shortcut can still invoke that command directly.
+pub(super) enum AsideControl {
+    Text { label: &'static str, name: String },
+    Icon { icon: &'static str, name: String },
+    More(String),
 }
 
 /// A row's menu (`kit::LayerMenu`): a right-click on the row opens it, and so do Shift+F10 and
@@ -1950,40 +1973,41 @@ fn row_element(
                 0 => format!("screen-row-aside-{item}"),
                 _ => format!("screen-row-aside-{item}-{at}"),
             };
-            let mut button = kit::Button::quiet(ElementId::Name(id.into()), aside.label)
-                .name(aside.name.clone())
-                .focus_handle(focus)
-                .blocked(aside.blocked)
-                .density(Density::Read);
-            if let Some(icon) = aside.icon {
-                button = button.icon(icon).hint(aside.name.clone());
-            }
+            let id = ElementId::Name(id.into());
             if let Some(key) = aside.key {
                 keyed.push((key, aside.act.clone()));
             }
-            if inside && parts.menu {
-                let menu = ElementId::Name(format!("screen-row-menu-{item}").into());
-                return own_press(
-                    button,
-                    std::rc::Rc::new(move |_, window, cx| {
-                        kit::menu::open_popup(menu.clone(), window, cx);
-                    }),
-                    cx,
-                );
+            let button = match aside.control {
+                AsideControl::More(subject) => {
+                    debug_assert!(parts.menu, "a menu button needs the row menu");
+                    let menu = ElementId::Name(format!("screen-row-menu-{item}").into());
+                    return own_press(
+                        kit::IconButton::more(id, &subject)
+                            .row_menu(&menu, window, cx)
+                            .track(focus)
+                            .blocked(aside.blocked),
+                        std::rc::Rc::new(move |_, window, cx| {
+                            kit::menu::open_popup(menu.clone(), window, cx);
+                        }),
+                        cx,
+                    );
+                }
+                AsideControl::Text { label, name } => kit::Button::quiet(id, label)
+                    .name(name.clone())
+                    .when(inside, |button| button.hint(name)),
+                AsideControl::Icon { icon, name } => kit::Button::quiet(id, "")
+                    .icon(icon)
+                    .name(name.clone())
+                    .hint(name),
             }
-            if inside {
-                button = button.hint(aside.name.clone());
+            .focus_handle(focus)
+            .blocked(aside.blocked)
+            .density(Density::Read);
+            if under && at == 0 {
+                own_press_as(button, aside.act, cx, kit::button::toolbar)
+            } else {
+                own_press(button, aside.act, cx)
             }
-            // Under the words, the first starts at their edge (`line_start`).
-            own_press(
-                if under && at == 0 {
-                    button.line_start()
-                } else {
-                    button
-                },
-                aside.act,
-                cx,
-            )
         })
         .collect();
     let keys = cx.listener(move |root, event: &gpui::KeyDownEvent, window, cx| {
@@ -2013,19 +2037,19 @@ fn row_element(
                 action = action.hint(hint);
             }
             if let Placement::Below(link) = button.place {
-                let action = if link.is_none() {
-                    action.line_start()
+                let actions = if let Some(link) = link {
+                    kit::h_flex()
+                        .child(link)
+                        .child(own_press(action, button.act, cx))
                 } else {
-                    action
-                };
-                let actions = kit::h_flex()
-                    .flex_none()
-                    .ml((action.hang() - XS).max(px(0.)))
-                    .gap(XS)
-                    .children(link)
-                    .child(own_press(action, button.act, cx))
-                    .children(buttons)
-                    .children(missing);
+                    // The row already supplies XS of the gutter.
+                    own_press_as(action, button.act, cx, kit::button::inset_toolbar).ml(-XS)
+                }
+                .flex_none()
+                .items_center()
+                .gap(XS)
+                .children(buttons)
+                .children(missing);
                 let row = row.child(
                     kit::v_flex()
                         .size_full()

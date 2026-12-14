@@ -58,10 +58,7 @@ fn pane(
     footer: Vec<AnyElement>,
     body: impl IntoElement,
 ) -> AnyElement {
-    let mut pane = kit::Pane::new(id).flush().scope(&super::detail_scope());
-    for line in footer {
-        pane = pane.footer(line);
-    }
+    let pane = kit::Pane::form(id, &super::detail_scope()).messages(footer);
     // A quiet action hangs its horizontal padding in this gutter. Keep the whole
     // target inside the scroll clip, including the leftmost button on a wrapped row.
     pane.child(div().w_full().pl(theme::S).child(body))
@@ -216,23 +213,19 @@ fn new_form(
     let cancel = if name.is_empty() && note_type.is_empty() {
         kit::Button::quiet("world-new-cancel", "Cancel")
             .density(theme::Density::Read)
-            .line_start()
             .on_click(kit::clicked(cx, move |root| {
                 root.app.world_page.new_action(id, NewAction::Leave)
             }))
-            .into_any_element()
     } else {
         let expected = (name.clone(), note_type.clone());
         kit::Button::quiet("world-new-discard", "Discard draft")
             .name("Discard new note")
             .density(theme::Density::Read)
-            .line_start()
             .on_click(kit::clicked(cx, move |root| {
                 root.app
                     .world_page
                     .new_action(id, NewAction::Discard(&expected.0, &expected.1));
             }))
-            .into_any_element()
     };
     let focus_name = root.app.world_page.take_focus_new_name();
     let name_field = kit::TextField::new(
@@ -584,44 +577,36 @@ fn checks(
                         root.app.world_page.answer_action(id, AnswerAction::Leave)
                     })),
                 )
-                .child(
-                    kit::wrapping_row()
-                        .gap(theme::S)
-                        .child(
-                            kit::Button::quiet(
-                                "world-answer-list",
-                                if page.answering_from_note() {
-                                    "Back to note"
-                                } else {
-                                    "All questions"
-                                },
-                            )
-                            .line_start()
+                .child({
+                    let back = kit::Button::quiet(
+                        "world-answer-list",
+                        if page.answering_from_note() {
+                            "Back to note"
+                        } else {
+                            "All questions"
+                        },
+                    )
+                    .on_click(kit::clicked(cx, move |root| {
+                        root.app.world_page.answer_action(id, AnswerAction::Leave)
+                    }));
+                    let discard = (!words.is_empty()).then(|| {
+                        kit::Button::quiet("world-answer-discard", "Discard")
+                            .name("Discard answer draft")
                             .on_click(kit::clicked(cx, move |root| {
-                                root.app.world_page.answer_action(id, AnswerAction::Leave)
-                            })),
-                        )
-                        .when(!words.is_empty(), |row| {
-                            row.child(
-                                kit::Button::quiet("world-answer-discard", "Discard")
-                                    .name("Discard answer draft")
-                                    .on_click(kit::clicked(cx, move |root| {
-                                        root.app
-                                            .world_page
-                                            .answer_action(id, AnswerAction::Discard(&expected));
-                                    })),
-                            )
-                        })
-                        .child(
-                            kit::Button::secondary("world-answer-save", "Save answer")
-                                .blocked(words.trim().is_empty().then_some("Type an answer first."))
-                                .on_click(act(cx, move |root, campaign, index, _, _| {
-                                    root.app
-                                        .world_page
-                                        .answer_action(id, AnswerAction::Save(index, campaign))
-                                })),
-                        ),
-                );
+                                root.app
+                                    .world_page
+                                    .answer_action(id, AnswerAction::Discard(&expected));
+                            }))
+                    });
+                    let save = kit::Button::secondary("world-answer-save", "Save answer")
+                        .blocked(words.trim().is_empty().then_some("Type an answer first."))
+                        .on_click(act(cx, move |root, campaign, index, _, _| {
+                            root.app
+                                .world_page
+                                .answer_action(id, AnswerAction::Save(index, campaign))
+                        }));
+                    kit::button::line(std::iter::once(back).chain(discard).chain([save]))
+                });
             return pane("world-answer", footer, column);
         }
         column = column
@@ -647,15 +632,15 @@ fn checks(
             column = column
                 .child(kit::secondary_text(format!("Unfinished answer · {owner}")))
                 .child(kit::body_text(question.to_owned()))
-                .child(
-                    kit::Button::quiet("world-answer-resume", "Resume answer")
-                        .line_start()
-                        .on_click(kit::clicked(cx, move |root| {
-                            if root.app.world_page.resume_answer(id) {
-                                root.pages.world.focus_answer = true;
-                            }
-                        })),
+                .child(kit::button::line([kit::Button::quiet(
+                    "world-answer-resume",
+                    "Resume answer",
                 )
+                .on_click(kit::clicked(cx, move |root| {
+                    if root.app.world_page.resume_answer(id) {
+                        root.pages.world.focus_answer = true;
+                    }
+                }))]))
                 .child(kit::rule().mb(theme::S));
         }
         if found.is_empty() {
@@ -1039,27 +1024,23 @@ fn repair(
     // Keep the problem beside Invalid. A line number returns to the actual error in source.
     controls = controls.children(footer);
     if let Some(number) = view.line {
-        controls = controls.child(
-            kit::h_flex().child(
-                kit::Button::quiet("world-repair-line", format!("Go to line {number}"))
-                    .line_start()
-                    .on_click(move |_, window, cx| {
-                        let words = handle.shown_words(cx);
-                        let offset = words
-                            .split_inclusive('\n')
-                            .take(number.saturating_sub(1))
-                            .map(str::len)
-                            .sum();
-                        handle.set_caret(offset, cx);
-                        handle.focus(window, cx);
-                    }),
+        controls = controls.child(kit::h_flex().child(kit::button::line([
+            kit::Button::quiet("world-repair-line", format!("Go to line {number}")).on_click(
+                move |_, window, cx| {
+                    let words = handle.shown_words(cx);
+                    let offset = words
+                        .split_inclusive('\n')
+                        .take(number.saturating_sub(1))
+                        .map(str::len)
+                        .sum();
+                    handle.set_caret(offset, cx);
+                    handle.focus(window, cx);
+                },
             ),
-        );
+        ])));
     }
-    kit::Pane::new("world-repair")
-        .flush()
+    kit::Pane::form("world-repair", &super::detail_scope())
         .fixed()
-        .scope(&super::detail_scope())
         .child(
             kit::v_flex()
                 .size_full()

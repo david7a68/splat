@@ -35,19 +35,18 @@ pub(super) fn render(
             }));
         return kit::v_flex()
             .size_full()
-            .child(back)
+            .child(kit::button::inset_toolbar(back))
             .child(div().flex_1().min_h_0().child(editor))
             .into_any_element();
     }
     let list = list(root, false, cx);
-    kit::Columns::new("template-columns")
-        .column(
-            super::LIST_WIDTH,
-            super::LIST_MIN..super::LIST_MAX,
-            div().size_full().pr(S).child(list),
-        )
-        .saved(kit::edge::TEMPLATES)
-        .rest(div().size_full().pl(S).child(editor))
+    let size = kit::ListSize::new(
+        kit::edge::TEMPLATES,
+        super::LIST_WIDTH,
+        super::LIST_MIN..super::LIST_MAX,
+    );
+    kit::ListDetail::new("template-columns", size, list)
+        .detail(editor)
         .into_any_element()
 }
 
@@ -131,19 +130,16 @@ fn list(root: &mut SplatRoot, alone: bool, cx: &mut Context<SplatRoot>) -> AnyEl
         Rc::new(|root, press, _, _| root.app.sessions.gv_draft_press(press, true)),
         cx,
     );
-    scope
-        .column()
-        .size_full()
-        .child(
-            kit::Button::quiet("templates-back", "Sessions")
-                .icon(icons::HISTORY_BACK)
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.gv_show_notes();
-                })),
-        )
-        .child(kit::gap(S))
+    let back = kit::Button::quiet("templates-back", "Sessions")
+        .icon(icons::HISTORY_BACK)
+        .on_click(kit::clicked(cx, |root| {
+            root.app.sessions.gv_show_notes();
+        }));
+    kit::Pane::form("template-list", &scope)
+        .fixed()
+        .header(kit::button::inset_toolbar(back).pb(S))
         .child(div().flex_1().min_h_0().child(list))
-        .children(footer)
+        .messages(footer)
         .into_any_element()
 }
 
@@ -173,8 +169,14 @@ fn editor(
     let c = colors();
     let new_form = root.app.sessions.gv_new_template_name().map(str::to_owned);
     let focus = std::mem::take(&mut root.pages.sessions.focus_template);
-    let body: AnyElement = if let Some(name) = new_form {
-        new_template(name, focus, super::form::owns_save(root), cx)
+    let scope = kit::UndoScope::new("template");
+    let pane = if let Some(name) = new_form {
+        kit::Pane::form("template", &scope).child(new_template(
+            name,
+            focus,
+            super::form::owns_save(root),
+            cx,
+        ))
     } else if let Some(template) = template {
         let mut line = kit::h_flex()
             .gap(L)
@@ -277,20 +279,18 @@ fn editor(
             )
             .into_any_element()
         };
-        kit::v_flex()
-            .size_full()
+        let header = kit::v_flex()
             .gap(S)
+            .pb(S)
             .child(kit::help(
                 "Splat fills {{number}}, {{title}}, {{date}}, {{date:YYYY-MM-DD}}, {{time}} and {{campaign}}. A template named for a World type, such as NPC, starts each new note of that type.",
             ))
-            .child(line)
-            .child(div().flex_1().min_h_0().child(words))
-            .into_any_element()
+            .child(line);
+        kit::Pane::editor("template", &scope, header, words)
     } else {
-        div().into_any_element()
+        kit::Pane::form("template", &scope)
     };
     let lines = root.app.sessions.gv_draft_footer(true);
-    let scope = kit::UndoScope::new("template");
     let footer = footer::lines(
         "template-footer",
         &scope,
@@ -298,12 +298,7 @@ fn editor(
         Rc::new(|root, press, _, _| root.app.sessions.gv_draft_press(press, true)),
         cx,
     );
-    scope
-        .column()
-        .size_full()
-        .child(div().flex_1().min_h_0().child(body))
-        .children(footer::section(footer))
-        .into_any_element()
+    pane.messages(footer).into_any_element()
 }
 
 pub(super) fn create_template(root: &mut SplatRoot) {
@@ -325,27 +320,34 @@ fn new_template(
     } else {
         Ok(format!("{}/{stem}.md", crate::sessions::TEMPLATES))
     };
-    let cancel = if name.is_empty() {
-        kit::Button::quiet("template-cancel", "Cancel")
-            .line_start()
-            .on_click(kit::clicked(cx, |root| {
+    let create = kit::Button::primary("template-create", "Create template")
+        .key_when("Ctrl+S", owns_save)
+        .on_click(kit::clicked(cx, create_template));
+    let actions = if name.is_empty() {
+        kit::button::create_actions(
+            kit::Button::quiet("template-cancel", "Cancel").on_click(kit::clicked(cx, |root| {
                 root.app.sessions.gv_cancel_new_template()
-            }))
-            .into_any_element()
+            })),
+            create,
+            destination,
+        )
     } else {
-        kit::MenuButton::new(
-            "template-discard-menu",
-            kit::Button::quiet("template-cancel", "Discard draft…").line_start(),
+        kit::button::create_actions(
+            kit::MenuButton::new(
+                "template-discard-menu",
+                kit::Button::quiet("template-cancel", "Discard draft…"),
+            )
+            .item(kit::MenuItem::new("Keep the draft").on_click(|_, _, _| {}))
+            .item(
+                kit::MenuItem::new("Discard template name")
+                    .destructive()
+                    .on_click(kit::clicked(cx, |root| {
+                        root.app.sessions.gv_cancel_new_template()
+                    })),
+            ),
+            create,
+            destination,
         )
-        .item(kit::MenuItem::new("Keep the draft").on_click(|_, _, _| {}))
-        .item(
-            kit::MenuItem::new("Discard template name")
-                .destructive()
-                .on_click(kit::clicked(cx, |root| {
-                    root.app.sessions.gv_cancel_new_template()
-                })),
-        )
-        .into_any_element()
     };
     let field = kit::TextField::new("template-name", name)
         .name("Template name")
@@ -359,9 +361,6 @@ fn new_template(
                 cx.notify();
             });
         });
-    let create = kit::Button::primary("template-create", "Create template")
-        .key_when("Ctrl+S", owns_save)
-        .on_click(kit::clicked(cx, create_template));
     super::form::controls(cx)
         .pl(L - S)
         .w(theme::FORM_WIDTH)
@@ -373,6 +372,6 @@ fn new_template(
             None,
             field,
         ))
-        .child(kit::button::create_actions(cancel, create, destination))
+        .child(actions)
         .into_any_element()
 }

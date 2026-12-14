@@ -1,11 +1,10 @@
 //! Parts the Encounters page's views share: the page's acts with the campaign, text measures,
 //! footer lines, a row's `⋯` menu and a row's second line.
 use crate::campaigns::Campaigns;
-use crate::gui::theme::{self, Density, HAIRLINE_WIDTH, L, S, Type, TypeExt, XS, colors};
+use crate::gui::theme::{self, Density, L, S, Type, TypeExt, XS, colors};
 use crate::gui::{SplatRoot, icons, kit, links};
 use crate::persistence::Campaign;
 use crate::state_context::StateContext;
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Hsla, InteractiveElement, IntoElement,
     ParentElement, Pixels, SharedString, Styled, Window, div, px,
@@ -274,38 +273,25 @@ pub(super) fn editor_frame(
     let scope = kit::UndoScope::new(editor_id);
     let mut footer_lines = footer(footer_id, &scope, lines, cx);
     footer_lines.extend(receipt);
-    scope
-        .column()
+    let header = kit::v_flex().child(head).child(kit::rule());
+    let editor = div()
         .size_full()
+        .pt(S)
+        .relative()
+        .child(body)
+        .child(kit::on_prepaint(move |bounds, window, _| {
+            if height.replace(bounds.size.height) != bounds.size.height {
+                window.refresh();
+            }
+        }));
+    div()
+        .size_full()
+        .relative()
         .max_w(editor_limit(add_width))
         .min_w_0()
         .overflow_hidden()
         .child(room_probe(root.pages.encounters.room.clone()))
-        .child(head)
-        .child(kit::rule())
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .pt(S)
-                .relative()
-                .child(body)
-                .child(kit::on_prepaint(move |bounds, window, _| {
-                    if height.replace(bounds.size.height) != bounds.size.height {
-                        window.refresh();
-                    }
-                })),
-        )
-        .when(!footer_lines.is_empty(), |editor| {
-            editor.child(
-                kit::v_flex()
-                    .gap(S)
-                    .pt(S)
-                    .border_t(HAIRLINE_WIDTH)
-                    .border_color(colors().hairline)
-                    .children(footer_lines),
-            )
-        })
+        .child(kit::Pane::editor(editor_id, &scope, header, editor).messages(footer_lines))
         .into_any_element()
 }
 
@@ -390,14 +376,7 @@ pub(super) fn footer(
 pub(super) fn row_menu(id: impl Into<ElementId>, name: &str, items: Vec<kit::MenuItem>) -> Div {
     let id: ElementId = id.into();
     let trigger_id = ElementId::NamedChild(std::sync::Arc::new(id.clone()), "button".into());
-    let words = format!("More actions for {name}");
-    let mut menu = kit::MenuButton::new(
-        id,
-        kit::Button::quiet(trigger_id, icons::EXPAND)
-            .plain()
-            .name(words.clone())
-            .hint(words),
-    );
+    let mut menu = kit::MenuButton::more(id, trigger_id, name);
     for item in items {
         menu = menu.item(item);
     }

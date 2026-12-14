@@ -3110,13 +3110,23 @@ fn run_effects_on_rows() {
     );
     // The row menu has the same moves for the keyboard: Shift+F10, then Enter on the first.
     let has = |shell: &mut Shell, count: &str| words(shell).contains(&count.to_owned());
-    shell.expect_unclipped("More actions for Ember Cultist");
-    shell.click("More actions for Ember Cultist");
+    let trigger = "More actions for Ember Cultist";
+    shell.screen_reader();
+    shell.expect_unclipped(trigger);
+    assert_eq!(
+        shell.accessible("Button", trigger)["expanded"],
+        false,
+        "the roster announces the closed row menu"
+    );
+    shell.click(trigger);
+    assert_eq!(shell.accessible("Button", trigger)["expanded"], true);
     shell.expect_unclipped("Mark absent");
     assert!(shell.shows_text("Ember Cultist · Counters"));
     shell.expect_unclipped("Legendary actions · Spend one use (2 of 3 left)");
     shell.press("escape");
+    assert_eq!(shell.accessible("Button", trigger)["expanded"], false);
     shell.press("shift-f10");
+    assert_eq!(shell.accessible("Button", trigger)["expanded"], true);
     assert!(shell.has_target("Refill Legendary actions"));
     shell.press("enter");
     assert!(

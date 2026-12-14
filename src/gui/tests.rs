@@ -1480,11 +1480,11 @@ fn long_dialog_layout() {
                         (1..=120)
                             .map(|n| kit::body_text(format!("Session {n} has unsaved changes."))),
                     )
-                    .action(kit::Button::secondary("keep", "Keep editing"))
-                    .destructive(kit::Button::destructive(
+                    .action(kit::Button::destructive(
                         "discard",
                         "Close and lose changes",
                     ))
+                    .action(kit::Button::secondary("keep", "Keep editing"))
                     .present(window, cx)
             }));
         },
@@ -1566,9 +1566,8 @@ fn the_kit_parts_work() {
         lose.top() > keep.bottom() && keep.left() == text.left() && lose.left() == text.left(),
         "a wrapped destructive choice starts at the text: {text:?} {keep:?} {lose:?}"
     );
-    // A footer line's Undo under its help starts its words at the text (`line_start`: its
-    // padding and icon hang left of the edge); one with no help keeps its place `L` after the
-    // words.
+    // Under the help, Undo starts its words at the text edge with its icon in the gutter.
+    // With no help, Undo stays `L` after the words.
     let hang = super::theme::S + super::theme::ICON_SLOT;
     let text = shell.expect_bounds("Removed “Ash”.", "the helped line's words");
     let undo = shell.expect_bounds("Undo remove Ash", "its Undo");

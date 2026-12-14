@@ -1986,24 +1986,24 @@ pub(super) fn settings_form(
             for (at, file) in note.paths.iter().enumerate() {
                 let file = file.clone();
                 form = form.child(
-                    div().pl(theme::S).child(
-                        kit::Button::quiet(format!("screen-note-option-{at}"), file.clone())
-                            .density(theme::Density::Read)
-                            .line_start()
-                            .fit()
-                            .hint(file.clone())
-                            .on_click(super::super::settings::on_draft(
-                                root,
-                                cx,
-                                move |draft, _| {
-                                    if let super::super::settings::DraftMut::Section(settings) =
-                                        draft
-                                    {
-                                        settings.path = file.clone();
-                                    }
-                                },
-                            )),
-                    ),
+                    div()
+                        .pl(theme::S)
+                        .child(kit::button::line([kit::Button::quiet(
+                            format!("screen-note-option-{at}"),
+                            file.clone(),
+                        )
+                        .density(theme::Density::Read)
+                        .fit()
+                        .hint(file.clone())
+                        .on_click(super::super::settings::on_draft(
+                            root,
+                            cx,
+                            move |draft, _| {
+                                if let super::super::settings::DraftMut::Section(settings) = draft {
+                                    settings.path = file.clone();
+                                }
+                            },
+                        ))])),
                 );
             }
         }

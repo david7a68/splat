@@ -375,7 +375,7 @@ pub(crate) fn next_pane(
 /// Ctrl+Tab or Ctrl+Shift+Tab: the row of tabs that has or heads the keyboard steps
 /// (`kit::tabs::step`). Over a raised layer, or with no such row, the key goes on: a DM screen
 /// tile's own tabs take it then.
-fn step_tab(forward: bool, window: &mut Window, cx: &mut Context<SplatRoot>) {
+pub(super) fn step_tab(forward: bool, window: &mut Window, cx: &mut App) {
     if kit::layer::raised_drawn(window, cx) || !kit::tabs::step(forward, window, cx) {
         cx.propagate();
     }
@@ -542,27 +542,21 @@ pub(crate) fn report_section(
     };
     const COPY: &str = "Copy system details";
     let copied = root.copied_system.as_ref().and_then(kit::Copied::owner) == Some(&id);
-    let buttons = kit::flex_row()
-        .flex_wrap()
-        .gap(S)
-        .child(
-            kit::Button::quiet(id, "Report a problem")
-                .density(Density::Read)
-                .line_start()
-                .hint(REPORT_HINT)
-                .on_click(action(Report::Issue)),
-        )
-        .child(
-            kit::Button::quiet(
-                ElementId::Name(format!("{id}-copy").into()),
-                if copied { "Copied" } else { COPY },
-            )
-            .name(COPY)
-            .reserve_label(COPY)
+    let buttons = kit::button::line([
+        kit::Button::quiet(id, "Report a problem")
             .density(Density::Read)
-            .hint("Copy the Splat version and operating system to the clipboard")
-            .on_click(action(Report::Copy)),
-        );
+            .hint(REPORT_HINT)
+            .on_click(action(Report::Issue)),
+        kit::Button::quiet(
+            ElementId::Name(format!("{id}-copy").into()),
+            if copied { "Copied" } else { COPY },
+        )
+        .name(COPY)
+        .reserve_label(COPY)
+        .density(Density::Read)
+        .hint("Copy the Splat version and operating system to the clipboard")
+        .on_click(action(Report::Copy)),
+    ]);
     let mut section = kit::v_flex().gap(XS).child(buttons);
     if root.reported == Some(id) {
         section = section.child(kit::help(format!(

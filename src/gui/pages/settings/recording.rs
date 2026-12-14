@@ -4,9 +4,7 @@
 use crate::credentials::KeySlot;
 use crate::gui::kit::{self, Button, Dropdown, Message, Pane, TextEditor, TextField, Tone};
 use crate::gui::theme::TypeFace;
-use crate::gui::theme::{
-    FORM_WIDTH, L, PANEL_MIN_WIDTH, S, SCROLL_BAR_WIDTH, Type, XL, XS, colors,
-};
+use crate::gui::theme::{FORM_WIDTH, L, S, SCROLL_BAR_WIDTH, Type, XS, colors};
 use crate::gui::{SplatRoot, icons};
 use crate::processing::settings::view::{
     KeyRemoval, KeyReplacement, KeyRetry, Press, Prompt, Recorder, ServiceCheck, ServiceChoice,
@@ -84,45 +82,30 @@ pub(super) fn render(
         .gap(XS)
         .child(
             kit::v_flex()
-                .max_w(FORM_WIDTH * 2.0 + XL * 2.0 + crate::gui::theme::READER_MEASURE)
+                .max_w(kit::FormLayout::header_width())
                 .child(save),
         )
         .child(privacy)
         .child(kit::rule());
     let scope = kit::UndoScope::new("recording-settings");
-    let width = root.page_width(window, cx) - SCROLL_BAR_WIDTH - S;
-    let three = width >= FORM_WIDTH * 2.0 + XL * 2.0 + PANEL_MIN_WIDTH;
+    let layout = kit::FormLayout::new(root.page_width(window, cx));
     let rows = (f32::from(window.viewport_size().height) / f32::from(Type::Body.line_px()) / 4.)
         .floor() as usize;
     let services = kit::v_flex()
-        .w_full()
-        .max_w(FORM_WIDTH * 2.0 + XL)
         .child(input_section(root, cx))
-        .child(pair(
+        .child(kit::FormLayout::pair(
             service_section(root, KeySlot::Speech, window, cx),
             service_section(root, KeySlot::Llm, window, cx),
         ));
     let instructions = prompts(root, rows.max(6), cx);
-    let form = if three {
-        kit::flex_row().gap(XL).child(services.flex_none()).child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .max_w(crate::gui::theme::READER_MEASURE)
-                .child(instructions),
-        )
-    } else {
-        services.child(instructions)
-    };
-    let mut pane = Pane::new("recording-settings")
-        .flush()
-        .scope(&scope)
+    let form = layout.with_instructions(services, instructions);
+    let pane = Pane::form("recording-settings", &scope)
         .header(header)
         .child(kit::v_flex().child(form).child(saved_services(root, cx)));
     root.pages.settings.recording.reveal_key = false;
     root.pages.settings.recording.edited_key = None;
     root.pages.settings.recording.shown = true;
-    for line in kit::messages::lines(
+    let footer = kit::messages::lines(
         "recording-settings-footer",
         &scope,
         lines,
@@ -143,13 +126,11 @@ pub(super) fn render(
             }
             cx.notify();
         }),
-    ) {
-        pane = pane.footer(line);
-    }
+    );
     div()
         .size_full()
         .pl(S)
-        .child(pane)
+        .child(pane.messages(footer))
         .children(dialog(root, window, cx))
         .into_any_element()
 }
@@ -217,22 +198,18 @@ fn dialog(
             };
             kit::Dialog::new("recording-comparison", title.clone())
                 .wide((READER_MEASURE + L + S + SCROLL_BAR_WIDTH) * 2.0)
-                .child(
-                    kit::h_flex().child(
-                        Button::quiet("recording-view", toggle)
-                            .line_start()
-                            .on_click(kit::clicked(cx, |root| {
-                                if let Some(Dialog::Compare { view, .. }) =
-                                    &mut root.pages.settings.recording.dialog
-                                {
-                                    *view = match view {
-                                        Comparison::Differences => Comparison::Select,
-                                        Comparison::Select => Comparison::Differences,
-                                    }
-                                }
-                            })),
-                    ),
-                )
+                .child(kit::button::toolbar(
+                    Button::quiet("recording-view", toggle).on_click(kit::clicked(cx, |root| {
+                        if let Some(Dialog::Compare { view, .. }) =
+                            &mut root.pages.settings.recording.dialog
+                        {
+                            *view = match view {
+                                Comparison::Differences => Comparison::Select,
+                                Comparison::Select => Comparison::Differences,
+                            }
+                        }
+                    })),
+                ))
                 .child(kit::target(
                     div().h(height).w_full().child(body),
                     "Recording comparison",
@@ -245,7 +222,7 @@ fn dialog(
                     Button::secondary("comparison-keep", "Keep mine")
                         .on_click(choice(Press::KeepMine)),
                 )
-                .destructive(
+                .action(
                     Button::destructive("comparison-use", "Use the file’s words")
                         .on_click(choice(Press::UseFile)),
                 )
@@ -281,7 +258,7 @@ fn discard_dialog(cx: &mut Context<SplatRoot>) -> kit::Dialog {
         .child(kit::body_text(
             "You will need to paste the keys again. Saved keys stay on this computer.",
         ))
-        .destructive(
+        .action(
             Button::destructive("discard-keys-confirm", "Discard changes").on_click(kit::clicked(
                 cx,
                 |root| {
@@ -313,7 +290,7 @@ fn replace_dialog(replacement: KeyReplacement, cx: &mut Context<SplatRoot>) -> k
             key.description, key.detail
         )));
     }
-    dialog.destructive(Button::destructive("replace-keys-confirm", "Replace and save")
+    dialog.action(Button::destructive("replace-keys-confirm", "Replace and save")
             .on_click(kit::clicked(cx, move |root| {
                 if matches!(&root.pages.settings.recording.dialog, Some(Dialog::Replace(pending)) if pending == &replacement) {
                     close_dialog(root);
@@ -377,10 +354,10 @@ fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::Qui
         if let Some(words) = row.pending {
             detail = detail.child(kit::secondary_text(words));
         }
-        let mut actions = kit::wrapping_row().gap(S);
+        let mut actions = Vec::new();
         if row.temporary {
             let retry = KeyRetry::Save(row.clone());
-            actions = actions.child(
+            actions.push(
                 Button::secondary(format!("saved-service-retry-{at}"), retry.label())
                     .name(format!("Try again: {}", row.description))
                     .blocked(row.pending)
@@ -400,12 +377,14 @@ fn saved_services(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> kit::Qui
         )
         .name(format!("{}: Saved keys", row.label))
         .blocked(row.pending)
-        .line_start()
         .on_click(kit::clicked(cx, move |root| {
             root.pages.settings.recording.dialog = Some(Dialog::Remove(row.clone()));
         }));
+        actions.push(action);
         section = section.child(kit::reveal::revealed(
-            pair(detail, actions.child(action)).items_center().py(S),
+            kit::FormLayout::pair(detail, kit::button::line(actions))
+                .items_center()
+                .py(S),
             reveal.then_some(kit::reveal::Align::Least),
         ));
     }
@@ -421,7 +400,7 @@ fn remove_dialog(removal: KeyRemoval, cx: &mut Context<SplatRoot>) -> kit::Dialo
     kit::Dialog::new("remove-processing-key", format!("{}?", removal.label))
             .child(kit::body_text(removal.detail.clone()))
             .child(kit::body_text(detail))
-            .destructive(
+            .action(
                 Button::destructive("remove-key-confirm", "Remove key").on_click(kit::clicked(
                     cx,
                     move |root| {
@@ -435,19 +414,6 @@ fn remove_dialog(removal: KeyRemoval, cx: &mut Context<SplatRoot>) -> kit::Dialo
             .action(
                 super::Keep::Key.button("remove-key-cancel").on_click(kit::clicked(cx, close_dialog)),
             )
-}
-
-/// Share the same column edges above and below the scroll. A side panel can leave room for
-/// only one column. Wrapping keeps the same fields and keyboard order in both layouts.
-fn pair(left: impl IntoElement, right: impl IntoElement) -> gpui::Div {
-    let column = || div().flex_1().min_w(PANEL_MIN_WIDTH).max_w(FORM_WIDTH);
-    kit::flex_row()
-        .w_full()
-        .flex_wrap()
-        .gap_x(XL)
-        .gap_y(XS)
-        .child(column().child(left))
-        .child(column().child(right))
 }
 
 fn input_section(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
@@ -648,21 +614,18 @@ fn prompts(root: &SplatRoot, rows: usize, cx: &mut Context<SplatRoot>) -> kit::Q
                     .child(kit::help(help)),
             );
             let unchanged = !root.app.processing.prompt_changed(prompt);
-            prompts = prompts.child(
-                Button::quiet(
-                    match prompt {
-                        Prompt::Clean => "reset-clean-prompt",
-                        Prompt::Review => "reset-review-prompt",
-                    },
-                    "Use Splat’s own instructions",
-                )
-                .name(format!("Use Splat’s own instructions: {label}"))
-                .blocked(unchanged.then_some("These are Splat’s own instructions."))
-                .line_start()
-                .on_click(kit::clicked(cx, move |root| {
-                    root.app.processing.reset_prompt(prompt);
-                })),
-            );
+            prompts = prompts.child(kit::button::line([Button::quiet(
+                match prompt {
+                    Prompt::Clean => "reset-clean-prompt",
+                    Prompt::Review => "reset-review-prompt",
+                },
+                "Use Splat’s own instructions",
+            )
+            .name(format!("Use Splat’s own instructions: {label}"))
+            .blocked(unchanged.then_some("These are Splat’s own instructions."))
+            .on_click(kit::clicked(cx, move |root| {
+                root.app.processing.reset_prompt(prompt);
+            }))]));
             prompts = prompts.child(kit::gap(S));
         }
     }

@@ -441,45 +441,40 @@ pub(super) fn entries_column(
             column = column.child(kit::gap(S));
         }
         column = column.child(match empty {
-            EmptyList::Package { name, form: true } => kit::v_flex()
-                .gap(S)
-                .child(kit::icon(icons::LIBRARY, Type::Title, c.muted))
-                .child(kit::text(
-                    Type::Title,
-                    c.text,
-                    format!("No entries in {name} yet"),
-                ))
-                .into_any_element(),
-            EmptyList::Package { name, form: false } => kit::empty_state(
-                icons::LIBRARY,
-                format!("No entries in {name} yet"),
-                "Create the first entry.",
-                Some(
-                    kit::Button::primary("library-empty-new", "New entry")
-                        .opens_form()
-                        .icon(icons::ADD)
-                        .on_click(kit::clicked(cx, |root| {
-                            root.app.library.start_package_entry();
-                        })),
-                ),
-            )
-            .into_any_element(),
+            EmptyList::Package { name, form } => {
+                let title = format!("No entries in {name} yet");
+                if *form {
+                    kit::empty::beside_form(icons::LIBRARY, title)
+                } else {
+                    kit::empty_state(
+                        icons::LIBRARY,
+                        title,
+                        "Create the first entry.",
+                        Some(
+                            kit::Button::primary("library-empty-new", "New entry")
+                                .opens_form()
+                                .icon(icons::ADD)
+                                .on_click(kit::clicked(cx, |root| {
+                                    root.app.library.start_package_entry();
+                                })),
+                        ),
+                    )
+                }
+                .into_any_element()
+            }
             EmptyList::Words { words, wider } => kit::v_flex()
                 .items_start()
                 .pl(S)
                 .child(kit::text(Type::Body, c.muted, words.clone()))
                 .when(*wider, |block| {
-                    block.child(
-                        kit::Button::quiet(
-                            "library-search-everything",
-                            crate::library::SEARCH_EVERYTHING,
-                        )
-                        .density(Density::Read)
-                        .line_start()
-                        .on_click(kit::clicked(cx, |root| {
-                            root.app.library.search_everything();
-                        })),
+                    block.child(kit::button::line([kit::Button::quiet(
+                        "library-search-everything",
+                        crate::library::SEARCH_EVERYTHING,
                     )
+                    .density(Density::Read)
+                    .on_click(kit::clicked(cx, |root| {
+                        root.app.library.search_everything();
+                    }))]))
                 })
                 .into_any_element(),
         });
@@ -706,43 +701,39 @@ pub(super) fn empty_scope(
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let c = colors();
     let body = if let Some(form) = forms::active(root, window, cx) {
         form
     } else {
-        kit::v_flex()
-            .items_start()
-            .gap(S)
-            .child(kit::icon(icons::LIBRARY, Type::Title, c.muted))
-            .child(kit::text(Type::Title, c.text, "No entries of your own yet"))
-            .child(
-                kit::wrapping_row()
-                    .child(kit::text(Type::Body, c.muted, "Copy an "))
-                    .child(kit::link("library-can-use", "entry you can use").on_click(
-                        kit::clicked(cx, |root| {
-                            root.app.library.show_usable();
-                        }),
-                    ))
-                    .child(kit::text(Type::Body, c.muted, ", or make a new one here.")),
-            )
-            .child(
+        kit::empty::with_link(
+            icons::LIBRARY,
+            "No entries of your own yet",
+            (
+                "Copy an",
+                kit::link("library-can-use", "entry you can use").on_click(kit::clicked(
+                    cx,
+                    |root| {
+                        root.app.library.show_usable();
+                    },
+                )),
+                ", or make a new one here.",
+            ),
+            Some(
                 kit::Button::primary("library-empty-scope-new", "New entry")
                     .opens_form()
                     .icon(icons::ADD)
                     .on_click(kit::clicked(cx, |root| {
                         root.app.library.open_new_entry();
                     })),
-            )
-            .into_any_element()
+            ),
+        )
+        .into_any_element()
     };
     let lines = root.app.library.form_footer(&root.app.campaigns);
     let scope = kit::UndoScope::new("library-empty-scope");
-    let mut pane = kit::Pane::new("library-empty-scope")
-        .scope(&scope)
-        .child(body);
-    for line in footer::render(&scope, lines, cx) {
-        pane = pane.footer(line);
-    }
+    let pane = kit::Pane::form("library-empty-scope", &scope)
+        .padded()
+        .child(body)
+        .messages(footer::render(&scope, lines, cx));
     kit::v_flex()
         .size_full()
         .gap(L)

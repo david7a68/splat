@@ -177,7 +177,6 @@ pub(super) fn grid_name(
 ) -> AnyElement {
     if shown.grids.len() > 1 {
         let trigger = kit::Button::quiet("screen-grid-picker-button", shown.label().to_owned())
-            .line_start()
             .fit()
             .name("Switch grid")
             .icon_after(crate::gui::icons::DOWN)
@@ -196,7 +195,7 @@ pub(super) fn grid_name(
                     })),
             );
         }
-        menu.into_any_element()
+        kit::button::toolbar(menu).min_w_0().into_any_element()
     } else {
         kit::text::one_line(Type::Small, colors().muted, shown.label().to_owned())
             .into_any_element()

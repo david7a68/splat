@@ -35,9 +35,8 @@ pub struct Message {
     words: SharedString,
     small: bool,
     details: Vec<AnyElement>,
-    actions: Vec<AnyElement>,
+    choices: Choices<AnyElement>,
     after: Vec<AnyElement>,
-    destructive: Option<AnyElement>,
     dismiss: Option<AnyElement>,
     layout: ActionLayout,
     whole: Option<(gpui::ElementId, SharedString)>,
@@ -52,9 +51,8 @@ impl Message {
             words: words.into(),
             small: false,
             details: Vec::new(),
-            actions: Vec::new(),
+            choices: Choices::new(),
             after: Vec::new(),
-            destructive: None,
             dismiss: None,
             layout: ActionLayout::Inline,
             whole: None,
@@ -104,16 +102,37 @@ impl Message {
         self
     }
 
-    /// An action: `L` after the words when all the actions fit on the words' line, else under
-    /// the words, the first at their edge. The safe choice comes first. The first action's hang
-    /// (`MessageAction::hang`, a `line_start` control's) is the message's: beside the words the
-    /// gap before it grows by as much, so it stands `L` after them, and on a line of its own its
-    /// words start at the text edge. No caller sets it apart from its control (#1178).
-    pub fn action(mut self, action: impl MessageAction) -> Self {
-        if self.actions.is_empty() {
-            self.hang = action.hang();
-        }
-        self.actions.push(action.into_any_element());
+    /// The control owns its role even when it has a help line. A quiet action
+    /// at the start of the band aligns its words with the message when it wraps.
+    pub fn action(self, action: impl MessageAction) -> Self {
+        self.choice(action, None)
+    }
+
+    pub(super) fn choice(mut self, action: impl MessageAction, help: Option<String>) -> Self {
+        let action = if self.choices.safe.is_empty() && !action.is_destructive() {
+            let first = action.at_text_edge();
+            self.hang = first.hang();
+            first
+        } else {
+            action
+        };
+        self.choices.push(action, |action| {
+            if self.layout == ActionLayout::WithHelp {
+                v_flex()
+                    .w_full()
+                    .items_start()
+                    .gap(XS)
+                    .child(action)
+                    .children(help.map(super::field::help))
+                    .into_any_element()
+            } else {
+                action.into_any_element()
+            }
+        });
+        assert!(
+            self.choices.destructive.len() <= 1,
+            "a message has one losing choice"
+        );
         self
     }
 
@@ -133,7 +152,7 @@ impl Message {
                 .density(Density::Read)
                 .on_click(move |_, window, cx| save(&DraftChoice::Keep, window, cx)),
         )
-        .destructive(
+        .action(
             super::Button::destructive(discard.0, discard.1)
                 .density(Density::Read)
                 .on_click(move |_, window, cx| choose(&DraftChoice::Discard, window, cx)),
@@ -153,16 +172,6 @@ impl Message {
     /// A line under the actions, at the words' edge (a blocked Undo's reason).
     pub fn after(mut self, line: impl IntoElement) -> Self {
         self.after.push(line.into_any_element());
-        self
-    }
-
-    /// The action that loses data, after the others with exactly `L` before it.
-    pub fn destructive(mut self, action: impl IntoElement) -> Self {
-        assert!(
-            self.destructive.is_none(),
-            "a message has one losing choice"
-        );
-        self.destructive = Some(action.into_any_element());
         self
     }
 
@@ -198,7 +207,7 @@ impl RenderOnce for Message {
             .into_any_element(),
             None => super::target(words, self.words).into_any_element(),
         };
-        let band = actions_band(self.actions, self.destructive, self.layout);
+        let band = self.choices.band(self.layout);
         let words: Div = v_flex().flex_1().min_w_0();
         let words = if self.details.is_empty() && self.layout == ActionLayout::Inline {
             // FK3: the actions start `L` after the words' last letter when they fit on the words'
@@ -267,15 +276,38 @@ impl RenderOnce for Message {
     }
 }
 
-/// A control that a message holds as an action (`Message::action`): how far it hangs left of
-/// its place. Only a `line_start` control hangs (`Button::hang`); the others keep the default.
-pub trait MessageAction: IntoElement {
-    fn hang(&self) -> gpui::Pixels {
-        gpui::px(0.0)
+/// Keep the role and alignment available until the layout has placed the
+/// control. An erased element cannot tell us whether a press loses work.
+pub trait MessageAction: placement::Placement {}
+impl<T: placement::Placement> MessageAction for T {}
+
+pub(super) use placement::Placement;
+
+mod placement {
+    pub trait Placement: gpui::IntoElement + Sized {
+        fn is_destructive(&self) -> bool {
+            false
+        }
+
+        fn at_text_edge(self) -> Self {
+            self
+        }
+
+        fn hang(&self) -> gpui::Pixels {
+            gpui::px(0.0)
+        }
     }
 }
 
-impl MessageAction for super::Button {
+impl Placement for super::Button {
+    fn is_destructive(&self) -> bool {
+        super::Button::is_destructive(self)
+    }
+
+    fn at_text_edge(self) -> Self {
+        super::Button::at_text_edge(self)
+    }
+
     fn hang(&self) -> gpui::Pixels {
         super::Button::hang(self)
     }
@@ -287,7 +319,7 @@ struct CopyDraft {
     draft: SharedString,
 }
 
-impl MessageAction for CopyDraft {}
+impl Placement for CopyDraft {}
 
 impl RenderOnce for CopyDraft {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -310,46 +342,72 @@ impl RenderOnce for CopyDraft {
     }
 }
 
-impl MessageAction for super::IconButton {}
-impl MessageAction for super::Link {}
-impl MessageAction for AnyElement {}
-impl MessageAction for Div {}
-impl MessageAction for gpui::Stateful<Div> {}
+impl Placement for super::IconButton {}
+impl Placement for super::Link {}
+impl Placement for super::MenuButton {
+    fn hang(&self) -> gpui::Pixels {
+        self.button_trigger()
+            .map_or(gpui::px(0.), super::Button::hang)
+    }
 
-/// The actions in one band: the safe ones `S` apart, then the one that loses data `L` after them.
-/// The safe ones are one wrapping row, joined with the destructive one by a gap that lies only
-/// between parts on one line, so a destructive action that wraps starts at the text edge.
-fn actions_band(
-    actions: Vec<AnyElement>,
-    destructive: Option<AnyElement>,
-    layout: ActionLayout,
-) -> Option<Div> {
-    if actions.is_empty() && destructive.is_none() {
-        return None;
+    fn at_text_edge(self) -> Self {
+        super::MenuButton::at_text_edge(self)
     }
-    if layout == ActionLayout::WithHelp {
-        let safe = (!actions.is_empty()).then(|| v_flex().items_start().gap(L).children(actions));
-        return Some(
-            v_flex()
-                .items_start()
-                .gap(M)
-                .children(safe)
-                .children(destructive),
-        );
-    }
-    Some(choices(actions, destructive))
 }
 
-/// One reading and keyboard order for messages and dialogs. A destructive
-/// choice always follows the safe choices, with its own gap.
-pub(super) fn choices(
-    actions: Vec<impl IntoElement>,
-    destructive: impl IntoIterator<Item = impl IntoElement>,
-) -> Div {
-    let safe = (!actions.is_empty()).then(|| wrapping_row().gap(S).children(actions));
-    wrapping_row()
-        .gap_x(L)
-        .gap_y(S)
-        .children(safe)
-        .children(destructive)
+/// Dialogs keep their buttons until focus is assigned. Messages can add
+/// help to each control. Both classify the original control before that step.
+pub(super) struct Choices<T> {
+    pub(super) safe: Vec<T>,
+    destructive: Vec<T>,
+}
+
+impl<T: IntoElement> Choices<T> {
+    pub(super) fn new() -> Self {
+        Self {
+            safe: Vec::new(),
+            destructive: Vec::new(),
+        }
+    }
+
+    pub(super) fn push<A: MessageAction>(&mut self, action: A, draw: impl FnOnce(A) -> T) {
+        let group = if action.is_destructive() {
+            &mut self.destructive
+        } else {
+            &mut self.safe
+        };
+        group.push(draw(action));
+    }
+
+    /// Keep the visual and keyboard order the same. The gap is between
+    /// groups, so a destructive choice that wraps starts at the text edge.
+    pub(super) fn row(self) -> Div {
+        if self.destructive.is_empty() {
+            return wrapping_row().gap(S).children(self.safe);
+        }
+        let safe = (!self.safe.is_empty()).then(|| wrapping_row().gap(S).children(self.safe));
+        wrapping_row()
+            .gap_x(L)
+            .gap_y(S)
+            .children(safe)
+            .children(self.destructive)
+    }
+
+    fn band(self, layout: ActionLayout) -> Option<Div> {
+        if self.safe.is_empty() && self.destructive.is_empty() {
+            return None;
+        }
+        if layout == ActionLayout::WithHelp {
+            let safe =
+                (!self.safe.is_empty()).then(|| v_flex().items_start().gap(L).children(self.safe));
+            return Some(
+                v_flex()
+                    .items_start()
+                    .gap(M)
+                    .children(safe)
+                    .children(self.destructive),
+            );
+        }
+        Some(self.row())
+    }
 }

@@ -189,7 +189,7 @@ pub(super) fn view(
     let open_line = match lookup.open_action_label() {
         Some(words) if open_action_width(window, words) + L <= left => {
             if let Some(open) = open_action(lookup, false, cx) {
-                actions.push(open.into_any_element());
+                actions.push(open);
             }
             false
         }

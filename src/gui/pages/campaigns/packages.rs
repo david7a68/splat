@@ -76,11 +76,11 @@ pub(super) fn render(
         }),
     );
     // Give the entries their own list measure. The save and repair rows share their edge.
-    let room = super::content_width(root.page_width(window, cx));
+    let room = kit::FormLayout::new(root.page_width(window, cx)).room();
     let width = room;
     let mut column = kit::v_flex().w(width);
     let (bar, rows, target) = saves(root);
-    let mut pane = Pane::new("campaign-content").flush().scope(&scope).fixed();
+    let mut pane = Pane::form("campaign-content", &scope).fixed();
     if let Some(bar) = &bar {
         pane = pane.header(save_bar(bar, target == Some(SaveTarget::Selections), cx));
     }
@@ -192,14 +192,11 @@ pub(super) fn render(
             .child(kit::rule())
             .child(lists(root, &active, room, window, cx));
     }
-    for line in footer {
-        pane = pane.footer(line);
-    }
     let body = gpui::div()
         .id("campaign-content-keys")
         .key_context("CampaignPackages")
         .size_full()
-        .child(pane)
+        .child(pane.messages(footer))
         .into_any_element();
     let reload = bar
         .filter(|bar| bar.state().word() == crate::design::save_row::SaveWord::NoChanges)
@@ -247,12 +244,14 @@ fn sources(root: &SplatRoot, cx: &mut Context<SplatRoot>) -> gpui::Div {
                 })),
         );
     if root.app.library.dirty() {
-        row = row.child(
-            Button::quiet("content-return-entry", "Return to Library draft")
-                .density(Density::Read)
-                .line_start()
-                .on_click(cx.listener(|root, _, _, cx| root.show_page(crate::Page::Library, cx))),
-        );
+        row = row.child(kit::button::line([Button::quiet(
+            "content-return-entry",
+            "Return to Library draft",
+        )
+        .density(Density::Read)
+        .on_click(
+            cx.listener(|root, _, _, cx| root.show_page(crate::Page::Library, cx)),
+        )]));
     }
     row
 }
@@ -551,27 +550,24 @@ fn review(
     }
     if total > page {
         list = list.child(
-            kit::h_flex()
-                .gap(S)
-                .child(
-                    Button::quiet("review-previous", "Previous")
-                        .line_start()
-                        .blocked((start == 0).then_some("This is the first page."))
-                        .on_click(kit::clicked(cx, move |root| {
-                            root.pages.campaigns.review_start = start.saturating_sub(page)
-                        })),
-                )
-                .child(kit::secondary_text(format!(
-                    "{}–{end} of {total}",
-                    start + 1
-                )))
-                .child(
-                    Button::quiet("review-next", "Next")
-                        .blocked((end == total).then_some("This is the last page."))
-                        .on_click(kit::clicked(cx, move |root| {
-                            root.pages.campaigns.review_start = end
-                        })),
-                ),
+            kit::button::toolbar(
+                Button::quiet("review-previous", "Previous")
+                    .blocked((start == 0).then_some("This is the first page."))
+                    .on_click(kit::clicked(cx, move |root| {
+                        root.pages.campaigns.review_start = start.saturating_sub(page)
+                    })),
+            )
+            .child(kit::secondary_text(format!(
+                "{}–{end} of {total}",
+                start + 1
+            )))
+            .child(
+                Button::quiet("review-next", "Next")
+                    .blocked((end == total).then_some("This is the last page."))
+                    .on_click(kit::clicked(cx, move |root| {
+                        root.pages.campaigns.review_start = end
+                    })),
+            ),
         );
     }
     Some(
@@ -589,22 +585,21 @@ fn review(
             })
             .when(rows.available > 0, |column| {
                 column.child(
-                    kit::wrapping_row()
-                        .gap(S)
-                        .child(
-                            Button::secondary("content-review-apply", apply)
-                                .density(Density::Read)
-                                .hint(APPLY_HINT)
-                                .blocked(refusal)
-                                .on_click(kit::clicked(cx, move |root| {
-                                    let crate::gui::SplatRoot { app, ctx, .. } = root;
-                                    app.campaign_content
-                                        .apply_changes(ctx, &app.campaigns, &rows);
-                                })),
-                        )
-                        .child(kit::help(refusal.unwrap_or(
-                            "Saving selections leaves these changes for review.",
-                        ))),
+                    kit::button::toolbar(
+                        Button::secondary("content-review-apply", apply)
+                            .density(Density::Read)
+                            .hint(APPLY_HINT)
+                            .blocked(refusal)
+                            .on_click(kit::clicked(cx, move |root| {
+                                let crate::gui::SplatRoot { app, ctx, .. } = root;
+                                app.campaign_content
+                                    .apply_changes(ctx, &app.campaigns, &rows);
+                            })),
+                    )
+                    .flex_wrap()
+                    .child(kit::help(
+                        refusal.unwrap_or("Saving selections leaves these changes for review."),
+                    )),
                 )
             })
             .into_any_element(),

@@ -297,32 +297,27 @@ pub(crate) fn view(
             .action(kit::Undo::new(
                 &root.pages.lookup.undo_scope(),
                 None,
-                Button::quiet("lookup-undo-discard-npc", step.label())
-                    .density(Density::Read)
-                    .line_start(),
+                Button::quiet("lookup-undo-discard-npc", step.label()).density(Density::Read),
                 move |window, cx| press(&(), window, cx),
             )),
         );
     }
     if lookup.offers_results() && lookup.match_count() > 1 {
-        column = column.child(
-            Button::quiet(
-                "lookup-show-results",
-                format!(
-                    "Show {}",
-                    crate::design::count(lookup.match_count(), "result", "results")
-                ),
-            )
-            .name("Show the results")
-            .density(Density::Read)
-            .flush_start()
-            .on_click(kit::clicked(cx, move |root| {
-                root.app.lookup.open_results();
-                if page == 1 {
-                    root.app.lookup.show_all_results();
-                }
-            })),
-        );
+        column = column.child(kit::button::flush_line([Button::quiet(
+            "lookup-show-results",
+            format!(
+                "Show {}",
+                crate::design::count(lookup.match_count(), "result", "results")
+            ),
+        )
+        .name("Show the results")
+        .density(Density::Read)
+        .on_click(kit::clicked(cx, move |root| {
+            root.app.lookup.open_results();
+            if page == 1 {
+                root.app.lookup.show_all_results();
+            }
+        }))]));
     }
     if lookup.search_pending() {
         column = column.child(kit::searching());
@@ -379,14 +374,12 @@ pub(crate) fn view(
                 )
             });
             let help = help.filter(|_| choices.is_none());
-            let mut pane = kit::Pane::new("lookup-nothing")
+            kit::Pane::new("lookup-nothing")
                 .flush()
                 .children(choices)
-                .children(help);
-            for line in super::entry::gone_lines(root, window, cx) {
-                pane = pane.footer(line);
-            }
-            pane.into_any_element()
+                .children(help)
+                .messages(super::entry::gone_lines(root, window, cx))
+                .into_any_element()
         }
     };
     column
@@ -401,7 +394,7 @@ pub(crate) fn open_action(
     lookup: &crate::lookup::Lookup,
     own_line: bool,
     cx: &mut Context<SplatRoot>,
-) -> Option<Button> {
+) -> Option<AnyElement> {
     let words = lookup.open_action_label()?;
     let action = Button::quiet("lookup-open", words)
         .density(Density::Read)
@@ -410,9 +403,9 @@ pub(crate) fn open_action(
             root.app.lookup.press_open();
         }));
     Some(if own_line {
-        action.flush_start()
+        kit::button::flush_line([action]).into_any_element()
     } else {
-        action.icon(icons::OPEN_OUT)
+        action.icon(icons::OPEN_OUT).into_any_element()
     })
 }
 
@@ -597,18 +590,15 @@ fn results(
     }
     let lookup = &root.app.lookup;
     if lookup.more_results() || (page == 1 && count > 1 && !lookup.all_results()) {
-        list = list.child(
-            Button::quiet(
-                "lookup-show-all",
-                format!("Show all {}", lookup.match_count()),
-            )
-            .hint("List every match, without more typing")
-            .density(Density::Read)
-            .flush_start()
-            .on_click(kit::clicked(cx, |root| {
-                root.app.lookup.show_all_results();
-            })),
-        );
+        list = list.child(kit::button::flush_line([Button::quiet(
+            "lookup-show-all",
+            format!("Show all {}", lookup.match_count()),
+        )
+        .hint("List every match, without more typing")
+        .density(Density::Read)
+        .on_click(kit::clicked(cx, |root| {
+            root.app.lookup.show_all_results();
+        }))]));
     }
     list.into_any_element()
 }
@@ -698,13 +688,15 @@ fn recent(
     let showing = root.app.lookup.showing();
     if showing != Showing::Nothing && root.pages.lookup.expanded_recent != Some(showing) {
         return Some(
-            Button::quiet("lookup-recent-open", format!("Recent ({})", recent.len()))
-                .flush_start()
-                .density(Density::Read)
-                .on_click(kit::clicked(cx, move |root| {
-                    root.pages.lookup.expanded_recent = Some(showing)
-                }))
-                .into_any_element(),
+            kit::button::flush_line([Button::quiet(
+                "lookup-recent-open",
+                format!("Recent ({})", recent.len()),
+            )
+            .density(Density::Read)
+            .on_click(kit::clicked(cx, move |root| {
+                root.pages.lookup.expanded_recent = Some(showing)
+            }))])
+            .into_any_element(),
         );
     }
     // A few rows (exempt from the scale rules): the index is built with them. A row is known by
@@ -767,14 +759,14 @@ fn recent(
                 showing == Showing::Nothing,
                 |list| list.child(kit::text(Type::Label, c.muted, "Recent").pb(XS)),
                 |list| {
-                    list.child(
-                        Button::quiet("lookup-recent-close", "Hide recent")
-                            .flush_start()
-                            .density(Density::Read)
-                            .on_click(kit::clicked(cx, |root| {
-                                root.pages.lookup.expanded_recent = None
-                            })),
+                    list.child(kit::button::flush_line([Button::quiet(
+                        "lookup-recent-close",
+                        "Hide recent",
                     )
+                    .density(Density::Read)
+                    .on_click(kit::clicked(cx, |root| {
+                        root.pages.lookup.expanded_recent = None
+                    }))]))
                 },
             )
             .child(list)
@@ -945,7 +937,6 @@ fn creation(
                 );
             actions.push(
                 Button::quiet(("lookup-new", at), word)
-                    .flush_start()
                     .name(full)
                     .mark(mark)
                     .density(Density::Read)
@@ -969,7 +960,7 @@ fn creation(
     }
     // A wrapped action starts its line at the text edge, as the first does.
     // Anchor the hint to the whole row so it clears both actions, even when they wrap.
-    let row = kit::button::line(actions)
+    let row = kit::button::flush_line(actions)
         .relative()
         .children(hint.map(|words| kit::tooltip::anchored("lookup-new-hint", words)));
     if let Some(name) = &name

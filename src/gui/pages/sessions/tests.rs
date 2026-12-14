@@ -7891,6 +7891,15 @@ fn plan_add_menu_layout() {
             );
             shell.press("escape");
             assert_eq!(shell.expect_unclipped("Note text"), note);
+            // The Add strip and an object row use the same square, even next to a wide editor.
+            let side = crate::gui::theme::Density::Read.control();
+            for trigger in ["More to add", "More actions for Bridge Ambush"] {
+                assert_eq!(
+                    shell.expect_unclipped(trigger).size,
+                    gpui::size(side, side),
+                    "overflow trigger {trigger} at {dims}"
+                );
+            }
             shell.click("Rest");
             shell.expect_unclipped("Plan short rest");
             shell.expect_unclipped("Rest party (long, full HP)");

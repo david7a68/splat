@@ -92,19 +92,16 @@ pub(super) fn render(
     for kind in CombatFolder::ALL {
         folders = folders.child(combat_folder(root, &campaign, kind, cx));
     }
-    let groups = super::form_groups(root.page_width(window, cx), overview, folders);
-    let mut pane = Pane::new("campaign-link")
-        .flush()
-        .scope(&scope())
+    let groups = kit::FormLayout::new(root.page_width(window, cx)).groups(overview, folders);
+    let scope = scope();
+    Pane::form("campaign-link", &scope)
         .children(campaign_list::blocked_reason(lock))
         .child(groups)
         .child(kit::gap(S))
         .child(details)
-        .child(kit::gap(L));
-    for line in settings::footer("campaign-link-footer", &scope(), lines, cx) {
-        pane = pane.footer(line);
-    }
-    pane.into_any_element()
+        .child(kit::gap(L))
+        .messages(settings::footer("campaign-link-footer", &scope, lines, cx))
+        .into_any_element()
 }
 
 /// Browsing changes only the draft. Keep a path inside the campaign portable.

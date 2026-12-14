@@ -3057,7 +3057,10 @@ fn an_encounters_own_groups() {
     // The card's picker and the menu change the same owner. Even a nameless, empty
     // group remains editable, and neither move may take the next Add with it.
     shell.press("backspace");
-    shell.click_through(&["More actions for ", "Move to another encounter…"]);
+    shell.click_through(&[
+        "More actions for the unnamed item",
+        "Move to another encounter…",
+    ]);
     shell.type_in("Find an encounter", "watch post");
     shell.press("enter");
     shell.expect_unclipped("Group name: ");
@@ -4705,10 +4708,37 @@ fn editor_layout(name: &str, roster: Roster, lookup: bool) {
             if shell.size().width >= px(1920.0) {
                 expect_full_width(shell, title, notes, search, action, true);
             }
-            View {
+            let view = View {
                 notes: shell.expect_unclipped(notes).size,
                 adds: shell.whole_rows("add:"),
+            };
+            if matches!(roster, Roster::Encounter) && !lookup {
+                shell.type_in(search, "zzzzmissing");
+                reads_done(shell);
+                let size = shell.size();
+                shell.capture(&format!(
+                    "{name}__no-creatures__{}x{}",
+                    f32::from(size.width),
+                    f32::from(size.height)
+                ));
+                let heading = shell
+                    .text_bounds(|words| words == "No creatures match")
+                    .expect("only the missing creatures belong in the heading");
+                let advice = shell
+                    .text_bounds(|words| words.starts_with("Try fewer words."))
+                    .expect("the search advice is in the body");
+                let link = shell.expect_unclipped("Open Campaign packages");
+                assert_eq!(heading.left(), advice.left());
+                assert!(link.top() >= heading.bottom() + crate::gui::theme::S);
+                if link.top() >= advice.bottom() {
+                    assert_eq!(
+                        link.left(),
+                        heading.left(),
+                        "the wrapped link starts at the text edge"
+                    );
+                }
             }
+            view
         },
     );
     let wider = views.desktop.notes.height > views.narrow.notes.height

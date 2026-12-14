@@ -371,7 +371,11 @@ fn play_shows_the_party_and_the_fight() {
 /// offers `Arrange` (which needs no session) and `New session`, which goes to Sessions.
 #[test]
 fn no_session_played_is_the_empty_state() {
-    for window in SIZES {
+    use crate::gui::theme::{HAIRLINE_WIDTH, L};
+    for window in SIZES
+        .into_iter()
+        .chain([(960., 640.), (1200., 800.), (3840., 2160.)])
+    {
         let name = sized("screen-empty", window);
         let mut shell = at(&name, window);
         shell.click("DM screen");
@@ -382,6 +386,19 @@ fn no_session_played_is_the_empty_state() {
         );
         shell.expect_no_target("tile Party", "no tile shows");
         shell.capture(&format!("screen-empty__01-not-played__{}", dims(window)));
+        // Even the minimum page fits Resume and New session together. The
+        // second probe starts one hairline inside the secondary button.
+        let resume = shell.expect_unclipped("id:screen-resume");
+        let new = shell.expect_unclipped("id:screen-new-session");
+        shell.expect_unclipped("Arrange the DM screen");
+        assert_eq!(
+            new.left() - resume.right(),
+            L + HAIRLINE_WIDTH,
+            "first steps keep their gap inside the empty pane"
+        );
+        if !SIZES.contains(&window) {
+            continue;
+        }
         if window == SIZES[0] {
             // With no grid drawn, the grid's keys do nothing: no grid is kept as shown, and no
             // tile takes the keyboard.
@@ -4577,7 +4594,14 @@ fn entry_tile_search() {
     // The field's Escape comes before the shell's, which would close the Notes panel.
     shell.press("ctrl-j");
     assert!(shell.notes_open(), "Notes open");
+    shell.screen_reader();
+    assert_eq!(
+        shell.accessible("Link", "Add tab")["expanded"],
+        false,
+        "the empty tile announces its closed Add tab menu"
+    );
     click_in(&mut shell, "pins", "Add tab");
+    assert_eq!(shell.accessible("Link", "Add tab")["expanded"], true);
     shell.click("Entry");
     shell.expect_bounds("Search entries to pin", "choosing Entry opens the search");
     assert_eq!(

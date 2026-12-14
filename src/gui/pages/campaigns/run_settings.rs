@@ -190,20 +190,16 @@ pub(super) fn render(
             "House rules in play",
             Some(words.into()),
             None,
-            kit::wrapping_row()
-                .gap(S)
-                .child(
-                    kit::Button::secondary(
-                        id("run-make-rule"),
-                        crate::trackers::view::MAKE_HOUSE_RULE,
-                    )
+            kit::button::toolbar(
+                kit::Button::secondary(id("run-make-rule"), crate::trackers::view::MAKE_HOUSE_RULE)
                     .blocked(reason)
                     .on_click(cx.listener(|root, _, _, cx| {
                         root.app.trackers.wants_house_rule_note = true;
                         cx.notify();
                     })),
-                )
-                .children(reason.map(kit::help)),
+            )
+            .flex_wrap()
+            .children(reason.map(kit::help)),
         ));
     }
     if !form.house_rules.is_empty() {
@@ -224,10 +220,8 @@ pub(super) fn render(
             switches,
         ));
     }
-    let groups = super::form_groups(root.page_width(window, cx), initiative, rules);
-    let mut pane = Pane::new("run-settings")
-        .flush()
-        .scope(&scope)
+    let groups = kit::FormLayout::new(root.page_width(window, cx)).groups(initiative, rules);
+    let mut pane = Pane::form("run-settings", &scope)
         .children(crate::gui::pages::settings::campaign_list::blocked_reason(
             closed,
         ))
@@ -253,8 +247,5 @@ pub(super) fn render(
         }));
         pane = pane.header(kit::v_flex().child(save).child(kit::rule()));
     }
-    for line in footer {
-        pane = pane.footer(line);
-    }
-    pane.into_any_element()
+    pane.messages(footer).into_any_element()
 }

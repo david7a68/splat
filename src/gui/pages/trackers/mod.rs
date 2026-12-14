@@ -15,7 +15,7 @@ pub(crate) mod tests;
 use crate::design::memo::Revision;
 use crate::design::outcome::{PaneFrame, fault_words, plain::fault_tone};
 use crate::gui::theme::{
-    CONTROL_HEIGHT, Density, FOCUS_WIDTH, HAIRLINE_WIDTH, L, M, RADIUS_CONTROL, S, Type, XS, colors,
+    CONTROL_HEIGHT, Density, FOCUS_WIDTH, L, M, RADIUS_CONTROL, S, Type, XS, colors,
 };
 use crate::gui::{SplatRoot, icons, kit};
 use crate::trackers::ledger::NoticeRef;
@@ -607,17 +607,9 @@ pub(crate) fn render_body(
                     .into_any_element()
             }
         }))
-        .when(!footer.is_empty(), |pane| {
-            pane.child(
-                kit::v_flex()
-                    .gap(S)
-                    .px(sides)
-                    .py(S)
-                    .border_t(HAIRLINE_WIDTH)
-                    .border_color(colors().hairline)
-                    .children(footer),
-            )
-        })
+        .children(
+            kit::panes::message_footer("trackers-scroll", footer).map(|footer| footer.px(sides)),
+        )
         .into_any_element()
 }
 
@@ -858,15 +850,14 @@ fn body(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
                 .child(kit::body_text(format!(
                     "{name} has no trackers or day marks."
                 )))
-                .child(
-                    kit::Button::quiet(
-                        ElementId::Name(format!("trackers-empty-{note}").into()),
-                        "Open note",
-                    )
-                    .line_start()
-                    .density(Density::Read)
-                    .on_click(kit::clicked(cx, move |root| root.app.lookup.open_id(note))),
-                ),
+                .child(kit::button::line([kit::Button::quiet(
+                    ElementId::Name(format!("trackers-empty-{note}").into()),
+                    "Open note",
+                )
+                .density(Density::Read)
+                .on_click(kit::clicked(cx, move |root| {
+                    root.app.lookup.open_id(note)
+                }))])),
         );
     }
     // Each bad definition already has its own line beside its name.
@@ -966,13 +957,7 @@ fn due_row(
                     .press_done(&done_notice, &ticks, done_by.clone());
             }));
         let (dismiss_notice, dismissed_by) = (row.notice.clone(), asker.clone());
-        let mut menu = kit::MenuButton::new(
-            id("menu"),
-            kit::Button::quiet(id("more"), "")
-                .icon(icons::EXPAND)
-                .name(format!("More actions for {}", parts.short))
-                .density(Density::Read),
-        );
+        let mut menu = kit::MenuButton::more(id("menu"), id("more"), &parts.short);
         if !parts.checks.is_empty() {
             menu = menu.item(
                 kit::MenuItem::new("Dismiss")
@@ -1029,24 +1014,23 @@ fn due_row(
         let roll_id = id(&format!("roll-{slot}"));
         let (focus, reveal) = handle(&roll_id, first == Some(slot), cx);
         block = block.child(
-            kit::wrapping_row()
-                .gap(S)
-                .child(
-                    kit::Button::secondary(roll_id, roll.label.clone())
-                        .focus_handle(&focus)
-                        .fit()
-                        .icon(icons::DICE)
-                        .density(Density::Read)
-                        .blocked(roll.blocked)
-                        .on_click(kit::clicked(cx, move |root| {
-                            root.app.trackers.press_in_view(
-                                Act::Roll(notice.clone(), table.clone()),
-                                rolled_by.clone(),
-                            );
-                        })),
-                )
-                .children(roll.blocked.map(kit::secondary_text))
-                .children(reveal.map(kit::reveal::reveal)),
+            kit::button::toolbar(
+                kit::Button::secondary(roll_id, roll.label.clone())
+                    .focus_handle(&focus)
+                    .fit()
+                    .icon(icons::DICE)
+                    .density(Density::Read)
+                    .blocked(roll.blocked)
+                    .on_click(kit::clicked(cx, move |root| {
+                        root.app.trackers.press_in_view(
+                            Act::Roll(notice.clone(), table.clone()),
+                            rolled_by.clone(),
+                        );
+                    })),
+            )
+            .flex_wrap()
+            .children(roll.blocked.map(kit::secondary_text))
+            .children(reveal.map(kit::reveal::reveal)),
         );
         if let Some(names) = &roll.for_names {
             block = block.child(kit::secondary_text(names.clone()));

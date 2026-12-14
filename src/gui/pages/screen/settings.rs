@@ -533,15 +533,11 @@ pub(super) fn dialog(
                 refusal(reason, thing)
                     .actions_under()
                     .action(keep)
-                    .destructive(discard()),
+                    .action(discard()),
             );
         }
         Some(reason @ Reason::Gone) => {
-            dialog = dialog.child(
-                refusal(reason, thing)
-                    .actions_under()
-                    .destructive(discard()),
-            );
+            dialog = dialog.child(refusal(reason, thing).actions_under().action(discard()));
         }
         other => {
             if let Some(reason) = other {

@@ -84,12 +84,11 @@ pub(super) fn render(
         });
     let resume = continue_fight(run, continue_room, cx);
     let reason = run.close_reason().map(kit::secondary_text);
-    let summary = kit::h_flex()
+    let summary = kit::button::toolbar(super::footer::close_button(run, cx))
         .gap(theme::M)
         .min_h(theme::L * 4.0)
         .flex_1()
         .min_w_0()
-        .child(super::footer::close_button(run, cx))
         .child(title);
     let actions = kit::h_flex().gap(theme::S).justify_end();
     let header = if stacked {
@@ -178,15 +177,7 @@ pub(super) fn render(
         .child(kit::rule())
         .child(kit::gap(theme::S))
         .child(body)
-        .when(!messages.is_empty(), |page| {
-            page.child(
-                kit::v_flex()
-                    .flex_none()
-                    .gap(theme::S)
-                    .pt(theme::S)
-                    .children(messages),
-            )
-        })
+        .children(kit::panes::message_footer("run-ended", messages))
         .into_any_element()
 }
 

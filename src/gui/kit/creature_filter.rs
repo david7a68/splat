@@ -178,8 +178,7 @@ impl RenderOnce for FilterBar {
             child(&self.id, "button"),
             format!("{} {}", filter_word(filter), icons::DOWN),
         )
-        // Not `line_start`: the bar starts at a pane's edge beside a splitter, and a hung frame
-        // would touch it (every target clear of a splitter).
+        // Keep the trigger inside the bar so its frame clears the splitter.
         .selected(count > 0)
         .name(format!("Filter {}", self.entries));
         let menu = match &self.choices {

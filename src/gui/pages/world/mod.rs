@@ -11,7 +11,7 @@ use crate::persistence::Campaign;
 use crate::world::page::Layout;
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, KeyBinding, ParentElement, Styled,
-    Window, actions, div, prelude::*, px,
+    Window, actions, div, px,
 };
 use std::sync::Arc;
 
@@ -171,9 +171,15 @@ pub(crate) fn render(
     } else {
         (width * 0.22).clamp(px(LIST_WIDTH), px(LIST_RANGE.end))
     };
-    let visible_width = kit::edge::column_width(kit::edge::WORLD.key(), cx).map_or(list_width, px);
+    let size = kit::ListSize::new(
+        kit::edge::WORLD,
+        list_width,
+        px(LIST_RANGE.start)..px(LIST_RANGE.end),
+    );
+    let visible_width = size.width(cx);
     // A saved splitter or Directory can leave less room than the window suggests.
-    let inset_and_bar = theme::L + theme::S + theme::SCROLL_BAR_WIDTH;
+    let inset_and_bar =
+        kit::ListDetail::DETAIL_GUTTER + kit::ListDetail::LIST_GUTTER + theme::SCROLL_BAR_WIDTH;
     let spare = width - visible_width - theme::READER_MEASURE - inset_and_bar;
     let connections_range = px(224.0)..spare.min(px(500.0));
     if let Some(index) = &index {
@@ -218,14 +224,10 @@ pub(crate) fn render(
     let dialog = files::dialog(root, &index, window, cx);
     let list = list::render(root, &index, visible_width, window, cx);
     // Form and check panes reserve the inner gutter for hanging quiet buttons.
-    let inset = if matches!(
+    let note = matches!(
         root.app.world_page.pane(&index),
         crate::world::page::Pane::Note(_)
-    ) {
-        theme::L
-    } else {
-        theme::L - theme::S
-    };
+    );
     let pane = panes::render(root, &campaign, &index, window, cx);
     let pane = if root.pages.world.separate_connections
         && let crate::world::page::Pane::Note(at) = root.app.world_page.pane(&index)
@@ -236,42 +238,34 @@ pub(crate) fn render(
         div()
             .size_full()
             .max_w(theme::LIST_MEASURE + inset_and_bar + side)
-            .child(
-                kit::Columns::new("world-reading")
-                    .rest(div().size_full().pr(theme::S).child(pane))
-                    .column(
-                        side,
-                        connections_range,
-                        div().size_full().pl(theme::L).child(
-                            kit::Pane::new(("world-context", at))
-                                .flush()
-                                .scope(&detail_scope())
-                                .child(connections),
-                        ),
-                    ),
-            )
+            .child(kit::ListDetail::with_aside(
+                "world-reading",
+                pane,
+                side,
+                connections_range,
+                kit::Pane::form(("world-context", at), &detail_scope()).child(connections),
+            ))
             .into_any_element()
     } else {
         pane
     };
-    page.child(
-        div().flex_1().min_h_0().child(
-            kit::Columns::new(if directory {
-                "world-directory-columns"
-            } else {
-                "world-columns"
-            })
-            .column(
-                list_width,
-                px(LIST_RANGE.start)..px(LIST_RANGE.end),
-                div().size_full().pr(theme::S).child(list),
-            )
-            .saved(kit::edge::WORLD)
-            .rest(div().size_full().pl(inset).child(pane)),
-        ),
-    )
-    .children(dialog)
-    .into_any_element()
+    let columns = kit::ListDetail::new(
+        if directory {
+            "world-directory-columns"
+        } else {
+            "world-columns"
+        },
+        size,
+        list,
+    );
+    let body = if note {
+        columns.detail(pane).into_any_element()
+    } else {
+        columns.inset_detail(pane).into_any_element()
+    };
+    page.child(div().flex_1().min_h_0().child(body))
+        .children(dialog)
+        .into_any_element()
 }
 
 /// Escape on the page: an open picker closes, else the root's Escape goes on (Lookup, the notes
@@ -325,44 +319,32 @@ fn header(
     let (count, fixing, unreadable) = index
         .map(crate::world::page::WorldPage::header_counts)
         .unwrap_or_default();
-    let mut line = kit::wrapping_row()
-        .gap(theme::S)
-        .min_h(theme::Density::Scan.control())
-        .child(
-            kit::flex_row()
-                .items_baseline()
-                .gap(theme::S + theme::XS)
-                .child(kit::text(theme::Type::Title, c.text, "World").whitespace_nowrap())
-                .when_some(count, |title, count| {
-                    title.child(kit::secondary_text(count))
-                }),
-        )
-        .when(!empty, |line| {
-            line.child(
-                kit::Segmented::new(
-                    "world-view",
-                    ["Outline", "Directory", "Storylines"],
-                    match root.app.world_page.layout() {
-                        Layout::Storylines | Layout::Reminders => 2,
-                        Layout::Directory(_) => 1,
-                        _ => 0,
-                    },
-                )
-                .on_select(kit::on_edit(cx, |root, at: &usize| match *at {
-                    0 => root.app.world_page.show_outline(),
-                    1 => root.app.world_page.show_list(Layout::Directory(None)),
-                    2 => {
-                        if let Some(index) = root.app.lookup.index() {
-                            root.app.world_page.show_journal(&index)
-                        }
-                    }
-                    _ => {}
-                })),
+    let mut actions = Vec::new();
+    if !empty {
+        actions.push(
+            kit::Segmented::new(
+                "world-view",
+                ["Outline", "Directory", "Storylines"],
+                match root.app.world_page.layout() {
+                    Layout::Storylines | Layout::Reminders => 2,
+                    Layout::Directory(_) => 1,
+                    _ => 0,
+                },
             )
-        })
-        .when(!empty, |line| {
-            line.child(new_menu("world-new", index.is_none(), false, cx))
-        });
+            .on_select(kit::on_edit(cx, |root, at: &usize| match *at {
+                0 => root.app.world_page.show_outline(),
+                1 => root.app.world_page.show_list(Layout::Directory(None)),
+                2 => {
+                    if let Some(index) = root.app.lookup.index() {
+                        root.app.world_page.show_journal(&index)
+                    }
+                }
+                _ => {}
+            }))
+            .into(),
+        );
+        actions.push(new_menu("world-new", index.is_none(), false, cx).into());
+    }
     if let (Some(fixing), Some(index)) = (fixing, index) {
         let mut menu = kit::StatusMenu::new(
             "world-fixing",
@@ -382,7 +364,7 @@ fn header(
                 );
             }
         }
-        line = line.child(menu);
+        actions.push(menu.into());
     }
     if let (Some(unreadable), Some(index)) = (unreadable, index) {
         let id = "world-unreadable";
@@ -393,7 +375,11 @@ fn header(
             })
         };
         if let [(path, _)] = index.broken_world.as_slice() {
-            line = line.child(kit::status_link(id, status).on_click(open(path.clone(), cx)));
+            actions.push(
+                kit::status_link(id, status)
+                    .on_click(open(path.clone(), cx))
+                    .into(),
+            );
         } else {
             let mut menu = kit::StatusMenu::new(id, status);
             if kit::menu::is_open(&id.into(), window, cx) {
@@ -402,16 +388,10 @@ fn header(
                         .item(kit::MenuItem::new(path.clone()).on_click(open(path.clone(), cx)));
                 }
             }
-            line = line.child(menu);
+            actions.push(menu.into());
         }
     }
-    kit::v_flex()
-        .w_full()
-        .flex_none()
-        .child(line)
-        .child(kit::rule().mt(theme::LINE_GAP))
-        .child(kit::gap(theme::L))
-        .into_any_element()
+    kit::page_header("World", count.map(Into::into), actions).into_any_element()
 }
 
 /// `New ▾` and its choices. `…` marks a choice
@@ -421,7 +401,7 @@ fn new_menu(
     loading: bool,
     first: bool,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> kit::MenuButton {
     let mut menu = kit::MenuButton::new(
         id,
         kit::Button::primary_when(first, (id, 0u32), format!("New {}", icons::DOWN))
@@ -443,5 +423,5 @@ fn new_menu(
             })),
         );
     }
-    menu.into_any_element()
+    menu
 }

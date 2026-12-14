@@ -217,17 +217,17 @@ pub(super) fn render(
                 "Source"
             };
             let side = if stacked { "Top" } else { "Left" };
-            Some(
-                kit::Button::quiet("session-left-source", format!("{side} · {label}"))
-                    .name(format!("{label} in left editor"))
-                    .hint("Switch between Source and Formatted (Ctrl+E)")
-                    .line_start()
-                    .density(Density::Read)
-                    .on_click(move |_, window, cx| {
-                        left.focus(window, cx);
-                        left.toggle_source(window, cx);
-                    }),
+            Some(kit::button::line([kit::Button::quiet(
+                "session-left-source",
+                format!("{side} · {label}"),
             )
+            .name(format!("{label} in left editor"))
+            .hint("Switch between Source and Formatted (Ctrl+E)")
+            .density(Density::Read)
+            .on_click(move |_, window, cx| {
+                left.focus(window, cx);
+                left.toggle_source(window, cx);
+            })]))
         })
         .flatten();
     // Measure only the space below Last time. A carry-over summary
@@ -294,13 +294,8 @@ pub(super) fn render(
     .unwrap_or_default();
     let scope = kit::UndoScope::new("session");
     let footer = footer::lines("session-footer", &scope, lines, on_session_press(), cx);
-    scope
-        .column()
-        .size_full()
-        .child(top)
-        .child(kit::gap(S))
-        .child(div().min_h_0().flex_1().child(body))
-        .children(footer::section(footer))
+    kit::Pane::editor("session", &scope, top.pb(S), body)
+        .messages(footer)
         .into_any_element()
 }
 
@@ -417,24 +412,20 @@ pub(super) fn record_control(
     root: &mut SplatRoot,
     window: &mut Window,
     cx: &mut Context<SplatRoot>,
-) -> AnyElement {
+) -> gpui::Div {
     match root.app.sessions.gv_record_control(&root.app.processing) {
         RecordControl::Stop { name } => {
             let live = record_line(root, window, false, cx);
-            kit::wrapping_row()
-                .gap(S)
-                .children(live)
-                .child(
-                    kit::Button::secondary("session-stop-recording", "Stop recording")
-                        .icon(icons::STOP_RECORDING)
-                        .name(name.clone())
-                        .hint(name)
-                        .on_click(kit::clicked(cx, |root| {
-                            let ctx = root.ctx.clone();
-                            root.app.sessions.gv_stop_recording(&ctx);
-                        })),
-                )
-                .into_any_element()
+            kit::wrapping_row().gap(S).children(live).child(
+                kit::Button::secondary("session-stop-recording", "Stop recording")
+                    .icon(icons::STOP_RECORDING)
+                    .name(name.clone())
+                    .hint(name)
+                    .on_click(kit::clicked(cx, |root| {
+                        let ctx = root.ctx.clone();
+                        root.app.sessions.gv_stop_recording(&ctx);
+                    })),
+            )
         }
         RecordControl::Record { blocked } => {
             let id = gpui::ElementId::from("record-consent");
@@ -460,7 +451,6 @@ pub(super) fn record_control(
                 .gap(S)
                 .child(kit::Popover::new(id, trigger, div().children(content)))
                 .children(settings)
-                .into_any_element()
         }
     }
 }
@@ -748,9 +738,8 @@ fn last_time(
         return kit::v_flex()
             .child(row)
             .child(
-                kit::h_flex()
+                kit::button::toolbar(button)
                     .gap(XS)
-                    .child(button.line_start())
                     .children(parts.map(|part| part.min_w_0())),
             )
             .into_any_element();
@@ -802,11 +791,13 @@ fn gone(root: &mut SplatRoot, window: &mut Window, cx: &mut Context<SplatRoot>) 
         Rc::new(|root, press, _, _| root.app.sessions.gv_draft_press(press, false)),
         cx,
     );
-    scope
-        .column()
-        .size_full()
-        .child(kit::h_flex().min_h(Density::Scan.control()).child(title))
-        .child(div().flex_1().min_h_0().children(editor))
-        .children(footer::section(footer))
-        .into_any_element()
+    let header = kit::h_flex().min_h(Density::Scan.control()).child(title);
+    kit::Pane::editor(
+        "session-gone",
+        &scope,
+        header,
+        div().size_full().children(editor),
+    )
+    .messages(footer)
+    .into_any_element()
 }

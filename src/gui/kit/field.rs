@@ -673,12 +673,12 @@ impl RenderOnce for TextField {
                 );
             }
             if names.len() > 0 {
-                let mut more = super::MenuButton::new(
+                let mut more = super::MenuButton::icon(
                     ElementId::NamedChild(id.clone(), "suggestions".into()),
-                    super::Button::quiet(ElementId::NamedChild(id, "more".into()), "")
-                        .icon(crate::gui::icons::EXPAND)
-                        .name("More suggestions")
-                        .density(density),
+                    super::IconButton::overflow(
+                        ElementId::NamedChild(id, "more".into()),
+                        "More suggestions",
+                    ),
                 );
                 for name in names {
                     more =

@@ -17,8 +17,7 @@ use crate::gui::theme::TypeFace;
 mod close;
 mod draft_links;
 mod file;
-#[cfg(test)]
-mod gallery;
+pub(crate) mod gallery;
 #[cfg(test)]
 pub(crate) mod harness;
 #[allow(
@@ -50,7 +49,7 @@ mod tests;
 pub mod theme;
 mod touchpad;
 
-use crate::gui::kit::{flex_row, v_flex, wrapping_row};
+use crate::gui::kit::{flex_row, v_flex};
 use crate::state_context::StateContext;
 use crate::{CampaignTab, CloseState, Page, SettingsTab, Splat};
 use gpui::{
@@ -90,25 +89,38 @@ pub(crate) const POLL_EVERY: Duration = Duration::from_millis(50);
 
 /// Open the GPUI app's window and run until it closes.
 pub fn run() {
-    gpui_platform::application().run(|cx: &mut App| {
+    run_window("Splat", "splat", window_bounds, |window, cx| {
+        SplatRoot::new(Splat::default(), window, cx)
+    });
+}
+
+/// The app and the kit gallery share a platform window, theme and key bindings.
+/// Only the app restores a window or constructs a campaign and its background tasks.
+fn run_window<V: Render + 'static>(
+    title: &'static str,
+    app_id: &'static str,
+    bounds: fn(&App) -> WindowBounds,
+    view: fn(&mut Window, &mut Context<V>) -> V,
+) {
+    gpui_platform::application().run(move |cx: &mut App| {
         init(cx);
         let options = WindowOptions {
-            window_bounds: Some(window_bounds(cx)),
+            window_bounds: Some(bounds(cx)),
             window_min_size: Some(size(px(WINDOW_MIN_SIZE.0), px(WINDOW_MIN_SIZE.1))),
             titlebar: Some(TitlebarOptions {
-                title: Some("Splat".into()),
+                title: Some(title.into()),
                 ..Default::default()
             }),
-            app_id: Some("splat".to_owned()),
+            app_id: Some(app_id.to_owned()),
             ..Default::default()
         };
-        let opening = cx.open_window(options, |window, cx| {
-            let root = cx.new(|cx| SplatRoot::new(Splat::default(), window, cx));
+        let opening = cx.open_window(options, move |window, cx| {
+            let root = cx.new(|cx| view(window, cx));
             cx.new(|cx| gpui_component::Root::new(root, window, cx))
         });
         cx.spawn(async move |cx| {
             if let Err(error) = opening.await {
-                eprintln!("Splat could not open its window: {error}");
+                eprintln!("{title} could not open its window: {error}");
                 cx.update(|cx| cx.quit());
             }
         })
@@ -149,12 +161,16 @@ fn window_bounds(cx: &App) -> WindowBounds {
         Some((bounds, WindowState::Normal)) => WindowBounds::Windowed(bounds),
         Some((bounds, WindowState::Maximized)) => WindowBounds::Maximized(bounds),
         Some((bounds, WindowState::FullScreen)) => WindowBounds::Fullscreen(bounds),
-        None => WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)),
-            cx,
-        )),
+        None => default_bounds(cx),
     }
+}
+
+fn default_bounds(cx: &App) -> WindowBounds {
+    WindowBounds::Windowed(Bounds::centered(
+        None,
+        size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)),
+        cx,
+    ))
 }
 
 /// The window's title: the open campaign and the page, then the app (`Emberfall · Encounters
@@ -453,15 +469,8 @@ impl SplatRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !keys::is(keys::AppKey::Undo, event, cx) {
-            return;
-        }
-        let view = self.undo_view(window, cx);
-        if let Some(press) = kit::undo_key::key_down(event, &self.focus, view, window, cx) {
-            cx.stop_propagation();
-            if let Some(press) = press {
-                window.defer(cx, move |window, cx| press(window, cx));
-            }
+        if keys::is(keys::AppKey::Undo, event, cx) {
+            press_undo(event, &self.focus, self.undo_view(window, cx), window, cx);
         }
     }
 
@@ -950,7 +959,7 @@ impl SplatRoot {
     fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (AnyElement, bool) {
         #[cfg(test)]
         if self.gallery.is_some() {
-            return (gallery::render(self, window, cx), false);
+            return (gallery::render(self, window, cx).into_any_element(), false);
         }
         #[cfg(test)]
         if let Some(preview) = pages::reader::render_preview(self, window, cx) {
@@ -977,23 +986,17 @@ impl SplatRoot {
             .icon(icons::LIBRARY)
             .on_click(cx.listener(|root, _, _, cx| root.show_page(Page::Library, cx)));
         let action = if no_campaigns {
-            // Each page uses the same local form as Settings. The Library
-            // starts the line below it. Not `line_start`: the line starts at the rail's edge,
-            // and a hanging icon would touch it.
+            // Each page uses the same local form as Settings.
             v_flex()
                 .items_start()
                 .gap(theme::L)
                 .child(pages::settings::render_add_campaign_form(self, cx))
-                .child(library)
+                .child(kit::empty::steps([library]))
                 .into_any_element()
         } else {
             let first = kit::Button::primary("no-campaign-action", "Open a campaign")
                 .on_click(|_, window, cx| kit::menu::open_popup("active-campaign", window, cx));
-            wrapping_row()
-                .gap(theme::L)
-                .child(first)
-                .child(library)
-                .into_any_element()
+            kit::empty::steps([first, library]).into_any_element()
         };
         let (title, then) = if no_campaigns {
             (
@@ -1147,10 +1150,9 @@ impl SplatRoot {
             CampaignTab::Link => (pages::campaigns::render_link(self, window, cx), None),
         };
         // Preparing Packages refreshes its counts after an edit or a load.
-        let mut actions = vec![entries.into_any_element()];
+        let mut actions = vec![entries.into()];
         if self.app.campaign_tab() == CampaignTab::Packages {
-            actions
-                .push(kit::secondary_text(self.app.campaign_content.context()).into_any_element());
+            actions.push(kit::secondary_text(self.app.campaign_content.context()).into());
         }
         kit::tabs::scope(v_flex(), "campaign-tabs")
             .size_full()
@@ -1162,15 +1164,50 @@ impl SplatRoot {
     }
 }
 
+fn press_undo(
+    event: &gpui::KeyDownEvent,
+    focus: &FocusHandle,
+    view: u64,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if let Some(press) = kit::undo_key::key_down(event, focus, view, window, cx) {
+        cx.stop_propagation();
+        if let Some(press) = press {
+            window.defer(cx, move |window, cx| press(window, cx));
+        }
+    }
+}
+
+fn begin_kit_frame(cards: &kit::link_card::Owner, window: &mut Window, cx: &mut App) {
+    kit::layer::begin_frame(window, cx);
+    kit::markdown::select::begin_frame(window, cx);
+    kit::tabs::begin_frame(window, cx);
+    kit::menu::begin_frame(window, cx);
+    kit::link_card::begin_frame(cards, window, cx);
+}
+
+fn window_surface() -> gpui::Div {
+    let c = colors();
+    div()
+        .relative()
+        .size_full()
+        .bg(c.page)
+        .text_color(c.text)
+        // The fallbacks every element inherits (a field's words too).
+        .font(theme::font(
+            theme::family::UI,
+            gpui::FontWeight::NORMAL,
+            gpui::FontStyle::Normal,
+        ))
+        .text_size(theme::Type::Body.size_px())
+}
+
 impl Render for SplatRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
         kit::probe::clear(self.probe_window);
-        kit::layer::begin_frame(window, cx);
-        kit::markdown::select::begin_frame(window, cx);
-        kit::tabs::begin_frame(window, cx);
-        kit::menu::begin_frame(window, cx);
-        kit::link_card::begin_frame(&self.cards, window, cx);
+        begin_kit_frame(&self.cards, window, cx);
         self.frame_logic(window, cx);
         kit::spelling::poll(self, window, cx);
         self.place_lookup(window, cx);
@@ -1255,7 +1292,7 @@ impl Render for SplatRoot {
                 CloseState::Open => None,
             },
         ];
-        div()
+        window_surface()
             .id("splat-root")
             .key_context("SplatRoot")
             // A press that no control took (the rail's or a side panel's blank room) gives the
@@ -1387,20 +1424,8 @@ impl Render for SplatRoot {
             .on_key_down(pages::run::key_listener(cx, pages::run::KeySource::Beside))
             .on_key_down(cx.listener(Self::undo_key))
             .capture_key_up(|event, window, cx| kit::undo_key::key_up(event, window, cx))
-            .relative()
             .flex()
             .flex_row()
-            .size_full()
-            .bg(c.page)
-            .text_color(c.text)
-            // The fallbacks every element inherits (a field's words too); `theme::font` gives
-            // measured text the same ones.
-            .font(theme::font(
-                theme::family::UI,
-                gpui::FontWeight::NORMAL,
-                gpui::FontStyle::Normal,
-            ))
-            .text_size(theme::Type::Body.size_px())
             // First, so a touchpad's scroll is at the chosen speed before anything sees it.
             .child(touchpad::listener(self.app.touchpad_speed))
             .child(clock_on_press(self.ctx.clone()))

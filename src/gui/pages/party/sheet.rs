@@ -238,13 +238,9 @@ pub(super) fn view(
     } else if !root.app.party.reader.loading() {
         body = body.child(kit::text(Type::Body, c.muted, missing_sheet(connected)));
     }
-    let mut pane = kit::Pane::new(id(format!("party-sheet-{selected}-{page}")))
-        .flush()
-        .scope(&scope())
-        .child(body);
-    for line in lines {
-        pane = pane.footer(line);
-    }
+    let pane = kit::Pane::form(id(format!("party-sheet-{selected}-{page}")), &scope())
+        .child(body)
+        .messages(lines);
     column
         .child(kit::target(
             div().flex_1().min_h_0().child(pane),

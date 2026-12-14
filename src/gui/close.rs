@@ -232,8 +232,8 @@ pub fn prompt(
         );
     }
     if loses {
-        dialog = dialog
-            .destructive(kit::Button::destructive("close-discard", discard_label).on_click(close));
+        dialog =
+            dialog.action(kit::Button::destructive("close-discard", discard_label).on_click(close));
     } else if !only_run_unsaved && !can_save {
         dialog =
             dialog.action(kit::Button::secondary("close-discard", discard_label).on_click(close));

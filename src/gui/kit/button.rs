@@ -5,13 +5,14 @@
 //!   has no edge, destructive has a red edge and red words.
 //! - A blocked action says why on hover and keyboard focus (`.blocked(Some(reason))`). A page that
 //!   blocks one control also shows the reason beside it in `Small` words.
-//! - A quiet action that starts a line of text uses `.line_start()`: its words stay at the text
-//!   edge and its padding (and icon) hang in the gutter.
+//! - The row owns alignment. Use `line` for one or more actions, `flush_line` at a scroll mask
+//!   or splitter, `toolbar` for a leading action followed by other content.
 //! - Every target is at least 24 px; the default height is `CONTROL_HEIGHT` (30 px), the height
 //!   of a one-line text field.
 //! - Words that may not fit (a name the DM typed, in `line`) are the button's: `fit()` cuts them
 //!   with `…` in the room its parent gives, and the whole words are its hover and its name.
 use super::focus::Ring;
+use super::outcome::{Choices, MessageAction};
 use super::{OnClick, target, tooltip::tip};
 use crate::gui::kit::wrapping_row;
 use crate::gui::theme::{
@@ -275,17 +276,23 @@ impl Button {
         self
     }
 
-    /// Align the words to the text edge. A wrapping line respects an explicit flush edge.
-    pub fn line_start(mut self) -> Self {
-        if self.start == Start::Normal {
+    pub(super) fn is_quiet(&self) -> bool {
+        self.kind == Kind::Quiet
+    }
+
+    /// A bordered action starts with its frame. A quiet one starts with its words.
+    /// Keep this in the kit. A page cannot predict which action will wrap.
+    pub(super) fn at_text_edge(mut self) -> Self {
+        if self.lead_in() > px(0.) {
             self.start = Start::Hanging;
         }
         self
     }
 
-    /// Start at the text edge in a pane or tile with no gutter.
-    pub fn flush_start(mut self) -> Self {
-        self.start = Start::Flush;
+    fn flush(mut self) -> Self {
+        if self.is_quiet() && !self.full_width {
+            self.start = Start::Flush;
+        }
         self
     }
 
@@ -337,7 +344,7 @@ impl Button {
         self
     }
 
-    fn padding(&self) -> Pixels {
+    pub(super) fn padding(&self) -> Pixels {
         if self.compact {
             XS
         } else if self.kind == Kind::Quiet {
@@ -387,12 +394,19 @@ impl Button {
         S + words
     }
 
-    /// How far a `line_start` button hangs left of its frame's place: its padding, and its
+    /// How far a quiet button hangs left of its frame's place: its padding, and its
     /// icon's slot, so its words start at the text edge. A row of actions that may start a line
     /// (`kit::Message`'s band) adds it to the gap before them.
-    pub fn hang(&self) -> Pixels {
+    pub(super) fn hang(&self) -> Pixels {
         if self.start != Start::Hanging {
             return px(0.0);
+        }
+        self.lead_in()
+    }
+
+    fn lead_in(&self) -> Pixels {
+        if !self.is_quiet() || self.full_width || self.start == Start::Flush {
+            return px(0.);
         }
         self.padding()
             + if self.icon.is_some() {
@@ -400,6 +414,11 @@ impl Button {
             } else {
                 px(0.0)
             }
+    }
+
+    /// The actual room occupied by the first control in a `toolbar`.
+    pub fn leading_width(&self, window: &Window) -> Pixels {
+        self.width(window) - self.lead_in()
     }
 }
 
@@ -539,7 +558,7 @@ impl RenderOnce for Button {
             _ => px(0.0),
         };
         let name = self.name.clone().unwrap_or_else(|| self.label.clone());
-        // A `line_start` action hangs its padding, and its icon, left of the text edge.
+        // A leading action hangs its padding and icon left of the text edge.
         let hang = self.hang();
         // The caller's handle, or the button's own, kept under its id (`focus::tab_stop`).
         let keyboard = self
@@ -700,15 +719,16 @@ impl RenderOnce for Button {
     }
 }
 
-/// Keep the way out first, then the named commit, including on a wrapped line.
-pub fn form_actions(cancel: impl IntoElement, commit: Button) -> gpui::Div {
-    wrapping_row().gap(S).child(cancel).child(commit)
+/// A first action followed by counts, status, fields or other controls.
+/// A group of buttons alone belongs in `line` so each new line aligns too.
+pub fn toolbar(first: impl MessageAction) -> gpui::Div {
+    super::h_flex().gap(S).child(first.at_text_edge())
 }
 
 /// A new file has one destination or one reason it cannot be created.
 /// That same decision supplies the visible line and enables the button.
 pub fn create_actions(
-    cancel: impl IntoElement,
+    cancel: impl MessageAction,
     create: Button,
     destination: Result<String, String>,
 ) -> gpui::Div {
@@ -733,27 +753,77 @@ pub fn create_actions(
         .child(form_actions(cancel, create))
 }
 
-/// Actions on one line that wraps (Lookup's `New NPC “…”` and `New location “…”`, World's
-/// `Make NPC` and `Make location`). Every action that starts a line, the first line or one it
-/// wrapped to, stands at the text edge: a quiet one is `line_start` (its words at the edge, its
-/// padding and icon in the gutter), a bordered one has its frame there. On a line the actions
+/// A toolbar at a clip edge. Make room for the entire first control inside
+/// the row. Wrapped content lines up under its words.
+pub fn inset_toolbar(first: Button) -> gpui::Div {
+    let inset = first.lead_in();
+    toolbar(first).pl(inset)
+}
+
+/// Keep the way out first, then the named commit, including on a wrapped line.
+pub fn form_actions(cancel: impl MessageAction, commit: Button) -> gpui::Div {
+    form_choices(cancel.at_text_edge(), commit)
+}
+
+fn form_choices(cancel: impl MessageAction, commit: Button) -> gpui::Div {
+    let mut choices = Choices::new();
+    choices.push(cancel, |button| button.into_any_element());
+    choices.push(commit, |button| button.fit().into_any_element());
+    choices.row()
+}
+
+/// When a compact form shares the field's row, keep both targets inside the
+/// row and both actions together when the row wraps.
+pub fn inline_form_actions(cancel: Button, commit: Button) -> gpui::Div {
+    form_choices(cancel, commit).flex_none()
+}
+
+/// A form ending with its blocked reason or preview between the way out and
+/// the commit. The two actions have priority over the available room.
+pub fn form_with_hint(
+    cancel: Option<Button>,
+    hint: Option<impl IntoElement>,
+    commit: Button,
+) -> gpui::Div {
+    super::h_flex()
+        .gap(S)
+        .children(cancel.map(Button::at_text_edge))
+        .child(div().flex_1().min_w_0().children(hint))
+        .child(commit)
+}
+
+/// Actions on one line that wraps (World's `Make NPC` and `Make location`).
+/// Every action that starts a line, the first line or one it
+/// wrapped to, stands at the text edge: a quiet one has its words at the edge, its
+/// padding and icon in the gutter, a bordered one has its frame there. On a line the actions
 /// stand at least `S` apart (exactly `S` between actions that hang alike). Where a line wraps is
 /// the layout's: no action's place in the list says that it starts a line. An action wider than
 /// a whole line ends at the line's end, its words cut with `…` (`Button::fit`).
 pub fn line(actions: impl IntoIterator<Item = Button>) -> gpui::Div {
-    let actions: Vec<Button> = actions
-        .into_iter()
-        .map(|action| {
-            let action = action.fit();
-            if action.kind == Kind::Quiet && !action.full_width {
-                action.line_start()
-            } else {
-                action
-            }
-        })
-        .collect();
+    action_line(actions.into_iter().map(Button::at_text_edge))
+}
+
+/// At a splitter or mask, omit leading padding instead of hanging outside
+/// the clip. Framed controls keep their padding in both kinds of row.
+pub fn flush_line(actions: impl IntoIterator<Item = Button>) -> gpui::Div {
+    action_line(actions.into_iter().map(Button::flush))
+}
+
+/// A group after a field or at the right edge. It wraps within its own
+/// bounds. No control borrows room from its neighbour.
+pub fn inline_line(actions: impl IntoIterator<Item = Button>) -> gpui::Div {
+    wrapping_row()
+        .gap(S)
+        .children(actions.into_iter().map(Button::fit))
+}
+
+fn action_line(actions: impl Iterator<Item = Button>) -> gpui::Div {
+    let actions: Vec<Button> = actions.map(Button::fit).collect();
+    if actions.len() == 1 {
+        return super::h_flex().min_w_0().children(actions);
+    }
     // The line reaches `reach` into the gutter, and each action takes it back less its own
-    // hang: at a line's start the action stands where `line_start` puts it, and after another
+    // hang: at a line's start the action stands at the edge, and after another
     // it stands `reach - hang` (at least `S`) after that one's frame.
     let reach = actions.iter().map(Button::hang).fold(px(0.0), Pixels::max) + S;
     wrapping_row().gap_y(S).ml(-reach).children(
@@ -792,6 +862,7 @@ pub struct IconButton {
     icon: &'static str,
     name: SharedString,
     listed: bool,
+    focus: Option<gpui::FocusHandle>,
     hint: Option<SharedString>,
     on: Option<bool>,
     expanded: Option<bool>,
@@ -800,6 +871,9 @@ pub struct IconButton {
 }
 
 impl IconButton {
+    /// The same square for drawing and for deciding which actions fit beside it.
+    pub const SIZE: Pixels = Density::Read.control();
+
     /// The rail and Lookup use paired history arrows. A link to a parent
     /// instead names that destination on the button.
     pub fn history(
@@ -824,6 +898,7 @@ impl IconButton {
             icon,
             name: name.into(),
             listed: false,
+            focus: None,
             hint: None,
             on: None,
             expanded: None,
@@ -845,6 +920,12 @@ impl IconButton {
         self
     }
 
+    /// Follow a row as it moves, or let a shortcut focus this control.
+    pub fn track(mut self, handle: &gpui::FocusHandle) -> Self {
+        self.focus = Some(handle.clone());
+        self
+    }
+
     /// A view toggle: shown on (selected fill) or off.
     pub fn toggled(mut self, on: bool) -> Self {
         self.on = Some(on);
@@ -862,10 +943,13 @@ impl IconButton {
 impl RenderOnce for IconButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors();
-        let size = Density::Read.control();
+        let size = Self::SIZE;
         let on = self.on == Some(true);
         let hint = self.hint.clone().unwrap_or_else(|| self.name.clone());
-        let keyboard = super::focus::own_handle(&self.id, window, cx).tab_stop(true);
+        let keyboard = self
+            .focus
+            .unwrap_or_else(|| super::focus::own_handle(&self.id, window, cx))
+            .tab_stop(true);
         let button = div()
             .id(self.id.clone())
             .flex()
@@ -907,5 +991,91 @@ impl RenderOnce for IconButton {
         };
         let button = target(button, self.name.clone());
         target(button, element_name(&self.id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures::Seed;
+    use crate::gui::{harness::layout, icons, kit, theme::L};
+    use std::rc::Rc;
+
+    /// The same controls on their own, at a scroll mask and after another
+    /// control. The second action moves onto the first line as the pane grows.
+    #[test]
+    fn action_rows_own_their_edges() {
+        let views = layout(
+            "kit-action-rows",
+            Seed::Empty,
+            |shell| {
+                shell.show_preview(Rc::new(|_, window, _| {
+                    let width = window.viewport_size().width / 5.;
+                    let actions = line([
+                        Button::secondary("make", "Make storyline"),
+                        Button::quiet("reminders", "Show all reminders").icon(icons::ADD),
+                    ]);
+                    let menu = kit::MenuButton::new(
+                        "discard-menu",
+                        Button::quiet("discard", "Discard draft…"),
+                    )
+                    .item(kit::MenuItem::new("Keep draft"));
+                    kit::v_flex()
+                        .size_full()
+                        .pl(S + ICON_SLOT)
+                        .child(
+                            kit::v_flex()
+                                .w(width)
+                                .gap(S)
+                                .child(kit::body_text("Storylines"))
+                                .child(actions)
+                                .child(
+                                    flush_line([Button::quiet("more", "More reminders")])
+                                        .overflow_hidden(),
+                                )
+                                .child(form_actions(menu, Button::secondary("save", "Save")))
+                                .child(inline_form_actions(
+                                    Button::quiet("cancel", "Cancel"),
+                                    Button::destructive("remove", "Remove"),
+                                )),
+                        )
+                        .child(kit::target(div().flex_1(), "Notes space"))
+                        .into_any_element()
+                }));
+            },
+            |shell| {
+                let left = shell.text_bounds(|s| s == "Storylines").unwrap().left();
+                let first = shell.expect_unclipped("id:make").dilate(HAIRLINE_WIDTH);
+                let next = shell.expect_unclipped("id:reminders");
+                assert!((first.left() - left).abs() <= HAIRLINE_WIDTH);
+                let wrapped = next.top() >= first.bottom();
+                if wrapped {
+                    assert_eq!(next.left() + S + ICON_SLOT, left);
+                } else {
+                    assert!(next.left() >= first.right() + S - HAIRLINE_WIDTH);
+                }
+                assert_eq!(shell.expect_unclipped("id:more").left(), left);
+                let discard = shell.expect_unclipped("id:discard");
+                assert_eq!(discard.left() + S, left);
+                let save = shell.expect_unclipped("id:save").dilate(HAIRLINE_WIDTH);
+                assert_eq!(save.left() - discard.right(), S);
+                let cancel = shell.expect_unclipped("id:cancel");
+                let remove = shell.expect_unclipped("id:remove").dilate(HAIRLINE_WIDTH);
+                assert_eq!(cancel.left(), left);
+                assert_eq!(remove.left() - cancel.right(), L);
+                (wrapped, shell.expect_unclipped("Notes space").size.height)
+            },
+        );
+        assert!(
+            views.minimum.0 && views.narrow.0 && views.compact.0,
+            "{views:?}"
+        );
+        assert!(
+            !views.desktop.0 && !views.tall.0 && !views.full_4k.0,
+            "{views:?}"
+        );
+        assert!(views.minimum.1 < views.compact.1 && views.narrow.1 < views.desktop.1);
+        assert!(views.desktop.1 < views.tall.1);
+        assert_eq!(views.tall.1, views.full_4k.1, "the actions fit on one line");
     }
 }

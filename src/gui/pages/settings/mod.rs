@@ -13,8 +13,8 @@ mod tests;
 use crate::campaigns::CampaignAct;
 use crate::design::outcome::{Messages, PaneFrame, plain::PlainLine};
 use crate::gui::SplatRoot;
-use crate::gui::kit::{self, Pane};
-use crate::gui::theme::{FORM_WIDTH, L, READER_MEASURE, SCROLL_BAR_WIDTH, XL};
+use crate::gui::kit;
+use crate::gui::theme::L;
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 
 /// Every destructive Settings question names what its safe choice keeps.
@@ -193,22 +193,22 @@ pub(crate) fn render_account(
     let blocked = root.app.blocked_switch();
     let (_, session) = root.app.settings.campaign_session();
     let dialog = archives::dialog(root, window, cx).or_else(|| account::dialog(root, window, cx));
-    let wide = root.page_width(window, cx) >= (READER_MEASURE + SCROLL_BAR_WIDTH) * 2.0 + XL;
-    let list = campaign_list::list(root, session, blocked, !wide, window, cx);
-    let account = account::render(root, wide, window, cx);
-    // Keep the campaign fields under the same scroll id when the account moves below them.
-    let campaigns = Pane::new("settings-campaigns")
-        .flush()
-        .scroll(&root.pages.settings.scroll);
-    let (scope, footer_id) = if wide {
-        ("settings-campaigns", "settings-campaign-footer")
-    } else {
-        ("settings-narrow", "settings-footer")
-    };
-    let scope = kit::UndoScope::new(scope);
+    let layout = kit::FormLayout::new(root.page_width(window, cx)).settings(
+        "settings-campaigns",
+        "settings-account",
+        "settings-narrow",
+        &root.pages.settings.scroll,
+    );
+    let list = campaign_list::list(root, session, blocked, !layout.split(), window, cx);
+    let account = account::render(root, layout.split(), window, cx);
+    let (campaign_scope, account_scope) = layout.scopes();
     let results = footer(
-        footer_id,
-        &scope,
+        if layout.split() {
+            "settings-campaign-footer"
+        } else {
+            "settings-footer"
+        },
+        campaign_scope,
         campaign_lines(root, true, false, None, blocked),
         cx,
     );
@@ -217,50 +217,17 @@ pub(crate) fn render_account(
         Reveal::CampaignResults,
         kit::v_flex().w_full().children(results).into_any_element(),
     );
-    let campaigns = campaigns.scope(&scope);
-    let body = if wide {
-        let account_lines = account_lines(root);
-        let campaigns = campaigns.child(list).child(results);
-        let scope = kit::UndoScope::new("settings-account");
-        let mut account_pane = Pane::new("settings-account")
-            .flush()
-            .scope(&scope)
-            .child(account);
-        for line in footer("settings-account-footer", &scope, account_lines, cx) {
-            account_pane = account_pane.child(line);
-        }
-        account_pane = account_pane.child(about(root, cx));
-        kit::flex_row()
-            .size_full()
-            .pt(L)
-            .gap(XL)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .max_w(FORM_WIDTH + SCROLL_BAR_WIDTH)
-                    .h_full()
-                    .child(campaigns),
-            )
-            .child(div().flex_1().min_w_0().h_full().child(account_pane))
-            .into_any_element()
-    } else {
-        let column = kit::v_flex()
-            .w_full()
-            .child(kit::gap(L))
-            .child(list)
-            .child(results)
-            .child(account)
-            .children(footer(
-                "settings-account-footer",
-                &scope,
-                account_lines(root),
-                cx,
-            ))
-            .child(about(root, cx));
-        let pane = campaigns.child(column.max_w(FORM_WIDTH));
-        pane.into_any_element()
-    };
+    let campaigns = kit::v_flex().child(list).child(results);
+    let account = kit::v_flex()
+        .child(account)
+        .children(footer(
+            "settings-account-footer",
+            account_scope,
+            account_lines(root),
+            cx,
+        ))
+        .child(about(root, cx));
+    let body = layout.draw(campaigns, account);
     // A reveal this frame did not draw (its form went with a resize) ends here, so it never
     // scrolls the page later.
     root.pages.settings.reveal = None;
@@ -295,25 +262,23 @@ fn about(root: &mut SplatRoot, cx: &mut Context<SplatRoot>) -> AnyElement {
             crate::commands::VERSION
         )))
         .child(
-            kit::flex_row()
-                .flex_wrap()
-                .items_start()
-                .gap(L)
-                .child(
-                    kit::Button::quiet("settings-keys", "Keys")
-                        .density(crate::gui::theme::Density::Read)
-                        .line_start()
-                        .key("F1")
-                        .hint("The keys of each page and of every page")
-                        .on_click(cx.listener(|root, _, window, cx| {
-                            crate::gui::keys::toggle(root, window, cx);
-                        })),
-                )
-                .child(crate::gui::keys::report_section(
-                    root,
-                    "settings-report-problem",
-                    cx,
-                )),
+            kit::button::toolbar(
+                kit::Button::quiet("settings-keys", "Keys")
+                    .density(crate::gui::theme::Density::Read)
+                    .key("F1")
+                    .hint("The keys of each page and of every page")
+                    .on_click(cx.listener(|root, _, window, cx| {
+                        crate::gui::keys::toggle(root, window, cx);
+                    })),
+            )
+            .flex_wrap()
+            .items_start()
+            .gap(L)
+            .child(crate::gui::keys::report_section(
+                root,
+                "settings-report-problem",
+                cx,
+            )),
         )
         .child(touchpad)
         .into_any_element()

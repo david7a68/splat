@@ -303,39 +303,32 @@ pub(crate) fn conflicts(
                     .child(value_line("Splat", row.splat.clone()))
                     .child(value_line("D&D Beyond", row.beyond.clone())),
             )
-            .child(
-                kit::flex_row()
-                    .flex_wrap()
-                    .gap(XS)
-                    .child(
-                        Button::secondary(
-                            host.id(format!("conflict-use-{}", row.key)),
-                            row.use_label.clone(),
-                        )
-                        .name(format!("{name} · {} · {}", row.title, row.use_label))
-                        .hint(row.use_label.clone())
-                        .fit()
-                        .density(Density::Read)
-                        .blocked(row.busy)
-                        .on_click(kit::clicked(cx, move |root| {
-                            host.with(root, |sync| sync.use_remote(&use_key));
-                        })),
-                    )
-                    .child(
-                        Button::secondary(
-                            host.id(format!("conflict-keep-{}", row.key)),
-                            row.keep_label.clone(),
-                        )
-                        .name(format!("{name} · {} · {}", row.title, row.keep_label))
-                        .hint(row.keep_label.clone())
-                        .fit()
-                        .density(Density::Read)
-                        .blocked(row.keep_blocked)
-                        .on_click(kit::clicked(cx, move |root| {
-                            host.with(root, |sync| sync.keep_local(&keep_key));
-                        })),
-                    ),
-            );
+            .child(kit::button::line([
+                Button::secondary(
+                    host.id(format!("conflict-use-{}", row.key)),
+                    row.use_label.clone(),
+                )
+                .name(format!("{name} · {} · {}", row.title, row.use_label))
+                .hint(row.use_label.clone())
+                .fit()
+                .density(Density::Read)
+                .blocked(row.busy)
+                .on_click(kit::clicked(cx, move |root| {
+                    host.with(root, |sync| sync.use_remote(&use_key));
+                })),
+                Button::secondary(
+                    host.id(format!("conflict-keep-{}", row.key)),
+                    row.keep_label.clone(),
+                )
+                .name(format!("{name} · {} · {}", row.title, row.keep_label))
+                .hint(row.keep_label.clone())
+                .fit()
+                .density(Density::Read)
+                .blocked(row.keep_blocked)
+                .on_click(kit::clicked(cx, move |root| {
+                    host.with(root, |sync| sync.keep_local(&keep_key));
+                })),
+            ]));
     }
     block.into_any_element()
 }
@@ -543,34 +536,29 @@ fn rests(
         .record()
         .map_or(name, |sheet| &sheet.definition.splat_name);
     let choices = |blocker: Option<&'static str>, restore: bool, cx: &mut Context<SplatRoot>| {
-        let mut buttons = kit::flex_row()
-            .flex_wrap()
-            .gap(S)
-            .child(
-                Button::secondary(host.id("short-rest"), "Short rest…")
-                    .icon(icons::SHORT_REST)
-                    .density(Density::Read)
-                    .blocked(blocker)
-                    .on_click(kit::clicked(cx, move |root| {
-                        host.with(root, |sync| {
-                            sync.open_rest(false);
-                        });
-                    })),
-            )
-            .child(
-                Button::secondary(host.id("long-rest"), "Long rest…")
-                    .icon(icons::LONG_REST)
-                    .density(Density::Read)
-                    .blocked(blocker)
-                    .on_click(kit::clicked(cx, move |root| {
-                        host.with(root, |sync| {
-                            sync.open_rest(true);
-                        });
-                    })),
-            );
+        let mut buttons = vec![
+            Button::secondary(host.id("short-rest"), "Short rest…")
+                .icon(icons::SHORT_REST)
+                .density(Density::Read)
+                .blocked(blocker)
+                .on_click(kit::clicked(cx, move |root| {
+                    host.with(root, |sync| {
+                        sync.open_rest(false);
+                    });
+                })),
+            Button::secondary(host.id("long-rest"), "Long rest…")
+                .icon(icons::LONG_REST)
+                .density(Density::Read)
+                .blocked(blocker)
+                .on_click(kit::clicked(cx, move |root| {
+                    host.with(root, |sync| {
+                        sync.open_rest(true);
+                    });
+                })),
+        ];
         // Restore to life is for a character at 0 HP, as on the sheet.
         if restore {
-            buttons = buttons.child(
+            buttons.push(
                 Button::secondary(host.id("open-restore"), "Restore to life…")
                     .density(Density::Read)
                     .blocked(blocker)
@@ -579,7 +567,7 @@ fn rests(
                     })),
             );
         }
-        buttons
+        kit::button::line(buttons)
     };
     let form = sync.rest();
     let question = if matches!(form, Rest::Restore { .. }) {
@@ -750,7 +738,7 @@ fn rests(
                     host.with(root, CombatSync::cancel_rest)
                 })),
         )
-        .destructive(
+        .action(
             Button::destructive(host.id("take-rest"), take_label)
                 .blocked(blocker)
                 .on_click(kit::clicked(cx, move |root| {

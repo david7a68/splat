@@ -3,7 +3,8 @@
 use super::comparison::aligned;
 use super::{icons, tokens::*};
 
-/// Lists with static labels can keep their empty line in a borrowed row.
+/// Lists keep the full line in a borrowed row. In a pane the first part
+/// can stand as a heading, with the advice below in the body.
 #[macro_export]
 macro_rules! no_matches {
     (heading $things:literal) => {
@@ -13,7 +14,10 @@ macro_rules! no_matches {
         concat!($crate::no_matches!(heading $things), ". ", $next)
     };
     ($things:literal) => {
-        $crate::no_matches!($things, "Try fewer words.")
+        concat!($crate::no_matches!(heading $things), ". ", $crate::no_matches!(advice))
+    };
+    (advice) => {
+        "Try fewer words."
     };
 }
 pub use crate::no_matches;

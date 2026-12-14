@@ -159,11 +159,9 @@ pub(super) fn list(
                     })),
             );
         }
-        let more = Button::quiet(id("campaign-more", campaign_id), "")
-            .icon(icons::EXPAND)
-            .name(format!("More actions for {label}"))
-            .blocked(unwritable);
-        let menu = MenuButton::new(id("campaign-menu", campaign_id), more);
+        let more =
+            kit::IconButton::more(id("campaign-more", campaign_id), label).blocked(unwritable);
+        let menu = MenuButton::icon(id("campaign-menu", campaign_id), more);
         // The notice owns cleanup when present. Otherwise the menu owns it.
         let (status, menu) = match super::archives::notice(root, campaign_id) {
             Some((words, age)) => (
@@ -339,38 +337,32 @@ pub(crate) fn add_form(
         .on_click(kit::clicked(cx, |root| {
             root.app.campaigns.browse_folder();
         }));
-    let mut kept = kit::h_flex().gap(S).w_full();
-    if cancel {
-        kept = kept.child(
-            Button::quiet(
-                "campaign-add-cancel",
-                if first { "Clear" } else { "Cancel" },
-            )
-            .line_start()
-            .on_click(kit::clicked(cx, |root| {
-                root.app.campaigns.cancel_form();
-                root.app.campaigns.set_form_open(false);
-            })),
-        );
-    }
-    if let Some(reason) = creation.reason() {
-        kept = kept.child(kit::secondary_text(reason).flex_1().min_w_0());
-    } else if let Some(preview) = creation.preview() {
-        // The whole folder, cut at its start when it does not fit; whole on hover.
-        kept = kept.child(
+    let exit = cancel.then(|| {
+        Button::quiet(
+            "campaign-add-cancel",
+            if first { "Clear" } else { "Cancel" },
+        )
+        .on_click(kit::clicked(cx, |root| {
+            root.app.campaigns.cancel_form();
+            root.app.campaigns.set_form_open(false);
+        }))
+    });
+    let hint = if let Some(reason) = creation.reason() {
+        Some(kit::secondary_text(reason).into_any_element())
+    } else {
+        creation.preview().map(|preview| {
             kit::h_flex()
                 .id("campaign-add-preview")
-                .flex_1()
                 .min_w_0()
                 .gap(XS)
                 .child(kit::secondary_text("Will create").flex_none())
                 .child(kit::text::path_line(Type::Small, c.muted, preview.to_owned()).min_w_0())
-                .with_tooltip(format!("Will create {preview}")),
-        );
-    } else {
-        kept = kept.child(div().flex_1());
-    }
-    campaign_form(kept.child(create), name_field, folder_field, browse)
+                .with_tooltip(format!("Will create {preview}"))
+                .into_any_element()
+        })
+    };
+    let actions = kit::button::form_with_hint(exit, hint, create).w_full();
+    campaign_form(actions, name_field, folder_field, browse)
         .children(
             existing
                 .filter(|_| campaigns.copy_ticket().is_none())

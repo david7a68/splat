@@ -219,15 +219,7 @@ pub(super) fn render(
                             .children(overflow_line),
                     )
                     .children(notice)
-                    .when(!messages.is_empty(), |body| {
-                        body.child(
-                            kit::v_flex()
-                                .flex_none()
-                                .gap(theme::S)
-                                .pt(theme::S)
-                                .children(messages),
-                        )
-                    }),
+                    .children(kit::panes::message_footer("run-roster", messages)),
             )
             .child(kit::layer::room_end())
             .when(hide_panel, |page| {

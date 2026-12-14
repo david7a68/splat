@@ -709,13 +709,9 @@ fn add_strip(
             })),
         );
     }
-    let mut more = kit::MenuButton::new(
+    let mut more = kit::MenuButton::icon(
         "plan-add-more",
-        kit::Button::quiet("plan-add-more-button", "")
-            .icon(icons::EXPAND)
-            .name("More to add")
-            .when(!icons, |button| button.compact())
-            .density(Density::Read),
+        kit::IconButton::overflow("plan-add-more-button", "More to add"),
     );
     for (at, kind) in [Kind::Day, Kind::Travel, Kind::Event]
         .into_iter()
@@ -1133,10 +1129,7 @@ fn row_menu(
     moves: &RowMoves,
     cx: &mut Context<SplatRoot>,
 ) -> AnyElement {
-    let mut button = kit::Button::quiet(id(format!("plan-menu-button-{key}")), "")
-        .icon(icons::EXPAND)
-        .name(format!("More actions for {name}"))
-        .density(Density::Read);
+    let mut button = kit::IconButton::more(id(format!("plan-menu-button-{key}")), name);
     if let Some(focus) = &moves.focus {
         button = button.track(focus);
     }
@@ -1149,7 +1142,7 @@ fn row_menu(
         });
     items.extend(move_items);
     items.extend(edit);
-    let mut menu = kit::MenuButton::new(id(format!("plan-menu-{key}")), button);
+    let mut menu = kit::MenuButton::icon(id(format!("plan-menu-{key}")), button);
     for item in items {
         menu = menu.item(item);
     }
@@ -2141,21 +2134,14 @@ fn scene_field(
         .child(link)
         .children(link_error.map(|error| kit::Message::new(kit::Tone::Error, error).small()))
         .children(blocked.map(kit::secondary_text))
-        .child(
-            kit::flex_row()
-                .gap(S)
-                .child(
-                    kit::Button::quiet("plan-scene-cancel", "Close")
-                        .line_start()
-                        .density(Density::Read)
-                        .on_click(on(cx, PlanAct::Scene(input, SceneEdit::Close))),
-                )
-                .child(
-                    kit::Button::secondary("plan-scene-add", "Add")
-                        .blocked(blocked)
-                        .density(Density::Read)
-                        .on_click(on(cx, PlanAct::Scene(input, SceneEdit::Add))),
-                ),
-        )
+        .child(kit::button::form_actions(
+            kit::Button::quiet("plan-scene-cancel", "Close")
+                .density(Density::Read)
+                .on_click(on(cx, PlanAct::Scene(input, SceneEdit::Close))),
+            kit::Button::secondary("plan-scene-add", "Add")
+                .blocked(blocked)
+                .density(Density::Read)
+                .on_click(on(cx, PlanAct::Scene(input, SceneEdit::Add))),
+        ))
         .into_any_element()
 }

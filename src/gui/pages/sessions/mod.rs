@@ -416,13 +416,10 @@ fn notes_view(
             std::rc::Rc::new(|root, press, _, _| root.app.sessions.gv_deleted_press(press)),
             cx,
         );
-        return scope
-            .surface(div())
-            .flex()
-            .flex_col()
-            .size_full()
+        return kit::Pane::form("session-empty", &scope)
+            .fixed()
             .child(div().flex_1().min_h_0().child(content))
-            .children(footer)
+            .messages(footer)
             .into_any_element();
     }
     if sessions.gv_form_open() && !sessions.gv_editing_details() {
